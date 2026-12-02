@@ -6,6 +6,7 @@ import {
   type AuthEnvironmentScope,
   EnvironmentAuthenticatedPrincipal,
   EnvironmentHttpApi,
+  type EnvironmentHexStatus,
   type EnvironmentSpeechModels,
   EnvironmentVoiceBodyLimit,
   requiredScopesForServerSettingsPatch,
@@ -27,8 +28,10 @@ import {
   failEnvironmentInvalidRequest,
   requireEnvironmentScope,
 } from "../auth/http.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as SpeechPostProcessing from "./postProcessing.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
+import * as HexService from "./hex/HexService.ts";
 import * as SpeechService from "./SpeechService.ts";
 
 const MAX_TRANSCRIBE_BODY_BYTES = SpeechService.MAX_SPEECH_BYTES + SPEECH_MAX_OPTIONS_BYTES + 4;
@@ -76,6 +79,14 @@ const withoutHostPaths = Effect.fnUntraced(function* <Fields extends Environment
   };
 });
 
+const withoutHexHostPaths = Effect.fnUntraced(function* (status: EnvironmentHexStatus) {
+  const session = yield* EnvironmentAuthenticatedPrincipal;
+  if (session.scopes.has(AuthFilesystemReadScope)) return status;
+  const { resolvedPath: _resolved, ...rest } = status;
+  const { hexPath: _path, ...restSettings } = rest.settings;
+  return { ...rest, settings: restSettings };
+});
+
 export const speechHttpApiLayer = HttpApiBuilder.group(
   EnvironmentHttpApi,
   "voice",
@@ -83,6 +94,15 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
     const speech = yield* SpeechService.SpeechService;
     const cloud = yield* CloudSpeech.CloudSpeech;
     const postProcessing = yield* SpeechPostProcessing.SpeechPostProcessing;
+    const hexOption = yield* Effect.serviceOption(HexService.HexService);
+    const serverSettingsOption = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+    const readSpeechEngine = () =>
+      Option.isSome(serverSettingsOption)
+        ? serverSettingsOption.value.getSettings.pipe(
+            Effect.map((settings) => settings.speechEngine),
+            Effect.orElseSucceed(() => "builtin" as const),
+          )
+        : Effect.succeed("builtin" as const);
     const guard = Effect.fnUntraced(function* (
       endpoint: string,
       scope: AuthEnvironmentScope = AuthOrchestrationOperateScope,
@@ -150,7 +170,59 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         "status",
         Effect.fn("environment.voice.status")(function* (args) {
           yield* guard(args.endpoint.name);
-          return yield* speech.status.pipe(mapSpeechError);
+          const engine = yield* readSpeechEngine();
+          if (engine === "hex" && Option.isSome(hexOption)) {
+            const hexStatus = yield* hexOption.value.status.pipe(
+              Effect.catch((error) => failEnvironmentInternal("internal_error", error)),
+            );
+            if (
+              !hexStatus.available ||
+              hexStatus.phase === "failed" ||
+              hexStatus.phase === "unavailable"
+            ) {
+              return { supported: false as const, reason: hexStatus.message };
+            }
+            const languages = [...new Set(hexStatus.models.flatMap((model) => model.languages))];
+            return {
+              supported: true as const,
+              state: "ready" as const,
+              engine: "hex" as const,
+              hexLive: hexStatus.settings.hexLive,
+              modelId: hexStatus.settings.hexModel,
+              model: "Hex",
+              size: 0,
+              // Legacy builtin streaming (/ws/voice without mode:"hex-live") is disabled when Hex is active;
+              // live Hex composers read engine === "hex" && hexLive directly, while non-live fields use Hex batch.
+              supportsStreaming: false,
+              supportsBufferedStreaming: false,
+              supportsModelLinking: false,
+              supportsTranslation: false,
+              languages: languages.length > 0 ? languages : ["he", "en"],
+              supportsLanguageDetection: hexStatus.settings.hexLanguage === "auto",
+              acceleration: "auto" as const,
+              benchmarkTier: "accelerated" as const,
+              modelUnloadTimeout: "never" as const,
+              gpuDevices: [],
+            };
+          }
+          const builtin = yield* speech.status.pipe(mapSpeechError);
+          return builtin.supported ? { ...builtin, engine: "builtin" as const } : builtin;
+        }),
+      )
+      .handle(
+        "hexStatus",
+        Effect.fn("environment.voice.hexStatus")(function* (args) {
+          yield* guard(args.endpoint.name);
+          if (Option.isNone(hexOption)) {
+            return yield* failEnvironmentInternal(
+              "internal_error",
+              new Error("Hex service is not available."),
+            );
+          }
+          return yield* hexOption.value.status.pipe(
+            Effect.catch((error) => failEnvironmentInternal("internal_error", error)),
+            Effect.flatMap(withoutHexHostPaths),
+          );
         }),
       )
       .handle(
@@ -234,6 +306,20 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
           yield* guard(args.endpoint.name);
           const decoded = parseAudio(args.payload);
           if (Option.isNone(decoded)) return yield* failEnvironmentInvalidRequest("invalid_audio");
+          const engine = yield* readSpeechEngine();
+          if (engine === "hex" && Option.isSome(hexOption)) {
+            const principal = yield* EnvironmentAuthenticatedPrincipal;
+            const text = yield* hexOption.value
+              .transcribeFloat32Pcm(decoded.value.pcm, principal.sessionId)
+              .pipe(
+                Effect.catchTags({
+                  SpeechInvalidAudioError: () => failEnvironmentInvalidRequest("invalid_audio"),
+                  HexServiceError: (error) =>
+                    failEnvironmentInternal("internal_error", error, error.message),
+                }),
+              );
+            return { text };
+          }
           const text = yield* speech
             .transcribe(decoded.value.pcm, decoded.value.options)
             .pipe(mapSpeechError);

@@ -20,6 +20,7 @@ export {
   requireCloudSpeechKey,
   setCloudSpeechKey,
   transcribeCloudPcm,
+  getEnvironmentHexStatus,
   getEnvironmentSpeechStatus,
   getEnvironmentSpeechStreamUrl,
   getSpeechModelDownloadOutcome,
@@ -32,6 +33,7 @@ export {
   updateEnvironmentSpeechAcceleration,
   updateEnvironmentSpeechModelUnloadTimeout,
 } from "./environment.ts";
+export { openHexLiveStream, type HexLiveFinishResult, type HexLiveUpdate } from "./hexStream.ts";
 export { openSpeechStream } from "./stream.ts";
 export {
   VoiceTranscriptionError,

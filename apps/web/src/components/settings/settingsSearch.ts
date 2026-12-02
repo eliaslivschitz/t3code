@@ -697,6 +697,48 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("speech transcription polish clean provider prompt post-processing")],
   },
   {
+    id: "speech-engine",
+    title: msg("Speech engine"),
+    to: "/settings/voice",
+    searchTerms: [msg("speech voice hex builtin local dictation live ivrit whisper")],
+  },
+  {
+    id: "hex-status",
+    title: msg("Hex status"),
+    to: "/settings/voice",
+    searchTerms: [msg("hex status version executable local dictation")],
+  },
+  {
+    id: "hex-live",
+    title: msg("Hex live dictation"),
+    to: "/settings/voice",
+    searchTerms: [msg("hex live dictation streaming real time composer")],
+  },
+  {
+    id: "hex-language",
+    title: msg("Hex language"),
+    to: "/settings/voice",
+    searchTerms: [msg("hex language auto hebrew english bilingual")],
+  },
+  {
+    id: "hex-model",
+    title: msg("Hex primary model"),
+    to: "/settings/voice",
+    searchTerms: [msg("hex model ivrit whisper turbo primary")],
+  },
+  {
+    id: "hex-other-model",
+    title: msg("Hex model for other languages"),
+    to: "/settings/voice",
+    searchTerms: [msg("hex other model bilingual english detector second model")],
+  },
+  {
+    id: "hex-path",
+    title: msg("Hex program"),
+    to: "/settings/voice",
+    searchTerms: [msg("hex path exe executable binary portable")],
+  },
+  {
     id: "speech-models",
     title: msg("Transcription models"),
     to: "/settings/voice",

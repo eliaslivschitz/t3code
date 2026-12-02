@@ -16,6 +16,16 @@ In **Settings → Voice → Transcription**, filter by language, download a mode
 
 - **Advanced**: Configure GPU/CPU (**Auto** falls back to CPU once on GPU error), idle unload timeout, and **Streaming transcription** (disable if live preview lags).
 
+## Hex live dictation (local)
+
+When transcribing on a connected environment, you can switch **Settings → Voice → Speech engine** to **Hex (local)** to run stock [Hex](https://anoma.ly/hex/) (`hex service --embedded`) on that host:
+
+- **Live dictation** (on by default): Words appear directly in the composer at your cursor as you speak, distinguishing tentative words from finalized phrases while letting you edit manually without losing edits. Undo reverses the dictated text in one step while keeping manual edits separate. Turning **Live dictation** off keeps Hex active in batch mode (transcribing after you stop).
+- **Bilingual routing**: Defaults to `ivrit_whisper_large_v3_turbo` (Hebrew) paired with `whisper_large_v3_turbo` (**Model for other languages**) under **Language: Auto**, routing each phrase to the right model automatically.
+- **Quick menu**: Right-click (or long-press on touch, or `Shift+F10`) the composer microphone button to toggle **Live dictation**, **Model for other languages**, or switch **Language** mid-session.
+- **Hex program**: Auto-detects official and portable Hex installs on Windows (and `PATH` on macOS/Linux), or accepts an explicit executable path (requires provider-management permission).
+- **Switching back**: Changing **Speech engine** back to **Built-in** stops Hex and restores your built-in model selection.
+
 ## Dictate and shortcuts
 
 - Press the microphone button or `mod+shift+d` to start/stop (`Esc` discards; max recording length: **5 minutes**).

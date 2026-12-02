@@ -245,10 +245,69 @@ const composerPersistStorage: PersistStorage<ComposerPersistState> = {
   removeItem: (name) => composerDebouncedStorage.removeItem(name),
 };
 
+const DRAFT_GENERATIONS_STORAGE_KEY = "t3.composer.draftGenerations.v1";
+const HEX_JOURNAL_PREFIX = "t3.hex.live.journal.v1.";
+let draftGenerationsLoaded = false;
+const draftGenerations = new Map<string, number>();
+
+function loadPersistedDraftGenerations(): void {
+  if (draftGenerationsLoaded) return;
+  draftGenerationsLoaded = true;
+  if (typeof window === "undefined") return;
+  try {
+    const raw = window.localStorage.getItem(DRAFT_GENERATIONS_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (typeof parsed !== "object" || parsed === null) return;
+    for (const [key, value] of Object.entries(parsed)) {
+      if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+        draftGenerations.set(key, value);
+      }
+    }
+  } catch {
+    // Ignore corrupt or unavailable localStorage.
+  }
+}
+
+function savePersistedDraftGenerations(): void {
+  if (typeof window === "undefined") return;
+  try {
+    const obj: Record<string, number> = {};
+    for (const [key, value] of draftGenerations) {
+      obj[key] = value;
+    }
+    window.localStorage.setItem(DRAFT_GENERATIONS_STORAGE_KEY, JSON.stringify(obj));
+  } catch {
+    // Ignore quota or unavailable localStorage.
+  }
+}
+
+export function getComposerDraftGeneration(ownerKey: string): number {
+  loadPersistedDraftGenerations();
+  return draftGenerations.get(ownerKey) ?? 0;
+}
+
+export function bumpComposerDraftGeneration(ownerKey: string): number {
+  loadPersistedDraftGenerations();
+  const next = (draftGenerations.get(ownerKey) ?? 0) + 1;
+  draftGenerations.set(ownerKey, next);
+  savePersistedDraftGenerations();
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.removeItem(HEX_JOURNAL_PREFIX + ownerKey);
+    } catch {
+      // Ignore storage errors.
+    }
+  }
+  return next;
+}
+
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-  window.addEventListener("beforeunload", () => {
+  const flushDrafts = () => {
     composerDebouncedStorage.flush();
-  });
+  };
+  window.addEventListener("beforeunload", flushDrafts);
+  window.addEventListener("pagehide", flushDrafts);
 }
 
 export const PersistedComposerImageAttachment = Schema.Struct({
@@ -3259,6 +3318,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           if (threadKey.length === 0) {
             return;
           }
+          bumpComposerDraftGeneration(threadKey);
           set((state) => {
             const hasDraftThread = state.draftThreadsByThreadKey[threadKey] !== undefined;
             const hasLogicalProjectMapping = Object.values(

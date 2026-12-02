@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
+import { AuthProvidersManageScope, AuthSettingsWriteScope } from "./auth.ts";
 import { type CommandId, ProjectId } from "./baseSchemas.ts";
 import {
   ProviderDriverKind,
@@ -17,6 +18,7 @@ import {
   idleCompactionPatch,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   requiredScopesForProjectMutation,
+  requiredScopesForServerSettingsPatch,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
@@ -567,5 +569,25 @@ describe("server model preferences", () => {
     const input = { favorites: [], providerModelPreferences: {} };
     expect(encodeServerSettings(decodeServerSettings(input))).toMatchObject(input);
     expect(decodeServerSettingsPatch(input)).toEqual(input);
+  });
+});
+
+describe("Hex dictation server settings", () => {
+  it("defaults to builtin engine with BB Hex defaults and requires providers scope for hexPath", () => {
+    const defaults = decodeServerSettings({});
+    expect(defaults.speechEngine).toBe("builtin");
+    expect(defaults.hexLive).toBe(true);
+    expect(defaults.hexLanguage).toBe("auto");
+    expect(defaults.hexModel).toBe("ivrit_whisper_large_v3_turbo");
+    expect(defaults.hexOtherModel).toBe("whisper_large_v3_turbo");
+    expect(defaults.hexOtherModelEnabled).toBe(true);
+    expect(defaults.hexPath).toBe("");
+
+    expect(requiredScopesForServerSettingsPatch({ speechEngine: "hex", hexLive: false })).toEqual([
+      AuthSettingsWriteScope,
+    ]);
+    expect(requiredScopesForServerSettingsPatch({ hexPath: "C:\\hex\\hex.exe" })).toEqual([
+      AuthProvidersManageScope,
+    ]);
   });
 });

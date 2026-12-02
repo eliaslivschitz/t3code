@@ -1,5 +1,7 @@
 import {
   AuthOrchestrationOperateScope,
+  HEX_LIVE_MAX_STEP_BYTES,
+  HEX_LIVE_PROTOCOL_VERSION,
   SPEECH_STREAM_PATH,
   SPEECH_STREAM_MAX_CHUNK_BYTES,
   SpeechStreamCommand,
@@ -15,23 +17,35 @@ import * as Scope from "effect/Scope";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as Socket from "effect/socket/Socket";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as HexService from "./hex/HexService.ts";
 import * as SpeechService from "./SpeechService.ts";
 
 // A recording client streams audio continuously; behind a proxy a vanished
 // client never closes the server side, so silence is the only sign it is gone.
 const SPEECH_SOCKET_IDLE_TIMEOUT = "15 seconds";
+// Maximum time to wait for an in-flight builtin transcription step/finish without progress.
+const SPEECH_SOCKET_STALL_TIMEOUT = "60 seconds";
+// Hex live dictation stays open up to 90s of quiet on the client (and bounds stalled steps too).
+const HEX_LIVE_SOCKET_IDLE_TIMEOUT = "95 seconds";
 
+const isHexServiceError = Schema.is(HexService.HexServiceError);
 const decodeCommand = Schema.decodeUnknownEffect(Schema.fromJsonString(SpeechStreamCommand));
 
 /** One socket owns one stream. Audio is processed and acknowledged in arrival order. */
 export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
   socket: Socket.Socket,
   speech: Pick<SpeechService.SpeechService["Service"], "startStream">,
+  hex?: Pick<HexService.HexService["Service"], "openLiveSession">,
+  defaultClientKey?: string,
+  isHexActive: Effect.Effect<boolean> = Effect.succeed(false),
 ) {
   const scope = yield* Scope.Scope;
   const writer = yield* socket.writer;
   const send = (event: SpeechStreamEvent) => writer.write(JSON.stringify(event));
   let stream: SpeechService.SpeechStream | undefined;
+  let hexStream: HexService.HexLiveSession | undefined;
+  let hexMode = false;
   let ended = false;
   const fail = Effect.fn("speech.failSocket")(function* (message: string) {
     if (ended) return;
@@ -47,9 +61,54 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
           return yield* fail("Invalid speech stream command.");
         const command = yield* decodeCommand(data);
         if (command.type === "start") {
-          if (stream) return yield* fail("Speech stream already started.");
+          if (stream || hexStream) return yield* fail("Speech stream already started.");
+          if ("mode" in command && command.mode === "hex-live") {
+            if (!hex)
+              return yield* fail("Hex live dictation is not available on this environment.");
+            const clientKey = command.clientKey ?? defaultClientKey;
+            hexStream = yield* hex
+              .openLiveSession(clientKey !== undefined ? { clientKey } : undefined)
+              .pipe(Scope.provide(scope));
+            hexMode = true;
+            yield* send({
+              type: "ready",
+              mode: "hex-live",
+              protocolVersion: HEX_LIVE_PROTOCOL_VERSION,
+              format: "pcm16le",
+              maxFrameBytes: HEX_LIVE_MAX_STEP_BYTES,
+              maxUnackedFrames: 1,
+              maxRecordingSeconds: null,
+              sessionId: hexStream.sessionId,
+            });
+            return;
+          }
+          if (!("options" in command)) return yield* fail("Invalid speech stream command.");
+          if (yield* isHexActive) {
+            return yield* fail(
+              "Hex is selected as the speech engine on this environment. Use Hex live dictation or batch transcription.",
+            );
+          }
           stream = yield* speech.startStream(command.options).pipe(Scope.provide(scope));
           yield* send({ type: "ready" });
+          return;
+        }
+        if (command.type === "cancel") {
+          ended = true;
+          if (hexStream) yield* hexStream.cancel;
+          yield* writer.write(new Socket.CloseEvent(1000));
+          return;
+        }
+        if (hexStream) {
+          const reply = yield* hexStream.step(new Uint8Array(0), true);
+          ended = true;
+          yield* send({
+            type: "finished",
+            text: reply.add,
+            sessionId: reply.sessionId,
+            seq: reply.seq,
+            add: reply.add,
+          });
+          yield* writer.write(new Socket.CloseEvent(1000));
           return;
         }
         if (!stream) return yield* fail("Start speech transcription before finishing.");
@@ -58,6 +117,13 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
         yield* send({ type: "finished", text });
         yield* writer.write(new Socket.CloseEvent(1000));
       } else {
+        if (hexStream) {
+          if (data.byteLength > HEX_LIVE_MAX_STEP_BYTES)
+            return yield* fail("Speech audio chunk is too large.");
+          const reply = yield* hexStream.step(data, false);
+          yield* send({ type: "hex-update", ...reply });
+          return;
+        }
         if (data.byteLength > SPEECH_STREAM_MAX_CHUNK_BYTES)
           return yield* fail("Speech audio chunk is too large.");
         if (!stream) return yield* fail("Start speech transcription before sending audio.");
@@ -67,7 +133,13 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
     }).pipe(
       Effect.catch((cause) =>
         Effect.logError("live transcription operation failed", { cause }).pipe(
-          Effect.andThen(fail("Live transcription failed. Please try recording again.")),
+          Effect.andThen(
+            fail(
+              isHexServiceError(cause)
+                ? cause.message
+                : "Live transcription failed. Please try recording again.",
+            ),
+          ),
         ),
       ),
     );
@@ -78,11 +150,27 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
   const activity = yield* Queue.sliding<void>(1);
   const idle = Effect.gen(function* () {
     while (true) {
-      const heard = yield* Queue.take(activity).pipe(
-        Effect.timeoutOption(SPEECH_SOCKET_IDLE_TIMEOUT),
-      );
-      if (Option.isNone(heard) && unanswered === 0) return;
+      const timeout = hexMode
+        ? HEX_LIVE_SOCKET_IDLE_TIMEOUT
+        : unanswered === 0
+          ? SPEECH_SOCKET_IDLE_TIMEOUT
+          : SPEECH_SOCKET_STALL_TIMEOUT;
+      const heard = yield* Queue.take(activity).pipe(Effect.timeoutOption(timeout));
+      if (Option.isNone(heard)) {
+        if (unanswered > 0) {
+          yield* fail("Live transcription timed out waiting for the speech engine.").pipe(
+            Effect.ignore,
+          );
+        }
+        return;
+      }
     }
+  });
+  const builtinMaxDuration = Effect.gen(function* () {
+    yield* Effect.sleep("10 minutes");
+    if (!hexMode) return;
+    // Hex live dictation has no 10-minute wall-clock cap; idle timeout bounds abandoned sockets.
+    return yield* Effect.never;
   });
   const read = Effect.gen(function* () {
     const pending = yield* Queue.bounded<string | Uint8Array>(2);
@@ -104,20 +192,21 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
       });
     }
   });
-  yield* Effect.raceFirst(read, idle).pipe(
-    Effect.timeoutOrElse({
-      duration: "10 minutes",
-      // The socket read loop is already interrupted here; its writer can no longer send.
-      orElse: () => Effect.void,
-    }),
-    Effect.ignore,
-  );
+  yield* Effect.raceFirst(Effect.raceFirst(read, idle), builtinMaxDuration).pipe(Effect.ignore);
 });
 
 export const speechStreamRouteLayer = Layer.unwrap(
   Effect.gen(function* () {
     const auth = yield* EnvironmentAuth.EnvironmentAuth;
     const speech = yield* SpeechService.SpeechService;
+    const hex = Option.getOrUndefined(yield* Effect.serviceOption(HexService.HexService));
+    const serverSettingsOption = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+    const isHexActive = Option.isSome(serverSettingsOption)
+      ? serverSettingsOption.value.getSettings.pipe(
+          Effect.map((settings) => settings.speechEngine === "hex"),
+          Effect.orElseSucceed(() => false),
+        )
+      : Effect.succeed(false);
     return HttpRouter.add(
       "GET",
       SPEECH_STREAM_PATH,
@@ -130,7 +219,9 @@ export const speechStreamRouteLayer = Layer.unwrap(
         if (!session.success.scopes.includes(AuthOrchestrationOperateScope))
           return HttpServerResponse.empty({ status: 403 });
         const socket = yield* request.upgrade;
-        yield* runSpeechSocket(socket, speech).pipe(Effect.scoped);
+        yield* runSpeechSocket(socket, speech, hex, session.success.sessionId, isHexActive).pipe(
+          Effect.scoped,
+        );
         return HttpServerResponse.empty();
       }),
     );

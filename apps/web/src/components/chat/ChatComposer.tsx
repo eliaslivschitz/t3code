@@ -115,6 +115,7 @@ import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
   type DraftId,
+  bumpComposerDraftGeneration,
   composerFileNeedsReattach,
   composerDraftHasUserContent,
   composerTargetKey,
@@ -2059,6 +2060,30 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             const live = resolveLiveComposerDraftTarget(composerDraftTarget);
             if (live !== null) setComposerDraftPrompt(live, text);
           },
+          appendStoredTail: (tail, expectedTentative) => {
+            const live = resolveLiveComposerDraftTarget(composerDraftTarget);
+            if (live === null) return false;
+            // Never resurrect a deleted thread's draft.
+            if (typeof live !== "string" && readThreadShell(live) === null) return false;
+            const current = readComposerDraftPrompt(live) ?? "";
+            const trimmedTentative = expectedTentative?.trim() ?? "";
+            if (trimmedTentative) {
+              const idx = current.lastIndexOf(trimmedTentative);
+              if (idx >= 0) {
+                const before = current.slice(0, idx);
+                const after = current.slice(idx + trimmedTentative.length);
+                const replaced = tail
+                  ? `${before}${tail}${after}`
+                  : `${before.replace(/\s+$/, "")}${after}`;
+                setComposerDraftPrompt(live, replaced);
+                return true;
+              }
+            }
+            if (!tail) return true;
+            const sep = current && !/\s$/.test(current) && !/^\s/.test(tail) ? " " : "";
+            setComposerDraftPrompt(live, `${current}${sep}${tail}`);
+            return true;
+          },
           // The route, not the draft target: a queued-message edit has a draft id but no route.
           open: () =>
             void (routeKind === "draft" && typeof composerDraftTarget === "string"
@@ -2071,6 +2096,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   params: buildThreadRouteParams(routeThreadRef),
                 })),
         },
+    // Live in-editor streaming applies to thread/draft composers only; question answers use batch.
+    liveEditor: questionAttachmentTarget
+      ? undefined
+      : () => composerEditorRef.current?.liveDictation ?? null,
     readDraft: () => {
       const snapshot = readComposerSnapshot();
       return {
@@ -2430,6 +2459,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           submissionTarget: capturedSubmissionTarget,
           event: undefined,
           onSend: (sendEvent) => {
+            bumpComposerDraftGeneration(queuedOwnerKey);
             capturedDetachedSend(sendEvent, resolvedDispatchMode, submissionIntent, undefined, {
               prompt: transcribedText,
               sendContext: {
@@ -2505,6 +2535,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       submissionTarget,
       event,
       onSend: (sendEvent) => {
+        bumpComposerDraftGeneration(attachmentTargetKey);
         providerInputRejectedRef.current = false;
         onSend(
           sendEvent,
@@ -4274,6 +4305,35 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               message={providerInputSubmissionError ?? composerSubmissionError}
             />
 
+            {speechInput.hexUnrecoveredText ? (
+              <div
+                role="status"
+                className="mx-3 mb-2 flex items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/40 px-3 py-2 text-xs sm:mx-4"
+              >
+                <span className="min-w-0 truncate text-muted-foreground">
+                  {gt`Unfinished Hex dictation: “${{ text: speechInput.hexUnrecoveredText }}”`}
+                </span>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="secondary"
+                    onClick={() => speechInput.resolveHexUnrecovered(true)}
+                  >
+                    <T>Restore</T>
+                  </Button>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => speechInput.resolveHexUnrecovered(false)}
+                  >
+                    <T>Discard</T>
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+
             {speechInput.preview ? (
               // column-reverse pins the scroll to the bottom; the single inner div keeps the text in normal order.
               <div
@@ -4370,6 +4430,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         <ComposerSpeechRecordingPill
                           state={speechInput.state}
                           progress={null}
+                          statusMessage={speechInput.statusMessage}
                           finishShortcutLabel={dictationShortcutLabel}
                           cancelShortcutLabel="Esc"
                           level={speechInput.level}
@@ -4384,6 +4445,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                           state={speechInput.state}
                           shortcutLabel={dictationShortcutLabel}
                           disabled={dictationDisabled}
+                          hexQuickMenu={speechInput.hexQuickMenu}
                           onStart={() => void speechInput.start()}
                         />
                       </>

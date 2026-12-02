@@ -77,6 +77,76 @@ export class CloudSpeechError extends Schema.TaggedError<CloudSpeechError>()(
   }
 }
 
+export const SpeechEngine = Schema.Literals(["builtin", "hex"]);
+export type SpeechEngine = typeof SpeechEngine.Type;
+
+export const DEFAULT_HEX_MODEL = "ivrit_whisper_large_v3_turbo";
+export const DEFAULT_HEX_OTHER_MODEL = "whisper_large_v3_turbo";
+
+export const HEX_LANGUAGES = [
+  "auto",
+  "he",
+  "en",
+  "ar",
+  "ru",
+  "fr",
+  "de",
+  "es",
+  "it",
+  "pt",
+  "uk",
+] as const;
+export const HexLanguage = Schema.Literals(HEX_LANGUAGES);
+export type HexLanguage = typeof HexLanguage.Type;
+
+export const HexModelId = Schema.String.check(
+  Schema.isMinLength(1),
+  Schema.isMaxLength(160),
+  Schema.isPattern(/^[a-z0-9._-]+$/i),
+);
+export type HexModelId = typeof HexModelId.Type;
+
+export const HexPath = Schema.String.check(Schema.isMaxLength(1024));
+export type HexPath = typeof HexPath.Type;
+
+export const HexPhase = Schema.Literals([
+  "idle",
+  "starting",
+  "downloading",
+  "loading",
+  "ready",
+  "failed",
+  "unavailable",
+]);
+export type HexPhase = typeof HexPhase.Type;
+
+export const HexModelEntry = Schema.Struct({
+  id: Schema.String,
+  languages: Schema.Array(Schema.String),
+});
+export type HexModelEntry = typeof HexModelEntry.Type;
+
+export const EnvironmentHexStatus = Schema.Struct({
+  available: Schema.Boolean,
+  phase: HexPhase,
+  message: Schema.String,
+  /** Resolved Hex executable path; omitted unless caller has AuthFilesystemReadScope. */
+  resolvedPath: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  version: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  models: Schema.Array(HexModelEntry),
+  settings: Schema.Struct({
+    speechEngine: SpeechEngine,
+    hexLive: Schema.Boolean,
+    hexLanguage: HexLanguage,
+    hexModel: Schema.String,
+    hexOtherModel: Schema.String,
+    hexOtherModelEnabled: Schema.Boolean,
+    /** Explicit Hex path from settings; omitted unless caller has AuthFilesystemReadScope. */
+    hexPath: Schema.optionalKey(Schema.String),
+  }),
+});
+export type EnvironmentHexStatus = typeof EnvironmentHexStatus.Type;
+
 export const SpeechModelId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(160));
 export type SpeechModelId = typeof SpeechModelId.Type;
 
@@ -223,6 +293,8 @@ export type EnvironmentSpeechState = typeof EnvironmentSpeechState.Type;
 const SupportedSpeechStatus = Schema.Struct({
   supported: Schema.Literal(true),
   state: EnvironmentSpeechState,
+  engine: Schema.optionalKey(SpeechEngine),
+  hexLive: Schema.optionalKey(Schema.Boolean),
   modelId: SpeechModelId,
   model: Schema.String,
   size: Schema.Finite,
@@ -343,10 +415,24 @@ const SPEECH_SAMPLE_RATE = 16_000;
 export const SPEECH_STREAM_MAX_CHUNK_BYTES = SPEECH_SAMPLE_RATE * 4;
 export const SPEECH_STREAM_MAX_QUEUED_BYTES = SPEECH_SAMPLE_RATE * 4 * 5 * 60;
 
+/** Hex live dictation WebSocket protocol constants (16 kHz mono signed 16-bit LE PCM). */
+export const HEX_LIVE_PROTOCOL_VERSION = 1;
+const HEX_LIVE_MAX_STEP_SAMPLES = 256_000;
+export const HEX_LIVE_MAX_STEP_BYTES = HEX_LIVE_MAX_STEP_SAMPLES * 2;
+export const HEX_LIVE_MAX_CLIENT_BUFFERED_BYTES = SPEECH_SAMPLE_RATE * 2 * 60;
+
 export const SpeechStreamCommand = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("start"),
+    mode: Schema.Literal("hex-live"),
+    protocolVersion: Schema.Literal(HEX_LIVE_PROTOCOL_VERSION),
+    clientKey: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(128))),
+  }),
   Schema.Struct({ type: Schema.Literal("start"), options: SpeechTranscriptionOptions }),
   Schema.Struct({ type: Schema.Literal("finish") }),
+  Schema.Struct({ type: Schema.Literal("cancel") }),
 ]);
+export type SpeechStreamCommand = typeof SpeechStreamCommand.Type;
 
 export const SpeechStreamText = Schema.Struct({
   committed: Schema.String,
@@ -355,13 +441,39 @@ export const SpeechStreamText = Schema.Struct({
 export type SpeechStreamText = typeof SpeechStreamText.Type;
 
 export const SpeechStreamEvent = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("ready") }),
+  Schema.Struct({
+    type: Schema.Literal("ready"),
+    mode: Schema.optionalKey(Schema.Literals(["builtin", "hex-live"])),
+    protocolVersion: Schema.optionalKey(Schema.Int),
+    format: Schema.optionalKey(Schema.Literals(["f32le", "pcm16le"])),
+    maxFrameBytes: Schema.optionalKey(Schema.Int),
+    maxUnackedFrames: Schema.optionalKey(Schema.Int),
+    maxRecordingSeconds: Schema.optionalKey(Schema.NullOr(Schema.Int)),
+    sessionId: Schema.optionalKey(Schema.String),
+  }),
   Schema.Struct({
     type: Schema.Literal("update"),
     revision: Schema.Int,
     text: Schema.NullOr(SpeechStreamText),
   }),
-  Schema.Struct({ type: Schema.Literal("finished"), text: Schema.String }),
+  Schema.Struct({
+    type: Schema.Literal("hex-update"),
+    sessionId: Schema.String,
+    seq: Schema.Int,
+    add: Schema.String,
+    tentative: Schema.String,
+    hexMs: Schema.Number,
+    soonMs: Schema.Number,
+    open: Schema.Boolean,
+    quietMs: Schema.Number,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("finished"),
+    text: Schema.String,
+    sessionId: Schema.optionalKey(Schema.String),
+    seq: Schema.optionalKey(Schema.Int),
+    add: Schema.optionalKey(Schema.String),
+  }),
   Schema.Struct({ type: Schema.Literal("error"), message: Schema.String }),
 ]);
 export type SpeechStreamEvent = typeof SpeechStreamEvent.Type;

@@ -12682,5 +12682,11 @@
   "0ee67c40e79362f8": "Arbetsmappen saknas",
   "2df76011417604dd": "Tråden fortsätter i en tom mapp. Konversationen finns kvar här.",
   "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
-  "6837963e9a802a65": "Nuvarande mapp"
+  "6837963e9a802a65": "Nuvarande mapp",
+  "7c82fae4cbf66d41": "Hex live transcription stopped responding.",
+  "bcd430635b6429e3": "This environment does not support Hex live dictation.",
+  "096c6cdd446145fd": "The voice connection closed. Already received text was kept.",
+  "95c87747cce065b0": "Could not connect to Hex live dictation.",
+  "9471ea90b17719fc": "Hex could not keep up with the audio buffer (60s limit). Dictation stopped.",
+  "fa1f2a95112338a9": "Could not finish Hex live dictation."
 }

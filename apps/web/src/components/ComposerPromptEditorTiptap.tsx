@@ -124,6 +124,17 @@ import {
   markAsClipboardEdit,
   markAsCompositionReplace,
 } from "~/composer-undo-grouping";
+import {
+  applyLiveDictationUpdate,
+  cancelLiveDictation,
+  ComposerLiveDictationExtension,
+  finishLiveDictation,
+  getLiveDictationState,
+  isLiveDictationIntermediateTransaction,
+  isLiveDictationTransaction,
+  prepareLiveDictationForUserTransaction,
+  startLiveDictation,
+} from "~/composer-live-dictation";
 import { collectInlineContextIds } from "~/lib/composerContextReferences";
 import { resolveDiffThemeName } from "~/lib/diffRendering";
 import { isRichTextFormattingShortcut } from "~/keybindings";
@@ -178,6 +189,20 @@ export interface ComposerPromptEditorHandle {
     contextIds: string[];
   };
   isCaretOnVisualEdge: (edge: "start" | "end") => boolean;
+  liveDictation?: {
+    readonly start: () => boolean;
+    readonly update: (payload: {
+      readonly add: string;
+      readonly tentative: string;
+    }) => "applied" | "deferred" | false;
+    readonly finish: () => {
+      readonly committed: boolean;
+      readonly text: string;
+      readonly deferred?: boolean;
+    };
+    readonly cancel: () => void;
+    readonly isActive: () => boolean;
+  };
 }
 
 export interface ComposerPromptEditorProps {
@@ -921,8 +946,13 @@ const ComposerUndoGroupingExtension = Extension.create<
     return { previous: null };
   },
   dispatchTransaction({ transaction, next }) {
-    this.storage.previous = groupUndoByChangeKind(transaction, this.storage.previous);
-    next(transaction);
+    if (isLiveDictationTransaction(transaction)) {
+      next(transaction);
+      return;
+    }
+    const prepared = prepareLiveDictationForUserTransaction(this.editor.view, transaction);
+    this.storage.previous = groupUndoByChangeKind(prepared, this.storage.previous);
+    next(prepared);
   },
 });
 
@@ -953,6 +983,7 @@ function createComposerExtensions(richText: boolean) {
     // Ctrl/Cmd+click would node-select and outline the whole line (Wispr Flow holds Ctrl to dictate).
     Paragraph.extend({ selectable: false }),
     ComposerUndoGroupingExtension,
+    ComposerLiveDictationExtension,
     ComposerTextDirectionExtension,
     ComposerMentionExtension,
     ComposerSkillExtension,
@@ -1697,6 +1728,8 @@ function ComposerPromptEditorTiptapInner(
         },
       },
       onUpdate: ({ editor: updated, transaction }) => {
+        // Never publish the transient stripped state while live dictation collapses into one Undo step.
+        if (isLiveDictationIntermediateTransaction(transaction)) return;
         // Undo can restore a chip for a skill or model the environment no longer offers.
         if (!literalText && isHistoryTransaction(transaction)) {
           const stale = skillChipReplacements(
@@ -1712,6 +1745,7 @@ function ComposerPromptEditorTiptapInner(
         handleEditorChange(updated, transaction);
       },
       onSelectionUpdate: ({ editor: updated, transaction }) => {
+        if (isLiveDictationIntermediateTransaction(transaction)) return;
         handleEditorChange(updated, transaction);
       },
     },
@@ -2029,6 +2063,24 @@ function ComposerPromptEditorTiptapInner(
     );
   };
 
+  const pendingImeDictationRef = useRef<{
+    readonly add: string;
+    readonly tentative: string;
+  } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- flushes any Hex live dictation update deferred while an IME composition was open
+  useEffect(() => {
+    if (!editor) return;
+    const dom = editor.view.dom;
+    const onCompositionEnd = () => {
+      const pending = pendingImeDictationRef.current;
+      if (!pending || editor.isDestroyed) return;
+      pendingImeDictationRef.current = null;
+      applyLiveDictationUpdate(editor.view, pending);
+    };
+    dom.addEventListener("compositionend", onCompositionEnd);
+    return () => dom.removeEventListener("compositionend", onCompositionEnd);
+  }, [editor]);
+
   useImperativeHandle(
     editorRef,
     () => ({
@@ -2125,6 +2177,50 @@ function ComposerPromptEditorTiptapInner(
         return edge === "start"
           ? caretRect.top - edgeRect.top < threshold
           : edgeRect.bottom - caretRect.bottom < threshold;
+      },
+      liveDictation: {
+        start: () => {
+          if (!editor || editor.isDestroyed || !editor.isEditable) return false;
+          pendingImeDictationRef.current = null;
+          startLiveDictation(editor.view);
+          return true;
+        },
+        update: (payload) => {
+          if (!editor || editor.isDestroyed) return false;
+          if (editor.view.composing) {
+            const prev = pendingImeDictationRef.current;
+            pendingImeDictationRef.current = {
+              add: [prev?.add, payload.add].filter(Boolean).join(" "),
+              tentative: payload.tentative,
+            };
+            return "deferred";
+          }
+          return applyLiveDictationUpdate(editor.view, payload) ? "applied" : false;
+        },
+        finish: () => {
+          if (!editor || editor.isDestroyed)
+            return { committed: false, text: snapshotRef.current.value, deferred: false };
+          if (editor.view.composing) {
+            return { committed: false, text: snapshotRef.current.value, deferred: true };
+          }
+          if (pendingImeDictationRef.current) {
+            const pending = pendingImeDictationRef.current;
+            pendingImeDictationRef.current = null;
+            applyLiveDictationUpdate(editor.view, pending);
+          }
+          const result = finishLiveDictation(editor.view);
+          const next = readSnapshot();
+          return { committed: result.committed, text: next.value, deferred: false };
+        },
+        cancel: () => {
+          pendingImeDictationRef.current = null;
+          if (!editor || editor.isDestroyed) return;
+          cancelLiveDictation(editor.view);
+        },
+        isActive: () => {
+          if (!editor || editor.isDestroyed) return false;
+          return getLiveDictationState(editor.view).active;
+        },
       },
     }),
     [editor, focusAt, literalText, readSnapshot],

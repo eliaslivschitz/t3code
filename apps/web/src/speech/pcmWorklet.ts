@@ -8,7 +8,8 @@ declare function registerProcessor(name: string, processor: typeof AudioWorkletP
 
 class PcmCaptureProcessor extends AudioWorkletProcessor {
   private readonly resampler = new PcmResampler(sampleRate);
-  private chunk = new Float32Array(8_000);
+  private readonly chunk: Float32Array;
+  private readonly unlimitedDuration: boolean;
   private length = 0;
   private recording = false;
   private flushed = false;
@@ -18,8 +19,21 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
   private level = 0;
   private readonly meterOnly: boolean;
 
-  constructor(options?: { readonly processorOptions?: { readonly meterOnly?: boolean } }) {
+  constructor(options?: {
+    readonly processorOptions?: {
+      readonly meterOnly?: boolean;
+      readonly chunkSamples?: number;
+      readonly unlimitedDuration?: boolean;
+    };
+  }) {
     super();
+    const requestedChunk = options?.processorOptions?.chunkSamples;
+    this.chunk = new Float32Array(
+      typeof requestedChunk === "number" && requestedChunk >= 320 && requestedChunk <= 16_000
+        ? Math.floor(requestedChunk)
+        : 8_000,
+    );
+    this.unlimitedDuration = options?.processorOptions?.unlimitedDuration === true;
     this.meterOnly = options?.processorOptions?.meterOnly === true;
     this.port.onmessage = ({ data }) => {
       if (data === "start") this.recording = true;
@@ -42,7 +56,7 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
 
   private append(pcm: Float32Array) {
     for (const sample of pcm) {
-      if (this.samples === 16_000 * 300) {
+      if (!this.unlimitedDuration && this.samples === 16_000 * 300) {
         this.recording = false;
         // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
         this.port.postMessage("limit");

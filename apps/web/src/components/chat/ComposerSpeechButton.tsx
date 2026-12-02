@@ -1,16 +1,61 @@
 import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
+import { HEX_LANGUAGES, type EnvironmentId, type HexLanguage } from "@t3tools/contracts";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
-import { msg, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { CheckIcon, MicIcon, XIcon } from "lucide-react";
-import { useEffect, useState, type PointerEvent, type ReactElement } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent,
+  type ReactElement,
+} from "react";
 
 import { VoiceInputErrorPill } from "./VoiceInputErrorPill";
 import { VoiceInputPill, VoiceWaveform } from "./VoiceInputPill";
+import { useUpdateEnvironmentSettings } from "~/hooks/useSettings";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
+import {
+  Menu,
+  MenuCheckboxItem,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuRadioItemIndicator,
+  MenuSeparator,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
+} from "../ui/menu";
 import { Spinner } from "../ui/spinner";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+
+export type HexQuickMenuConfig = {
+  readonly environmentId: EnvironmentId;
+  readonly live: boolean;
+  readonly language: HexLanguage;
+  readonly otherModelEnabled: boolean;
+};
+
+const HEX_LANGUAGE_LABELS: Record<HexLanguage, string> = {
+  auto: "Any language",
+  he: "Hebrew",
+  en: "English",
+  ar: "Arabic",
+  ru: "Russian",
+  fr: "French",
+  de: "German",
+  es: "Spanish",
+  it: "Italian",
+  pt: "Portuguese",
+  uk: "Ukrainian",
+};
 
 type DownloadProgress = { downloaded: number; total: number } | null;
 
@@ -125,22 +170,82 @@ export function ComposerSpeechButton(props: {
   disabled?: boolean;
   /** Compact matches the `xs` buttons beside text-field editors. */
   size?: "default" | "compact";
+  hexQuickMenu?: HexQuickMenuConfig | null;
   onStart(): void;
 }) {
   const gt = useGT();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const anchorRef = useRef<HTMLButtonElement | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressOpenedRef = useRef(false);
+  const updateEnvironmentSettings = useUpdateEnvironmentSettings(
+    props.hexQuickMenu?.environmentId ?? null,
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears any pending touch long-press timer on unmount
+  useEffect(
+    () => () => {
+      if (longPressTimerRef.current !== null) window.clearTimeout(longPressTimerRef.current);
+    },
+    [],
+  );
+
   if (props.state.phase !== "idle") return null;
   const label = gt`Start voice input`;
+  const quickMenu = props.hexQuickMenu ?? null;
 
-  return (
+  const clearLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
+  const handlePointerDown = (event: PointerEvent<HTMLButtonElement>) => {
+    keepFocus(event);
+    longPressOpenedRef.current = false;
+    if (!quickMenu || event.pointerType === "mouse") return;
+    clearLongPress();
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTimerRef.current = null;
+      longPressOpenedRef.current = true;
+      setMenuOpen(true);
+    }, 500);
+  };
+
+  const handleContextMenu = (event: MouseEvent<HTMLButtonElement>) => {
+    if (!quickMenu) return;
+    event.preventDefault();
+    setMenuOpen(true);
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (!quickMenu) return;
+    if ((event.shiftKey && event.key === "F10") || event.key === "ContextMenu") {
+      event.preventDefault();
+      setMenuOpen(true);
+    }
+  };
+
+  const button = (
     <ShortcutTooltip label={label} shortcut={props.shortcutLabel}>
       <Button
+        ref={anchorRef}
         type="button"
         size={props.size === "compact" ? "icon-xs" : "icon-sm"}
         variant="ghost"
         aria-label={label}
         disabled={props.disabled}
-        onPointerDown={keepFocus}
+        onPointerDown={handlePointerDown}
+        onPointerUp={clearLongPress}
+        onPointerCancel={clearLongPress}
+        onPointerLeave={clearLongPress}
+        onContextMenu={handleContextMenu}
+        onKeyDown={handleKeyDown}
         onClick={() => {
+          if (longPressOpenedRef.current) {
+            longPressOpenedRef.current = false;
+            return;
+          }
           if (!props.disabled) props.onStart();
         }}
         className="shrink-0"
@@ -149,11 +254,68 @@ export function ComposerSpeechButton(props: {
       </Button>
     </ShortcutTooltip>
   );
+
+  if (!quickMenu) return button;
+
+  return (
+    <>
+      {button}
+      <Menu open={menuOpen} onOpenChange={setMenuOpen}>
+        <MenuPopup anchor={anchorRef} side="top" align="end">
+          <MenuGroup>
+            <MenuGroupLabel>
+              <T>Hex dictation</T>
+            </MenuGroupLabel>
+            <MenuCheckboxItem
+              checked={quickMenu.live}
+              onCheckedChange={(checked) => updateEnvironmentSettings({ hexLive: checked })}
+            >
+              <T>Live dictation</T>
+            </MenuCheckboxItem>
+            <MenuCheckboxItem
+              checked={quickMenu.otherModelEnabled}
+              onCheckedChange={(checked) =>
+                updateEnvironmentSettings({ hexOtherModelEnabled: checked })
+              }
+            >
+              <T>Model for other languages</T>
+            </MenuCheckboxItem>
+          </MenuGroup>
+          <MenuSeparator />
+          <MenuSub>
+            <MenuSubTrigger>
+              {gt`Hex hears: ${{ language: HEX_LANGUAGE_LABELS[quickMenu.language] }}`}
+            </MenuSubTrigger>
+            <MenuSubPopup>
+              <MenuRadioGroup
+                value={quickMenu.language}
+                onValueChange={(value) => {
+                  if (HEX_LANGUAGES.includes(value as HexLanguage)) {
+                    updateEnvironmentSettings({ hexLanguage: value as HexLanguage });
+                  }
+                }}
+              >
+                {HEX_LANGUAGES.map((code) => (
+                  <MenuRadioItem key={code} value={code} closeOnClick>
+                    <span className="flex items-center justify-between gap-3">
+                      {HEX_LANGUAGE_LABELS[code]}
+                      <MenuRadioItemIndicator />
+                    </span>
+                  </MenuRadioItem>
+                ))}
+              </MenuRadioGroup>
+            </MenuSubPopup>
+          </MenuSub>
+        </MenuPopup>
+      </Menu>
+    </>
+  );
 }
 
 export function ComposerSpeechRecordingPill(props: {
   state: VoiceInputState;
   progress: DownloadProgress;
+  statusMessage?: string | null;
   finishShortcutLabel?: string | null;
   cancelShortcutLabel?: string | null;
   level: number;
@@ -187,8 +349,9 @@ export function ComposerSpeechRecordingPill(props: {
   }
   const presentation = resolveSpeechPresentation(props.state, props.progress, m);
   if (!presentation.active) return null;
+  const statusText = props.statusMessage ?? presentation.status;
   const recording = phase === "recording";
-  const starting = phase === "preparing" && props.progress === null;
+  const starting = phase === "preparing" && props.progress === null && !props.statusMessage;
   const showRecordingLayout = starting || recording;
   const trailing = showRecordingLayout || phase === "post-processing";
 
@@ -214,11 +377,11 @@ export function ComposerSpeechRecordingPill(props: {
         )}
         role="status"
         aria-live={recording ? "off" : "polite"}
-        aria-label={presentation.status ?? undefined}
+        aria-label={statusText ?? undefined}
       >
         {showRecordingLayout ? (
           <>
-            {starting && <span className="sr-only">{presentation.status}</span>}
+            {starting && <span className="sr-only">{statusText}</span>}
             <RecordingStatus
               preparing={starting}
               level={starting ? 0 : props.level}
@@ -229,9 +392,7 @@ export function ComposerSpeechRecordingPill(props: {
         ) : (
           <>
             <Spinner aria-hidden size="sm" tone="muted" className="shrink-0" />
-            <span className="min-w-0 truncate text-sm text-muted-foreground">
-              {presentation.status}
-            </span>
+            <span className="min-w-0 truncate text-sm text-muted-foreground">{statusText}</span>
           </>
         )}
       </div>

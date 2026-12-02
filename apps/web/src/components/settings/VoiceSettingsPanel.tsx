@@ -20,7 +20,8 @@ import {
   CLOUD_SPEECH_LABELS,
   CloudSpeechProvider,
   DEFAULT_SPEECH_POST_PROCESSING_PROMPT,
-  type EnvironmentId,
+  EnvironmentId,
+  PRIMARY_LOCAL_ENVIRONMENT_ID,
   type EnvironmentSpeechModel,
   type EnvironmentSpeechStatus,
   type ProjectId,
@@ -80,7 +81,11 @@ import {
   chooseTranscriptCleanup,
   useCleanupGrant,
 } from "../../speech/voiceConsent";
-import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
+import {
+  updateClientSettings,
+  useClientSettings,
+  useEnvironmentSettings,
+} from "../../hooks/useSettings";
 import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
 import {
   getTextGenerationModelOptionsByInstance,
@@ -134,6 +139,7 @@ import { toastManager } from "../ui/toast";
 import { MicrophoneOrderList } from "./MicrophoneOrderList";
 import { MicrophoneTest } from "./MicrophoneTest";
 import { CloudVoiceConfiguration } from "./CloudVoiceConfiguration";
+import { HexVoiceSettings, SpeechEngineRow } from "./HexVoiceSettings";
 import { ModelBenchmarks, orderSpeechLanguages } from "./SpeechModelComparison";
 import { languageLabel, SpeechLanguageSelect } from "./SpeechLanguageSelect";
 import { filterSpeechModels, type SpeechModelSort } from "./speechModelBrowser";
@@ -1361,7 +1367,15 @@ export function VoiceSettingsPanel() {
   const { environments } = useEnvironments();
   const [microphones, setMicrophones] = useState<BrowserMicrophone[]>([]);
   const prepared = destination.cloudProvider ? null : destination.prepared;
-  const catalog = useVoiceModels(prepared);
+  const environmentSpeechEngine = useEnvironmentSettings(
+    destination.environmentId ?? EnvironmentId.make(PRIMARY_LOCAL_ENVIRONMENT_ID),
+    (envSettings) => envSettings.speechEngine,
+  );
+  const hexEngineSelected =
+    prepared !== null &&
+    destination.hexVoiceSupported === true &&
+    environmentSpeechEngine === "hex";
+  const catalog = useVoiceModels(hexEngineSelected ? null : prepared);
 
   const microphoneRefreshId = useRef(0);
   const refreshMicrophones = useStableCallback(async () => {
@@ -1431,8 +1445,9 @@ export function VoiceSettingsPanel() {
   const chosenUnsupported =
     !destination.cloudProvider &&
     chosenEnvironment?.serverConfig != null &&
-    chosenEnvironment.serverConfig.environment.capabilities.voiceTranscription !== true;
-  const model = prepared && modelStatus?.supported ? modelStatus : null;
+    chosenEnvironment.serverConfig.environment.capabilities.voiceTranscription !== true &&
+    chosenEnvironment.serverConfig.environment.capabilities.hexVoice !== true;
+  const model = !hexEngineSelected && prepared && modelStatus?.supported ? modelStatus : null;
 
   return (
     <SettingsPageContainer
@@ -1696,14 +1711,21 @@ export function VoiceSettingsPanel() {
             close={() => setPendingCloud(null)}
           />
         )}
-        {!destination.cloudProvider && !destination.device && catalog.loading ? (
+        {prepared && destination.hexVoiceSupported ? (
+          <SpeechEngineRow prepared={prepared} speechEngine={environmentSpeechEngine} />
+        ) : null}
+        {hexEngineSelected && prepared ? <HexVoiceSettings prepared={prepared} /> : null}
+        {!hexEngineSelected &&
+        !destination.cloudProvider &&
+        !destination.device &&
+        catalog.loading ? (
           <SettingsRow
             title={gt`Language`}
             description={gt`Checking which languages the model supports…`}
             control={<Skeleton shape="card" className="h-8 w-40 sm:h-7" />}
           />
         ) : null}
-        {(model || destination.cloudProvider || destination.device) && (
+        {!hexEngineSelected && (model || destination.cloudProvider || destination.device) && (
           <SettingsRow
             {...setting("speech-language")}
             title={gt`Language`}
@@ -1751,47 +1773,51 @@ export function VoiceSettingsPanel() {
             }
           />
         ) : null}
-        <SettingsRow
-          {...setting("speech-silence-filtering")}
-          title={gt`Silence filtering`}
-          description={
-            destination.device
-              ? gt`Apple Speech handles silence itself.`
-              : destination.cloudProvider === "openai"
-                ? gt`OpenAI handles silence itself.`
-                : gt`Skip silence and background noise before transcribing.`
-          }
-          control={
-            <Switch
-              aria-label={gt`Silence filtering`}
-              disabled={destination.device || destination.cloudProvider === "openai"}
-              checked={settings.speechSilenceFiltering}
-              onCheckedChange={(checked) =>
-                void updateClientSettings({ speechSilenceFiltering: checked })
+        {!hexEngineSelected && (
+          <>
+            <SettingsRow
+              {...setting("speech-silence-filtering")}
+              title={gt`Silence filtering`}
+              description={
+                destination.device
+                  ? gt`Apple Speech handles silence itself.`
+                  : destination.cloudProvider === "openai"
+                    ? gt`OpenAI handles silence itself.`
+                    : gt`Skip silence and background noise before transcribing.`
+              }
+              control={
+                <Switch
+                  aria-label={gt`Silence filtering`}
+                  disabled={destination.device || destination.cloudProvider === "openai"}
+                  checked={settings.speechSilenceFiltering}
+                  onCheckedChange={(checked) =>
+                    void updateClientSettings({ speechSilenceFiltering: checked })
+                  }
+                />
               }
             />
-          }
-        />
-        <SettingsRow
-          {...setting("remove-filler-words")}
-          title={gt`Remove filler words`}
-          description={
-            destination.device
-              ? gt`Not available with Apple Speech.`
-              : gt`Drop “um” and “uh” from transcripts.`
-          }
-          control={
-            <Switch
-              aria-label={gt`Remove filler words`}
-              disabled={destination.device}
-              checked={settings.speechRemoveFillerWords}
-              onCheckedChange={(checked) =>
-                void updateClientSettings({ speechRemoveFillerWords: checked })
+            <SettingsRow
+              {...setting("remove-filler-words")}
+              title={gt`Remove filler words`}
+              description={
+                destination.device
+                  ? gt`Not available with Apple Speech.`
+                  : gt`Drop “um” and “uh” from transcripts.`
+              }
+              control={
+                <Switch
+                  aria-label={gt`Remove filler words`}
+                  disabled={destination.device}
+                  checked={settings.speechRemoveFillerWords}
+                  onCheckedChange={(checked) =>
+                    void updateClientSettings({ speechRemoveFillerWords: checked })
+                  }
+                />
               }
             />
-          }
-        />
-        {prepared ? (
+          </>
+        )}
+        {!hexEngineSelected && prepared ? (
           <SpeechModelBrowser
             key={prepared.environmentId}
             prepared={prepared}
@@ -1803,7 +1829,9 @@ export function VoiceSettingsPanel() {
             projectName={project?.title ?? null}
           />
         ) : null}
-        {prepared && <AdvancedSpeechSettings prepared={prepared} catalog={catalog} />}
+        {!hexEngineSelected && prepared && (
+          <AdvancedSpeechSettings prepared={prepared} catalog={catalog} />
+        )}
       </SettingsSection>
 
       <SettingsSection id="voice-dictionary" title={gt`Dictionary`}>

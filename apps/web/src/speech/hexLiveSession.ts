@@ -1,0 +1,787 @@
+import {
+  getEnvironmentSpeechStreamUrl,
+  openHexLiveStream,
+  type HexLiveUpdate,
+  type VoiceInputState,
+} from "@t3tools/client-runtime/voice-input";
+import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import { useEffect, useSyncExternalStore } from "react";
+import { msg } from "gt-react";
+
+import { getComposerDraftGeneration } from "~/composerDraftStore";
+import { m } from "../i18n/messages";
+import { chooseRecordingMicrophone } from "./browserMicrophones";
+import workletUrl from "./pcmWorklet.ts?worker&url";
+import { requestMicrophone } from "./requestMicrophone";
+import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
+import { bindAudioGrant } from "./voiceConsent";
+
+/** 100ms chunks at 16 kHz keep first-word latency low in Hex Live mode. */
+const HEX_LIVE_WORKLET_CHUNK_SAMPLES = 1_600;
+const HEX_JOURNAL_PREFIX = "t3.hex.live.journal.v1.";
+
+export type HexLiveEditorBridge = {
+  readonly start: () => boolean;
+  readonly update: (payload: {
+    readonly add: string;
+    readonly tentative: string;
+  }) => "applied" | "deferred" | false;
+  readonly finish: () => {
+    readonly committed: boolean;
+    readonly text: string;
+    readonly deferred?: boolean;
+  };
+  readonly cancel: () => void;
+  readonly isActive: () => boolean;
+};
+
+export type HexLiveTarget = {
+  readonly ownerKey: string;
+  readonly isEditorLive: () => boolean;
+  readonly getEditorBridge: () => HexLiveEditorBridge | null;
+  readonly readDraftText: () => string | null;
+  /** Reconciles late tail text into the stored draft (replacing any previously published tentative text). */
+  readonly appendStoredTail: (tail: string, expectedTentative?: string) => boolean;
+};
+
+export type HexLiveSessionSnapshot = {
+  readonly state: VoiceInputState;
+  readonly ownerKey: string | null;
+  readonly recordingStartedAt: number | null;
+  readonly statusMessage: string | null;
+};
+
+type JournalEntry = {
+  readonly sessionId: string;
+  readonly seq: number;
+  readonly generation: number;
+  readonly text: string;
+};
+
+const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
+const IDLE_SNAPSHOT: HexLiveSessionSnapshot = {
+  state: IDLE_STATE,
+  ownerKey: null,
+  recordingStartedAt: null,
+  statusMessage: null,
+};
+
+function readJournal(ownerKey: string): JournalEntry | null {
+  try {
+    const raw = window.localStorage.getItem(HEX_JOURNAL_PREFIX + ownerKey);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<JournalEntry>;
+    if (
+      typeof parsed.sessionId === "string" &&
+      typeof parsed.seq === "number" &&
+      typeof parsed.generation === "number" &&
+      typeof parsed.text === "string" &&
+      parsed.text.trim().length > 0
+    ) {
+      return parsed as JournalEntry;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writeJournal(ownerKey: string, entry: JournalEntry | null): void {
+  try {
+    if (entry && entry.text.trim().length > 0) {
+      window.localStorage.setItem(HEX_JOURNAL_PREFIX + ownerKey, JSON.stringify(entry));
+    } else {
+      window.localStorage.removeItem(HEX_JOURNAL_PREFIX + ownerKey);
+    }
+  } catch {
+    // Storage full or unavailable; live dictation continues normally.
+  }
+}
+
+export function readUnrecoveredHexDictation(ownerKey: string): string | null {
+  const entry = readJournal(ownerKey);
+  if (!entry) return null;
+  // Never resurrect text from a cleared or deleted draft generation.
+  if (entry.generation !== getComposerDraftGeneration(ownerKey)) {
+    writeJournal(ownerKey, null);
+    return null;
+  }
+  return entry.text;
+}
+
+export function clearUnrecoveredHexDictation(ownerKey: string): void {
+  writeJournal(ownerKey, null);
+}
+
+type ActiveRun = {
+  readonly target: HexLiveTarget;
+  readonly generation: number;
+  readonly abortController: AbortController;
+  stream: ReturnType<typeof openHexLiveStream> | null;
+  mediaStream: MediaStream | null;
+  audioContext: AudioContext | null;
+  worklet: AudioWorkletNode | null;
+  workletStopped: { readonly resolve: () => void } | null;
+  earlyChunks: Float32Array[];
+  captureStopped: boolean;
+  ending: "finish" | "cancel" | null;
+  sendState: "idle" | "draining" | "submitted";
+  pendingSubmit: ((text: string) => void) | null;
+  sessionId: string;
+  lastSeq: number;
+  committedText: string;
+  publishedCommittedLen: number;
+  lastTentative: string;
+  publishedTentative: string;
+  editorStarted: boolean;
+  finishPromise: Promise<void> | null;
+};
+
+type SessionKey = {
+  readonly prepared: PreparedConnection;
+  readonly grantId: string;
+};
+
+function joinText(a: string, b: string): string {
+  const left = a.trim();
+  const right = b.trim();
+  if (!left) return right;
+  if (!right) return left;
+  return `${left} ${right}`;
+}
+
+export class HexLiveSession {
+  readonly key: SessionKey;
+  private readonly hasAudioConsent: () => boolean;
+  private run: ActiveRun | null = null;
+  private snapshot: HexLiveSessionSnapshot = IDLE_SNAPSHOT;
+  private level = 0;
+  private readonly listeners = new Set<() => void>();
+  private readonly levelListeners = new Set<() => void>();
+  private disposed = false;
+
+  constructor(key: SessionKey) {
+    this.key = key;
+    this.hasAudioConsent = bindAudioGrant(key.grantId);
+  }
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  readonly getSnapshot = (): HexLiveSessionSnapshot => this.snapshot;
+
+  readonly subscribeLevel = (listener: () => void): (() => void) => {
+    this.levelListeners.add(listener);
+    return () => this.levelListeners.delete(listener);
+  };
+
+  readonly getLevel = (): number => this.level;
+
+  get activeOwnerKey(): string | null {
+    return this.run?.target.ownerKey ?? null;
+  }
+
+  get state(): VoiceInputState {
+    return this.snapshot.state;
+  }
+
+  private publish(next: HexLiveSessionSnapshot): void {
+    this.snapshot = next;
+    for (const listener of this.listeners) listener();
+  }
+
+  private publishLevel(next: number): void {
+    if (next === this.level) return;
+    this.level = next;
+    for (const listener of this.levelListeners) listener();
+  }
+
+  private cleanupAudio(run: ActiveRun): void {
+    run.captureStopped = true;
+    run.worklet?.disconnect();
+    run.worklet?.port.close();
+    run.worklet = null;
+    run.mediaStream?.getTracks().forEach((track) => track.stop());
+    run.mediaStream = null;
+    void run.audioContext?.close();
+    run.audioContext = null;
+    run.workletStopped?.resolve();
+    run.workletStopped = null;
+    run.earlyChunks = [];
+    this.publishLevel(0);
+  }
+
+  private async stopCaptureGracefully(run: ActiveRun): Promise<void> {
+    if (run.captureStopped) return;
+    run.captureStopped = true;
+    const worklet = run.worklet;
+    if (!worklet) {
+      this.cleanupAudio(run);
+      return;
+    }
+    const stopped = new Promise<void>((resolve) => {
+      run.workletStopped = { resolve };
+    });
+    const timeout = window.setTimeout(() => run.workletStopped?.resolve(), 1_500);
+    try {
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
+      worklet.port.postMessage("stop");
+      await stopped;
+    } finally {
+      window.clearTimeout(timeout);
+      this.cleanupAudio(run);
+    }
+  }
+
+  private handleStreamUpdate(run: ActiveRun, update: HexLiveUpdate): void {
+    if (this.run !== run || run.ending === "cancel") return;
+    run.sessionId = update.sessionId;
+    run.lastSeq = update.seq;
+
+    const add = update.add.trim();
+    const tentative = update.tentative.trim();
+    if (add) {
+      run.committedText = joinText(run.committedText, add);
+    }
+    run.lastTentative = tentative;
+
+    const unpublishedAdd = run.committedText.slice(run.publishedCommittedLen).trim();
+    const bridge = run.target.isEditorLive() ? run.target.getEditorBridge() : null;
+    if (bridge && getComposerDraftGeneration(run.target.ownerKey) === run.generation) {
+      if (!run.editorStarted && (unpublishedAdd || tentative)) {
+        run.editorStarted = bridge.start();
+      }
+      if (run.editorStarted && bridge.isActive()) {
+        const result = bridge.update({ add: unpublishedAdd, tentative });
+        if (result === "applied") {
+          run.publishedCommittedLen = run.committedText.length;
+          run.publishedTentative = tentative;
+          writeJournal(run.target.ownerKey, null);
+          return;
+        }
+      }
+    }
+
+    // Editor unavailable, rebuilt without active dictation state, or IME-deferred:
+    // keep unpublished text in the journal until the editor or store confirms the write.
+    const unrecovered = joinText(unpublishedAdd, tentative);
+    writeJournal(run.target.ownerKey, {
+      sessionId: run.sessionId,
+      seq: run.lastSeq,
+      generation: run.generation,
+      text: unrecovered,
+    });
+  }
+
+  private handleStreamError(run: ActiveRun, error: Error): void {
+    if (this.run !== run || run.ending === "cancel") return;
+    run.abortController.abort();
+    run.stream?.cancel();
+    run.stream = null;
+    this.cleanupAudio(run);
+    run.pendingSubmit = null;
+    run.sendState = "idle";
+
+    // Preserve everything already received (including tentative) in the editor or stored draft.
+    const generationValid = getComposerDraftGeneration(run.target.ownerKey) === run.generation;
+    if (generationValid) {
+      const bridge = run.target.isEditorLive() ? run.target.getEditorBridge() : null;
+      if (bridge && run.editorStarted && bridge.isActive()) {
+        const finalized = bridge.finish();
+        if (!finalized.deferred) {
+          run.publishedTentative = "";
+          writeJournal(run.target.ownerKey, null);
+        }
+      } else {
+        const unpublished = joinText(
+          run.committedText.slice(run.publishedCommittedLen),
+          run.lastTentative,
+        );
+        if (unpublished && run.target.appendStoredTail(unpublished, run.publishedTentative)) {
+          run.publishedCommittedLen = run.committedText.length;
+          run.publishedTentative = "";
+          writeJournal(run.target.ownerKey, null);
+        }
+      }
+    } else {
+      writeJournal(run.target.ownerKey, null);
+    }
+
+    this.run = null;
+    this.publish({
+      state: {
+        phase: "error",
+        error: error.message || m(msg("Hex live dictation failed.")),
+        errorAction: "retry",
+        errorCode: "transcription-failed",
+      },
+      ownerKey: run.target.ownerKey,
+      recordingStartedAt: null,
+      statusMessage: null,
+    });
+  }
+
+  async start(target: HexLiveTarget): Promise<void> {
+    if (this.disposed) return;
+    if (this.run) return;
+    if (!this.hasAudioConsent()) {
+      this.publish({
+        state: {
+          phase: "error",
+          error: m(msg("Voice consent is required in Settings → Voice.")),
+          errorAction: "settings",
+          errorCode: "unavailable",
+        },
+        ownerKey: target.ownerKey,
+        recordingStartedAt: null,
+        statusMessage: null,
+      });
+      return;
+    }
+
+    const abortController = new AbortController();
+    const generation = getComposerDraftGeneration(target.ownerKey);
+    const run: ActiveRun = {
+      target,
+      generation,
+      abortController,
+      stream: null,
+      mediaStream: null,
+      audioContext: null,
+      worklet: null,
+      workletStopped: null,
+      earlyChunks: [],
+      captureStopped: false,
+      ending: null,
+      sendState: "idle",
+      pendingSubmit: null,
+      sessionId: "",
+      lastSeq: 0,
+      committedText: "",
+      publishedCommittedLen: 0,
+      lastTentative: "",
+      publishedTentative: "",
+      editorStarted: false,
+      finishPromise: null,
+    };
+    this.run = run;
+
+    // Anchor live dictation range immediately at current cursor/selection before mic finishes opening.
+    const initialBridge = target.isEditorLive() ? target.getEditorBridge() : null;
+    if (initialBridge) {
+      run.editorStarted = initialBridge.start();
+    }
+
+    this.publish({
+      state: { phase: "preparing", error: null, errorAction: null },
+      ownerKey: target.ownerKey,
+      recordingStartedAt: null,
+      statusMessage: m(msg("Preparing Hex…")),
+    });
+
+    try {
+      const [wsUrl, microphoneId] = await Promise.all([
+        runEnvironmentSpeech(getEnvironmentSpeechStreamUrl(this.key.prepared), {
+          signal: abortController.signal,
+        }),
+        Promise.resolve(chooseRecordingMicrophone()),
+      ]);
+      abortController.signal.throwIfAborted();
+
+      const media = await requestMicrophone(microphoneId, abortController.signal);
+      if (abortController.signal.aborted || this.run !== run) {
+        media.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      run.mediaStream = media;
+
+      const context = new AudioContext();
+      run.audioContext = context;
+      await context.audioWorklet.addModule(workletUrl);
+      abortController.signal.throwIfAborted();
+
+      const node = new AudioWorkletNode(context, "t3-pcm-capture", {
+        channelCount: 1,
+        processorOptions: {
+          chunkSamples: HEX_LIVE_WORKLET_CHUNK_SAMPLES,
+          unlimitedDuration: true,
+        },
+      });
+      run.worklet = node;
+
+      let streamReady = false;
+      const stream = openHexLiveStream({
+        url: wsUrl,
+        clientKey: this.key.grantId,
+        signal: abortController.signal,
+        canSend: this.hasAudioConsent,
+        onReady: (sessionId) => {
+          if (this.run !== run) return;
+          streamReady = true;
+          run.sessionId = sessionId;
+          for (const chunk of run.earlyChunks) stream.feedFloat32(chunk);
+          run.earlyChunks = [];
+          if (run.ending === null) {
+            this.publish({
+              state: { phase: "recording", error: null, errorAction: null },
+              ownerKey: run.target.ownerKey,
+              recordingStartedAt: this.snapshot.recordingStartedAt ?? Date.now(),
+              statusMessage: null,
+            });
+          }
+        },
+        onUpdate: (update) => this.handleStreamUpdate(run, update),
+        onQuietLimit: () => {
+          if (this.run === run && run.ending === null) {
+            void this.stop();
+          }
+        },
+        onError: (error) => this.handleStreamError(run, error),
+      });
+      run.stream = stream;
+
+      node.port.onmessage = ({
+        data,
+      }: MessageEvent<Float32Array<ArrayBuffer> | number | "stopped" | "limit">) => {
+        if (abortController.signal.aborted || this.run !== run) return;
+        if (data === "stopped") {
+          run.workletStopped?.resolve();
+          return;
+        }
+        if (typeof data === "number") {
+          this.publishLevel(data);
+          return;
+        }
+        if (data === "limit") return;
+        if (streamReady) stream.feedFloat32(data);
+        else run.earlyChunks.push(data);
+      };
+      node.onprocessorerror = () => {
+        this.handleStreamError(run, new Error(m(msg("Microphone processing failed."))));
+      };
+      for (const track of media.getTracks()) {
+        track.addEventListener(
+          "ended",
+          () => {
+            if (this.run === run && run.ending === null) {
+              this.handleStreamError(run, new Error(m(msg("The microphone disconnected."))));
+            }
+          },
+          { once: true },
+        );
+      }
+
+      context.createMediaStreamSource(media).connect(node);
+      node.connect(context.destination);
+      await context.resume();
+      abortController.signal.throwIfAborted();
+
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
+      node.port.postMessage("start");
+
+      // Show listening state right away if Hex was already warm and responded, or stay in preparing until ready.
+      if (streamReady && run.ending === null) {
+        this.publish({
+          state: { phase: "recording", error: null, errorAction: null },
+          ownerKey: run.target.ownerKey,
+          recordingStartedAt: Date.now(),
+          statusMessage: null,
+        });
+      }
+    } catch (error) {
+      if (this.run !== run) return;
+      run.abortController.abort();
+      run.stream?.cancel();
+      run.stream = null;
+      this.cleanupAudio(run);
+      if (run.editorStarted) {
+        const bridge = run.target.isEditorLive() ? run.target.getEditorBridge() : null;
+        bridge?.cancel();
+      }
+      this.run = null;
+      if (run.ending === "cancel" || abortController.signal.aborted) {
+        this.publish(IDLE_SNAPSHOT);
+        return;
+      }
+      const message =
+        error instanceof Error && error.message
+          ? error.message
+          : m(msg("Could not start Hex live dictation."));
+      this.publish({
+        state: {
+          phase: "error",
+          error: message,
+          errorAction: "retry",
+          errorCode: "start-failed",
+        },
+        ownerKey: target.ownerKey,
+        recordingStartedAt: null,
+        statusMessage: null,
+      });
+    }
+  }
+
+  /** Stops the microphone, drains the final phrase from Hex, collapses Undo cleanly, and leaves the draft. */
+  stop(): Promise<void> {
+    const run = this.run;
+    if (!run) return Promise.resolve();
+    if (run.finishPromise) return run.finishPromise;
+    if (run.ending === "cancel") return Promise.resolve();
+
+    run.ending = "finish";
+    const isCancelled = () => run.ending === "cancel";
+    this.publish({
+      state: { phase: "transcribing", error: null, errorAction: null },
+      ownerKey: run.target.ownerKey,
+      recordingStartedAt: null,
+      statusMessage: m(msg("Finishing…")),
+    });
+
+    run.finishPromise = (async () => {
+      await this.stopCaptureGracefully(run);
+      if (this.run !== run || isCancelled()) return;
+
+      let finalAdd = "";
+      try {
+        if (run.stream) {
+          const drained = await run.stream.finish();
+          finalAdd = drained.add.trim();
+        }
+      } catch (error) {
+        // Error handler already preserved received text & cleared pendingSubmit.
+        if (this.run === run) {
+          this.handleStreamError(
+            run,
+            error instanceof Error ? error : new Error(m(msg("Could not finish dictation."))),
+          );
+        }
+        return;
+      }
+
+      if (this.run !== run || isCancelled()) return;
+
+      if (finalAdd) {
+        run.committedText = joinText(run.committedText, finalAdd);
+      }
+      run.lastTentative = "";
+
+      const generationValid = getComposerDraftGeneration(run.target.ownerKey) === run.generation;
+      const unpublished = run.committedText.slice(run.publishedCommittedLen).trim();
+      let confirmedDraftText: string | null = null;
+      let writeConfirmed = false;
+
+      if (generationValid) {
+        const bridge = run.target.isEditorLive() ? run.target.getEditorBridge() : null;
+        const bridgeHasActivePlugin = bridge !== null && run.editorStarted && bridge.isActive();
+        if (bridge && (!run.editorStarted || bridgeHasActivePlugin)) {
+          if (!run.editorStarted && unpublished) {
+            run.editorStarted = bridge.start();
+          }
+          if (run.editorStarted && bridge.isActive()) {
+            const updateResult = unpublished
+              ? bridge.update({ add: unpublished, tentative: "" })
+              : "applied";
+            const finalized = bridge.finish();
+            if (updateResult === "applied" && !finalized.deferred) {
+              run.publishedCommittedLen = run.committedText.length;
+              run.publishedTentative = "";
+              confirmedDraftText = finalized.text;
+              writeConfirmed = true;
+              writeJournal(run.target.ownerKey, null);
+            } else {
+              // Keep journal intact when IME composition prevented committing the tail.
+              writeJournal(run.target.ownerKey, {
+                sessionId: run.sessionId,
+                seq: run.lastSeq,
+                generation: run.generation,
+                text: unpublished,
+              });
+            }
+          } else if (!unpublished && !run.publishedTentative) {
+            confirmedDraftText = run.target.readDraftText() ?? "";
+            writeConfirmed = true;
+            writeJournal(run.target.ownerKey, null);
+          } else {
+            writeConfirmed = run.target.appendStoredTail(unpublished, run.publishedTentative);
+            if (writeConfirmed) {
+              run.publishedCommittedLen = run.committedText.length;
+              run.publishedTentative = "";
+              confirmedDraftText = run.target.readDraftText();
+              writeJournal(run.target.ownerKey, null);
+            }
+          }
+        } else {
+          // Editor switched away (or rebuilt without active dictation state on return):
+          // reconcile any published tentative text + final tail against the stored draft.
+          const needsWrite = Boolean(unpublished || run.publishedTentative);
+          writeConfirmed = needsWrite
+            ? run.target.appendStoredTail(unpublished, run.publishedTentative)
+            : true;
+          if (writeConfirmed) {
+            run.publishedCommittedLen = run.committedText.length;
+            run.publishedTentative = "";
+            confirmedDraftText = run.target.readDraftText();
+            writeJournal(run.target.ownerKey, null);
+          } else if (unpublished) {
+            writeJournal(run.target.ownerKey, {
+              sessionId: run.sessionId,
+              seq: run.lastSeq,
+              generation: run.generation,
+              text: unpublished,
+            });
+          }
+        }
+      } else {
+        writeJournal(run.target.ownerKey, null);
+      }
+
+      const submit = run.pendingSubmit;
+      const shouldSubmit =
+        run.sendState === "draining" &&
+        submit !== null &&
+        writeConfirmed &&
+        confirmedDraftText !== null &&
+        getComposerDraftGeneration(run.target.ownerKey) === run.generation;
+
+      if (shouldSubmit) {
+        run.sendState = "submitted";
+      }
+      run.pendingSubmit = null;
+      this.run = null;
+      this.publish(IDLE_SNAPSHOT);
+
+      if (shouldSubmit && submit && confirmedDraftText !== null) {
+        submit(confirmedDraftText);
+      }
+    })();
+
+    return run.finishPromise;
+  }
+
+  /** Atomic Send while dictating: closes mic, drains tail, confirms draft write, and submits once. */
+  queueSubmission(ownerKey: string, submit: (text: string) => void): boolean {
+    const run = this.run;
+    if (!run || run.target.ownerKey !== ownerKey || run.ending === "cancel") return false;
+    if (run.sendState !== "idle") return true; // Ignore duplicate Send clicks while draining/submitted.
+    run.sendState = "draining";
+    run.pendingSubmit = submit;
+    void this.stop();
+    return true;
+  }
+
+  /** Cancels active dictation: closes mic, removes only dictation-owned text, restores replaced selection. */
+  cancel(): void {
+    const run = this.run;
+    if (!run) {
+      if (this.snapshot.state.phase === "error") {
+        this.publish(IDLE_SNAPSHOT);
+      }
+      return;
+    }
+    run.ending = "cancel";
+    run.pendingSubmit = null;
+    run.sendState = "idle";
+    run.abortController.abort();
+    run.stream?.cancel();
+    this.cleanupAudio(run);
+    if (run.editorStarted && run.target.isEditorLive()) {
+      run.target.getEditorBridge()?.cancel();
+    }
+    writeJournal(run.target.ownerKey, null);
+    this.run = null;
+    this.publish(IDLE_SNAPSHOT);
+  }
+
+  /** Thread switched away: closes mic immediately and finishes draining tail to the original draft. */
+  onOwnerChanged(previousOwnerKey: string): void {
+    const run = this.run;
+    if (!run || run.target.ownerKey !== previousOwnerKey) return;
+    if (run.ending === null) {
+      void this.stop();
+    }
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.cancel();
+    this.listeners.clear();
+    this.levelListeners.clear();
+  }
+}
+
+const hexSessions = new Map<HexLiveSession, number>();
+const hexRegistryListeners = new Set<() => void>();
+
+function sameHexKey(session: HexLiveSession, key: SessionKey): boolean {
+  return session.key.prepared === key.prepared && session.key.grantId === key.grantId;
+}
+
+function findHexSession(key: SessionKey): HexLiveSession | null {
+  for (const session of hexSessions.keys()) if (sameHexKey(session, key)) return session;
+  return null;
+}
+
+function retainHexLiveSession(key: SessionKey): () => void {
+  const session = findHexSession(key) ?? new HexLiveSession(key);
+  hexSessions.set(session, (hexSessions.get(session) ?? 0) + 1);
+  for (const listener of hexRegistryListeners) listener();
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const count = (hexSessions.get(session) ?? 1) - 1;
+    if (count > 0) {
+      hexSessions.set(session, count);
+      return;
+    }
+    hexSessions.delete(session);
+    session.dispose();
+    for (const listener of hexRegistryListeners) listener();
+  };
+}
+
+function subscribeHexRegistry(listener: () => void): () => void {
+  hexRegistryListeners.add(listener);
+  return () => hexRegistryListeners.delete(listener);
+}
+
+const noSubscription = () => () => {};
+
+export function useRetainedHexLiveSession(input: {
+  readonly enabled: boolean;
+  readonly prepared: PreparedConnection | null;
+  readonly grantId: string | null;
+}): HexLiveSession | null {
+  const { enabled, prepared, grantId } = input;
+  const ready = enabled && prepared !== null && grantId !== null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retains the shared Hex live session for this destination while mounted
+  useEffect(() => {
+    if (!ready || !prepared || !grantId || typeof navigator === "undefined") return;
+    return retainHexLiveSession({ prepared, grantId });
+  }, [ready, prepared, grantId]);
+  return useSyncExternalStore(subscribeHexRegistry, () =>
+    ready && prepared && grantId ? findHexSession({ prepared, grantId }) : null,
+  );
+}
+
+export function useHexLiveSessionSnapshot(session: HexLiveSession | null): HexLiveSessionSnapshot {
+  return useSyncExternalStore(
+    session?.subscribe ?? noSubscription,
+    session ? session.getSnapshot : () => IDLE_SNAPSHOT,
+  );
+}
+
+export function useHexLiveSessionLevel(
+  session: HexLiveSession | null,
+  ownerKey: string | null,
+): number {
+  const owns = useSyncExternalStore(
+    session?.subscribe ?? noSubscription,
+    () => session !== null && ownerKey !== null && session.activeOwnerKey === ownerKey,
+  );
+  return useSyncExternalStore(owns && session ? session.subscribeLevel : noSubscription, () =>
+    owns && session ? session.getLevel() : 0,
+  );
+}

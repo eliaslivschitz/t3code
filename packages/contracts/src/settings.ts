@@ -56,9 +56,15 @@ import {
 import { PullRequestMergeMethod } from "./pullRequest.ts";
 import {
   CloudSpeechModelId,
+  DEFAULT_HEX_MODEL,
+  DEFAULT_HEX_OTHER_MODEL,
+  HexLanguage,
+  HexModelId,
+  HexPath,
   SpeechAcceleration,
   SpeechCorrectionCue,
   SpeechCustomWords,
+  SpeechEngine,
   SpeechLanguage,
   SpeechModelUnloadTimeout,
   SpeechPostProcessingPromptSettings,
@@ -1471,6 +1477,15 @@ export const ServerSettings = Schema.Struct({
   cloudSpeechCredentials: CloudSpeechCredentials.pipe(
     Schema.withDecodingDefault(Effect.succeed({ openai: "", xai: "", openrouter: "" })),
   ),
+  speechEngine: SpeechEngine.pipe(Schema.withDecodingDefault(Effect.succeed("builtin" as const))),
+  hexLive: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  hexLanguage: HexLanguage.pipe(Schema.withDecodingDefault(Effect.succeed("auto" as const))),
+  hexModel: HexModelId.pipe(Schema.withDecodingDefault(Effect.succeed(DEFAULT_HEX_MODEL))),
+  hexOtherModel: HexModelId.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_HEX_OTHER_MODEL)),
+  ),
+  hexOtherModelEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  hexPath: HexPath.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   speechModelId: Schema.String.pipe(
     Schema.withDecodingDefault(Effect.succeed("handy-computer/parakeet-unified-en-0.6b-gguf")),
   ),
@@ -1951,6 +1966,13 @@ export const ServerSettingsPatch = Schema.Struct({
       openrouter: Schema.optionalKey(SettingsSecretValue),
     }),
   ),
+  speechEngine: Schema.optionalKey(SpeechEngine),
+  hexLive: Schema.optionalKey(Schema.Boolean),
+  hexLanguage: Schema.optionalKey(HexLanguage),
+  hexModel: Schema.optionalKey(HexModelId),
+  hexOtherModel: Schema.optionalKey(HexModelId),
+  hexOtherModelEnabled: Schema.optionalKey(Schema.Boolean),
+  hexPath: Schema.optionalKey(HexPath),
   speechModelId: Schema.optionalKey(Schema.String),
   speechAcceleration: Schema.optionalKey(SpeechAcceleration),
   speechModelUnloadTimeout: Schema.optionalKey(SpeechModelUnloadTimeout),
@@ -2120,7 +2142,9 @@ export function requiredScopesForServerSettingsPatch(
       key === "textGenerators" ||
       key === "secretProviders" ||
       // A server is a command T3 runs for every agent, like a provider binary.
-      key === "mcpServers"
+      key === "mcpServers" ||
+      // Custom Hex executable path launches a local binary on the environment.
+      key === "hexPath"
     ) {
       changesProviders = true;
     } else {

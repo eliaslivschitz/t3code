@@ -312,6 +312,12 @@ it("tests the selected model after download and preserves its transcript across 
           status,
           transcriptionEnvironmentId: target.environmentId,
           transcriptionEnvironmentLabel: target.label,
+          hexEngineActive: false,
+          hexLiveMode: false,
+          hexQuickMenu: null,
+          hexUnrecoveredText: null,
+          resolveHexUnrecovered: () => {},
+          statusMessage: null,
           setup: {
             open: false,
             step: 0,

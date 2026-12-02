@@ -12862,5 +12862,11 @@
   "0ee67c40e79362f8": "Dossier de travail introuvable",
   "2df76011417604dd": "Cette conversation continuera dans un dossier vide. Son historique reste ici.",
   "9ed416604a3e6a5f": "L’historique de la conversation est conservé. Les fichiers restent dans leur dossier actuel.",
-  "6837963e9a802a65": "Dossier actuel"
+  "6837963e9a802a65": "Dossier actuel",
+  "7c82fae4cbf66d41": "Hex live transcription stopped responding.",
+  "bcd430635b6429e3": "This environment does not support Hex live dictation.",
+  "096c6cdd446145fd": "The voice connection closed. Already received text was kept.",
+  "95c87747cce065b0": "Could not connect to Hex live dictation.",
+  "9471ea90b17719fc": "Hex could not keep up with the audio buffer (60s limit). Dictation stopped.",
+  "fa1f2a95112338a9": "Could not finish Hex live dictation."
 }

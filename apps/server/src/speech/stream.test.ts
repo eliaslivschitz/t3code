@@ -8,7 +8,13 @@ import * as Schema from "effect/Schema";
 import * as Socket from "effect/socket/Socket";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http";
-import { SpeechStreamEvent, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts";
+import {
+  HEX_LIVE_MAX_STEP_BYTES,
+  HEX_LIVE_PROTOCOL_VERSION,
+  SpeechStreamEvent,
+  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+} from "@t3tools/contracts";
+import type { HexService } from "./hex/HexService.ts";
 import type { SpeechService, SpeechStream } from "./SpeechService.ts";
 import { runSpeechSocket } from "./stream.ts";
 import type * as NetAddress from "effect/net/NetAddress";
@@ -198,3 +204,111 @@ it.effect("releases the stream when a started client goes silent", () =>
     expect(yield* Deferred.isDone(released)).toBe(true);
   }),
 );
+
+it.live("negotiates hex-live PCM16 streaming and drains on finish over a real socket", () => {
+  const receivedLengths: number[] = [];
+  const hex: Pick<HexService["Service"], "openLiveSession"> = {
+    openLiveSession: () =>
+      Effect.succeed({
+        sessionId: "hex-sess-1",
+        step: (pcm16, final) =>
+          Effect.sync(() => {
+            receivedLengths.push(pcm16.byteLength);
+            return {
+              sessionId: "hex-sess-1",
+              seq: receivedLengths.length,
+              add: final ? "שלום עולם" : "",
+              tentative: final ? "" : "שלום",
+              hexMs: 42,
+              soonMs: 0,
+              open: !final,
+              quietMs: 0,
+            };
+          }),
+        cancel: Effect.void,
+      }),
+  };
+  return Effect.gen(function* () {
+    const routes = HttpRouter.add(
+      "GET",
+      "/ws/voice",
+      Effect.gen(function* () {
+        const request = yield* HttpServerRequest.HttpServerRequest;
+        const socket = yield* request.upgrade;
+        yield* runSpeechSocket(socket, { startStream: () => Effect.die("unused") }, hex).pipe(
+          Effect.scoped,
+        );
+        return HttpServerResponse.empty();
+      }),
+    );
+    yield* Layer.build(HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }));
+    const server = yield* HttpServer.HttpServer;
+    const address = server.address as NetAddress.InetAddress;
+    const url = `ws://127.0.0.1:${address.port}/ws/voice`;
+
+    yield* Effect.promise(async () => {
+      const socket = new WebSocket(url);
+      const events: SpeechStreamEvent[] = [];
+      let waiter: ReturnType<typeof Promise.withResolvers<SpeechStreamEvent>> | undefined;
+      socket.addEventListener("message", ({ data }) => {
+        const event = decodeEvent(data);
+        if (waiter) {
+          waiter.resolve(event);
+          waiter = undefined;
+        } else events.push(event);
+      });
+      const next = () => {
+        const event = events.shift();
+        if (event) return Promise.resolve(event);
+        waiter = Promise.withResolvers<SpeechStreamEvent>();
+        return waiter.promise;
+      };
+      await new Promise<void>((resolve) => socket.addEventListener("open", () => resolve()));
+      try {
+        socket.send(
+          JSON.stringify({
+            type: "start",
+            mode: "hex-live",
+            protocolVersion: HEX_LIVE_PROTOCOL_VERSION,
+          }),
+        );
+        expect(await next()).toEqual({
+          type: "ready",
+          mode: "hex-live",
+          protocolVersion: HEX_LIVE_PROTOCOL_VERSION,
+          format: "pcm16le",
+          maxFrameBytes: HEX_LIVE_MAX_STEP_BYTES,
+          maxUnackedFrames: 1,
+          maxRecordingSeconds: null,
+          sessionId: "hex-sess-1",
+        });
+
+        // Send a 200KB PCM16 frame (larger than builtin's 64KB limit, well under Hex's 512KB limit).
+        socket.send(new Uint8Array(200_000));
+        expect(await next()).toEqual({
+          type: "hex-update",
+          sessionId: "hex-sess-1",
+          seq: 1,
+          add: "",
+          tentative: "שלום",
+          hexMs: 42,
+          soonMs: 0,
+          open: true,
+          quietMs: 0,
+        });
+
+        socket.send(JSON.stringify({ type: "finish" }));
+        expect(await next()).toEqual({
+          type: "finished",
+          text: "שלום עולם",
+          sessionId: "hex-sess-1",
+          seq: 2,
+          add: "שלום עולם",
+        });
+        expect(receivedLengths).toEqual([200_000, 0]);
+      } finally {
+        socket.close();
+      }
+    });
+  }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest));
+});
