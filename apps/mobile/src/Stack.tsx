@@ -110,6 +110,7 @@ import { SettingsClientStorageRouteScreen } from "./features/settings/SettingsCl
 import { SettingsDiagnosticsRouteScreen } from "./features/diagnostics/SettingsDiagnosticsRouteScreen";
 import { SettingsProviderAccountsRouteScreen } from "./features/settings/SettingsProviderAccountsRouteScreen";
 import { SettingsAuthRouteScreen } from "./features/settings/SettingsAuthRouteScreen";
+import { SettingsMemoryService } from "./features/settings/SettingsMemoryService";
 import { SettingsEnvironmentDetailRouteScreen } from "./features/settings/SettingsEnvironmentDetailRouteScreen";
 import {
   SettingsIssueTrackerRouteScreen,
@@ -138,6 +139,7 @@ import { SettingsKeyboardRouteScreen } from "./features/settings/SettingsKeyboar
 import { SettingsLegalRouteScreen } from "./features/settings/SettingsLegalRouteScreen";
 import { SettingsVoiceRouteScreen } from "./features/settings/SettingsVoiceRouteScreen";
 import { SettingsVoiceModelsRouteScreen } from "./features/settings/SettingsVoiceModelsRouteScreen";
+import { SettingsAndroidRouteScreen } from "./features/settings/SettingsAndroidRouteScreen";
 import {
   SettingsOpenSourceLicenseRouteScreen,
   SettingsOpenSourceLicensesRouteScreen,
@@ -175,6 +177,7 @@ const { title: _compactBrandTitle, ...compactBrandHeaderOptions } = getCompactBr
 const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   Settings: msg("Settings"),
   SettingsEnvironments: msg("Environments"),
+  SettingsMemoryService: msg("Settings"),
   SettingsEnvironmentDetail: msg("Environment"),
   SettingsEnvironmentNewThreads: msg("Threads"),
   SettingsEnvironmentSourceControl: msg("Source control & issues"),
@@ -201,6 +204,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsProjectOverview: msg("Projects"),
   SettingsKeyboard: msg("Keyboard"),
   SettingsVoice: msg("Voice"),
+  SettingsAndroid: msg("Android integration"),
   SettingsFollowUp: msg({ context: "noun, settings page title" })`Chat`,
   SettingsScheduledTasks: msg("Scheduled tasks"),
   SettingsScheduledTaskNew: msg("New scheduled task"),
@@ -252,6 +256,11 @@ const SETTINGS_SCREENS = {
   SettingsEnvironments: createNativeStackScreen({
     screen: SettingsEnvironmentsRouteScreen,
     linking: "settings/environments",
+    options: settingsPage(),
+  }),
+  SettingsMemoryService: createNativeStackScreen({
+    screen: SettingsMemoryService,
+    linking: "settings/environments/:environmentId/memory/:service",
     options: settingsPage(),
   }),
   SettingsEnvironmentDetail: createNativeStackScreen({
@@ -371,6 +380,11 @@ const SETTINGS_SCREENS = {
   SettingsVoice: createNativeStackScreen({
     screen: SettingsVoiceRouteScreen,
     linking: { path: "settings/voice", alias: ["settings/microphone"] },
+    options: settingsPage(),
+  }),
+  SettingsAndroid: createNativeStackScreen({
+    screen: SettingsAndroidRouteScreen,
+    linking: "settings/android",
     options: settingsPage(),
   }),
   SettingsVoiceModels: createNativeStackScreen({

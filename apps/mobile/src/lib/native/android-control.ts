@@ -13,8 +13,14 @@ export interface AndroidControlStatusSummary {
     readonly after: string | null;
   }>;
   readonly permissions?: Record<string, boolean>;
+  readonly special?: Record<string, boolean>;
   readonly phone?: {
     readonly webAppsCount?: number;
+    readonly deviceModel?: string;
+  };
+  readonly bridge?: {
+    readonly version?: number;
+    readonly methods?: readonly string[];
   };
 }
 
@@ -101,6 +107,7 @@ export async function dispatchAndroidBridge(
 ): Promise<AndroidBridgeDispatchReply> {
   const mod = getNativeModule();
   if (!mod) {
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- protocol error returned to server MCP agents
     return { ok: false, error: "T3Code+ Android control module is not available on this device." };
   }
   const id = `t3c-${++bridgeSeq}`;
@@ -119,6 +126,7 @@ export async function dispatchAndroidBridge(
     if (parsed.ok) {
       return { ok: true, result: parsed.result ?? {} };
     }
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- protocol error returned to server MCP agents
     return { ok: false, error: parsed.error ?? "Android bridge rejected the request." };
   } catch (error) {
     return {

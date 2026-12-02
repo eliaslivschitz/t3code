@@ -4,6 +4,8 @@ import { type EnvironmentId, WS_METHODS } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import Constants from "expo-constants";
@@ -17,18 +19,58 @@ import {
 import * as MobileStorage from "../persistence/mobile-storage";
 
 const RESPOND_TIMEOUT_MS = 15_000;
+const BRIDGE_RETRY_DELAY = "10 seconds";
+
+export interface AndroidBridgeSnapshot {
+  readonly connectedCount: number;
+  readonly connectedEnvironmentIds: readonly EnvironmentId[];
+  readonly deviceName: string;
+  readonly clientId: string | null;
+  readonly identityUnavailable: boolean;
+  readonly reconnecting: boolean;
+}
 
 const connectedEnvironments = new Set<EnvironmentId>();
 const listeners = new Set<() => void>();
+let currentDeviceName = "Android phone";
+let currentClientId: string | null = null;
+let identityUnavailable = false;
+let reconnecting = false;
+let triggerReconnect: (() => void) | null = null;
+
+let cachedSnapshot: AndroidBridgeSnapshot = {
+  connectedCount: 0,
+  connectedEnvironmentIds: [],
+  deviceName: currentDeviceName,
+  clientId: currentClientId,
+  identityUnavailable,
+  reconnecting: false,
+};
+
+function rebuildSnapshot(): void {
+  cachedSnapshot = {
+    connectedCount: connectedEnvironments.size,
+    connectedEnvironmentIds: Array.from(connectedEnvironments),
+    deviceName: currentDeviceName,
+    clientId: currentClientId,
+    identityUnavailable,
+    reconnecting,
+  };
+}
 
 function notifyListeners(): void {
+  rebuildSnapshot();
   for (const listener of listeners) {
     listener();
   }
 }
 
 export function getAndroidBridgeConnectedCount(): number {
-  return connectedEnvironments.size;
+  return cachedSnapshot.connectedCount;
+}
+
+export function getAndroidBridgeSnapshot(): AndroidBridgeSnapshot {
+  return cachedSnapshot;
 }
 
 export function subscribeAndroidBridgeState(listener: () => void): () => void {
@@ -38,10 +80,15 @@ export function subscribeAndroidBridgeState(listener: () => void): () => void {
   };
 }
 
+export function reconnectAndroidBridge(): void {
+  triggerReconnect?.();
+}
+
 function resolveDeviceName(): string {
   const parts = [Device.manufacturer, Device.modelName ?? Device.deviceName]
     .map((part) => part?.trim())
     .filter((part): part is string => Boolean(part));
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- protocol fallback device name sent to the server
   if (parts.length === 0) return "Android phone";
   if (parts.length === 2 && parts[1]!.toLowerCase().startsWith(parts[0]!.toLowerCase())) {
     return parts[1]!;
@@ -57,14 +104,38 @@ export const layerAndroidBridge = Layer.effectDiscard(
 
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const storage = yield* MobileStorage.MobileStorage;
-    const clientId = yield* storage.loadOrCreateAgentAwarenessDeviceId.pipe(
-      Effect.map((deviceId) => `t3plus-${deviceId}`),
-      Effect.orElseSucceed(() => "t3plus-android"),
-    );
     const deviceName = resolveDeviceName();
     const appVersion = Constants.expoConfig?.version ?? "2.4.0";
 
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        currentClientId = null;
+        identityUnavailable = false;
+        reconnecting = false;
+        notifyListeners();
+      }),
+    );
+
+    currentDeviceName = deviceName;
+    const clientId = yield* storage.loadOrCreateAgentAwarenessDeviceId.pipe(
+      Effect.tapError(() =>
+        Effect.sync(() => {
+          if (!identityUnavailable) {
+            identityUnavailable = true;
+            notifyListeners();
+          }
+        }),
+      ),
+      Effect.retry(Schedule.spaced(BRIDGE_RETRY_DELAY)),
+      Effect.map((deviceId) => `t3plus-${deviceId}`),
+    );
+
+    currentClientId = clientId;
+    identityUnavailable = false;
+    notifyListeners();
+
     const activeFibers = new Map<EnvironmentId, Fiber.Fiber<void, never>>();
+    const reconnectQueue = yield* Queue.sliding<void>(1);
 
     const startEnvironmentBridge = (environmentId: EnvironmentId) =>
       registry
@@ -95,8 +166,10 @@ export const layerAndroidBridge = Layer.effectDiscard(
           Stream.runForEach((event) => {
             if (event._tag === "connected") {
               return Effect.sync(() => {
-                if (!connectedEnvironments.has(environmentId)) {
-                  connectedEnvironments.add(environmentId);
+                const changed = !connectedEnvironments.has(environmentId) || reconnecting;
+                connectedEnvironments.add(environmentId);
+                reconnecting = false;
+                if (changed) {
                   notifyListeners();
                 }
               });
@@ -127,6 +200,8 @@ export const layerAndroidBridge = Layer.effectDiscard(
             }),
           ),
           Effect.ignoreCause,
+          Effect.repeat(Schedule.spaced(BRIDGE_RETRY_DELAY)),
+          Effect.asVoid,
         );
 
     const reconcile = Effect.fn("mobile.androidBridge.reconcile")(function* (
@@ -146,6 +221,34 @@ export const layerAndroidBridge = Layer.effectDiscard(
       }
     });
 
+    const forceReconnectAll = Effect.fn("mobile.androidBridge.forceReconnectAll")(function* () {
+      reconnecting = true;
+      connectedEnvironments.clear();
+      notifyListeners();
+      for (const [envId, fiber] of activeFibers) {
+        activeFibers.delete(envId);
+        yield* Fiber.interrupt(fiber).pipe(Effect.ignoreCause);
+      }
+      const entries = yield* SubscriptionRef.get(registry.entries);
+      yield* reconcile(entries);
+      if (entries.size === 0) {
+        reconnecting = false;
+        notifyListeners();
+      }
+    });
+
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        triggerReconnect = () => {
+          Queue.offerUnsafe(reconnectQueue, undefined);
+        };
+      }),
+      () =>
+        Effect.sync(() => {
+          triggerReconnect = null;
+        }),
+    );
+
     const initialEntries = yield* SubscriptionRef.get(registry.entries);
     yield* reconcile(initialEntries);
 
@@ -153,5 +256,10 @@ export const layerAndroidBridge = Layer.effectDiscard(
       Stream.runForEach((entries) => reconcile(entries)),
       Effect.forkScoped,
     );
-  }),
+
+    yield* Stream.fromQueue(reconnectQueue).pipe(
+      Stream.runForEach(() => forceReconnectAll()),
+      Effect.forkScoped,
+    );
+  }).pipe(Effect.forkScoped, Effect.asVoid),
 );

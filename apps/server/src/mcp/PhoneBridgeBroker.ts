@@ -1,11 +1,11 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off - Streams file SHA-256 hashes and random tokens without adding extra layer requirements.
-import * as crypto from "node:crypto";
+import * as NodeCrypto from "node:crypto";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - Streams local files for SHA-256 and reads optional /root/.bbhost/door.json.
-import * as fs from "node:fs";
+import * as NodeFS from "node:fs";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - Talks directly to the local 127.0.0.1 T3 Host DoorServer.
-import * as http from "node:http";
+import * as NodeHttp from "node:http";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - Resolves local file paths and basenames for file offers.
-import * as path from "node:path";
+import * as NodePath from "node:path";
 import {
   type PhoneBridgeConnectInput,
   type PhoneBridgeDeviceSummary,
@@ -105,7 +105,7 @@ interface LocalDoorConfig {
 
 function sha256File(filePath: string): Promise<{ readonly size: number; readonly sha256: string }> {
   return new Promise((resolve, reject) => {
-    fs.stat(filePath, (statErr, stats) => {
+    NodeFS.stat(filePath, (statErr, stats) => {
       if (statErr) {
         reject(statErr);
         return;
@@ -114,8 +114,8 @@ function sha256File(filePath: string): Promise<{ readonly size: number; readonly
         reject(new Error(`"${filePath}" is not a regular file.`));
         return;
       }
-      const hash = crypto.createHash("sha256");
-      const stream = fs.createReadStream(filePath);
+      const hash = NodeCrypto.createHash("sha256");
+      const stream = NodeFS.createReadStream(filePath);
       stream.on("data", (chunk) => hash.update(chunk));
       stream.on("error", reject);
       stream.on("end", () => {
@@ -128,7 +128,7 @@ function sha256File(filePath: string): Promise<{ readonly size: number; readonly
 function readLocalDoor(): LocalDoorConfig | null {
   const doorFile = process.env.T3_ANDROID_DOOR_FILE?.trim() || DEFAULT_DOOR_FILE;
   try {
-    const raw = fs.readFileSync(doorFile, "utf8");
+    const raw = NodeFS.readFileSync(doorFile, "utf8");
     const parsed = JSON.parse(raw) as { port?: unknown; token?: unknown; version?: unknown };
     if (
       typeof parsed.port === "number" &&
@@ -152,7 +152,7 @@ function readLocalDoor(): LocalDoorConfig | null {
 function callLocalDoor(door: LocalDoorConfig, payload: string, timeoutMs: number): Promise<string> {
   return new Promise((resolve, reject) => {
     const body = Buffer.from(payload, "utf8");
-    const req = http.request(
+    const req = NodeHttp.request(
       {
         hostname: "127.0.0.1",
         port: door.port,
@@ -229,7 +229,7 @@ function removeConnectionFromState(
   };
 }
 
-export const make = Effect.gen(function* PhoneBridgeBrokerMake() {
+const make = Effect.gen(function* PhoneBridgeBrokerMake() {
   const random = yield* SecureRandom.SecureRandom;
   const cloudLinkOpt = yield* Effect.serviceOption(CloudLink.CloudLink);
   const directEndpointsOpt = yield* Effect.serviceOption(DirectEndpoints.DirectEndpoints);
@@ -251,7 +251,7 @@ export const make = Effect.gen(function* PhoneBridgeBrokerMake() {
   const offerFile: PhoneBridgeBroker["Service"]["offerFile"] = Effect.fn(
     "PhoneBridgeBroker.offerFile",
   )(function* (localPath) {
-    const resolvedPath = path.resolve(localPath);
+    const resolvedPath = NodePath.resolve(localPath);
     const { size, sha256 } = yield* Effect.tryPromise({
       try: () => sha256File(resolvedPath),
       catch: (cause) =>
@@ -268,11 +268,11 @@ export const make = Effect.gen(function* PhoneBridgeBrokerMake() {
         message: "Too many pending Android file transfers. Try again shortly.",
       });
     }
-    const token = crypto.randomBytes(32).toString("base64url");
+    const token = NodeCrypto.randomBytes(32).toString("base64url");
     const offer: PhoneBridgeFileOffer = {
       token,
       localPath: resolvedPath,
-      fileName: path.basename(resolvedPath),
+      fileName: NodePath.basename(resolvedPath),
       size,
       sha256,
       expiresAt: now + FILE_OFFER_TTL_MS,

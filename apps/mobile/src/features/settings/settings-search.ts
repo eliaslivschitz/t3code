@@ -190,6 +190,19 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`terms`,
     msg({ context: "settings search keyword" })`open source licenses`,
   ],
+  SettingsAndroid: [
+    "android",
+    "t3code+",
+    "bridge",
+    "t3 connect bridge",
+    "accessibility",
+    "permissions",
+    "special access",
+    "home role",
+    "launcher",
+    "app drawer",
+    "web apps",
+  ],
 } satisfies Partial<Record<SettingsPageTarget | "account", readonly (string | Msg)[]>>;
 const termsById: ReadonlyMap<string, readonly (string | Msg)[]> = new Map(
   Object.entries(SETTINGS_SEARCH_TERMS),

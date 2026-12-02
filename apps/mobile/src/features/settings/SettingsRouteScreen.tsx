@@ -28,7 +28,6 @@ import {
 import {
   getAndroidControlStatus,
   isAndroidControlAvailable,
-  openAndroidControlScreen,
   type AndroidControlStatusSummary,
 } from "../../lib/native/android-control";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
@@ -345,11 +344,6 @@ function useAndroidIntegrationSection(): SettingsListSection | null {
 
   if (!available) return null;
 
-  const homeSubtitle = status?.roles?.home
-    ? status.roles.home.held
-      ? gt`Home on`
-      : gt`Home off`
-    : undefined;
   const groups = status?.groups ?? [];
   const perms = status?.permissions ?? {};
   const allowedCount = groups.filter((group) =>
@@ -358,13 +352,6 @@ function useAndroidIntegrationSection(): SettingsListSection | null {
   const permsSubtitle =
     status !== null && groups.length > 0
       ? gt`${{ allowedCount }} of ${{ total: groups.length }} groups allowed`
-      : undefined;
-  const webAppsCount = status?.phone?.webAppsCount;
-  const webAppsSubtitle =
-    webAppsCount !== undefined
-      ? webAppsCount === 1
-        ? gt`1 web app`
-        : gt`${{ count: webAppsCount }} web apps`
       : undefined;
 
   const bridgeSubtitle =
@@ -375,41 +362,13 @@ function useAndroidIntegrationSection(): SettingsListSection | null {
         : gt`${{ count: bridgeConnectedCount }} environments live`;
 
   return {
-    title: gt`Android integration`,
     rows: [
       {
-        id: "t3plus-android-bridge",
-        icon: { ios: "bolt", android: "bolt" },
-        label: gt`T3 Connect bridge`,
-        value: bridgeSubtitle,
-        onPress: () => openAndroidControlScreen("permissions"),
-      },
-      {
-        id: "t3plus-android-roles",
-        icon: "iphone",
-        label: gt`Home role`,
-        value: homeSubtitle,
-        onPress: () => openAndroidControlScreen("roles"),
-      },
-      {
-        id: "t3plus-android-permissions",
-        icon: { ios: "lock", android: "lock" },
-        label: gt`Permissions`,
-        value: permsSubtitle,
-        onPress: () => openAndroidControlScreen("permissions"),
-      },
-      {
-        id: "t3plus-android-apps",
-        icon: "square.grid.2x2",
-        label: gt`App drawer`,
-        onPress: () => openAndroidControlScreen("apps"),
-      },
-      {
-        id: "t3plus-android-webapps",
-        icon: { ios: "globe", android: "public" },
-        label: gt`Web apps`,
-        value: webAppsSubtitle,
-        onPress: () => openAndroidControlScreen("webapps"),
+        id: "SettingsAndroid",
+        icon: "bolt.circle",
+        label: gt`Android integration`,
+        value: [bridgeSubtitle, permsSubtitle].filter(Boolean).join(" · "),
+        target: "SettingsAndroid",
       },
     ],
   };
