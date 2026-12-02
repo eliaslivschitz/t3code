@@ -623,6 +623,37 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
       }),
     );
 
+    it.effect("shares the live install's state only when T3CODE_DEV_SHARED_HOME=1", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const homeWith = (baseEnv: NodeJS.ProcessEnv, t3Home: string | undefined) =>
+          createDevRunnerEnv({
+            mode: "dev:desktop",
+            baseEnv,
+            serverOffset: 0,
+            webOffset: 0,
+            t3Home,
+            browser: undefined,
+            autoBootstrapProjectFromCwd: undefined,
+            logWebSocketEvents: undefined,
+            host: undefined,
+            port: undefined,
+            devUrl: undefined,
+          }).pipe(
+            Effect.provideService(HostProcess.HomeDirectory, "/home/dev"),
+            Effect.map((env) => env.T3CODE_HOME),
+          );
+
+        const live = path.join("/home/dev", ".t3");
+        assert.equal(yield* homeWith({ T3CODE_DEV_SHARED_HOME: "1" }, undefined), live);
+        // It wins over a worktree or explicit home: sharing is the point of setting it.
+        assert.equal(yield* homeWith({ T3CODE_DEV_SHARED_HOME: "1" }, "/tmp/t3-dev"), live);
+        // Anything else keeps upstream's protection of the live install.
+        assert.equal(yield* homeWith({ T3CODE_DEV_SHARED_HOME: "true" }, undefined), undefined);
+        assert.equal(yield* homeWith({}, "~/.t3"), undefined);
+      }),
+    );
+
     it.effect("rejects a specific non-loopback --host for browser dev modes", () => {
       const spawnerLayer = Layer.succeed(
         ChildProcessSpawner.ChildProcessSpawner,

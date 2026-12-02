@@ -333,8 +333,14 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
   const path = yield* Path.Path;
   // The server stores an explicit home's state in userdata, which for ~/.t3 is the live
   // install. Left implicit, dev state goes to ~/.t3/dev.
-  const isLiveHome = resolvedBaseDir === path.join(yield* HostProcess.HomeDirectory, ".t3");
-  if (configuredBaseDir !== undefined && !isLiveHome) {
+  const liveHome = path.join(yield* HostProcess.HomeDirectory, ".t3");
+  const isLiveHome = resolvedBaseDir === liveHome;
+  // Opt-in (fork): T3CODE_DEV_SHARED_HOME=1 runs dev on the live install's state (~/.t3/userdata),
+  // so dev, source and installed builds share one database, connections and threads. Run one at a time:
+  // a dev server can migrate the database ahead of an older installed build.
+  if (baseEnv.T3CODE_DEV_SHARED_HOME === "1") {
+    output.T3CODE_HOME = liveHome;
+  } else if (configuredBaseDir !== undefined && !isLiveHome) {
     output.T3CODE_HOME = resolvedBaseDir;
   } else {
     delete output.T3CODE_HOME;
