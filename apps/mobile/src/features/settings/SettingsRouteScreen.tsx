@@ -18,9 +18,19 @@ import {
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { useAuth, useUser } from "@clerk/expo";
-import { useNavigation, useNavigationState } from "@react-navigation/native";
-import { use, type ComponentProps } from "react";
+import { useFocusEffect, useNavigation, useNavigationState } from "@react-navigation/native";
+import { use, useState, useSyncExternalStore, type ComponentProps } from "react";
 import { Platform, View } from "react-native";
+import {
+  getAndroidBridgeConnectedCount,
+  subscribeAndroidBridgeState,
+} from "../../connection/android-bridge";
+import {
+  getAndroidControlStatus,
+  isAndroidControlAvailable,
+  openAndroidControlScreen,
+  type AndroidControlStatusSummary,
+} from "../../lib/native/android-control";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { deriveProjectGroupLabel } from "@t3tools/client-runtime/state/project-grouping";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -183,8 +193,14 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const query = useWorkspaceTabsSelector((state) => state.tabs.settings.query) ?? "";
   const overflowRows = useOverflowRows();
   const indexSections = useSettingsIndexSections();
+  const androidIntegrationSection = useAndroidIntegrationSection();
   const sections = filterSettingsSections(
-    [{ rows: overflowRows }, { title: gt`Connections`, rows: props.connections }, ...indexSections],
+    [
+      { rows: overflowRows },
+      { title: gt`Connections`, rows: props.connections },
+      ...indexSections,
+      ...(androidIntegrationSection ? [androidIntegrationSection] : []),
+    ],
     query,
     m,
   );
@@ -302,6 +318,101 @@ function useSettingsIndexSections(): SettingsListSection[] {
       ],
     },
   ];
+}
+
+function useAndroidIntegrationSection(): SettingsListSection | null {
+  const gt = useGT();
+  const available = isAndroidControlAvailable();
+  const [status, setStatus] = useState<AndroidControlStatusSummary | null>(null);
+  const bridgeConnectedCount = useSyncExternalStore(
+    subscribeAndroidBridgeState,
+    getAndroidBridgeConnectedCount,
+    () => 0,
+  );
+
+  useFocusEffect(() => {
+    if (!available) return;
+    let active = true;
+    void getAndroidControlStatus()
+      .then((next) => {
+        if (active) setStatus(next);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  });
+
+  if (!available) return null;
+
+  const homeSubtitle = status?.roles?.home
+    ? status.roles.home.held
+      ? gt`Home on`
+      : gt`Home off`
+    : undefined;
+  const groups = status?.groups ?? [];
+  const perms = status?.permissions ?? {};
+  const allowedCount = groups.filter((group) =>
+    group.permissions.every((permission) => perms[permission]),
+  ).length;
+  const permsSubtitle =
+    status !== null && groups.length > 0
+      ? gt`${{ allowedCount }} of ${{ total: groups.length }} groups allowed`
+      : undefined;
+  const webAppsCount = status?.phone?.webAppsCount;
+  const webAppsSubtitle =
+    webAppsCount !== undefined
+      ? webAppsCount === 1
+        ? gt`1 web app`
+        : gt`${{ count: webAppsCount }} web apps`
+      : undefined;
+
+  const bridgeSubtitle =
+    bridgeConnectedCount === 0
+      ? gt`Waiting for T3 Connect`
+      : bridgeConnectedCount === 1
+        ? gt`1 environment live`
+        : gt`${{ count: bridgeConnectedCount }} environments live`;
+
+  return {
+    title: gt`Android integration`,
+    rows: [
+      {
+        id: "t3plus-android-bridge",
+        icon: { ios: "bolt", android: "bolt" },
+        label: gt`T3 Connect bridge`,
+        value: bridgeSubtitle,
+        onPress: () => openAndroidControlScreen("permissions"),
+      },
+      {
+        id: "t3plus-android-roles",
+        icon: "iphone",
+        label: gt`Home role`,
+        value: homeSubtitle,
+        onPress: () => openAndroidControlScreen("roles"),
+      },
+      {
+        id: "t3plus-android-permissions",
+        icon: { ios: "lock", android: "lock" },
+        label: gt`Permissions`,
+        value: permsSubtitle,
+        onPress: () => openAndroidControlScreen("permissions"),
+      },
+      {
+        id: "t3plus-android-apps",
+        icon: "square.grid.2x2",
+        label: gt`App drawer`,
+        onPress: () => openAndroidControlScreen("apps"),
+      },
+      {
+        id: "t3plus-android-webapps",
+        icon: { ios: "globe", android: "public" },
+        label: gt`Web apps`,
+        value: webAppsSubtitle,
+        onPress: () => openAndroidControlScreen("webapps"),
+      },
+    ],
+  };
 }
 
 function useOverflowRows(): SettingsListRow[] {

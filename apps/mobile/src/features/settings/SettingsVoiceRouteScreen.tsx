@@ -33,6 +33,7 @@ import {
   hasEnvironmentVoiceCapture,
 } from "../voice-input/voiceDestination";
 import { LocalModelChoice } from "./VoiceModelSection";
+import { HexVoiceSection } from "./HexVoiceSection";
 import { CloudVoiceChoice } from "./CloudVoiceSection";
 import type { VoiceGrant } from "../voice-input/voiceGrantStorage";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -195,24 +196,35 @@ function EnvironmentMethodSection({
   const cloudCapable =
     environment.serverConfig?.environment.capabilities.cloudVoiceTranscription === true ||
     destination?.kind === "cloud";
+  const hexCapable = environment.serverConfig?.environment.capabilities.hexVoice === true;
+  const hexSelected =
+    hexCapable &&
+    destination?.kind === "environment" &&
+    environment.serverConfig?.settings.speechEngine === "hex";
   return (
-    <SettingsSection title={gt`Method on ${{ environment: environment.label }}`}>
-      <LocalModelChoice
-        environmentId={id}
-        label={environment.label}
-        selected={destination?.kind === "environment"}
-        // The user already agreed to send audio to this environment.
-        onSelect={() => saveDestination(id)}
-      />
-      {cloudCapable ? (
-        <CloudVoiceChoice
-          environment={environment}
-          active={destination?.kind === "cloud" ? destination : null}
-          open={cloudOpen}
-          onOpenChange={onCloudOpenChange}
+    <>
+      <SettingsSection title={gt`Method on ${{ environment: environment.label }}`}>
+        <LocalModelChoice
+          environmentId={id}
+          label={environment.label}
+          selected={destination?.kind === "environment"}
+          hexActive={hexSelected}
+          // The user already agreed to send audio to this environment.
+          onSelect={() => saveDestination(id)}
         />
+        {cloudCapable ? (
+          <CloudVoiceChoice
+            environment={environment}
+            active={destination?.kind === "cloud" ? destination : null}
+            open={cloudOpen}
+            onOpenChange={onCloudOpenChange}
+          />
+        ) : null}
+      </SettingsSection>
+      {hexCapable && destination?.kind === "environment" ? (
+        <HexVoiceSection environment={environment} />
       ) : null}
-    </SettingsSection>
+    </>
   );
 }
 

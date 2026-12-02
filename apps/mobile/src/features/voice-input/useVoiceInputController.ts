@@ -15,6 +15,8 @@ export function useVoiceInputController(input: {
   readonly ownerKey: string | null;
   readonly label: string;
   readonly readDraftMessage: () => string | null;
+  readonly readResetGeneration?: () => number;
+  readonly supportsLive?: boolean;
   readonly selection: ComposerEditorSelection;
   readonly disabled?: boolean;
   readonly hidden?: boolean;
@@ -22,7 +24,7 @@ export function useVoiceInputController(input: {
   readonly onChangeSelection: (selection: ComposerEditorSelection) => void;
 }) {
   const global = useGlobalVoiceInput();
-  const { session } = global;
+  const { session, hexLiveSession } = global;
   const latestInput = useRef(input);
   // oxlint-disable-next-line react/refs -- Transcription finishes asynchronously and must reach the composer's current selection setter, not the one captured at start.
   latestInput.current = input;
@@ -40,13 +42,39 @@ export function useVoiceInputController(input: {
       const ownerKey = input.ownerKey;
       if (!ownerKey || input.hidden) return;
       session.setOwnerFocused(ownerKey, true);
-      return () => session.setOwnerFocused(ownerKey, false);
-    }, [input.hidden, input.ownerKey, session]),
+      return () => {
+        session.setOwnerFocused(ownerKey, false);
+        // Switching away from a thread during Hex Live closes the mic and drains the final phrase cleanly.
+        if (hexLiveSession.isActive && hexLiveSession.ownerKey === ownerKey) {
+          void hexLiveSession.stop();
+        }
+      };
+    }, [hexLiveSession, input.hidden, input.ownerKey, session]),
   );
 
   const start = useCallback(() => {
     const captured = latestInput.current;
     if (!captured.ownerKey || captured.disabled) return;
+    if (captured.supportsLive && global.isHexLiveAvailable) {
+      const capturedOwnerKey = captured.ownerKey;
+      void hexLiveSession.start({
+        ownerKey: capturedOwnerKey,
+        label: captured.label,
+        readText: captured.readDraftMessage,
+        readSelection: () =>
+          latestInput.current.ownerKey === capturedOwnerKey
+            ? latestInput.current.selection
+            : captured.selection,
+        readResetGeneration: () => captured.readResetGeneration?.() ?? 0,
+        commitDraft: (text, selection) => {
+          captured.onChangeDraftMessage(text);
+          if (mounted.current && latestInput.current.ownerKey === capturedOwnerKey) {
+            latestInput.current.onChangeSelection(selection);
+          }
+        },
+      });
+      return;
+    }
     void session.start({
       ...createVoiceInputTarget(
         captured.ownerKey,
@@ -61,17 +89,33 @@ export function useVoiceInputController(input: {
       ),
       label: captured.label,
     });
-  }, [session]);
-  const state = global.ownerKey === input.ownerKey ? global.state : IDLE_STATE;
+  }, [global.isHexLiveAvailable, hexLiveSession, session]);
+
+  const queueSubmission = useCallback(
+    (submit: () => void): boolean => {
+      const ownerKey = latestInput.current.ownerKey;
+      if (!ownerKey || !hexLiveSession.isActive) return false;
+      return hexLiveSession.queueSubmission(ownerKey, submit);
+    },
+    [hexLiveSession],
+  );
+
+  const ownsActive = global.ownerKey === input.ownerKey;
+  const state = ownsActive ? global.state : IDLE_STATE;
   const isBusy = voiceInputBlocksSubmission(state);
+  const isLiveMode = Boolean(input.supportsLive && ownsActive && global.isHexLiveActive);
   return {
-    isAvailable: global.isAvailable && (!global.isBusy || global.ownerKey === input.ownerKey),
+    isAvailable: global.isAvailable && (!global.isBusy || ownsActive),
     state,
     audioLevels: global.audioLevels,
     elapsedSeconds: global.elapsedSeconds,
     isBusy,
-    freezesEditor: isBusy,
-    blocksSubmission: isBusy,
+    isLiveMode,
+    // Hex Live keeps the composer visible and editable while words stream in.
+    freezesEditor: isBusy && !isLiveMode,
+    // Allow Send during Hex Live recording (draining atomically via queueSubmission).
+    blocksSubmission: isLiveMode ? state.phase === "transcribing" : isBusy,
+    queueSubmission,
     start,
     stop: global.stop,
     cancel: global.cancel,

@@ -1,0 +1,2418 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Launcher</title>
+    <style>
+      :root {
+        --bg-light: #f6f5f0;
+        --surface-light: rgba(255, 255, 255, 0.82);
+        --surface-strong-light: #ffffff;
+        --ink-light: #15181e;
+        --muted-light: #5c6473;
+        --border-light: rgba(21, 24, 30, 0.1);
+        --accent-light: #a67c00;
+        --accent-fg-light: #ffffff;
+        --accent-soft-light: rgba(166, 124, 0, 0.12);
+        --ok-light: #1a7f4b;
+        --warn-light: #b45309;
+        --danger-light: #b91c1c;
+        --backdrop-light: rgba(15, 18, 25, 0.44);
+
+        --bg-dark: #090b10;
+        --surface-dark: rgba(20, 24, 34, 0.82);
+        --surface-strong-dark: #131722;
+        --ink-dark: #eef0f4;
+        --muted-dark: #8c95a6;
+        --border-dark: rgba(255, 255, 255, 0.1);
+        --accent-dark: #d9b54a;
+        --accent-fg-dark: #111318;
+        --accent-soft-dark: rgba(217, 181, 74, 0.15);
+        --ok-dark: #34d399;
+        --warn-dark: #fbbf24;
+        --danger-dark: #f87171;
+        --backdrop-dark: rgba(3, 4, 8, 0.72);
+
+        --bg: var(--bg-light);
+        --surface: var(--surface-light);
+        --surface-strong: var(--surface-strong-light);
+        --ink: var(--ink-light);
+        --muted: var(--muted-light);
+        --border: var(--border-light);
+        --accent: var(--accent-light);
+        --accent-fg: var(--accent-fg-light);
+        --accent-soft: var(--accent-soft-light);
+        --ok: var(--ok-light);
+        --warn: var(--warn-light);
+        --danger: var(--danger-light);
+        --backdrop: var(--backdrop-light);
+
+        @media (prefers-color-scheme: dark) {
+          --bg: var(--bg-dark);
+          --surface: var(--surface-dark);
+          --surface-strong: var(--surface-strong-dark);
+          --ink: var(--ink-dark);
+          --muted: var(--muted-dark);
+          --border: var(--border-dark);
+          --accent: var(--accent-dark);
+          --accent-fg: var(--accent-fg-dark);
+          --accent-soft: var(--accent-soft-dark);
+          --ok: var(--ok-dark);
+          --warn: var(--warn-dark);
+          --danger: var(--danger-dark);
+          --backdrop: var(--backdrop-dark);
+        }
+
+        @supports (color: light-dark(white, black)) {
+          --bg: light-dark(var(--bg-light), var(--bg-dark));
+          --surface: light-dark(var(--surface-light), var(--surface-dark));
+          --surface-strong: light-dark(var(--surface-strong-light), var(--surface-strong-dark));
+          --ink: light-dark(var(--ink-light), var(--ink-dark));
+          --muted: light-dark(var(--muted-light), var(--muted-dark));
+          --border: light-dark(var(--border-light), var(--border-dark));
+          --accent: light-dark(var(--accent-light), var(--accent-dark));
+          --accent-fg: light-dark(var(--accent-fg-light), var(--accent-fg-dark));
+          --accent-soft: light-dark(var(--accent-soft-light), var(--accent-soft-dark));
+          --ok: light-dark(var(--ok-light), var(--ok-dark));
+          --warn: light-dark(var(--warn-light), var(--warn-dark));
+          --danger: light-dark(var(--danger-light), var(--danger-dark));
+          --backdrop: light-dark(var(--backdrop-light), var(--backdrop-dark));
+        }
+
+        color-scheme: light dark;
+        accent-color: var(--accent);
+        --radius-sm: 12px;
+        --radius-md: 18px;
+        --radius-lg: 26px;
+        --shadow: 0 12px 36px rgba(0, 0, 0, 0.22);
+        font-family: "Inter Variable", "Heebo", "Rubik", system-ui, -apple-system, sans-serif;
+      }
+
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+        --bg: var(--bg-dark);
+        --surface: var(--surface-dark);
+        --surface-strong: var(--surface-strong-dark);
+        --ink: var(--ink-dark);
+        --muted: var(--muted-dark);
+        --border: var(--border-dark);
+        --accent: var(--accent-dark);
+        --accent-fg: var(--accent-fg-dark);
+        --accent-soft: var(--accent-soft-dark);
+        --ok: var(--ok-dark);
+        --warn: var(--warn-dark);
+        --danger: var(--danger-dark);
+        --backdrop: var(--backdrop-dark);
+      }
+
+      :root[data-theme="light"] {
+        color-scheme: light;
+        --bg: var(--bg-light);
+        --surface: var(--surface-light);
+        --surface-strong: var(--surface-strong-light);
+        --ink: var(--ink-light);
+        --muted: var(--muted-light);
+        --border: var(--border-light);
+        --accent: var(--accent-light);
+        --accent-fg: var(--accent-fg-light);
+        --accent-soft: var(--accent-soft-light);
+        --ok: var(--ok-light);
+        --warn: var(--warn-light);
+        --danger: var(--danger-light);
+        --backdrop: var(--backdrop-light);
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+        -webkit-tap-highlight-color: transparent;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        min-block-size: 100dvh;
+        inline-size: 100%;
+        background: var(--bg);
+        color: var(--ink);
+        -webkit-text-size-adjust: 100%;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+
+      body {
+        background-image:
+          radial-gradient(60vmax 45vmax at 50% -10%, var(--accent-soft), transparent 70%),
+          radial-gradient(50vmax 40vmax at 85% 110%, rgba(120, 140, 180, 0.08), transparent 70%);
+        background-attachment: fixed;
+      }
+
+      button,
+      input {
+        font: inherit;
+        color: inherit;
+      }
+
+      :where(button, input, [tabindex]):focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 3px;
+      }
+
+      :where(button) {
+        cursor: pointer;
+        border: 1px solid transparent;
+        background: transparent;
+        transition:
+          scale 140ms ease-out,
+          background-color 140ms ease-out,
+          border-color 140ms ease-out,
+          box-shadow 140ms ease-out,
+          opacity 140ms ease-out;
+      }
+
+      button:active {
+        scale: 0.96;
+      }
+
+      button:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+
+      .launcher-shell {
+        container: launcher / inline-size;
+        min-block-size: 100dvh;
+        inline-size: 100%;
+        max-inline-size: 760px;
+        margin-inline: auto;
+        padding-block: max(14px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-bottom));
+        padding-inline: max(18px, env(safe-area-inset-left)) max(18px, env(safe-area-inset-right));
+        display: grid;
+        grid-template-rows: auto 1fr auto;
+        gap: 14px;
+      }
+
+      /* Top bar */
+      .topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        min-inline-size: 0;
+      }
+
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        min-inline-size: 0;
+        padding-block: 7px;
+        padding-inline: 12px;
+        border-radius: 999px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        backdrop-filter: blur(14px);
+        font-size: 12.5px;
+        color: var(--muted);
+      }
+
+      .pill:hover {
+        border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+      }
+
+      .pill-text {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .dot {
+        inline-size: 8px;
+        block-size: 8px;
+        border-radius: 50%;
+        flex: none;
+        background: var(--muted);
+      }
+
+      .dot[data-state="ok"] {
+        background: var(--ok);
+      }
+      .dot[data-state="warn"] {
+        background: var(--warn);
+      }
+
+      .icon-btn {
+        inline-size: 38px;
+        block-size: 38px;
+        border-radius: 999px;
+        display: grid;
+        place-items: center;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        backdrop-filter: blur(14px);
+        color: var(--muted);
+        flex: none;
+      }
+
+      .icon-btn:hover {
+        color: var(--accent);
+        border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+      }
+
+      .top-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .kid-badge {
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.03em;
+        color: var(--accent);
+        background: var(--accent-soft);
+        padding: 3px 9px;
+        border-radius: 999px;
+        border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+      }
+
+      /* Center canvas */
+      .stage {
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 18px;
+        min-block-size: 0;
+        padding-block: 10px 4px;
+      }
+
+      .hero {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        padding-block-start: clamp(12px, 5dvh, 46px);
+        gap: 6px;
+      }
+
+      .clock {
+        font-size: clamp(3.3rem, 11vw, 5rem);
+        font-weight: 200;
+        letter-spacing: -0.04em;
+        line-height: 1;
+        font-variant-numeric: tabular-nums;
+        margin: 0;
+      }
+
+      .date-line {
+        font-size: 0.96rem;
+        font-weight: 400;
+        color: var(--muted);
+        letter-spacing: 0.02em;
+        margin: 0;
+      }
+
+      .anchor-card {
+        margin-block-start: 14px;
+        max-inline-size: 340px;
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 14px;
+        border-radius: 999px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        backdrop-filter: blur(12px);
+        font-size: 13px;
+        color: var(--ink);
+      }
+
+      .anchor-q {
+        background: transparent;
+        border: 0;
+        padding: 0;
+        text-align: start;
+        color: var(--ink);
+        opacity: 0.88;
+      }
+
+      .anchor-dismiss {
+        color: var(--muted);
+        font-size: 14px;
+        padding: 2px 4px;
+        line-height: 1;
+      }
+
+      /* Permissions onboarding card */
+      .perm-card {
+        background: var(--surface);
+        border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border));
+        border-radius: var(--radius-md);
+        padding: 16px;
+        backdrop-filter: blur(16px);
+        box-shadow: var(--shadow);
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      .perm-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 10px;
+      }
+
+      .perm-head h2 {
+        font-size: 0.96rem;
+        font-weight: 600;
+        margin: 0;
+      }
+
+      .perm-count {
+        font-size: 12px;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .perm-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+
+      .perm-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 10px;
+        border-radius: 999px;
+        font-size: 12px;
+        border: 1px solid var(--border);
+        background: var(--surface-strong);
+        color: var(--muted);
+      }
+
+      .perm-chip[data-ok="true"] {
+        color: var(--ok);
+        border-color: color-mix(in srgb, var(--ok) 35%, var(--border));
+      }
+
+      .perm-chip[data-ok="false"] {
+        color: var(--ink);
+      }
+
+      .perm-actions {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .btn-primary {
+        flex: 1;
+        min-block-size: 44px;
+        padding: 10px 16px;
+        border-radius: var(--radius-sm);
+        background: var(--accent);
+        color: var(--accent-fg);
+        font-weight: 600;
+        font-size: 14px;
+      }
+
+      .btn-primary:hover {
+        box-shadow: 0 4px 16px color-mix(in srgb, var(--accent) 35%, transparent);
+      }
+
+      .btn-ghost {
+        min-block-size: 40px;
+        padding: 8px 14px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: var(--surface-strong);
+        color: var(--ink);
+        font-size: 13px;
+        font-weight: 500;
+      }
+
+      .perm-progress {
+        font-size: 12px;
+        color: var(--accent);
+        min-block-size: 16px;
+      }
+
+      /* Home quick-launch favorites */
+      .favorites-wrap {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        margin-block-start: auto;
+      }
+
+      .section-hint {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 11.5px;
+        color: var(--muted);
+        padding-inline: 4px;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+      }
+
+      .fav-grid {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 8px;
+      }
+
+      @container launcher (inline-size >= 540px) {
+        .fav-grid {
+          grid-template-columns: repeat(6, minmax(0, 1fr));
+          gap: 12px;
+        }
+      }
+
+      /* App Tile */
+      .app-tile {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 4px;
+        border-radius: var(--radius-sm);
+        min-inline-size: 0;
+        text-align: center;
+      }
+
+      .app-tile:hover {
+        background: var(--surface);
+      }
+
+      .app-icon-wrap {
+        position: relative;
+        inline-size: 52px;
+        block-size: 52px;
+        border-radius: 15px;
+        display: grid;
+        place-items: center;
+        background: var(--surface-strong);
+        border: 1px solid var(--border);
+        overflow: hidden;
+        box-shadow: 0 3px 10px rgba(0, 0, 0, 0.12);
+      }
+
+      .app-icon-wrap img {
+        display: block;
+        inline-size: 100%;
+        block-size: 100%;
+        object-fit: cover;
+      }
+
+      .app-fallback {
+        font-size: 18px;
+        font-weight: 600;
+        color: var(--accent);
+      }
+
+      .app-label {
+        font-size: 11.5px;
+        line-height: 1.25;
+        color: var(--ink);
+        inline-size: 100%;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        line-clamp: 2;
+        overflow: hidden;
+        word-break: break-word;
+      }
+
+      .app-meta {
+        font-size: 10px;
+        color: var(--muted);
+        line-height: 1;
+      }
+
+      /* Bottom Dock */
+      .dock {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 8px;
+        padding: 8px;
+        border-radius: var(--radius-lg);
+        background: var(--surface);
+        border: 1px solid var(--border);
+        backdrop-filter: blur(18px);
+        box-shadow: var(--shadow);
+      }
+
+      .dock-btn {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        min-block-size: 54px;
+        padding: 6px 4px;
+        border-radius: 18px;
+        color: var(--ink);
+        font-size: 11.5px;
+        font-weight: 500;
+      }
+
+      .dock-btn:hover {
+        background: var(--accent-soft);
+      }
+
+      .dock-btn.bb-btn {
+        color: var(--accent);
+      }
+
+      .dock-btn svg,
+      .icon-btn svg {
+        inline-size: 20px;
+        block-size: 20px;
+        display: block;
+      }
+
+      .swipe-cue {
+        display: block;
+        inline-size: 36px;
+        block-size: 4px;
+        border-radius: 999px;
+        background: var(--border);
+        margin: 0 auto 2px;
+      }
+
+      /* Native <dialog> modals + mandatory scroll containment */
+      dialog {
+        color: var(--ink);
+        background: transparent;
+        border: 0;
+        padding: 0;
+        margin: auto;
+        max-inline-size: 100%;
+        max-block-size: 100%;
+      }
+
+      dialog:modal {
+        overscroll-behavior: contain;
+      }
+
+      dialog::backdrop {
+        background: var(--backdrop);
+        backdrop-filter: blur(8px);
+        overflow: hidden;
+        overscroll-behavior: contain;
+      }
+
+      /* Drawer dialog (bottom sheet) */
+      .drawer-dialog {
+        margin: auto auto 0 auto;
+        inline-size: min(100%, 740px);
+        max-block-size: 88dvh;
+        border-radius: 26px 26px 0 0;
+        background: var(--surface-strong);
+        border-top: 1px solid var(--border);
+        border-inline: 1px solid var(--border);
+        box-shadow: var(--shadow);
+      }
+
+      .drawer-dialog[open] {
+        display: flex;
+        flex-direction: column;
+      }
+
+      @media (prefers-reduced-motion: no-preference) {
+        .drawer-dialog[open] {
+          animation: sheet-up 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+        }
+        .modal-card[open] {
+          animation: pop-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+        }
+      }
+
+      @keyframes sheet-up {
+        from {
+          translate: 0 36px;
+          opacity: 0;
+        }
+      }
+      @keyframes pop-in {
+        from {
+          scale: 0.94;
+          opacity: 0;
+        }
+      }
+      @keyframes shake {
+        0%,
+        100% {
+          translate: 0;
+        }
+        20%,
+        60% {
+          translate: -8px;
+        }
+        40%,
+        80% {
+          translate: 8px;
+        }
+      }
+      .shake {
+        animation: shake 280ms ease-in-out;
+      }
+
+      .drawer-header {
+        padding: 10px 16px 12px;
+        border-bottom: 1px solid var(--border);
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .drawer-handle {
+        inline-size: 38px;
+        block-size: 4px;
+        border-radius: 999px;
+        background: var(--border);
+        margin: 0 auto;
+      }
+
+      .drawer-title-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .search-box {
+        flex: 1;
+        min-inline-size: 0;
+        min-block-size: 42px;
+        padding: 8px 14px;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: var(--bg);
+        font-size: 14px;
+      }
+
+      .drawer-controls {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+
+      .tabs {
+        display: inline-flex;
+        gap: 4px;
+        padding: 3px;
+        border-radius: 999px;
+        background: var(--bg);
+        border: 1px solid var(--border);
+      }
+
+      .tab-btn {
+        padding: 6px 12px;
+        border-radius: 999px;
+        font-size: 12.5px;
+        font-weight: 500;
+        color: var(--muted);
+      }
+
+      .tab-btn[aria-selected="true"] {
+        background: var(--accent);
+        color: var(--accent-fg);
+      }
+
+      .sort-btn {
+        padding: 6px 11px;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: var(--bg);
+        font-size: 12px;
+        color: var(--muted);
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+      }
+
+      .drawer-body {
+        container: drawer / inline-size;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        scrollbar-gutter: stable;
+        padding: 14px 14px max(24px, env(safe-area-inset-bottom));
+        flex: 1;
+        min-block-size: 220px;
+      }
+
+      .apps-grid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 10px 6px;
+      }
+
+      @container drawer (inline-size >= 520px) {
+        .apps-grid {
+          grid-template-columns: repeat(6, minmax(0, 1fr));
+          gap: 14px 10px;
+        }
+      }
+
+      .empty-state {
+        text-align: center;
+        color: var(--muted);
+        padding: 36px 16px;
+        font-size: 13.5px;
+      }
+
+      /* Modal card dialogs (PIN, Control, Breath, App Action) */
+      .modal-card {
+        inline-size: min(92dvw, 390px);
+        max-block-size: 86dvh;
+        background: var(--surface-strong);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-lg);
+        box-shadow: var(--shadow);
+        padding: 20px;
+      }
+
+      .modal-card[open] {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      .modal-card.wide {
+        inline-size: min(94dvw, 520px);
+      }
+
+      .modal-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+
+      .modal-head h2 {
+        font-size: 1.05rem;
+        font-weight: 600;
+        margin: 0;
+      }
+
+      .close-btn {
+        inline-size: 34px;
+        block-size: 34px;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        display: grid;
+        place-items: center;
+        color: var(--muted);
+      }
+
+      /* PIN pad */
+      .pin-dots {
+        display: flex;
+        justify-content: center;
+        gap: 14px;
+        padding-block: 8px;
+      }
+
+      .pin-dot {
+        inline-size: 14px;
+        block-size: 14px;
+        border-radius: 50%;
+        border: 1.5px solid var(--muted);
+        transition:
+          background-color 120ms ease-out,
+          border-color 120ms ease-out,
+          scale 120ms ease-out;
+      }
+
+      .pin-dot[data-filled="true"] {
+        background: var(--accent);
+        border-color: var(--accent);
+        scale: 1.15;
+      }
+
+      .pin-error {
+        text-align: center;
+        min-block-size: 18px;
+        font-size: 12.5px;
+        color: var(--danger);
+      }
+
+      .keypad {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 10px;
+      }
+
+      .key-btn {
+        block-size: 56px;
+        border-radius: 16px;
+        border: 1px solid var(--border);
+        background: var(--bg);
+        font-size: 1.25rem;
+        font-weight: 500;
+        display: grid;
+        place-items: center;
+      }
+
+      .key-btn.aux {
+        font-size: 0.85rem;
+        color: var(--muted);
+      }
+
+      .key-btn:hover {
+        border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+      }
+
+      /* Control & Permissions sheet */
+      .scroll-body {
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        padding-inline-end: 2px;
+      }
+
+      .ctrl-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+      }
+
+      .ctrl-card {
+        padding: 12px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: var(--bg);
+        text-align: start;
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+      }
+
+      .ctrl-card.accent {
+        border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+        background: var(--accent-soft);
+      }
+
+      .ctrl-title {
+        font-size: 13.5px;
+        font-weight: 600;
+      }
+
+      .ctrl-sub {
+        font-size: 11.5px;
+        color: var(--muted);
+      }
+
+      .setting-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 10px 12px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: var(--bg);
+      }
+
+      .setting-row strong {
+        display: block;
+        font-size: 13px;
+      }
+
+      .setting-row span {
+        display: block;
+        font-size: 11.5px;
+        color: var(--muted);
+      }
+
+      .perm-list {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .perm-item {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 8px 10px;
+        border-radius: 10px;
+        border: 1px solid var(--border);
+        background: var(--bg);
+        font-size: 12.5px;
+      }
+
+      .perm-item .status-tag {
+        font-size: 11.5px;
+        font-weight: 600;
+        color: var(--ok);
+      }
+
+      /* Breath Reset */
+      .breath-body {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 18px;
+        padding-block: 14px 6px;
+        text-align: center;
+      }
+
+      .breath-ring {
+        inline-size: 148px;
+        block-size: 148px;
+        border-radius: 50%;
+        border: 2px solid var(--accent);
+        background: radial-gradient(circle, var(--accent-soft), transparent 72%);
+        display: grid;
+        place-items: center;
+        transition:
+          scale 4s cubic-bezier(0.37, 0, 0.63, 1),
+          opacity 1s ease;
+        scale: 0.72;
+      }
+
+      .breath-ring[data-phase="in"] {
+        scale: 1.06;
+        transition-duration: 4s;
+      }
+
+      .breath-ring[data-phase="out"] {
+        scale: 0.72;
+        transition-duration: 6s;
+      }
+
+      .breath-phase {
+        font-size: 1rem;
+        font-weight: 500;
+        color: var(--ink);
+      }
+
+      .breath-cycles {
+        font-size: 12px;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* Long-press action sheet */
+      .action-list {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .action-list button {
+        min-block-size: 44px;
+        padding: 10px 14px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: var(--bg);
+        text-align: start;
+        font-size: 14px;
+      }
+
+      .toast {
+        position: fixed;
+        inset-block-end: 90px;
+        inset-inline-start: 50%;
+        translate: -50% 0;
+        padding: 9px 16px;
+        border-radius: 999px;
+        background: var(--surface-strong);
+        border: 1px solid var(--border);
+        box-shadow: var(--shadow);
+        font-size: 13px;
+        z-index: 999;
+        pointer-events: none;
+        opacity: 0;
+        transition: opacity 180ms ease-out;
+      }
+
+      .toast[data-show="true"] {
+        opacity: 1;
+      }
+
+      [hidden] {
+        display: none !important;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+          animation-duration: 0.01ms !important;
+          transition-duration: 0.01ms !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="launcher-shell" id="homeCanvas">
+      <header class="topbar">
+        <button type="button" class="pill" id="statusPill" aria-label="System and BB status">
+          <span class="dot" id="bbDot"></span>
+          <span class="pill-text" id="statusText">Loading…</span>
+        </button>
+        <div class="top-actions">
+          <span class="kid-badge" id="kidBadge" hidden>Focus</span>
+          <button type="button" class="icon-btn" id="breathOpenBtn" aria-label="Breath reset">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+              <circle cx="12" cy="12" r="8" />
+              <circle cx="12" cy="12" r="3" />
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <main class="stage">
+        <section class="hero" aria-label="Clock">
+          <h1 class="clock" id="clock">00:00</h1>
+          <p class="date-line" id="dateLine"></p>
+          <div class="anchor-card" id="anchorCard" hidden>
+            <button type="button" class="anchor-q" id="anchorBtn" dir="rtl"></button>
+            <button
+              type="button"
+              class="anchor-dismiss"
+              id="anchorDismiss"
+              aria-label="Dismiss morning question"
+            >
+              ✕
+            </button>
+          </div>
+        </section>
+
+        <section class="perm-card" id="permCard" hidden aria-labelledby="permCardTitle">
+          <div class="perm-head">
+            <h2 id="permCardTitle">Required setup permissions</h2>
+            <span class="perm-count" id="permCount"></span>
+          </div>
+          <div class="perm-chips" id="permChips"></div>
+          <div class="perm-actions">
+            <button type="button" class="btn-primary" id="acceptAllBtn">Accept all now</button>
+            <button type="button" class="btn-ghost" id="refreshPermBtn">Refresh</button>
+          </div>
+          <div class="perm-progress" id="permProgress" aria-live="polite"></div>
+        </section>
+
+        <section class="favorites-wrap" aria-label="Most used">
+          <div class="section-hint">
+            <span id="favHeading">Most used</span>
+            <span id="usageHint"></span>
+          </div>
+          <div class="fav-grid" id="favGrid"></div>
+        </section>
+      </main>
+
+      <div>
+        <span class="swipe-cue" aria-hidden="true"></span>
+        <nav class="dock" aria-label="Launcher dock">
+          <button type="button" class="dock-btn" id="dockApps">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+              <rect x="4" y="4" width="6" height="6" rx="1.5" />
+              <rect x="14" y="4" width="6" height="6" rx="1.5" />
+              <rect x="4" y="14" width="6" height="6" rx="1.5" />
+              <rect x="14" y="14" width="6" height="6" rx="1.5" />
+            </svg>
+            <span>Apps</span>
+          </button>
+          <button type="button" class="dock-btn" id="dockGames">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+              <rect x="3" y="7" width="18" height="10" rx="5" />
+              <path d="M8 10v4m-2-2h4" />
+              <circle cx="15.5" cy="11" r="1" />
+              <circle cx="17.5" cy="13" r="1" />
+            </svg>
+            <span>Games</span>
+          </button>
+          <button type="button" class="dock-btn" id="dockSearch">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+              <circle cx="11" cy="11" r="6.5" />
+              <path d="m16 16 4 4" />
+            </svg>
+            <span>Search</span>
+          </button>
+          <button type="button" class="dock-btn bb-btn" id="dockBb">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+              <rect x="5" y="11" width="14" height="9" rx="2.5" />
+              <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+            </svg>
+            <span>BB</span>
+          </button>
+        </nav>
+      </div>
+    </div>
+
+    <!-- Apps & Games Drawer -->
+    <dialog id="drawerDialog" class="drawer-dialog" closedby="any" aria-labelledby="drawerTitle">
+      <div class="drawer-header">
+        <div class="drawer-handle" aria-hidden="true"></div>
+        <div class="drawer-title-row">
+          <h2 id="drawerTitle" hidden>Apps and Games</h2>
+          <input
+            type="search"
+            id="appSearch"
+            class="search-box"
+            placeholder="Search apps or games…"
+            aria-label="Search apps or games"
+            autocomplete="off"
+          />
+          <button type="button" class="close-btn" id="drawerClose" aria-label="Close drawer">
+            ✕
+          </button>
+        </div>
+        <div class="drawer-controls">
+          <div class="tabs" role="tablist" aria-label="Category filter">
+            <button type="button" class="tab-btn" role="tab" data-tab="all" aria-selected="false">
+              All
+            </button>
+            <button type="button" class="tab-btn" role="tab" data-tab="apps" aria-selected="true">
+              Apps
+            </button>
+            <button type="button" class="tab-btn" role="tab" data-tab="games" aria-selected="false">
+              Games
+            </button>
+          </div>
+          <button type="button" class="sort-btn" id="sortCycleBtn">Sort: Most Used</button>
+        </div>
+      </div>
+      <div class="drawer-body" id="drawerBody">
+        <div class="apps-grid" id="drawerGrid"></div>
+        <div class="empty-state" id="drawerEmpty" hidden>No matching apps.</div>
+      </div>
+    </dialog>
+
+    <!-- PIN Keypad -->
+    <dialog id="pinDialog" class="modal-card" closedby="any" aria-labelledby="pinTitle">
+      <div class="modal-head">
+        <h2 id="pinTitle">Unlock BB</h2>
+        <button type="button" class="close-btn" id="pinClose" aria-label="Close PIN">✕</button>
+      </div>
+      <div class="pin-dots" id="pinDots" aria-hidden="true">
+        <span class="pin-dot"></span><span class="pin-dot"></span><span class="pin-dot"></span
+        ><span class="pin-dot"></span>
+      </div>
+      <div class="pin-error" id="pinError" role="alert"></div>
+      <div class="keypad" id="keypad">
+        <button type="button" class="key-btn" data-key="1">1</button>
+        <button type="button" class="key-btn" data-key="2">2</button>
+        <button type="button" class="key-btn" data-key="3">3</button>
+        <button type="button" class="key-btn" data-key="4">4</button>
+        <button type="button" class="key-btn" data-key="5">5</button>
+        <button type="button" class="key-btn" data-key="6">6</button>
+        <button type="button" class="key-btn" data-key="7">7</button>
+        <button type="button" class="key-btn" data-key="8">8</button>
+        <button type="button" class="key-btn" data-key="9">9</button>
+        <button type="button" class="key-btn aux" data-key="clear">Clear</button>
+        <button type="button" class="key-btn" data-key="0">0</button>
+        <button type="button" class="key-btn aux" data-key="back" aria-label="Backspace">⌫</button>
+      </div>
+    </dialog>
+
+    <!-- PIN-Protected BB Control & Permissions Manager -->
+    <dialog
+      id="controlDialog"
+      class="modal-card wide"
+      closedby="any"
+      aria-labelledby="controlTitle"
+    >
+      <div class="modal-head">
+        <h2 id="controlTitle">BB Control &amp; Device</h2>
+        <button type="button" class="close-btn" id="controlClose" aria-label="Close control panel">
+          ✕
+        </button>
+      </div>
+      <div class="scroll-body">
+        <div class="ctrl-grid">
+          <button type="button" class="ctrl-card accent" id="openBbClientBtn">
+            <span class="ctrl-title">Open BB Client</span>
+            <span class="ctrl-sub" id="bbModeSub">Live BB workspace</span>
+          </button>
+          <button type="button" class="ctrl-card" id="openSetupBtn">
+            <span class="ctrl-title">Setup / Scan QR</span>
+            <span class="ctrl-sub">Run mode &amp; machine link</span>
+          </button>
+          <button type="button" class="ctrl-card" id="openRolesBtn">
+            <span class="ctrl-title">BB Host Settings</span>
+            <span class="ctrl-sub">Roles, full screen, kiosk</span>
+          </button>
+          <button type="button" class="ctrl-card" id="openLogBtn">
+            <span class="ctrl-title">Live Runtime Log</span>
+            <span class="ctrl-sub">PRoot, daemon &amp; bridge</span>
+          </button>
+        </div>
+
+        <div class="setting-row">
+          <div><strong>Appearance</strong><span id="themeDesc">Auto (follows system)</span></div>
+          <button type="button" class="btn-ghost" id="themeCycleBtn">Auto</button>
+        </div>
+        <div class="setting-row">
+          <div><strong>Morning Anchor</strong><span>Quiet question between 05:00–10:30</span></div>
+          <button type="button" class="btn-ghost" id="anchorToggleBtn">On</button>
+        </div>
+        <div class="setting-row">
+          <div>
+            <strong>Kid-Friendly Focus Mode</strong
+            ><span>Restrict home &amp; drawer to games + allowed apps</span>
+          </div>
+          <button type="button" class="btn-ghost" id="kidModeBtn">Off</button>
+        </div>
+
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px">
+          <strong style="font-size: 13.5px">All BB Host Permissions</strong>
+          <button type="button" class="btn-ghost" id="acceptAllFullBtn">Accept all missing</button>
+        </div>
+        <div class="perm-progress" id="fullPermProgress" aria-live="polite"></div>
+        <div class="perm-list" id="fullPermList"></div>
+      </div>
+    </dialog>
+
+    <!-- Breath Reset Dialog -->
+    <dialog id="breathDialog" class="modal-card" closedby="any" aria-labelledby="breathTitle">
+      <div class="modal-head">
+        <h2 id="breathTitle">Breath Reset</h2>
+        <button type="button" class="close-btn" id="breathClose" aria-label="Close breath reset">
+          ✕
+        </button>
+      </div>
+      <div class="breath-body">
+        <div class="breath-ring" id="breathRing" data-phase="in">
+          <span class="breath-phase" id="breathPhase">Inhale</span>
+        </div>
+        <div class="breath-cycles" id="breathCycles">Cycle 1</div>
+      </div>
+    </dialog>
+
+    <!-- Long-press App Options -->
+    <dialog id="appActionDialog" class="modal-card" closedby="any" aria-labelledby="appActionTitle">
+      <div class="modal-head">
+        <h2 id="appActionTitle">App options</h2>
+        <button type="button" class="close-btn" id="appActionClose" aria-label="Close options">
+          ✕
+        </button>
+      </div>
+      <div class="action-list" id="appActionList"></div>
+    </dialog>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+    <script>
+      (() => {
+        "use strict";
+
+        const PIN_HASH = "fdd786c4bb54810ca1e7edf1538dec73a46a7682f141a8bc5278b4fb0ec76360";
+        const SELF_PKG = "com.t3tools.t3code.plus";
+        const STORAGE_USAGE = "bb_launcher_usage_v1";
+        const STORAGE_PREFS = "bb_launcher_prefs_v1";
+        const STORAGE_APPS_CACHE = "bb_launcher_apps_cache_v1";
+
+        const MORNING_QUESTIONS = [
+          "מי החלטתי שאני רוצה להיות היום?",
+          "מה אני רוצה לשחרר היום?",
+          "מה אני בוחר לא להיות היום?",
+          "איפה אני רוצה להיות היום?",
+          "איך אני רוצה לחשוב היום?",
+        ];
+
+        const GAME_HEURISTIC =
+          /(\.games?\b|game|gaming|unity|unreal|roblox|minecraft|bimiboo|brawl|clash|candy|puzzle|sudoku|chess|solitaire|mahjong|tetris|arcade|racing|simulator|ibeer|busyboard)/i;
+
+        const $ = (id) => document.getElementById(id);
+
+        const loadJson = (key, fallback) => {
+          try {
+            return JSON.parse(localStorage.getItem(key) || "") || fallback;
+          } catch {
+            return fallback;
+          }
+        };
+        const saveJson = (key, value) => {
+          try {
+            localStorage.setItem(key, JSON.stringify(value));
+          } catch {}
+        };
+
+        let prefs = Object.assign(
+          {
+            theme: "auto",
+            anchorEnabled: true,
+            anchorDismissedDate: "",
+            kidMode: false,
+            kidAllow: [],
+            pinned: [],
+            catOverrides: {},
+            sort: "most",
+          },
+          loadJson(STORAGE_PREFS, {}),
+        );
+
+        let localUsage = loadJson(STORAGE_USAGE, {});
+        let apps = loadJson(STORAGE_APPS_CACHE, []);
+        let hasUsageStats = false;
+        let iconCache = new Map();
+        let statusData = null;
+        let activityData = null;
+        let currentTab = "apps";
+        let pinBuffer = "";
+        let pinTarget = "bb";
+        let pinFailCount = 0;
+        let pinLockedUntil = 0;
+        let busyPerms = false;
+        let closingFromPop = false;
+        let breathTimer = null;
+
+        // Bridge RPC client
+        const bridge = window.t3plusAndroid || window.bbhostAndroid;
+        const waiting = new Map();
+        if (bridge) {
+          bridge.addEventListener("message", (event) => {
+            let r;
+            try {
+              r = JSON.parse(String(event.data));
+            } catch {
+              return;
+            }
+            const w = waiting.get(r.id);
+            if (!w) return;
+            waiting.delete(r.id);
+            r.ok ? w.resolve(r.result) : w.reject(new Error(r.error || "Bridge error"));
+          });
+        }
+
+        const call = (method, params) =>
+          new Promise((resolve, reject) => {
+            if (!bridge) return reject(new Error("BB Host bridge unavailable"));
+            const id = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
+            waiting.set(id, { resolve, reject });
+            bridge.postMessage(JSON.stringify({ id, method, params }));
+          });
+
+        // Fallback pure-JS SHA-256 in case subtle crypto is unavailable in a non-HTTPS preview
+        function sha256Fallback(str) {
+          const bytes = new TextEncoder().encode(str);
+          const K = [
+            0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
+            0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
+            0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
+            0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+            0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
+            0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+            0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
+            0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+            0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+            0xc67178f2,
+          ];
+          const H = [
+            0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+            0x5be0cd19,
+          ];
+          const bitLen = bytes.length * 8;
+          const padLen = (bytes.length + 9 + 63) & ~63;
+          const padded = new Uint8Array(padLen);
+          padded.set(bytes);
+          padded[bytes.length] = 0x80;
+          const view = new DataView(padded.buffer);
+          view.setUint32(padLen - 4, bitLen >>> 0, false);
+          const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+          const w = new Uint32Array(64);
+          for (let i = 0; i < padLen; i += 64) {
+            for (let t = 0; t < 16; t++) w[t] = view.getUint32(i + t * 4, false);
+            for (let t = 16; t < 64; t++) {
+              const s0 = rotr(w[t - 15], 7) ^ rotr(w[t - 15], 18) ^ (w[t - 15] >>> 3);
+              const s1 = rotr(w[t - 2], 17) ^ rotr(w[t - 2], 19) ^ (w[t - 2] >>> 10);
+              w[t] = (w[t - 16] + s0 + w[t - 7] + s1) >>> 0;
+            }
+            let [a, b, c, d, e, f, g, h] = H;
+            for (let t = 0; t < 64; t++) {
+              const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+              const ch = (e & f) ^ (~e & g);
+              const t1 = (h + S1 + ch + K[t] + w[t]) >>> 0;
+              const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+              const maj = (a & b) ^ (a & c) ^ (b & c);
+              const t2 = (S0 + maj) >>> 0;
+              h = g;
+              g = f;
+              f = e;
+              e = (d + t1) >>> 0;
+              d = c;
+              c = b;
+              b = a;
+              a = (t1 + t2) >>> 0;
+            }
+            H[0] = (H[0] + a) >>> 0;
+            H[1] = (H[1] + b) >>> 0;
+            H[2] = (H[2] + c) >>> 0;
+            H[3] = (H[3] + d) >>> 0;
+            H[4] = (H[4] + e) >>> 0;
+            H[5] = (H[5] + f) >>> 0;
+            H[6] = (H[6] + g) >>> 0;
+            H[7] = (H[7] + h) >>> 0;
+          }
+          return H.map((x) => x.toString(16).padStart(8, "0")).join("");
+        }
+
+        async function sha256Hex(text) {
+          if (window.crypto?.subtle) {
+            const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+            return Array.from(new Uint8Array(buf))
+              .map((b) => b.toString(16).padStart(2, "0"))
+              .join("");
+          }
+          return sha256Fallback(text);
+        }
+
+        let toastTimer = null;
+        function showToast(msg) {
+          const el = $("toast");
+          el.textContent = msg;
+          el.dataset.show = "true";
+          clearTimeout(toastTimer);
+          toastTimer = setTimeout(() => {
+            el.dataset.show = "false";
+          }, 2200);
+        }
+
+        function applyTheme() {
+          const root = document.documentElement;
+          if (prefs.theme === "auto") delete root.dataset.theme;
+          else root.dataset.theme = prefs.theme;
+          $("themeCycleBtn").textContent =
+            prefs.theme === "dark" ? "Dark" : prefs.theme === "light" ? "Light" : "Auto";
+          $("themeDesc").textContent =
+            prefs.theme === "dark"
+              ? "Always dark"
+              : prefs.theme === "light"
+                ? "Always light"
+                : "Auto (follows system)";
+        }
+
+        // Modal lifecycle + Back gesture history integration
+        function openModal(dialog) {
+          if (dialog.open) return;
+          dialog.returnValue = "";
+          dialog.showModal();
+          if (!closingFromPop) {
+            history.pushState({ modal: dialog.id }, "");
+            dialog.dataset.hasHist = "1";
+          }
+        }
+
+        function closeModal(dialog) {
+          if (!dialog.open) return;
+          dialog.close();
+        }
+
+        for (const dlg of document.querySelectorAll("dialog")) {
+          dlg.addEventListener("close", () => {
+            dlg.returnValue = "";
+            if (dlg.dataset.hasHist === "1" && !closingFromPop) {
+              delete dlg.dataset.hasHist;
+              history.back();
+            } else {
+              delete dlg.dataset.hasHist;
+            }
+            if (dlg.id === "breathDialog") stopBreath();
+          });
+        }
+
+        // Mandatory closedby="any" fallback for WebViews/browsers without native closedBy
+        if (!("closedBy" in HTMLDialogElement.prototype)) {
+          const outside = (e, d) => {
+            const r = d.getBoundingClientRect();
+            return (
+              e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom
+            );
+          };
+          for (const d of document.querySelectorAll('dialog[closedby="any"]')) {
+            let downOut = false;
+            d.addEventListener("pointerdown", (e) => {
+              downOut = outside(e, d);
+            });
+            d.addEventListener("pointerup", (e) => {
+              if (downOut && outside(e, d)) d.close();
+            });
+          }
+        }
+
+        window.addEventListener("popstate", () => {
+          const open = [...document.querySelectorAll("dialog[open]")];
+          if (open.length === 0) return;
+          closingFromPop = true;
+          const top = open[open.length - 1];
+          delete top.dataset.hasHist;
+          top.close();
+          closingFromPop = false;
+        });
+
+        // Clock & Morning Anchor
+        let anchorIndex = new Date().getDate() % MORNING_QUESTIONS.length;
+        function updateClock() {
+          const now = new Date();
+          const hh = String(now.getHours()).padStart(2, "0");
+          const mm = String(now.getMinutes()).padStart(2, "0");
+          $("clock").textContent = `${hh}:${mm}`;
+          $("dateLine").textContent = now.toLocaleDateString(undefined, {
+            weekday: "short",
+            month: "short",
+            day: "numeric",
+          });
+
+          const mins = now.getHours() * 60 + now.getMinutes();
+          const todayKey = now.toISOString().slice(0, 10);
+          const inWindow = mins >= 300 && mins <= 630; // 05:00 - 10:30
+          const showAnchor =
+            prefs.anchorEnabled && inWindow && prefs.anchorDismissedDate !== todayKey;
+          $("anchorCard").hidden = !showAnchor;
+          if (showAnchor) $("anchorBtn").textContent = MORNING_QUESTIONS[anchorIndex];
+        }
+
+        $("anchorBtn").addEventListener("click", () => {
+          anchorIndex = (anchorIndex + 1) % MORNING_QUESTIONS.length;
+          $("anchorBtn").textContent = MORNING_QUESTIONS[anchorIndex];
+        });
+        $("anchorDismiss").addEventListener("click", () => {
+          prefs.anchorDismissedDate = new Date().toISOString().slice(0, 10);
+          saveJson(STORAGE_PREFS, prefs);
+          updateClock();
+        });
+
+        // App categorization & usage sorting
+        function isGame(app) {
+          const ov = prefs.catOverrides[app.package];
+          if (ov === "game") return true;
+          if (ov === "app") return false;
+          if (app.isGame === true) return true;
+          return GAME_HEURISTIC.test(`${app.package} ${app.label}`);
+        }
+
+        function usageScore(app) {
+          const loc = localUsage[app.package] || { count: 0, lastUsed: 0 };
+          const sysMs = Number(app.usageMs || 0);
+          const tapWeight = (loc.count || 0) * 90000;
+          const totalScore = sysMs + tapWeight;
+          const lastUsed = Math.max(Number(app.lastTimeUsed || 0), loc.lastUsed || 0);
+          return { totalScore, lastUsed, sysMs, count: loc.count || 0 };
+        }
+
+        function formatUsageBadge(app) {
+          const { sysMs, count } = usageScore(app);
+          if (sysMs >= 3600000) return `${Math.floor(sysMs / 3600000)}h`;
+          if (sysMs >= 60000) return `${Math.floor(sysMs / 60000)}m`;
+          if (count > 0) return `${count}×`;
+          return "";
+        }
+
+        function visibleAppsList(ignoreKidFilter = false) {
+          return apps.filter((a) => {
+            if (a.package === SELF_PKG) return false;
+            if (!ignoreKidFilter && prefs.kidMode) {
+              return (
+                isGame(a) || prefs.kidAllow.includes(a.package) || prefs.pinned.includes(a.package)
+              );
+            }
+            return true;
+          });
+        }
+
+        function sortApps(list, mode) {
+          return [...list].sort((a, b) => {
+            if (mode === "az") return a.label.localeCompare(b.label);
+            const sa = usageScore(a);
+            const sb = usageScore(b);
+            if (mode === "recent") {
+              if (sb.lastUsed !== sa.lastUsed) return sb.lastUsed - sa.lastUsed;
+              return sb.totalScore - sa.totalScore || a.label.localeCompare(b.label);
+            }
+            if (sb.totalScore !== sa.totalScore) return sb.totalScore - sa.totalScore;
+            if (sb.lastUsed !== sa.lastUsed) return sb.lastUsed - sa.lastUsed;
+            return a.label.localeCompare(b.label);
+          });
+        }
+
+        function makeAppTile(app, showMeta) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "app-tile";
+          btn.dataset.pkg = app.package;
+          btn.setAttribute("aria-label", app.label);
+
+          const iconWrap = document.createElement("span");
+          iconWrap.className = "app-icon-wrap";
+          const src = app.icon || iconCache.get(app.package);
+          if (src) {
+            const img = document.createElement("img");
+            img.src = src;
+            img.alt = "";
+            img.loading = "lazy";
+            iconWrap.appendChild(img);
+          } else {
+            const fb = document.createElement("span");
+            fb.className = "app-fallback";
+            fb.textContent = (app.label || "?").trim().slice(0, 1).toUpperCase();
+            iconWrap.appendChild(fb);
+          }
+
+          const lbl = document.createElement("span");
+          lbl.className = "app-label";
+          lbl.dir = "auto";
+          lbl.textContent = app.label;
+
+          btn.append(iconWrap, lbl);
+          if (showMeta) {
+            const badge = formatUsageBadge(app);
+            if (badge) {
+              const meta = document.createElement("span");
+              meta.className = "app-meta";
+              meta.textContent = badge;
+              btn.appendChild(meta);
+            }
+          }
+
+          let holdTimer = null;
+          let held = false;
+          btn.addEventListener("pointerdown", () => {
+            held = false;
+            if (prefs.kidMode) return;
+            holdTimer = setTimeout(() => {
+              held = true;
+              openAppOptions(app);
+            }, 520);
+          });
+          const clearHold = () => {
+            if (holdTimer) {
+              clearTimeout(holdTimer);
+              holdTimer = null;
+            }
+          };
+          btn.addEventListener("pointerup", clearHold);
+          btn.addEventListener("pointercancel", clearHold);
+          btn.addEventListener("pointermove", clearHold);
+          btn.addEventListener("contextmenu", (e) => {
+            e.preventDefault();
+            if (!prefs.kidMode) {
+              held = true;
+              openAppOptions(app);
+            }
+          });
+          btn.addEventListener("click", () => {
+            if (held) {
+              held = false;
+              return;
+            }
+            launchApp(app);
+          });
+
+          return btn;
+        }
+
+        async function launchApp(app) {
+          const prev = localUsage[app.package] || { count: 0, lastUsed: 0 };
+          localUsage[app.package] = { count: (prev.count || 0) + 1, lastUsed: Date.now() };
+          saveJson(STORAGE_USAGE, localUsage);
+          closeModal($("drawerDialog"));
+          renderFavorites();
+          try {
+            await call("launch", { package: app.package, activity: app.activity });
+          } catch (e) {
+            showToast(e.message || `Could not open ${app.label}`);
+          }
+        }
+
+        function openAppOptions(app) {
+          $("appActionTitle").textContent = app.label;
+          const list = $("appActionList");
+          list.innerHTML = "";
+
+          const isPinned = prefs.pinned.includes(app.package);
+          const pinBtn = document.createElement("button");
+          pinBtn.type = "button";
+          pinBtn.textContent = isPinned ? "Unpin from home row" : "Pin to home row";
+          pinBtn.addEventListener("click", () => {
+            prefs.pinned = isPinned
+              ? prefs.pinned.filter((p) => p !== app.package)
+              : [...prefs.pinned, app.package];
+            saveJson(STORAGE_PREFS, prefs);
+            closeModal($("appActionDialog"));
+            renderFavorites();
+          });
+          list.appendChild(pinBtn);
+
+          const gameNow = isGame(app);
+          const catBtn = document.createElement("button");
+          catBtn.type = "button";
+          catBtn.textContent = gameNow ? "Move to Apps" : "Move to Games";
+          catBtn.addEventListener("click", () => {
+            prefs.catOverrides[app.package] = gameNow ? "app" : "game";
+            saveJson(STORAGE_PREFS, prefs);
+            closeModal($("appActionDialog"));
+            renderDrawer();
+            renderFavorites();
+          });
+          list.appendChild(catBtn);
+
+          const allowedKid = prefs.kidAllow.includes(app.package);
+          const kidBtn = document.createElement("button");
+          kidBtn.type = "button";
+          kidBtn.textContent = allowedKid ? "Remove from Focus whitelist" : "Allow in Focus mode";
+          kidBtn.addEventListener("click", () => {
+            prefs.kidAllow = allowedKid
+              ? prefs.kidAllow.filter((p) => p !== app.package)
+              : [...prefs.kidAllow, app.package];
+            saveJson(STORAGE_PREFS, prefs);
+            closeModal($("appActionDialog"));
+          });
+          list.appendChild(kidBtn);
+
+          openModal($("appActionDialog"));
+        }
+
+        function renderFavorites() {
+          const avail = visibleAppsList();
+          const byPkg = new Map(avail.map((a) => [a.package, a]));
+          const pinnedApps = prefs.pinned.map((p) => byPkg.get(p)).filter(Boolean);
+          const rest = sortApps(
+            avail.filter((a) => !prefs.pinned.includes(a.package)),
+            "most",
+          );
+          const maxSlots = window.innerWidth >= 540 ? 6 : 5;
+          const picked = [...pinnedApps, ...rest].slice(0, maxSlots);
+
+          const grid = $("favGrid");
+          grid.innerHTML = "";
+          for (const a of picked) grid.appendChild(makeAppTile(a, false));
+
+          $("favHeading").textContent = prefs.kidMode
+            ? "Allowed"
+            : pinnedApps.length > 0
+              ? "Pinned & most used"
+              : "Most used";
+          $("usageHint").textContent = hasUsageStats
+            ? "System usage"
+            : avail.length
+              ? "Tap history"
+              : "";
+          $("kidBadge").hidden = !prefs.kidMode;
+        }
+
+        function renderDrawer() {
+          const avail = visibleAppsList();
+          const gamesList = avail.filter(isGame);
+          const appsList = avail.filter((a) => !isGame(a));
+
+          const counts = { all: avail.length, apps: appsList.length, games: gamesList.length };
+          for (const btn of document.querySelectorAll(".tab-btn")) {
+            const t = btn.dataset.tab;
+            btn.setAttribute("aria-selected", String(t === currentTab));
+            const base = t === "all" ? "All" : t === "apps" ? "Apps" : "Games";
+            btn.textContent = `${base} (${counts[t]})`;
+          }
+
+          const sortLabels = { most: "Most Used", recent: "Recent", az: "A–Z" };
+          $("sortCycleBtn").textContent = `Sort: ${sortLabels[prefs.sort] || "Most Used"}`;
+
+          const q = $("appSearch").value.trim().toLowerCase();
+          const pool =
+            currentTab === "games" ? gamesList : currentTab === "apps" ? appsList : avail;
+          const filtered = pool.filter(
+            (a) => !q || a.label.toLowerCase().includes(q) || a.package.toLowerCase().includes(q),
+          );
+          const sorted = sortApps(filtered, prefs.sort);
+
+          const grid = $("drawerGrid");
+          grid.innerHTML = "";
+          for (const a of sorted) grid.appendChild(makeAppTile(a, prefs.sort === "most"));
+          $("drawerEmpty").hidden = sorted.length > 0;
+        }
+
+        function openDrawer(tab = "apps", focusSearch = false) {
+          currentTab = tab;
+          renderDrawer();
+          openModal($("drawerDialog"));
+          $("drawerBody").scrollTop = 0;
+          if (focusSearch) requestAnimationFrame(() => $("appSearch").focus());
+        }
+
+        // Required permissions logic
+        function getRequiredItems(s) {
+          if (!s) return [];
+          const items = [
+            {
+              id: "role:home",
+              label: "Home launcher",
+              ok: Boolean(s.roles?.home?.held),
+              run: () => call("requestRole", { role: "home" }),
+            },
+            {
+              id: "special:usageAccess",
+              label: "Usage access",
+              ok: Boolean(s.special?.usageAccess),
+              run: () => call("requestSpecial", { name: "usageAccess" }),
+            },
+            {
+              id: "special:batteryUnrestricted",
+              label: "Unrestricted battery",
+              ok: Boolean(s.special?.batteryUnrestricted),
+              run: () => call("requestSpecial", { name: "batteryUnrestricted" }),
+            },
+            {
+              id: "special:overlay",
+              label: "Display over apps",
+              ok: Boolean(s.special?.overlay),
+              run: () => call("requestSpecial", { name: "overlay" }),
+            },
+          ];
+          if ("android.permission.POST_NOTIFICATIONS" in (s.permissions || {})) {
+            items.splice(1, 0, {
+              id: "perm:notifications",
+              label: "Notifications",
+              ok: Boolean(s.permissions["android.permission.POST_NOTIFICATIONS"]),
+              run: () =>
+                call("requestPermissions", {
+                  permissions: ["android.permission.POST_NOTIFICATIONS"],
+                }),
+            });
+          }
+          return items;
+        }
+
+        function renderRequiredPermissions() {
+          const items = getRequiredItems(statusData);
+          const missing = items.filter((x) => !x.ok);
+          const card = $("permCard");
+          if (!statusData || missing.length === 0) {
+            card.hidden = true;
+            return;
+          }
+          card.hidden = false;
+          $("permCount").textContent = `${items.length - missing.length}/${items.length} ready`;
+          const chips = $("permChips");
+          chips.innerHTML = "";
+          for (const item of items) {
+            const b = document.createElement("button");
+            b.type = "button";
+            b.className = "perm-chip";
+            b.dataset.ok = String(item.ok);
+            b.textContent = `${item.ok ? "✓" : "○"} ${item.label}`;
+            if (!item.ok) {
+              b.addEventListener("click", async () => {
+                if (busyPerms) return;
+                busyPerms = true;
+                $("permProgress").textContent = `Requesting ${item.label}…`;
+                try {
+                  await item.run();
+                } catch {}
+                busyPerms = false;
+                $("permProgress").textContent = "";
+                await refreshAll(true);
+              });
+            }
+            chips.appendChild(b);
+          }
+        }
+
+        async function acceptAllRequired() {
+          if (busyPerms || !statusData) return;
+          const missing = getRequiredItems(statusData).filter((x) => !x.ok);
+          if (missing.length === 0) return;
+          busyPerms = true;
+          $("acceptAllBtn").disabled = true;
+          for (let i = 0; i < missing.length; i++) {
+            $("permProgress").textContent =
+              `Step ${i + 1} of ${missing.length}: ${missing[i].label}…`;
+            try {
+              await missing[i].run();
+            } catch {}
+          }
+          $("permProgress").textContent = "";
+          $("acceptAllBtn").disabled = false;
+          busyPerms = false;
+          await refreshAll(true);
+        }
+
+        function renderFullPermissions() {
+          if (!statusData) return;
+          const list = $("fullPermList");
+          list.innerHTML = "";
+          const addRow = (title, ok, action) => {
+            const row = document.createElement("div");
+            row.className = "perm-item";
+            const lbl = document.createElement("span");
+            lbl.textContent = title;
+            row.appendChild(lbl);
+            if (ok) {
+              const tag = document.createElement("span");
+              tag.className = "status-tag";
+              tag.textContent = "Allowed";
+              row.appendChild(tag);
+            } else {
+              const btn = document.createElement("button");
+              btn.type = "button";
+              btn.className = "btn-ghost";
+              btn.style.minBlockSize = "32px";
+              btn.style.padding = "4px 10px";
+              btn.textContent = "Allow";
+              btn.addEventListener("click", async () => {
+                if (busyPerms) return;
+                busyPerms = true;
+                try {
+                  await action();
+                } catch (e) {
+                  showToast(e.message);
+                }
+                busyPerms = false;
+                await refreshAll(true);
+                renderFullPermissions();
+              });
+              row.appendChild(btn);
+            }
+            list.appendChild(row);
+          };
+
+          for (const [role, st] of Object.entries(statusData.roles || {})) {
+            addRow(`Role: ${role}`, Boolean(st.held), () => call("requestRole", { role }));
+          }
+          const specialLabels = {
+            allFiles: "All files access",
+            overlay: "Display over apps",
+            writeSettings: "Modify system settings",
+            usageAccess: "Usage access",
+            notificationAccess: "Notification access",
+            batteryUnrestricted: "Unrestricted battery",
+            installApps: "Install apps",
+            exactAlarms: "Exact alarms",
+          };
+          for (const [name, ok] of Object.entries(statusData.special || {})) {
+            addRow(`Special: ${specialLabels[name] || name}`, Boolean(ok), () =>
+              call("requestSpecial", { name }),
+            );
+          }
+          for (const g of statusData.groups || []) {
+            const ok = g.permissions.every((p) => statusData.permissions?.[p]);
+            const needsAfter = g.after && !statusData.permissions?.[g.after];
+            addRow(needsAfter ? `${g.title} (prerequisite needed)` : g.title, ok, () =>
+              call("requestPermissions", {
+                permissions: g.permissions.filter((p) => !statusData.permissions?.[p]),
+              }),
+            );
+          }
+        }
+
+        async function acceptAllFullMissing() {
+          if (busyPerms || !statusData) return;
+          busyPerms = true;
+          $("acceptAllFullBtn").disabled = true;
+          const prog = $("fullPermProgress");
+          try {
+            for (const [role, st] of Object.entries(statusData.roles || {})) {
+              if (!st.held) {
+                prog.textContent = `Requesting role: ${role}…`;
+                try {
+                  await call("requestRole", { role });
+                } catch {}
+              }
+            }
+            for (const [name, ok] of Object.entries(statusData.special || {})) {
+              if (!ok) {
+                prog.textContent = `Requesting special access: ${name}…`;
+                try {
+                  await call("requestSpecial", { name });
+                } catch {}
+              }
+            }
+            // Two passes handle prerequisite chains (Location -> Background Location, Body sensors -> Background)
+            for (let pass = 0; pass < 2; pass++) {
+              await refreshStatus();
+              for (const g of statusData.groups || []) {
+                const missing = g.permissions.filter((p) => !statusData.permissions?.[p]);
+                if (missing.length === 0) continue;
+                if (g.after && !statusData.permissions?.[g.after]) continue;
+                prog.textContent = `Requesting ${g.title}…`;
+                try {
+                  await call("requestPermissions", { permissions: missing });
+                } catch {}
+              }
+            }
+          } finally {
+            prog.textContent = "";
+            $("acceptAllFullBtn").disabled = false;
+            busyPerms = false;
+            await refreshAll(true);
+            renderFullPermissions();
+          }
+        }
+
+        // PIN gate
+        function openPin(target) {
+          if (Date.now() < pinLockedUntil) {
+            const wait = Math.ceil((pinLockedUntil - Date.now()) / 1000);
+            showToast(`Wait ${wait}s before trying again`);
+            return;
+          }
+          pinTarget = target;
+          pinBuffer = "";
+          $("pinTitle").textContent = target === "control" ? "BB Control PIN" : "Unlock BB";
+          $("pinError").textContent = "";
+          updatePinDots();
+          openModal($("pinDialog"));
+        }
+
+        function updatePinDots() {
+          const dots = $("pinDots").children;
+          for (let i = 0; i < dots.length; i++) {
+            dots[i].dataset.filled = String(i < pinBuffer.length);
+          }
+        }
+
+        async function onPinDigit(key) {
+          if (Date.now() < pinLockedUntil) return;
+          if (key === "clear") {
+            pinBuffer = "";
+            $("pinError").textContent = "";
+            updatePinDots();
+            return;
+          }
+          if (key === "back") {
+            pinBuffer = pinBuffer.slice(0, -1);
+            updatePinDots();
+            return;
+          }
+          if (pinBuffer.length >= 4) return;
+          pinBuffer += key;
+          updatePinDots();
+          if (pinBuffer.length < 4) return;
+
+          const hash = await sha256Hex(pinBuffer);
+          if (hash === PIN_HASH) {
+            pinFailCount = 0;
+            pinBuffer = "";
+            updatePinDots();
+            closeModal($("pinDialog"));
+            if (pinTarget === "control") {
+              renderFullPermissions();
+              openModal($("controlDialog"));
+            } else {
+              try {
+                await call("show", { page: "bb" });
+              } catch (e) {
+                showToast(e.message);
+              }
+            }
+            return;
+          }
+
+          pinFailCount++;
+          pinBuffer = "";
+          updatePinDots();
+          const dlg = $("pinDialog");
+          dlg.classList.remove("shake");
+          void dlg.offsetWidth;
+          dlg.classList.add("shake");
+          if (pinFailCount >= 5) {
+            pinLockedUntil = Date.now() + 3000;
+            pinFailCount = 0;
+            $("pinError").textContent = "Incorrect PIN · wait 3 seconds";
+          } else {
+            $("pinError").textContent = "Incorrect PIN";
+          }
+        }
+
+        // Breath reset
+        function startBreath() {
+          stopBreath();
+          let cycle = 1;
+          let phase = "in";
+          const ring = $("breathRing");
+          const lbl = $("breathPhase");
+          const cyc = $("breathCycles");
+          const step = () => {
+            ring.dataset.phase = phase;
+            lbl.textContent = phase === "in" ? "Inhale" : "Long exhale";
+            cyc.textContent = `Cycle ${cycle}`;
+            const delay = phase === "in" ? 4000 : 6000;
+            if (phase === "out") cycle++;
+            phase = phase === "in" ? "out" : "in";
+            breathTimer = setTimeout(step, delay);
+          };
+          requestAnimationFrame(step);
+        }
+
+        function stopBreath() {
+          clearTimeout(breathTimer);
+          breathTimer = null;
+        }
+
+        // Status + Apps refresh
+        function renderStatusBar() {
+          const phone = statusData?.phone;
+          const model = activityData?.deviceModel || phone?.deviceModel || "Device";
+          const pct = activityData?.batteryPct;
+          const bolt = activityData?.charging ? "⚡" : "";
+          const bat = typeof pct === "number" ? ` · ${pct}%${bolt}` : "";
+          let bbState = "Setup needed";
+          let dotState = "warn";
+          if (phone?.mode === "server" || (phone?.mode === "machine" && phone?.ownBb)) {
+            bbState = phone.state === "running" ? "BB ready" : `BB ${phone.state}`;
+            dotState = phone.state === "running" ? "ok" : "warn";
+          } else if (phone?.mode === "machine") {
+            bbState = phone.enrolled ? "Remote BB" : "Joining BB";
+            dotState = phone.enrolled ? "ok" : "warn";
+          }
+          $("statusText").textContent = `${model}${bat} · ${bbState}`;
+          $("bbDot").dataset.state = dotState;
+          $("bbModeSub").textContent = phone?.mode ? `${bbState}` : "First-run QR or local BB";
+        }
+
+        async function refreshStatus() {
+          if (!bridge) return;
+          try {
+            const [s, a] = await Promise.all([call("status"), call("activity").catch(() => null)]);
+            statusData = s;
+            activityData = a;
+            renderStatusBar();
+            renderRequiredPermissions();
+          } catch {}
+        }
+
+        async function refreshApps(withIcons = true) {
+          if (!bridge) return;
+          try {
+            const res = await call("apps", { icons: withIcons, iconSize: 96 });
+            if (Array.isArray(res?.apps)) {
+              hasUsageStats = Boolean(res.hasUsageStats);
+              for (const app of res.apps) {
+                if (app.icon) iconCache.set(app.package, app.icon);
+              }
+              apps = res.apps.map(({ icon, ...rest }) => rest);
+              saveJson(STORAGE_APPS_CACHE, apps);
+              renderFavorites();
+              if ($("drawerDialog").open) renderDrawer();
+            }
+          } catch {}
+        }
+
+        async function refreshAll(withIcons = true) {
+          await refreshStatus();
+          await refreshApps(withIcons);
+        }
+
+        // Wire UI listeners
+        $("dockApps").addEventListener("click", () => openDrawer("apps", false));
+        $("dockGames").addEventListener("click", () => openDrawer("games", false));
+        $("dockSearch").addEventListener("click", () => openDrawer("all", true));
+        $("drawerClose").addEventListener("click", () => closeModal($("drawerDialog")));
+
+        let bbHoldTimer = null;
+        let bbHeld = false;
+        $("dockBb").addEventListener("pointerdown", () => {
+          bbHeld = false;
+          bbHoldTimer = setTimeout(() => {
+            bbHeld = true;
+            openPin("control");
+          }, 500);
+        });
+        const clearBbHold = () => {
+          if (bbHoldTimer) {
+            clearTimeout(bbHoldTimer);
+            bbHoldTimer = null;
+          }
+        };
+        $("dockBb").addEventListener("pointerup", clearBbHold);
+        $("dockBb").addEventListener("pointercancel", clearBbHold);
+        $("dockBb").addEventListener("click", () => {
+          if (bbHeld) {
+            bbHeld = false;
+            return;
+          }
+          openPin("bb");
+        });
+
+        $("statusPill").addEventListener("click", () => openPin("control"));
+
+        $("pinClose").addEventListener("click", () => closeModal($("pinDialog")));
+        $("keypad").addEventListener("click", (e) => {
+          const btn = e.target.closest("[data-key]");
+          if (btn) void onPinDigit(btn.dataset.key);
+        });
+
+        $("controlClose").addEventListener("click", () => closeModal($("controlDialog")));
+        $("openBbClientBtn").addEventListener("click", async () => {
+          closeModal($("controlDialog"));
+          try {
+            await call("show", { page: "bb" });
+          } catch (e) {
+            showToast(e.message);
+          }
+        });
+        $("openSetupBtn").addEventListener("click", async () => {
+          closeModal($("controlDialog"));
+          try {
+            await call("openHost", { screen: "setup" });
+          } catch (e) {
+            showToast(e.message);
+          }
+        });
+        $("openRolesBtn").addEventListener("click", async () => {
+          try {
+            await call("openHost", { screen: "roles" });
+          } catch (e) {
+            showToast(e.message);
+          }
+        });
+        $("openLogBtn").addEventListener("click", async () => {
+          closeModal($("controlDialog"));
+          try {
+            await call("openHost", { screen: "log" });
+          } catch (e) {
+            showToast(e.message);
+          }
+        });
+
+        $("themeCycleBtn").addEventListener("click", () => {
+          const order = ["auto", "dark", "light"];
+          prefs.theme = order[(order.indexOf(prefs.theme) + 1) % order.length];
+          saveJson(STORAGE_PREFS, prefs);
+          applyTheme();
+        });
+
+        const syncControlToggles = () => {
+          $("anchorToggleBtn").textContent = prefs.anchorEnabled ? "On" : "Off";
+          $("kidModeBtn").textContent = prefs.kidMode ? "On" : "Off";
+        };
+        syncControlToggles();
+
+        $("anchorToggleBtn").addEventListener("click", () => {
+          prefs.anchorEnabled = !prefs.anchorEnabled;
+          saveJson(STORAGE_PREFS, prefs);
+          syncControlToggles();
+          updateClock();
+        });
+
+        $("kidModeBtn").addEventListener("click", () => {
+          prefs.kidMode = !prefs.kidMode;
+          saveJson(STORAGE_PREFS, prefs);
+          syncControlToggles();
+          renderFavorites();
+          if ($("drawerDialog").open) renderDrawer();
+        });
+
+        $("acceptAllBtn").addEventListener("click", () => void acceptAllRequired());
+        $("refreshPermBtn").addEventListener("click", () => void refreshAll(true));
+        $("acceptAllFullBtn").addEventListener("click", () => void acceptAllFullMissing());
+
+        $("breathOpenBtn").addEventListener("click", () => {
+          openModal($("breathDialog"));
+          startBreath();
+        });
+        $("breathClose").addEventListener("click", () => closeModal($("breathDialog")));
+        $("appActionClose").addEventListener("click", () => closeModal($("appActionDialog")));
+
+        for (const btn of document.querySelectorAll(".tab-btn")) {
+          btn.addEventListener("click", () => {
+            currentTab = btn.dataset.tab;
+            $("drawerBody").scrollTop = 0;
+            renderDrawer();
+          });
+        }
+
+        $("sortCycleBtn").addEventListener("click", () => {
+          const order = ["most", "recent", "az"];
+          prefs.sort = order[(order.indexOf(prefs.sort) + 1) % order.length];
+          saveJson(STORAGE_PREFS, prefs);
+          renderDrawer();
+        });
+
+        $("appSearch").addEventListener("input", () => renderDrawer());
+        $("appSearch").addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            const first = $("drawerGrid").querySelector(".app-tile");
+            if (first) first.click();
+          }
+        });
+
+        // Swipe-up on empty home opens drawer; swipe-down at top of drawer closes it
+        let touchStartY = null;
+        let touchStartX = null;
+        $("homeCanvas").addEventListener(
+          "touchstart",
+          (e) => {
+            if (e.touches.length !== 1 || document.querySelector("dialog[open]")) return;
+            touchStartY = e.touches[0].clientY;
+            touchStartX = e.touches[0].clientX;
+          },
+          { passive: true },
+        );
+        $("homeCanvas").addEventListener(
+          "touchend",
+          (e) => {
+            if (touchStartY === null || e.changedTouches.length !== 1) return;
+            const dy = touchStartY - e.changedTouches[0].clientY;
+            const dx = Math.abs(touchStartX - e.changedTouches[0].clientX);
+            touchStartY = null;
+            if (dy > 70 && dy > dx * 1.4) openDrawer("apps", false);
+          },
+          { passive: true },
+        );
+
+        let drawerTouchY = null;
+        $("drawerDialog").addEventListener(
+          "touchstart",
+          (e) => {
+            if ($("drawerBody").scrollTop <= 0 && e.touches.length === 1)
+              drawerTouchY = e.touches[0].clientY;
+            else drawerTouchY = null;
+          },
+          { passive: true },
+        );
+        $("drawerDialog").addEventListener(
+          "touchend",
+          (e) => {
+            if (drawerTouchY === null || e.changedTouches.length !== 1) return;
+            const dy = e.changedTouches[0].clientY - drawerTouchY;
+            drawerTouchY = null;
+            if (dy > 90 && $("drawerBody").scrollTop <= 0) closeModal($("drawerDialog"));
+          },
+          { passive: true },
+        );
+
+        // Sync on Home key press, visibility, resize, and system theme change
+        window.addEventListener("bbhost:home", () => {
+          closingFromPop = true;
+          for (const d of document.querySelectorAll("dialog[open]")) {
+            delete d.dataset.hasHist;
+            d.close();
+          }
+          closingFromPop = false;
+          updateClock();
+          void refreshAll(true);
+        });
+        document.addEventListener("visibilitychange", () => {
+          if (document.visibilityState === "visible") {
+            updateClock();
+            void refreshAll(true);
+          }
+        });
+        window.addEventListener("resize", renderFavorites);
+        window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme);
+
+        // Boot
+        applyTheme();
+        updateClock();
+        setInterval(updateClock, 15000);
+        renderFavorites();
+        void refreshAll(true);
+      })();
+    </script>
+  </body>
+</html>

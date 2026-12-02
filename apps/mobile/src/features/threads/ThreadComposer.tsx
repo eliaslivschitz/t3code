@@ -467,6 +467,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     ownerKey: composerDraftKey,
     label: props.selectedThread.title || gt`Untitled thread`,
     readDraftMessage: () => getComposerDraftSnapshot(composerDraftKey).text,
+    readResetGeneration,
+    supportsLive: true,
     selection: composerMenu.selection,
     hidden: props.hidden,
     onChangeDraftMessage: (text) => setComposerDraftText(composerDraftKey, text),
@@ -474,12 +476,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   });
   const isSubmissionLocked =
     props.interactionLocked === true || queuedEdit?.saving === true || voiceInput.blocksSubmission;
+  const isEditorFrozen =
+    props.interactionLocked === true || queuedEdit?.saving === true || voiceInput.freezesEditor;
   const voicePresentation = resolveVoiceComposerPresentation(
     voiceInput.state,
     voiceInput.elapsedSeconds,
     messages,
   );
   const isVoiceInputPresented = voicePresentation.statusKind === "active";
+  const isLiveDictationPresented = isVoiceInputPresented && voiceInput.isLiveMode;
   const isExpanded = isFocused || settingsSheetPresentation.keepsComposerExpanded;
   const { usesLargeControls, paddingVertical: surfacePaddingVertical } = useComposerChrome();
   const [compactRowWidth, setCompactRowWidth] = useState(0);
@@ -490,7 +495,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     draftMessage,
     Platform.OS === "ios" && isFocused,
   );
-  const showsCompactDictation = isVoiceInputPresented;
+  const showsCompactDictation = isVoiceInputPresented && !voiceInput.isLiveMode;
   const isToolbarVisible = isVoiceInputPresented;
   const {
     startRef: dictationStartRef,
@@ -570,6 +575,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   };
   const handleSend = async (followUp?: ActiveTurnComposerAction) => {
     if (isSubmissionLocked || sendBlockedReason !== null) return;
+    // Atomic Send during Hex Live: drain mic + final Hex phrase before submitting.
+    if (
+      voiceInput.isLiveMode &&
+      voiceInput.isBusy &&
+      voiceInput.queueSubmission(() => void handleSend(followUp))
+    ) {
+      return;
+    }
     // Sending now would leave a still-converting pasted image out of the turn, so wait for it.
     if (nativeImageSubmit.deferSend(followUp)) return;
     if (pendingPastedTextAttachmentCountRef.current > 0) return;
@@ -925,12 +938,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   multiline
                   value={draftMessage}
                   // The save uses a draft snapshot; further typing would be discarded on success.
-                  readOnly={isSubmissionLocked}
+                  readOnly={isEditorFrozen}
                   skills={composerMenu.skills}
                   selection={composerMenu.selection}
                   onChangeText={(text) => {
                     perfProbe?.key();
-                    if (!isSubmissionLocked) props.onChangeDraftMessage(text);
+                    if (!isEditorFrozen) props.onChangeDraftMessage(text);
                   }}
                   onSelectionChange={composerMenu.onSelectionChange}
                   onPasteImages={(uris) => {
@@ -1071,15 +1084,17 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   {compactControl}
                   {modelControl}
                 </Animated.View>
-                <ComposerDictationStartAction
-                  ref={dictationStartRef}
-                  size={usesLargeControls ? "large" : "regular"}
-                  state={voiceInput.state}
-                  isAvailable={voiceInput.isAvailable}
-                  disabled={isSubmissionLocked}
-                  onStart={voiceInput.start}
-                  onCancel={voiceInput.cancel}
-                />
+                {!isLiveDictationPresented ? (
+                  <ComposerDictationStartAction
+                    ref={dictationStartRef}
+                    size={usesLargeControls ? "large" : "regular"}
+                    state={voiceInput.state}
+                    isAvailable={voiceInput.isAvailable}
+                    disabled={isSubmissionLocked}
+                    onStart={voiceInput.start}
+                    onCancel={voiceInput.cancel}
+                  />
+                ) : null}
                 {showStopAction ? (
                   <ComposerActionButton
                     size={usesLargeControls ? "large" : "regular"}
@@ -1114,7 +1129,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             collapsable={false}
             importantForAccessibility={isToolbarVisible ? "auto" : "no-hide-descendants"}
             pointerEvents={isToolbarVisible ? "auto" : "none"}
-            style={{ position: "absolute", bottom: surfacePaddingVertical, left: 0, right: 0 }}
+            style={
+              isLiveDictationPresented
+                ? { paddingTop: 4 }
+                : { position: "absolute", bottom: surfacePaddingVertical, left: 0, right: 0 }
+            }
           >
             <ComposerDictationToolbar
               showsDictation={isVoiceInputPresented}

@@ -10,6 +10,7 @@ import {
   type VoiceTranscriptionDestination,
 } from "@t3tools/contracts";
 import {
+  getEnvironmentHexStatus,
   getEnvironmentSpeechModels,
   getCloudSpeechKeys,
   getCloudSpeechModels,
@@ -34,6 +35,7 @@ import { environmentSession, sessionHasScope } from "../../state/session";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { uuidv4 } from "../../lib/uuid";
 import { createEnvironmentTranscriber } from "./environmentTranscriber";
+import { hasNativeHexPcmRecorder } from "../../native/hexPcmRecorder";
 import { readVoiceGrant, writeVoiceGrant, type VoiceGrant } from "./voiceGrantStorage";
 
 const storedGrant = Atom.make(Effect.promise(readVoiceGrant)).pipe(Atom.keepAlive);
@@ -97,10 +99,17 @@ const voiceConnections = (capability: "voiceTranscription" | "cloudVoiceTranscri
   Atom.family((id: EnvironmentId) =>
     Atom.make((get) => {
       const environment = get(environmentPresentations.presentationAtom(id));
+      const hasCapability =
+        capability === "voiceTranscription"
+          ? Boolean(
+              environment?.serverConfig?.environment.capabilities.voiceTranscription ||
+              environment?.serverConfig?.environment.capabilities.hexVoice,
+            )
+          : Boolean(environment?.serverConfig?.environment.capabilities.cloudVoiceTranscription);
       if (
         !hasEnvironmentVoiceCapture ||
         environment?.connection.phase !== "connected" ||
-        !environment.serverConfig?.environment.capabilities[capability] ||
+        !hasCapability ||
         !sessionHasScope(
           get(environmentSession.sessionStateAtom(id)),
           AuthOrchestrationOperateScope,
@@ -229,6 +238,9 @@ const speechAtom = <A, E>(
 export const voiceSpeechStatusAtom = Atom.family((id: EnvironmentId) =>
   speechAtom(id, getEnvironmentSpeechStatus),
 );
+export const voiceHexStatusAtom = Atom.family((id: EnvironmentId) =>
+  speechAtom(id, getEnvironmentHexStatus),
+);
 export const cloudVoiceKeysAtom = Atom.family((id: EnvironmentId) =>
   speechAtom(id, getCloudSpeechKeys, cloudVoiceConnectionAtom),
 );
@@ -263,5 +275,33 @@ export const voiceRouteAtom = Atom.make((get) => {
         () => registry.get(voiceGrantAtom) === grant && registry.get(connectionAtom) === connection,
         cloud,
       ),
+  };
+});
+
+/** Active when the chosen environment supports Hex Live and native Android PCM capture is available. */
+export const voiceHexLiveRouteAtom = Atom.make((get) => {
+  if (!hasNativeHexPcmRecorder()) return null;
+  const grant = get(voiceGrantAtom);
+  if (!grant || grant.destination.kind !== "environment") return null;
+  const id = grant.destination.environmentId;
+  const environment = get(environmentPresentations.presentationAtom(id));
+  if (
+    environment?.connection.phase !== "connected" ||
+    environment.serverConfig?.environment.capabilities.hexVoice !== true ||
+    environment.serverConfig.settings.speechEngine !== "hex" ||
+    environment.serverConfig.settings.hexLive !== true
+  ) {
+    return null;
+  }
+  const connection = get(voiceConnectionAtom(id));
+  if (!connection) return null;
+  const registry = get.registry;
+  return {
+    environmentId: id,
+    prepared: connection,
+    grant,
+    canSend: () =>
+      registry.get(voiceGrantAtom) === grant &&
+      registry.get(voiceConnectionAtom(id)) === connection,
   };
 });

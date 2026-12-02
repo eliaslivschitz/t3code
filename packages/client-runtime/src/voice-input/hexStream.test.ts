@@ -192,4 +192,38 @@ describe("openHexLiveStream", () => {
     });
     expect(onQuietLimit).toHaveBeenCalledTimes(1);
   });
+
+  it("streams raw PCM16LE slices cleanly via feedPcm16le", () => {
+    const ws = new FakeWebSocket();
+    const onError = vi.fn();
+    const stream = openHexLiveStream({
+      url: "ws://127.0.0.1:9999/ws/voice",
+      signal: new AbortController().signal,
+      canSend: () => true,
+      onUpdate: () => {},
+      onError,
+      createSocket: () => ws as unknown as WebSocket,
+    });
+
+    ws.open();
+    ws.serverMessage({
+      type: "ready",
+      mode: "hex-live",
+      protocolVersion: HEX_LIVE_PROTOCOL_VERSION,
+      format: "pcm16le",
+      sessionId: "sess-pcm",
+    });
+
+    // Pass a sliced view inside a larger backing ArrayBuffer (plus odd trailing byte trimmed)
+    const backing = new Uint8Array([99, 99, 1, 2, 3, 4, 5, 99]);
+    const subview = backing.subarray(2, 7); // [1, 2, 3, 4, 5] -> trimmed to [1, 2, 3, 4]
+    stream.feedPcm16le(subview);
+    expect(ws.sent.length).toBe(2);
+    const frame = ws.sent[1] as Uint8Array;
+    expect(frame).toBeInstanceOf(Uint8Array);
+    expect(Array.from(frame)).toEqual([1, 2, 3, 4]);
+    expect(frame.byteOffset).toBe(0);
+    expect(frame.buffer.byteLength).toBe(4);
+    expect(onError).not.toHaveBeenCalled();
+  });
 });

@@ -290,12 +290,33 @@ export function LocalModelChoice(props: {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly selected: boolean;
+  readonly hexActive?: boolean;
   readonly onSelect: () => void;
 }) {
   const gt = useGT();
   const navigation = useNavigation();
   const voice = useVoiceModels(props.environmentId, props.label);
   const { status } = voice;
+  if (props.hexActive) {
+    return (
+      <ListChoiceRow
+        label={gt`Local model (Hex)`}
+        description={
+          status?.supported
+            ? status.hexLive
+              ? gt`Hex live dictation enabled`
+              : gt`Hex batch transcription enabled`
+            : status?.supported === false
+              ? status.reason
+              : gt`Hex selected on this environment`
+        }
+        selected={props.selected}
+        onPress={() => {
+          if (!props.selected) props.onSelect();
+        }}
+      />
+    );
+  }
   const open = () =>
     navigation.navigate("SettingsVoiceModels", { environmentId: props.environmentId });
   if (!voice.connection || !status || !status.supported)

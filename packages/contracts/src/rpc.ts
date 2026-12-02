@@ -382,6 +382,13 @@ import {
   DeviceShutdownInput,
 } from "./device.ts";
 import {
+  PhoneBridgeConnectInput,
+  PhoneBridgeError,
+  PhoneBridgeListResult,
+  PhoneBridgeResponseInput,
+  PhoneBridgeStreamEvent,
+} from "./phoneBridge.ts";
+import {
   ServerConfigStreamEvent,
   DesktopUpdateCommitInput,
   OtlpEndpointCheckInput,
@@ -768,6 +775,10 @@ export const WS_METHODS = {
   subscribeServerLifecycle: "subscribeServerLifecycle",
   subscribeAuthAccess: "subscribeAuthAccess",
   subscribeResourceTelemetry: "subscribeResourceTelemetry",
+
+  phoneBridgeConnect: "phoneBridge.connect",
+  phoneBridgeRespond: "phoneBridge.respond",
+  phoneBridgeList: "phoneBridge.list",
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -2170,6 +2181,24 @@ const WsSubscribeDiscoveredLocalServersRpc = Rpc.make(WS_METHODS.subscribeDiscov
   stream: true,
 });
 
+const WsPhoneBridgeConnectRpc = Rpc.make(WS_METHODS.phoneBridgeConnect, {
+  payload: PhoneBridgeConnectInput,
+  success: PhoneBridgeStreamEvent,
+  error: Schema.Union([PhoneBridgeError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsPhoneBridgeRespondRpc = Rpc.make(WS_METHODS.phoneBridgeRespond, {
+  payload: PhoneBridgeResponseInput,
+  error: Schema.Union([PhoneBridgeError, EnvironmentAuthorizationError]),
+});
+
+const WsPhoneBridgeListRpc = Rpc.make(WS_METHODS.phoneBridgeList, {
+  payload: Schema.Struct({}),
+  success: PhoneBridgeListResult,
+  error: EnvironmentAuthorizationError,
+});
+
 const WsDeviceTestHostRpc = Rpc.make(WS_METHODS.deviceTestHost, {
   payload: SshDeviceHostConfig,
   success: DeviceHostSummary,
@@ -2835,6 +2864,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsSubscribeHtmlPreviewThemeRpc,
   WsPreviewStopLocalServerRpc,
   WsSubscribeDiscoveredLocalServersRpc,
+  WsPhoneBridgeConnectRpc,
+  WsPhoneBridgeRespondRpc,
+  WsPhoneBridgeListRpc,
   WsDeviceConfigureRpc,
   WsDeviceListRpc,
   WsDeviceTestHostRpc,

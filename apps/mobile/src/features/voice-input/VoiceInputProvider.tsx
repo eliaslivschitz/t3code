@@ -24,10 +24,11 @@ import {
   type VoiceTranscriber,
 } from "@t3tools/client-runtime/voice-input";
 import { createLazyVoiceRecorder } from "./lazyVoiceRecorder";
+import { HexLiveMobileSession } from "./hexLiveMobileSession";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { VoiceInputSession } from "./voiceInputSession";
 import { createVoiceRecordingPermission } from "./voiceRecordingPermission";
-import { voiceRouteAtom } from "./voiceDestination";
+import { voiceHexLiveRouteAtom, voiceRouteAtom } from "./voiceDestination";
 import { makePermissionStatusAtom } from "../../lib/permissionStatusAtom";
 import {
   acquireAudioSession,
@@ -89,7 +90,50 @@ export const voiceInputAtom = Atom.make((get) => {
   let recordingMicrophoneOrder: ReadonlyArray<MicrophoneEntry> | null = null;
   const permission = createVoiceRecordingPermission(() => {
     void session.controller.appMovedToBackground();
+    hexLiveSession.appMovedToBackground();
   });
+  const configureRecording = async () => {
+    const token = acquireAudioSession("recording");
+    audioToken = token;
+    try {
+      const current = registry.get(mobilePreferencesAtom);
+      const preferences = AsyncResult.isSuccess(current)
+        ? current.value
+        : await Effect.runPromise(
+            AtomRegistry.getResult(registry, mobilePreferencesAtom).pipe(
+              Effect.orElseSucceed(() => null),
+            ),
+          );
+      recordingMicrophoneOrder = preferences
+        ? deviceMicrophoneOrder(preferences.microphones)
+        : null;
+      const builtInMicFirst =
+        Platform.OS === "ios" && recordingMicrophoneOrder?.[0]?.kind === "builtIn";
+      await activateAudioSession(token, { allowBluetoothRecording: !builtInMicFirst });
+    } catch (error) {
+      await releaseAudioSession(token).catch(() => {});
+      throw error;
+    }
+  };
+  const releaseRecording = async () => {
+    if (audioToken) await releaseAudioSession(audioToken);
+    audioToken = null;
+  };
+  const selectInput = (
+    inputs: ReadonlyArray<{ readonly uid: string; readonly name: string; readonly type: string }>,
+  ) => {
+    const known = recordingMicrophoneOrder;
+    if (!known) return null;
+    const order = rememberMicrophones(known, inputs);
+    if (order !== known) {
+      void runAtomCommand(registry, saveMobilePreferences, {
+        transform: (current) => ({
+          microphones: rememberMicrophones(deviceMicrophoneOrder(current.microphones), inputs),
+        }),
+      });
+    }
+    return preferredMicrophoneInput(inputs, order);
+  };
   const recorder = createLazyVoiceRecorder({
     getDestination: () => (registry.get(voiceRouteAtom) === null ? "local" : "environment"),
     create: (destination) =>
@@ -104,19 +148,7 @@ export const voiceInputAtom = Atom.make((get) => {
         url: status.url,
       });
     },
-    selectInput: (inputs) => {
-      const known = recordingMicrophoneOrder;
-      if (!known) return null;
-      const order = rememberMicrophones(known, inputs);
-      if (order !== known) {
-        void runAtomCommand(registry, saveMobilePreferences, {
-          transform: (current) => ({
-            microphones: rememberMicrophones(deviceMicrophoneOrder(current.microphones), inputs),
-          }),
-        });
-      }
-      return preferredMicrophoneInput(inputs, order);
-    },
+    selectInput,
   });
   const session: VoiceInputSession = new VoiceInputSession({
     recorder,
@@ -127,33 +159,8 @@ export const voiceInputAtom = Atom.make((get) => {
       return transcriber === "checking" ? null : transcriber;
     },
     requestPermission: permission.requestPermission,
-    configureRecording: async () => {
-      const token = acquireAudioSession("recording");
-      audioToken = token;
-      try {
-        const current = registry.get(mobilePreferencesAtom);
-        const preferences = AsyncResult.isSuccess(current)
-          ? current.value
-          : await Effect.runPromise(
-              AtomRegistry.getResult(registry, mobilePreferencesAtom).pipe(
-                Effect.orElseSucceed(() => null),
-              ),
-            );
-        recordingMicrophoneOrder = preferences
-          ? deviceMicrophoneOrder(preferences.microphones)
-          : null;
-        const builtInMicFirst =
-          Platform.OS === "ios" && recordingMicrophoneOrder?.[0]?.kind === "builtIn";
-        await activateAudioSession(token, { allowBluetoothRecording: !builtInMicFirst });
-      } catch (error) {
-        await releaseAudioSession(token).catch(() => {});
-        throw error;
-      }
-    },
-    releaseRecording: async () => {
-      if (audioToken) await releaseAudioSession(audioToken);
-      audioToken = null;
-    },
+    configureRecording,
+    releaseRecording,
     deleteRecording: (uri) => new File(uri).delete(),
     sampleRecording: () => {
       const status = recorder.getStatus();
@@ -164,26 +171,70 @@ export const voiceInputAtom = Atom.make((get) => {
     publishAudioLevels: (levels) => audioLevels.set(levels),
     keepAwake: () => keepScreenAwake(`voice-input:${++keepAwakeSequence}`),
   });
-  get.subscribe(voiceRouteAtom, () => session.controller.cancel());
+  const hexLiveSession = new HexLiveMobileSession({
+    getRoute: () => registry.get(voiceHexLiveRouteAtom),
+    requestPermission: async () => (await permission.requestPermission()).granted,
+    configureRecording,
+    releaseRecording,
+    selectInput: (inputs) => selectInput(inputs)?.uid ?? null,
+    publishAudioLevels: (levels) => audioLevels.set(levels),
+    keepAwake: () => keepScreenAwake(`hex-live:${++keepAwakeSequence}`),
+  });
+  get.subscribe(voiceRouteAtom, () => {
+    session.controller.cancel();
+    hexLiveSession.cancel();
+  });
+  get.subscribe(voiceHexLiveRouteAtom, (route) => {
+    if (!route) hexLiveSession.cancel();
+  });
   get.addFinalizer(() => {
     permission.dispose();
+    hexLiveSession.dispose();
     session.dispose();
     recorder.release();
   });
-  return { session, audioLevels };
+  return { session, hexLiveSession, audioLevels };
 }).pipe(Atom.keepAlive, Atom.withLabel("mobile:voice-input"));
 
 export function useGlobalVoiceInput() {
-  const { session, audioLevels } = useAtomValue(voiceInputAtom);
+  const { session, hexLiveSession, audioLevels } = useAtomValue(voiceInputAtom);
   const isTranscriberAvailable = useAtomValue(voiceInputAvailableAtom);
-  const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const isHexLiveAvailable = useAtomValue(voiceHexLiveRouteAtom) !== null;
+  const batchSnapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const hexSnapshot = useSyncExternalStore(hexLiveSession.subscribe, hexLiveSession.getSnapshot);
+  const hexActive = hexSnapshot.state.phase !== "idle";
+  const activeState = hexActive ? hexSnapshot.state : batchSnapshot.state;
+  const activeOwnerKey = hexActive ? hexSnapshot.ownerKey : batchSnapshot.ownerKey;
+  const activeLabel = hexActive ? hexSnapshot.label : batchSnapshot.label;
+  const activeElapsedSeconds = hexActive
+    ? hexSnapshot.elapsedSeconds
+    : batchSnapshot.elapsedSeconds;
   return {
-    ...snapshot,
-    isAvailable: isTranscriberAvailable || getNativeShowcaseScene() !== null,
+    state: activeState,
+    ownerKey: activeOwnerKey,
+    label: activeLabel,
+    elapsedSeconds: activeElapsedSeconds,
+    focusedOwners: batchSnapshot.focusedOwners,
+    isAvailable: isTranscriberAvailable || isHexLiveAvailable || getNativeShowcaseScene() !== null,
+    isHexLiveAvailable,
+    isHexLiveActive: hexActive,
     audioLevels,
-    isBusy: voiceInputBlocksSubmission(snapshot.state),
+    isBusy: voiceInputBlocksSubmission(activeState),
     session,
-    stop: () => session.controller.stop(),
-    cancel: () => session.controller.cancel(),
+    hexLiveSession,
+    stop: () => {
+      if (hexLiveSession.isActive) {
+        void hexLiveSession.stop();
+      } else {
+        session.controller.stop();
+      }
+    },
+    cancel: () => {
+      if (hexLiveSession.isActive || hexSnapshot.state.phase === "error") {
+        hexLiveSession.cancel();
+      } else {
+        session.controller.cancel();
+      }
+    },
   };
 }

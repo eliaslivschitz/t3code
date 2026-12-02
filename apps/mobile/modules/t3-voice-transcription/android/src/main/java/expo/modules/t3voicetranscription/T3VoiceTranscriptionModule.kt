@@ -25,6 +25,7 @@ class T3VoiceTranscriptionModule : Module() {
   private val lock = Any()
   private var operation: Pair<Int, Job>? = null
   private val recorders = ConcurrentHashMap<String, LiveVoiceRecorder>()
+  private val hexRecorders = ConcurrentHashMap<String, HexPcmRecorder>()
 
   override fun definition() = ModuleDefinition {
     Name("T3VoiceTranscription")
@@ -91,6 +92,7 @@ class T3VoiceTranscriptionModule : Module() {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
       defineLiveRecorder()
     }
+    defineHexPcmRecorder()
 
     AsyncFunction("cancel") { id: Int, promise: Promise ->
       scope.launch {
@@ -102,6 +104,7 @@ class T3VoiceTranscriptionModule : Module() {
 
     OnDestroy {
       recorders.values.toList().forEach { it.sharedObjectDidRelease() }
+      hexRecorders.values.toList().forEach { it.sharedObjectDidRelease() }
       scope.cancel()
     }
   }
@@ -143,6 +146,31 @@ class T3VoiceTranscriptionModule : Module() {
         recorder.setInput(uid)
       }
       Function("cancelInputSelection") { recorder: LiveVoiceRecorder ->
+        recorder.cancelInputSelection()
+      }
+    }
+  }
+
+  private fun ModuleDefinitionBuilder.defineHexPcmRecorder() {
+    Class(HexPcmRecorder::class) {
+      Constructor {
+        HexPcmRecorder(requireNotNull(appContext.reactContext), appContext, scope) {
+          hexRecorders.remove(it)
+        }.also { hexRecorders[it.id] = it }
+      }
+      AsyncFunction("prepareToRecordAsync") Coroutine { recorder: HexPcmRecorder ->
+        withContext(Dispatchers.IO) { recorder.prepare() }
+      }
+      Function("start") { recorder: HexPcmRecorder -> recorder.start() }
+      AsyncFunction("readFrame") Coroutine { recorder: HexPcmRecorder -> recorder.readFrame() }
+      AsyncFunction("stop") Coroutine { recorder: HexPcmRecorder -> recorder.stop() }
+      AsyncFunction("cancel") Coroutine { recorder: HexPcmRecorder -> recorder.cancel() }
+      Function("getStatus") { recorder: HexPcmRecorder -> recorder.status() }
+      Function("getAvailableInputs") { recorder: HexPcmRecorder -> recorder.inputs() }
+      AsyncFunction("setInput") Coroutine { recorder: HexPcmRecorder, uid: String ->
+        recorder.setInput(uid)
+      }
+      Function("cancelInputSelection") { recorder: HexPcmRecorder ->
         recorder.cancelInputSelection()
       }
     }

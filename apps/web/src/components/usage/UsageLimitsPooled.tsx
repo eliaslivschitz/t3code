@@ -595,6 +595,46 @@ function PoolBar({
   );
 }
 
+function LimitWindowCard({
+  label,
+  remaining,
+  pace,
+  refill,
+  description,
+  children,
+}: {
+  readonly label?: ReactNode;
+  readonly remaining: number;
+  readonly pace?: ReactNode;
+  readonly refill?: ReactNode;
+  readonly description?: string | undefined;
+  readonly children: ReactNode;
+}) {
+  return (
+    <div className="grid items-center gap-x-6 gap-y-3 rounded-lg border border-border/60 p-4 md:grid-cols-[11rem_minmax(0,1fr)]">
+      <div className="flex min-w-0 flex-col gap-1">
+        {label ? (
+          <span className="text-sm font-medium break-words text-foreground">{label}</span>
+        ) : null}
+        <span className="flex items-baseline gap-2">
+          <span className="text-3xl font-semibold text-foreground tabular-nums">{remaining}%</span>
+          <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
+            <span>
+              <T context="remaining usage percentage">left</T>
+            </span>
+            {pace}
+          </span>
+        </span>
+        {refill}
+      </div>
+      {children}
+      {description ? (
+        <p className="text-xs text-muted-foreground md:col-span-2">{description}</p>
+      ) : null}
+    </div>
+  );
+}
+
 function PoolWindowCard({
   pool,
   color,
@@ -611,23 +651,13 @@ function PoolWindowCard({
   const m = useMessages();
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
   return (
-    <div className="grid items-center gap-x-6 gap-y-3 rounded-lg border border-border/60 p-4 md:grid-cols-[11rem_minmax(0,1fr)]">
-      <div className="flex flex-col gap-1">
-        {label !== null ? (
-          <span className="text-sm font-medium text-foreground">{label ?? pool.label}</span>
-        ) : null}
-        <span className="flex items-baseline gap-2">
-          <span className="text-3xl font-semibold text-foreground tabular-nums">
-            {pool.remainingPercent}%
-          </span>
-          <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
-            <span>
-              <T context="remaining usage percentage">left</T>
-            </span>
-            {pool.pace ? <PaceIcon pace={pool.pace} /> : null}
-          </span>
-        </span>
-        {nextRefill && pool.columns.length > 1 ? (
+    <LimitWindowCard
+      label={label === null ? null : (label ?? pool.label)}
+      remaining={pool.remainingPercent}
+      pace={pool.pace ? <PaceIcon pace={pool.pace} /> : null}
+      description={description}
+      refill={
+        nextRefill && pool.columns.length > 1 ? (
           <span className="text-xs text-muted-foreground tabular-nums">
             <T context="usage limit refill">
               <span className="font-medium text-foreground">
@@ -636,13 +666,11 @@ function PoolWindowCard({
               in <Var>{formatDuration(nextRefill.at - now, m)}</Var>
             </T>
           </span>
-        ) : null}
-      </div>
+        ) : null
+      }
+    >
       <PoolBar pool={pool} color={color} now={now} />
-      {description ? (
-        <p className="text-xs text-muted-foreground md:col-span-2">{description}</p>
-      ) : null}
-    </div>
+    </LimitWindowCard>
   );
 }
 
@@ -677,6 +705,48 @@ function PoolSection({ pool, now }: { readonly pool: LimitPool; readonly now: nu
           />
         );
       })}
+    </section>
+  );
+}
+
+function HttpQuotaSection({
+  source,
+  now,
+}: {
+  readonly source: ReturnType<typeof collectHttpQuotaSources>[number];
+  readonly now: number;
+}) {
+  const m = useMessages();
+  return (
+    <section className="flex flex-col gap-3">
+      <h2 className="text-sm font-medium text-foreground">{source.label}</h2>
+      {source.quotaAccounts?.map((account) => (
+        <div key={account.id} className="flex flex-col gap-3">
+          <h3 className="text-xs text-muted-foreground">{account.label}</h3>
+          {account.windows.map((window) => {
+            const remaining = remainingPercent(window);
+            const reset = formatResetsIn(window, now, m);
+            return (
+              <LimitWindowCard key={window.id} label={window.label} remaining={remaining}>
+                <div className="@container/pool min-w-0">
+                  <div className="relative flex h-5 items-center justify-end overflow-hidden rounded-md bg-muted px-2 @2xl/pool:h-8">
+                    <div
+                      aria-hidden
+                      className="absolute inset-y-0 left-0 rounded-md bg-foreground opacity-35"
+                      style={{ width: `${remaining}%` }}
+                    />
+                    {reset ? (
+                      <span className="relative truncate rounded-sm bg-background/85 px-1.5 py-0.5 text-2xs text-foreground tabular-nums">
+                        {reset}
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+              </LimitWindowCard>
+            );
+          })}
+        </div>
+      ))}
     </section>
   );
 }
@@ -727,29 +797,7 @@ export function UsageLimitsPooled({
         }
       </Popover>
       {quotaSources.map((source) => (
-        <section key={source.key} className="space-y-3 rounded-xl border p-4">
-          <h2 className="text-sm font-medium">{source.label}</h2>
-          {source.quotaAccounts?.map((account) => (
-            <div key={account.id} className="space-y-1">
-              <h3 className="text-sm font-medium">{account.label}</h3>
-              {account.windows.map((window) => {
-                const reset = formatResetsIn(window, now, m);
-                return (
-                  <div
-                    key={window.id}
-                    className="flex justify-between gap-3 text-sm text-muted-foreground"
-                  >
-                    <span>{window.label}</span>
-                    <span>
-                      {gt`${{ remaining: remainingPercent(window) }}% left`}
-                      {reset ? ` · ${reset}` : ""}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          ))}
-        </section>
+        <HttpQuotaSection key={source.key} source={source} now={now} />
       ))}
       {externalLinks.map((link) => (
         <section

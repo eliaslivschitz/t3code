@@ -169,6 +169,9 @@ export function openHexLiveStream(input: {
     fail(translatableError(msg("Voice transcription was cancelled.")), false);
   };
 
+  // Bound the WebSocket handshake itself so a stalled proxy/tunnel cannot hang indefinitely.
+  armStepTimeout(false);
+
   const scheduleNextPump = (delayMs: number) => {
     if (closed || inFlight || finishSent) return;
     if (paceTimer !== undefined) clearTimeout(paceTimer);
@@ -312,23 +315,35 @@ export function openHexLiveStream(input: {
   input.signal.addEventListener("abort", abort, { once: true });
   if (input.signal.aborted) abort();
 
+  const enqueuePcm16le = (pcm16: Uint8Array<ArrayBuffer>) => {
+    if (closed || finishing || pcm16.byteLength === 0) return;
+    if (bufferedBytes + pcm16.byteLength > HEX_LIVE_MAX_CLIENT_BUFFERED_BYTES) {
+      fail(
+        translatableError(
+          msg("Hex could not keep up with the audio buffer (60s limit). Dictation stopped."),
+        ),
+      );
+      return;
+    }
+    buffered.push(pcm16);
+    bufferedBytes += pcm16.byteLength;
+    if (isReady && !inFlight && paceTimer === undefined) {
+      pump();
+    }
+  };
+
   return {
     feedFloat32(pcm: Float32Array) {
       if (closed || finishing || pcm.length === 0) return;
-      const pcm16 = float32ToPcm16Bytes(pcm);
-      if (bufferedBytes + pcm16.byteLength > HEX_LIVE_MAX_CLIENT_BUFFERED_BYTES) {
-        fail(
-          translatableError(
-            msg("Hex could not keep up with the audio buffer (60s limit). Dictation stopped."),
-          ),
-        );
-        return;
-      }
-      buffered.push(pcm16);
-      bufferedBytes += pcm16.byteLength;
-      if (isReady && !inFlight && paceTimer === undefined) {
-        pump();
-      }
+      enqueuePcm16le(float32ToPcm16Bytes(pcm));
+    },
+    feedPcm16le(pcm16: Uint8Array) {
+      if (closed || finishing || pcm16.byteLength < 2) return;
+      const evenLen = pcm16.byteLength & ~1;
+      // Copy into an exact-length owned ArrayBuffer so React Native WebSocket sends only the view slice.
+      const owned = new Uint8Array(evenLen);
+      owned.set(pcm16.subarray(0, evenLen));
+      enqueuePcm16le(owned);
     },
     finish(): Promise<HexLiveFinishResult> {
       if (closed) return finalPromise;

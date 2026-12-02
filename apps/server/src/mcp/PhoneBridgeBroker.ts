@@ -1,0 +1,621 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off - Streams file SHA-256 hashes and random tokens without adding extra layer requirements.
+import * as crypto from "node:crypto";
+// @effect-diagnostics-next-line nodeBuiltinImport:off - Streams local files for SHA-256 and reads optional /root/.bbhost/door.json.
+import * as fs from "node:fs";
+// @effect-diagnostics-next-line nodeBuiltinImport:off - Talks directly to the local 127.0.0.1 T3 Host DoorServer.
+import * as http from "node:http";
+// @effect-diagnostics-next-line nodeBuiltinImport:off - Resolves local file paths and basenames for file offers.
+import * as path from "node:path";
+import {
+  type PhoneBridgeConnectInput,
+  type PhoneBridgeDeviceSummary,
+  PhoneBridgeError,
+  type PhoneBridgeResponseInput,
+  type PhoneBridgeStreamEvent,
+} from "@t3tools/contracts";
+import type * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+import * as SynchronizedRef from "effect/SynchronizedRef";
+
+import * as CloudLink from "../cloud/CloudLink.ts";
+import * as DirectEndpoints from "../environment/DirectEndpoints.ts";
+
+const DEFAULT_TIMEOUT_MS = 60_000;
+const MAX_TIMEOUT_MS = 600_000;
+const FILE_OFFER_TTL_MS = 20 * 60_000;
+const MAX_FILE_OFFERS = 32;
+const LOCAL_DOOR_CLIENT_ID = "local-android-host";
+const DEFAULT_DOOR_FILE = "/root/.bbhost/door.json";
+export const PHONE_BRIDGE_FILE_ROUTE = "/api/android-bridge/file";
+
+export interface PhoneBridgeFileOffer {
+  readonly token: string;
+  readonly localPath: string;
+  readonly fileName: string;
+  readonly size: number;
+  readonly sha256: string;
+  readonly expiresAt: number;
+}
+
+export interface PhoneBridgeInvokeInput {
+  readonly clientId?: string | undefined;
+  readonly method: string;
+  readonly params?: Record<string, unknown> | undefined;
+  readonly timeoutMs?: number | undefined;
+}
+
+export class PhoneBridgeBroker extends Context.Service<
+  PhoneBridgeBroker,
+  {
+    readonly connect: (
+      input: PhoneBridgeConnectInput,
+    ) => Stream.Stream<PhoneBridgeStreamEvent, PhoneBridgeError>;
+    readonly respond: (input: PhoneBridgeResponseInput) => Effect.Effect<void, PhoneBridgeError>;
+    readonly listDevices: Effect.Effect<ReadonlyArray<PhoneBridgeDeviceSummary>>;
+    readonly invoke: (input: PhoneBridgeInvokeInput) => Effect.Effect<unknown, PhoneBridgeError>;
+    readonly offerFile: (
+      localPath: string,
+    ) => Effect.Effect<PhoneBridgeFileOffer, PhoneBridgeError>;
+    readonly consumeFileOffer: (
+      token: string,
+    ) => Effect.Effect<Option.Option<PhoneBridgeFileOffer>>;
+    readonly revokeFileOffer: (token: string) => Effect.Effect<void>;
+    readonly resolveReachableBaseUrl: Effect.Effect<Option.Option<string>>;
+  }
+>()("t3/mcp/PhoneBridgeBroker") {}
+
+interface ConnectedPhone {
+  readonly clientId: string;
+  readonly connectionId: string;
+  readonly deviceName: string;
+  readonly appVariant: PhoneBridgeConnectInput["appVariant"];
+  readonly platform: "android";
+  readonly appVersion: string;
+  readonly capabilities: ReadonlyArray<string>;
+  readonly connectedAt: string;
+  readonly order: number;
+  readonly queue: Queue.Queue<PhoneBridgeStreamEvent, Cause.Done>;
+}
+
+interface PendingRequest {
+  readonly queue: ConnectedPhone["queue"];
+  readonly deferred: Deferred.Deferred<unknown, PhoneBridgeError>;
+}
+
+interface BrokerState {
+  readonly clients: ReadonlyMap<string, ConnectedPhone>;
+  readonly pending: ReadonlyMap<string, PendingRequest>;
+  readonly sequence: number;
+}
+
+interface LocalDoorConfig {
+  readonly port: number;
+  readonly token: string;
+  readonly version: string;
+}
+
+function sha256File(filePath: string): Promise<{ readonly size: number; readonly sha256: string }> {
+  return new Promise((resolve, reject) => {
+    fs.stat(filePath, (statErr, stats) => {
+      if (statErr) {
+        reject(statErr);
+        return;
+      }
+      if (!stats.isFile()) {
+        reject(new Error(`"${filePath}" is not a regular file.`));
+        return;
+      }
+      const hash = crypto.createHash("sha256");
+      const stream = fs.createReadStream(filePath);
+      stream.on("data", (chunk) => hash.update(chunk));
+      stream.on("error", reject);
+      stream.on("end", () => {
+        resolve({ size: stats.size, sha256: hash.digest("hex") });
+      });
+    });
+  });
+}
+
+function readLocalDoor(): LocalDoorConfig | null {
+  const doorFile = process.env.T3_ANDROID_DOOR_FILE?.trim() || DEFAULT_DOOR_FILE;
+  try {
+    const raw = fs.readFileSync(doorFile, "utf8");
+    const parsed = JSON.parse(raw) as { port?: unknown; token?: unknown; version?: unknown };
+    if (
+      typeof parsed.port === "number" &&
+      parsed.port > 0 &&
+      parsed.port <= 65535 &&
+      typeof parsed.token === "string" &&
+      parsed.token.length > 0
+    ) {
+      return {
+        port: parsed.port,
+        token: parsed.token,
+        version: typeof parsed.version === "string" ? parsed.version : "host",
+      };
+    }
+  } catch {
+    // No local T3 Host DoorServer present.
+  }
+  return null;
+}
+
+function callLocalDoor(door: LocalDoorConfig, payload: string, timeoutMs: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const body = Buffer.from(payload, "utf8");
+    const req = http.request(
+      {
+        hostname: "127.0.0.1",
+        port: door.port,
+        path: "/door",
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${door.token}`,
+          "Content-Type": "application/json; charset=utf-8",
+          "Content-Length": body.length,
+        },
+        timeout: timeoutMs,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer) => chunks.push(chunk));
+        res.on("end", () => {
+          const text = Buffer.concat(chunks).toString("utf8");
+          if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
+            resolve(text);
+          } else {
+            reject(new Error(`Android host door returned HTTP ${res.statusCode ?? 0}: ${text}`));
+          }
+        });
+      },
+    );
+    req.on("timeout", () => {
+      req.destroy(new Error(`Timed out waiting for Android host door after ${timeoutMs}ms`));
+    });
+    req.on("error", reject);
+    req.write(body);
+    req.end();
+  });
+}
+
+function encodeLocalDoorPayload(
+  requestId: string,
+  method: string,
+  params: Record<string, unknown> | undefined,
+): string {
+  return JSON.stringify({
+    id: requestId,
+    method,
+    ...(params !== undefined ? { params } : {}),
+  });
+}
+
+function parseLocalDoorResponse(raw: string): {
+  readonly ok?: boolean;
+  readonly result?: unknown;
+  readonly error?: string;
+} {
+  return JSON.parse(raw) as { ok?: boolean; result?: unknown; error?: string };
+}
+
+function removeConnectionFromState(
+  current: BrokerState,
+  clientId: string,
+  queue: ConnectedPhone["queue"],
+): { readonly state: BrokerState; readonly disconnected: ReadonlyArray<PendingRequest> } {
+  const clients = new Map(current.clients);
+  const pending = new Map(current.pending);
+  const disconnected: PendingRequest[] = [];
+  if (current.clients.get(clientId)?.queue === queue) {
+    clients.delete(clientId);
+  }
+  for (const [requestId, entry] of pending) {
+    if (entry.queue !== queue) continue;
+    pending.delete(requestId);
+    disconnected.push(entry);
+  }
+  return {
+    state: { ...current, clients, pending },
+    disconnected,
+  };
+}
+
+export const make = Effect.gen(function* PhoneBridgeBrokerMake() {
+  const random = yield* SecureRandom.SecureRandom;
+  const cloudLinkOpt = yield* Effect.serviceOption(CloudLink.CloudLink);
+  const directEndpointsOpt = yield* Effect.serviceOption(DirectEndpoints.DirectEndpoints);
+  const state = yield* SynchronizedRef.make<BrokerState>({
+    clients: new Map(),
+    pending: new Map(),
+    sequence: 0,
+  });
+  const fileOffers = new Map<string, PhoneBridgeFileOffer>();
+
+  const pruneFileOffers = (now: number) => {
+    for (const [token, offer] of fileOffers) {
+      if (offer.expiresAt <= now) {
+        fileOffers.delete(token);
+      }
+    }
+  };
+
+  const offerFile: PhoneBridgeBroker["Service"]["offerFile"] = Effect.fn(
+    "PhoneBridgeBroker.offerFile",
+  )(function* (localPath) {
+    const resolvedPath = path.resolve(localPath);
+    const { size, sha256 } = yield* Effect.tryPromise({
+      try: () => sha256File(resolvedPath),
+      catch: (cause) =>
+        new PhoneBridgeError({
+          code: "bridge_error",
+          message: cause instanceof Error ? cause.message : String(cause),
+        }),
+    });
+    const now = yield* Clock.currentTimeMillis;
+    pruneFileOffers(now);
+    if (fileOffers.size >= MAX_FILE_OFFERS) {
+      return yield* new PhoneBridgeError({
+        code: "bridge_error",
+        message: "Too many pending Android file transfers. Try again shortly.",
+      });
+    }
+    const token = crypto.randomBytes(32).toString("base64url");
+    const offer: PhoneBridgeFileOffer = {
+      token,
+      localPath: resolvedPath,
+      fileName: path.basename(resolvedPath),
+      size,
+      sha256,
+      expiresAt: now + FILE_OFFER_TTL_MS,
+    };
+    fileOffers.set(token, offer);
+    return offer;
+  });
+
+  const consumeFileOffer: PhoneBridgeBroker["Service"]["consumeFileOffer"] = (token) =>
+    Clock.currentTimeMillis.pipe(
+      Effect.map((now) => {
+        pruneFileOffers(now);
+        const offer = fileOffers.get(token);
+        if (!offer) return Option.none();
+        fileOffers.delete(token);
+        return Option.some(offer);
+      }),
+    );
+
+  const revokeFileOffer: PhoneBridgeBroker["Service"]["revokeFileOffer"] = (token) =>
+    Effect.sync(() => {
+      fileOffers.delete(token);
+    });
+
+  const resolveReachableBaseUrl: PhoneBridgeBroker["Service"]["resolveReachableBaseUrl"] =
+    Effect.gen(function* () {
+      if (Option.isSome(cloudLinkOpt)) {
+        const link = yield* cloudLinkOpt.value.linkState().pipe(Effect.option);
+        if (Option.isSome(link) && link.value.tunnelHostname) {
+          return Option.some(`https://${link.value.tunnelHostname}`);
+        }
+      }
+      if (Option.isSome(directEndpointsOpt)) {
+        const endpoints = yield* directEndpointsOpt.value
+          .resolveAvailable()
+          .pipe(Effect.orElseSucceed(() => []));
+        const preferred =
+          endpoints.find((ep) => ep.httpBaseUrl.startsWith("https://")) ?? endpoints[0];
+        if (preferred) {
+          return Option.some(preferred.httpBaseUrl.replace(/\/+$/, ""));
+        }
+      }
+      return Option.none();
+    });
+
+  const closeConnection = Effect.fn("PhoneBridgeBroker.closeConnection")(function* (
+    queue: ConnectedPhone["queue"],
+    disconnected: ReadonlyArray<PendingRequest>,
+  ) {
+    yield* Queue.shutdown(queue);
+    yield* Effect.forEach(
+      disconnected,
+      ({ deferred }) =>
+        Deferred.fail(
+          deferred,
+          new PhoneBridgeError({
+            code: "device_disconnected",
+            message: "The connected Android device disconnected before replying.",
+          }),
+        ),
+      { discard: true },
+    );
+  });
+
+  const disconnect = Effect.fn("PhoneBridgeBroker.disconnect")(function* (
+    clientId: string,
+    queue: ConnectedPhone["queue"],
+  ) {
+    yield* SynchronizedRef.modifyEffect(state, (current) => {
+      if (current.clients.get(clientId)?.queue !== queue) {
+        return Effect.succeed([undefined, current] as const);
+      }
+      const removed = removeConnectionFromState(current, clientId, queue);
+      return closeConnection(queue, removed.disconnected).pipe(
+        Effect.as([undefined, removed.state] as const),
+      );
+    });
+  });
+
+  const acquireConnection = Effect.fn("PhoneBridgeBroker.acquireConnection")(function* (
+    input: PhoneBridgeConnectInput,
+  ) {
+    const queue = yield* Queue.unbounded<PhoneBridgeStreamEvent, Cause.Done>();
+    const connectionId = yield* random.uuidV4();
+    yield* Queue.offer(queue, { _tag: "connected", connectionId });
+    const connectedAt = DateTime.formatIso(yield* DateTime.now);
+    const registration = yield* SynchronizedRef.modify(state, (current) => {
+      const previous = current.clients.get(input.clientId);
+      const removed = previous
+        ? removeConnectionFromState(current, input.clientId, previous.queue)
+        : { state: current, disconnected: [] };
+      const clients = new Map(removed.state.clients);
+      const sequence = removed.state.sequence + 1;
+      const connection: ConnectedPhone = {
+        clientId: input.clientId,
+        connectionId,
+        deviceName: input.deviceName.trim() || "Android phone",
+        appVariant: input.appVariant,
+        platform: input.platform,
+        appVersion: input.appVersion,
+        capabilities: input.capabilities ?? [],
+        connectedAt,
+        order: sequence,
+        queue,
+      };
+      clients.set(input.clientId, connection);
+      return [
+        { previous, disconnected: removed.disconnected, connection },
+        { ...removed.state, clients, sequence },
+      ] as const;
+    });
+    if (registration.previous) {
+      yield* closeConnection(registration.previous.queue, registration.disconnected);
+    }
+    return registration.connection;
+  });
+
+  const connect: PhoneBridgeBroker["Service"]["connect"] = (input) =>
+    Stream.unwrap(
+      Effect.acquireRelease(acquireConnection(input), (connection) =>
+        disconnect(connection.clientId, connection.queue),
+      ).pipe(Effect.map((connection) => Stream.fromQueue(connection.queue))),
+    );
+
+  const respond: PhoneBridgeBroker["Service"]["respond"] = Effect.fn("PhoneBridgeBroker.respond")(
+    function* (input) {
+      const pendingEntry = yield* SynchronizedRef.modify(state, (current) => {
+        const entry = current.pending.get(input.requestId);
+        if (!entry) return [undefined, current] as const;
+        const pending = new Map(current.pending);
+        pending.delete(input.requestId);
+        return [entry, { ...current, pending }] as const;
+      });
+      if (!pendingEntry) return;
+      if (input.ok) {
+        yield* Deferred.succeed(pendingEntry.deferred, input.result ?? {});
+      } else {
+        yield* Deferred.fail(
+          pendingEntry.deferred,
+          new PhoneBridgeError({
+            code: "bridge_error",
+            message: input.error?.trim() || "Android bridge rejected the request.",
+          }),
+        );
+      }
+    },
+  );
+
+  const listDevices: PhoneBridgeBroker["Service"]["listDevices"] = Effect.gen(function* () {
+    const current = yield* SynchronizedRef.get(state);
+    const devices: Array<PhoneBridgeDeviceSummary> = Array.from(current.clients.values())
+      .sort((a, b) => b.order - a.order)
+      .map((client) => ({
+        clientId: client.clientId,
+        deviceName: client.deviceName,
+        appVariant: client.appVariant,
+        platform: client.platform,
+        appVersion: client.appVersion,
+        source: "ws" as const,
+        connectedAt: client.connectedAt,
+        capabilities: [...client.capabilities],
+      }));
+    const localDoor = readLocalDoor();
+    if (localDoor) {
+      devices.push({
+        clientId: LOCAL_DOOR_CLIENT_ID,
+        deviceName: "This Android Host",
+        appVariant: "host",
+        platform: "android",
+        appVersion: localDoor.version,
+        source: "local-door",
+        connectedAt: "1970-01-01T00:00:00.000Z",
+        capabilities: [],
+      });
+    }
+    return devices;
+  });
+
+  const invokeLocalDoor = Effect.fn("PhoneBridgeBroker.invokeLocalDoor")(function* (
+    door: LocalDoorConfig,
+    input: PhoneBridgeInvokeInput,
+    timeoutMs: number,
+  ) {
+    const requestId = yield* random.uuidV4();
+    const wire = yield* Effect.try({
+      try: () => encodeLocalDoorPayload(requestId, input.method, input.params),
+      catch: (cause) =>
+        new PhoneBridgeError({
+          code: "bridge_error",
+          message: cause instanceof Error ? cause.message : String(cause),
+        }),
+    });
+    const raw = yield* Effect.tryPromise({
+      try: () => callLocalDoor(door, wire, timeoutMs),
+      catch: (cause) =>
+        new PhoneBridgeError({
+          code: String(cause).includes("Timed out") ? "timeout" : "bridge_error",
+          message: cause instanceof Error ? cause.message : String(cause),
+        }),
+    });
+    const parsed = yield* Effect.try({
+      try: () => parseLocalDoorResponse(raw),
+      catch: () =>
+        new PhoneBridgeError({
+          code: "bridge_error",
+          message: "Android host door returned invalid JSON.",
+        }),
+    });
+    if (parsed.ok) {
+      return parsed.result ?? {};
+    }
+    return yield* new PhoneBridgeError({
+      code: "bridge_error",
+      message: parsed.error || "Android host door rejected the request.",
+    });
+  });
+
+  const invoke: PhoneBridgeBroker["Service"]["invoke"] = Effect.fn("PhoneBridgeBroker.invoke")(
+    function* (input) {
+      const timeoutMs = Math.min(
+        Math.max(input.timeoutMs ?? DEFAULT_TIMEOUT_MS, 1_000),
+        MAX_TIMEOUT_MS,
+      );
+      const localDoor = readLocalDoor();
+      if (input.clientId === LOCAL_DOOR_CLIENT_ID) {
+        if (!localDoor) {
+          return yield* new PhoneBridgeError({
+            code: "device_not_found",
+            message: "Local Android host door is not available on this machine.",
+          });
+        }
+        return yield* invokeLocalDoor(localDoor, input, timeoutMs);
+      }
+
+      const requestId = yield* random.uuidV4();
+      const deferred = yield* Deferred.make<unknown, PhoneBridgeError>();
+
+      type TargetResolution =
+        | { readonly kind: "missing" }
+        | { readonly kind: "none" }
+        | { readonly kind: "ready"; readonly client: ConnectedPhone };
+
+      const target = yield* SynchronizedRef.modify(
+        state,
+        (current): readonly [TargetResolution, BrokerState] => {
+          let chosen: ConnectedPhone | undefined;
+          if (input.clientId) {
+            chosen = current.clients.get(input.clientId);
+            if (!chosen) {
+              return [{ kind: "missing" }, current];
+            }
+          } else {
+            const sorted = Array.from(current.clients.values()).sort((a, b) => b.order - a.order);
+            chosen = sorted[0];
+            if (!chosen) {
+              return [{ kind: "none" }, current];
+            }
+          }
+          const pending = new Map(current.pending);
+          pending.set(requestId, { queue: chosen.queue, deferred });
+          return [
+            { kind: "ready", client: chosen },
+            { ...current, pending },
+          ];
+        },
+      );
+
+      if (target.kind === "missing") {
+        return yield* new PhoneBridgeError({
+          code: "device_not_found",
+          message: `Android device "${input.clientId}" is not connected. Call android_devices to list connected phones.`,
+        });
+      }
+      if (target.kind === "none") {
+        if (localDoor) {
+          return yield* invokeLocalDoor(localDoor, input, timeoutMs);
+        }
+        return yield* new PhoneBridgeError({
+          code: "no_device",
+          message:
+            "No Android phone is connected to this T3 environment. Open T3Code+ on your phone and connect to this environment via T3 Connect.",
+        });
+      }
+
+      const offered = yield* Queue.offer(target.client.queue, {
+        _tag: "request",
+        requestId,
+        method: input.method,
+        ...(input.params !== undefined ? { params: input.params } : {}),
+      });
+
+      if (!offered) {
+        yield* SynchronizedRef.update(state, (current) => {
+          const pending = new Map(current.pending);
+          pending.delete(requestId);
+          return { ...current, pending };
+        });
+        return yield* new PhoneBridgeError({
+          code: "device_disconnected",
+          message: `Android device "${target.client.deviceName}" disconnected before receiving the request.`,
+        });
+      }
+
+      return yield* Deferred.await(deferred).pipe(
+        Effect.timeoutOrElse({
+          duration: `${timeoutMs} millis`,
+          orElse: () =>
+            SynchronizedRef.update(state, (current) => {
+              const pending = new Map(current.pending);
+              pending.delete(requestId);
+              return { ...current, pending };
+            }).pipe(
+              Effect.andThen(
+                Effect.fail(
+                  new PhoneBridgeError({
+                    code: "timeout",
+                    message: `Android device "${target.client.deviceName}" did not reply to "${input.method}" within ${Math.round(timeoutMs / 1000)}s.`,
+                  }),
+                ),
+              ),
+            ),
+        }),
+        Effect.onInterrupt(() =>
+          SynchronizedRef.update(state, (current) => {
+            const pending = new Map(current.pending);
+            pending.delete(requestId);
+            return { ...current, pending };
+          }),
+        ),
+      );
+    },
+  );
+
+  return PhoneBridgeBroker.of({
+    connect,
+    respond,
+    listDevices,
+    invoke,
+    offerFile,
+    consumeFileOffer,
+    revokeFileOffer,
+    resolveReachableBaseUrl,
+  });
+});
+
+export const layer = Layer.effect(PhoneBridgeBroker, make);

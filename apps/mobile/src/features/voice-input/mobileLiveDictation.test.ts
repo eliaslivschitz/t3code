@@ -1,0 +1,84 @@
+import { describe, expect, it } from "vite-plus/test";
+import {
+  applyMobileLiveUpdate,
+  cancelMobileLiveDictation,
+  createMobileLiveDictationState,
+  finishMobileLiveDictation,
+} from "./mobileLiveDictation";
+
+describe("mobileLiveDictation", () => {
+  it("streams Hebrew/English updates, replaces initial selection, and finalizes cleanly", () => {
+    let text = "Check old text please";
+    let sel = { start: 6, end: 14 }; // "old text"
+    let state = createMobileLiveDictationState(text, sel);
+
+    let res = applyMobileLiveUpdate(state, { add: "", tentative: "שלום" }, text, sel);
+    state = res.nextState;
+    text = res.nextText;
+    sel = res.nextSelection;
+    expect(text).toBe("Check שלום please");
+
+    res = applyMobileLiveUpdate(state, { add: "שלום עולם", tentative: "hello" }, text, sel);
+    state = res.nextState;
+    text = res.nextText;
+    sel = res.nextSelection;
+    expect(text).toBe("Check שלום עולם hello please");
+
+    const done = finishMobileLiveDictation(state, "hello world", text, sel);
+    expect(done.nextText).toBe("Check שלום עולם hello world please");
+  });
+
+  it("reconciles user typing before and inside tentative phrases without clobbering edits", () => {
+    let text = "Start ";
+    let sel = { start: 6, end: 6 };
+    let state = createMobileLiveDictationState(text, sel);
+
+    let res = applyMobileLiveUpdate(state, { add: "", tentative: "תבדוק למה" }, text, sel);
+    state = res.nextState;
+    text = res.nextText;
+    sel = res.nextSelection;
+    expect(text).toBe("Start תבדוק למה");
+
+    // User prefixes "Note: " at index 0
+    text = `Note: ${text}`;
+    sel = { start: 6, end: 6 };
+
+    // Hex revises tentative phrase; user's prefix and caret at 6 stay untouched
+    res = applyMobileLiveUpdate(state, { add: "", tentative: "תבדוק למה זה" }, text, sel);
+    state = res.nextState;
+    text = res.nextText;
+    sel = res.nextSelection;
+    expect(text).toBe("Note: Start תבדוק למה זה");
+    expect(sel).toEqual({ start: 6, end: 6 });
+
+    // User edits inside the tentative phrase ("למה" -> "מדוע")
+    text = text.replace("למה", "מדוע");
+    res = applyMobileLiveUpdate(state, { add: "", tentative: "תבדוק למה זה נתקע" }, text, sel);
+    state = res.nextState;
+    text = res.nextText;
+    // Late revision to the edited phrase must be dropped!
+    expect(text).toBe("Note: Start תבדוק מדוע זה");
+
+    // Once that phrase locks and a new phrase arrives, new phrase appends cleanly!
+    res = applyMobileLiveUpdate(state, { add: "תבדוק למה זה", tentative: "עכשיו" }, text, sel);
+    expect(res.nextText).toBe("Note: Start תבדוק מדוע זה עכשיו");
+  });
+
+  it("cancels only dictation-owned text and restores displaced selection while keeping manual edits", () => {
+    let text = "Fix @index.ts";
+    let sel = { start: 4, end: 13 };
+    let state = createMobileLiveDictationState(text, sel);
+
+    const res = applyMobileLiveUpdate(state, { add: "first", tentative: "second" }, text, sel);
+    state = res.nextState;
+    text = res.nextText;
+    sel = res.nextSelection;
+    expect(text).toBe("Fix first second");
+
+    // User inserts manual prefix before dictation
+    text = `Urgent: ${text}`;
+    const cancelled = cancelMobileLiveDictation(state, text, sel);
+    expect(cancelled.nextText).toBe("Urgent: Fix @index.ts");
+    expect(cancelled.nextSelection).toEqual({ start: 12, end: 21 });
+  });
+});

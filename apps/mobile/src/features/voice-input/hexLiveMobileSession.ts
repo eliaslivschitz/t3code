@@ -1,0 +1,570 @@
+import {
+  getEnvironmentSpeechStreamUrl,
+  openHexLiveStream,
+  type HexLiveUpdate,
+  type VoiceInputState,
+} from "@t3tools/client-runtime/voice-input";
+import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import { msg } from "gt-react-native";
+
+import { m } from "../../i18n/messages";
+import {
+  createHexPcmRecorder,
+  type HexPcmRecorderHandle,
+  type HexPcmRecorderInput,
+} from "../../native/hexPcmRecorder";
+import {
+  applyMobileLiveUpdate,
+  cancelMobileLiveDictation,
+  createMobileLiveDictationState,
+  finishMobileLiveDictation,
+  type MobileLiveDictationState,
+  type TextSpan,
+} from "./mobileLiveDictation";
+import { normalizeVoiceInputDecibels, VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
+import { runSpeech } from "./voiceDestination";
+
+const VOICE_METERING_INTERVAL_MS = 80;
+const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
+const SILENT_LEVELS: ReadonlyArray<number> = Array<number>(VOICE_WAVEFORM_SAMPLE_COUNT).fill(0);
+
+export type HexLiveMobileRoute = {
+  readonly prepared: PreparedConnection;
+  readonly canSend: () => boolean;
+};
+
+export type HexLiveMobileTarget = {
+  readonly ownerKey: string;
+  readonly label?: string;
+  readonly readText: () => string | null;
+  readonly readSelection: () => TextSpan;
+  readonly readResetGeneration: () => number;
+  readonly commitDraft: (text: string, selection: TextSpan) => void;
+};
+
+export type HexLiveMobileSnapshot = {
+  readonly state: VoiceInputState;
+  readonly ownerKey: string | null;
+  readonly label: string | null;
+  readonly elapsedSeconds: number;
+};
+
+export type HexLiveMobileSessionDependencies = {
+  readonly getRoute: () => HexLiveMobileRoute | null;
+  readonly requestPermission: () => Promise<boolean>;
+  readonly configureRecording: () => Promise<void>;
+  readonly releaseRecording: () => Promise<void>;
+  readonly selectInput: (inputs: ReadonlyArray<HexPcmRecorderInput>) => string | null;
+  readonly publishAudioLevels: (levels: ReadonlyArray<number>) => void;
+  readonly keepAwake: () => () => void;
+};
+
+type ActiveRun = {
+  readonly target: HexLiveMobileTarget;
+  readonly route: HexLiveMobileRoute;
+  readonly initialResetGen: number;
+  readonly abortController: AbortController;
+  recorder: HexPcmRecorderHandle | null;
+  stream: ReturnType<typeof openHexLiveStream> | null;
+  pullPromise: Promise<void> | null;
+  liveState: MobileLiveDictationState;
+  ending: "finish" | "cancel" | null;
+  finishPromise: Promise<boolean> | null;
+  pendingSubmit: (() => void) | null;
+  sendState: "idle" | "draining" | "submitted";
+  audioConfigured: boolean;
+  lastSeq: number;
+  sessionId: string;
+};
+
+/**
+ * Native Android Hex Live dictation session: streams 100 ms 16 kHz PCM16 frames from
+ * `HexPcmRecorder` over `/ws/voice` (`mode: "hex-live"`) and updates the composer live.
+ */
+export class HexLiveMobileSession {
+  private readonly deps: HexLiveMobileSessionDependencies;
+  private run: ActiveRun | null = null;
+  private snapshot: HexLiveMobileSnapshot = {
+    state: IDLE_STATE,
+    ownerKey: null,
+    label: null,
+    elapsedSeconds: 0,
+  };
+  private readonly listeners = new Set<() => void>();
+  private audioLevels = SILENT_LEVELS;
+  private releaseKeepAwake: (() => void) | null = null;
+  private meteringInterval: ReturnType<typeof setInterval> | null = null;
+
+  constructor(deps: HexLiveMobileSessionDependencies) {
+    this.deps = deps;
+  }
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  readonly getSnapshot = (): HexLiveMobileSnapshot => this.snapshot;
+
+  get isActive(): boolean {
+    return this.run !== null;
+  }
+
+  get ownerKey(): string | null {
+    return this.run?.target.ownerKey ?? this.snapshot.ownerKey;
+  }
+
+  private publish(next: HexLiveMobileSnapshot): void {
+    this.snapshot = next;
+    for (const listener of this.listeners) listener();
+  }
+
+  private setAudioLevels(levels: ReadonlyArray<number>): void {
+    this.audioLevels = levels;
+    this.deps.publishAudioLevels(levels);
+  }
+
+  private startRecordingActivity(run: ActiveRun): void {
+    this.releaseKeepAwake = this.deps.keepAwake();
+    this.sampleRecording(run);
+    this.meteringInterval = setInterval(
+      () => this.sampleRecording(run),
+      VOICE_METERING_INTERVAL_MS,
+    );
+  }
+
+  private stopRecordingActivity(): void {
+    if (this.meteringInterval !== null) clearInterval(this.meteringInterval);
+    this.meteringInterval = null;
+    this.releaseKeepAwake?.();
+    this.releaseKeepAwake = null;
+    if (this.audioLevels.some((level) => level !== 0)) {
+      this.setAudioLevels(SILENT_LEVELS);
+    }
+  }
+
+  private sampleRecording(run: ActiveRun): void {
+    if (this.run !== run || this.snapshot.state.phase !== "recording") return;
+    const status = run.recorder?.getStatus();
+    if (!status?.isRecording) return;
+    const level = normalizeVoiceInputDecibels(status.metering);
+    if (level !== 0 || this.audioLevels.some((v) => v !== 0)) {
+      this.setAudioLevels([...this.audioLevels.slice(1), level]);
+    }
+    // Hex Live has no 5-minute duration clamp.
+    const elapsedSeconds = Math.max(0, Math.floor(status.durationMillis / 1_000));
+    if (elapsedSeconds !== this.snapshot.elapsedSeconds) {
+      this.publish({ ...this.snapshot, elapsedSeconds });
+    }
+  }
+
+  private async releaseRunResources(run: ActiveRun, cancelRecorder: boolean): Promise<void> {
+    this.stopRecordingActivity();
+    const recorder = run.recorder;
+    run.recorder = null;
+    if (recorder) {
+      try {
+        if (cancelRecorder) await recorder.cancel();
+      } catch {
+        // Ignore cleanup errors.
+      }
+      try {
+        recorder.release();
+      } catch {
+        // Ignore already-released native object.
+      }
+    }
+    if (run.audioConfigured) {
+      run.audioConfigured = false;
+      await this.deps.releaseRecording().catch(() => {});
+    }
+  }
+
+  private handleUpdate(run: ActiveRun, update: HexLiveUpdate): void {
+    if (this.run !== run || run.ending === "cancel") return;
+    if (run.sessionId && update.sessionId && update.sessionId !== run.sessionId) return;
+    if (update.seq <= run.lastSeq) return;
+    run.sessionId = update.sessionId;
+    run.lastSeq = update.seq;
+
+    if (run.target.readResetGeneration() !== run.initialResetGen) return;
+    const currentText = run.target.readText();
+    if (currentText === null) return;
+    const currentSelection = run.target.readSelection();
+    const applied = applyMobileLiveUpdate(
+      run.liveState,
+      { add: update.add, tentative: update.tentative },
+      currentText,
+      currentSelection,
+    );
+    run.liveState = applied.nextState;
+    if (applied.changed) {
+      run.target.commitDraft(applied.nextText, applied.nextSelection);
+    }
+  }
+
+  private async failRun(run: ActiveRun, message: string): Promise<void> {
+    if (this.run !== run || run.ending === "cancel") return;
+    run.ending = "cancel";
+    run.abortController.abort();
+    run.stream?.cancel();
+    run.stream = null;
+    run.pendingSubmit = null;
+    run.sendState = "idle";
+    await this.releaseRunResources(run, true);
+    if (this.run !== run) return;
+    this.run = null;
+    this.publish({
+      state: {
+        phase: "error",
+        error: message,
+        errorAction: "retry",
+        errorCode: "transcription-failed",
+      },
+      ownerKey: run.target.ownerKey,
+      label: run.target.label ?? null,
+      elapsedSeconds: 0,
+    });
+  }
+
+  async start(target: HexLiveMobileTarget): Promise<void> {
+    if (this.run) return;
+    const route = this.deps.getRoute();
+    if (!route) return;
+    const recorder = createHexPcmRecorder();
+    if (!recorder) return;
+
+    const initialText = target.readText();
+    if (initialText === null) {
+      recorder.release();
+      return;
+    }
+    const initialSelection = target.readSelection();
+    const abortController = new AbortController();
+    const run: ActiveRun = {
+      target,
+      route,
+      initialResetGen: target.readResetGeneration(),
+      abortController,
+      recorder,
+      stream: null,
+      pullPromise: null,
+      liveState: createMobileLiveDictationState(initialText, initialSelection),
+      ending: null,
+      finishPromise: null,
+      pendingSubmit: null,
+      sendState: "idle",
+      audioConfigured: false,
+      lastSeq: 0,
+      sessionId: "",
+    };
+    this.run = run;
+    this.publish({
+      state: { phase: "preparing", error: null, errorAction: null },
+      ownerKey: target.ownerKey,
+      label: target.label ?? null,
+      elapsedSeconds: 0,
+    });
+
+    try {
+      const granted = await this.deps.requestPermission();
+      if (this.run !== run || abortController.signal.aborted) {
+        await this.releaseRunResources(run, true);
+        return;
+      }
+      if (!granted) {
+        await this.releaseRunResources(run, true);
+        if (this.run === run) {
+          this.run = null;
+          this.publish({
+            state: {
+              phase: "error",
+              error: m(msg("Microphone access is required for dictation.")),
+              errorAction: "retry",
+            },
+            ownerKey: target.ownerKey,
+            label: target.label ?? null,
+            elapsedSeconds: 0,
+          });
+        }
+        return;
+      }
+
+      await this.deps.configureRecording();
+      run.audioConfigured = true;
+      if (this.run !== run || abortController.signal.aborted) {
+        await this.releaseRunResources(run, true);
+        return;
+      }
+
+      await recorder.prepareToRecordAsync();
+      try {
+        const inputs = recorder.getAvailableInputs();
+        const preferredUid = this.deps.selectInput(inputs);
+        if (preferredUid) {
+          await recorder.setInput(preferredUid).catch(() => {
+            // Fall back to default microphone if preferred headset is unavailable.
+          });
+        }
+      } catch {
+        // Ignore input enumeration errors and use default mic.
+      }
+      if (this.run !== run || abortController.signal.aborted) {
+        await this.releaseRunResources(run, true);
+        return;
+      }
+
+      const wsUrl = await runSpeech(
+        getEnvironmentSpeechStreamUrl(route.prepared),
+        abortController.signal,
+        route.canSend,
+      );
+      if (this.run !== run || abortController.signal.aborted) {
+        await this.releaseRunResources(run, true);
+        return;
+      }
+
+      let readyResolve!: () => void;
+      let readyReject!: (error: Error) => void;
+      const readyPromise = new Promise<void>((resolve, reject) => {
+        readyResolve = resolve;
+        readyReject = reject;
+      });
+      void readyPromise.catch(() => undefined);
+
+      const stream = openHexLiveStream({
+        url: wsUrl,
+        signal: abortController.signal,
+        canSend: route.canSend,
+        onReady: (sessionId) => {
+          run.sessionId = sessionId;
+          readyResolve();
+        },
+        onUpdate: (update) => this.handleUpdate(run, update),
+        onQuietLimit: () => {
+          void this.stop();
+        },
+        onError: (error) => {
+          readyReject(error);
+          void this.failRun(run, error.message || m(msg("Hex live dictation failed.")));
+        },
+      });
+      run.stream = stream;
+
+      await readyPromise;
+      if (this.run !== run || abortController.signal.aborted || run.ending !== null) {
+        await this.releaseRunResources(run, true);
+        return;
+      }
+
+      recorder.start();
+      this.publish({
+        state: { phase: "recording", error: null, errorAction: null },
+        ownerKey: target.ownerKey,
+        label: target.label ?? null,
+        elapsedSeconds: 0,
+      });
+      this.startRecordingActivity(run);
+
+      const isCancelled = () => run.ending === "cancel";
+      run.pullPromise = (async () => {
+        try {
+          for (;;) {
+            if (abortController.signal.aborted || isCancelled()) break;
+            const frame = await recorder.readFrame();
+            if (frame === null) break;
+            if (abortController.signal.aborted || isCancelled()) break;
+            run.stream?.feedPcm16le(frame);
+          }
+        } catch (error) {
+          if (this.run === run && !isCancelled() && !abortController.signal.aborted) {
+            void this.failRun(
+              run,
+              error instanceof Error && error.message
+                ? error.message
+                : m(msg("Microphone capture failed.")),
+            );
+          }
+        }
+      })();
+    } catch (error) {
+      if (this.run !== run) return;
+      const wasCancelled = run.ending === "cancel";
+      run.abortController.abort();
+      run.stream?.cancel();
+      run.stream = null;
+      await this.releaseRunResources(run, true);
+      if (this.run !== run) return;
+      this.run = null;
+      if (wasCancelled) {
+        this.publish({ state: IDLE_STATE, ownerKey: null, label: null, elapsedSeconds: 0 });
+        return;
+      }
+      this.publish({
+        state: {
+          phase: "error",
+          error:
+            error instanceof Error && error.message
+              ? error.message
+              : m(msg("Could not start Hex live dictation.")),
+          errorAction: "retry",
+          errorCode: "start-failed",
+        },
+        ownerKey: target.ownerKey,
+        label: target.label ?? null,
+        elapsedSeconds: 0,
+      });
+    }
+  }
+
+  /** Stops mic capture, drains queued PCM frames and Hex final tail, and finalizes the draft. */
+  stop(): Promise<boolean> {
+    const run = this.run;
+    if (!run) return Promise.resolve(false);
+    if (run.finishPromise) return run.finishPromise;
+    if (run.ending === "cancel") return Promise.resolve(false);
+
+    run.ending = "finish";
+    const isCancelled = () => run.ending === "cancel" || run.abortController.signal.aborted;
+    this.stopRecordingActivity();
+    this.publish({
+      state: { phase: "transcribing", error: null, errorAction: null },
+      ownerKey: run.target.ownerKey,
+      label: run.target.label ?? null,
+      elapsedSeconds: this.snapshot.elapsedSeconds,
+    });
+
+    run.finishPromise = (async (): Promise<boolean> => {
+      try {
+        await run.recorder?.stop();
+        await run.pullPromise;
+      } catch (error) {
+        if (this.run === run && !isCancelled()) {
+          await this.failRun(
+            run,
+            error instanceof Error && error.message
+              ? error.message
+              : m(msg("Could not stop the microphone.")),
+          );
+        }
+        return false;
+      }
+      if (this.run !== run || isCancelled()) {
+        await this.releaseRunResources(run, true);
+        return false;
+      }
+
+      let finalAdd = "";
+      try {
+        if (run.stream) {
+          const drained = await run.stream.finish();
+          finalAdd = drained.add.trim();
+        }
+      } catch (error) {
+        if (this.run === run && !isCancelled()) {
+          await this.failRun(
+            run,
+            error instanceof Error && error.message
+              ? error.message
+              : m(msg("Could not finish Hex live dictation.")),
+          );
+        }
+        return false;
+      }
+
+      await this.releaseRunResources(run, false);
+      if (this.run !== run || isCancelled()) return false;
+
+      let writeConfirmed = false;
+      if (run.target.readResetGeneration() === run.initialResetGen) {
+        const currentText = run.target.readText();
+        if (currentText !== null) {
+          const finished = finishMobileLiveDictation(
+            run.liveState,
+            finalAdd,
+            currentText,
+            run.target.readSelection(),
+          );
+          if (finished.changed) {
+            run.target.commitDraft(finished.nextText, finished.nextSelection);
+          }
+          writeConfirmed = true;
+        }
+      }
+
+      const submit = run.pendingSubmit;
+      const shouldSubmit =
+        run.sendState === "draining" &&
+        submit !== null &&
+        writeConfirmed &&
+        run.target.readResetGeneration() === run.initialResetGen;
+
+      if (shouldSubmit) run.sendState = "submitted";
+      run.pendingSubmit = null;
+      this.run = null;
+      this.publish({ state: IDLE_STATE, ownerKey: null, label: null, elapsedSeconds: 0 });
+
+      if (shouldSubmit && submit) submit();
+      return writeConfirmed;
+    })();
+
+    return run.finishPromise;
+  }
+
+  /** Atomic Send while dictating: drains capture + Hex WS, commits final text, then submits once. */
+  queueSubmission(ownerKey: string, submit: () => void): boolean {
+    const run = this.run;
+    if (!run || run.target.ownerKey !== ownerKey || run.ending === "cancel") return false;
+    if (run.sendState !== "idle") return true;
+    run.sendState = "draining";
+    run.pendingSubmit = submit;
+    void this.stop();
+    return true;
+  }
+
+  /** Backgrounding stops capture cleanly and preserves all received text. */
+  appMovedToBackground(): void {
+    if (!this.run || this.run.ending !== null) return;
+    void this.stop();
+  }
+
+  cancel(ownerKey?: string | null): void {
+    const run = this.run;
+    if (!run) {
+      if (this.snapshot.state.phase === "error") {
+        this.publish({ state: IDLE_STATE, ownerKey: null, label: null, elapsedSeconds: 0 });
+      }
+      return;
+    }
+    if (ownerKey !== undefined && ownerKey !== null && run.target.ownerKey !== ownerKey) return;
+    run.ending = "cancel";
+    run.pendingSubmit = null;
+    run.sendState = "idle";
+    run.abortController.abort();
+    run.stream?.cancel();
+    run.stream = null;
+
+    if (run.target.readResetGeneration() === run.initialResetGen) {
+      const currentText = run.target.readText();
+      if (currentText !== null) {
+        const reverted = cancelMobileLiveDictation(
+          run.liveState,
+          currentText,
+          run.target.readSelection(),
+        );
+        if (reverted.changed) {
+          run.target.commitDraft(reverted.nextText, reverted.nextSelection);
+        }
+      }
+    }
+
+    this.run = null;
+    this.publish({ state: IDLE_STATE, ownerKey: null, label: null, elapsedSeconds: 0 });
+    void this.releaseRunResources(run, true);
+  }
+
+  dispose(): void {
+    this.cancel();
+    this.listeners.clear();
+  }
+}
