@@ -315,12 +315,20 @@
   gap: 0.35rem;
 }
 .pd-sources b {
-  border-inline-start: 3px solid var(--pd-ink);
-  padding-inline: 0.4rem;
+  display: inline-flex;
+  gap: 0.35rem;
+  align-items: center;
   font-weight: 600;
 }
-.pd-sources b + b {
-  border-color: var(--chart-2, #43978c);
+.pd-sources b::before {
+  content: "";
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: var(--pd-ink);
+}
+.pd-sources b + b::before {
+  background: var(--chart-2, #43978c);
 }
 .pd-activity {
   background: var(--pd-tint);
@@ -386,7 +394,7 @@
 .pd-feature-stat strong {
   font-size: clamp(2rem, 4vw, 3rem);
   line-height: 1.07;
-  letter-spacing: -0.05em;
+  letter-spacing: -0.035em;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -563,8 +571,8 @@
 }
 .pd-dashboard .pd-thread-details {
   max-width: unset;
-  padding: 0 0 0 0.9rem;
-  border-inline-start: 2px solid var(--pd-border);
+  padding-inline-start: 0.9rem;
+  border-inline-start: 1px solid var(--pd-border);
   margin-block: 0.75rem 0.25rem;
 }
 .pd-dashboard .pd-thread-details .pd-usage-name {
@@ -621,4 +629,75 @@
   .pd-thread-controls select {
     flex: 1;
   }
+}
+
+.pd-directory {
+  --pd-paper: var(--card, var(--background, Canvas));
+}
+.pd-directory .pd-thread-controls {
+  margin-block: 0;
+}
+.pd-task-name {
+  display: grid;
+  gap: 0.15rem;
+}
+.pd-task-name strong {
+  font-weight: 500;
+}
+.pd-price-coverage {
+  grid-column: 1 / -1;
+  font-size: 0.75rem;
+  color: var(--pd-muted);
+}
+
+.pd-live-link {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  background: none;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  text-align: start;
+  padding: 0.65rem 0.25rem;
+  cursor: pointer;
+}
+.pd-live-link strong {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.pd-live-link span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.75rem;
+  color: var(--pd-muted);
+}
+.pd-live-link span::before {
+  content: "";
+  display: inline-block;
+  width: 0.44rem;
+  height: 0.44rem;
+  border-radius: 50%;
+  background: var(--chart-2, currentColor);
+}
+.pd-live-link span:not([data-state="working"])::before {
+  background: var(--chart-4, currentColor);
+}
+.pd-live-link:hover {
+  background: var(--pd-hover);
+}
+
+.pd-preview-button {
+  width: fit-content;
+  min-height: 44px;
+  padding-inline: 0.8rem;
+  color: inherit;
+  background: var(--pd-paper, Canvas);
+  border: 1px solid var(--pd-border);
+  border-radius: 0.4rem;
+  font: inherit;
+  cursor: pointer;
 }

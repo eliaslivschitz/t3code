@@ -71,6 +71,14 @@ vi.mock("../../state/server", () => ({
           usage,
           hours,
           threads: [
+            {
+              threadId: "bb:old",
+              title: "BB archive",
+              source: "bb",
+              archivedAt: null,
+              usage,
+              hours,
+            },
             { threadId: "thread", title: "Selected thread", archivedAt: null, usage, hours },
           ],
         },
@@ -109,6 +117,9 @@ it("reveals missing usage and mixed prices before opening a thread on its own en
     expect(container.textContent).toContain("Reported cost$1.00");
     expect(container.textContent).toContain("Estimated cost$2.00");
     expect(readPreview).not.toHaveBeenCalled();
+    await press("BB archive");
+    expect(readPreview).not.toHaveBeenCalled();
+    expect(container.textContent).not.toContain("Open thread");
     await press("Selected thread");
     expect(readPreview).toHaveBeenCalledWith({
       environmentId: "remote",

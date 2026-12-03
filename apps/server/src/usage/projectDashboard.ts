@@ -1,8 +1,12 @@
 ﻿import { ThreadId, UsageReadError, type ProjectDashboardInput } from "@t3tools/contracts";
 import { calculateDevHours } from "@t3tools/shared/devHours";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
+import { emptyBbHistory, readBbHistory } from "./bbHistory.ts";
 import { priceUsage, type RateTable } from "./usagePricing.ts";
+
+const isoDate = (millis: number) => DateTime.formatIso(DateTime.makeUnsafe(millis));
 
 const emptyUsage = () => ({
   totalTokens: 0,
@@ -21,6 +25,11 @@ const emptyUsage = () => ({
 });
 
 interface Turn {
+  totalTokens?: number | null;
+  nativeSessionId?: string | null;
+  nativeTurnId?: string | null;
+  providerId?: string | null;
+  runId?: string | null;
   threadId: string;
   providerThreadId: string;
   model: string | null;
@@ -47,7 +56,8 @@ function aggregateProjectTurns(
     const output = turn.outputTokens ?? 0;
     const reads = turn.cachedInputTokens ?? 0;
     const writes = turn.cacheCreationTokens ?? 0;
-    const measured = turn.inputTokens !== null || turn.outputTokens !== null;
+    const measured =
+      turn.totalTokens != null || turn.inputTokens !== null || turn.outputTokens !== null;
     let cost: number | null = null;
     if (turn.reportedUsd !== null) {
       cost = countedSessionCosts.has(turn.providerThreadId) ? 0 : turn.reportedUsd;
@@ -77,7 +87,7 @@ function aggregateProjectTurns(
       totals.totalTurns++;
       totals.measuredTurns += Number(measured);
       totals.completeTurns += Number(Boolean(turn.complete));
-      totals.totalTokens += input + output;
+      totals.totalTokens += turn.totalTokens ?? input + output;
       for (const category of [
         "inputTokens",
         "outputTokens",
@@ -100,17 +110,28 @@ function aggregateProjectTurns(
   return { project, threads };
 }
 
+function nativeTurnKey(turn: Pick<Turn, "providerId" | "nativeSessionId" | "nativeTurnId">) {
+  if (!turn.providerId || !turn.nativeSessionId || !turn.nativeTurnId) return null;
+  const driver = turn.providerId
+    .replace(/^acp-/, "")
+    .replace(/^claude-code$/, "claude")
+    .replace(/^antigravity-cli$/, "antigravity");
+  return JSON.stringify([driver, turn.nativeSessionId, turn.nativeTurnId]);
+}
+
 export const readProjectDashboard = Effect.fn("UsageService.readProjectDashboard")(function* (
   input: ProjectDashboardInput,
   rates: RateTable,
   overrides: RateTable,
   aliases: ReadonlyMap<string, string>,
+  bbDatabasePath?: string,
 ) {
   const sql = yield* SqlClient.SqlClient;
   const selected = sql`t.project_id = ${input.projectId} AND t.deleted_at IS NULL`;
   const read = Effect.gen(function* () {
-    const projects =
-      yield* sql`SELECT 1 FROM projection_projects WHERE project_id = ${input.projectId} AND deleted_at IS NULL`;
+    const projects = yield* sql<{
+      workspaceRoot: string;
+    }>`SELECT workspace_root AS workspaceRoot FROM projection_projects WHERE project_id = ${input.projectId} AND deleted_at IS NULL`;
     if (!projects.length)
       return yield* new UsageReadError({ reason: "scanFailed", detail: "Project is unavailable." });
     const threads = yield* sql<{
@@ -144,7 +165,11 @@ export const readProjectDashboard = Effect.fn("UsageService.readProjectDashboard
             SELECT 1 FROM orchestration_v2_projection_provider_turns shared
             WHERE shared.provider_thread_id = pt.provider_thread_id AND shared.thread_id <> t.thread_id)
       )
-      SELECT t.thread_id AS threadId, p.provider_thread_id AS providerThreadId,
+      SELECT t.thread_id AS threadId, p.provider_thread_id AS providerThreadId, a.run_id AS runId,
+        coalesce(json_extract(p.payload_json,'$.nativeTurnRef.driver'),pt.provider) AS providerId,
+        coalesce(json_extract(p.payload_json,'$.nativeThreadRef.nativeId'),
+          json_extract(pt.payload_json,'$.nativeThreadRef.nativeId')) AS nativeSessionId,
+        json_extract(p.payload_json,'$.nativeTurnRef.nativeId') AS nativeTurnId,
         CASE WHEN json_array_length(p.payload_json,'$.turnTokenUsage.models') > 1 THEN NULL
           ELSE coalesce(json_extract(p.payload_json,'$.turnTokenUsage.models[0]'),
             json_extract(p.payload_json,'$.model'), json_extract(r.payload_json,'$.modelSelection.model')) END AS model,
@@ -157,6 +182,7 @@ export const readProjectDashboard = Effect.fn("UsageService.readProjectDashboard
         reported.usd AS reportedUsd
       FROM orchestration_v2_projection_threads t
       JOIN orchestration_v2_projection_provider_turns p ON p.thread_id = t.thread_id
+      LEFT JOIN orchestration_v2_projection_provider_threads pt ON pt.provider_thread_id = p.provider_thread_id
       LEFT JOIN reported ON reported.provider_thread_id = p.provider_thread_id
       LEFT JOIN orchestration_v2_projection_run_attempts a ON a.attempt_id = p.run_attempt_id
       LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = a.run_id
@@ -167,8 +193,9 @@ export const readProjectDashboard = Effect.fn("UsageService.readProjectDashboard
       threadId: string;
       role: "user" | "assistant";
       timestamp: string;
+      runId: string | null;
     }>`
-      SELECT t.thread_id AS threadId, m.role,
+      SELECT t.thread_id AS threadId, m.role, m.run_id AS runId,
         CASE m.role WHEN 'assistant' THEN m.updated_at ELSE m.created_at END AS timestamp
       FROM orchestration_v2_projection_threads t
       JOIN orchestration_v2_projection_messages m ON m.thread_id = t.thread_id
@@ -185,7 +212,7 @@ export const readProjectDashboard = Effect.fn("UsageService.readProjectDashboard
           AND json_extract(origin.payload_json,'$.scheduledTaskId') IS NULL
           AND json_extract(origin.payload_json,'$.notification') IS NULL
         ))`;
-    return { threads, turns, messages };
+    return { threads, turns, messages, workspaceRoot: projects[0]!.workspaceRoot };
   });
   const data = yield* sql.withTransaction(read).pipe(
     Effect.mapError((error) =>
@@ -198,17 +225,69 @@ export const readProjectDashboard = Effect.fn("UsageService.readProjectDashboard
           }),
     ),
   );
-  const usage = aggregateProjectTurns(data.turns, rates, overrides, aliases);
+  const archive = bbDatabasePath
+    ? yield* Effect.promise(() => readBbHistory(bbDatabasePath, data.workspaceRoot))
+    : emptyBbHistory("restricted");
+  const turns = [...data.turns];
+  const byNativeTurn = new Map<string, number>();
+  for (const [index, turn] of turns.entries()) {
+    const key = nativeTurnKey(turn);
+    if (key) byNativeTurn.set(key, index);
+  }
+  const bbId = (id: string) => "bb-history:" + id;
+  const rows = archive.threads.map((row) => ({
+    threadId: bbId(row.id),
+    source: "bb" as const,
+    title: row.title,
+    updatedAt: isoDate(row.updated),
+    archivedAt: row.archived === null ? null : isoDate(row.archived),
+  }));
+  // Only fold proven identical provider turns. A resumed native session can contain
+  // additional BB turns, even when T3 holds another turn in that session.
+  for (const row of archive.turns) {
+    const turn = {
+      ...row,
+      threadId: bbId(row.threadId),
+      providerThreadId: bbId(row.providerThreadId),
+    };
+    const key = nativeTurnKey(turn);
+    const existing = key ? byNativeTurn.get(key) : undefined;
+    if (existing === undefined) {
+      if (key) byNativeTurn.set(key, turns.length);
+      turns.push(turn);
+    } else {
+      const previous = turns[existing]!;
+      if (
+        !previous.complete &&
+        (turn.complete || (previous.inputTokens === null && previous.outputTokens === null))
+      ) {
+        turns[existing] = {
+          ...turn,
+          threadId: previous.threadId,
+          providerThreadId: previous.providerThreadId,
+          reportedUsd: previous.reportedUsd ?? turn.reportedUsd,
+          runId: previous.runId ?? null,
+        };
+      }
+    }
+  }
+  const usage = aggregateProjectTurns(turns, rates, overrides, aliases);
+  const activities = data.messages.map(({ threadId, role, timestamp }) => ({
+    threadId,
+    role,
+    timestampMs: Date.parse(timestamp),
+  }));
+  const t3Roles = new Set(data.messages.filter((m) => m.runId).map((m) => m.runId + "/" + m.role));
+  const providers = new Map(archive.threads.map((t) => [t.id, t.provider]));
+  for (const msg of archive.messages) {
+    const key = nativeTurnKey({ ...msg, providerId: providers.get(msg.threadId) ?? null });
+    const index = key ? byNativeTurn.get(key) : undefined;
+    const owner = index === undefined ? undefined : data.turns[index];
+    if (owner?.runId && t3Roles.has(owner.runId + "/" + msg.role)) continue;
+    activities.push({ threadId: bbId(msg.threadId), role: msg.role, timestampMs: msg.timestampMs });
+  }
   const hours = yield* Effect.try({
-    try: () =>
-      calculateDevHours(
-        data.messages.map(({ threadId, role, timestamp }) => ({
-          threadId,
-          role,
-          timestampMs: Date.parse(timestamp),
-        })),
-        input.timeZone,
-      ),
+    try: () => calculateDevHours(activities, input.timeZone),
     catch: (cause) =>
       new UsageReadError({
         reason: "invalidWindow",
@@ -217,18 +296,33 @@ export const readProjectDashboard = Effect.fn("UsageService.readProjectDashboard
       }),
   });
   return {
+    history: {
+      bbStatus: archive.status,
+      bbThreads: archive.threads.length,
+      firstActivityAt: activities.length
+        ? isoDate(activities.reduce((at, x) => Math.min(at, x.timestampMs), Infinity))
+        : null,
+      lastActivityAt: activities.length
+        ? isoDate(activities.reduce((at, x) => Math.max(at, x.timestampMs), -Infinity))
+        : null,
+    },
+    days: hours.days,
     usage: usage.project,
     hours: hours.project,
-    threads: data.threads.map((t) => ({
-      ...t,
-      threadId: ThreadId.make(t.threadId),
-      usage: usage.threads.get(t.threadId) ?? emptyUsage(),
-      hours: hours.threads.get(t.threadId) ?? {
-        dailySpanMs: 0,
-        threadUnionMs: 0,
-        sessionMs: 0,
-        messageCount: 0,
-      },
-    })),
+    threads: [...data.threads.map((t) => ({ ...t, source: "t3" as const })), ...rows]
+      .sort(
+        (a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.threadId.localeCompare(b.threadId),
+      )
+      .map((t) => ({
+        ...t,
+        threadId: ThreadId.make(t.threadId),
+        usage: usage.threads.get(t.threadId) ?? emptyUsage(),
+        hours: hours.threads.get(t.threadId) ?? {
+          dailySpanMs: 0,
+          threadUnionMs: 0,
+          sessionMs: 0,
+          messageCount: 0,
+        },
+      })),
   };
 });

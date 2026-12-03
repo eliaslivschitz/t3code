@@ -1,5 +1,6 @@
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId, ProjectId, type ProjectDashboard, type ThreadId } from "@t3tools/contracts";
+import { bbHistoryLabel, projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import { formatCount, formatUsd } from "@t3tools/shared/usageFormat";
 import { useGT, useLocale, useMessages } from "gt-react-native";
 import { useState, type ReactNode } from "react";
@@ -260,6 +261,8 @@ function Dashboard({
   readonly title: string;
 }) {
   const gt = useGT();
+  const locale = useLocale();
+  const labels = projectDashboardLabels(useMessages());
   const navigation = useNavigation();
   const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
   const dashboard = useEnvironmentQuery(
@@ -292,6 +295,29 @@ function Dashboard({
         {!data && !dashboard.error ? <Notice>{gt`Loading…`}</Notice> : null}
         {data ? (
           <>
+            {data.history && (
+              <ListSection
+                title={labels.historySources}
+                footer={bbHistoryLabel(data.history.bbStatus, labels)}
+              >
+                <ListRowLayout
+                  label={labels.bbThreads}
+                  description={
+                    data.history.bbStatus === "included"
+                      ? data.history.bbThreads.toLocaleString(locale)
+                      : labels.unavailable
+                  }
+                />
+                {data.history.firstActivityAt && data.history.lastActivityAt && (
+                  <ListRowLayout
+                    label={labels.recordedPeriod}
+                    description={[data.history.firstActivityAt, data.history.lastActivityAt]
+                      .map((stamp) => new Intl.DateTimeFormat(locale).format(Date.parse(stamp)))
+                      .join(" · ")}
+                  />
+                )}
+              </ListSection>
+            )}
             <Usage usage={data.usage} />
             <ListSection
               title={gt`Estimated development time`}
@@ -331,7 +357,12 @@ function Dashboard({
                 <View key={thread.threadId} className="border-t border-border-subtle">
                   <Disclosure
                     label={thread.title}
-                    description={thread.archivedAt ? gt`Archived` : undefined}
+                    description={[
+                      thread.source === "bb" ? "BB" : "T3 Code",
+                      thread.archivedAt ? gt`Archived` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
                     expanded={selected === thread.threadId}
                     onPress={() =>
                       setSelected(selected === thread.threadId ? null : thread.threadId)
@@ -341,18 +372,22 @@ function Dashboard({
                     <>
                       <Hours hours={thread.hours} />
                       <Usage usage={thread.usage} />
-                      <ListActionRow
-                        label={gt`Open thread`}
-                        onPress={() =>
-                          navigation.dispatch(
-                            StackActions.push("Thread", {
-                              environmentId,
-                              threadId: thread.threadId,
-                            }),
-                          )
-                        }
-                      />
-                      <ThreadPreview threadId={thread.threadId} environmentId={environmentId} />
+                      {thread.source !== "bb" && (
+                        <>
+                          <ListActionRow
+                            label={gt`Open thread`}
+                            onPress={() =>
+                              navigation.dispatch(
+                                StackActions.push("Thread", {
+                                  environmentId,
+                                  threadId: thread.threadId,
+                                }),
+                              )
+                            }
+                          />
+                          <ThreadPreview threadId={thread.threadId} environmentId={environmentId} />
+                        </>
+                      )}
                     </>
                   ) : null}
                 </View>

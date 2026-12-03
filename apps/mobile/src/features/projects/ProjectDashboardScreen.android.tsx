@@ -8,7 +8,8 @@ import { Platform, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
-import { useProjects } from "../../state/entities";
+import { projectLiveThreads } from "@t3tools/client-runtime/state/thread-inbox";
+import { useProjects, useQuietThreadShells } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { previewEnvironment } from "../../state/preview";
 import { serverEnvironment } from "../../state/server";
@@ -119,10 +120,16 @@ export function ProjectDirectoryScreen() {
     {
       environmentId: string;
       label: string;
-      projects: { id: string; title: string; workspaceRoot: string; archivedAt: string | null }[];
+      projects: {
+        id: string;
+        title: string;
+        workspaceRoot: string;
+        createdAt: string;
+        archivedAt: string | null;
+      }[];
     }
   >();
-  for (const project of [...projects].sort((a, b) => a.title.localeCompare(b.title))) {
+  for (const project of projects) {
     let group = groups.get(project.environmentId);
     if (!group) {
       group = {
@@ -138,6 +145,7 @@ export function ProjectDirectoryScreen() {
       id: project.id,
       title: project.title,
       workspaceRoot: project.workspaceRoot,
+      createdAt: project.createdAt,
       archivedAt: project.archivedAt ?? null,
     });
   }
@@ -203,6 +211,7 @@ function Dashboard({
     (p) => p.id === projectId && p.environmentId === environmentId,
   );
   const { environments } = useWorkspaceState();
+  const shells = useQuietThreadShells();
   const environment = environments.find((e) => e.environmentId === environmentId);
   const environmentLabel = environment?.environmentLabel ?? environmentId;
   const connected = environment?.connectionState === "connected";
@@ -217,7 +226,9 @@ function Dashboard({
   );
   const tasks = taskList.data?.tasks.filter((t) => t.projectId === projectId) ?? [];
   const [expanded, setExpanded] = useState<ThreadId | null>(null);
-  const previewThread = dashboard.data?.threads.find((t) => t.threadId === expanded);
+  const previewThread = dashboard.data?.threads.find(
+    (t) => t.source !== "bb" && t.threadId === expanded,
+  );
   const previews = useEnvironmentQuery(
     connected && previewThread
       ? previewEnvironment.list({ environmentId, input: { threadId: previewThread.threadId } })
@@ -230,6 +241,7 @@ function Dashboard({
   );
   const title = project?.title ?? gt`Project dashboard`;
   const status = connected ? gt`Loading…` : gt`Disconnected`;
+  const liveThreads = connected ? projectLiveThreads(shells, environmentId, projectId) : [];
   const page: ProjectPage = {
     kind: "dashboard",
     content: {
@@ -241,8 +253,14 @@ function Dashboard({
       locale,
       status: dashboard.data || dashboard.error ? null : status,
       error: dashboard.error,
+      liveThreads,
       refreshDisabled: !connected || dashboard.isPending,
-      tasks: tasks.map((task) => ({ id: task.id, title: task.title, enabled: task.enabled })),
+      tasks: tasks.map((task) => ({
+        id: task.id,
+        title: task.title,
+        enabled: task.enabled,
+        nextRunAt: task.nextRunAt,
+      })),
       taskStatus: taskList.error ?? (!taskList.data ? status : null),
     },
     preview: previewThread
@@ -267,16 +285,19 @@ function Dashboard({
           case "expand":
             if (action.threadId === null) setExpanded(null);
             else {
-              const thread = dashboard.data?.threads.find((t) => t.threadId === action.threadId);
+              const thread = dashboard.data?.threads.find(
+                (t) => t.source !== "bb" && t.threadId === action.threadId,
+              );
               if (thread) setExpanded(thread.threadId);
             }
             break;
           case "thread": {
-            const thread = dashboard.data?.threads.find((t) => t.threadId === action.threadId);
-            if (thread)
-              navigation.dispatch(
-                StackActions.push("Thread", { environmentId, threadId: thread.threadId }),
-              );
+            const thread = dashboard.data?.threads.find(
+              (t) => t.source !== "bb" && t.threadId === action.threadId,
+            );
+            const id = thread?.threadId ?? liveThreads.find((t) => t.id === action.threadId)?.id;
+            if (id)
+              navigation.dispatch(StackActions.push("Thread", { environmentId, threadId: id }));
             break;
           }
           case "preview":

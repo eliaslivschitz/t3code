@@ -28,6 +28,7 @@ export type ProjectPage =
         | "workspaceRoot"
         | "environmentLabel"
         | "data"
+        | "liveThreads"
         | "tasks"
         | "taskStatus"
         | "status"

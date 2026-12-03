@@ -1,3 +1,5 @@
+import { projectLiveThreads } from "@t3tools/client-runtime/state/thread-inbox";
+import { useQuietThreadShells } from "../../state/entities";
 import { Link } from "@tanstack/react-router";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { ScheduledTaskId, ThreadId } from "@t3tools/contracts";
@@ -19,6 +21,7 @@ export function ProjectDashboardView({
   environmentLabel: string;
 }) {
   const gt = useGT();
+  const shells = useQuietThreadShells();
   const resolve = useMessages();
   const locale = useLocale();
   const { environmentId } = project;
@@ -46,6 +49,7 @@ export function ProjectDashboardView({
       workspaceRoot={project.workspaceRoot}
       environmentLabel={environmentLabel}
       data={data}
+      liveThreads={connected ? projectLiveThreads(shells, environmentId, project.id) : []}
       tasks={scheduled.data?.tasks.filter((task) => task.projectId === project.id) ?? []}
       taskStatus={scheduled.error ?? (scheduled.data ? null : status)}
       status={data || result.error ? null : status}

@@ -53,7 +53,11 @@ window.updateProjectPage = ({ page, theme, fontSize, locale, bottomInset }, data
       renderThreadPreview={(threadId) =>
         preview?.threadId === threadId &&
         (preview.action ? (
-          <button type="button" onClick={() => send({ kind: "preview", threadId })}>
+          <button
+            className="pd-preview-button"
+            type="button"
+            onClick={() => send({ kind: "preview", threadId })}
+          >
             {preview.action} · {preview.title}
           </button>
         ) : (

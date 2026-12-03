@@ -22238,5 +22238,10 @@
   "8a7fde7c3ead39fc": "Review guide ready",
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
-  "f105ebba00bd4f07": "Could not start a review guide"
+  "f105ebba00bd4f07": "Could not start a review guide",
+  "7fade2c759adc13c": "Active now",
+  "4ca2baf7556ee2af": "Waiting for input",
+  "07b388092a39923c": "Next run",
+  "8ce90c415ffb4140": "BB history requires additional permissions",
+  "3da5b37c0ca3a403": "Sort by"
 }

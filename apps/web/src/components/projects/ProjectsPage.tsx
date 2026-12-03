@@ -88,7 +88,7 @@ export function ProjectsPage() {
               groups={Array.from(groups, ([environmentId, members]) => ({
                 environmentId,
                 label: environmentLabels.get(environmentId) ?? environmentId,
-                projects: members.toSorted((a, b) => a.title.localeCompare(b.title)),
+                projects: members,
               }))}
               emptyMessage={
                 groups.size ? undefined : bootstrapped ? gt`No projects yet.` : gt`Loading…`

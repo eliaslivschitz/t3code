@@ -5,6 +5,12 @@ Track token usage, cache hit rates, estimated API-equivalent costs, and pooled s
 - **Open Usage**: Click **Usage** in the sidebar, press `mod+u` (web/desktop outside terminals), or pick **Usage** on mobile.
 - **Quick shortcuts** (web/desktop on Usage): `C` (Cost), `T` (Tokens), `L` (Limits), `mod+Shift+1/2/3/4` (24h / 7d / 30d / 90d), `Esc` (back).
 
+## Inspect one project
+
+Open **Projects** and choose the project on the environment where you worked. The dashboard shows the recorded date range and whether it found matching BB history on that machine. Expand usage to see how many turns reported tokens and how many could be priced. Older threads can contribute to development time even when their provider recorded no token counts.
+
+The 30-minute session estimate groups nearby prompts and replies. Compare it with the union of overlapping thread windows or the span from the first prompt to the last message each day. Project time accounts for work happening in parallel across threads. Select an interval in the activity chart to inspect it.
+
 ## Understand your usage
 
 Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigravity, Pi, and Muse Code from your selected environments. Estimates reflect API-equivalent rates (not your subscription bill); **Premium** shows Fast/Ultrafast surcharge, and **Other** shows unsplit provider-reported costs.

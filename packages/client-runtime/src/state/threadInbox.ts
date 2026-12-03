@@ -32,6 +32,31 @@ export function isThreadWorking(thread: WorkingThreadInput): boolean {
   return !(thread.interactionMode === "plan" && thread.hasActionableProposedPlan && runSettled);
 }
 
+/** Current work is derived from the shell rather than the historical dashboard snapshot. */
+export function projectLiveThreads(
+  threads: readonly EnvironmentThreadShell[],
+  environmentId: string,
+  projectId: string,
+) {
+  return threads.flatMap((thread) => {
+    if (
+      thread.environmentId !== environmentId ||
+      thread.projectId !== projectId ||
+      thread.deletedAt ||
+      thread.archivedAt
+    )
+      return [];
+    const state = thread.hasPendingApprovals
+      ? "approval"
+      : thread.hasPendingUserInput
+        ? "input"
+        : isThreadWorking(thread)
+          ? "working"
+          : null;
+    return state === null ? [] : [{ id: thread.id, title: thread.title, state } as const];
+  });
+}
+
 /**
  * A thread its own client is launching reads as preparing until its first run lands.
  * The server commits the thread before its run, so the list would otherwise place it twice.

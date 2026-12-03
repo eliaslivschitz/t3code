@@ -1,5 +1,5 @@
 import type { ProjectDashboard } from "@t3tools/contracts";
-import type { ProjectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
+import { bbHistoryLabel, type ProjectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { ActivityHistory, formatActivityTime } from "./ActivityHistory.tsx";
 
@@ -21,6 +21,7 @@ interface DirectoryProject {
   readonly id: string;
   readonly title: string;
   readonly workspaceRoot: string;
+  readonly createdAt?: string;
   readonly archivedAt?: string | null | undefined;
 }
 
@@ -51,14 +52,57 @@ export function ProjectDirectoryDom<Project extends DirectoryProject>({
   emptyMessage,
   renderIcon,
 }: ProjectDirectoryDomProps<Project>) {
+  const [query, setQuery] = useState("");
+  const [order, setOrder] = useState("name");
+  const needle = query.trim().toLocaleLowerCase();
+  const visible = groups
+    .map((group) => ({
+      ...group,
+      projects: group.projects
+        .filter((project) =>
+          [project.title, project.workspaceRoot, group.label].some((value) =>
+            value.toLocaleLowerCase().includes(needle),
+          ),
+        )
+        .sort(
+          (a, b) =>
+            (order === "newest" ? (b.createdAt ?? "").localeCompare(a.createdAt ?? "") : 0) ||
+            a.title.localeCompare(b.title),
+        ),
+    }))
+    .filter((group) => group.projects.length > 0);
   return (
-    <div className="t3-projects">
+    <div className="t3-projects pd-directory">
+      {groups.length > 0 && (
+        <div className="pd-thread-controls">
+          <input
+            type="search"
+            value={query}
+            aria-label={labels.projectSearch}
+            placeholder={labels.projectSearch}
+            onChange={(event) => setQuery(event.currentTarget.value)}
+          />
+          <select
+            value={order}
+            aria-label={labels.sortBy}
+            onChange={(event) => setOrder(event.currentTarget.value)}
+          >
+            <option value="name">{labels.projectName}</option>
+            <option value="newest">{labels.newestFirst}</option>
+          </select>
+        </div>
+      )}
+      {!visible.length && groups.length > 0 && (
+        <p role="status" className="pd-muted">
+          {labels.noProjectsMatch}
+        </p>
+      )}
       {emptyMessage && (
         <p role="status" className="pd-muted">
           {emptyMessage}
         </p>
       )}
-      {groups.map((group) => (
+      {visible.map((group) => (
         <section key={group.environmentId}>
           <h2>{group.label}</h2>
           <ul className="pd-rows">
@@ -168,6 +212,10 @@ function Usage({
           <strong>{amount(usage.costUsd)}</strong>
         </span>
         <i className="pd-chevron" aria-hidden />
+        <span className="pd-price-coverage">
+          {labels.pricedTurns} · {count.format(usage.pricedTurns)} /{" "}
+          {count.format(usage.totalTurns)}
+        </span>
       </summary>
       <dl className="pd-breakdown">
         {breakdown.map(([label, value]) => (
@@ -200,7 +248,17 @@ export interface ProjectDashboardDomProps {
   readonly workspaceRoot: string;
   readonly environmentLabel: string;
   readonly data: ProjectDashboard | null;
-  readonly tasks: ReadonlyArray<{ id: string; title: string; enabled: boolean }>;
+  readonly tasks: ReadonlyArray<{
+    id: string;
+    title: string;
+    enabled: boolean;
+    nextRunAt?: string | null;
+  }>;
+  readonly liveThreads?: readonly {
+    id: string;
+    title: string;
+    state: "approval" | "input" | "working";
+  }[];
   readonly taskStatus: string | null;
   readonly status: string | null;
   readonly error: string | null;
@@ -222,6 +280,7 @@ export function ProjectDashboardDom({
   data,
   tasks,
   taskStatus,
+  liveThreads,
   status,
   error,
   locale,
@@ -246,6 +305,8 @@ export function ProjectDashboardDom({
         (source === "all" || (thread.source ?? "t3") === source) &&
         (!search || thread.title.toLocaleLowerCase(locale).includes(search)),
     );
+    if (sort === "recent")
+      filtered.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
     if (sort === "time")
       filtered.sort((left, right) => right.hours.sessionMs - left.hours.sessionMs);
     if (sort === "tokens")
@@ -254,15 +315,8 @@ export function ProjectDashboardDom({
   }, [data?.threads, locale, query, sort, source]);
   const history = data?.history;
   const date = new Intl.DateTimeFormat(locale, { dateStyle: "medium" });
-  const bbState =
-    history &&
-    {
-      included: labels.bbIncluded,
-      notFound: labels.bbNotFound,
-      unmatched: labels.bbUnmatched,
-      unavailable: labels.bbUnavailable,
-      ambiguous: labels.bbAmbiguous,
-    }[history.bbStatus];
+  const tokenCount = new Intl.NumberFormat(locale, { notation: "compact" });
+  const bbState = history && bbHistoryLabel(history.bbStatus, labels);
   const hours = new Intl.NumberFormat(locale, {
     style: "unit",
     unit: "hour",
@@ -316,6 +370,33 @@ export function ProjectDashboardDom({
           {status}
         </p>
       )}
+      {liveThreads && liveThreads.length > 0 && (
+        <section className="pd-live">
+          <h2>
+            {labels.activeNow} <small>{liveThreads.length.toLocaleString(locale)}</small>
+          </h2>
+          <ul className="pd-rows">
+            {liveThreads.map((thread) => (
+              <li key={thread.id}>
+                {renderLink(
+                  { kind: "thread", threadId: thread.id },
+                  <>
+                    <strong>{thread.title}</strong>
+                    <span data-state={thread.state}>
+                      {thread.state === "working"
+                        ? labels.working
+                        : thread.state === "input"
+                          ? labels.input
+                          : labels.approval}
+                    </span>
+                  </>,
+                  "pd-live-link",
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {data && (
         <>
           <div className="pd-coverage">
@@ -324,8 +405,8 @@ export function ProjectDashboardDom({
               <strong>
                 {history?.firstActivityAt && history.lastActivityAt
                   ? date.formatRange(
-                      new Date(history.firstActivityAt),
-                      new Date(history.lastActivityAt),
+                      Date.parse(history.firstActivityAt),
+                      Date.parse(history.lastActivityAt),
                     )
                   : labels.unavailable}
               </strong>
@@ -340,7 +421,9 @@ export function ProjectDashboardDom({
             <div>
               <small>{labels.bbThreads}</small>
               <strong>
-                {history?.bbStatus === "included" ? history.bbThreads.toLocaleString(locale) : "?"}
+                {history?.bbStatus === "included"
+                  ? history.bbThreads.toLocaleString(locale)
+                  : labels.unavailable}
               </strong>
               <span className="pd-coverage-status">{bbState ?? labels.unknownCoverage}</span>
             </div>
@@ -366,7 +449,10 @@ export function ProjectDashboardDom({
         </>
       )}
       <section>
-        <h2>{labels.scheduledTasks}</h2>
+        <h2>
+          {labels.scheduledTasks}{" "}
+          <small>{tasks.length > 0 && tasks.length.toLocaleString(locale)}</small>
+        </h2>
         {tasks.length ? (
           <ul className="pd-rows">
             {tasks.map((task) => (
@@ -374,7 +460,18 @@ export function ProjectDashboardDom({
                 {renderLink(
                   { kind: "task", taskId: task.id },
                   <>
-                    <span>{task.title}</span>
+                    <span className="pd-task-name">
+                      <strong>{task.title}</strong>
+                      {task.enabled && task.nextRunAt && (
+                        <small>
+                          {labels.nextRun} ·{" "}
+                          {new Intl.DateTimeFormat(locale, {
+                            dateStyle: "medium",
+                            timeStyle: "short",
+                          }).format(Date.parse(task.nextRunAt))}
+                        </small>
+                      )}
+                    </span>
                     <small>{task.enabled ? labels.enabled : labels.paused}</small>
                   </>,
                   "pd-task-link",
@@ -448,12 +545,22 @@ export function ProjectDashboardDom({
                           )
                         )}
                         <small>
-                          {historical ? "BB" : "T3 Code"} ?{" "}
-                          {date.format(new Date(thread.updatedAt))}
+                          {historical ? "BB" : "T3 Code"} ·{" "}
+                          {date.format(Date.parse(thread.updatedAt))}
+                          {thread.usage.measuredTurns > 0 && (
+                            <>
+                              {" "}
+                              {"\u00b7"}{" "}
+                              {thread.usage.completeTurns < thread.usage.totalTurns
+                                ? labels.tokensPartial
+                                : labels.tokens}{" "}
+                              {tokenCount.format(thread.usage.totalTokens)}
+                            </>
+                          )}
                           {thread.archivedAt && (
                             <>
                               {" "}
-                              ?{" "}
+                              ·{" "}
                               {historical
                                 ? labels.archived
                                 : renderLink(
@@ -476,7 +583,7 @@ export function ProjectDashboardDom({
                       <button
                         type="button"
                         className="pd-expand"
-                        aria-label={labels.threadDetails + " ? " + thread.title}
+                        aria-label={labels.threadDetails + " · " + thread.title}
                         aria-expanded={isExpanded}
                         onClick={() => {
                           if (historical) {

@@ -1,7 +1,19 @@
+import type { BbHistoryStatus } from "@t3tools/contracts";
 import { msg, type M } from "gt-i18n";
 
 export function projectDashboardLabels(resolve: M) {
   return {
+    activeNow: resolve(msg("Active now")),
+    working: resolve(msg("Working")),
+    input: resolve(msg("Waiting for input")),
+    approval: resolve(msg("Waiting for approval")),
+    projectSearch: resolve(msg("Search projects")),
+    newestFirst: resolve(msg("Newest first")),
+    projectName: resolve(msg("Project name")),
+    noProjectsMatch: resolve(msg("No matching projects.")),
+    sortBy: resolve(msg("Sort by")),
+    nextRun: resolve(msg("Next run")),
+    bbRestricted: resolve(msg("BB history requires additional permissions")),
     activity: resolve(msg("Activity history")),
     allTime: resolve(msg("All history")),
     days30: resolve(msg("30 days")),
@@ -79,3 +91,14 @@ export function projectDashboardLabels(resolve: M) {
 }
 
 export type ProjectDashboardLabels = ReturnType<typeof projectDashboardLabels>;
+
+export function bbHistoryLabel(status: BbHistoryStatus, labels: ProjectDashboardLabels) {
+  return {
+    included: labels.bbIncluded,
+    notFound: labels.bbNotFound,
+    unmatched: labels.bbUnmatched,
+    unavailable: labels.bbUnavailable,
+    ambiguous: labels.bbAmbiguous,
+    restricted: labels.bbRestricted,
+  }[status];
+}

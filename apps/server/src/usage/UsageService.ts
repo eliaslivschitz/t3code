@@ -177,6 +177,7 @@ export class UsageService extends Context.Service<
     readonly readSummary: (input: UsageSummaryInput) => Effect.Effect<UsageSummary, UsageReadError>;
     readonly projectDashboard: (
       input: ProjectDashboardInput,
+      allowBbHistory?: boolean,
     ) => Effect.Effect<ProjectDashboard, UsageReadError, SqlClient.SqlClient>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
   }
@@ -1358,6 +1359,7 @@ export const make = Effect.gen(function* () {
 
   const projectDashboard = Effect.fn("UsageService.projectDashboard")(function* (
     input: ProjectDashboardInput,
+    allowBbHistory?: boolean,
   ) {
     const settings = yield* readSettings;
     yield* ensureRates(false);
@@ -1366,6 +1368,7 @@ export const make = Effect.gen(function* () {
       rates,
       createOverrideRateTable(settings.usagePriceOverrides),
       resolveModelAliases(settings.usageModelAliases),
+      allowBbHistory ? path.join(yield* HostProcess.HomeDirectory, ".bb", "bb.db") : undefined,
     );
   });
   return { readSummary, refreshRates, awaitPersisted, projectDashboard } as const;

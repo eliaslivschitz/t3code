@@ -41,6 +41,7 @@ import {
   AuthAccessStreamError,
   type AuthAccessStreamEvent,
   AuthFilesystemReadScope,
+  AuthDiagnosticsReadScope,
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
   AuthProvidersManageScope,
@@ -3044,7 +3045,13 @@ export const layerWsRpc = (
           resourceTelemetry.readHistory(input),
         [WS_METHODS.serverGetUsageSummary]: (input) => usage.readSummary(input),
         [WS_METHODS.serverGetProjectDashboard]: (input) =>
-          usage.projectDashboard(input).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+          usage
+            .projectDashboard(
+              input,
+              currentSession.scopes.includes(AuthFilesystemReadScope) &&
+                currentSession.scopes.includes(AuthDiagnosticsReadScope),
+            )
+            .pipe(Effect.provideService(SqlClient.SqlClient, sql)),
         [WS_METHODS.serverRefreshUsageRates]: (_input) => usage.refreshRates,
         [WS_METHODS.serverRetryResourceTelemetry]: (_input) => resourceTelemetry.retry,
         [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
