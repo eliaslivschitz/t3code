@@ -4,15 +4,18 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import { ProjectId } from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import { readProjectDashboard } from "./projectDashboard.ts";
 import { expect, it } from "@effect/vitest";
 import { readBbHistory } from "./bbHistory.ts";
+import { importBbProjectHistory } from "./bbProjectImport.ts";
 
 it.effect(
-  "matches local project ownership, reads human activity, and observes uncheckpointed WAL changes",
+  "imports matched projects once and retains their activity when the BB database changes or is removed",
   () =>
     Effect.gen(function* () {
       const folder = yield* Effect.promise(() =>
@@ -75,7 +78,8 @@ it.effect(
         const date = "2026-01-01";
         yield* sql`INSERT INTO projection_projects
         (project_id,title,workspace_root,scripts_json,created_at,updated_at)
-        VALUES (${projectId},'Current','/repo','[]',${date},${date})`;
+        VALUES (${projectId},'Current','/repo','[]',${date},${date}),
+          ('personal','Personal','/personal-workspaces','[]',${date},${date})`;
         yield* sql`INSERT INTO orchestration_v2_projection_threads
         (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
         VALUES ('live',${projectId},'Live','codex','default','default',${date},${date},'{}')`;
@@ -83,13 +87,16 @@ it.effect(
         (provider_turn_id,thread_id,provider_thread_id,node_id,ordinal,status,payload_json)
         VALUES ('replayed','live','provider','node',1,'completed',
           '{"nativeThreadRef":{"nativeId":"native"},"nativeTurnRef":{"driver":"codex","nativeId":"turn"},"turnTokenUsage":{"inputTokens":100,"outputTokens":30,"usageStatus":"complete"}}')`;
-        const combined = yield* readProjectDashboard(
-          { projectId, timeZone: "UTC" },
-          new Map(),
-          new Map(),
-          new Map(),
-          file,
-        );
+        yield* importBbProjectHistory(file);
+        const dashboard = (id = projectId, allowed = true) =>
+          readProjectDashboard(
+            { projectId: id, timeZone: "UTC" },
+            new Map(),
+            new Map(),
+            new Map(),
+            allowed,
+          );
+        const combined = yield* dashboard();
 
         expect(combined.usage.totalTurns).toBe(1);
         expect(combined.usage.totalTokens).toBe(130);
@@ -97,8 +104,33 @@ it.effect(
         expect(combined.history.bbThreads).toBe(1);
         writer.exec("INSERT INTO project_sources VALUES ('other','/repo','local_path','local')");
         expect((yield* read("/repo")).status).toBe("ambiguous");
-      } finally {
+        yield* importBbProjectHistory(file);
+        expect(yield* dashboard()).toEqual(combined);
         writer.close();
+        yield* Effect.promise(() => NodeFSP.unlink(file));
+        yield* importBbProjectHistory(file);
+        expect(yield* dashboard()).toEqual(combined);
+        expect((yield* dashboard(projectId, false)).history.bbThreads).toBe(0);
+        const personal = yield* dashboard(ProjectId.make("personal"));
+        expect(personal.history.bbThreads).toBe(1);
+        expect(personal.threads.map((thread) => thread.title)).toEqual(["Foreign"]);
+        const saved = NodePath.join(folder, "statev2.sqlite");
+        yield* sql`VACUUM INTO ${saved}`;
+        expect(
+          yield* dashboard().pipe(Effect.provide(NodeSqliteClient.layer({ filename: saved }))),
+        ).toEqual(combined);
+        yield* Effect.gen(function* () {
+          const target = yield* SqlClient.SqlClient;
+          yield* target`INSERT INTO projection_projects
+            (project_id,title,workspace_root,scripts_json,created_at,updated_at) VALUES
+            ('personal','Personal','/personal-workspaces','[]',${date},${date}),
+            ('current','Relocated','/somewhere-else','[]',${date},${date})`;
+          yield* importBbProjectHistory(file, saved);
+          expect(yield* dashboard(ProjectId.make("personal"))).toEqual(personal);
+          expect((yield* dashboard()).history.bbStatus).toBe("unmatched");
+        }).pipe(Effect.provide(Layer.fresh(Sqlite.layerMemory)));
+      } finally {
+        if (writer.isOpen) writer.close();
         yield* Effect.promise(() => NodeFSP.rm(folder, { recursive: true, force: true }));
       }
     }).pipe(Effect.provide(Sqlite.layerMemory)),

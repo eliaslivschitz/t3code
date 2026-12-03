@@ -1368,7 +1368,7 @@ export const make = Effect.gen(function* () {
       rates,
       createOverrideRateTable(settings.usagePriceOverrides),
       resolveModelAliases(settings.usageModelAliases),
-      allowBbHistory ? path.join(yield* HostProcess.HomeDirectory, ".bb", "bb.db") : undefined,
+      allowBbHistory,
     );
   });
   return { readSummary, refreshRates, awaitPersisted, projectDashboard } as const;

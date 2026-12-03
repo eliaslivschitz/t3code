@@ -11,6 +11,7 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
+import { importBbProjectHistory } from "./usage/bbProjectImport.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
@@ -564,6 +565,19 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
       ).pipe(Effect.map((targets): AutoBootstrapWelcomeTargets => targets)),
     });
     yield* Effect.logInfo("V2 orchestration recovery completed", recovery);
+    yield* forkParked(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        yield* importBbProjectHistory(
+          undefined,
+          path.join(serverConfig.baseDir, "imports", "bb-project-history.sqlite"),
+        );
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not import project history", { cause: Cause.pretty(cause) }),
+        ),
+      ),
+    );
     // Runs after activation: the status check fetches every enabled project's
     // remote, and awaiting it here held command readiness for that long.
     const projectStore = yield* ProjectStore.ProjectStoreV2;

@@ -3,7 +3,8 @@ import { calculateDevHours } from "@t3tools/shared/devHours";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
-import { emptyBbHistory, readBbHistory } from "./bbHistory.ts";
+import { emptyBbHistory } from "./bbHistory.ts";
+import { readImportedProjectHistory } from "./bbProjectImport.ts";
 import { priceUsage, type RateTable } from "./usagePricing.ts";
 
 const isoDate = (millis: number) => DateTime.formatIso(DateTime.makeUnsafe(millis));
@@ -124,14 +125,12 @@ export const readProjectDashboard = Effect.fn("UsageService.readProjectDashboard
   rates: RateTable,
   overrides: RateTable,
   aliases: ReadonlyMap<string, string>,
-  bbDatabasePath?: string,
+  allowImportedHistory = false,
 ) {
   const sql = yield* SqlClient.SqlClient;
   const selected = sql`t.project_id = ${input.projectId} AND t.deleted_at IS NULL`;
   const read = Effect.gen(function* () {
-    const projects = yield* sql<{
-      workspaceRoot: string;
-    }>`SELECT workspace_root AS workspaceRoot FROM projection_projects WHERE project_id = ${input.projectId} AND deleted_at IS NULL`;
+    const projects = yield* sql`SELECT 1 FROM projection_projects WHERE project_id = ${input.projectId} AND deleted_at IS NULL`;
     if (!projects.length)
       return yield* new UsageReadError({ reason: "scanFailed", detail: "Project is unavailable." });
     const threads = yield* sql<{
@@ -212,7 +211,7 @@ export const readProjectDashboard = Effect.fn("UsageService.readProjectDashboard
           AND json_extract(origin.payload_json,'$.scheduledTaskId') IS NULL
           AND json_extract(origin.payload_json,'$.notification') IS NULL
         ))`;
-    return { threads, turns, messages, workspaceRoot: projects[0]!.workspaceRoot };
+    return { threads, turns, messages };
   });
   const data = yield* sql.withTransaction(read).pipe(
     Effect.mapError((error) =>
@@ -225,8 +224,17 @@ export const readProjectDashboard = Effect.fn("UsageService.readProjectDashboard
           }),
     ),
   );
-  const archive = bbDatabasePath
-    ? yield* Effect.promise(() => readBbHistory(bbDatabasePath, data.workspaceRoot))
+  const archive = allowImportedHistory
+    ? yield* readImportedProjectHistory(input.projectId).pipe(
+        Effect.mapError(
+          (cause) =>
+            new UsageReadError({
+              reason: "scanFailed",
+              detail: "Imported project history could not be read.",
+              cause,
+            }),
+        ),
+      )
     : emptyBbHistory("restricted");
   const turns = [...data.turns];
   const byNativeTurn = new Map<string, number>();
