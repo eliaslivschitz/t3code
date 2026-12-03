@@ -52,8 +52,7 @@ export type HexLiveMobileSnapshot = {
 export type HexLiveMobileSessionDependencies = {
   readonly getRoute: () => HexLiveMobileRoute | null;
   readonly requestPermission: () => Promise<boolean>;
-  readonly configureRecording: () => Promise<void>;
-  readonly releaseRecording: () => Promise<void>;
+  readonly configureRecording: () => Promise<() => Promise<void>>;
   readonly selectInput: (inputs: ReadonlyArray<HexPcmRecorderInput>) => string | null;
   readonly publishAudioLevels: (levels: ReadonlyArray<number>) => void;
   readonly keepAwake: () => () => void;
@@ -70,9 +69,10 @@ type ActiveRun = {
   liveState: MobileLiveDictationState;
   ending: "finish" | "cancel" | null;
   finishPromise: Promise<boolean> | null;
+  failurePromise: Promise<void> | null;
   pendingSubmit: (() => void) | null;
   sendState: "idle" | "draining" | "submitted";
-  audioConfigured: boolean;
+  releaseRecording: (() => Promise<void>) | null;
   lastSeq: number;
   sessionId: string;
 };
@@ -159,9 +159,11 @@ export class HexLiveMobileSession {
   }
 
   private async releaseRunResources(run: ActiveRun, cancelRecorder: boolean): Promise<void> {
-    this.stopRecordingActivity();
+    if (this.run === run) this.stopRecordingActivity();
     const recorder = run.recorder;
     run.recorder = null;
+    const releaseRecording = run.releaseRecording;
+    run.releaseRecording = null;
     if (recorder) {
       try {
         if (cancelRecorder) await recorder.cancel();
@@ -174,10 +176,7 @@ export class HexLiveMobileSession {
         // Ignore already-released native object.
       }
     }
-    if (run.audioConfigured) {
-      run.audioConfigured = false;
-      await this.deps.releaseRecording().catch(() => {});
-    }
+    await releaseRecording?.().catch(() => {});
   }
 
   private handleUpdate(run: ActiveRun, update: HexLiveUpdate): void {
@@ -203,28 +202,30 @@ export class HexLiveMobileSession {
     }
   }
 
-  private async failRun(run: ActiveRun, message: string): Promise<void> {
-    if (this.run !== run || run.ending === "cancel") return;
+  private failRun(run: ActiveRun, message: string): Promise<void> | null {
+    if (this.run !== run || run.ending === "cancel") return run.failurePromise;
     run.ending = "cancel";
     run.abortController.abort();
     run.stream?.cancel();
     run.stream = null;
     run.pendingSubmit = null;
     run.sendState = "idle";
-    await this.releaseRunResources(run, true);
-    if (this.run !== run) return;
-    this.run = null;
-    this.publish({
-      state: {
-        phase: "error",
-        error: message,
-        errorAction: "retry",
-        errorCode: "transcription-failed",
-      },
-      ownerKey: run.target.ownerKey,
-      label: run.target.label ?? null,
-      elapsedSeconds: 0,
+    run.failurePromise = this.releaseRunResources(run, true).then(() => {
+      if (this.run !== run) return;
+      this.run = null;
+      this.publish({
+        state: {
+          phase: "error",
+          error: message,
+          errorAction: "retry",
+          errorCode: "transcription-failed",
+        },
+        ownerKey: run.target.ownerKey,
+        label: run.target.label ?? null,
+        elapsedSeconds: 0,
+      });
     });
+    return run.failurePromise;
   }
 
   async start(target: HexLiveMobileTarget): Promise<void> {
@@ -252,9 +253,10 @@ export class HexLiveMobileSession {
       liveState: createMobileLiveDictationState(initialText, initialSelection),
       ending: null,
       finishPromise: null,
+      failurePromise: null,
       pendingSubmit: null,
       sendState: "idle",
-      audioConfigured: false,
+      releaseRecording: null,
       lastSeq: 0,
       sessionId: "",
     };
@@ -290,8 +292,7 @@ export class HexLiveMobileSession {
         return;
       }
 
-      await this.deps.configureRecording();
-      run.audioConfigured = true;
+      run.releaseRecording = await this.deps.configureRecording();
       if (this.run !== run || abortController.signal.aborted) {
         await this.releaseRunResources(run, true);
         return;
@@ -314,49 +315,7 @@ export class HexLiveMobileSession {
         return;
       }
 
-      const wsUrl = await runSpeech(
-        getEnvironmentSpeechStreamUrl(route.prepared),
-        abortController.signal,
-        route.canSend,
-      );
-      if (this.run !== run || abortController.signal.aborted) {
-        await this.releaseRunResources(run, true);
-        return;
-      }
-
-      let readyResolve!: () => void;
-      let readyReject!: (error: Error) => void;
-      const readyPromise = new Promise<void>((resolve, reject) => {
-        readyResolve = resolve;
-        readyReject = reject;
-      });
-      void readyPromise.catch(() => undefined);
-
-      const stream = openHexLiveStream({
-        url: wsUrl,
-        signal: abortController.signal,
-        canSend: route.canSend,
-        onReady: (sessionId) => {
-          run.sessionId = sessionId;
-          readyResolve();
-        },
-        onUpdate: (update) => this.handleUpdate(run, update),
-        onQuietLimit: () => {
-          void this.stop();
-        },
-        onError: (error) => {
-          readyReject(error);
-          void this.failRun(run, error.message || m(msg("Hex live dictation failed.")));
-        },
-      });
-      run.stream = stream;
-
-      await readyPromise;
-      if (this.run !== run || abortController.signal.aborted || run.ending !== null) {
-        await this.releaseRunResources(run, true);
-        return;
-      }
-
+      if (run.ending !== null) return;
       recorder.start();
       this.publish({
         state: { phase: "recording", error: null, errorAction: null },
@@ -369,12 +328,35 @@ export class HexLiveMobileSession {
       const isCancelled = () => run.ending === "cancel";
       run.pullPromise = (async () => {
         try {
+          const wsUrl = await runSpeech(
+            getEnvironmentSpeechStreamUrl(route.prepared),
+            abortController.signal,
+            route.canSend,
+          );
+          if (abortController.signal.aborted || this.run !== run) return;
+          const stream = openHexLiveStream({
+            url: wsUrl,
+            signal: abortController.signal,
+            canSend: route.canSend,
+            onReady: (sessionId) => {
+              run.sessionId = sessionId;
+            },
+            onUpdate: (update) => this.handleUpdate(run, update),
+            onQuietLimit: () => {
+              void this.stop();
+            },
+            onError: (error) => {
+              void this.failRun(run, error.message || m(msg("Hex live dictation failed.")));
+            },
+          });
+          run.stream = stream;
+
           for (;;) {
             if (abortController.signal.aborted || isCancelled()) break;
             const frame = await recorder.readFrame();
             if (frame === null) break;
             if (abortController.signal.aborted || isCancelled()) break;
-            run.stream?.feedPcm16le(frame);
+            stream.feedPcm16le(frame);
           }
         } catch (error) {
           if (this.run === run && !isCancelled() && !abortController.signal.aborted) {
@@ -447,10 +429,11 @@ export class HexLiveMobileSession {
               : m(msg("Could not stop the microphone.")),
           );
         }
+        await run.failurePromise;
         return false;
       }
       if (this.run !== run || isCancelled()) {
-        await this.releaseRunResources(run, true);
+        await run.failurePromise;
         return false;
       }
 
@@ -469,6 +452,7 @@ export class HexLiveMobileSession {
               : m(msg("Could not finish Hex live dictation.")),
           );
         }
+        await run.failurePromise;
         return false;
       }
 
@@ -558,9 +542,9 @@ export class HexLiveMobileSession {
       }
     }
 
+    void this.releaseRunResources(run, true);
     this.run = null;
     this.publish({ state: IDLE_STATE, ownerKey: null, label: null, elapsedSeconds: 0 });
-    void this.releaseRunResources(run, true);
   }
 
   dispose(): void {

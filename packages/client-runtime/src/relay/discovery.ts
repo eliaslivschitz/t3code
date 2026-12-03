@@ -23,6 +23,7 @@ import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as Connectivity from "../connection/connectivity.ts";
 import { mapManagedRelayError } from "../connection/errors.ts";
 import { ConnectionBlockedError, type ConnectionAttemptError } from "../connection/model.ts";
+import { environmentDisplayLabel } from "../connection/routes.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
 
 export type RelayEnvironmentAvailability = "checking" | "online" | "offline" | "error";
@@ -202,6 +203,10 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
       }
       yield* updateEnvironment(generation, environment.environmentId, (current) => ({
         ...current,
+        environment: {
+          ...current.environment,
+          label: environmentDisplayLabel(environment.label, result.success.descriptor?.label),
+        },
         availability: result.success.status,
         status: Option.some(result.success),
         error: Option.none(),

@@ -78,7 +78,6 @@ const AndroidDevicesTool = Tool.make("android_devices", {
   ...shared,
   description:
     "List Android phones currently connected to this T3 environment (T3Code+ over T3 Connect and any local T3 Host). Call before other `android_*` tools when multiple devices may be attached.",
-  parameters: Schema.Struct({}),
   success: Schema.Struct({
     devices: Schema.Array(PhoneBridgeDeviceSummary),
   }),

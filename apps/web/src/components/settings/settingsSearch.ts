@@ -28,6 +28,7 @@ export type SettingsPath =
   | "/settings/keybindings"
   | "/settings/snap-shot"
   | "/settings/providers"
+  | "/settings/mcp"
   | "/settings/threads"
   | "/settings/browser"
   | "/settings/devices"
@@ -106,6 +107,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/keybindings": msg("Keybindings"),
   "/settings/snap-shot": msg("SnapShots"),
   "/settings/providers": msg("Providers"),
+  "/settings/mcp": msg("MCP servers"),
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
@@ -154,6 +156,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     heading: msg("Agents"),
     paths: [
       "/settings/providers",
+      "/settings/mcp",
       "/settings/threads",
       "/settings/browser",
       "/settings/devices",
@@ -1582,6 +1585,19 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "mcp-servers",
+    title: msg("MCP servers"),
+    to: "/settings/mcp",
+    searchTerms: [msg("mcp tools servers http stdio oauth headers environment variables")],
+  },
+  {
+    id: "mcp-servers-add",
+    title: msg("Add MCP server"),
+    to: "/settings/mcp",
+    targetId: "mcp-servers",
+    searchTerms: [msg("new connect mcp server url command")],
+  },
+  {
     id: "secret-providers",
     title: msg("Secret providers"),
     to: "/settings/secrets",
@@ -1619,6 +1635,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/snap-shot": null,
   "/settings/keybindings": null,
   "/settings/providers": null,
+  "/settings/mcp": null,
   "/settings/threads": null,
   "/settings/browser": null,
   "/settings/devices": null,

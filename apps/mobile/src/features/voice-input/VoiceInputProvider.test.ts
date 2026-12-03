@@ -1,5 +1,8 @@
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
+import { EnvironmentId } from "@t3tools/contracts";
+import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
+import type { HexLiveMobileRoute } from "./hexLiveMobileSession";
 
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
@@ -24,6 +27,7 @@ vi.mock("expo-audio", () => ({
   setIsAudioActiveAsync: async () => {},
 }));
 vi.mock("../../native/voiceRecorder", () => ({ createVoiceRecorder: vi.fn() }));
+vi.mock("../../native/hexPcmRecorder", () => ({ createHexPcmRecorder: vi.fn() }));
 vi.mock("../../native/voiceTranscription", () => ({ getLocalVoiceTranscriber: async () => null }));
 vi.mock("../../state/preferences", async () => {
   const { AsyncResult, Atom } = await import("effect/reactivity");
@@ -31,25 +35,22 @@ vi.mock("../../state/preferences", async () => {
 });
 vi.mock("./voiceDestination", async () => {
   const { Atom } = await import("effect/reactivity");
-  return { voiceRouteAtom: Atom.make(null) };
+  return {
+    voiceRouteAtom: Atom.make(null),
+    voiceHexLiveRouteAtom: Atom.make<HexLiveMobileRoute | null>(null),
+  };
 });
 
 import { setAudioModeAsync } from "expo-audio";
 import type { MicrophoneEntry } from "../../lib/microphonePriority";
+import { createHexPcmRecorder } from "../../native/hexPcmRecorder";
 import { createVoiceRecorder } from "../../native/voiceRecorder";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { localVoiceTranscriberAtom, voiceInputAtom } from "./VoiceInputProvider";
 import { createVoiceInputTarget } from "./voiceInputSession";
+import { voiceHexLiveRouteAtom } from "./voiceDestination";
 
-it("uses the loaded microphone order when recording starts before preferences hydrate", async () => {
-  const registry = AtomRegistry.make();
-  const preferences = mobilePreferencesAtom as Atom.Writable<
-    AsyncResult.AsyncResult<{ microphones: ReadonlyArray<MicrophoneEntry> }>,
-    AsyncResult.AsyncResult<{ microphones: ReadonlyArray<MicrophoneEntry> }>
-  >;
-  // Startup either subscribes to pending preferences or activates audio before they load.
-  const startup = Promise.withResolvers<void>();
-  vi.mocked(setAudioModeAsync).mockImplementation(async () => startup.resolve());
+function setupLocalRecorder() {
   const setInput = vi.fn();
   vi.mocked(createVoiceRecorder, { partial: true }).mockReturnValue({
     uri: "file:///voice.m4a",
@@ -69,6 +70,19 @@ it("uses the loaded microphone order when recording starts before preferences hy
     setInput,
     release() {},
   });
+  return setInput;
+}
+
+it("uses the loaded microphone order when recording starts before preferences hydrate", async () => {
+  const registry = AtomRegistry.make();
+  const preferences = mobilePreferencesAtom as Atom.Writable<
+    AsyncResult.AsyncResult<{ microphones: ReadonlyArray<MicrophoneEntry> }>,
+    AsyncResult.AsyncResult<{ microphones: ReadonlyArray<MicrophoneEntry> }>
+  >;
+  // Startup either subscribes to pending preferences or activates audio before they load.
+  const startup = Promise.withResolvers<void>();
+  vi.mocked(setAudioModeAsync).mockImplementation(async () => startup.resolve());
+  const setInput = setupLocalRecorder();
   registry.set(localVoiceTranscriberAtom, {
     prepare: async () => ({ locale: "en-US", transcribe: async () => "" }),
   });
@@ -102,7 +116,79 @@ it("uses the loaded microphone order when recording starts before preferences hy
     );
     expect(setInput).toHaveBeenCalledWith("iphone");
   } finally {
-    await session.controller.cancel();
+    await session.controller.stop();
+    session.controller.cancel();
+    registry.dispose();
+  }
+});
+
+it("keeps the local recording audio session when delayed Hex cancellation finishes", async () => {
+  const registry = AtomRegistry.make();
+  const environmentId = EnvironmentId.make("test-environment");
+  const base = { environmentId, label: "Test environment", httpBaseUrl: "http://example.test" };
+  registry.set(voiceHexLiveRouteAtom as Atom.Writable<HexLiveMobileRoute | null>, {
+    canSend: () => true,
+    prepared: {
+      ...base,
+      socketUrl: "ws://example.test",
+      httpAuthorization: null,
+      target: new PrimaryConnectionTarget({ ...base, wsBaseUrl: "ws://example.test" }),
+    },
+  });
+  registry.set(
+    mobilePreferencesAtom as Atom.Writable<AsyncResult.AsyncResult<{ microphones: [] }>>,
+    AsyncResult.success({ microphones: [] }),
+  );
+  registry.set(localVoiceTranscriberAtom, {
+    prepare: async () => ({ locale: "en-US", transcribe: async () => "" }),
+  });
+  setupLocalRecorder();
+  const preparingHex = Promise.withResolvers<void>();
+  const preparedHex = Promise.withResolvers<void>();
+  const cancelHex = Promise.withResolvers<void>();
+  vi.mocked(createHexPcmRecorder).mockReturnValue({
+    prepareToRecordAsync: () => {
+      preparingHex.resolve();
+      return preparedHex.promise;
+    },
+    start() {},
+    readFrame: async () => null,
+    stop: async () => {},
+    cancel: () => cancelHex.promise,
+    getStatus: () => ({ canRecord: true, isRecording: false, durationMillis: 0, metering: -160 }),
+    getAvailableInputs: () => [],
+    setInput: async () => {},
+    cancelInputSelection() {},
+    release() {},
+  });
+
+  const { session, hexLiveSession } = registry.get(voiceInputAtom);
+  try {
+    const hexStarted = hexLiveSession.start({
+      ownerKey: "draft",
+      readText: () => "",
+      readSelection: () => ({ start: 0, end: 0 }),
+      readResetGeneration: () => 0,
+      commitDraft() {},
+    });
+    await preparingHex.promise;
+    hexLiveSession.cancel();
+    await session.start(createVoiceInputTarget("draft", () => "", vi.fn(), { start: 0, end: 0 }));
+    expect(session.getSnapshot().state.phase).toBe("recording");
+
+    vi.mocked(setAudioModeAsync).mockClear();
+    cancelHex.resolve();
+    preparedHex.resolve();
+    await hexStarted;
+    expect(setAudioModeAsync).not.toHaveBeenCalledWith({ allowsRecording: false });
+
+    await session.controller.stop();
+    expect(setAudioModeAsync).toHaveBeenCalledWith({ allowsRecording: false });
+  } finally {
+    cancelHex.resolve();
+    preparedHex.resolve();
+    await session.controller.stop();
+    session.controller.cancel();
     registry.dispose();
   }
 });

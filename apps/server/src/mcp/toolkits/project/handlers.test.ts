@@ -13,6 +13,7 @@ import {
   type ModelSelection,
   type ProjectScript,
   type RuntimeMode,
+  type AuthMcpClientAccess,
   type OrchestrationV2ThreadShell,
   ThreadId,
 } from "@t3tools/contracts";
@@ -28,6 +29,7 @@ import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 import { ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -38,6 +40,9 @@ import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts"
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
+import * as Sqlite from "../../../persistence/Sqlite.ts";
+import * as UsageService from "../../../usage/UsageService.ts";
+import { readProjectDashboard } from "../../../usage/projectDashboard.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
@@ -53,7 +58,7 @@ import * as ProjectHandlers from "./handlers.ts";
 import { ProjectToolkit } from "./tools.ts";
 
 const clientLaunchHarness = (input: {
-  readonly runtimeModeCeiling: RuntimeMode;
+  readonly runtimeModeCeiling: AuthMcpClientAccess;
   readonly linked?: boolean;
   readonly defaultRuntimeMode?: RuntimeMode;
   readonly newWorktreesStartFromOrigin?: boolean;
@@ -1579,6 +1584,35 @@ it.effect("an agent cannot delete the built-in scratch project, even with force"
       message: expect.stringMatching(/scratch|no project/i),
     });
   }),
+);
+
+it.effect("a read-only agent can read project activity", () =>
+  Effect.gen(function* () {
+    const harness = clientLaunchHarness({ runtimeModeCeiling: "read-only", launched: [] });
+    const dependencies = Layer.merge(
+      harness.dependencies,
+      Layer.mock(UsageService.UsageService)({
+        projectDashboard: (input) => readProjectDashboard(input, new Map(), new Map(), new Map()),
+      }),
+    );
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO projection_projects
+      (project_id,title,workspace_root,scripts_json,created_at,updated_at)
+      VALUES (${harness.projectId},'App','/app','[]','2026-01-01','2026-01-01')`;
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const result = yield* toolkit
+      .handle("t3_project_dashboard", { projectId: harness.projectId, timeZone: "UTC" })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+    expect(result.at(-1)?.result).toMatchObject({
+      threads: [],
+      hours: { messageCount: 0 },
+      usage: { costUsd: null },
+    });
+  }).pipe(Effect.provide(Sqlite.layerMemory)),
 );
 
 it.effect("reading a project shows the default model and actions saved in Settings", () =>

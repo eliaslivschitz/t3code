@@ -66,6 +66,10 @@ describe("openHexLiveStream", () => {
       clientKey: "test-client",
     });
 
+    // Feed 100ms of Float32 audio (1600 samples -> 3200 PCM16 bytes)
+    stream.feedFloat32(new Float32Array(1600).fill(0.25));
+    expect(ws.sent).toHaveLength(1);
+
     ws.serverMessage({
       type: "ready",
       mode: "hex-live",
@@ -78,8 +82,6 @@ describe("openHexLiveStream", () => {
     });
     expect(onReady).toHaveBeenCalledWith("sess-1");
 
-    // Feed 100ms of Float32 audio (1600 samples -> 3200 PCM16 bytes)
-    stream.feedFloat32(new Float32Array(1600).fill(0.25));
     expect(ws.sent.length).toBe(2);
     expect(ws.sent[1]).toBeInstanceOf(Uint8Array);
     expect((ws.sent[1] as Uint8Array).byteLength).toBe(3200);
@@ -105,7 +107,8 @@ describe("openHexLiveStream", () => {
 
     // Call finish() -> flushes remaining buffered PCM16 frame first, then sends {"type":"finish"}
     const finishPromise = stream.finish();
-    expect(ws.sent.length).toBe(3);
+    expect(ws.sent.length).toBe(4);
+    expect(JSON.parse(String(ws.sent[3]))).toEqual({ type: "finish" });
     expect(ws.sent[2]).toBeInstanceOf(Uint8Array);
 
     ws.serverMessage({

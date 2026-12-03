@@ -47,6 +47,7 @@ import {
 } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import {
+  McpServerName,
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type EnvironmentId,
   type RunId,
@@ -58,6 +59,8 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
@@ -123,8 +126,11 @@ import { useThreadShell } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { startShimmerSteps } from "./work-shimmer-steps";
+
+const decodeMcpServerName = Schema.decodeOption(McpServerName);
 
 const SHIMMER_WIDTH = 72;
 const SHIMMER_ICON_AND_GAP_WIDTH = 30;
@@ -980,20 +986,73 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     (typeof lookedUpTitle === "string" ? lookedUpTitle.trim() : "") ||
     readTarget?.title;
 
-  const canSignInToMcp = useAtomValue(
+  const providerCanSignInToMcp = useAtomValue(
     threadEnvironment.mcpSignInStart.permissionAtom(props.environmentId),
+  );
+  const t3OAuthCanSignIn = useAtomValue(
+    serverEnvironment.mcpOAuthStart.permissionAtom(props.environmentId),
   );
   const [mcpSignInOpen, setMcpSignInOpen] = useState(false);
   const signInNotice = row.projectedItem.item;
-  const mcpSignedIn = useAtomValue(
-    signInNotice.type === "system_notice" && signInNotice.mcpSignIn !== undefined
-      ? threadEnvironment.mcpSignedInAtom(props.environmentId, {
-          threadId: signInNotice.threadId,
-          server: signInNotice.mcpSignIn.server,
-          noticeAt: DateTime.toEpochMillis(signInNotice.updatedAt),
-        })
-      : NOT_SIGNED_IN,
+  const isMcpSignInNotice =
+    signInNotice.type === "system_notice" && signInNotice.mcpSignIn !== undefined;
+  const noticeAt = isMcpSignInNotice ? DateTime.toEpochMillis(signInNotice.updatedAt) : 0;
+  const signInThreadShell = useThreadShell(
+    isMcpSignInNotice
+      ? { environmentId: props.environmentId, threadId: signInNotice.threadId }
+      : null,
   );
+  const signInProjectId = signInThreadShell?.projectId ?? null;
+  const signInServerConfig = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
+  const decodedMcpServerName = isMcpSignInNotice
+    ? Option.getOrNull(decodeMcpServerName(signInNotice.mcpSignIn!.server))
+    : null;
+  const effectiveMcpTransport =
+    decodedMcpServerName !== null && signInServerConfig !== null
+      ? ((signInProjectId !== null
+          ? signInServerConfig.settings.projectSettingsOverrides[signInProjectId]?.mcpServers?.[
+              decodedMcpServerName
+            ]?.transport
+          : undefined) ??
+        (Object.hasOwn(signInServerConfig.settings.mcpServers, decodedMcpServerName)
+          ? signInServerConfig.settings.mcpServers[decodedMcpServerName]?.transport
+          : undefined))
+      : undefined;
+  const usesT3OAuth =
+    decodedMcpServerName !== null &&
+    effectiveMcpTransport?.type === "http" &&
+    !effectiveMcpTransport.headers.some(
+      (header) => header.name.trim().toLowerCase() === "authorization",
+    );
+  const mcpOAuthStatusQuery = useEnvironmentQuery(
+    usesT3OAuth && signInThreadShell !== null
+      ? serverEnvironment.mcpOAuthStatus({
+          environmentId: props.environmentId,
+          input: signInProjectId === null ? {} : { projectId: signInProjectId },
+        })
+      : null,
+  );
+  const t3OAuthEntry = usesT3OAuth
+    ? (mcpOAuthStatusQuery.data?.servers.find((entry) => entry.name === decodedMcpServerName) ??
+      null)
+    : null;
+  const t3OAuthSignedIn =
+    t3OAuthEntry?.connected === true &&
+    t3OAuthEntry.connectedAt !== null &&
+    Date.parse(t3OAuthEntry.connectedAt) >= noticeAt;
+  const canSignInToMcp = usesT3OAuth
+    ? t3OAuthCanSignIn && signInThreadShell !== null
+    : providerCanSignInToMcp;
+  const mcpSignedIn =
+    useAtomValue(
+      isMcpSignInNotice
+        ? threadEnvironment.mcpSignedInAtom(props.environmentId, {
+            threadId: signInNotice.threadId,
+            server: signInNotice.mcpSignIn!.server,
+            noticeAt,
+          })
+        : NOT_SIGNED_IN,
+    ) || t3OAuthSignedIn;
   const streamsOutput =
     useCommandOutputStreaming(props.environmentId) &&
     row.projectedItem.item.type === "command_execution";
@@ -1372,6 +1431,15 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         <McpSignInSheet
           environmentId={props.environmentId}
           target={mcpSignInTarget}
+          t3OAuth={
+            usesT3OAuth && decodedMcpServerName !== null
+              ? {
+                  serverName: decodedMcpServerName,
+                  projectId: signInProjectId,
+                  onConnected: mcpOAuthStatusQuery.refresh,
+                }
+              : undefined
+          }
           onClose={() => setMcpSignInOpen(false)}
         />
       ) : null}

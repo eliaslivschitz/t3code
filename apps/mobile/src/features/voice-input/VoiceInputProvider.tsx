@@ -86,7 +86,7 @@ export const voiceInputAtom = Atom.make((get) => {
     Array<number>(VOICE_WAVEFORM_SAMPLE_COUNT).fill(0),
   );
   let keepAwakeSequence = 0;
-  let audioToken: ReturnType<typeof acquireAudioSession> | null = null;
+  let releaseLegacyRecording: (() => Promise<void>) | null = null;
   let recordingMicrophoneOrder: ReadonlyArray<MicrophoneEntry> | null = null;
   const permission = createVoiceRecordingPermission(() => {
     void session.controller.appMovedToBackground();
@@ -94,7 +94,6 @@ export const voiceInputAtom = Atom.make((get) => {
   });
   const configureRecording = async () => {
     const token = acquireAudioSession("recording");
-    audioToken = token;
     try {
       const current = registry.get(mobilePreferencesAtom);
       const preferences = AsyncResult.isSuccess(current)
@@ -110,14 +109,11 @@ export const voiceInputAtom = Atom.make((get) => {
       const builtInMicFirst =
         Platform.OS === "ios" && recordingMicrophoneOrder?.[0]?.kind === "builtIn";
       await activateAudioSession(token, { allowBluetoothRecording: !builtInMicFirst });
+      return () => releaseAudioSession(token);
     } catch (error) {
       await releaseAudioSession(token).catch(() => {});
       throw error;
     }
-  };
-  const releaseRecording = async () => {
-    if (audioToken) await releaseAudioSession(audioToken);
-    audioToken = null;
   };
   const selectInput = (
     inputs: ReadonlyArray<{ readonly uid: string; readonly name: string; readonly type: string }>,
@@ -159,8 +155,15 @@ export const voiceInputAtom = Atom.make((get) => {
       return transcriber === "checking" ? null : transcriber;
     },
     requestPermission: permission.requestPermission,
-    configureRecording,
-    releaseRecording,
+    configureRecording: async () => {
+      releaseLegacyRecording = await configureRecording();
+    },
+    releaseRecording: async () => {
+      const release = releaseLegacyRecording;
+      if (!release) return;
+      await release();
+      if (releaseLegacyRecording === release) releaseLegacyRecording = null;
+    },
     deleteRecording: (uri) => new File(uri).delete(),
     sampleRecording: () => {
       const status = recorder.getStatus();
@@ -175,7 +178,6 @@ export const voiceInputAtom = Atom.make((get) => {
     getRoute: () => registry.get(voiceHexLiveRouteAtom),
     requestPermission: async () => (await permission.requestPermission()).granted,
     configureRecording,
-    releaseRecording,
     selectInput: (inputs) => selectInput(inputs)?.uid ?? null,
     publishAudioLevels: (levels) => audioLevels.set(levels),
     keepAwake: () => keepScreenAwake(`hex-live:${++keepAwakeSequence}`),

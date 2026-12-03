@@ -1,0 +1,20 @@
+{
+  "name": "@t3tools/project-dashboard-dom",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/ProjectDashboardDom.tsx",
+    "./style.css": "./src/style.css"
+  },
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit"
+  },
+  "dependencies": {
+    "@t3tools/contracts": "workspace:*",
+    "@t3tools/shared": "workspace:*",
+    "react": "catalog:"
+  },
+  "devDependencies": {
+    "@types/react": "catalog:"
+  }
+}

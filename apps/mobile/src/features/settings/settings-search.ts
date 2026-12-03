@@ -91,6 +91,14 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`recurring`,
     msg({ context: "settings search keyword" })`webhook`,
   ],
+  SettingsMcpServers: [
+    "mcp",
+    msg({ context: "settings search keyword" })`tools`,
+    msg({ context: "settings search keyword" })`servers`,
+    "http",
+    "stdio",
+    "oauth",
+  ],
   SettingsProjectOverview: [
     msg({ context: "settings search keyword" })`project`,
     msg({ context: "settings search keyword" })`overview`,

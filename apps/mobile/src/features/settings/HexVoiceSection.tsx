@@ -94,20 +94,18 @@ export function HexVoiceSection(props: { readonly environment: EnvironmentPresen
   const patch = async (next: ServerSettingsPatch) => {
     if (!canWrite || saving) return;
     setSaving(true);
-    try {
-      const result = await updateSettings({ environmentId: id, input: { patch: next } });
-      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-        const error = squashAtomCommandFailure(result);
-        Dialog.alert(
-          gt`Could not save settings`,
-          error instanceof Error ? error.message : String(error),
-        );
-      } else {
-        refreshHexStatus();
-        refreshSpeechStatus();
-      }
-    } finally {
-      setSaving(false);
+    const result = await updateSettings({ environmentId: id, input: { patch: next } }).finally(() =>
+      setSaving(false),
+    );
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      Dialog.alert(
+        gt`Could not save settings`,
+        error instanceof Error ? error.message : String(error),
+      );
+    } else {
+      refreshHexStatus();
+      refreshSpeechStatus();
     }
   };
 

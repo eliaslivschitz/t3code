@@ -98,6 +98,7 @@ const SECTION_LABEL_HEIGHT = 26;
 const ACTION_ICONS: Record<string, AppSymbolName> = {
   newTask: "square.and.pencil",
   newThread: "square.and.pencil",
+  projects: "folder",
   addProject: "folder.badge.plus",
   settings: "gearshape",
   appearance: "paintbrush",
@@ -315,6 +316,13 @@ export function CommandPalette(props: {
         run: () => runCommand("newTask"),
       },
       {
+        key: "projects",
+        kind: "action",
+        title: gt`Projects`,
+        searchTerms: ["dashboard", "threads", "cost", "time"],
+        run: () => navigation.navigate("ProjectDirectory"),
+      },
+      {
         key: "addProject",
         kind: "action",
         title: gt`Add project`,
@@ -348,6 +356,13 @@ export function CommandPalette(props: {
         title: gt`Scheduled tasks`,
         searchTerms: ["schedule", "automations", "recurring"],
         run: () => openSettings(navigation, "SettingsScheduledTasks"),
+      },
+      {
+        key: "mcpServers",
+        kind: "action",
+        title: gt`MCP servers`,
+        searchTerms: ["mcp", "tools", "servers"],
+        run: () => openSettings(navigation, "SettingsMcpServers"),
       },
       {
         key: "usage",

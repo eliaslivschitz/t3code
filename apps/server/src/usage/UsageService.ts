@@ -4,6 +4,8 @@ import {
   ProviderInstanceId,
   resolveProviderInstanceEnabled,
   type UsageAccessRequest,
+  type ProjectDashboard,
+  type ProjectDashboardInput,
   USAGE_CONTRACT_VERSION,
   type ServerSettings as ServerSettingsValue,
   type UsageProviderKind,
@@ -27,6 +29,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import type * as SqlClient from "effect/sql/SqlClient";
 import * as Semaphore from "effect/Semaphore";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
@@ -44,6 +47,7 @@ import type {
   UsageRecord,
 } from "@t3tools/provider-core/server/usage";
 import { grokUsageFormat } from "./grokTranscriptUsage.ts";
+import { readProjectDashboard } from "./projectDashboard.ts";
 import {
   canonicalModelFilter,
   resolveModelAliases,
@@ -171,6 +175,9 @@ export class UsageService extends Context.Service<
   UsageService,
   {
     readonly readSummary: (input: UsageSummaryInput) => Effect.Effect<UsageSummary, UsageReadError>;
+    readonly projectDashboard: (
+      input: ProjectDashboardInput,
+    ) => Effect.Effect<ProjectDashboard, UsageReadError, SqlClient.SqlClient>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
   }
 >()("t3/usage/UsageService") {}
@@ -1349,7 +1356,19 @@ export const make = Effect.gen(function* () {
     return yield* Deferred.await(deferred);
   });
 
-  return { readSummary, refreshRates, awaitPersisted } as const;
+  const projectDashboard = Effect.fn("UsageService.projectDashboard")(function* (
+    input: ProjectDashboardInput,
+  ) {
+    const settings = yield* readSettings;
+    yield* ensureRates(false);
+    return yield* readProjectDashboard(
+      input,
+      rates,
+      createOverrideRateTable(settings.usagePriceOverrides),
+      resolveModelAliases(settings.usageModelAliases),
+    );
+  });
+  return { readSummary, refreshRates, awaitPersisted, projectDashboard } as const;
 });
 
 export const layer = Layer.effect(UsageService, make);

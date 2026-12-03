@@ -1,4 +1,10 @@
-import type { EnvironmentId, ProviderThreadId, ThreadId } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  McpServerName,
+  ProjectId,
+  ProviderThreadId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   type AtomCommandResult,
@@ -15,6 +21,7 @@ import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/
 import { Button } from "../../components/ui/Button";
 import { Sheet } from "../../components/ui/Sheet";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
+import { serverEnvironment } from "../../state/server";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 
@@ -22,6 +29,12 @@ export interface McpSignInTarget {
   readonly threadId: ThreadId;
   readonly providerThreadId: ProviderThreadId;
   readonly server: string;
+}
+
+export interface McpSignInT3OAuthTarget {
+  readonly serverName: McpServerName;
+  readonly projectId: ProjectId | null;
+  readonly onConnected: () => void;
 }
 
 /**
@@ -32,6 +45,7 @@ export interface McpSignInTarget {
 export function McpSignInSheet(props: {
   readonly environmentId: EnvironmentId;
   readonly target: McpSignInTarget;
+  readonly t3OAuth?: McpSignInT3OAuthTarget | undefined;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -48,7 +62,18 @@ export function McpSignInSheet(props: {
     reportFailure: false,
     reportDefect: false,
   });
+  const startT3OAuth = useAtomCommand(serverEnvironment.mcpOAuthStart, {
+    label: "start T3 MCP OAuth sign-in",
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const completeT3OAuth = useAtomCommand(serverEnvironment.mcpOAuthComplete, {
+    label: "finish T3 MCP OAuth sign-in",
+    reportFailure: false,
+    reportDefect: false,
+  });
   const [url, setUrl] = useState<string | null>(null);
+  const [redirectUri, setRedirectUri] = useState<string | null>(null);
   const [callbackUrl, setCallbackUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -76,20 +101,37 @@ export function McpSignInSheet(props: {
     setError(null);
     let page = url;
     if (page === null) {
-      const result = await start({ environmentId: props.environmentId, input: props.target });
-      if (closed.current) return;
-      if (result._tag === "Failure") {
-        setBusy(false);
-        failed(result);
-        return;
+      if (props.t3OAuth !== undefined) {
+        const { serverName, projectId } = props.t3OAuth;
+        const result = await startT3OAuth({
+          environmentId: props.environmentId,
+          input: projectId === null ? { name: serverName } : { name: serverName, projectId },
+        });
+        if (closed.current) return;
+        if (result._tag === "Failure") {
+          setBusy(false);
+          failed(result);
+          return;
+        }
+        page = result.value.authorizationUrl;
+        setUrl(page);
+        setRedirectUri(result.value.redirectUri);
+      } else {
+        const result = await start({ environmentId: props.environmentId, input: props.target });
+        if (closed.current) return;
+        if (result._tag === "Failure") {
+          setBusy(false);
+          failed(result);
+          return;
+        }
+        if (result.value.authorizationUrl === null) {
+          setBusy(false);
+          signedIn();
+          return;
+        }
+        page = result.value.authorizationUrl;
+        setUrl(page);
       }
-      if (result.value.authorizationUrl === null) {
-        setBusy(false);
-        signedIn();
-        return;
-      }
-      page = result.value.authorizationUrl;
-      setUrl(page);
     }
     setBusy(false);
     if (!(await tryOpenExternalUrl(page, "provider-auth"))) {
@@ -101,6 +143,26 @@ export function McpSignInSheet(props: {
     if (pasted.length === 0) return;
     setBusy(true);
     setError(null);
+    if (props.t3OAuth !== undefined) {
+      const { serverName, projectId, onConnected } = props.t3OAuth;
+      const result = await completeT3OAuth({
+        environmentId: props.environmentId,
+        input: {
+          name: serverName,
+          ...(projectId === null ? {} : { projectId }),
+          callbackUrl: pasted,
+        },
+      });
+      if (closed.current) return;
+      setBusy(false);
+      if (result._tag === "Success") {
+        onConnected();
+        signedIn();
+      } else {
+        failed(result);
+      }
+      return;
+    }
     const result = await complete({
       environmentId: props.environmentId,
       input: { ...props.target, callbackUrl: pasted },
@@ -110,6 +172,9 @@ export function McpSignInSheet(props: {
     if (result._tag === "Success") signedIn();
     else failed(result);
   };
+
+  const callbackPlaceholder =
+    redirectUri !== null ? `${redirectUri}?code=…` : "http://127.0.0.1:…/callback?code=…";
 
   return (
     <Sheet title={gt`Sign in to ${{ server }}`} onClose={close}>
@@ -137,7 +202,7 @@ export function McpSignInSheet(props: {
         {url !== null ? (
           <TextInput
             accessibilityLabel={gt`Address of the page your browser opened`}
-            placeholder="http://127.0.0.1:…/callback?code=…"
+            placeholder={callbackPlaceholder}
             value={callbackUrl}
             onChangeText={setCallbackUrl}
             editable={!busy}

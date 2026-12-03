@@ -1623,6 +1623,23 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.toolsList,
       refreshTrigger: ({ environmentId }) => toolsListInputs(environmentId),
     }),
+    mcpOAuthStatus: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:mcp:oauth-status",
+      tag: WS_METHODS.mcpOAuthStatus,
+      refreshTrigger: ({ environmentId }) => toolsListInputs(environmentId),
+    }),
+    mcpOAuthStart: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:mcp:oauth-start",
+      tag: WS_METHODS.mcpOAuthStart,
+    }),
+    mcpOAuthComplete: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:mcp:oauth-complete",
+      tag: WS_METHODS.mcpOAuthComplete,
+    }),
+    mcpOAuthDisconnect: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:mcp:oauth-disconnect",
+      tag: WS_METHODS.mcpOAuthDisconnect,
+    }),
     providerAuthState: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:provider:auth-state",
       tag: WS_METHODS.providerAuthSubscribe,
@@ -1768,6 +1785,11 @@ export function createServerEnvironmentAtoms<R, E>(
         const snapshot = liveWorkflowSnapshot(environmentId);
         return Atom.make((get) => snapshot(get)?.definition?.revision);
       },
+    }),
+    projectDashboard: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:project-dashboard",
+      tag: WS_METHODS.serverGetProjectDashboard,
+      staleTimeMs: 15_000,
     }),
     scheduledTasksLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:scheduled-tasks:live",

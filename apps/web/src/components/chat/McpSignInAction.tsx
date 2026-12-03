@@ -1,14 +1,26 @@
-import type { EnvironmentId, ProviderThreadId, ThreadId } from "@t3tools/contracts";
+import {
+  McpServerName,
+  type EnvironmentId,
+  type ProviderThreadId,
+  type ThreadId,
+} from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT } from "gt-react";
 import { CheckIcon, CopyIcon, ExternalLinkIcon } from "lucide-react";
 import { useId, useRef, useState, type KeyboardEvent } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { ensureLocalApi } from "../../localApi";
-import { formatEnvironmentQueryError } from "../../state/query";
+import { useThreadShell } from "../../state/entities";
+import { useEnvironment } from "../../state/environments";
+import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { McpServerOAuthDialog } from "../settings/McpServerOAuthDialog";
 import { Button, InlineButton } from "../ui/button";
 import {
   Dialog,
@@ -28,6 +40,7 @@ type SignIn =
   | { readonly phase: "failed"; readonly url: string | null; readonly message: string };
 
 const stopRowToggle = (event: KeyboardEvent<HTMLElement>) => event.stopPropagation();
+const decodeMcpServerName = Schema.decodeOption(McpServerName);
 
 /**
  * Signs an MCP server in from the notice that says it needs one. The agent
@@ -50,10 +63,60 @@ export function McpSignInAction({
 }) {
   const gt = useGT();
   const formId = useId();
-  const allowed = useAtomValue(threadEnvironment.mcpSignInStart.permissionAtom(environmentId));
-  const signedIn = useAtomValue(
-    threadEnvironment.mcpSignedInAtom(environmentId, { threadId, server, noticeAt }),
+  const environment = useEnvironment(environmentId);
+  const environmentLabel = environment?.label ?? gt`this environment`;
+  const threadShell = useThreadShell({ environmentId, threadId });
+  const projectId = threadShell?.projectId ?? null;
+  const mcpServers = useEnvironmentSettings(environmentId, (settings) => settings.mcpServers);
+  const projectSettingsOverrides = useEnvironmentSettings(
+    environmentId,
+    (settings) => settings.projectSettingsOverrides,
   );
+  const decodedServerName = Option.getOrNull(decodeMcpServerName(server));
+  const projectOverride =
+    decodedServerName !== null && projectId !== null
+      ? projectSettingsOverrides[projectId]?.mcpServers?.[decodedServerName]
+      : undefined;
+  const envServer =
+    decodedServerName !== null && Object.hasOwn(mcpServers, decodedServerName)
+      ? mcpServers[decodedServerName]
+      : undefined;
+  const effectiveTransport = projectOverride?.transport ?? envServer?.transport;
+  const usesT3OAuth =
+    decodedServerName !== null &&
+    effectiveTransport?.type === "http" &&
+    !effectiveTransport.headers.some(
+      (header) => header.name.trim().toLowerCase() === "authorization",
+    );
+  const oauthStatusQuery = useEnvironmentQuery(
+    usesT3OAuth && threadShell !== null
+      ? serverEnvironment.mcpOAuthStatus({
+          environmentId,
+          input: projectId === null ? {} : { projectId },
+        })
+      : null,
+  );
+  const t3OAuthEntry = usesT3OAuth
+    ? (oauthStatusQuery.data?.servers.find((entry) => entry.name === decodedServerName) ?? null)
+    : null;
+  const t3OAuthConnectedAfterNotice =
+    t3OAuthEntry?.connected === true &&
+    t3OAuthEntry.connectedAt !== null &&
+    Date.parse(t3OAuthEntry.connectedAt) >= noticeAt;
+  const [t3ConnectingBefore, setT3ConnectingBefore] = useState<string | null | undefined>(
+    undefined,
+  );
+  const providerSignInAllowed = useAtomValue(
+    threadEnvironment.mcpSignInStart.permissionAtom(environmentId),
+  );
+  const t3OAuthAllowed = useAtomValue(
+    serverEnvironment.mcpOAuthStart.permissionAtom(environmentId),
+  );
+  const allowed = usesT3OAuth ? t3OAuthAllowed : providerSignInAllowed;
+  const signedIn =
+    useAtomValue(
+      threadEnvironment.mcpSignedInAtom(environmentId, { threadId, server, noticeAt }),
+    ) || t3OAuthConnectedAfterNotice;
   const start = useAtomCommand(threadEnvironment.mcpSignInStart, { reportFailure: false });
   const complete = useAtomCommand(threadEnvironment.mcpSignInComplete, { reportFailure: false });
   const { copyToClipboard, isCopied } = useCopyToClipboard();
@@ -112,8 +175,15 @@ export function McpSignInAction({
       ) : (
         <InlineButton
           aria-label={gt`Sign in to ${{ server }}`}
+          disabled={usesT3OAuth && (threadShell === null || oauthStatusQuery.isPending)}
           onClick={(event) => {
             event.stopPropagation();
+            if (usesT3OAuth) {
+              if (threadShell === null || oauthStatusQuery.isPending) return;
+              if (oauthStatusQuery.error !== null) oauthStatusQuery.refresh();
+              setT3ConnectingBefore(t3OAuthEntry?.connectedAt ?? null);
+              return;
+            }
             void begin();
           }}
           onKeyDown={stopRowToggle}
@@ -121,6 +191,18 @@ export function McpSignInAction({
           <T>Sign in</T>
         </InlineButton>
       )}
+      {usesT3OAuth && decodedServerName !== null && t3ConnectingBefore !== undefined ? (
+        <McpServerOAuthDialog
+          environmentId={environmentId}
+          environmentLabel={environmentLabel}
+          projectId={projectId}
+          serverName={decodedServerName}
+          connectedAtBefore={t3ConnectingBefore}
+          currentConnectedAt={t3OAuthEntry?.connectedAt ?? null}
+          onRefreshStatus={oauthStatusQuery.refresh}
+          onClose={() => setT3ConnectingBefore(undefined)}
+        />
+      ) : null}
       <Dialog
         open={signIn !== null}
         onOpenChange={(open) => {

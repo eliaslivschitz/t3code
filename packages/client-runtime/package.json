@@ -63,6 +63,10 @@
       "types": "./src/modelSearch.ts",
       "default": "./src/modelSearch.ts"
     },
+    "./mcp-servers": {
+      "types": "./src/mcpServers.ts",
+      "default": "./src/mcpServers.ts"
+    },
     "./image-attachment-size": {
       "types": "./src/imageAttachmentSize.ts",
       "default": "./src/imageAttachmentSize.ts"

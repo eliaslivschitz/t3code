@@ -202,6 +202,7 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
         };
   return {
     enabled: server.enabled ?? true,
+    ...(existing?.settingsUrl === undefined ? {} : { settingsUrl: existing.settingsUrl }),
     transport:
       server.command === undefined
         ? { type: "http" as const, url: server.url!, headers: variables, ...oauth }
@@ -232,7 +233,10 @@ const projectServerEntry = Effect.fn("EnvironmentToolkit.projectServerEntry")(fu
   if (inherited === undefined) {
     return yield* invalid("The environment has no server by that name to switch.");
   }
-  return { enabled: server.enabled ?? true } satisfies McpServerProjectOverride;
+  return {
+    enabled: server.enabled ?? true,
+    ...(existing?.settingsUrl === undefined ? {} : { settingsUrl: existing.settingsUrl }),
+  } satisfies McpServerProjectOverride;
 });
 
 const requireProject = Effect.fn("EnvironmentToolkit.requireProject")(function* (

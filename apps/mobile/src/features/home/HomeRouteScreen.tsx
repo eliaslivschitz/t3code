@@ -183,6 +183,7 @@ export function HomeRouteScreen() {
                 selectedEnvironmentId,
                 selectedProjectKey,
                 onEnvironmentChange: setSelectedEnvironmentId,
+                onOpenProjects: () => navigation.navigate("ProjectDirectory"),
                 onProjectChange: setSelectedProjectKey,
               },
               m,

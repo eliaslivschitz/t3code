@@ -38,6 +38,7 @@ export function buildHomeListFilterMenuItems(
     readonly selectedEnvironmentId: EnvironmentId | null;
     readonly selectedProjectKey: string | null;
     readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
+    readonly onOpenProjects?: () => void;
     readonly onProjectChange: (projectKey: string | null) => void;
   },
   resolve: MessageResolver = m,
@@ -86,5 +87,11 @@ export function buildHomeListFilterMenuItems(
     });
   }
 
+  if (props.onOpenProjects)
+    items.push({
+      id: "project-directory",
+      title: resolve(msg("Browse projects")),
+      onPress: props.onOpenProjects,
+    });
   return items;
 }

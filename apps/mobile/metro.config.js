@@ -35,6 +35,7 @@ config.resolver = {
     "@t3tools/mobile-third-party-licenses": generatedLicenseModuleRoot,
     "@t3tools/mobile-device-stream": generatedDeviceStreamRoot,
     "@t3tools/mobile-preview-stream": generatedPreviewStreamRoot,
+    "@t3tools/mobile-project-dashboard": path.join(__dirname, ".generated", "project-dashboard"),
   },
 };
 
@@ -71,12 +72,11 @@ async function generateMobileThirdPartyLicenses() {
 }
 
 async function prepareStreamScripts() {
-  const { generateDeviceStreamScript, generatePreviewStreamScript } = await import(
-    pathToFileURL(path.join(__dirname, "scripts", "generate-device-stream.mts")).href
-  );
+  const { generateDeviceStreamScript, generatePreviewStreamScript, generateProjectDashboard } =
+    await import(pathToFileURL(path.join(__dirname, "scripts", "generate-device-stream.mts")).href);
   const generateAll = () =>
     Promise.all([generateDeviceStreamScript(), generatePreviewStreamScript()]);
-  await generateAll();
+  await Promise.all([generateAll(), generateProjectDashboard()]);
   if (process.env.NODE_ENV !== "production") {
     let rebuild = Promise.resolve();
     for (const [directory, files, generate] of [
@@ -96,9 +96,15 @@ async function prepareStreamScripts() {
         ["serverBrowserStream.ts"],
         generatePreviewStreamScript,
       ],
+      [
+        "apps/mobile/src/features/projects",
+        ["project-dashboard.browser.tsx"],
+        generateProjectDashboard,
+      ],
+      ["packages/project-dashboard-dom/src", null, generateProjectDashboard],
     ]) {
       fs.watch(path.join(workspaceRoot, directory), { persistent: false }, (_event, filename) => {
-        if (filename && !files.includes(String(filename))) return;
+        if (filename && files && !files.includes(String(filename))) return;
         rebuild = rebuild
           .then(generate)
           .then(() => undefined)

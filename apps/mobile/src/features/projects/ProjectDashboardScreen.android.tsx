@@ -1,0 +1,308 @@
+﻿import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { EnvironmentId, ProjectId, type ThreadId } from "@t3tools/contracts";
+import projectDashboardHtml from "@t3tools/mobile-project-dashboard";
+import { projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
+import { useGT, useLocale, useMessages } from "gt-react-native";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Platform, useWindowDimensions } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { WebView } from "react-native-webview";
+import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
+import { useProjects } from "../../state/entities";
+import { useEnvironmentQuery } from "../../state/query";
+import { previewEnvironment } from "../../state/preview";
+import { serverEnvironment } from "../../state/server";
+import { useWorkspaceState } from "../../state/workspace";
+import { browserTabTitle, latestBrowserTab } from "../browser/browserTabs";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { SettingsScreen } from "../settings/components/SettingsScreen";
+import { startScheduledTaskEditor } from "../settings/scheduled-task-editor-state";
+import { editDraft } from "../settings/scheduledTaskDraft";
+import {
+  parseProjectPageAction,
+  isProjectPageUrl,
+  projectPageOrigin,
+  type ProjectPage,
+  type ProjectPageAction,
+  type ProjectPageState,
+} from "./project-page-bridge";
+
+const source = { html: projectDashboardHtml, baseUrl: projectPageOrigin + "/" };
+
+function ProjectWebView({
+  page,
+  title,
+  onAction,
+}: {
+  page: ProjectPage;
+  title: string;
+  onAction: (action: ProjectPageAction) => void;
+}) {
+  const locale = useLocale();
+  const { themeId, themeAppearance, themeVariables, systemColorsActive, appearance } =
+    useAppearancePreferences();
+  const insets = useSafeAreaInsets();
+  const { fontScale } = useWindowDimensions();
+  const theme = mobileHtmlRenderTheme({
+    themeId,
+    appearance: themeAppearance,
+    variables: themeVariables,
+    systemColors: systemColorsActive,
+    platform: Platform.OS,
+  });
+  const data = page.kind === "dashboard" ? page.content.data : null;
+  const state: ProjectPageState = {
+    page: page.kind === "dashboard" ? { ...page, content: { ...page.content, data: null } } : page,
+    locale,
+    theme,
+    fontSize: appearance.baseFontSize,
+    bottomInset: insets.bottom,
+  };
+  const ref = useRef<WebView<object>>(null);
+  const [generation, setGeneration] = useState(0);
+  const documentReady = useRef(false);
+  const lastData = useRef<typeof data | undefined>(undefined);
+  const metadata = JSON.stringify(state);
+  const update = useCallback(() => {
+    const argument = data === lastData.current ? "" : "," + JSON.stringify(data);
+    ref.current?.injectJavaScript(`window.updateProjectPage?.(${metadata}${argument}); true;`);
+    lastData.current = data;
+  }, [data, metadata]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronize the mounted local HTML document without reloading its navigation or disclosures
+  useEffect(() => {
+    if (documentReady.current) update();
+  }, [update]);
+  return (
+    <SettingsScreen title={title}>
+      <WebView<object>
+        key={generation}
+        ref={ref}
+        source={source}
+        accessibilityLabel={title}
+        textZoom={Math.round(fontScale * 100)}
+        style={{ flex: 1, backgroundColor: theme.variables["--background"] }}
+        originWhitelist={["*"]}
+        allowFileAccess={false}
+        mixedContentMode="never"
+        javaScriptCanOpenWindowsAutomatically={false}
+        setSupportMultipleWindows={false}
+        onShouldStartLoadWithRequest={(request) => isProjectPageUrl(request.url)}
+        onLoadStart={() => {
+          documentReady.current = false;
+        }}
+        onRenderProcessGone={() => {
+          documentReady.current = false;
+          setGeneration(generation + 1);
+        }}
+        onMessage={(event) => {
+          if (!isProjectPageUrl(event.nativeEvent.url)) return;
+          const action = parseProjectPageAction(event.nativeEvent.data);
+          if (action?.kind === "ready") {
+            documentReady.current = true;
+            lastData.current = undefined;
+            update();
+          } else if (action && documentReady.current) onAction(action);
+        }}
+      />
+    </SettingsScreen>
+  );
+}
+
+export function ProjectDirectoryScreen() {
+  const gt = useGT();
+  const m = useMessages();
+  const navigation = useNavigation();
+  const projects = useProjects();
+  const { environments, state } = useWorkspaceState();
+  const groups = new Map<
+    string,
+    {
+      environmentId: string;
+      label: string;
+      projects: { id: string; title: string; workspaceRoot: string; archivedAt: string | null }[];
+    }
+  >();
+  for (const project of [...projects].sort((a, b) => a.title.localeCompare(b.title))) {
+    let group = groups.get(project.environmentId);
+    if (!group) {
+      group = {
+        environmentId: project.environmentId,
+        label:
+          environments.find((e) => e.environmentId === project.environmentId)?.environmentLabel ??
+          project.environmentId,
+        projects: [],
+      };
+      groups.set(project.environmentId, group);
+    }
+    group.projects.push({
+      id: project.id,
+      title: project.title,
+      workspaceRoot: project.workspaceRoot,
+      archivedAt: project.archivedAt ?? null,
+    });
+  }
+  const page: ProjectPage = {
+    kind: "directory",
+    content: {
+      groups: [...groups.values()],
+      labels: projectDashboardLabels(m),
+      emptyMessage: groups.size
+        ? undefined
+        : state.isLoadingConnections
+          ? gt`Loading…`
+          : gt`No projects yet.`,
+    },
+  };
+  return (
+    <ProjectWebView
+      page={page}
+      title={gt`Projects`}
+      onAction={(action) => {
+        if (
+          action.kind === "project" &&
+          projects.some(
+            (p) => p.environmentId === action.environmentId && p.id === action.projectId,
+          )
+        )
+          navigation.dispatch(
+            StackActions.push("ProjectDashboard", {
+              environmentId: action.environmentId,
+              projectId: action.projectId,
+            }),
+          );
+      }}
+    />
+  );
+}
+
+export function ProjectDashboardScreen({
+  route,
+}: StaticScreenProps<{ readonly environmentId: string; readonly projectId: string }>) {
+  const { environmentId, projectId } = route.params;
+  return (
+    <Dashboard
+      key={JSON.stringify([environmentId, projectId])}
+      environmentId={EnvironmentId.make(environmentId)}
+      projectId={ProjectId.make(projectId)}
+    />
+  );
+}
+
+function Dashboard({
+  environmentId,
+  projectId,
+}: {
+  environmentId: EnvironmentId;
+  projectId: ProjectId;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const locale = useLocale();
+  const navigation = useNavigation();
+  const project = useProjects().find(
+    (p) => p.id === projectId && p.environmentId === environmentId,
+  );
+  const { environments } = useWorkspaceState();
+  const environment = environments.find((e) => e.environmentId === environmentId);
+  const environmentLabel = environment?.environmentLabel ?? environmentId;
+  const connected = environment?.connectionState === "connected";
+  const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const dashboard = useEnvironmentQuery(
+    connected
+      ? serverEnvironment.projectDashboard({ environmentId, input: { projectId, timeZone } })
+      : null,
+  );
+  const taskList = useEnvironmentQuery(
+    connected ? serverEnvironment.scheduledTasksLive({ environmentId, input: {} }) : null,
+  );
+  const tasks = taskList.data?.tasks.filter((t) => t.projectId === projectId) ?? [];
+  const [expanded, setExpanded] = useState<ThreadId | null>(null);
+  const previewThread = dashboard.data?.threads.find((t) => t.threadId === expanded);
+  const previews = useEnvironmentQuery(
+    connected && previewThread
+      ? previewEnvironment.list({ environmentId, input: { threadId: previewThread.threadId } })
+      : null,
+  );
+  const tab = latestBrowserTab(
+    previews.data?.sessions.filter(
+      (t) => t.runtime === "server" && t.navStatus._tag === "Success",
+    ) ?? [],
+  );
+  const title = project?.title ?? gt`Project dashboard`;
+  const status = connected ? gt`Loading…` : gt`Disconnected`;
+  const page: ProjectPage = {
+    kind: "dashboard",
+    content: {
+      title,
+      workspaceRoot: project?.workspaceRoot ?? "",
+      environmentLabel,
+      labels: projectDashboardLabels(m),
+      data: dashboard.data,
+      locale,
+      status: dashboard.data || dashboard.error ? null : status,
+      error: dashboard.error,
+      refreshDisabled: !connected || dashboard.isPending,
+      tasks: tasks.map((task) => ({ id: task.id, title: task.title, enabled: task.enabled })),
+      taskStatus: taskList.error ?? (!taskList.data ? status : null),
+    },
+    preview: previewThread
+      ? {
+          threadId: previewThread.threadId,
+          title: tab
+            ? browserTabTitle(tab, m)
+            : (previews.error ?? (previews.data ? gt`No open browser preview.` : gt`Loading…`)),
+          action: tab ? gt`Open browser preview` : null,
+        }
+      : null,
+  };
+  return (
+    <ProjectWebView
+      title={title}
+      page={page}
+      onAction={(action) => {
+        switch (action.kind) {
+          case "refresh":
+            if (connected) dashboard.refresh();
+            break;
+          case "expand":
+            if (action.threadId === null) setExpanded(null);
+            else {
+              const thread = dashboard.data?.threads.find((t) => t.threadId === action.threadId);
+              if (thread) setExpanded(thread.threadId);
+            }
+            break;
+          case "thread": {
+            const thread = dashboard.data?.threads.find((t) => t.threadId === action.threadId);
+            if (thread)
+              navigation.dispatch(
+                StackActions.push("Thread", { environmentId, threadId: thread.threadId }),
+              );
+            break;
+          }
+          case "preview":
+            if (connected && tab && previewThread?.threadId === action.threadId)
+              navigation.dispatch(
+                StackActions.push("ThreadBrowserPreview", {
+                  environmentId,
+                  threadId: previewThread.threadId,
+                  tabId: tab.tabId,
+                }),
+              );
+            break;
+          case "archive":
+            if (dashboard.data?.threads.some((t) => t.archivedAt))
+              navigation.dispatch(StackActions.push("SettingsArchive"));
+            break;
+          case "task": {
+            const task = tasks.find((t) => t.id === action.taskId);
+            if (connected && task) {
+              startScheduledTaskEditor({ environmentId, environmentLabel, draft: editDraft(task) });
+              navigation.dispatch(StackActions.push("SettingsScheduledTaskEdit"));
+            }
+            break;
+          }
+        }
+      }}
+    />
+  );
+}

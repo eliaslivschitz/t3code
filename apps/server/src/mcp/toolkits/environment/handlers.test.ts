@@ -348,3 +348,51 @@ it.effect("t3_mcp_server_update with projectId switches the environment's server
     ),
   );
 });
+
+it.effect("t3_mcp_server_update preserves existing settingsUrl when updating a server", () => {
+  let savedPatch: unknown;
+  return Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    yield* toolkit
+      .handle("t3_mcp_server_update", {
+        name: "docs",
+        server: { url: "https://mcp.docs.example/v2", enabled: true },
+      })
+      .pipe(Stream.unwrap, Stream.runCollect);
+
+    expect(savedPatch).toEqual({
+      mcpServers: {
+        docs: {
+          enabled: true,
+          settingsUrl: "https://docs.example/settings",
+          transport: { type: "http", url: "https://mcp.docs.example/v2", headers: [] },
+        },
+      },
+    });
+  }).pipe(
+    Effect.provide(
+      McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+        Layer.provideMerge(
+          layerEnvironment({
+            getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+            settings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              mcpServers: {
+                docs: {
+                  enabled: true,
+                  settingsUrl: "https://docs.example/settings",
+                  transport: { type: "http", url: "https://mcp.docs.example/v1", headers: [] },
+                },
+              },
+            },
+            updateSettings: (patch) =>
+              Effect.sync(() => {
+                savedPatch = patch;
+                return DEFAULT_SERVER_SETTINGS;
+              }),
+          }),
+        ),
+      ),
+    ),
+  );
+});

@@ -19,7 +19,7 @@ import {
   type EnvironmentServerConfig,
 } from "../connection/presentation.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
-import { hasRelayRoute } from "../connection/routes.ts";
+import { environmentDisplayLabel, hasRelayRoute, targetWithLabel } from "../connection/routes.ts";
 
 function mapsEqual<K, V>(left: ReadonlyMap<K, V>, right: ReadonlyMap<K, V>): boolean {
   if (left.size !== right.size) {
@@ -94,16 +94,18 @@ export function createEnvironmentPresentationAtoms<E>(input: {
           : state === AVAILABLE_CONNECTION_STATE && entry.enabled
             ? { phase: "connecting", error: null, traceId: null }
             : presentConnectionState(state);
+      const config = get(input.serverConfigValueAtom(environmentId));
+      const label = environmentDisplayLabel(entry.target.label, config?.environment.label);
       const next = {
-        entry,
+        entry:
+          label === entry.target.label
+            ? entry
+            : { ...entry, target: targetWithLabel(entry.target, label) },
         connection:
           previous !== null && sameConnection(previous.connection, connection)
             ? previous.connection
             : connection,
-        serverConfig: withoutProviders(
-          get(input.serverConfigValueAtom(environmentId)),
-          previous?.serverConfig ?? null,
-        ),
+        serverConfig: withoutProviders(config, previous?.serverConfig ?? null),
         refusedRouteIds:
           previous !== null && sameRouteIds(previous.refusedRouteIds, state.refusedRouteIds)
             ? previous.refusedRouteIds
@@ -256,7 +258,7 @@ export function createEnvironmentSummaryAtoms(input: {
   const identitiesAtom = Atom.make((get) => {
     const next = [...get(input.catalogValueAtom).entries].map(([environmentId, entry]) => ({
       environmentId,
-      label: entry.target.label,
+      label: get(input.presentationAtom(environmentId))?.entry.target.label ?? entry.target.label,
     }));
     const previous = Option.getOrNull(
       get.self<ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly label: string }>>(),

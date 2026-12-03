@@ -5,7 +5,9 @@ import { assert, it } from "@effect/vitest";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  McpServerName,
   MessageId,
   type ModelSelection,
   type OrchestrationV2AppThread,
@@ -39,6 +41,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
@@ -50,6 +53,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as McpServerOAuth from "../mcp/McpServerOAuth.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -742,6 +746,7 @@ function layerTest(input: {
   };
   readonly serverSettingsLayer?: ReturnType<typeof ServerSettings.layerTest>;
   readonly projectServiceLayer?: Layer.Layer<ProjectService.ProjectService>;
+  readonly mcpServerOAuthLayer?: Layer.Layer<McpServerOAuth.McpServerOAuth>;
   readonly installationGateLayer?: Layer.Layer<ProviderInstallationGate.ProviderInstallationGate>;
 }) {
   const layerConfiguredEventSink =
@@ -854,6 +859,7 @@ function layerTest(input: {
           input.installationGateLayer ?? ProviderInstallationGate.layer,
           ...(input.serverSettingsLayer === undefined ? [] : [input.serverSettingsLayer]),
           ...(input.projectServiceLayer === undefined ? [] : [input.projectServiceLayer]),
+          ...(input.mcpServerOAuthLayer === undefined ? [] : [input.mcpServerOAuthLayer]),
         ),
       ),
     ),
@@ -6825,4 +6831,85 @@ it.effect("ProviderSessionManagerV2 gives a delegated child its project's device
     });
     assert.isTrue(child?.capabilities?.has("device"));
   }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 recycles idle sessions using a changed MCP OAuth server and skips unrelated or background-busy sessions",
+  () =>
+    Effect.gen(function* () {
+      const lovable = McpServerName.make("lovable");
+      const other = McpServerName.make("other");
+      const state = yield* Ref.make(emptyState);
+      const tokenChangesPubSub = yield* PubSub.unbounded<McpServerOAuth.McpOAuthTokenChange>();
+      const pendingBg = yield* Ref.make(true);
+      const releaseRecorded = yield* Deferred.make<void>();
+      const mcpServerOAuthLayer = Layer.succeed(
+        McpServerOAuth.McpServerOAuth,
+        McpServerOAuth.McpServerOAuth.of({
+          listStatuses: () => Effect.succeed({ servers: [] }),
+          start: () => Effect.die("unused"),
+          complete: () => Effect.die("unused"),
+          completeFromHttpCallback: () => Effect.die("unused"),
+          disconnect: () => Effect.void,
+          injectTokens: (servers) => Effect.succeed(servers),
+          tokenChanges: Stream.fromPubSub(tokenChangesPubSub),
+        }),
+      );
+      const serverSettingsLayer = ServerSettings.layerTest({
+        ...DEFAULT_SERVER_SETTINGS,
+        mcpServers: {
+          [lovable]: {
+            enabled: true,
+            transport: { type: "http", url: "https://mcp.lovable.dev/", headers: [] },
+          },
+        },
+      });
+
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-mcp-oauth-recycle");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+
+        // Unrelated server change must NOT recycle this session.
+        yield* PubSub.publish(tokenChangesPubSub, { name: other, projectId: null });
+        yield* Effect.yieldNow;
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+
+        // Pending background work must protect the session from immediate recycle.
+        yield* PubSub.publish(tokenChangesPubSub, { name: lovable, projectId: null });
+        yield* Effect.yieldNow;
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+
+        // Once background work finishes, a subsequent OAuth change recycles the idle session.
+        yield* Ref.set(pendingBg, false);
+        yield* PubSub.publish(tokenChangesPubSub, { name: lovable, projectId: null });
+        yield* Deferred.await(releaseRecorded);
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+      });
+
+      yield* effect.pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60_000,
+            hasPendingBackgroundWork: Ref.get(pendingBg),
+            releaseRecorded,
+            serverSettingsLayer,
+            mcpServerOAuthLayer,
+          }),
+        ),
+      );
+    }),
 );

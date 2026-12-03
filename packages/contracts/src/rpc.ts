@@ -6,7 +6,19 @@ import {
   OrchestrationV2SearchThreadsResult,
 } from "./orchestrationV2.ts";
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
-import { AgentToolsList, AgentToolsListError, AgentToolsListInput } from "./agentTools.ts";
+import {
+  AgentToolsList,
+  AgentToolsListError,
+  AgentToolsListInput,
+  McpServerOAuthCompleteInput,
+  McpServerOAuthCompleteResult,
+  McpServerOAuthDisconnectInput,
+  McpServerOAuthError,
+  McpServerOAuthStartInput,
+  McpServerOAuthStartResult,
+  McpServerOAuthStatusInput,
+  McpServerOAuthStatusResult,
+} from "./agentTools.ts";
 import {
   McpAppCallToolInput,
   McpAppCallToolResult,
@@ -434,6 +446,7 @@ import {
   ProviderConsumeResetCreditResult,
 } from "./providerUsageLimits.ts";
 import { UsagePricing, UsageReadError, UsageSummary, UsageSummaryInput } from "./usage.ts";
+import { ProjectDashboard, ProjectDashboardInput } from "./projectDashboard.ts";
 import {
   StorageCleanupReport,
   DatabaseReclaimError,
@@ -548,6 +561,10 @@ export const WS_METHODS = {
   providerUploadFeedback: "provider.uploadFeedback",
   providerMcpSignInStart: "provider.mcpSignIn.start",
   providerMcpSignInComplete: "provider.mcpSignIn.complete",
+  mcpOAuthStatus: "mcp.oauth.status",
+  mcpOAuthStart: "mcp.oauth.start",
+  mcpOAuthComplete: "mcp.oauth.complete",
+  mcpOAuthDisconnect: "mcp.oauth.disconnect",
   providerAuthStart: "provider.auth.start",
   providerConsumeResetCredit: "provider.consumeResetCredit",
   providerAuthComplete: "provider.auth.complete",
@@ -667,6 +684,7 @@ export const WS_METHODS = {
   serverSignalProcess: "server.signalProcess",
   serverReportClientActivity: "server.reportClientActivity",
   serverGetUsageSummary: "server.getUsageSummary",
+  serverGetProjectDashboard: "server.getProjectDashboard",
   serverRefreshUsageRates: "server.refreshUsageRates",
 
   workflowsSubscribe: "workflows.subscribe",
@@ -1281,6 +1299,12 @@ const WsServerPrepareTriageRpc = Rpc.make(WS_METHODS.serverPrepareTriage, {
   payload: ServerPrepareTriageInput,
   success: ServerPrepareTriageResult,
   error: Schema.Union([ServerPrepareTriageError, EnvironmentAuthorizationError]),
+});
+
+const WsServerGetProjectDashboardRpc = Rpc.make(WS_METHODS.serverGetProjectDashboard, {
+  payload: ProjectDashboardInput,
+  success: ProjectDashboard,
+  error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
 });
 
 const WsServerGetUsageSummaryRpc = Rpc.make(WS_METHODS.serverGetUsageSummary, {
@@ -1947,6 +1971,30 @@ const WsProviderMcpSignInCompleteRpc = Rpc.make(WS_METHODS.providerMcpSignInComp
   payload: ProviderMcpSignInCompleteInput,
   success: ProviderMcpSignInCompleteResult,
   error: Schema.Union([ProviderMcpSignInError, EnvironmentAuthorizationError]),
+});
+
+const WsMcpOAuthStatusRpc = Rpc.make(WS_METHODS.mcpOAuthStatus, {
+  payload: McpServerOAuthStatusInput,
+  success: McpServerOAuthStatusResult,
+  error: Schema.Union([McpServerOAuthError, EnvironmentAuthorizationError]),
+});
+
+const WsMcpOAuthStartRpc = Rpc.make(WS_METHODS.mcpOAuthStart, {
+  payload: McpServerOAuthStartInput,
+  success: McpServerOAuthStartResult,
+  error: Schema.Union([McpServerOAuthError, EnvironmentAuthorizationError]),
+});
+
+const WsMcpOAuthCompleteRpc = Rpc.make(WS_METHODS.mcpOAuthComplete, {
+  payload: McpServerOAuthCompleteInput,
+  success: McpServerOAuthCompleteResult,
+  error: Schema.Union([McpServerOAuthError, EnvironmentAuthorizationError]),
+});
+
+const WsMcpOAuthDisconnectRpc = Rpc.make(WS_METHODS.mcpOAuthDisconnect, {
+  payload: McpServerOAuthDisconnectInput,
+  success: Schema.Void,
+  error: Schema.Union([McpServerOAuthError, EnvironmentAuthorizationError]),
 });
 
 const WsSubscribeVcsBranchRpc = Rpc.make(WS_METHODS.subscribeVcsBranch, {
@@ -2719,6 +2767,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerListTextGeneratorModelsRpc,
   WsServerPrepareTriageRpc,
   WsServerGetUsageSummaryRpc,
+  WsServerGetProjectDashboardRpc,
   WsServerRefreshUsageRatesRpc,
   WsServerSignalProcessRpc,
   WsWorkflowsSubscribeRpc,
@@ -2825,6 +2874,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsProviderUploadFeedbackRpc,
   WsProviderMcpSignInStartRpc,
   WsProviderMcpSignInCompleteRpc,
+  WsMcpOAuthStatusRpc,
+  WsMcpOAuthStartRpc,
+  WsMcpOAuthCompleteRpc,
+  WsMcpOAuthDisconnectRpc,
   WsSubscribeVcsStatusRpc,
   WsSubscribeVcsBranchRpc,
   WsVcsRefreshBranchRpc,

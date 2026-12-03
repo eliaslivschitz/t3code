@@ -16,6 +16,8 @@ import {
   ProjectCreatePayload,
   ProjectUpdatePayload,
   ProjectId,
+  ProjectDashboard,
+  ProjectDashboardInput,
   OrchestratorMcpClientRequestId,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
@@ -29,6 +31,8 @@ import * as DocumentText from "../../../provider/DocumentText.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
+import * as UsageService from "../../../usage/UsageService.ts";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import * as ThreadLaunchService from "../../../orchestration-v2/ThreadLaunchService.ts";
@@ -68,6 +72,21 @@ const ProjectListTool = Tool.make("t3_project_list", {
     projects: Schema.Array(Project),
     nextCursor: Schema.NullOr(NonNegativeInt),
   }),
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+const ProjectDashboardTool = Tool.make("t3_project_dashboard", {
+  ...shared,
+  description:
+    "Read token use, reported and estimated USD costs, and three activity-based development time estimates for a project and its threads. Pass an IANA time zone for calendar days.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    ...ProjectDashboardInput.fields,
+    cursor: Schema.optional(NonNegativeInt),
+    limit: Schema.optional(clampedPositiveInt(100)),
+  }),
+  success: Schema.Struct({ ...ProjectDashboard.fields, nextCursor: Schema.NullOr(NonNegativeInt) }),
+  dependencies: [...shared.dependencies, UsageService.UsageService, SqlClient.SqlClient],
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
@@ -221,6 +240,7 @@ export const ProjectToolkit = Toolkit.make(
   ThreadLaunchTool,
   ThreadImportTool,
   ProjectListTool,
+  ProjectDashboardTool,
   ProjectReadTool,
   ProjectCreateTool,
   ProjectUpdateTool,

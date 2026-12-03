@@ -1,0 +1,516 @@
+import type { ProjectDashboard } from "@t3tools/contracts";
+import type { ProjectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
+import { Fragment, useMemo, useState, type ReactNode } from "react";
+import { ActivityHistory, formatActivityTime } from "./ActivityHistory.tsx";
+
+export type { ProjectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
+
+export type ProjectDashboardTarget =
+  | { kind: "project"; environmentId: string; projectId: string }
+  | { kind: "thread"; threadId: string }
+  | { kind: "task"; taskId: string }
+  | { kind: "archive" };
+
+export type DomLink<T extends ProjectDashboardTarget = ProjectDashboardTarget> = (
+  target: T,
+  children: ReactNode,
+  className: string,
+) => ReactNode;
+
+interface DirectoryProject {
+  readonly id: string;
+  readonly title: string;
+  readonly workspaceRoot: string;
+  readonly archivedAt?: string | null | undefined;
+}
+
+function ProjectInitial({ title }: { title: string }) {
+  return (
+    <span className="pd-project-initial" aria-hidden>
+      {Array.from(title.trim())[0]?.toLocaleUpperCase()}
+    </span>
+  );
+}
+
+export interface ProjectDirectoryDomProps<Project extends DirectoryProject = DirectoryProject> {
+  readonly groups: ReadonlyArray<{
+    environmentId: string;
+    label: string;
+    projects: readonly Project[];
+  }>;
+  readonly labels: ProjectDashboardLabels;
+  readonly renderLink: DomLink<Extract<ProjectDashboardTarget, { kind: "project" }>>;
+  readonly emptyMessage?: string | undefined;
+  readonly renderIcon?: (environmentId: string, project: Project) => ReactNode;
+}
+
+export function ProjectDirectoryDom<Project extends DirectoryProject>({
+  groups,
+  labels,
+  renderLink,
+  emptyMessage,
+  renderIcon,
+}: ProjectDirectoryDomProps<Project>) {
+  return (
+    <div className="t3-projects">
+      {emptyMessage && (
+        <p role="status" className="pd-muted">
+          {emptyMessage}
+        </p>
+      )}
+      {groups.map((group) => (
+        <section key={group.environmentId}>
+          <h2>{group.label}</h2>
+          <ul className="pd-rows">
+            {group.projects.map((project) => (
+              <li key={project.id}>
+                {renderLink(
+                  { kind: "project", environmentId: group.environmentId, projectId: project.id },
+                  <>
+                    {renderIcon?.(group.environmentId, project) ?? (
+                      <ProjectInitial title={project.title} />
+                    )}
+                    <span className="pd-project-name">
+                      <strong>{project.title}</strong>
+                      <small className="pd-path">{project.workspaceRoot}</small>
+                    </span>
+                    {project.archivedAt && <small>{labels.archived}</small>}
+                    <i className="pd-chevron" aria-hidden />
+                  </>,
+                  "pd-project-link",
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+function Hours({
+  hours,
+  labels,
+  formatter,
+}: {
+  hours: ProjectDashboard["hours"];
+  labels: ProjectDashboardLabels;
+  formatter: Intl.NumberFormat;
+}) {
+  const values = [
+    [labels.dailySpan, hours.dailySpanMs],
+    [labels.threadUnion, hours.threadUnionMs],
+    [labels.sessions, hours.sessionMs],
+  ] as const;
+  return (
+    <dl className="pd-hours">
+      {values.map(([label, value]) => (
+        <div key={label}>
+          <dt>{label}</dt>
+          <dd>{hours.messageCount ? formatter.format(value / 3_600_000) : labels.unavailable}</dd>
+          <span className="pd-method-track" aria-hidden>
+            <i
+              style={{
+                width: hours.dailySpanMs
+                  ? Math.min(100, (value / hours.dailySpanMs) * 100) + "%"
+                  : 0,
+              }}
+            />
+          </span>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function Usage({
+  usage,
+  labels,
+  locale,
+}: {
+  usage: ProjectDashboard["usage"];
+  labels: ProjectDashboardLabels;
+  locale: string;
+}) {
+  const count = new Intl.NumberFormat(locale);
+  const usd = new Intl.NumberFormat(locale, { style: "currency", currency: "USD" });
+  const amount = (value: number | null) =>
+    value === null ? labels.unavailable : usd.format(value);
+  const breakdown = [
+    [labels.inputTokens, usage.inputTokens],
+    [labels.outputTokens, usage.outputTokens],
+    [labels.cachedTokens, usage.cachedInputTokens],
+    [labels.cacheCreation, usage.cacheCreationTokens],
+    [labels.reasoningTokens, usage.reasoningTokens],
+  ] as const;
+  return (
+    <details className="pd-usage">
+      <summary>
+        <span className="pd-usage-name">{labels.allTimeUsage}</span>
+        <span>
+          <small>
+            {usage.measuredTurns && usage.completeTurns < usage.totalTurns
+              ? labels.tokensPartial
+              : labels.tokens}
+          </small>
+          <strong>
+            {usage.measuredTurns ? count.format(usage.totalTokens) : labels.unavailable}
+          </strong>
+        </span>
+        <span>
+          <small>
+            {usage.pricedTurns && usage.pricedTurns < usage.totalTurns
+              ? labels.costPartial
+              : usage.estimatedCostUsd !== null && usage.reportedCostUsd === null
+                ? labels.estimatedCost
+                : labels.cost}
+          </small>
+          <strong>{amount(usage.costUsd)}</strong>
+        </span>
+        <i className="pd-chevron" aria-hidden />
+      </summary>
+      <dl className="pd-breakdown">
+        {breakdown.map(([label, value]) => (
+          <Fragment key={label}>
+            <dt>{label}</dt>
+            <dd>
+              {value !== null && usage.measuredTurns ? count.format(value) : labels.unavailable}
+            </dd>
+          </Fragment>
+        ))}
+        <dt>{labels.reportedCost}</dt>
+        <dd>{amount(usage.reportedCostUsd)}</dd>
+        <dt>{labels.estimatedCost}</dt>
+        <dd>{amount(usage.estimatedCostUsd)}</dd>
+        <dt>{labels.measuredTurns}</dt>
+        <dd>
+          {count.format(usage.measuredTurns)} / {count.format(usage.totalTurns)}
+        </dd>
+        <dt>{labels.pricedTurns}</dt>
+        <dd>
+          {count.format(usage.pricedTurns)} / {count.format(usage.totalTurns)}
+        </dd>
+      </dl>
+    </details>
+  );
+}
+
+export interface ProjectDashboardDomProps {
+  readonly title: string;
+  readonly workspaceRoot: string;
+  readonly environmentLabel: string;
+  readonly data: ProjectDashboard | null;
+  readonly tasks: ReadonlyArray<{ id: string; title: string; enabled: boolean }>;
+  readonly taskStatus: string | null;
+  readonly status: string | null;
+  readonly error: string | null;
+  readonly locale: string;
+  readonly labels: ProjectDashboardLabels;
+  readonly refreshDisabled: boolean;
+  readonly onRefresh: () => void;
+  readonly renderLink: DomLink<Exclude<ProjectDashboardTarget, { kind: "project" }>>;
+  readonly onExpandThread?: (threadId: string | null) => void;
+  readonly renderThreadPreview?: (threadId: string) => ReactNode;
+  readonly preview?: ReactNode;
+  readonly icon?: ReactNode;
+}
+
+export function ProjectDashboardDom({
+  title,
+  workspaceRoot,
+  environmentLabel,
+  data,
+  tasks,
+  taskStatus,
+  status,
+  error,
+  locale,
+  labels,
+  refreshDisabled,
+  onRefresh,
+  renderLink,
+  onExpandThread,
+  renderThreadPreview,
+  preview,
+  icon,
+}: ProjectDashboardDomProps) {
+  const [limit, setLimit] = useState(40);
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [source, setSource] = useState("all");
+  const [sort, setSort] = useState("recent");
+  const list = useMemo(() => {
+    const search = query.trim().toLocaleLowerCase(locale);
+    const filtered = (data?.threads ?? []).filter(
+      (thread) =>
+        (source === "all" || (thread.source ?? "t3") === source) &&
+        (!search || thread.title.toLocaleLowerCase(locale).includes(search)),
+    );
+    if (sort === "time")
+      filtered.sort((left, right) => right.hours.sessionMs - left.hours.sessionMs);
+    if (sort === "tokens")
+      filtered.sort((left, right) => right.usage.totalTokens - left.usage.totalTokens);
+    return filtered;
+  }, [data?.threads, locale, query, sort, source]);
+  const history = data?.history;
+  const date = new Intl.DateTimeFormat(locale, { dateStyle: "medium" });
+  const bbState =
+    history &&
+    {
+      included: labels.bbIncluded,
+      notFound: labels.bbNotFound,
+      unmatched: labels.bbUnmatched,
+      unavailable: labels.bbUnavailable,
+      ambiguous: labels.bbAmbiguous,
+    }[history.bbStatus];
+  const hours = new Intl.NumberFormat(locale, {
+    style: "unit",
+    unit: "hour",
+    maximumFractionDigits: 2,
+  });
+  function expand(threadId: string) {
+    const next = expanded === threadId ? null : threadId;
+    setExpanded(next);
+    onExpandThread?.(next);
+  }
+  return (
+    <div className="t3-projects pd-dashboard">
+      <div className="pd-heading">
+        {icon ?? <ProjectInitial title={title} />}
+        <div className="pd-title">
+          <h1>{title}</h1>
+          <small>
+            {environmentLabel} · <span className="pd-path">{workspaceRoot}</span>
+          </small>
+        </div>
+        <button
+          className="pd-refresh"
+          type="button"
+          disabled={refreshDisabled}
+          aria-label={labels.refresh}
+          onClick={onRefresh}
+        >
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden
+          >
+            <path d="M20 7v5h-5M4 17v-5h5" />
+            <path d="M4.9 8a8 8 0 0 1 13-3L20 8M4 16l2.1 3a8 8 0 0 0 13-3" />
+          </svg>
+        </button>
+      </div>
+      {error && (
+        <p role="alert" className="pd-error">
+          {error}
+        </p>
+      )}
+      {status && (
+        <p role="status" className="pd-muted">
+          {status}
+        </p>
+      )}
+      {data && (
+        <>
+          <div className="pd-coverage">
+            <div>
+              <small>{labels.recordedPeriod}</small>
+              <strong>
+                {history?.firstActivityAt && history.lastActivityAt
+                  ? date.formatRange(
+                      new Date(history.firstActivityAt),
+                      new Date(history.lastActivityAt),
+                    )
+                  : labels.unavailable}
+              </strong>
+            </div>
+            <div>
+              <small>{labels.historySources}</small>
+              <span className="pd-sources">
+                <b>T3 Code</b>
+                {history?.bbStatus === "included" && <b>BB</b>}
+              </span>
+            </div>
+            <div>
+              <small>{labels.bbThreads}</small>
+              <strong>
+                {history?.bbStatus === "included" ? history.bbThreads.toLocaleString(locale) : "?"}
+              </strong>
+              <span className="pd-coverage-status">{bbState ?? labels.unknownCoverage}</span>
+            </div>
+          </div>
+          {data.days && <ActivityHistory days={data.days} locale={locale} labels={labels} />}
+          <Usage usage={data.usage} labels={labels} locale={locale} />
+          <section className="pd-estimates">
+            <h2>{labels.hours}</h2>
+            <Hours hours={data.hours} labels={labels} formatter={hours} />
+            <details className="pd-methods">
+              <summary>
+                <i className="pd-chevron" aria-hidden />
+                {labels.howHours}
+              </summary>
+              <ul>
+                <li>{labels.dailyExplanation}</li>
+                <li>{labels.unionExplanation}</li>
+                <li>{labels.sessionExplanation}</li>
+              </ul>
+            </details>
+          </section>
+          {preview}
+        </>
+      )}
+      <section>
+        <h2>{labels.scheduledTasks}</h2>
+        {tasks.length ? (
+          <ul className="pd-rows">
+            {tasks.map((task) => (
+              <li key={task.id}>
+                {renderLink(
+                  { kind: "task", taskId: task.id },
+                  <>
+                    <span>{task.title}</span>
+                    <small>{task.enabled ? labels.enabled : labels.paused}</small>
+                  </>,
+                  "pd-task-link",
+                )}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="pd-muted">{taskStatus ?? labels.noTasks}</p>
+        )}
+      </section>
+      {data && (
+        <section>
+          <h2>
+            {labels.threads} <small>{data.threads.length.toLocaleString(locale)}</small>
+          </h2>
+          {data.threads.length > 0 && (
+            <div className="pd-thread-controls">
+              <input
+                type="search"
+                value={query}
+                aria-label={labels.threadSearch}
+                placeholder={labels.threadSearch}
+                onChange={(event) => {
+                  setQuery(event.currentTarget.value);
+                  setLimit(40);
+                }}
+              />
+              <select
+                aria-label={labels.threadSource}
+                value={source}
+                onChange={(event) => {
+                  setSource(event.currentTarget.value);
+                  setLimit(40);
+                }}
+              >
+                <option value="all">{labels.allSources}</option>
+                <option value="t3">T3 Code</option>
+                <option value="bb">BB</option>
+              </select>
+              <select
+                aria-label={labels.threadSort}
+                value={sort}
+                onChange={(event) => {
+                  setSort(event.currentTarget.value);
+                  setLimit(40);
+                }}
+              >
+                <option value="recent">{labels.recentFirst}</option>
+                <option value="time">{labels.mostTime}</option>
+                <option value="tokens">{labels.mostTokens}</option>
+              </select>
+            </div>
+          )}
+          {list.length ? (
+            <ul className="pd-rows pd-thread-list">
+              {list.slice(0, limit).map((thread) => {
+                const historical = thread.source === "bb";
+                const isExpanded = expanded === thread.threadId;
+                return (
+                  <li key={thread.threadId} className="pd-thread">
+                    <div className="pd-thread-line">
+                      <div className="pd-thread-title">
+                        {historical || thread.archivedAt ? (
+                          <strong>{thread.title}</strong>
+                        ) : (
+                          renderLink(
+                            { kind: "thread", threadId: thread.threadId },
+                            thread.title,
+                            "pd-thread-link",
+                          )
+                        )}
+                        <small>
+                          {historical ? "BB" : "T3 Code"} ?{" "}
+                          {date.format(new Date(thread.updatedAt))}
+                          {thread.archivedAt && (
+                            <>
+                              {" "}
+                              ?{" "}
+                              {historical
+                                ? labels.archived
+                                : renderLink(
+                                    { kind: "archive" },
+                                    labels.archived,
+                                    "pd-archive-link",
+                                  )}
+                            </>
+                          )}
+                        </small>
+                      </div>
+                      <div className="pd-thread-amount">
+                        <strong>
+                          {thread.hours.messageCount
+                            ? formatActivityTime(thread.hours.sessionMs, locale)
+                            : labels.unavailable}
+                        </strong>
+                        <small>{labels.activeTime}</small>
+                      </div>
+                      <button
+                        type="button"
+                        className="pd-expand"
+                        aria-label={labels.threadDetails + " ? " + thread.title}
+                        aria-expanded={isExpanded}
+                        onClick={() => {
+                          if (historical) {
+                            setExpanded(isExpanded ? null : thread.threadId);
+                            onExpandThread?.(null);
+                          } else expand(thread.threadId);
+                        }}
+                      >
+                        <i className="pd-chevron" aria-hidden />
+                      </button>
+                    </div>
+                    {isExpanded && (
+                      <div className="pd-thread-details">
+                        <Hours hours={thread.hours} labels={labels} formatter={hours} />
+                        <Usage usage={thread.usage} labels={labels} locale={locale} />
+                        {!historical &&
+                          !thread.archivedAt &&
+                          renderThreadPreview?.(thread.threadId)}
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="pd-empty">{data.threads.length ? labels.noMatches : labels.noThreads}</p>
+          )}
+          {list.length > limit && (
+            <button type="button" className="pd-more" onClick={() => setLimit(limit + 40)}>
+              {labels.more}
+            </button>
+          )}
+        </section>
+      )}
+    </div>
+  );
+}

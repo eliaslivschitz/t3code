@@ -1,0 +1,66 @@
+import { createRoot } from "react-dom/client";
+import {
+  ProjectDashboardDom,
+  ProjectDirectoryDom,
+  type DomLink,
+} from "@t3tools/project-dashboard-dom";
+import "@t3tools/project-dashboard-dom/style.css";
+import type { ProjectDashboard } from "@t3tools/contracts";
+import type { ProjectPageAction, ProjectPageState } from "./project-page-bridge";
+
+declare global {
+  interface Window {
+    updateProjectPage: (value: ProjectPageState, data?: ProjectDashboard | null) => void;
+  }
+}
+
+function send(action: ProjectPageAction) {
+  const bridge = (
+    window as Window & { ReactNativeWebView?: { postMessage: (message: string) => void } }
+  ).ReactNativeWebView;
+  // oxlint-disable-next-line unicorn/require-post-message-target-origin -- React Native's WebView bridge accepts only the message body.
+  bridge?.postMessage(JSON.stringify(action));
+}
+
+const link: DomLink = (target, children, className) => (
+  <button type="button" className={className} onClick={() => send(target)}>
+    {children}
+  </button>
+);
+const root = createRoot(document.getElementById("root")!);
+let snapshot: ProjectDashboard | null = null;
+window.updateProjectPage = ({ page, theme, fontSize, locale, bottomInset }, data) => {
+  if (data !== undefined) snapshot = data;
+  const element = document.documentElement;
+  element.lang = locale;
+  element.style.colorScheme = theme.appearance;
+  element.style.fontSize = fontSize + "px";
+  element.style.paddingBottom = bottomInset + "px";
+  for (const [name, value] of Object.entries(theme.variables))
+    element.style.setProperty(name, value);
+  if (page.kind === "directory") {
+    root.render(<ProjectDirectoryDom {...page.content} renderLink={link} />);
+    return;
+  }
+  const preview = page.preview;
+  root.render(
+    <ProjectDashboardDom
+      {...page.content}
+      data={snapshot}
+      renderLink={link}
+      onRefresh={() => send({ kind: "refresh" })}
+      onExpandThread={(threadId) => send({ kind: "expand", threadId })}
+      renderThreadPreview={(threadId) =>
+        preview?.threadId === threadId &&
+        (preview.action ? (
+          <button type="button" onClick={() => send({ kind: "preview", threadId })}>
+            {preview.action} · {preview.title}
+          </button>
+        ) : (
+          <span>{preview.title}</span>
+        ))
+      }
+    />,
+  );
+};
+send({ kind: "ready" });

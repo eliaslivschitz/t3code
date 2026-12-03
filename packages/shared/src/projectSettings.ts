@@ -214,11 +214,21 @@ function mergeProjectMcpServers(
   const merged: Record<string, McpServerConfig> = { ...environment };
   for (const [name, entry] of Object.entries(project)) {
     if (entry.transport !== undefined) {
-      merged[name] = { enabled: entry.enabled, transport: entry.transport };
+      merged[name] = {
+        enabled: entry.enabled,
+        transport: entry.transport,
+        ...(entry.settingsUrl === undefined ? {} : { settingsUrl: entry.settingsUrl }),
+      };
       continue;
     }
     const inherited = Object.hasOwn(environment, name) ? environment[name] : undefined;
-    if (inherited !== undefined) merged[name] = { ...inherited, enabled: entry.enabled };
+    if (inherited !== undefined) {
+      merged[name] = {
+        ...inherited,
+        enabled: entry.enabled,
+        ...(entry.settingsUrl === undefined ? {} : { settingsUrl: entry.settingsUrl }),
+      };
+    }
   }
   return merged as McpServers;
 }

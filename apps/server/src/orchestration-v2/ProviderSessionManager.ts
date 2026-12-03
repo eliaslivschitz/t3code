@@ -14,6 +14,7 @@ import {
   type OrchestrationV2Run,
   OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
+  type ProjectId,
   type ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
@@ -69,6 +70,7 @@ import {
 } from "../mcp/mcpEnvironmentReferences.ts";
 import { readLoginShellVariables } from "../os-jank.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as McpServerOAuth from "../mcp/McpServerOAuth.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -502,6 +504,7 @@ export const layerWithOptions = (
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
       const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
+      const mcpServerOAuth = yield* Effect.serviceOption(McpServerOAuth.McpServerOAuth);
       const withEnvironmentReferences = Effect.fn(
         "ProviderSessionManagerV2.withEnvironmentReferences",
       )(function* (threadId: ThreadId, tools: McpProviderSessionTools) {
@@ -528,6 +531,18 @@ export const layerWithOptions = (
         }
         return agentTools(expanded.servers, tools.disabledSkills);
       });
+      const withResolvedMcpTools = Effect.fn("ProviderSessionManagerV2.withResolvedMcpTools")(
+        function* (
+          threadId: ThreadId,
+          projectId: ProjectId | null,
+          tools: McpProviderSessionTools,
+        ) {
+          const expanded = yield* withEnvironmentReferences(threadId, tools);
+          if (Option.isNone(mcpServerOAuth) || expanded.servers.length === 0) return expanded;
+          const injected = yield* mcpServerOAuth.value.injectTokens(expanded.servers, projectId);
+          return agentTools(injected, expanded.disabledSkills);
+        },
+      );
       const eventSink = yield* EventSink.EventSinkV2;
       const commandOutput = yield* CommandOutputHub.CommandOutputHub;
       const promptSuggestionStore = yield* SubscriptionRef.make<
@@ -583,8 +598,9 @@ export const layerWithOptions = (
                     !deviceOverridden &&
                     settings.enableAgentDeviceAccess,
                   // Project tool settings are keyed by id, so they apply without the project.
-                  tools: yield* withEnvironmentReferences(
+                  tools: yield* withResolvedMcpTools(
                     threadId,
+                    thread.projectId,
                     resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
                   ),
                 };
@@ -593,8 +609,9 @@ export const layerWithOptions = (
             return {
               browser: effective.enableAgentBrowserAccess,
               device: settings.enableDeviceSupport && effective.enableAgentDeviceAccess,
-              tools: yield* withEnvironmentReferences(
+              tools: yield* withResolvedMcpTools(
                 threadId,
+                thread.projectId,
                 resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
               ),
             };
@@ -1545,6 +1562,9 @@ export const layerWithOptions = (
           );
 
       // A request the event pump is persisting for this runtime lands before
+      const pendingMcpRecycle = new Map<string, number>();
+      let mcpOAuthChangeVersion = 0;
+
       // the cutoff, and once the entry is gone the pump persists no more for
       // it.
       const removeLiveEntry = Effect.fn("ProviderSessionManager.removeLiveEntry")(
@@ -1593,6 +1613,7 @@ export const layerWithOptions = (
                 }
                 const updated = new Map(current);
                 updated.delete(key);
+                pendingMcpRecycle.delete(key);
                 return ["removed", updated] as const;
               }),
               DateTime.now,
@@ -1769,6 +1790,111 @@ export const layerWithOptions = (
           ),
         );
 
+      const entryHasPendingWork = Effect.fn("ProviderSessionManager.entryHasPendingWork")(
+        function* (entry: LiveSessionEntry) {
+          if (entry.runtime.hasPendingBackgroundWork !== undefined) {
+            const pending = yield* entry.runtime.hasPendingBackgroundWork.pipe(
+              Effect.catchCause(() => Effect.succeed(false)),
+            );
+            if (pending) return true;
+          }
+          // Closing now would skip the archive of a child whose parent has not taken its result.
+          return Option.isSome(
+            yield* Effect.findFirst(entry.idleThreadUnloads.values(), ({ threadId }) =>
+              delegatedChildArchive(threadId).pipe(
+                Effect.map((child) => child === "awaiting_delivery"),
+              ),
+            ),
+          );
+        },
+      );
+
+      const archiveIdleThreadsBeforeRelease = (
+        providerSessionId: ProviderSessionId,
+        entry: LiveSessionEntry,
+      ) =>
+        Effect.forEach(
+          entry.idleThreadUnloads,
+          ([providerThreadId, pending]) =>
+            unloadIdleThread({
+              providerSessionId,
+              threadId: pending.threadId,
+              providerThreadId,
+              generation: pending.generation,
+              archiveOnly: true,
+            }),
+          { discard: true },
+        );
+
+      const recycleSessionIfIdle = Effect.fn("ProviderSessionManager.recycleSessionIfIdle")(
+        function* (providerSessionId: ProviderSessionId, expectedGeneration: number) {
+          const key = sessionKey(providerSessionId);
+          const current = yield* Ref.get(sessions);
+          const entry = current.get(key);
+          if (entry === undefined || entry.openGeneration !== expectedGeneration) {
+            if (pendingMcpRecycle.get(key) === expectedGeneration) pendingMcpRecycle.delete(key);
+            return;
+          }
+          if (entry.busyTurns.size > 0 || (yield* entryHasPendingWork(entry))) {
+            pendingMcpRecycle.set(key, expectedGeneration);
+            return;
+          }
+          yield* archiveIdleThreadsBeforeRelease(providerSessionId, entry);
+          yield* releaseEntry({
+            providerSessionId,
+            reason: "manual_shutdown",
+            detail: "MCP OAuth credentials changed.",
+            gracefulSubscribers: true,
+            keepIf: Ref.get(sessions).pipe(
+              Effect.map((latest) => {
+                const live = latest.get(key);
+                return (
+                  live === undefined ||
+                  live.openGeneration !== expectedGeneration ||
+                  live.busyTurns.size > 0
+                );
+              }),
+            ),
+          }).pipe(logReleaseFailure(providerSessionId));
+          const after = (yield* Ref.get(sessions)).get(key);
+          if (after !== undefined && after.openGeneration === expectedGeneration) {
+            pendingMcpRecycle.set(key, expectedGeneration);
+            yield* scheduleIdleReleaseInternal(providerSessionId);
+          } else if (pendingMcpRecycle.get(key) === expectedGeneration) {
+            pendingMcpRecycle.delete(key);
+          }
+        },
+      );
+
+      const recycleSessionsForMcpOAuthChange = Effect.fn(
+        "ProviderSessionManager.recycleSessionsForMcpOAuthChange",
+      )(function* (change: McpServerOAuth.McpOAuthTokenChange) {
+        mcpOAuthChangeVersion += 1;
+        const current = [...(yield* Ref.get(sessions)).values()];
+        for (const entry of current) {
+          let affected = false;
+          for (const threadId of entry.attachedThreadIds) {
+            const prepared = yield* mcpSessions.read(threadId);
+            const usesServer =
+              prepared?.tools?.servers.some((server) => server.name === change.name) ?? false;
+            if (!usesServer) continue;
+            if (change.projectId === null) {
+              affected = true;
+              break;
+            }
+            const thread = yield* projectionStore
+              .getThread(threadId)
+              .pipe(Effect.orElseSucceed(() => null));
+            if (thread === null || thread.projectId === change.projectId) {
+              affected = true;
+              break;
+            }
+          }
+          if (!affected) continue;
+          yield* recycleSessionIfIdle(entry.runtime.providerSessionId, entry.openGeneration);
+        }
+      });
+
       const releaseIfStillIdle = Effect.fn("ProviderSessionManager.releaseIfStillIdle")(
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
@@ -1786,20 +1912,7 @@ export const layerWithOptions = (
           }
           // Capture runtime identity before yielding; replacements can reuse the session id.
           const probedRuntime = entry.runtime;
-          const hasPendingWork =
-            (probedRuntime.hasPendingBackgroundWork === undefined
-              ? false
-              : yield* probedRuntime.hasPendingBackgroundWork.pipe(
-                  Effect.catchCause(() => Effect.succeed(false)),
-                )) ||
-            // Closing now would skip the archive of a child whose parent has not taken its result.
-            Option.isSome(
-              yield* Effect.findFirst(entry.idleThreadUnloads.values(), ({ threadId }) =>
-                delegatedChildArchive(threadId).pipe(
-                  Effect.map((child) => child === "awaiting_delivery"),
-                ),
-              ),
-            );
+          const hasPendingWork = yield* entryHasPendingWork(entry);
           if (hasPendingWork) {
             const now = yield* Clock.currentTimeMillis;
             const pinnedSinceMs = entry.pinnedSinceMs ?? now;
@@ -1835,18 +1948,7 @@ export const layerWithOptions = (
             });
           }
           // Closing skips the threads' own idle unloads, so archive delivered children first.
-          yield* Effect.forEach(
-            entry.idleThreadUnloads,
-            ([providerThreadId, pending]) =>
-              unloadIdleThread({
-                providerSessionId: input.providerSessionId,
-                threadId: pending.threadId,
-                providerThreadId,
-                generation: pending.generation,
-                archiveOnly: true,
-              }),
-            { discard: true },
-          );
+          yield* archiveIdleThreadsBeforeRelease(input.providerSessionId, entry);
           // Adapter probes yield; guard busyTurns and idleGeneration atomically when removing the entry.
           yield* releaseEntry({
             providerSessionId: input.providerSessionId,
@@ -2179,10 +2281,10 @@ export const layerWithOptions = (
           providerSessionId,
           Effect.gen(function* () {
             const key = sessionKey(providerSessionId);
-            yield* Ref.update(sessions, (current) => {
+            const recycleGeneration = yield* Ref.modify(sessions, (current) => {
               const entry = current.get(key);
               if (entry === undefined) {
-                return current;
+                return [null, current] as const;
               }
               const busyTurns = new Set(entry.busyTurns);
               busyTurns.delete(busyTurnKey(providerThreadId, runOrdinal));
@@ -2191,10 +2293,19 @@ export const layerWithOptions = (
                 ...entry,
                 busyTurns,
               });
-              return updated;
+              const pending =
+                busyTurns.size === 0 && pendingMcpRecycle.get(key) === entry.openGeneration
+                  ? entry.openGeneration
+                  : null;
+              return [pending, updated] as const;
             });
             yield* scheduleIdleReleaseInternal(providerSessionId);
             yield* scheduleThreadUnload(providerSessionId, providerThreadId);
+            if (recycleGeneration !== null) {
+              yield* recycleSessionIfIdle(providerSessionId, recycleGeneration).pipe(
+                Effect.forkIn(layerScope),
+              );
+            }
           }),
         );
 
@@ -3419,6 +3530,27 @@ export const layerWithOptions = (
           Effect.ensuring(closeScopeWithin(sessionScopes, { reason: "server_shutdown" })),
         ),
       );
+      if (Option.isSome(mcpServerOAuth)) {
+        // Live provider processes cache MCP headers at startup; recycle idle sessions so the next
+        // turn re-prepares with the updated T3 OAuth token without cutting off an active turn.
+        yield* mcpServerOAuth.value.tokenChanges.pipe(
+          Stream.mapEffect((change) =>
+            shutdownSignal.received
+              ? Effect.void
+              : recycleSessionsForMcpOAuthChange(change).pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("orchestration-v2.mcp-oauth-session-recycle-failed", {
+                      server: change.name,
+                      projectId: change.projectId,
+                      cause,
+                    }),
+                  ),
+                ),
+          ),
+          Stream.runDrain,
+          Effect.forkIn(layerScope),
+        );
+      }
 
       const checkDriver = (
         input: {
@@ -3506,6 +3638,7 @@ export const layerWithOptions = (
               const adapter = yield* lookupAdapter(target);
               yield* checkDriver(target, adapter.driver);
               const openedWithLinkedEnvironments = yield* readLinkedEnvironments;
+              const mcpOAuthVersionAtPrepare = mcpOAuthChangeVersion;
               const prepared = yield* prepareMcpSession(
                 input.threadId,
                 input.modelSelection.instanceId,
@@ -3611,6 +3744,9 @@ export const layerWithOptions = (
                 const updated = new Map(current);
                 updated.set(key, entry);
                 latestOpenGeneration.set(key, entry.openGeneration);
+                if (mcpOAuthChangeVersion !== mcpOAuthVersionAtPrepare) {
+                  pendingMcpRecycle.set(key, entry.openGeneration);
+                }
                 return updated;
               });
               yield* dropReservation;

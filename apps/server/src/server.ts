@@ -112,6 +112,7 @@ import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as PhoneBridgeBroker from "./mcp/PhoneBridgeBroker.ts";
+import * as McpServerOAuth from "./mcp/McpServerOAuth.ts";
 import * as PhoneBridgeFileHttp from "./mcp/PhoneBridgeFileHttp.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
@@ -876,6 +877,10 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
         Layer.provide(ServerSecretStore.layer),
         Layer.provide(ExternalLauncher.layer),
       ),
+      McpServerOAuth.layer.pipe(
+        Layer.provide(ServerSecretStore.layer),
+        Layer.provide(layerServerSettings),
+      ),
       layerCloudManagedEndpointRuntime,
     ),
   ),
@@ -932,6 +937,7 @@ const layerMakeRoutes = Layer.mergeAll(
     GuestHttp.layer,
     LinkThreadHttp.layer,
     PhoneBridgeFileHttp.layer,
+    McpServerOAuth.httpLayer,
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
     PreviewTunnel.routeLayer,

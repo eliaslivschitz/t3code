@@ -4,6 +4,7 @@ import { expect, it, vi } from "vite-plus/test";
 
 const harness = vi.hoisted(() => ({
   session: null as import("./voiceInputSession").VoiceInputSession | null,
+  hexLiveSession: { isActive: false },
 }));
 
 vi.mock("@react-navigation/native", () => ({
@@ -13,7 +14,13 @@ vi.mock("./VoiceInputProvider", () => ({
   useGlobalVoiceInput: () => {
     const session = harness.session!;
     const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
-    return { ...snapshot, isAvailable: true, isBusy: false, session };
+    return {
+      ...snapshot,
+      isAvailable: true,
+      isBusy: false,
+      session,
+      hexLiveSession: harness.hexLiveSession,
+    };
   },
 }));
 

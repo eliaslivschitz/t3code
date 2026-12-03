@@ -1,0 +1,789 @@
+import { useAtomValue } from "@effect/atom-react";
+import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  buildEnvironmentMcpServerRemovePatch,
+  buildEnvironmentMcpServerSavePatch,
+  buildEnvironmentMcpServerTogglePatch,
+  draftFromMcpServer,
+  emptyMcpServerDraft,
+  listScopedMcpServers,
+  mcpServerFromDraft,
+  resolveMcpServerSettingsLink,
+  type McpServerDraft,
+} from "@t3tools/client-runtime/mcp-servers";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  AuthProvidersManageScope,
+  isManagedSettingPath,
+  mcpServerTransportSummary,
+  type EnvironmentId,
+  type McpServerConfig,
+  type McpServerName,
+  type ServerSettingsPatch,
+} from "@t3tools/contracts";
+import { isLoopbackHost } from "@t3tools/shared/preview";
+import * as Result from "effect/Result";
+import { T, useGT, useMessages } from "gt-react-native";
+import { useEffect, useRef, useState } from "react";
+import { TextInput, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { AppText as Text } from "../../components/ui/AppText";
+import { ControlPill } from "../../components/ui/ControlPill";
+import * as Dialog from "../../components/ui/Dialog";
+import { ListActionRow } from "../../components/ui/ListActionRow";
+import { ListRow } from "../../components/ui/ListRow";
+import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+import { m } from "../../i18n/messages";
+import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
+import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
+import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
+import { SettingsScreen } from "./components/SettingsScreen";
+import { SettingsSection } from "./components/SettingsSection";
+import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
+import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
+
+function isLoopbackUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return isLoopbackHost(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+function useMcpServerMutation(environmentId: EnvironmentId) {
+  const gt = useGT();
+  const update = useAtomCommand(serverEnvironment.updateSettings, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const pendingRef = useRef(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save(patch: ServerSettingsPatch) {
+    if (pendingRef.current) return false;
+    pendingRef.current = true;
+    setPending(true);
+    setError(null);
+    const result = await update({
+      environmentId,
+      input: { patch },
+    });
+    pendingRef.current = false;
+    setPending(false);
+    if (result._tag === "Success") return true;
+    if (!isAtomCommandInterrupted(result)) {
+      const failure = squashAtomCommandFailure(result);
+      setError(
+        failure instanceof Error
+          ? (errorDisplayMessage(failure, m) ?? failure.message)
+          : gt`Could not save MCP server settings.`,
+      );
+    }
+    return false;
+  }
+
+  return { save, pending, error, setError };
+}
+
+export function SettingsMcpServersRouteScreen() {
+  const gt = useGT();
+  const environmentMenu = useSettingsEnvironmentMenu();
+  const { selectedTargets } = useSettingsEnvironmentFilter();
+  const permittedEnvironments = useEnvironmentsWithScope(selectedTargets, AuthProvidersManageScope);
+  const insets = useSafeAreaInsets();
+
+  return (
+    <SettingsScreen title={gt`MCP servers`} menus={[environmentMenu]}>
+      <ScreenScrollView
+        className="flex-1"
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerClassName="gap-6 px-5 pt-4"
+        contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
+      >
+        {selectedTargets.length === 0 ? (
+          <Text className="text-foreground-muted">
+            <T>Select a connected environment.</T>
+          </Text>
+        ) : (
+          selectedTargets.map((environment) => (
+            <EnvironmentMcpSection
+              key={environment.environmentId}
+              environment={environment}
+              canManage={permittedEnvironments.has(environment.environmentId)}
+            />
+          ))
+        )}
+      </ScreenScrollView>
+    </SettingsScreen>
+  );
+}
+
+function EnvironmentMcpSection({
+  environment,
+  canManage,
+}: {
+  readonly environment: SettingsTarget;
+  readonly canManage: boolean;
+}) {
+  const gt = useGT();
+  const navigation = useNavigation();
+  const [adding, setAdding] = useState(false);
+  const settings = environment.serverConfig.settings;
+  const managedPolicy = environment.serverConfig.managedPolicy;
+  const rows = listScopedMcpServers(settings, null);
+  const existingNames = new Set<string>(Object.keys(settings.mcpServers));
+  const sectionLocked = isManagedSettingPath(managedPolicy, "mcpServers");
+  const oauthStatusQuery = useEnvironmentQuery(
+    serverEnvironment.mcpOAuthStatus({
+      environmentId: environment.environmentId,
+      input: {},
+    }),
+  );
+  const oauthByServer = new Map(
+    (oauthStatusQuery.data?.servers ?? []).map((entry) => [entry.name, entry] as const),
+  );
+
+  return (
+    <SettingsSection title={environment.label}>
+      {!canManage ? (
+        <View className="gap-1 p-4">
+          <Text className="text-base text-foreground">
+            <T>Limited permissions</T>
+          </Text>
+          <Text className="text-sm text-foreground-muted">
+            {gt`This session can view ${{ environment: environment.label }}'s MCP servers but cannot change them.`}
+          </Text>
+        </View>
+      ) : null}
+
+      {rows.length === 0 ? (
+        <Text className="p-4 text-foreground-muted">
+          <T>No MCP servers configured.</T>
+        </Text>
+      ) : (
+        rows.map((row, index) => {
+          const isHttp = row.config.transport.type === "http";
+          const transportLabel = isHttp ? "HTTP" : "stdio";
+          const oauthEntry = isHttp ? oauthByServer.get(row.name) : undefined;
+          const oauthConnected = oauthEntry?.connected === true;
+          const oauthNeedsReauth = oauthEntry?.needsReauth === true;
+          const summary = mcpServerTransportSummary(row.config.transport);
+          const statusLabel = row.config.enabled ? gt`On` : gt`Off`;
+          const detailParts = [
+            transportLabel,
+            oauthConnected ? gt`Connected` : oauthNeedsReauth ? gt`Reconnect required` : null,
+            summary,
+          ].filter(Boolean);
+
+          return (
+            <View
+              key={row.name}
+              className={index > 0 || !canManage ? "border-t border-border-subtle" : undefined}
+            >
+              <ListRow
+                label={row.name}
+                description={detailParts.join(" · ")}
+                detail={statusLabel}
+                onPress={() =>
+                  navigation.navigate("SettingsMcpServerDetail", {
+                    environmentId: environment.environmentId,
+                    environmentLabel: environment.label,
+                    serverName: row.name,
+                  })
+                }
+              />
+            </View>
+          );
+        })
+      )}
+
+      {canManage && !sectionLocked ? (
+        <View className="border-t border-border-subtle">
+          {adding ? (
+            <McpServerForm
+              environmentId={environment.environmentId}
+              existingNames={existingNames}
+              existing={null}
+              onDone={() => setAdding(false)}
+            />
+          ) : (
+            <ListActionRow
+              icon="plus"
+              label={gt`Add MCP server`}
+              description={gt`Connect an HTTP or stdio MCP server for agents on this environment.`}
+              onPress={() => setAdding(true)}
+            />
+          )}
+        </View>
+      ) : null}
+    </SettingsSection>
+  );
+}
+
+export function SettingsMcpServerDetailRouteScreen({
+  route,
+}: StaticScreenProps<{
+  environmentId: EnvironmentId;
+  environmentLabel?: string;
+  serverName: McpServerName;
+}>) {
+  const { environmentId, environmentLabel, serverName } = route.params;
+  const gt = useGT();
+  const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const canManage = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const [editing, setEditing] = useState(false);
+  const [oauthState, setOAuthState] = useState<{
+    readonly url: string;
+    readonly redirectUri: string;
+    readonly callbackUrl: string;
+    readonly busy: boolean;
+    readonly error: string | null;
+  } | null>(null);
+  const oauthAttemptRef = useRef(0);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- invalidate in-flight OAuth requests when leaving the screen
+  useEffect(
+    () => () => {
+      oauthAttemptRef.current += 1;
+    },
+    [],
+  );
+
+  const { save, pending, error } = useMcpServerMutation(environmentId);
+  const startOAuth = useAtomCommand(serverEnvironment.mcpOAuthStart, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const completeOAuth = useAtomCommand(serverEnvironment.mcpOAuthComplete, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const disconnectOAuth = useAtomCommand(serverEnvironment.mcpOAuthDisconnect, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const oauthStatusQuery = useEnvironmentQuery(
+    serverEnvironment.mcpOAuthStatus({
+      environmentId,
+      input: {},
+    }),
+  );
+
+  const settings = serverConfig?.settings;
+  const managedPolicy = serverConfig?.managedPolicy;
+  const config: McpServerConfig | undefined =
+    settings && Object.hasOwn(settings.mcpServers, serverName)
+      ? settings.mcpServers[serverName]
+      : undefined;
+  const existingNames = new Set<string>(Object.keys(settings?.mcpServers ?? {}));
+
+  const sectionLocked = isManagedSettingPath(managedPolicy, "mcpServers");
+  const entryLocked =
+    sectionLocked ||
+    isManagedSettingPath(managedPolicy, `mcpServers.${serverName}`) ||
+    isManagedSettingPath(managedPolicy, `mcpServers.${serverName}.enabled`);
+  const editable = canManage && !entryLocked;
+
+  const isHttp = config?.transport.type === "http";
+  const hasManualAuthHeader =
+    config?.transport.type === "http" &&
+    config.transport.headers.some((header) => header.name.trim().toLowerCase() === "authorization");
+  const canConnectOAuth = Boolean(isHttp && !hasManualAuthHeader);
+  const oauthEntry = isHttp
+    ? oauthStatusQuery.data?.servers.find((entry) => entry.name === serverName)
+    : undefined;
+  const oauthConnected = oauthEntry?.connected === true;
+  const oauthNeedsReauth = oauthEntry?.needsReauth === true;
+  const settingsLink = config ? resolveMcpServerSettingsLink(serverName, config) : null;
+  const scopeLabel = environmentLabel ?? gt`this environment`;
+
+  async function beginOAuth() {
+    const current = ++oauthAttemptRef.current;
+    setOAuthState({ url: "", redirectUri: "", callbackUrl: "", busy: true, error: null });
+    const result = await startOAuth({
+      environmentId,
+      input: { name: serverName },
+    });
+    if (current !== oauthAttemptRef.current) return;
+    if (result._tag === "Failure") {
+      if (isAtomCommandInterrupted(result)) return;
+      const failure = squashAtomCommandFailure(result);
+      setOAuthState({
+        url: "",
+        redirectUri: "",
+        callbackUrl: "",
+        busy: false,
+        error:
+          failure instanceof Error
+            ? (errorDisplayMessage(failure, m) ?? failure.message)
+            : gt`Couldn't start OAuth sign-in.`,
+      });
+      return;
+    }
+    const url = result.value.authorizationUrl;
+    setOAuthState({
+      url,
+      redirectUri: result.value.redirectUri,
+      callbackUrl: "",
+      busy: false,
+      error: null,
+    });
+    void tryOpenExternalUrl(url);
+  }
+
+  async function finishOAuth() {
+    if (!oauthState || oauthState.callbackUrl.trim().length === 0) return;
+    const current = oauthAttemptRef.current;
+    setOAuthState({ ...oauthState, busy: true, error: null });
+    const result = await completeOAuth({
+      environmentId,
+      input: { name: serverName, callbackUrl: oauthState.callbackUrl.trim() },
+    });
+    if (current !== oauthAttemptRef.current) return;
+    if (result._tag === "Failure") {
+      if (isAtomCommandInterrupted(result)) return;
+      const failure = squashAtomCommandFailure(result);
+      setOAuthState({
+        ...oauthState,
+        busy: false,
+        error:
+          failure instanceof Error
+            ? (errorDisplayMessage(failure, m) ?? failure.message)
+            : gt`Couldn't complete OAuth sign-in.`,
+      });
+      return;
+    }
+    setOAuthState(null);
+    oauthStatusQuery.refresh();
+  }
+
+  function disconnect() {
+    Dialog.alert(
+      gt`Disconnect ${{ name: serverName }}?`,
+      gt`This removes the shared T3 Code sign-in for ${{ name: serverName }} on ${{ environment: scopeLabel }}.`,
+      [
+        { text: gt`Cancel`, style: "cancel" },
+        {
+          text: gt`Disconnect`,
+          style: "destructive",
+          onPress: () => {
+            void disconnectOAuth({
+              environmentId,
+              input: { name: serverName },
+            }).then((result) => {
+              if (result._tag === "Failure") {
+                const failure = squashAtomCommandFailure(result);
+                Dialog.alert(
+                  gt`Couldn't disconnect ${{ name: serverName }}`,
+                  failure instanceof Error
+                    ? (errorDisplayMessage(failure, m) ?? failure.message)
+                    : gt`Try again in a moment.`,
+                );
+                return;
+              }
+              oauthStatusQuery.refresh();
+            });
+          },
+        },
+      ],
+    );
+  }
+
+  function remove() {
+    Dialog.alert(
+      gt`Remove ${{ name: serverName }}?`,
+      gt`This removes the MCP server from ${{ environment: scopeLabel }} and deletes any stored secrets for it.`,
+      [
+        { text: gt`Cancel`, style: "cancel" },
+        {
+          text: gt`Remove`,
+          style: "destructive",
+          onPress: () => {
+            void save(buildEnvironmentMcpServerRemovePatch(serverName)).then((ok) => {
+              if (ok) navigation.goBack();
+            });
+          },
+        },
+      ],
+    );
+  }
+
+  function openSettingsUrl(url: string) {
+    if (isLoopbackUrl(url)) {
+      navigation.navigate("ThreadLocalPreview", { environmentId, url });
+      return;
+    }
+    void tryOpenExternalUrl(url);
+  }
+
+  return (
+    <SettingsScreen title={serverName}>
+      <ScreenScrollView
+        className="flex-1"
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerClassName="gap-6 px-5 pt-4"
+        contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
+      >
+        {config === undefined ? (
+          <Text className="text-foreground-muted">
+            <T>This MCP server is no longer configured.</T>
+          </Text>
+        ) : (
+          <>
+            <SettingsSection title={gt`Status`}>
+              <SettingsSwitchRow
+                label={gt`Enabled`}
+                value={config.enabled}
+                disabled={!editable || pending}
+                onValueChange={(enabled) => {
+                  void save(buildEnvironmentMcpServerTogglePatch(serverName, config, enabled));
+                }}
+              />
+            </SettingsSection>
+
+            {settingsLink !== null ? (
+              <SettingsSection title={gt`Settings page`}>
+                <ListActionRow
+                  icon="globe"
+                  label={settingsLink.label ?? gt`Open in browser`}
+                  description={settingsLink.url}
+                  onPress={() => openSettingsUrl(settingsLink.url)}
+                />
+              </SettingsSection>
+            ) : null}
+
+            {canConnectOAuth ? (
+              <SettingsSection title={gt`Account`}>
+                <View className="gap-1 px-4 py-3">
+                  <Text textRole="body" className="text-foreground">
+                    {oauthConnected
+                      ? gt`Connected to T3 Code`
+                      : oauthNeedsReauth
+                        ? gt`Reconnect required`
+                        : gt`Not connected`}
+                  </Text>
+                  <Text textRole="footnote" className="text-foreground-muted">
+                    {oauthConnected
+                      ? oauthEntry?.scope
+                        ? gt`Shared across every provider on ${{ environment: scopeLabel }}. Scopes: ${{ scopes: oauthEntry.scope }}.`
+                        : gt`Shared across every provider on ${{ environment: scopeLabel }}.`
+                      : oauthNeedsReauth
+                        ? gt`Your saved OAuth token expired or was revoked. Reconnect to keep sharing this server across providers on ${{ environment: scopeLabel }}.`
+                        : gt`Sign in once on ${{ environment: scopeLabel }} so every provider shares this MCP connection.`}
+                  </Text>
+                </View>
+                {editable ? (
+                  <View className="border-t border-border-subtle">
+                    <ListActionRow
+                      icon="link"
+                      label={oauthConnected || oauthNeedsReauth ? gt`Reconnect` : gt`Connect`}
+                      disabled={pending || oauthState?.busy}
+                      onPress={() => void beginOAuth()}
+                    />
+                    {oauthConnected || oauthNeedsReauth ? (
+                      <View className="border-t border-border-subtle">
+                        <ListActionRow
+                          icon="xmark"
+                          label={gt`Disconnect`}
+                          disabled={pending || oauthState?.busy}
+                          onPress={disconnect}
+                        />
+                      </View>
+                    ) : null}
+                  </View>
+                ) : null}
+                {oauthState !== null ? (
+                  <View className="gap-2 border-t border-border-subtle px-4 py-3">
+                    {oauthState.url.length > 0 ? (
+                      <>
+                        <Text textRole="footnote" className="text-foreground-muted">
+                          <T>
+                            Approve access in your browser. It then opens a localhost page that
+                            won't load on your phone: copy that page's address and paste it below.
+                          </T>
+                        </Text>
+                        <View className="flex-row gap-2">
+                          <ControlPill
+                            variant="pill"
+                            label={gt`Open sign-in page`}
+                            disabled={oauthState.busy}
+                            onPress={() => void tryOpenExternalUrl(oauthState.url)}
+                          />
+                        </View>
+                        <TextInput
+                          accessibilityLabel={gt`Callback URL`}
+                          className="rounded-lg border border-border-subtle px-3 py-2 text-base text-foreground"
+                          placeholderTextColorClassName="accent-foreground-muted"
+                          // oxlint-disable-next-line t3code/no-untranslated-copy -- OAuth callback URL example
+                          placeholder={`${oauthState.redirectUri || "http://127.0.0.1:3773/oauth/mcp-client/callback"}?code=...`}
+                          autoCapitalize="none"
+                          autoCorrect={false}
+                          editable={!oauthState.busy}
+                          value={oauthState.callbackUrl}
+                          onChangeText={(callbackUrl) =>
+                            setOAuthState((current) =>
+                              current ? { ...current, callbackUrl } : null,
+                            )
+                          }
+                        />
+                      </>
+                    ) : null}
+                    {oauthState.error ? (
+                      <Text accessibilityRole="alert" className="text-danger-foreground">
+                        {oauthState.error}
+                      </Text>
+                    ) : null}
+                    <View className="flex-row justify-end gap-2">
+                      <ControlPill
+                        variant="pill"
+                        label={gt`Cancel`}
+                        disabled={oauthState.busy}
+                        onPress={() => {
+                          oauthAttemptRef.current += 1;
+                          setOAuthState(null);
+                        }}
+                      />
+                      {oauthState.error ? (
+                        <ControlPill
+                          variant="pill"
+                          label={oauthState.url.length > 0 ? gt`Start over` : gt`Try again`}
+                          disabled={oauthState.busy}
+                          onPress={() => void beginOAuth()}
+                        />
+                      ) : null}
+                      {oauthState.url.length > 0 ? (
+                        <ControlPill
+                          variant="primary"
+                          label={gt`Finish sign-in`}
+                          disabled={oauthState.busy || oauthState.callbackUrl.trim().length === 0}
+                          onPress={() => void finishOAuth()}
+                        />
+                      ) : null}
+                    </View>
+                  </View>
+                ) : null}
+              </SettingsSection>
+            ) : null}
+
+            <SettingsSection title={gt`Configuration`}>
+              <View className="gap-1 px-4 py-3">
+                <Text textRole="footnote" className="text-foreground-muted">
+                  {config.transport.type === "http" ? "HTTP" : "stdio"}
+                </Text>
+                <Text textRole="body" className="text-foreground">
+                  {mcpServerTransportSummary(config.transport)}
+                </Text>
+              </View>
+              {editable ? (
+                <View className="border-t border-border-subtle">
+                  {editing ? (
+                    <McpServerForm
+                      environmentId={environmentId}
+                      existingNames={existingNames}
+                      existing={{ name: serverName, config }}
+                      onDone={(savedName) => {
+                        setEditing(false);
+                        if (savedName && savedName !== serverName) {
+                          navigation.setParams({ serverName: savedName });
+                        }
+                      }}
+                    />
+                  ) : (
+                    <ListActionRow
+                      icon="pencil"
+                      label={gt`Edit configuration`}
+                      onPress={() => setEditing(true)}
+                    />
+                  )}
+                </View>
+              ) : null}
+              {error ? (
+                <Text accessibilityRole="alert" className="px-4 pb-3 text-danger-foreground">
+                  {error}
+                </Text>
+              ) : null}
+            </SettingsSection>
+
+            {editable ? (
+              <SettingsSection title={gt`Danger zone`}>
+                <ListActionRow
+                  icon="trash"
+                  tone="danger"
+                  label={gt`Remove server`}
+                  disabled={pending}
+                  onPress={remove}
+                />
+              </SettingsSection>
+            ) : null}
+          </>
+        )}
+      </ScreenScrollView>
+    </SettingsScreen>
+  );
+}
+
+function McpServerForm({
+  environmentId,
+  existingNames,
+  existing,
+  onDone,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly existingNames: ReadonlySet<string>;
+  readonly existing: { readonly name: McpServerName; readonly config: McpServerConfig } | null;
+  readonly onDone: (savedName?: McpServerName) => void;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const [draft, setDraft] = useState<McpServerDraft>(
+    existing ? draftFromMcpServer(existing.name, existing.config) : emptyMcpServerDraft("http"),
+  );
+  const { save, pending, error, setError } = useMcpServerMutation(environmentId);
+
+  function submit() {
+    const parsed = mcpServerFromDraft(
+      draft,
+      existingNames,
+      existing ? { mode: "edit", name: existing.name } : { mode: "add" },
+      messages,
+    );
+    if (Result.isFailure(parsed)) {
+      const firstIssue =
+        parsed.failure.name ??
+        parsed.failure.settingsUrl ??
+        parsed.failure.url ??
+        parsed.failure.command ??
+        parsed.failure.oauthClientId ??
+        parsed.failure.headers ??
+        parsed.failure.env;
+      setError(firstIssue ?? gt`Check the server details and try again.`);
+      return;
+    }
+    const patch = buildEnvironmentMcpServerSavePatch(parsed.success, existing?.name);
+    void save(patch).then((ok) => {
+      if (ok) onDone(parsed.success.name);
+    });
+  }
+
+  return (
+    <View className="gap-2.5 px-4 py-3">
+      <TextInput
+        accessibilityLabel={gt`Server name`}
+        className="rounded-lg border border-border-subtle px-3 py-2 text-base text-foreground"
+        placeholderTextColorClassName="accent-foreground-muted"
+        placeholder="lovable"
+        autoCapitalize="none"
+        autoCorrect={false}
+        editable={!pending}
+        value={draft.name}
+        onChangeText={(name) => setDraft((current) => ({ ...current, name }))}
+      />
+      <View className="flex-row gap-2">
+        <ControlPill
+          variant={draft.transportType === "http" ? "primary" : "pill"}
+          label="HTTP"
+          disabled={pending}
+          onPress={() => setDraft((current) => ({ ...current, transportType: "http" }))}
+        />
+        <ControlPill
+          variant={draft.transportType === "stdio" ? "primary" : "pill"}
+          label="stdio"
+          disabled={pending}
+          onPress={() => setDraft((current) => ({ ...current, transportType: "stdio" }))}
+        />
+      </View>
+      {draft.transportType === "http" ? (
+        <TextInput
+          accessibilityLabel="URL"
+          className="rounded-lg border border-border-subtle px-3 py-2 text-base text-foreground"
+          placeholderTextColorClassName="accent-foreground-muted"
+          placeholder="https://mcp.example.com/"
+          autoCapitalize="none"
+          autoCorrect={false}
+          keyboardType="url"
+          editable={!pending}
+          value={draft.url}
+          onChangeText={(url) => setDraft((current) => ({ ...current, url }))}
+        />
+      ) : (
+        <>
+          <TextInput
+            accessibilityLabel={gt`Command`}
+            className="rounded-lg border border-border-subtle px-3 py-2 text-base text-foreground"
+            placeholderTextColorClassName="accent-foreground-muted"
+            placeholder="npx"
+            autoCapitalize="none"
+            autoCorrect={false}
+            editable={!pending}
+            value={draft.command}
+            onChangeText={(command) => setDraft((current) => ({ ...current, command }))}
+          />
+          <TextInput
+            accessibilityLabel={gt`Arguments (one per line)`}
+            className="min-h-20 rounded-lg border border-border-subtle px-3 py-2 text-base text-foreground"
+            placeholderTextColorClassName="accent-foreground-muted"
+            placeholder={gt`Arguments, one per line`}
+            autoCapitalize="none"
+            autoCorrect={false}
+            multiline
+            editable={!pending}
+            value={draft.argsText}
+            onChangeText={(argsText) => setDraft((current) => ({ ...current, argsText }))}
+          />
+        </>
+      )}
+      <TextInput
+        accessibilityLabel={gt`Settings URL (optional)`}
+        className="rounded-lg border border-border-subtle px-3 py-2 text-base text-foreground"
+        placeholderTextColorClassName="accent-foreground-muted"
+        placeholder={gt`Settings URL (optional)`}
+        autoCapitalize="none"
+        autoCorrect={false}
+        keyboardType="url"
+        editable={!pending}
+        value={draft.settingsUrl}
+        onChangeText={(settingsUrl) => setDraft((current) => ({ ...current, settingsUrl }))}
+      />
+      {existing !== null &&
+      (draft.headers.length > 0 || draft.env.length > 0 || draft.oauthEnabled) ? (
+        <Text textRole="footnote" className="text-foreground-muted">
+          <T>
+            Existing headers, environment variables, and OAuth client settings are kept when saving.
+            Edit them in web or desktop Settings.
+          </T>
+        </Text>
+      ) : null}
+      {error ? (
+        <Text accessibilityRole="alert" className="text-danger-foreground">
+          {error}
+        </Text>
+      ) : null}
+      <View className="flex-row justify-end gap-2">
+        <ControlPill
+          variant="pill"
+          label={gt`Cancel`}
+          disabled={pending}
+          onPress={() => onDone()}
+        />
+        <ControlPill
+          variant="primary"
+          label={existing === null ? gt`Add` : gt`Save`}
+          disabled={pending}
+          onPress={submit}
+        />
+      </View>
+    </View>
+  );
+}

@@ -23,6 +23,7 @@ const reactTests = [
   "src/features/files/ThreadFilesRouteScreen.test.tsx",
   "src/features/files/source-file-document.test.ts",
   "src/features/projects/AddProjectScreen.test.ts",
+  "src/features/projects/ProjectDashboardScreen.test.tsx",
   "src/lib/useMediaVideoPlayback.test.tsx",
   "src/features/pull-requests/usePullRequestEnvironmentFallback.test.tsx",
   "src/lib/filePreview.test.ts",

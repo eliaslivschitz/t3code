@@ -1,5 +1,6 @@
 import {
   AgentToolsListError,
+  McpServerOAuthError,
   GitCommandError,
   OrchestrationDispatchCommandError,
 } from "@t3tools/contracts";
@@ -136,6 +137,7 @@ import * as ThreadManagementService from "./orchestration-v2/ThreadManagementSer
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
+import * as McpServerOAuth from "./mcp/McpServerOAuth.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts";
@@ -1516,6 +1518,17 @@ export const layerWsRpc = (
       const providerSessionsV2 = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const mcpAppRequests = yield* McpAppRequests.McpAppRequests;
       const mcpSignIn = yield* McpSignIn.McpSignIn;
+      const mcpServerOAuth = yield* Effect.serviceOption(McpServerOAuth.McpServerOAuth);
+      const requireMcpServerOAuth = (server: string) =>
+        Effect.fromOption(mcpServerOAuth).pipe(
+          Effect.mapError(
+            () =>
+              new McpServerOAuthError({
+                server,
+                detail: "T3 MCP OAuth is unavailable on this server.",
+              }),
+          ),
+        );
       const analytics = yield* AnalyticsService.AnalyticsService;
       const originProps = clientAnalyticsProps;
       const recordClientCommandAnalytics = (command: OrchestrationV2Command) => {
@@ -2772,6 +2785,20 @@ export const layerWsRpc = (
         [WS_METHODS.mcpAppsReadResource]: (input) => mcpAppRequests.readResource(input),
         [WS_METHODS.providerMcpSignInStart]: (input) => mcpSignIn.start(input),
         [WS_METHODS.providerMcpSignInComplete]: (input) => mcpSignIn.complete(input),
+        [WS_METHODS.mcpOAuthStatus]: (input) =>
+          requireMcpServerOAuth("mcp").pipe(
+            Effect.flatMap((service) => service.listStatuses(input)),
+          ),
+        [WS_METHODS.mcpOAuthStart]: (input) =>
+          requireMcpServerOAuth(input.name).pipe(Effect.flatMap((service) => service.start(input))),
+        [WS_METHODS.mcpOAuthComplete]: (input) =>
+          requireMcpServerOAuth(input.name).pipe(
+            Effect.flatMap((service) => service.complete(input)),
+          ),
+        [WS_METHODS.mcpOAuthDisconnect]: (input) =>
+          requireMcpServerOAuth(input.name).pipe(
+            Effect.flatMap((service) => service.disconnect(input)),
+          ),
         [WS_METHODS.providerUploadFeedback]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(
@@ -3016,6 +3043,8 @@ export const layerWsRpc = (
         [WS_METHODS.serverGetResourceTelemetryHistory]: (input) =>
           resourceTelemetry.readHistory(input),
         [WS_METHODS.serverGetUsageSummary]: (input) => usage.readSummary(input),
+        [WS_METHODS.serverGetProjectDashboard]: (input) =>
+          usage.projectDashboard(input).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
         [WS_METHODS.serverRefreshUsageRates]: (_input) => usage.refreshRates,
         [WS_METHODS.serverRetryResourceTelemetry]: (_input) => resourceTelemetry.retry,
         [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),

@@ -3,6 +3,14 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./projectDashboardCopy": {
+      "types": "./src/projectDashboardCopy.ts",
+      "default": "./src/projectDashboardCopy.ts"
+    },
+    "./devHours": {
+      "types": "./src/devHours.ts",
+      "import": "./src/devHours.ts"
+    },
     "./png": {
       "types": "./src/png.ts",
       "import": "./src/png.ts"

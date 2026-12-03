@@ -67,7 +67,7 @@ export const previewStateAtom = Atom.family((threadKey: string) =>
   ),
 );
 
-// Only Electron needs this cross-thread index; separate it to avoid unrelated preview subscriptions.
+// Cross-thread views use this index so a closed tab drops its subscription.
 interface ActivePreviewThreadIndex {
   readonly keys: ReadonlySet<string>;
 }

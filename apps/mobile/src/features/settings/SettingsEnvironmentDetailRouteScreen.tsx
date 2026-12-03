@@ -248,6 +248,22 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
             {notice ? <Text className="px-2 text-sm text-foreground-muted">{notice}</Text> : null}
             {config && !outdated ? (
               <>
+                {(["lobu", "honcho"] as const).some((id) => config.settings.mcpServers?.[id]) && (
+                  <SettingsSection title="MCP">
+                    {(["lobu", "honcho"] as const).map((service) =>
+                      config.settings.mcpServers?.[service] ? (
+                        <SettingsActionRow
+                          key={service}
+                          icon="gearshape"
+                          label={service === "lobu" ? gt`Lobu` : gt`Honcho`}
+                          onPress={() =>
+                            navigation.navigate("SettingsMemoryService", { environmentId, service })
+                          }
+                        />
+                      ) : null,
+                    )}
+                  </SettingsSection>
+                )}
                 <SettingsSection title="T3 Code">
                   <View className="gap-1 p-4">
                     <Text className="text-base text-foreground">

@@ -31,6 +31,7 @@ import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.t
 import * as Repositories from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
+import * as UsageService from "../../../usage/UsageService.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as DateTime from "effect/DateTime";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
@@ -648,6 +649,28 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         .listPage({ cursor: input.cursor ?? 0, limit: input.limit ?? 20 })
         .pipe(Effect.mapError(unavailable));
       return { ...page, projects: page.projects.map(yield* withSavedProjectSettings) };
+    }),
+  ),
+  t3_project_dashboard: McpToolAccess.reads((input) =>
+    Effect.gen(function* () {
+      yield* readCaller();
+      const usage = yield* UsageService.UsageService;
+      const dashboard = yield* usage.projectDashboard(input).pipe(
+        Effect.mapError(
+          (error) =>
+            new OrchestratorMcpFailure({
+              code: error.reason === "invalidWindow" ? "invalid_request" : "orchestration_error",
+              message: error.detail,
+            }),
+        ),
+      );
+      const start = input.cursor ?? 0;
+      const end = start + (input.limit ?? 20);
+      return {
+        ...dashboard,
+        threads: dashboard.threads.slice(start, end),
+        nextCursor: end < dashboard.threads.length ? end : null,
+      };
     }),
   ),
   t3_project_read: McpToolAccess.reads((input) =>

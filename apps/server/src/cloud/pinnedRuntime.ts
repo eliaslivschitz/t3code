@@ -117,6 +117,7 @@ interface PinnedRuntimeInstallInput {
   readonly platform: NodeJS.Platform;
   readonly arch: string;
   readonly httpClient: HttpClient.HttpClient;
+  readonly localArchivePath?: string;
   readonly releaseBaseUrl?: string | undefined;
   readonly githubToken?: string | undefined;
   /** Reuse a cached runtime only while the release source still lists it, as a policy mirror does. */
@@ -562,7 +563,16 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
   );
   // Downloads are buffered in memory and can take hours; staging only once they finish keeps a
   // staging directory's age a sign of abandonment for prunes in other processes.
-  const archive = yield* downloadArchive(input);
+  const archive = yield* input.localArchivePath === undefined
+    ? downloadArchive(input)
+    : fs
+        .readFile(input.localArchivePath)
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new PinnedRuntimeInstallError({ step: "reading the local runtime archive", cause }),
+          ),
+        );
   const stagingDir = yield* fs
     .makeTempDirectory({
       directory: versionsDir,

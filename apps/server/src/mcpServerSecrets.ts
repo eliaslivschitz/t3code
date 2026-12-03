@@ -5,9 +5,11 @@
  */
 import type {
   McpServerConfig,
+  McpServerName,
   McpServerOAuth,
   McpServerProjectOverride,
   McpServerVariable,
+  ProjectId,
   ProjectSettingsOverrides,
   ServerSettings,
 } from "@t3tools/contracts";
@@ -18,6 +20,35 @@ type McpServerOwner = { readonly kind: "environment" } | { readonly kind: "proje
 type ServerEntry = McpServerConfig | McpServerProjectOverride;
 
 const encode = (value: string) => Buffer.from(value, "utf8").toString("base64url");
+
+/** Deterministic OAuth token secret key per (owner, server). */
+export function mcpOAuthSecretName(name: string, projectId: ProjectId | null): string {
+  const owner = projectId === null ? "env" : `project-${encode(projectId)}`;
+  return `mcp-oauth-${owner}-${encode(name)}`;
+}
+
+function collectHttpOAuthTargets(settings: ServerSettings): Map<string, string> {
+  const targets = new Map<string, string>();
+  for (const [server, entry] of Object.entries(settings.mcpServers)) {
+    if (entry.transport.type === "http") {
+      targets.set(
+        mcpOAuthSecretName(server, null),
+        `${entry.transport.url}\0${entry.transport.oauth?.clientId ?? ""}`,
+      );
+    }
+  }
+  for (const [id, overrides] of Object.entries(settings.projectSettingsOverrides)) {
+    for (const [server, entry] of Object.entries(overrides.mcpServers ?? {})) {
+      if (entry.transport?.type === "http") {
+        targets.set(
+          mcpOAuthSecretName(server, id as ProjectId),
+          `${entry.transport.url}\0${entry.transport.oauth?.clientId ?? ""}`,
+        );
+      }
+    }
+  }
+  return targets;
+}
 
 /** Deterministic per (owner, server, variable kind, variable name). */
 function mcpServerSecretName(input: {
@@ -224,7 +255,7 @@ export function planMcpServerSecrets(
       return redacted;
     }
     if (!site.variable.valueRedacted) return plain;
-    const from =
+    let from =
       storedAs === undefined
         ? secretName
         : siteSecretName({
@@ -232,7 +263,27 @@ export function planMcpServerSecrets(
             server: storedAs.server,
             variable: { ...plain, name: storedAs.variable },
           });
-    const previous = stored.get(from);
+    let previous = stored.get(from);
+    // First-time project override starting from an environment server copies the inherited secret.
+    if (
+      previous === undefined &&
+      site.owner.kind === "project" &&
+      current.projectSettingsOverrides[site.owner.id as ProjectId]?.mcpServers?.[
+        site.server as McpServerName
+      ]?.transport === undefined
+    ) {
+      const envFrom = siteSecretName({
+        ...site,
+        owner: { kind: "environment" },
+        server: storedAs?.server ?? site.server,
+        variable: { ...plain, name: storedAs?.variable ?? plain.name },
+      });
+      const envPrevious = stored.get(envFrom);
+      if (envPrevious !== undefined) {
+        from = envFrom;
+        previous = envPrevious;
+      }
+    }
     if (previous === undefined) return plain;
     kept.add(secretName);
     if (!previous.valueRedacted && previous.value.length > 0) {
@@ -244,6 +295,13 @@ export function planMcpServerSecrets(
   });
   for (const secretName of stored.keys()) {
     if (!kept.has(secretName)) changes.push({ kind: "remove", secretName });
+  }
+  const previousOAuth = collectHttpOAuthTargets(current);
+  const nextOAuth = collectHttpOAuthTargets(settings);
+  for (const [secretName, previousUrl] of previousOAuth) {
+    if (nextOAuth.get(secretName) !== previousUrl) {
+      changes.push({ kind: "remove", secretName });
+    }
   }
   return { settings, changes };
 }

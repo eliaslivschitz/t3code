@@ -1,0 +1,582 @@
+import {
+  McpServerName,
+  type McpServerConfig,
+  type McpServerOAuth,
+  type McpServerProjectOverride,
+  type McpServerProjectOverrides,
+  type McpServerVariable,
+  type ProjectId,
+  type ProjectSettingsOverrides,
+  type ServerSettings,
+  type ServerSettingsPatch,
+} from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import { mFallback, msg } from "gt-i18n";
+import type { M } from "gt-i18n";
+
+const decodeMcpServerName = Schema.decodeOption(McpServerName);
+const RESERVED_NAMES: ReadonlySet<string> = new Set(["t3-code", "t3-code-direct"]);
+
+export interface McpServerVariableDraft {
+  readonly id: string;
+  readonly name: string;
+  readonly value: string;
+  readonly sensitive: boolean;
+  readonly valueRedacted: boolean;
+  readonly originalName?: string;
+}
+
+export interface McpServerDraft {
+  readonly name: string;
+  readonly enabled: boolean;
+  readonly settingsUrl: string;
+  readonly transportType: "http" | "stdio";
+  readonly url: string;
+  readonly headers: ReadonlyArray<McpServerVariableDraft>;
+  readonly oauthEnabled: boolean;
+  readonly oauthClientId: string;
+  readonly oauthClientSecret: string;
+  readonly oauthClientSecretSensitive: boolean;
+  readonly oauthClientSecretRedacted: boolean;
+  readonly command: string;
+  readonly argsText: string;
+  readonly env: ReadonlyArray<McpServerVariableDraft>;
+}
+
+export type McpServerTarget =
+  | { readonly mode: "add" }
+  | { readonly mode: "edit"; readonly name: McpServerName };
+
+export interface McpServerDraftIssues {
+  readonly name?: string;
+  readonly settingsUrl?: string;
+  readonly url?: string;
+  readonly command?: string;
+  readonly oauthClientId?: string;
+  readonly headers?: string;
+  readonly env?: string;
+}
+
+export interface McpServerSettingsLink {
+  readonly url: string;
+  readonly label?: string;
+  readonly source: "configured" | "local-memory";
+}
+
+/** Resolves an MCP server's dedicated settings or dashboard URL when configured or known locally. */
+export function resolveMcpServerSettingsLink(
+  name: string,
+  config: McpServerConfig,
+): McpServerSettingsLink | null {
+  const configured = config.settingsUrl?.trim();
+  if (configured && configured.length > 0) {
+    return { url: configured, source: "configured" };
+  }
+  if (config.transport.type === "stdio") {
+    const isLocalMemory = config.transport.args.some((arg) =>
+      arg.replaceAll("\\", "/").endsWith("/local-memory/start.mjs"),
+    );
+    if (isLocalMemory) {
+      if (name === "lobu" && config.transport.args.includes("lobu")) {
+        return {
+          url: "http://localhost:8787/",
+          // oxlint-disable-next-line t3code/no-untranslated-copy -- proper noun local service name
+          label: "Lobu",
+          source: "local-memory",
+        };
+      }
+      if (name === "honcho" && config.transport.args.includes("honcho")) {
+        return {
+          url: "http://localhost:38940/docs",
+          // oxlint-disable-next-line t3code/no-untranslated-copy -- proper noun local service API docs label
+          label: "Honcho API · Swagger UI",
+          source: "local-memory",
+        };
+      }
+    }
+  }
+  return null;
+}
+
+export interface ScopedMcpServerRow {
+  readonly name: McpServerName;
+  readonly config: McpServerConfig;
+  readonly source: "environment" | "project" | "overridden";
+  readonly overridesTransport: boolean;
+  readonly inheritedEnabled?: boolean;
+}
+
+let nextDraftRowId = 1;
+
+export function createMcpVariableDraft(
+  overrides?: Partial<Omit<McpServerVariableDraft, "id">>,
+): McpServerVariableDraft {
+  const id = `mcp-var-${nextDraftRowId++}`;
+  return {
+    id,
+    name: overrides?.name ?? "",
+    value: overrides?.value ?? "",
+    sensitive: overrides?.sensitive ?? false,
+    valueRedacted: overrides?.valueRedacted ?? false,
+    ...(overrides?.originalName === undefined ? {} : { originalName: overrides.originalName }),
+  };
+}
+
+export function emptyMcpServerDraft(transportType: "http" | "stdio" = "http"): McpServerDraft {
+  return {
+    name: "",
+    enabled: true,
+    settingsUrl: "",
+    transportType,
+    url: "",
+    headers: [],
+    oauthEnabled: false,
+    oauthClientId: "",
+    oauthClientSecret: "",
+    oauthClientSecretSensitive: true,
+    oauthClientSecretRedacted: false,
+    command: "",
+    argsText: "",
+    env: [],
+  };
+}
+
+function variableDraftsFrom(
+  variables: ReadonlyArray<McpServerVariable>,
+): ReadonlyArray<McpServerVariableDraft> {
+  return variables.map((variable) =>
+    createMcpVariableDraft({
+      name: variable.name,
+      value: variable.value,
+      sensitive: variable.sensitive,
+      valueRedacted: variable.valueRedacted === true,
+      originalName: variable.name,
+    }),
+  );
+}
+
+export function draftFromMcpServer(name: McpServerName, config: McpServerConfig): McpServerDraft {
+  if (config.transport.type === "http") {
+    const oauth = config.transport.oauth;
+    const secret = oauth?.clientSecret;
+    return {
+      name,
+      enabled: config.enabled,
+      settingsUrl: config.settingsUrl ?? "",
+      transportType: "http",
+      url: config.transport.url,
+      headers: variableDraftsFrom(config.transport.headers),
+      oauthEnabled: oauth !== undefined,
+      oauthClientId: oauth?.clientId ?? "",
+      oauthClientSecret: secret?.value ?? "",
+      oauthClientSecretSensitive: secret ? secret.sensitive : true,
+      oauthClientSecretRedacted: secret?.valueRedacted === true,
+      command: "",
+      argsText: "",
+      env: [],
+    };
+  }
+  return {
+    name,
+    enabled: config.enabled,
+    settingsUrl: config.settingsUrl ?? "",
+    transportType: "stdio",
+    url: "",
+    headers: [],
+    oauthEnabled: false,
+    oauthClientId: "",
+    oauthClientSecret: "",
+    oauthClientSecretSensitive: true,
+    oauthClientSecretRedacted: false,
+    command: config.transport.command,
+    argsText: config.transport.args.join("\n"),
+    env: variableDraftsFrom(config.transport.env),
+  };
+}
+
+function parseArgsText(argsText: string): ReadonlyArray<string> {
+  return argsText.split(/\r?\n/).filter((line) => line.length > 0);
+}
+
+function parseHttpUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return trimmed;
+  } catch {
+    return null;
+  }
+}
+
+function buildVariables(
+  rows: ReadonlyArray<McpServerVariableDraft>,
+  input: {
+    readonly serverName: McpServerName;
+    readonly originalServerName: McpServerName | null;
+    readonly caseInsensitiveDuplicates: boolean;
+    readonly resolve: M;
+  },
+): Result.Result<ReadonlyArray<McpServerVariable>, string> {
+  const out: McpServerVariable[] = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const name = row.name.trim();
+    const hasValue = row.value.length > 0 || row.valueRedacted;
+    if (name.length === 0 && !hasValue) continue;
+    if (name.length === 0) {
+      return Result.fail(input.resolve(msg("Every variable needs a name.")));
+    }
+    const dedupeKey = input.caseInsensitiveDuplicates ? name.toLowerCase() : name;
+    if (seen.has(dedupeKey)) {
+      return Result.fail(input.resolve(msg`Duplicate name: ${{ name }}.`));
+    }
+    seen.add(dedupeKey);
+    const keepRedacted = row.sensitive && row.valueRedacted && row.value.length === 0;
+    const renamed =
+      keepRedacted &&
+      input.originalServerName !== null &&
+      row.originalName !== undefined &&
+      (input.originalServerName !== input.serverName || row.originalName !== name);
+    out.push({
+      name,
+      value: keepRedacted ? "" : row.value,
+      sensitive: row.sensitive,
+      ...(keepRedacted ? { valueRedacted: true } : {}),
+      ...(renamed && input.originalServerName !== null && row.originalName !== undefined
+        ? { storedAs: { server: input.originalServerName, variable: row.originalName } }
+        : {}),
+    });
+  }
+  return Result.succeed(out);
+}
+
+export function mcpServerFromDraft(
+  draft: McpServerDraft,
+  existingNames: ReadonlySet<string>,
+  target: McpServerTarget,
+  resolve: M = mFallback,
+): Result.Result<
+  { readonly name: McpServerName; readonly config: McpServerConfig },
+  McpServerDraftIssues
+> {
+  const trimmedName = draft.name.trim();
+  const decodedName = Option.getOrNull(decodeMcpServerName(trimmedName));
+  let nameIssue: string | undefined;
+  if (trimmedName.length === 0) {
+    nameIssue = resolve(msg("Enter a server name."));
+  } else if (RESERVED_NAMES.has(trimmedName)) {
+    nameIssue = resolve(msg`${{ name: trimmedName }} is reserved for T3 Code.`);
+  } else if (decodedName === null) {
+    nameIssue = resolve(
+      msg(
+        "Use lowercase letters, digits, hyphens, or underscores, starting with a letter (max 48 characters).",
+      ),
+    );
+  } else if (
+    existingNames.has(decodedName) &&
+    (target.mode === "add" || target.name !== decodedName)
+  ) {
+    nameIssue = resolve(msg("An MCP server with this name already exists."));
+  }
+
+  const originalServerName = target.mode === "edit" ? target.name : null;
+  const trimmedSettingsUrl = draft.settingsUrl.trim();
+  const validSettingsUrl =
+    trimmedSettingsUrl.length === 0 ? null : parseHttpUrl(trimmedSettingsUrl);
+  const settingsUrlIssue =
+    trimmedSettingsUrl.length > 0 && validSettingsUrl === null
+      ? resolve(msg("Enter a valid http:// or https:// URL."))
+      : undefined;
+
+  if (draft.transportType === "http") {
+    const trimmedUrl = draft.url.trim();
+    const validUrl = parseHttpUrl(trimmedUrl);
+    let urlIssue: string | undefined;
+    if (trimmedUrl.length === 0) {
+      urlIssue = resolve(msg("Enter the server URL."));
+    } else if (validUrl === null) {
+      urlIssue = resolve(msg("Enter a valid http:// or https:// URL."));
+    }
+
+    const headersResult = buildVariables(draft.headers, {
+      serverName: decodedName ?? McpServerName.make("placeholder"),
+      originalServerName,
+      caseInsensitiveDuplicates: true,
+      resolve,
+    });
+
+    const wantsOAuth = draft.oauthEnabled;
+    const trimmedClientId = draft.oauthClientId.trim();
+    let oauthClientIdIssue: string | undefined;
+    if (wantsOAuth && trimmedClientId.length === 0) {
+      oauthClientIdIssue = resolve(msg("Enter the OAuth client ID."));
+    }
+
+    if (
+      decodedName === null ||
+      nameIssue !== undefined ||
+      settingsUrlIssue !== undefined ||
+      validUrl === null ||
+      urlIssue !== undefined ||
+      Result.isFailure(headersResult) ||
+      oauthClientIdIssue !== undefined
+    ) {
+      return Result.fail({
+        ...(nameIssue === undefined ? {} : { name: nameIssue }),
+        ...(settingsUrlIssue === undefined ? {} : { settingsUrl: settingsUrlIssue }),
+        ...(urlIssue === undefined ? {} : { url: urlIssue }),
+        ...(Result.isFailure(headersResult) ? { headers: headersResult.failure } : {}),
+        ...(oauthClientIdIssue === undefined ? {} : { oauthClientId: oauthClientIdIssue }),
+      });
+    }
+
+    let oauth: McpServerOAuth | undefined;
+    if (wantsOAuth) {
+      const keepRedactedSecret =
+        draft.oauthClientSecretSensitive &&
+        draft.oauthClientSecretRedacted &&
+        draft.oauthClientSecret.length === 0;
+      const hasClientSecret = draft.oauthClientSecret.length > 0 || keepRedactedSecret;
+      const renamedOAuth =
+        keepRedactedSecret && originalServerName !== null && originalServerName !== decodedName;
+      oauth = {
+        clientId: trimmedClientId,
+        ...(hasClientSecret
+          ? {
+              clientSecret: {
+                value: keepRedactedSecret ? "" : draft.oauthClientSecret,
+                sensitive: draft.oauthClientSecretSensitive,
+                ...(keepRedactedSecret ? { valueRedacted: true } : {}),
+                ...(renamedOAuth && originalServerName !== null
+                  ? { storedAs: { server: originalServerName } }
+                  : {}),
+              },
+            }
+          : {}),
+      };
+    }
+
+    return Result.succeed({
+      name: decodedName,
+      config: {
+        enabled: draft.enabled,
+        ...(validSettingsUrl === null ? {} : { settingsUrl: validSettingsUrl }),
+        transport: {
+          type: "http",
+          url: validUrl,
+          headers: [...headersResult.success],
+          ...(oauth === undefined ? {} : { oauth }),
+        },
+      },
+    });
+  }
+
+  const trimmedCommand = draft.command.trim();
+  const commandIssue =
+    trimmedCommand.length === 0 ? resolve(msg("Enter the command to run.")) : undefined;
+  const envResult = buildVariables(draft.env, {
+    serverName: decodedName ?? McpServerName.make("placeholder"),
+    originalServerName,
+    caseInsensitiveDuplicates: false,
+    resolve,
+  });
+
+  if (
+    decodedName === null ||
+    nameIssue !== undefined ||
+    settingsUrlIssue !== undefined ||
+    commandIssue !== undefined ||
+    Result.isFailure(envResult)
+  ) {
+    return Result.fail({
+      ...(nameIssue === undefined ? {} : { name: nameIssue }),
+      ...(settingsUrlIssue === undefined ? {} : { settingsUrl: settingsUrlIssue }),
+      ...(commandIssue === undefined ? {} : { command: commandIssue }),
+      ...(Result.isFailure(envResult) ? { env: envResult.failure } : {}),
+    });
+  }
+
+  return Result.succeed({
+    name: decodedName,
+    config: {
+      enabled: draft.enabled,
+      ...(validSettingsUrl === null ? {} : { settingsUrl: validSettingsUrl }),
+      transport: {
+        type: "stdio",
+        command: trimmedCommand,
+        args: [...parseArgsText(draft.argsText)],
+        env: [...envResult.success],
+      },
+    },
+  });
+}
+
+export function listScopedMcpServers(
+  settings: Pick<ServerSettings, "mcpServers" | "projectSettingsOverrides">,
+  projectId: ProjectId | null,
+): ReadonlyArray<ScopedMcpServerRow> {
+  const envServers = settings.mcpServers;
+  if (projectId === null) {
+    return (Object.entries(envServers) as Array<[McpServerName, McpServerConfig]>)
+      .map(([name, config]): ScopedMcpServerRow => ({
+        name,
+        config,
+        source: "environment",
+        overridesTransport: false,
+      }))
+      .sort((left, right) => left.name.localeCompare(right.name));
+  }
+
+  const projectOverrides = settings.projectSettingsOverrides[projectId]?.mcpServers ?? {};
+  const names = new Set<McpServerName>([
+    ...(Object.keys(envServers) as McpServerName[]),
+    ...(Object.keys(projectOverrides) as McpServerName[]),
+  ]);
+
+  const rows: ScopedMcpServerRow[] = [];
+  for (const name of names) {
+    const inherited = Object.hasOwn(envServers, name) ? envServers[name] : undefined;
+    const override = Object.hasOwn(projectOverrides, name) ? projectOverrides[name] : undefined;
+    if (inherited !== undefined && override === undefined) {
+      rows.push({
+        name,
+        config: inherited,
+        source: "environment",
+        overridesTransport: false,
+        inheritedEnabled: inherited.enabled,
+      });
+    } else if (inherited !== undefined && override !== undefined) {
+      const settingsUrl = override.settingsUrl ?? inherited.settingsUrl;
+      rows.push({
+        name,
+        config: {
+          enabled: override.enabled,
+          ...(settingsUrl === undefined ? {} : { settingsUrl }),
+          transport: override.transport ?? inherited.transport,
+        },
+        source: "overridden",
+        overridesTransport: override.transport !== undefined,
+        inheritedEnabled: inherited.enabled,
+      });
+    } else if (override?.transport !== undefined) {
+      rows.push({
+        name,
+        config: {
+          enabled: override.enabled,
+          ...(override.settingsUrl === undefined ? {} : { settingsUrl: override.settingsUrl }),
+          transport: override.transport,
+        },
+        source: "project",
+        overridesTransport: true,
+      });
+    }
+  }
+  return rows.sort((left, right) => left.name.localeCompare(right.name));
+}
+
+export function buildEnvironmentMcpServerSavePatch(
+  entry: { readonly name: McpServerName; readonly config: McpServerConfig },
+  originalName?: McpServerName,
+): ServerSettingsPatch {
+  return {
+    mcpServers: {
+      ...(originalName !== undefined && originalName !== entry.name
+        ? { [originalName]: null }
+        : {}),
+      [entry.name]: entry.config,
+    },
+  };
+}
+
+export function buildEnvironmentMcpServerRemovePatch(name: McpServerName): ServerSettingsPatch {
+  return { mcpServers: { [name]: null } };
+}
+
+export function buildEnvironmentMcpServerTogglePatch(
+  name: McpServerName,
+  existing: McpServerConfig,
+  enabled: boolean,
+): ServerSettingsPatch {
+  return { mcpServers: { [name]: { ...existing, enabled } } };
+}
+
+function buildProjectMcpOverridesPatch(
+  settings: Pick<ServerSettings, "projectSettingsOverrides">,
+  projectId: ProjectId,
+  nextMcpServers: Record<string, McpServerProjectOverride>,
+): ServerSettingsPatch {
+  const current = settings.projectSettingsOverrides[projectId];
+  const { mcpServers: _omit, ...rest } = current ?? {};
+  const hasMcp = Object.keys(nextMcpServers).length > 0;
+  const nextEntry: ProjectSettingsOverrides | null =
+    Object.keys(rest).length === 0 && !hasMcp
+      ? null
+      : {
+          ...rest,
+          ...(hasMcp ? { mcpServers: nextMcpServers as McpServerProjectOverrides } : {}),
+        };
+  return {
+    projectSettingsOverrides: {
+      [projectId]: nextEntry,
+    },
+  };
+}
+
+export function buildProjectMcpServerTogglePatch(
+  settings: Pick<ServerSettings, "mcpServers" | "projectSettingsOverrides">,
+  projectId: ProjectId,
+  name: McpServerName,
+  enabled: boolean,
+): ServerSettingsPatch {
+  const inherited = Object.hasOwn(settings.mcpServers, name)
+    ? settings.mcpServers[name]
+    : undefined;
+  const current: Record<string, McpServerProjectOverride> = {
+    ...settings.projectSettingsOverrides[projectId]?.mcpServers,
+  };
+  const existingOverride = current[name];
+  if (existingOverride?.transport !== undefined || existingOverride?.settingsUrl !== undefined) {
+    current[name] = { ...existingOverride, enabled };
+  } else if (inherited !== undefined && inherited.enabled === enabled) {
+    delete current[name];
+  } else {
+    current[name] = { enabled };
+  }
+  return buildProjectMcpOverridesPatch(settings, projectId, current);
+}
+
+export function buildProjectMcpServerSavePatch(
+  settings: Pick<ServerSettings, "projectSettingsOverrides">,
+  projectId: ProjectId,
+  entry: { readonly name: McpServerName; readonly config: McpServerConfig },
+  originalName?: McpServerName,
+): ServerSettingsPatch {
+  const current: Record<string, McpServerProjectOverride> = {
+    ...settings.projectSettingsOverrides[projectId]?.mcpServers,
+  };
+  if (originalName !== undefined && originalName !== entry.name) {
+    delete current[originalName];
+  }
+  current[entry.name] = {
+    enabled: entry.config.enabled,
+    ...(entry.config.settingsUrl === undefined ? {} : { settingsUrl: entry.config.settingsUrl }),
+    transport: entry.config.transport,
+  };
+  return buildProjectMcpOverridesPatch(settings, projectId, current);
+}
+
+export function buildProjectMcpServerRemovePatch(
+  settings: Pick<ServerSettings, "projectSettingsOverrides">,
+  projectId: ProjectId,
+  name: McpServerName,
+): ServerSettingsPatch {
+  const current: Record<string, McpServerProjectOverride> = {
+    ...settings.projectSettingsOverrides[projectId]?.mcpServers,
+  };
+  delete current[name];
+  return buildProjectMcpOverridesPatch(settings, projectId, current);
+}

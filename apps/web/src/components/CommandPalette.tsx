@@ -1875,6 +1875,17 @@ function OpenCommandPaletteDialog(props: {
     },
   });
 
+  actionItems.push({
+    kind: "action",
+    value: "action:projects",
+    searchTerms: ["projects", "directory", "dashboard", "hours", "cost"],
+    title: gt`Projects`,
+    icon: <FolderIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/projects" });
+    },
+  });
+
   if (workflowsReachable) {
     actionItems.push({
       kind: "action",

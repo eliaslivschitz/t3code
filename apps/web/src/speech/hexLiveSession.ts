@@ -122,7 +122,6 @@ type ActiveRun = {
   audioContext: AudioContext | null;
   worklet: AudioWorkletNode | null;
   workletStopped: { readonly resolve: () => void } | null;
-  earlyChunks: Float32Array[];
   captureStopped: boolean;
   ending: "finish" | "cancel" | null;
   sendState: "idle" | "draining" | "submitted";
@@ -209,7 +208,6 @@ export class HexLiveSession {
     run.audioContext = null;
     run.workletStopped?.resolve();
     run.workletStopped = null;
-    run.earlyChunks = [];
     this.publishLevel(0);
   }
 
@@ -352,7 +350,6 @@ export class HexLiveSession {
       audioContext: null,
       worklet: null,
       workletStopped: null,
-      earlyChunks: [],
       captureStopped: false,
       ending: null,
       sendState: "idle",
@@ -378,29 +375,56 @@ export class HexLiveSession {
       state: { phase: "preparing", error: null, errorAction: null },
       ownerKey: target.ownerKey,
       recordingStartedAt: null,
-      statusMessage: m(msg("Preparing Hex…")),
+      statusMessage: null,
     });
 
     try {
-      const [wsUrl, microphoneId] = await Promise.all([
-        runEnvironmentSpeech(getEnvironmentSpeechStreamUrl(this.key.prepared), {
+      const { signal } = abortController;
+      const openStream = async () => {
+        const wsUrl = await runEnvironmentSpeech(getEnvironmentSpeechStreamUrl(this.key.prepared), {
+          signal,
+        });
+        signal.throwIfAborted();
+        if (this.run !== run || run.ending !== null) return;
+        run.stream = openHexLiveStream({
+          url: wsUrl,
+          clientKey: this.key.grantId,
           signal: abortController.signal,
-        }),
-        Promise.resolve(chooseRecordingMicrophone()),
-      ]);
-      abortController.signal.throwIfAborted();
-
-      const media = await requestMicrophone(microphoneId, abortController.signal);
-      if (abortController.signal.aborted || this.run !== run) {
-        media.getTracks().forEach((track) => track.stop());
-        return;
-      }
-      run.mediaStream = media;
+          canSend: this.hasAudioConsent,
+          onReady: (sessionId) => {
+            if (this.run !== run) return;
+            run.sessionId = sessionId;
+          },
+          onUpdate: (update) => this.handleStreamUpdate(run, update),
+          onQuietLimit: () => {
+            if (this.run === run && run.ending === null) {
+              void this.stop();
+            }
+          },
+          onError: (error) => this.handleStreamError(run, error),
+        });
+      };
+      const openMicrophone = async () => {
+        const microphoneId = await chooseRecordingMicrophone();
+        signal.throwIfAborted();
+        const media = await requestMicrophone(microphoneId, signal);
+        if (this.run !== run || run.ending !== null) {
+          media.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        run.mediaStream = media;
+      };
+      await Promise.all([openStream(), openMicrophone()]);
+      if (this.run !== run || run.ending !== null || !run.mediaStream || !run.stream) return;
+      const media = run.mediaStream;
+      const stream = run.stream;
 
       const context = new AudioContext();
       run.audioContext = context;
       await context.audioWorklet.addModule(workletUrl);
       abortController.signal.throwIfAborted();
+
+      if (this.run !== run || run.ending !== null) return;
 
       const node = new AudioWorkletNode(context, "t3-pcm-capture", {
         channelCount: 1,
@@ -410,37 +434,6 @@ export class HexLiveSession {
         },
       });
       run.worklet = node;
-
-      let streamReady = false;
-      const stream = openHexLiveStream({
-        url: wsUrl,
-        clientKey: this.key.grantId,
-        signal: abortController.signal,
-        canSend: this.hasAudioConsent,
-        onReady: (sessionId) => {
-          if (this.run !== run) return;
-          streamReady = true;
-          run.sessionId = sessionId;
-          for (const chunk of run.earlyChunks) stream.feedFloat32(chunk);
-          run.earlyChunks = [];
-          if (run.ending === null) {
-            this.publish({
-              state: { phase: "recording", error: null, errorAction: null },
-              ownerKey: run.target.ownerKey,
-              recordingStartedAt: this.snapshot.recordingStartedAt ?? Date.now(),
-              statusMessage: null,
-            });
-          }
-        },
-        onUpdate: (update) => this.handleStreamUpdate(run, update),
-        onQuietLimit: () => {
-          if (this.run === run && run.ending === null) {
-            void this.stop();
-          }
-        },
-        onError: (error) => this.handleStreamError(run, error),
-      });
-      run.stream = stream;
 
       node.port.onmessage = ({
         data,
@@ -455,8 +448,7 @@ export class HexLiveSession {
           return;
         }
         if (data === "limit") return;
-        if (streamReady) stream.feedFloat32(data);
-        else run.earlyChunks.push(data);
+        stream.feedFloat32(data);
       };
       node.onprocessorerror = () => {
         this.handleStreamError(run, new Error(m(msg("Microphone processing failed."))));
@@ -478,18 +470,16 @@ export class HexLiveSession {
       await context.resume();
       abortController.signal.throwIfAborted();
 
+      if (this.run !== run || run.ending !== null) return;
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
       node.port.postMessage("start");
 
-      // Show listening state right away if Hex was already warm and responded, or stay in preparing until ready.
-      if (streamReady && run.ending === null) {
-        this.publish({
-          state: { phase: "recording", error: null, errorAction: null },
-          ownerKey: run.target.ownerKey,
-          recordingStartedAt: Date.now(),
-          statusMessage: null,
-        });
-      }
+      this.publish({
+        state: { phase: "recording", error: null, errorAction: null },
+        ownerKey: run.target.ownerKey,
+        recordingStartedAt: Date.now(),
+        statusMessage: null,
+      });
     } catch (error) {
       if (this.run !== run) return;
       run.abortController.abort();
@@ -501,7 +491,7 @@ export class HexLiveSession {
         bridge?.cancel();
       }
       this.run = null;
-      if (run.ending === "cancel" || abortController.signal.aborted) {
+      if (run.ending === "cancel") {
         this.publish(IDLE_SNAPSHOT);
         return;
       }

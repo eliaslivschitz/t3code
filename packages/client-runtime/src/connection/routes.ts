@@ -73,6 +73,10 @@ export function routeEntry(
   return entryWithRoutes(entry, [route]);
 }
 
+export function environmentDisplayLabel(savedLabel: string, reportedLabel: string | undefined) {
+  return reportedLabel && isLocalLoopbackHost(savedLabel) ? reportedLabel : savedLabel;
+}
+
 export function targetWithLabel(target: ConnectionTarget, label: string): ConnectionTarget {
   switch (target._tag) {
     case "PrimaryConnectionTarget":

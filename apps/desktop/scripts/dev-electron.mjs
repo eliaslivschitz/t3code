@@ -115,6 +115,10 @@ function startApp() {
   if (shuttingDown || currentApp !== null) {
     return;
   }
+  if (!buildIsReady()) {
+    scheduleRestart();
+    return;
+  }
 
   const electronArgs = remoteDebuggingPort
     ? [`--remote-debugging-port=${remoteDebuggingPort}`]
@@ -192,7 +196,11 @@ async function stopApp() {
   });
 }
 
-function scheduleRestart() {
+function buildIsReady() {
+  return requiredFiles.every((file) => NodeFS.existsSync(NodePath.join(desktopDir, file)));
+}
+
+function scheduleRestart(delay = restartDebounceMs) {
   if (shuttingDown) {
     return;
   }
@@ -206,12 +214,16 @@ function scheduleRestart() {
     restartQueue = restartQueue
       .catch(() => undefined)
       .then(async () => {
+        if (!buildIsReady()) {
+          scheduleRestart(1000);
+          return;
+        }
         await stopApp();
         if (!shuttingDown) {
           startApp();
         }
       });
-  }, restartDebounceMs);
+  }, delay);
 }
 
 function startWatchers() {

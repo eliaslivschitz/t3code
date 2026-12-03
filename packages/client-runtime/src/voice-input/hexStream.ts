@@ -185,10 +185,11 @@ export function openHexLiveStream(input: {
   };
 
   const pump = () => {
-    if (!isReady || closed || inFlight || finishSent) return;
+    if (!isReady || closed || finishSent) return;
     if (!input.canSend()) return fail(translatableError(msg("Voice consent was revoked.")));
 
     if (bufferedBytes > 0) {
+      if (inFlight) return;
       const frame = takeBufferedBytes(buffered, maxFrameBytes);
       bufferedBytes -= frame.byteLength;
       if (frame.byteLength > 0) {
@@ -196,13 +197,12 @@ export function openHexLiveStream(input: {
         stepSentAt = Date.now();
         socket.send(frame);
         armStepTimeout(false);
-        return;
       }
     }
 
-    if (finishing) {
+    // The server processes commands in order, so finish can follow the last audio frame immediately.
+    if (finishing && bufferedBytes === 0) {
       finishSent = true;
-      inFlight = true;
       socket.send(JSON.stringify({ type: "finish" }));
       armStepTimeout(true);
     }
@@ -252,7 +252,7 @@ export function openHexLiveStream(input: {
             throw translatableError(msg("Unexpected speech stream response."));
           }
           inFlight = false;
-          clearTimers();
+          if (!finishSent) clearTimers();
           lastSeq = message.seq;
           const elapsed = Date.now() - stepSentAt;
           input.onUpdate({
@@ -280,7 +280,8 @@ export function openHexLiveStream(input: {
           break;
         }
         case "finished": {
-          if (!finishSent) throw translatableError(msg("Unexpected speech stream response."));
+          if (!finishSent || inFlight)
+            throw translatableError(msg("Unexpected speech stream response."));
           closed = true;
           cleanup();
           const finalSeq = message.seq ?? lastSeq + 1;
@@ -352,7 +353,7 @@ export function openHexLiveStream(input: {
         clearTimeout(paceTimer);
         paceTimer = undefined;
       }
-      if (isReady && !inFlight) {
+      if (isReady) {
         try {
           pump();
         } catch {

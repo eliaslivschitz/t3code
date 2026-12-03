@@ -1,0 +1,387 @@
+import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { EnvironmentId, ProjectId, type ProjectDashboard, type ThreadId } from "@t3tools/contracts";
+import { formatCount, formatUsd } from "@t3tools/shared/usageFormat";
+import { useGT, useLocale, useMessages } from "gt-react-native";
+import { useState, type ReactNode } from "react";
+import { Pressable, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { ProjectFavicon } from "../../components/ProjectFavicon";
+import { AppText } from "../../components/ui/AppText";
+import { ListActionRow } from "../../components/ui/ListActionRow";
+import { ListRowLayout } from "../../components/ui/ListRowLayout";
+import { ListSection } from "../../components/ui/ListSection";
+import { RefreshControl } from "../../components/ui/RefreshControl";
+import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { useProjects } from "../../state/entities";
+import { useEnvironments } from "../../state/environments";
+import { previewEnvironment } from "../../state/preview";
+import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
+import { browserTabTitle, latestBrowserTab } from "../browser/browserTabs";
+import { SettingsScreen } from "../settings/components/SettingsScreen";
+
+function Content({
+  children,
+  refresh,
+}: {
+  readonly children: ReactNode;
+  readonly refresh?: { readonly pending: boolean; readonly run: () => void };
+}) {
+  const insets = useSafeAreaInsets();
+  return (
+    <ScreenScrollView
+      refreshControl={
+        refresh ? (
+          <RefreshControl refreshing={refresh.pending} onRefresh={refresh.run} />
+        ) : undefined
+      }
+      contentInsetAdjustmentBehavior="automatic"
+      contentContainerClassName="gap-6 px-4 pt-4"
+      contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
+    >
+      {children}
+    </ScreenScrollView>
+  );
+}
+
+function Notice({ children }: { readonly children: ReactNode }) {
+  return (
+    <AppText textRole="body" className="px-4 py-3 text-foreground-muted">
+      {children}
+    </AppText>
+  );
+}
+
+export function ProjectDirectoryScreen() {
+  const gt = useGT();
+  const navigation = useNavigation();
+  const projects = useProjects();
+  const { environments, isReady } = useEnvironments();
+  const groups = new Map<EnvironmentId, (typeof projects)[number][]>();
+  for (const project of [...projects].sort((a, b) => a.title.localeCompare(b.title))) {
+    const group = groups.get(project.environmentId);
+    if (group) group.push(project);
+    else groups.set(project.environmentId, [project]);
+  }
+  return (
+    <SettingsScreen title={gt`Projects`}>
+      <Content>
+        {projects.length === 0 ? (
+          <Notice>{isReady ? gt`No projects yet.` : gt`Loading…`}</Notice>
+        ) : null}
+        {Array.from(groups, ([environmentId, members]) => (
+          <ListSection
+            key={environmentId}
+            title={
+              environments.find((env) => env.environmentId === environmentId)?.label ??
+              environmentId
+            }
+          >
+            {members.map((project) => (
+              <ListActionRow
+                key={project.id}
+                label={project.title}
+                description={project.workspaceRoot}
+                leading={
+                  <ProjectFavicon
+                    environmentId={environmentId}
+                    projectTitle={project.title}
+                    workspaceRoot={project.workspaceRoot}
+                    faviconPath={project.faviconPath}
+                    projectIcon={project.projectIcon}
+                    size={22}
+                  />
+                }
+                onPress={() =>
+                  navigation.navigate("ProjectDashboard", { environmentId, projectId: project.id })
+                }
+              />
+            ))}
+          </ListSection>
+        ))}
+      </Content>
+    </SettingsScreen>
+  );
+}
+
+function Disclosure({
+  label,
+  description,
+  expanded,
+  onPress,
+}: {
+  readonly label: string;
+  readonly description?: string;
+  readonly expanded: boolean;
+  readonly onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ expanded }}
+      onPress={onPress}
+      className="active:opacity-70"
+    >
+      <ListRowLayout
+        label={label}
+        {...(description ? { description } : {})}
+        accessory={
+          <SymbolView
+            name={expanded ? "chevron.up" : "chevron.down"}
+            size={15}
+            tintColorClassName="accent-icon-muted"
+          />
+        }
+      />
+    </Pressable>
+  );
+}
+
+function Figures({ rows }: { readonly rows: ReadonlyArray<readonly [string, string]> }) {
+  return (
+    <View className="gap-2 px-4 py-3">
+      {rows.map(([name, value]) => (
+        <View key={name} className="flex-row flex-wrap items-baseline justify-between gap-x-3">
+          <AppText className="shrink text-foreground-muted">{name}</AppText>
+          <AppText className="font-t3-medium text-foreground">{value}</AppText>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+function Usage({ usage }: { readonly usage: ProjectDashboard["usage"] }) {
+  const gt = useGT();
+  const locale = useLocale();
+  const [expanded, setExpanded] = useState(false);
+  const number = (n: number) => formatCount(n, locale);
+  const tokenCount = (value: number | null) =>
+    value !== null && (usage.measuredTurns > 0 || usage.totalTurns === 0)
+      ? number(value)
+      : gt`Unavailable`;
+  const tokens = tokenCount(usage.totalTokens);
+  const currency = (value: number | null) =>
+    value === null ? gt`Unavailable` : formatUsd(value, locale);
+  const cost =
+    usage.estimatedCostUsd !== null && usage.costUsd !== null
+      ? gt`Approximately ${{ amount: currency(usage.costUsd) }}`
+      : currency(usage.costUsd);
+  return (
+    <ListSection>
+      <Disclosure
+        label={gt`Token usage and cost`}
+        description={
+          usage.completeTurns < usage.totalTurns || usage.pricedTurns < usage.totalTurns
+            ? gt`${{ tokens }} tokens · ${{ cost }} (partial data)`
+            : gt`${{ tokens }} tokens · ${{ cost }}`
+        }
+        expanded={expanded}
+        onPress={() => setExpanded(!expanded)}
+      />
+      {expanded ? (
+        <>
+          <Figures
+            rows={[
+              [gt`Input tokens`, tokenCount(usage.inputTokens)],
+              [gt`Output tokens`, tokenCount(usage.outputTokens)],
+              [gt`Cached input`, tokenCount(usage.cachedInputTokens)],
+              [gt`Cache creation`, tokenCount(usage.cacheCreationTokens)],
+              [gt`Reasoning tokens`, tokenCount(usage.reasoningTokens)],
+              [gt`Reported cost`, currency(usage.reportedCostUsd)],
+              [gt`Estimated cost`, currency(usage.estimatedCostUsd)],
+            ]}
+          />
+          <Notice>{gt`Complete token data for ${{ complete: number(usage.completeTurns) }} of ${{ total: number(usage.totalTurns) }} turns. Cost available for ${{ priced: number(usage.pricedTurns) }}.`}</Notice>
+        </>
+      ) : null}
+    </ListSection>
+  );
+}
+
+function Hours({ hours }: { readonly hours: ProjectDashboard["hours"] }) {
+  const gt = useGT();
+  function elapsed(ms: number) {
+    const total = Math.floor(ms / 60_000);
+    return gt`${{ hours: Math.floor(total / 60) }}h ${{ minutes: total % 60 }}m`;
+  }
+  return (
+    <Figures
+      rows={[
+        [gt`Daily span`, elapsed(hours.dailySpanMs)],
+        [gt`Thread union`, elapsed(hours.threadUnionMs)],
+        [gt`30-minute sessions`, elapsed(hours.sessionMs)],
+      ]}
+    />
+  );
+}
+
+function ThreadPreview({
+  environmentId,
+  threadId,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const navigation = useNavigation();
+  const preview = useEnvironmentQuery(
+    previewEnvironment.list({ environmentId, input: { threadId } }),
+  );
+  const tab = latestBrowserTab(
+    preview.data?.sessions.filter((tab) => tab.runtime === "server") ?? [],
+  );
+  if (!tab)
+    return (
+      <Notice>
+        {preview.error ?? (preview.data ? gt`No open browser preview.` : gt`Loading…`)}
+      </Notice>
+    );
+  return (
+    <ListActionRow
+      icon="safari"
+      label={gt`Open browser preview`}
+      description={browserTabTitle(tab, m)}
+      onPress={() =>
+        navigation.navigate("ThreadBrowserPreview", { environmentId, threadId, tabId: tab.tabId })
+      }
+    />
+  );
+}
+
+function Dashboard({
+  environmentId,
+  projectId,
+  title,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly title: string;
+}) {
+  const gt = useGT();
+  const navigation = useNavigation();
+  const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const dashboard = useEnvironmentQuery(
+    serverEnvironment.projectDashboard({ environmentId, input: { projectId, timeZone } }),
+  );
+  const taskList = useEnvironmentQuery(
+    serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
+  );
+  const tasks = taskList.data?.tasks.filter((t) => t.projectId === projectId);
+  const [selected, setSelected] = useState<ThreadId | null>(null);
+  const [limit, setLimit] = useState(25);
+  const data = dashboard.data;
+  return (
+    <SettingsScreen
+      title={title}
+      refresh={{
+        accessibilityLabel: gt`Refresh`,
+        disabled: dashboard.isPending,
+        onPress: dashboard.refresh,
+      }}
+    >
+      <Content refresh={{ pending: dashboard.isPending, run: dashboard.refresh }}>
+        {dashboard.error ? (
+          <ListActionRow
+            label={gt`Retry`}
+            description={dashboard.error}
+            onPress={dashboard.refresh}
+          />
+        ) : null}
+        {!data && !dashboard.error ? <Notice>{gt`Loading…`}</Notice> : null}
+        {data ? (
+          <>
+            <Usage usage={data.usage} />
+            <ListSection
+              title={gt`Estimated development time`}
+              footer={gt`Based on message activity in ${{ timeZone }}.`}
+            >
+              <Hours hours={data.hours} />
+            </ListSection>
+          </>
+        ) : null}
+        <ListSection title={gt`Scheduled tasks`}>
+          {taskList.error ? (
+            <ListActionRow
+              label={gt`Retry`}
+              description={taskList.error}
+              onPress={taskList.refresh}
+            />
+          ) : !tasks ? (
+            <Notice>{gt`Loading tasks…`}</Notice>
+          ) : tasks.length === 0 ? (
+            <Notice>{gt`No tasks in this project.`}</Notice>
+          ) : (
+            tasks.map((task) => (
+              <ListRowLayout
+                key={task.id}
+                label={task.title}
+                detail={task.enabled ? gt`Enabled` : gt`Paused`}
+              />
+            ))
+          )}
+        </ListSection>
+        {data ? (
+          <ListSection title={gt`Threads`}>
+            {data.threads.length === 0 ? (
+              <Notice>{gt`No threads yet.`}</Notice>
+            ) : (
+              data.threads.slice(0, limit).map((thread) => (
+                <View key={thread.threadId} className="border-t border-border-subtle">
+                  <Disclosure
+                    label={thread.title}
+                    description={thread.archivedAt ? gt`Archived` : undefined}
+                    expanded={selected === thread.threadId}
+                    onPress={() =>
+                      setSelected(selected === thread.threadId ? null : thread.threadId)
+                    }
+                  />
+                  {selected === thread.threadId ? (
+                    <>
+                      <Hours hours={thread.hours} />
+                      <Usage usage={thread.usage} />
+                      <ListActionRow
+                        label={gt`Open thread`}
+                        onPress={() =>
+                          navigation.dispatch(
+                            StackActions.push("Thread", {
+                              environmentId,
+                              threadId: thread.threadId,
+                            }),
+                          )
+                        }
+                      />
+                      <ThreadPreview threadId={thread.threadId} environmentId={environmentId} />
+                    </>
+                  ) : null}
+                </View>
+              ))
+            )}
+            {data.threads.length > limit ? (
+              <ListActionRow label={gt`Show more threads`} onPress={() => setLimit(limit + 25)} />
+            ) : null}
+          </ListSection>
+        ) : null}
+      </Content>
+    </SettingsScreen>
+  );
+}
+
+export function ProjectDashboardScreen({
+  route,
+}: StaticScreenProps<{ readonly environmentId: string; readonly projectId: string }>) {
+  const gt = useGT();
+  const { environmentId, projectId } = route.params;
+  const project = useProjects().find(
+    (p) => p.id === projectId && p.environmentId === environmentId,
+  );
+  return (
+    <Dashboard
+      key={JSON.stringify([environmentId, projectId])}
+      environmentId={EnvironmentId.make(environmentId)}
+      projectId={ProjectId.make(projectId)}
+      title={project?.title ?? gt`Project dashboard`}
+    />
+  );
+}

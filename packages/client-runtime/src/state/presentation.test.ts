@@ -54,6 +54,26 @@ function harness() {
 }
 
 describe("environment summary subscriptions", () => {
+  it("uses the reported machine name for a saved loopback label", () => {
+    const h = harness();
+    try {
+      h.registry.set(h.catalog, {
+        isReady: true,
+        entries: new Map([[FIRST, entry(FIRST, "localhost")]]),
+      });
+      const current = config();
+      h.registry.set(h.configs(FIRST), {
+        ...current,
+        environment: { ...current.environment, environmentId: FIRST, label: "Studio" },
+      });
+      expect(
+        h.registry.get(h.full.presentationsWithProvidersAtom).get(FIRST)?.entry.target.label,
+      ).toBe("Studio");
+    } finally {
+      h.registry.dispose();
+    }
+  });
+
   it("tracks loaded configs across environments, config loss and removal", () => {
     const h = harness();
     const stop = h.registry.subscribe(h.pullRequestsSupportedAtom, () => {});

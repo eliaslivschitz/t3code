@@ -12,6 +12,7 @@ import { ArrowRightIcon, ClockAlertIcon, PlusIcon, TriangleAlertIcon, XIcon } fr
 import { LegendList } from "@legendapp/list/react";
 import { type ReactNode, useRef, useState } from "react";
 
+import { MemoryServiceSettings } from "./MemoryServiceSettings";
 import { environmentCatalog } from "~/connection/catalog";
 import { cn } from "~/lib/utils";
 import type { EnvironmentPresentation } from "~/state/environments";
@@ -795,6 +796,11 @@ function NodeDetails({
           />
         ) : null)}
       <div className={cn(SECTION, "space-y-3 border-t border-border/60")}>
+        {environment &&
+          node.phase === "connected" &&
+          environment.serverConfig?.settings.mcpServers && (
+            <MemoryServiceSettings key={environment.environmentId} environment={environment} />
+          )}
         {environment && saved !== null ? <Reconnect environment={environment} /> : null}
         {note ? <p className="max-w-2xl text-muted-foreground">{note}</p> : null}
         <LinkList

@@ -94,9 +94,23 @@ export type McpHttpTransport = typeof McpHttpTransport.Type;
 export const McpServerTransport = Schema.Union([McpStdioTransport, McpHttpTransport]);
 export type McpServerTransport = typeof McpServerTransport.Type;
 
+const McpSettingsUrl = TrimmedNonEmptyString.check(
+  Schema.makeFilter((value: string) => {
+    try {
+      const parsed = new URL(value);
+      return parsed.protocol === "http:" || parsed.protocol === "https:"
+        ? true
+        : "Settings URL must use http:// or https://.";
+    } catch {
+      return "Settings URL must be a valid http:// or https:// URL.";
+    }
+  }),
+);
+
 export const McpServerConfig = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   transport: McpServerTransport,
+  settingsUrl: Schema.optionalKey(McpSettingsUrl),
 });
 export type McpServerConfig = typeof McpServerConfig.Type;
 
@@ -108,6 +122,7 @@ export type McpServerConfig = typeof McpServerConfig.Type;
 export const McpServerProjectOverride = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   transport: Schema.optionalKey(McpServerTransport),
+  settingsUrl: Schema.optionalKey(McpSettingsUrl),
 });
 export type McpServerProjectOverride = typeof McpServerProjectOverride.Type;
 
@@ -216,3 +231,69 @@ export class AgentToolsListError extends Schema.TaggedError<AgentToolsListError>
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}
+
+// ── T3-managed MCP OAuth ──────────────────────────────────────────────
+
+export const McpServerOAuthStatusEntry = Schema.Struct({
+  name: McpServerName,
+  connected: Schema.Boolean,
+  needsReauth: Schema.optionalKey(Schema.Boolean),
+  connectedAt: Schema.NullOr(Schema.String),
+  expiresAt: Schema.NullOr(Schema.String),
+  hasRefreshToken: Schema.Boolean,
+  scope: Schema.NullOr(Schema.String),
+});
+export type McpServerOAuthStatusEntry = typeof McpServerOAuthStatusEntry.Type;
+
+export const McpServerOAuthStatusInput = Schema.Struct({
+  projectId: Schema.optional(ProjectId),
+});
+export type McpServerOAuthStatusInput = typeof McpServerOAuthStatusInput.Type;
+
+export const McpServerOAuthStatusResult = Schema.Struct({
+  servers: Schema.Array(McpServerOAuthStatusEntry),
+});
+export type McpServerOAuthStatusResult = typeof McpServerOAuthStatusResult.Type;
+
+export const McpServerOAuthStartInput = Schema.Struct({
+  name: McpServerName,
+  projectId: Schema.optional(ProjectId),
+});
+export type McpServerOAuthStartInput = typeof McpServerOAuthStartInput.Type;
+
+export const McpServerOAuthStartResult = Schema.Struct({
+  authorizationUrl: Schema.String,
+  redirectUri: Schema.String,
+  state: Schema.String,
+});
+export type McpServerOAuthStartResult = typeof McpServerOAuthStartResult.Type;
+
+export const McpServerOAuthCompleteInput = Schema.Struct({
+  name: McpServerName,
+  projectId: Schema.optional(ProjectId),
+  callbackUrl: TrimmedNonEmptyString,
+});
+export type McpServerOAuthCompleteInput = typeof McpServerOAuthCompleteInput.Type;
+
+export const McpServerOAuthCompleteResult = Schema.Struct({
+  status: McpServerOAuthStatusEntry,
+});
+export type McpServerOAuthCompleteResult = typeof McpServerOAuthCompleteResult.Type;
+
+export const McpServerOAuthDisconnectInput = Schema.Struct({
+  name: McpServerName,
+  projectId: Schema.optional(ProjectId),
+});
+export type McpServerOAuthDisconnectInput = typeof McpServerOAuthDisconnectInput.Type;
+
+export class McpServerOAuthError extends Schema.TaggedError<McpServerOAuthError>()(
+  "McpServerOAuthError",
+  {
+    server: Schema.String,
+    detail: Schema.String,
+  },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
