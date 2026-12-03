@@ -638,7 +638,7 @@ it.effect(
 
       const scope = McpInvocationContext.McpInvocationContext.of({
         environmentId: envId,
-        issuedAt: "2026-12-03T12:00:00.000Z",
+        issuedAt: Date.UTC(2026, 11, 3, 12, 0, 0),
         requestNamespace: "test",
         client: undefined,
         thread: {
