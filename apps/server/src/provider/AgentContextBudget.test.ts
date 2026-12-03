@@ -22,6 +22,7 @@ import { HostResources } from "../resourceTelemetry/HostResources.ts";
 import { TaskFolders } from "../workspace/TaskFolders.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import { OnDemandMcpServers } from "../mcp/OnDemandMcpServers.ts";
 import { PhoneBridgeBroker } from "../mcp/PhoneBridgeBroker.ts";
 import { PreviewAutomationBroker } from "../mcp/PreviewAutomationBroker.ts";
 import {
@@ -78,6 +79,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(IssueService)({}),
   Layer.mock(ManagedProjectFolders)({ namedProjectsRoot: "" }),
   Layer.mock(McpProviderSessions)({}),
+  Layer.mock(OnDemandMcpServers)({}),
   ThreadViewers.layer,
   Layer.mock(OrchestratorV2)({}),
   Layer.mock(PeerForwarding)({}),

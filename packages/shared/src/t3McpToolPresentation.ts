@@ -431,6 +431,15 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     ["Update", "Updating", "Updated", "environment preferences"],
     "environment-update",
   ),
+  t3_mcp_servers_list: tool(
+    ["List", "Listing", "Listed", "available MCP servers"],
+    "environment-read",
+  ),
+  t3_mcp_tools_list: tool(
+    ["Inspect", "Inspecting", "Inspected", "MCP server tools"],
+    "environment-read",
+  ),
+  t3_mcp_tool_call: tool(["Run", "Running", "Ran", "an on-demand MCP tool"], "environment-update"),
   t3_theme_read: tool(["Read", "Reading", "Read", "themes"], "theme-read"),
   t3_theme_set: tool(["Set", "Setting", "Set", "the theme"], "theme-set"),
   t3_thread_launch: tool(["Launch", "Launching", "Launched", "a project thread"], "thread-create"),

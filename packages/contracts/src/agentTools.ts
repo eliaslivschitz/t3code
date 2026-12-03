@@ -107,8 +107,34 @@ const McpSettingsUrl = TrimmedNonEmptyString.check(
   }),
 );
 
+export const McpServerAvailabilityMode = Schema.Literals(["always", "on-demand", "off"]);
+export type McpServerAvailabilityMode = typeof McpServerAvailabilityMode.Type;
+
+export function resolveMcpServerAvailability(entry: {
+  readonly enabled: boolean;
+  readonly onDemand?: boolean | undefined;
+}): McpServerAvailabilityMode {
+  if (entry.enabled) return "always";
+  return entry.onDemand === true ? "on-demand" : "off";
+}
+
+export function mcpServerAvailabilityFields(
+  mode: McpServerAvailabilityMode,
+): { readonly enabled: true } | { readonly enabled: false; readonly onDemand?: true } {
+  switch (mode) {
+    case "always":
+      return { enabled: true };
+    case "on-demand":
+      return { enabled: false, onDemand: true };
+    case "off":
+      return { enabled: false };
+  }
+}
+
 export const McpServerConfig = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** When `enabled` is false, allows agents to discover and invoke this server on demand via T3. */
+  onDemand: Schema.optionalKey(Schema.Boolean),
   transport: McpServerTransport,
   settingsUrl: Schema.optionalKey(McpSettingsUrl),
 });
@@ -117,10 +143,11 @@ export type McpServerConfig = typeof McpServerConfig.Type;
 /**
  * One server in a project's overrides. With a transport it adds a server to
  * the project, or replaces the environment's server of the same name. Without
- * one it only switches the inherited server on or off for the project.
+ * one it only switches the inherited server's availability for the project.
  */
 export const McpServerProjectOverride = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  onDemand: Schema.optionalKey(Schema.Boolean),
   transport: Schema.optionalKey(McpServerTransport),
   settingsUrl: Schema.optionalKey(McpSettingsUrl),
 });
@@ -149,14 +176,17 @@ export type DisabledSkills = typeof DisabledSkills.Type;
 export const DisabledSkillsProjectOverride = Schema.Record(TrimmedNonEmptyString, Schema.Boolean);
 export type DisabledSkillsProjectOverride = typeof DisabledSkillsProjectOverride.Type;
 
+export const McpServerThreadOverride = Schema.Union([Schema.Boolean, Schema.Literal("on-demand")]);
+export type McpServerThreadOverride = typeof McpServerThreadOverride.Type;
+
 /**
- * A thread's own switches, by name. `true` turns a server or skill on for the
- * thread even where settings have it off; `false` turns it off. An absent
- * name follows settings, and a name this environment doesn't define is
+ * A thread's own switches, by name. `true` attaches a server natively for the
+ * thread; `"on-demand"` allows on-demand access; `false` turns it off. An
+ * absent name follows settings, and a name this environment doesn't define is
  * skipped: a thread switches servers, it never defines one.
  */
 export const ThreadToolOverrides = Schema.Struct({
-  mcpServers: Schema.optionalKey(Schema.Record(TrimmedNonEmptyString, Schema.Boolean)),
+  mcpServers: Schema.optionalKey(Schema.Record(TrimmedNonEmptyString, McpServerThreadOverride)),
   skills: Schema.optionalKey(Schema.Record(TrimmedNonEmptyString, Schema.Boolean)),
 });
 export type ThreadToolOverrides = typeof ThreadToolOverrides.Type;
@@ -205,6 +235,10 @@ export const AgentToolsMcpServer = Schema.Struct({
   settingsEnabled: Schema.Boolean,
   /** On for the thread's sessions. */
   enabled: Schema.Boolean,
+  /** Effective availability before thread overrides apply. */
+  settingsAvailability: Schema.optionalKey(McpServerAvailabilityMode),
+  /** Effective availability for the thread's sessions. */
+  availability: Schema.optionalKey(McpServerAvailabilityMode),
 });
 export type AgentToolsMcpServer = typeof AgentToolsMcpServer.Type;
 

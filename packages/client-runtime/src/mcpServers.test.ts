@@ -4,9 +4,11 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  buildEnvironmentMcpServerAvailabilityPatch,
   buildEnvironmentMcpServerRemovePatch,
   buildEnvironmentMcpServerSavePatch,
   buildEnvironmentMcpServerTogglePatch,
+  buildProjectMcpServerAvailabilityPatch,
   buildProjectMcpServerRemovePatch,
   buildProjectMcpServerSavePatch,
   buildProjectMcpServerTogglePatch,
@@ -242,8 +244,26 @@ describe("mcpServers", () => {
         source: "overridden",
         overridesTransport: false,
         inheritedEnabled: true,
+        inheritedAvailability: "always",
       },
     ]);
+
+    expect(buildEnvironmentMcpServerAvailabilityPatch(lovable, baseConfig, "on-demand")).toEqual({
+      mcpServers: { lovable: { ...baseConfig, enabled: false, onDemand: true } },
+    });
+    expect(
+      buildProjectMcpServerAvailabilityPatch(
+        {
+          mcpServers: { [lovable]: { ...baseConfig, enabled: false, onDemand: true } },
+          projectSettingsOverrides: {},
+        },
+        projectId,
+        lovable,
+        "on-demand",
+      ),
+    ).toEqual({
+      projectSettingsOverrides: { [projectId]: null },
+    });
 
     // Toggling back to match environment drops the redundant override and clears empty project entry.
     const restored = buildProjectMcpServerTogglePatch(withOverride, projectId, lovable, true);

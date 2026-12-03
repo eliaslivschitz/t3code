@@ -64,6 +64,8 @@ describe("listAgentTools", () => {
         definedBy: "settings",
         settingsEnabled: true,
         enabled: false,
+        settingsAvailability: "always",
+        availability: "off",
       },
       {
         name: "github",
@@ -71,6 +73,8 @@ describe("listAgentTools", () => {
         definedBy: "settings",
         settingsEnabled: false,
         enabled: true,
+        settingsAvailability: "off",
+        availability: "always",
       },
       {
         name: "tracker",
@@ -78,6 +82,8 @@ describe("listAgentTools", () => {
         definedBy: "project",
         settingsEnabled: true,
         enabled: true,
+        settingsAvailability: "always",
+        availability: "always",
       },
     ]);
     // Skills are one row per name across providers; one a provider turned off is not offered.

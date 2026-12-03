@@ -1,6 +1,7 @@
 import {
   type DisabledSkills,
   type DisabledSkillsProjectOverride,
+  mcpServerAvailabilityFields,
   type McpServerConfig,
   type McpServerProjectOverrides,
   type McpServers,
@@ -11,6 +12,7 @@ import {
   type ProjectId,
   type ProjectScopedServerSettingKey,
   type ProjectSettingsOverrides,
+  resolveMcpServerAvailability,
   resolveProjectProviderInstanceEnabled,
   resolveTextGenerationSelectionEnabled,
   type ResolvedServerSettings,
@@ -213,9 +215,10 @@ function mergeProjectMcpServers(
   if (project === undefined) return environment;
   const merged: Record<string, McpServerConfig> = { ...environment };
   for (const [name, entry] of Object.entries(project)) {
+    const availability = mcpServerAvailabilityFields(resolveMcpServerAvailability(entry));
     if (entry.transport !== undefined) {
       merged[name] = {
-        enabled: entry.enabled,
+        ...availability,
         transport: entry.transport,
         ...(entry.settingsUrl === undefined ? {} : { settingsUrl: entry.settingsUrl }),
       };
@@ -223,9 +226,11 @@ function mergeProjectMcpServers(
     }
     const inherited = Object.hasOwn(environment, name) ? environment[name] : undefined;
     if (inherited !== undefined) {
+      // Explicit project override replaces inherited availability (including clearing onDemand).
+      const { onDemand: _inheritedOnDemand, ...rest } = inherited;
       merged[name] = {
-        ...inherited,
-        enabled: entry.enabled,
+        ...rest,
+        ...availability,
         ...(entry.settingsUrl === undefined ? {} : { settingsUrl: entry.settingsUrl }),
       };
     }

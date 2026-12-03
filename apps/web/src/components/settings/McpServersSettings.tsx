@@ -1,10 +1,10 @@
 import {
+  buildEnvironmentMcpServerAvailabilityPatch,
   buildEnvironmentMcpServerRemovePatch,
   buildEnvironmentMcpServerSavePatch,
-  buildEnvironmentMcpServerTogglePatch,
+  buildProjectMcpServerAvailabilityPatch,
   buildProjectMcpServerRemovePatch,
   buildProjectMcpServerSavePatch,
-  buildProjectMcpServerTogglePatch,
   listScopedMcpServers,
   resolveMcpServerSettingsLink,
   type ScopedMcpServerRow,
@@ -12,11 +12,13 @@ import {
 import {
   AuthSettingsWriteScope,
   isManagedSettingPath,
+  type McpServerAvailabilityMode,
   mcpServerTransportSummary,
   type McpServerConfig,
   type McpServerName,
   type McpServerOAuthStatusEntry,
   type ProjectId,
+  resolveMcpServerAvailability,
 } from "@t3tools/contracts";
 import {
   ArrowLeftIcon,
@@ -48,7 +50,7 @@ import {
 } from "../ui/alert-dialog";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { Switch } from "../ui/switch";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { toastManager } from "../ui/toast";
 import { McpServerDialog } from "./McpServerDialog";
 import { McpServerOAuthDialog } from "./McpServerOAuthDialog";
@@ -165,11 +167,18 @@ function EnvironmentMcpServers({
       ? null
       : (rows.find((row) => row.name === selectedServerName) ?? null);
 
-  const handleToggle = (row: ScopedMcpServerRow, enabled: boolean) => {
+  const handleAvailabilityChange = (
+    row: ScopedMcpServerRow,
+    availability: McpServerAvailabilityMode,
+  ) => {
     if (projectId === null) {
-      updateSettings(buildEnvironmentMcpServerTogglePatch(row.name, row.config, enabled));
+      updateSettings(
+        buildEnvironmentMcpServerAvailabilityPatch(row.name, row.config, availability),
+      );
     } else {
-      updateSettings(buildProjectMcpServerTogglePatch(settingsSlice, projectId, row.name, enabled));
+      updateSettings(
+        buildProjectMcpServerAvailabilityPatch(settingsSlice, projectId, row.name, availability),
+      );
     }
   };
 
@@ -248,7 +257,9 @@ function EnvironmentMcpServers({
           canManageServers={canManageServers}
           permissions={rowPermissions(selectedRow)}
           onBack={() => setSelectedServerName(null)}
-          onToggle={(enabled) => handleToggle(selectedRow, enabled)}
+          onAvailabilityChange={(availability) =>
+            handleAvailabilityChange(selectedRow, availability)
+          }
           onEdit={() =>
             setDialog({
               mode: "edit",
@@ -317,6 +328,7 @@ function EnvironmentMcpServers({
           ) : (
             rows.map((row) => {
               const { canToggleRow } = rowPermissions(row);
+              const availability = resolveMcpServerAvailability(row.config);
               const summary = mcpServerTransportSummary(row.config.transport);
               const isHttp = row.config.transport.type === "http";
               const oauthStatus = isHttp ? oauthByServer.get(row.name) : undefined;
@@ -337,6 +349,11 @@ function EnvironmentMcpServers({
                       <Badge variant="outline" size="sm">
                         {isHttp ? "HTTP" : "stdio"}
                       </Badge>
+                      {availability === "on-demand" ? (
+                        <Badge variant="secondary" size="sm">
+                          <T>On demand</T>
+                        </Badge>
+                      ) : null}
                       {oauthConnected ? (
                         <Badge variant="success" size="sm">
                           <T>Connected</T>
@@ -370,12 +387,34 @@ function EnvironmentMcpServers({
                   }
                   control={
                     <div className="flex items-center gap-2">
-                      <Switch
-                        aria-label={gt`Enable ${{ name: row.name }}`}
-                        checked={row.config.enabled}
+                      <Select
+                        value={availability}
                         disabled={!canToggleRow}
-                        onCheckedChange={(enabled) => handleToggle(row, enabled)}
-                      />
+                        onValueChange={(value) => {
+                          if (value === "always" || value === "on-demand" || value === "off") {
+                            handleAvailabilityChange(row, value);
+                          }
+                        }}
+                      >
+                        <SelectTrigger
+                          size="sm"
+                          className="w-32"
+                          aria-label={gt`Availability for ${{ name: row.name }}`}
+                        >
+                          <SelectValue>
+                            {availability === "always"
+                              ? gt`Always`
+                              : availability === "on-demand"
+                                ? gt`On demand`
+                                : gt`Off`}
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectPopup>
+                          <SelectItem value="always">{gt`Always`}</SelectItem>
+                          <SelectItem value="on-demand">{gt`On demand`}</SelectItem>
+                          <SelectItem value="off">{gt`Off`}</SelectItem>
+                        </SelectPopup>
+                      </Select>
                       <Button
                         size="xs"
                         variant="ghost"
@@ -433,7 +472,7 @@ function McpServerDetailView({
   canManageServers,
   permissions,
   onBack,
-  onToggle,
+  onAvailabilityChange,
   onEdit,
   onConnect,
   onOpenSettingsUrl,
@@ -456,7 +495,7 @@ function McpServerDetailView({
     readonly canRemoveRow: boolean;
   };
   readonly onBack: () => void;
-  readonly onToggle: (enabled: boolean) => void;
+  readonly onAvailabilityChange: (availability: McpServerAvailabilityMode) => void;
   readonly onEdit: () => void;
   readonly onConnect: () => void;
   readonly onOpenSettingsUrl: (url: string) => void;
@@ -467,6 +506,7 @@ function McpServerDetailView({
   const gt = useGT();
   const { copyToClipboard, isCopied } = useCopyToClipboard();
   const isHttp = row.config.transport.type === "http";
+  const availability = resolveMcpServerAvailability(row.config);
   const summary = mcpServerTransportSummary(row.config.transport);
   const hasManualAuthHeader =
     row.config.transport.type === "http" &&
@@ -518,15 +558,37 @@ function McpServerDetailView({
 
       <SettingsSection title={gt`Status`}>
         <SettingsRow
-          title={gt`Enabled`}
-          description={gt`Include ${{ name: row.name }} in new or restarted agent sessions on ${{ scope: scopeLabel }}.`}
+          title={gt`Availability`}
+          description={gt`Always attaches ${{ name: row.name }} to every session on ${{ scope: scopeLabel }}. On demand lets agents discover and call its tools when needed without loading it up front.`}
           control={
-            <Switch
-              aria-label={gt`Enable ${{ name: row.name }}`}
-              checked={row.config.enabled}
+            <Select
+              value={availability}
               disabled={!permissions.canToggleRow}
-              onCheckedChange={onToggle}
-            />
+              onValueChange={(value) => {
+                if (value === "always" || value === "on-demand" || value === "off") {
+                  onAvailabilityChange(value);
+                }
+              }}
+            >
+              <SelectTrigger
+                size="sm"
+                className="w-36"
+                aria-label={gt`Availability for ${{ name: row.name }}`}
+              >
+                <SelectValue>
+                  {availability === "always"
+                    ? gt`Always`
+                    : availability === "on-demand"
+                      ? gt`On demand`
+                      : gt`Off`}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                <SelectItem value="always">{gt`Always`}</SelectItem>
+                <SelectItem value="on-demand">{gt`On demand`}</SelectItem>
+                <SelectItem value="off">{gt`Off`}</SelectItem>
+              </SelectPopup>
+            </Select>
           }
         />
         {permissions.canResetOverride ? (

@@ -1,4 +1,6 @@
 import {
+  mcpServerAvailabilityFields,
+  type McpServerAvailabilityMode,
   McpServerName,
   type McpServerConfig,
   type McpServerOAuth,
@@ -7,6 +9,7 @@ import {
   type McpServerVariable,
   type ProjectId,
   type ProjectSettingsOverrides,
+  resolveMcpServerAvailability,
   type ServerSettings,
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
@@ -31,6 +34,7 @@ export interface McpServerVariableDraft {
 export interface McpServerDraft {
   readonly name: string;
   readonly enabled: boolean;
+  readonly onDemand?: boolean;
   readonly settingsUrl: string;
   readonly transportType: "http" | "stdio";
   readonly url: string;
@@ -106,6 +110,7 @@ export interface ScopedMcpServerRow {
   readonly source: "environment" | "project" | "overridden";
   readonly overridesTransport: boolean;
   readonly inheritedEnabled?: boolean;
+  readonly inheritedAvailability?: McpServerAvailabilityMode;
 }
 
 let nextDraftRowId = 1;
@@ -128,6 +133,7 @@ export function emptyMcpServerDraft(transportType: "http" | "stdio" = "http"): M
   return {
     name: "",
     enabled: true,
+    onDemand: false,
     settingsUrl: "",
     transportType,
     url: "",
@@ -164,6 +170,7 @@ export function draftFromMcpServer(name: McpServerName, config: McpServerConfig)
     return {
       name,
       enabled: config.enabled,
+      onDemand: !config.enabled && config.onDemand === true,
       settingsUrl: config.settingsUrl ?? "",
       transportType: "http",
       url: config.transport.url,
@@ -181,6 +188,7 @@ export function draftFromMcpServer(name: McpServerName, config: McpServerConfig)
   return {
     name,
     enabled: config.enabled,
+    onDemand: !config.enabled && config.onDemand === true,
     settingsUrl: config.settingsUrl ?? "",
     transportType: "stdio",
     url: "",
@@ -360,10 +368,11 @@ export function mcpServerFromDraft(
       };
     }
 
+    const availability = mcpServerAvailabilityFields(resolveMcpServerAvailability(draft));
     return Result.succeed({
       name: decodedName,
       config: {
-        enabled: draft.enabled,
+        ...availability,
         ...(validSettingsUrl === null ? {} : { settingsUrl: validSettingsUrl }),
         transport: {
           type: "http",
@@ -400,10 +409,11 @@ export function mcpServerFromDraft(
     });
   }
 
+  const availability = mcpServerAvailabilityFields(resolveMcpServerAvailability(draft));
   return Result.succeed({
     name: decodedName,
     config: {
-      enabled: draft.enabled,
+      ...availability,
       ...(validSettingsUrl === null ? {} : { settingsUrl: validSettingsUrl }),
       transport: {
         type: "stdio",
@@ -448,25 +458,29 @@ export function listScopedMcpServers(
         source: "environment",
         overridesTransport: false,
         inheritedEnabled: inherited.enabled,
+        inheritedAvailability: resolveMcpServerAvailability(inherited),
       });
     } else if (inherited !== undefined && override !== undefined) {
       const settingsUrl = override.settingsUrl ?? inherited.settingsUrl;
+      const availability = mcpServerAvailabilityFields(resolveMcpServerAvailability(override));
       rows.push({
         name,
         config: {
-          enabled: override.enabled,
+          ...availability,
           ...(settingsUrl === undefined ? {} : { settingsUrl }),
           transport: override.transport ?? inherited.transport,
         },
         source: "overridden",
         overridesTransport: override.transport !== undefined,
         inheritedEnabled: inherited.enabled,
+        inheritedAvailability: resolveMcpServerAvailability(inherited),
       });
     } else if (override?.transport !== undefined) {
+      const availability = mcpServerAvailabilityFields(resolveMcpServerAvailability(override));
       rows.push({
         name,
         config: {
-          enabled: override.enabled,
+          ...availability,
           ...(override.settingsUrl === undefined ? {} : { settingsUrl: override.settingsUrl }),
           transport: override.transport,
         },
@@ -496,12 +510,21 @@ export function buildEnvironmentMcpServerRemovePatch(name: McpServerName): Serve
   return { mcpServers: { [name]: null } };
 }
 
+export function buildEnvironmentMcpServerAvailabilityPatch(
+  name: McpServerName,
+  existing: McpServerConfig,
+  availability: McpServerAvailabilityMode,
+): ServerSettingsPatch {
+  const { onDemand: _omitOnDemand, ...rest } = existing;
+  return { mcpServers: { [name]: { ...rest, ...mcpServerAvailabilityFields(availability) } } };
+}
+
 export function buildEnvironmentMcpServerTogglePatch(
   name: McpServerName,
   existing: McpServerConfig,
   enabled: boolean,
 ): ServerSettingsPatch {
-  return { mcpServers: { [name]: { ...existing, enabled } } };
+  return buildEnvironmentMcpServerAvailabilityPatch(name, existing, enabled ? "always" : "off");
 }
 
 function buildProjectMcpOverridesPatch(
@@ -526,11 +549,11 @@ function buildProjectMcpOverridesPatch(
   };
 }
 
-export function buildProjectMcpServerTogglePatch(
+export function buildProjectMcpServerAvailabilityPatch(
   settings: Pick<ServerSettings, "mcpServers" | "projectSettingsOverrides">,
   projectId: ProjectId,
   name: McpServerName,
-  enabled: boolean,
+  availability: McpServerAvailabilityMode,
 ): ServerSettingsPatch {
   const inherited = Object.hasOwn(settings.mcpServers, name)
     ? settings.mcpServers[name]
@@ -539,14 +562,30 @@ export function buildProjectMcpServerTogglePatch(
     ...settings.projectSettingsOverrides[projectId]?.mcpServers,
   };
   const existingOverride = current[name];
+  const fields = mcpServerAvailabilityFields(availability);
   if (existingOverride?.transport !== undefined || existingOverride?.settingsUrl !== undefined) {
-    current[name] = { ...existingOverride, enabled };
-  } else if (inherited !== undefined && inherited.enabled === enabled) {
+    const { onDemand: _omitOnDemand, ...rest } = existingOverride;
+    current[name] = { ...rest, ...fields };
+  } else if (inherited !== undefined && resolveMcpServerAvailability(inherited) === availability) {
     delete current[name];
   } else {
-    current[name] = { enabled };
+    current[name] = fields;
   }
   return buildProjectMcpOverridesPatch(settings, projectId, current);
+}
+
+export function buildProjectMcpServerTogglePatch(
+  settings: Pick<ServerSettings, "mcpServers" | "projectSettingsOverrides">,
+  projectId: ProjectId,
+  name: McpServerName,
+  enabled: boolean,
+): ServerSettingsPatch {
+  return buildProjectMcpServerAvailabilityPatch(
+    settings,
+    projectId,
+    name,
+    enabled ? "always" : "off",
+  );
 }
 
 export function buildProjectMcpServerSavePatch(
@@ -562,7 +601,7 @@ export function buildProjectMcpServerSavePatch(
     delete current[originalName];
   }
   current[entry.name] = {
-    enabled: entry.config.enabled,
+    ...mcpServerAvailabilityFields(resolveMcpServerAvailability(entry.config)),
     ...(entry.config.settingsUrl === undefined ? {} : { settingsUrl: entry.config.settingsUrl }),
     transport: entry.config.transport,
   };

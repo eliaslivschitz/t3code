@@ -55,37 +55,41 @@ function mcpServersView(servers: { readonly [name: string]: McpServerEntry }) {
     );
   return {
     servers: Object.fromEntries(
-      Object.entries(servers).map(([name, { enabled, transport }]) => [
-        name,
-        transport === undefined
-          ? { enabled }
-          : transport.type === "stdio"
-            ? {
-                enabled,
-                command: transport.command,
-                args: transport.args,
-                env: values(transport.env),
-              }
-            : {
-                enabled,
-                url: transport.url,
-                headers: values(transport.headers),
-                ...(transport.oauth === undefined
-                  ? {}
-                  : {
-                      oauth: {
-                        clientId: transport.oauth.clientId,
-                        ...(transport.oauth.clientSecret === undefined
-                          ? {}
-                          : {
-                              clientSecret: transport.oauth.clientSecret.sensitive
-                                ? { stored: transport.oauth.clientSecret.value !== "" }
-                                : transport.oauth.clientSecret.value,
-                            }),
-                      },
-                    }),
-              },
-      ]),
+      Object.entries(servers).map(([name, { enabled, onDemand, transport }]) => {
+        const availability =
+          !enabled && onDemand === true ? { enabled, onDemand: true } : { enabled };
+        return [
+          name,
+          transport === undefined
+            ? availability
+            : transport.type === "stdio"
+              ? {
+                  ...availability,
+                  command: transport.command,
+                  args: transport.args,
+                  env: values(transport.env),
+                }
+              : {
+                  ...availability,
+                  url: transport.url,
+                  headers: values(transport.headers),
+                  ...(transport.oauth === undefined
+                    ? {}
+                    : {
+                        oauth: {
+                          clientId: transport.oauth.clientId,
+                          ...(transport.oauth.clientSecret === undefined
+                            ? {}
+                            : {
+                                clientSecret: transport.oauth.clientSecret.sensitive
+                                  ? { stored: transport.oauth.clientSecret.value !== "" }
+                                  : transport.oauth.clientSecret.value,
+                              }),
+                        },
+                      }),
+                },
+        ];
+      }),
     ),
   };
 }
@@ -96,6 +100,7 @@ type McpValue =
   | { readonly stored: true };
 interface McpServerInput {
   readonly enabled?: boolean;
+  readonly onDemand?: boolean;
   readonly command?: string;
   readonly args?: ReadonlyArray<string>;
   readonly env?: { readonly [name: string]: McpValue };
@@ -200,8 +205,10 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
             ...(clientSecret === undefined ? {} : { clientSecret }),
           },
         };
+  const enabled = server.enabled ?? server.onDemand !== true;
   return {
-    enabled: server.enabled ?? true,
+    enabled,
+    ...(!enabled && server.onDemand === true ? { onDemand: true } : {}),
     ...(existing?.settingsUrl === undefined ? {} : { settingsUrl: existing.settingsUrl }),
     transport:
       server.command === undefined
@@ -215,7 +222,7 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
   } satisfies McpServerConfig;
 });
 
-/** A project's entry: its own server, or with only `enabled`, a switch on the environment's. */
+/** A project's entry: its own server, or with only `enabled`/`onDemand`, a switch on the environment's. */
 const projectServerEntry = Effect.fn("EnvironmentToolkit.projectServerEntry")(function* (
   server: McpServerInput,
   existing: McpServerProjectOverride | undefined,
@@ -227,14 +234,16 @@ const projectServerEntry = Effect.fn("EnvironmentToolkit.projectServerEntry")(fu
   }
   if (server.args !== undefined || server.env !== undefined || server.headers !== undefined) {
     return yield* invalid(
-      "Give `command` or `url`, or only `enabled` to switch the environment's.",
+      "Give `command` or `url`, or only `enabled`/`onDemand` to switch the environment's.",
     );
   }
   if (inherited === undefined) {
     return yield* invalid("The environment has no server by that name to switch.");
   }
+  const enabled = server.enabled ?? server.onDemand !== true;
   return {
-    enabled: server.enabled ?? true,
+    enabled,
+    ...(!enabled && server.onDemand === true ? { onDemand: true } : {}),
     ...(existing?.settingsUrl === undefined ? {} : { settingsUrl: existing.settingsUrl }),
   } satisfies McpServerProjectOverride;
 });

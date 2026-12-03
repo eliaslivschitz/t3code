@@ -2,9 +2,11 @@ import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
+  buildEnvironmentMcpServerAvailabilityPatch,
   buildEnvironmentMcpServerRemovePatch,
   buildEnvironmentMcpServerSavePatch,
-  buildEnvironmentMcpServerTogglePatch,
+  createMcpVariableDraft,
+  type McpServerVariableDraft,
   draftFromMcpServer,
   emptyMcpServerDraft,
   listScopedMcpServers,
@@ -20,7 +22,9 @@ import {
   AuthProvidersManageScope,
   isManagedSettingPath,
   mcpServerTransportSummary,
+  resolveMcpServerAvailability,
   type EnvironmentId,
+  type McpServerAvailabilityMode,
   type McpServerConfig,
   type McpServerName,
   type ServerSettingsPatch,
@@ -36,6 +40,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { ControlPill } from "../../components/ui/ControlPill";
 import * as Dialog from "../../components/ui/Dialog";
 import { ListActionRow } from "../../components/ui/ListActionRow";
+import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { m } from "../../i18n/messages";
@@ -47,7 +52,6 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
-import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 
 function isLoopbackUrl(raw: string): boolean {
@@ -178,7 +182,13 @@ function EnvironmentMcpSection({
           const oauthConnected = oauthEntry?.connected === true;
           const oauthNeedsReauth = oauthEntry?.needsReauth === true;
           const summary = mcpServerTransportSummary(row.config.transport);
-          const statusLabel = row.config.enabled ? gt`On` : gt`Off`;
+          const availability = resolveMcpServerAvailability(row.config);
+          const statusLabel =
+            availability === "always"
+              ? gt`Always`
+              : availability === "on-demand"
+                ? gt`On demand`
+                : gt`Off`;
           const detailParts = [
             transportLabel,
             oauthConnected ? gt`Connected` : oauthNeedsReauth ? gt`Reconnect required` : null,
@@ -442,15 +452,54 @@ export function SettingsMcpServerDetailRouteScreen({
           </Text>
         ) : (
           <>
-            <SettingsSection title={gt`Status`}>
-              <SettingsSwitchRow
-                label={gt`Enabled`}
-                value={config.enabled}
-                disabled={!editable || pending}
-                onValueChange={(enabled) => {
-                  void save(buildEnvironmentMcpServerTogglePatch(serverName, config, enabled));
-                }}
-              />
+            <SettingsSection title={gt`Availability`}>
+              {(
+                [
+                  {
+                    mode: "always" as const,
+                    label: gt`Always`,
+                    description: gt`Attach to every agent session automatically.`,
+                  },
+                  {
+                    mode: "on-demand" as const,
+                    label: gt`On demand`,
+                    description: gt`Let agents discover and call tools when needed.`,
+                  },
+                  {
+                    mode: "off" as const,
+                    label: gt`Off`,
+                    description: gt`Do not attach or allow on-demand calls.`,
+                  },
+                ] satisfies ReadonlyArray<{
+                  readonly mode: McpServerAvailabilityMode;
+                  readonly label: string;
+                  readonly description: string;
+                }>
+              ).map((option, index) => {
+                const selected = resolveMcpServerAvailability(config) === option.mode;
+                return (
+                  <View
+                    key={option.mode}
+                    className={index > 0 ? "border-t border-border-subtle" : undefined}
+                  >
+                    <ListActionRow
+                      icon={selected ? "checkmark.circle.fill" : "circle"}
+                      label={option.label}
+                      description={option.description}
+                      disabled={!editable || pending || selected}
+                      onPress={() => {
+                        void save(
+                          buildEnvironmentMcpServerAvailabilityPatch(
+                            serverName,
+                            config,
+                            option.mode,
+                          ),
+                        );
+                      }}
+                    />
+                  </View>
+                );
+              })}
             </SettingsSection>
 
             {settingsLink !== null ? (
@@ -652,6 +701,36 @@ function McpServerForm({
   );
   const { save, pending, error, setError } = useMcpServerMutation(environmentId);
 
+  const variables = draft.transportType === "http" ? "headers" : "env";
+  function updateVariable(id: string, patch: Partial<McpServerVariableDraft>) {
+    setDraft((current) => ({
+      ...current,
+      [variables]: current[variables].map((row) => (row.id === id ? { ...row, ...patch } : row)),
+    }));
+  }
+  function field(
+    label: string,
+    value: string,
+    onChangeText: (text: string) => void,
+    secret = false,
+    stored = false,
+  ) {
+    return (
+      <TextInput
+        accessibilityLabel={label}
+        placeholder={stored ? gt`Stored secret (leave blank to keep)` : label}
+        className="rounded-lg border border-border-subtle px-3 py-2 text-base text-foreground"
+        placeholderTextColorClassName="accent-foreground-muted"
+        autoCapitalize="none"
+        autoCorrect={false}
+        secureTextEntry={secret}
+        editable={!pending}
+        value={value}
+        onChangeText={onChangeText}
+      />
+    );
+  }
+
   function submit() {
     const parsed = mcpServerFromDraft(
       draft,
@@ -756,14 +835,83 @@ function McpServerForm({
         value={draft.settingsUrl}
         onChangeText={(settingsUrl) => setDraft((current) => ({ ...current, settingsUrl }))}
       />
-      {existing !== null &&
-      (draft.headers.length > 0 || draft.env.length > 0 || draft.oauthEnabled) ? (
-        <Text textRole="footnote" className="text-foreground-muted">
-          <T>
-            Existing headers, environment variables, and OAuth client settings are kept when saving.
-            Edit them in web or desktop Settings.
-          </T>
-        </Text>
+      {draft[variables].map((row) => (
+        <View key={row.id} className="gap-2">
+          {field(variables === "headers" ? gt`Header name` : gt`Variable name`, row.name, (name) =>
+            updateVariable(row.id, { name }),
+          )}
+          {field(
+            gt`Value`,
+            row.value,
+            (value) => updateVariable(row.id, { value }),
+            row.sensitive,
+            row.valueRedacted,
+          )}
+          <ListToggleRow
+            label={gt`Sensitive`}
+            value={row.sensitive}
+            disabled={pending}
+            onValueChange={(sensitive) =>
+              updateVariable(row.id, { sensitive, valueRedacted: sensitive && row.valueRedacted })
+            }
+          />
+          <ControlPill
+            label={gt`Remove`}
+            disabled={pending}
+            onPress={() =>
+              setDraft((current) => ({
+                ...current,
+                [variables]: current[variables].filter((item) => item.id !== row.id),
+              }))
+            }
+          />
+        </View>
+      ))}
+      <ControlPill
+        label={variables === "headers" ? gt`Add header` : gt`Add environment variable`}
+        disabled={pending}
+        onPress={() =>
+          setDraft((current) => ({
+            ...current,
+            [variables]: [...current[variables], createMcpVariableDraft()],
+          }))
+        }
+      />
+      {variables === "headers" ? (
+        <>
+          <ListToggleRow
+            label={gt`Custom OAuth client`}
+            disabled={pending}
+            value={draft.oauthEnabled}
+            onValueChange={(oauthEnabled) => setDraft((current) => ({ ...current, oauthEnabled }))}
+          />
+          {draft.oauthEnabled ? (
+            <>
+              {field(gt`Client ID`, draft.oauthClientId, (oauthClientId) =>
+                setDraft((current) => ({ ...current, oauthClientId })),
+              )}
+              {field(
+                gt`Client secret`,
+                draft.oauthClientSecret,
+                (oauthClientSecret) => setDraft((current) => ({ ...current, oauthClientSecret })),
+                draft.oauthClientSecretSensitive,
+                draft.oauthClientSecretRedacted,
+              )}
+              <ListToggleRow
+                label={gt`Sensitive`}
+                value={draft.oauthClientSecretSensitive}
+                disabled={pending}
+                onValueChange={(sensitive) =>
+                  setDraft((current) => ({
+                    ...current,
+                    oauthClientSecretSensitive: sensitive,
+                    oauthClientSecretRedacted: sensitive && current.oauthClientSecretRedacted,
+                  }))
+                }
+              />
+            </>
+          ) : null}
+        </>
       ) : null}
       {error ? (
         <Text accessibilityRole="alert" className="text-danger-foreground">

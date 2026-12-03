@@ -6,7 +6,13 @@ import {
   type McpServerDraft,
   type McpServerVariableDraft,
 } from "@t3tools/client-runtime/mcp-servers";
-import type { McpServerConfig, McpServerName } from "@t3tools/contracts";
+import {
+  mcpServerAvailabilityFields,
+  resolveMcpServerAvailability,
+  type McpServerAvailabilityMode,
+  type McpServerConfig,
+  type McpServerName,
+} from "@t3tools/contracts";
 import * as Result from "effect/Result";
 import { PlusIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
@@ -471,15 +477,34 @@ export function McpServerDialog({
             </div>
 
             <div className="flex items-center justify-between gap-3 pt-1">
-              <Label htmlFor="mcp-server-enabled">
-                <T>Enabled</T>
+              <Label>
+                <T>Availability</T>
               </Label>
-              <Switch
-                id="mcp-server-enabled"
-                aria-label={gt`Enabled`}
-                checked={draft.enabled}
-                onCheckedChange={(enabled) => update({ enabled })}
-              />
+              <ToggleGroup
+                variant="outline"
+                size="sm"
+                value={[resolveMcpServerAvailability(draft)]}
+                onValueChange={(values) => {
+                  const next = values[0] as McpServerAvailabilityMode | undefined;
+                  if (next === "always" || next === "on-demand" || next === "off") {
+                    const fields = mcpServerAvailabilityFields(next);
+                    update({
+                      enabled: fields.enabled,
+                      onDemand: !fields.enabled && fields.onDemand === true,
+                    });
+                  }
+                }}
+              >
+                <ToggleGroupItem value="always">
+                  <T>Always</T>
+                </ToggleGroupItem>
+                <ToggleGroupItem value="on-demand">
+                  <T>On demand</T>
+                </ToggleGroupItem>
+                <ToggleGroupItem value="off">
+                  <T>Off</T>
+                </ToggleGroupItem>
+              </ToggleGroup>
             </div>
           </form>
         </DialogPanel>

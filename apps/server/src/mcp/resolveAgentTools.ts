@@ -2,9 +2,13 @@ import {
   type AgentToolsList,
   type AgentToolsMcpServer,
   type AgentToolsSkill,
+  type McpServerAvailabilityMode,
+  type McpServerName,
+  type McpServerTransport,
   mcpServerTransportSummary,
   type ProjectId,
   type ProviderInstanceId,
+  resolveMcpServerAvailability,
   type ResolvedMcpServer,
   type ServerProvider,
   type ServerSettings,
@@ -51,6 +55,49 @@ export function agentTools(
 const byName = (left: { readonly name: string }, right: { readonly name: string }) =>
   left.name.localeCompare(right.name);
 
+export interface EffectiveMcpServerEntry {
+  readonly name: McpServerName;
+  readonly transport: McpServerTransport;
+  readonly definedBy: "settings" | "project";
+  readonly settingsAvailability: McpServerAvailabilityMode;
+  readonly availability: McpServerAvailabilityMode;
+  readonly settingsUrl?: string;
+}
+
+/**
+ * Resolves all configured MCP servers for a thread (environment -> project -> thread overrides)
+ * without dropping `on-demand` or `off` entries.
+ */
+export function resolveEffectiveMcpServers(
+  settings: ServerSettings,
+  projectId: ProjectId | null,
+  threadOverrides?: ThreadToolOverrides,
+): ReadonlyArray<EffectiveMcpServerEntry> {
+  const project = resolveProjectSettings(settings, projectId).settings;
+  const effective = applyThreadToolOverrides(project, threadOverrides);
+  const projectEntries =
+    projectId === null ? undefined : settings.projectSettingsOverrides[projectId]?.mcpServers;
+  return Object.entries(project.mcpServers)
+    .map(([name, server]): EffectiveMcpServerEntry => {
+      const own = projectEntries !== undefined && Object.hasOwn(projectEntries, name);
+      const effectiveServer = effective.mcpServers[name as McpServerName]!;
+      return {
+        name: name as McpServerName,
+        transport: effectiveServer.transport,
+        definedBy:
+          own && projectEntries[name as McpServerName]!.transport !== undefined
+            ? "project"
+            : "settings",
+        settingsAvailability: resolveMcpServerAvailability(server),
+        availability: resolveMcpServerAvailability(effectiveServer),
+        ...(effectiveServer.settingsUrl === undefined
+          ? {}
+          : { settingsUrl: effectiveServer.settingsUrl }),
+      };
+    })
+    .toSorted(byName);
+}
+
 /**
  * What a thread's sessions get, for a client to show. Skills come from the
  * providers' own scans; one a provider's config already turns off is left out,
@@ -66,22 +113,19 @@ export function listAgentTools(input: {
 }): AgentToolsList {
   const project = resolveProjectSettings(input.settings, input.projectId).settings;
   const effective = applyThreadToolOverrides(project, input.overrides);
-  const projectEntries =
-    input.projectId === null
-      ? undefined
-      : input.settings.projectSettingsOverrides[input.projectId]?.mcpServers;
-  const mcpServers = Object.entries(project.mcpServers)
-    .map(([name, server]): AgentToolsMcpServer => {
-      const own = projectEntries !== undefined && Object.hasOwn(projectEntries, name);
-      return {
-        name,
-        summary: mcpServerTransportSummary(server.transport),
-        definedBy: own && projectEntries[name]!.transport !== undefined ? "project" : "settings",
-        settingsEnabled: server.enabled,
-        enabled: effective.mcpServers[name]!.enabled,
-      };
-    })
-    .toSorted(byName);
+  const mcpServers = resolveEffectiveMcpServers(
+    input.settings,
+    input.projectId,
+    input.overrides,
+  ).map((entry): AgentToolsMcpServer => ({
+    name: entry.name,
+    summary: mcpServerTransportSummary(entry.transport),
+    definedBy: entry.definedBy,
+    settingsEnabled: entry.settingsAvailability === "always",
+    enabled: entry.availability === "always",
+    settingsAvailability: entry.settingsAvailability,
+    availability: entry.availability,
+  }));
   const skills = new Map<
     string,
     { name: string; description?: string; providers: ProviderInstanceId[] }

@@ -185,7 +185,7 @@ function resetState(overrides?: Partial<typeof state>) {
 }
 
 describe("McpServersSettingsPanel", () => {
-  it("lists configured servers and toggles enabled state", async () => {
+  it("lists configured servers and changes availability between always, on-demand, and off", async () => {
     resetState();
     await using _screen = await render(<McpServersSettingsPanel />, { router: "/settings/mcp" });
 
@@ -193,11 +193,13 @@ describe("McpServersSettingsPanel", () => {
     await expect.element(page.getByText("https://mcp.lovable.dev/")).toBeVisible();
     await expect.element(page.getByText("HTTP")).toBeVisible();
 
-    await page.getByRole("switch", { name: "Enable lovable" }).click();
+    await page.getByRole("combobox", { name: "Availability for lovable" }).click();
+    await page.getByRole("option", { name: "On demand" }).click();
     expect(state.updateSettings).toHaveBeenCalledWith({
       mcpServers: {
         lovable: {
           enabled: false,
+          onDemand: true,
           transport: {
             type: "http",
             url: "https://mcp.lovable.dev/",
@@ -362,9 +364,10 @@ describe("McpServersSettingsPanel", () => {
     });
     await using _screen = await render(<McpServersSettingsPanel />, { router: "/settings/mcp" });
 
-    // Add/Edit/Remove are hidden without providers:manage, but toggling inherited server works.
+    // Add/Edit/Remove are hidden without providers:manage, but changing inherited availability works.
     await expect.element(page.getByRole("button", { name: "Add server" })).not.toBeInTheDocument();
-    await page.getByRole("switch", { name: "Enable lovable" }).click();
+    await page.getByRole("combobox", { name: "Availability for lovable" }).click();
+    await page.getByRole("option", { name: "Off" }).click();
 
     expect(state.updateSettings).toHaveBeenCalledWith({
       projectSettingsOverrides: {
