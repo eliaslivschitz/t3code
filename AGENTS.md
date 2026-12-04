@@ -75,6 +75,14 @@ See [00_development.md](docs/operations/00_development.md) for setup, ports, see
 - **Test data:** Always copy in (never symlink) and refresh `statev2.sqlite`, not `state.sqlite`. Bring `secrets` / `settings.json` only if the flow under test needs them.
 - **Extra checkouts:** Put `git worktree add` next to this worktree, not in `/tmp`, and remove it when done.
 
+## Android release routing (Elias's T3 Code checkout)
+
+[Unify APK Build Workflow](t3-thread://v2/db0adc8a-8db5-4f33-a9f2-4d5a8a6845e6/fa5fc367-6910-4bfc-b4c2-4f3453c532b9) is the single release thread for personal T3Code+ and T3 Lite APKs and signed Android `.t3update` files. Feature threads can develop and test locally, but route packaging for distribution, version allocation, signing, and delivery to that thread with `t3_thread_send` in queue mode. Include the product, source commit or exact worktree, requested changes, tests, and delivery target. Keep T3 Host and upstream CI previews separate.
+
+The release thread reconciles the requested changes into committed local `main` before packaging. Build from that exact commit in a clean Git checkout at a short Windows path, with no source overlays from manual copies. Treat `C:/t3p` and `C:/tpwa14r` as historical build snapshots, not source. `C:/t3w` is a junction to the shared checkout, not a clean build checkout.
+
+For each release, record source SHA, app/package, Android version code, signing certificate fingerprint, runtime version and update ID for OTA, and artifact SHA-256. Do not reuse an APK version code for different content for the same package. Use APK for native changes and signed OTA only for the installed package and compatible runtime. Before delivering a Plus release that touches navigation or WhatsApp, verify full-height conversation, returning to the regular bottom dock, and retention of Gemini Live and update support on a development device. Confirm delivered, installed, and OTA activated as separate states. Use `android_devices` then `android_push_file` with the current Fold 8 clientId when delivery to Elias is requested.
+
 ## Verifying
 
 - Before you push, run `vp run check:changed`. **Do not run repo-wide checks** (`vp check`, `vp run -r test`, `vp run -r typecheck`) unless asked—CI owns the full suite.
