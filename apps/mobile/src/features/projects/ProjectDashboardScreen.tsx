@@ -14,10 +14,13 @@ import { ListSection } from "../../components/ui/ListSection";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { useProjects } from "../../state/entities";
+import { projectDirectoryActivity } from "@t3tools/client-runtime/state/thread-inbox";
+import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { useProjects, useQuietThreadShells } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { previewEnvironment } from "../../state/preview";
 import { useEnvironmentQuery } from "../../state/query";
+import { useEnvironmentSessionState } from "../../state/session";
 import { serverEnvironment } from "../../state/server";
 import { browserTabTitle, latestBrowserTab } from "../browser/browserTabs";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
@@ -59,6 +62,8 @@ export function ProjectDirectoryScreen() {
   const navigation = useNavigation();
   const projects = useProjects();
   const { environments, isReady } = useEnvironments();
+  const activity = projectDirectoryActivity(useQuietThreadShells());
+  const labels = projectDashboardLabels(useMessages());
   const groups = new Map<EnvironmentId, (typeof projects)[number][]>();
   for (const project of [...projects].sort((a, b) => a.title.localeCompare(b.title))) {
     const group = groups.get(project.environmentId);
@@ -83,7 +88,7 @@ export function ProjectDirectoryScreen() {
               <ListActionRow
                 key={project.id}
                 label={project.title}
-                description={project.workspaceRoot}
+                description={`T3 · ${labels.threads} · ${activity.get(scopedProjectKey(scopeProjectRef(environmentId, project.id)))?.threadCount ?? 0}`}
                 leading={
                   <ProjectFavicon
                     environmentId={environmentId}
@@ -265,8 +270,14 @@ function Dashboard({
   const labels = projectDashboardLabels(useMessages());
   const navigation = useNavigation();
   const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const { data: session, hasError: sessionError } = useEnvironmentSessionState(environmentId);
   const dashboard = useEnvironmentQuery(
-    serverEnvironment.projectDashboard({ environmentId, input: { projectId, timeZone } }),
+    session || sessionError
+      ? serverEnvironment.projectDashboard(
+          { environmentId, input: { projectId, timeZone } },
+          sessionError ? null : session,
+        )
+      : null,
   );
   const taskList = useEnvironmentQuery(
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),

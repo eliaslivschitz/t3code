@@ -46,6 +46,15 @@ window.updateProjectPage = ({ page, theme, fontSize, locale, bottomInset }, data
   root.render(
     <ProjectDashboardDom
       {...page.content}
+      icon={
+        page.iconDataUrl ? (
+          <img className="pd-project-image" src={page.iconDataUrl} width={40} height={40} alt="" />
+        ) : page.iconText ? (
+          <span className="pd-project-initial" aria-hidden>
+            {page.iconText}
+          </span>
+        ) : undefined
+      }
       data={snapshot}
       renderLink={link}
       onRefresh={() => send({ kind: "refresh" })}

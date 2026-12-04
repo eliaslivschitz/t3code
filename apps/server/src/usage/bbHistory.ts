@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Archive snapshots require nanosecond WAL stat times and cross-platform path canonicalization.
+// @effect-diagnostics nodeBuiltinImport:off -- The offline archive reader uses read-only SQLite and host-specific project paths.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -46,46 +46,10 @@ function workspaceKey(directory: string) {
     : null;
 }
 
-const snapshots = new Map<
-  string,
-  { revision: string; expires: number; result: Promise<Archive> }
->();
-
-async function revision(file: string) {
-  try {
-    const info = await NodeFSP.stat(file, { bigint: true });
-    return [info.ino, info.size, info.mtimeNs, info.ctimeNs].join("/");
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
-    throw error;
-  }
-}
-
 export async function readBbHistory(databasePath: string, workspace: string): Promise<Archive> {
-  try {
-    const [dbRevision, walRevision] = await Promise.all([
-      revision(databasePath),
-      revision(databasePath + "-wal"),
-    ]);
-    if (!dbRevision) return emptyBbHistory("notFound");
-    const key = JSON.stringify([databasePath, workspaceKey(workspace)]);
-    const snapshotRevision = dbRevision + ":" + (walRevision ?? "");
-    const cached = snapshots.get(key);
-    if (cached?.revision === snapshotRevision && cached.expires > performance.now())
-      return cached.result;
-    const result = readSnapshot(databasePath, workspace);
-    snapshots.delete(key);
-    if (snapshots.size >= 6) snapshots.delete(snapshots.keys().next().value!);
-    snapshots.set(key, { revision: snapshotRevision, expires: performance.now() + 30_000, result });
-    return result;
-  } catch {
-    return emptyBbHistory("unavailable");
-  }
-}
-
-async function readSnapshot(databasePath: string, workspace: string): Promise<Archive> {
   let db: NodeSqlite.DatabaseSync | undefined;
   try {
+    await NodeFSP.access(databasePath);
     db = new NodeSqlite.DatabaseSync(databasePath, { readOnly: true });
     db.exec("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; BEGIN");
     const sources = db

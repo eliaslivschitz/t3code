@@ -10,6 +10,9 @@ import {
   type DesktopUpdateChannel,
   type EnvironmentId,
   type ProviderInstanceId,
+  ProjectDashboard,
+  type ProjectDashboardInput,
+  type AuthSessionState,
   type ServerConfig,
   type ServerConfigStreamEvent,
   type ServerFeatureFlags,
@@ -56,6 +59,7 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
+import { persistQuery } from "./queryPersistence.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
 import { workflowRunRefreshKey } from "../workflows.ts";
 import {
@@ -1588,6 +1592,18 @@ export function createServerEnvironmentAtoms<R, E>(
     concurrency: configConcurrency,
   });
 
+  const liveDashboard = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:server:project-dashboard-live",
+    tag: WS_METHODS.serverGetProjectDashboard,
+    idleTtlMs: 0,
+  });
+  const storedDashboard = createEnvironmentQueryAtomFamily(runtime, {
+    label: "environment-data:server:project-dashboard",
+    persistence: persistQuery(ProjectDashboard),
+    staleTimeMs: 15_000,
+    execute: ({ requestInput }: { requestInput: ProjectDashboardInput; sessionKey: string }) =>
+      request(WS_METHODS.serverGetProjectDashboard, requestInput),
+  });
   return {
     configValueAtom,
     runStorageCleanup: createEnvironmentRpcCommand(runtime, {
@@ -1790,11 +1806,19 @@ export function createServerEnvironmentAtoms<R, E>(
         return Atom.make((get) => snapshot(get)?.definition?.revision);
       },
     }),
-    projectDashboard: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:server:project-dashboard",
-      tag: WS_METHODS.serverGetProjectDashboard,
-      staleTimeMs: 15_000,
-    }),
+    projectDashboard: (
+      target: { readonly environmentId: EnvironmentId; readonly input: ProjectDashboardInput },
+      session: AuthSessionState | null,
+    ) => {
+      if (!session?.authenticated || !session.sessionId) return liveDashboard(target);
+      return storedDashboard({
+        environmentId: target.environmentId,
+        input: {
+          requestInput: target.input,
+          sessionKey: JSON.stringify([session.sessionId, session.scopes, session.permissions]),
+        },
+      });
+    },
     scheduledTasksLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:scheduled-tasks:live",
       tag: WS_METHODS.scheduledTasksSubscribe,

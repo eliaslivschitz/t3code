@@ -38,6 +38,11 @@ export function sessionHasScope(
   return result._tag !== "Failure" && session !== null && sessionGrantsScope(session, scope);
 }
 
+export function useEnvironmentSessionState(environmentId: EnvironmentId) {
+  const result = useAtomValue(environmentSession.sessionStateAtom(environmentId));
+  return { data: AsyncResult.getOrElse(result, () => null), hasError: result._tag === "Failure" };
+}
+
 function sessionStateAtomFor(environmentId: EnvironmentId | null) {
   return environmentId === null
     ? EMPTY_SESSION_STATE_ATOM

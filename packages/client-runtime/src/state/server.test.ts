@@ -1,5 +1,8 @@
 import {
+  AuthSessionId,
+  type AuthSessionState,
   EnvironmentId,
+  ProjectId,
   ProviderDriverKind,
   ServerSelfUpdateError,
   ProviderInstanceId,
@@ -1953,6 +1956,39 @@ describe("provider setup commands", () => {
       yield* TestClock.adjust(Duration.seconds(1));
       expect(yield* Fiber.join(saved)).toBe(true);
     }),
+  );
+});
+
+it("keeps project dashboard caches separate when the authenticated device or its permissions change", () => {
+  const runtime = Atom.runtime(
+    Layer.merge(
+      Layer.effect(EnvironmentRegistry.EnvironmentRegistry, Effect.die("Unexpected RPC")),
+      Layer.effect(Persistence.EnvironmentCacheStore, Effect.die("Unexpected disk read")),
+    ),
+  );
+  const { projectDashboard } = createServerEnvironmentAtoms(runtime, {
+    initialConfigValueAtom: () => Atom.make(CONFIG),
+  });
+  const target = {
+    environmentId: TARGET.environmentId,
+    input: { projectId: ProjectId.make("project"), timeZone: "UTC" },
+  };
+  const session: AuthSessionState = {
+    authenticated: true,
+    auth: {
+      policy: "remote-reachable",
+      bootstrapMethods: [],
+      sessionMethods: [],
+      sessionCookieName: "t3_session",
+    },
+    sessionId: AuthSessionId.make("owner"),
+    scopes: ["orchestration:read", "diagnostics:read"],
+  };
+  const owner = projectDashboard(target, session);
+  expect(projectDashboard(target, { ...session })).toBe(owner);
+  expect(projectDashboard(target, { ...session, scopes: ["orchestration:read"] })).not.toBe(owner);
+  expect(projectDashboard(target, { ...session, sessionId: AuthSessionId.make("guest") })).not.toBe(
+    owner,
   );
 });
 

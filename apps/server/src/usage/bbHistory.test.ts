@@ -87,7 +87,23 @@ it.effect(
         (provider_turn_id,thread_id,provider_thread_id,node_id,ordinal,status,payload_json)
         VALUES ('replayed','live','provider','node',1,'completed',
           '{"nativeThreadRef":{"nativeId":"native"},"nativeTurnRef":{"driver":"codex","nativeId":"turn"},"turnTokenUsage":{"inputTokens":100,"outputTokens":30,"usageStatus":"complete"}}')`;
-        yield* importBbProjectHistory(file);
+        const frozen = NodePath.join(folder, "frozen.sqlite");
+        const seed = new NodeSqlite.DatabaseSync(frozen);
+        try {
+          seed.exec(
+            "CREATE TABLE project_history_imports(source TEXT); INSERT INTO project_history_imports VALUES ('bb'); CREATE TABLE project_history_archives(project_id TEXT,workspace_root TEXT,archive_json TEXT)",
+          );
+          const insert = seed.prepare("INSERT INTO project_history_archives VALUES (?,?,?)");
+          insert.run(projectId, "/repo", JSON.stringify(result));
+          insert.run(
+            "personal",
+            "/personal-workspaces",
+            JSON.stringify(yield* read("/personal-workspaces")),
+          );
+        } finally {
+          seed.close();
+        }
+        yield* importBbProjectHistory(frozen);
         const dashboard = (id = projectId, allowed = true) =>
           readProjectDashboard({ projectId: id, timeZone: "UTC" }, allowed);
         const combined = yield* dashboard();
@@ -98,11 +114,12 @@ it.effect(
         expect(combined.history.bbThreads).toBe(1);
         writer.exec("INSERT INTO project_sources VALUES ('other','/repo','local_path','local')");
         expect((yield* read("/repo")).status).toBe("ambiguous");
-        yield* importBbProjectHistory(file);
+        yield* Effect.promise(() => NodeFSP.unlink(frozen));
+        yield* importBbProjectHistory(frozen);
         expect(yield* dashboard()).toEqual(combined);
         writer.close();
         yield* Effect.promise(() => NodeFSP.unlink(file));
-        yield* importBbProjectHistory(file);
+        yield* importBbProjectHistory(frozen);
         expect(yield* dashboard()).toEqual(combined);
         expect((yield* dashboard(projectId, false)).history.bbThreads).toBe(0);
         const personal = yield* dashboard(ProjectId.make("personal"));
@@ -119,7 +136,7 @@ it.effect(
             (project_id,title,workspace_root,scripts_json,created_at,updated_at) VALUES
             ('personal','Personal','/personal-workspaces','[]',${date},${date}),
             ('current','Relocated','/somewhere-else','[]',${date},${date})`;
-          yield* importBbProjectHistory(file, saved);
+          yield* importBbProjectHistory(saved);
           expect(yield* dashboard(ProjectId.make("personal"))).toEqual(personal);
           expect((yield* dashboard()).history.bbStatus).toBe("unmatched");
         }).pipe(Effect.provide(Layer.fresh(Sqlite.layerMemory)));

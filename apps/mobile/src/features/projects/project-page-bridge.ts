@@ -22,6 +22,8 @@ export type ProjectPage =
     }
   | {
       readonly kind: "dashboard";
+      readonly iconDataUrl: string | null;
+      readonly iconText: string | null;
       readonly content: Pick<
         Dashboard,
         | "title"

@@ -569,7 +569,6 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
       Effect.gen(function* () {
         const path = yield* Path.Path;
         yield* importBbProjectHistory(
-          undefined,
           path.join(serverConfig.baseDir, "imports", "bb-project-history.sqlite"),
         );
       }).pipe(

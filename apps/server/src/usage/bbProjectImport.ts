@@ -5,7 +5,7 @@ import { BbHistoryStatus, UsageReadError } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
-import { emptyBbHistory, readBbHistory } from "./bbHistory.ts";
+import { emptyBbHistory } from "./bbHistory.ts";
 
 const numberOrNull = Schema.NullOr(Schema.Number);
 const stringOrNull = Schema.NullOr(Schema.String);
@@ -53,7 +53,6 @@ const archiveJson = Schema.fromJsonString(
   }),
 );
 const decodeArchive = Schema.decodeUnknownEffect(archiveJson);
-const encodeArchive = Schema.encodeEffect(archiveJson);
 
 interface ArchiveRow {
   project_id: string;
@@ -82,8 +81,7 @@ async function readSeed(path: string): Promise<ArchiveRow[] | undefined> {
 }
 
 export const importBbProjectHistory = Effect.fn("projectHistory.import")(function* (
-  databasePath: string | undefined,
-  seedPath?: string,
+  seedPath: string,
 ) {
   const sql = yield* SqlClient.SqlClient;
   const completed = yield* sql`SELECT 1 FROM project_history_imports WHERE source='bb'`;
@@ -92,39 +90,24 @@ export const importBbProjectHistory = Effect.fn("projectHistory.import")(functio
     Pick<ArchiveRow, "project_id" | "workspace_root">
   >`SELECT project_id, workspace_root FROM projection_projects WHERE deleted_at IS NULL`;
   if (!projects.length) return;
-  const seed = seedPath
-    ? yield* Effect.tryPromise({
-        try: () => readSeed(seedPath),
-        catch: (cause) =>
-          new UsageReadError({
-            reason: "scanFailed",
-            detail: "Project history seed could not be read.",
-            cause,
-          }),
-      })
-    : undefined;
-  if (!seed && !databasePath) return;
+  const seed = yield* Effect.tryPromise({
+    try: () => readSeed(seedPath),
+    catch: (cause) =>
+      new UsageReadError({
+        reason: "scanFailed",
+        detail: "Project history seed could not be read.",
+        cause,
+      }),
+  });
+  if (!seed) return;
   const rows: ArchiveRow[] = [];
   for (const project of projects) {
-    if (seed) {
-      const row = seed.find(
-        (r) => r.project_id === project.project_id && r.workspace_root === project.workspace_root,
-      );
-      if (row) {
-        yield* decodeArchive(row.archive_json);
-        rows.push(row);
-      }
-    } else if (databasePath) {
-      const archive = yield* Effect.promise(() =>
-        readBbHistory(databasePath, project.workspace_root),
-      );
-      if (archive.status === "notFound") return;
-      if (archive.status === "unavailable")
-        return yield* new UsageReadError({
-          reason: "scanFailed",
-          detail: "Project history archive unavailable.",
-        });
-      rows.push({ ...project, archive_json: yield* encodeArchive(archive) });
+    const row = seed.find(
+      (r) => r.project_id === project.project_id && r.workspace_root === project.workspace_root,
+    );
+    if (row) {
+      yield* decodeArchive(row.archive_json);
+      rows.push(row);
     }
   }
   yield* sql.withTransaction(

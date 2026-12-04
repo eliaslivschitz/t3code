@@ -22,13 +22,28 @@ interface DirectoryProject {
   readonly title: string;
   readonly workspaceRoot: string;
   readonly createdAt?: string;
+  readonly iconDataUrl?: string | null | undefined;
+  readonly iconText?: string | null | undefined;
+  readonly lastActiveAt?: string | null | undefined;
+  readonly threadCount?: number | undefined;
+  readonly activeCount?: number | undefined;
   readonly archivedAt?: string | null | undefined;
+}
+
+function lastActivity(project: DirectoryProject) {
+  return project.lastActiveAt ?? project.createdAt;
 }
 
 function ProjectInitial({ title }: { title: string }) {
   return (
     <span className="pd-project-initial" aria-hidden>
-      {Array.from(title.trim())[0]?.toLocaleUpperCase()}
+      {title
+        .trim()
+        .split(/\s+/u)
+        .slice(0, 2)
+        .map((word) => Array.from(word)[0])
+        .join("")
+        .toLocaleUpperCase()}
     </span>
   );
 }
@@ -42,6 +57,7 @@ export interface ProjectDirectoryDomProps<Project extends DirectoryProject = Dir
   readonly labels: ProjectDashboardLabels;
   readonly renderLink: DomLink<Extract<ProjectDashboardTarget, { kind: "project" }>>;
   readonly emptyMessage?: string | undefined;
+  readonly locale?: string | undefined;
   readonly renderIcon?: (environmentId: string, project: Project) => ReactNode;
 }
 
@@ -51,9 +67,11 @@ export function ProjectDirectoryDom<Project extends DirectoryProject>({
   renderLink,
   emptyMessage,
   renderIcon,
+  locale,
 }: ProjectDirectoryDomProps<Project>) {
   const [query, setQuery] = useState("");
-  const [order, setOrder] = useState("name");
+  const [order, setOrder] = useState("recent");
+  const date = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", year: "numeric" });
   const needle = query.trim().toLocaleLowerCase();
   const visible = groups
     .map((group) => ({
@@ -66,6 +84,9 @@ export function ProjectDirectoryDom<Project extends DirectoryProject>({
         )
         .sort(
           (a, b) =>
+            (order === "recent"
+              ? (lastActivity(b) ?? "").localeCompare(lastActivity(a) ?? "")
+              : 0) ||
             (order === "newest" ? (b.createdAt ?? "").localeCompare(a.createdAt ?? "") : 0) ||
             a.title.localeCompare(b.title),
         ),
@@ -87,6 +108,7 @@ export function ProjectDirectoryDom<Project extends DirectoryProject>({
             aria-label={labels.sortBy}
             onChange={(event) => setOrder(event.currentTarget.value)}
           >
+            <option value="recent">{labels.recentFirst}</option>
             <option value="name">{labels.projectName}</option>
             <option value="newest">{labels.newestFirst}</option>
           </select>
@@ -104,27 +126,66 @@ export function ProjectDirectoryDom<Project extends DirectoryProject>({
       )}
       {visible.map((group) => (
         <section key={group.environmentId}>
-          <h2>{group.label}</h2>
-          <ul className="pd-rows">
-            {group.projects.map((project) => (
-              <li key={project.id}>
-                {renderLink(
-                  { kind: "project", environmentId: group.environmentId, projectId: project.id },
-                  <>
-                    {renderIcon?.(group.environmentId, project) ?? (
-                      <ProjectInitial title={project.title} />
-                    )}
-                    <span className="pd-project-name">
-                      <strong>{project.title}</strong>
-                      <small className="pd-path">{project.workspaceRoot}</small>
-                    </span>
-                    {project.archivedAt && <small>{labels.archived}</small>}
-                    <i className="pd-chevron" aria-hidden />
-                  </>,
-                  "pd-project-link",
-                )}
-              </li>
-            ))}
+          <h2 className="pd-group-heading">
+            {group.label}
+            <small>{group.projects.length.toLocaleString(locale)}</small>
+          </h2>
+          <ul className="pd-board">
+            {group.projects.map((project) => {
+              const activityAt = lastActivity(project);
+              return (
+                <li
+                  key={project.id}
+                  data-tone={
+                    Array.from(project.title).reduce(
+                      (v, c) => (v * 31 + c.charCodeAt(0)) >>> 0,
+                      0,
+                    ) % 5
+                  }
+                >
+                  {renderLink(
+                    { kind: "project", environmentId: group.environmentId, projectId: project.id },
+                    <>
+                      <span className="pd-tile-top">
+                        <span className="pd-tile-icon">
+                          {renderIcon?.(group.environmentId, project) ??
+                            (project.iconDataUrl ? (
+                              <img src={project.iconDataUrl} alt="" />
+                            ) : project.iconText ? (
+                              <span aria-hidden>{project.iconText}</span>
+                            ) : (
+                              <ProjectInitial title={project.title} />
+                            ))}
+                        </span>
+                        {Boolean(project.activeCount) && (
+                          <small className="pd-running">
+                            {labels.activeNow} {project.activeCount}
+                          </small>
+                        )}
+                        <i className="pd-chevron" aria-hidden />
+                      </span>
+                      <strong className="pd-tile-title">{project.title}</strong>
+                      {project.archivedAt && <small>{labels.archived}</small>}
+                      <span className="pd-tile-stats">
+                        {project.threadCount !== undefined && project.threadCount > 0 && (
+                          <span>
+                            <small>{labels.threads} &middot; T3</small>
+                            <b>{project.threadCount.toLocaleString(locale)}</b>
+                          </span>
+                        )}
+                        {activityAt && (
+                          <span>
+                            <small>{labels.latestActivity}</small>
+                            <time dateTime={activityAt}>{date.format(Date.parse(activityAt))}</time>
+                          </span>
+                        )}
+                      </span>
+                    </>,
+                    "pd-project-link",
+                  )}
+                </li>
+              );
+            })}
           </ul>
         </section>
       ))}
@@ -275,7 +336,6 @@ export interface ProjectDashboardDomProps {
 
 export function ProjectDashboardDom({
   title,
-  workspaceRoot,
   environmentLabel,
   data,
   tasks,
@@ -330,12 +390,10 @@ export function ProjectDashboardDom({
   return (
     <div className="t3-projects pd-dashboard">
       <div className="pd-heading">
-        {icon ?? <ProjectInitial title={title} />}
+        <span className="pd-heading-icon">{icon ?? <ProjectInitial title={title} />}</span>
         <div className="pd-title">
+          <small>{environmentLabel}</small>
           <h1>{title}</h1>
-          <small>
-            {environmentLabel} · <span className="pd-path">{workspaceRoot}</span>
-          </small>
         </div>
         <button
           className="pd-refresh"
@@ -370,6 +428,13 @@ export function ProjectDashboardDom({
           {status}
         </p>
       )}
+      {!data && status && !error && (
+        <div className="pd-loading-frame" aria-hidden>
+          <i />
+          <i />
+          <i />
+        </div>
+      )}
       {liveThreads && liveThreads.length > 0 && (
         <section className="pd-live">
           <h2>
@@ -399,6 +464,10 @@ export function ProjectDashboardDom({
       )}
       {data && (
         <>
+          <div className="pd-overview">
+            {data.days && <ActivityHistory days={data.days} locale={locale} labels={labels} />}
+            <Usage usage={data.usage} labels={labels} locale={locale} />
+          </div>
           <div className="pd-coverage">
             <div>
               <small>{labels.recordedPeriod}</small>
@@ -428,8 +497,6 @@ export function ProjectDashboardDom({
               <span className="pd-coverage-status">{bbState ?? labels.unknownCoverage}</span>
             </div>
           </div>
-          {data.days && <ActivityHistory days={data.days} locale={locale} labels={labels} />}
-          <Usage usage={data.usage} labels={labels} locale={locale} />
           <section className="pd-estimates">
             <h2>{labels.hours}</h2>
             <Hours hours={data.hours} labels={labels} formatter={hours} />
@@ -448,41 +515,6 @@ export function ProjectDashboardDom({
           {preview}
         </>
       )}
-      <section>
-        <h2>
-          {labels.scheduledTasks}{" "}
-          <small>{tasks.length > 0 && tasks.length.toLocaleString(locale)}</small>
-        </h2>
-        {tasks.length ? (
-          <ul className="pd-rows">
-            {tasks.map((task) => (
-              <li key={task.id}>
-                {renderLink(
-                  { kind: "task", taskId: task.id },
-                  <>
-                    <span className="pd-task-name">
-                      <strong>{task.title}</strong>
-                      {task.enabled && task.nextRunAt && (
-                        <small>
-                          {labels.nextRun} ·{" "}
-                          {new Intl.DateTimeFormat(locale, {
-                            dateStyle: "medium",
-                            timeStyle: "short",
-                          }).format(Date.parse(task.nextRunAt))}
-                        </small>
-                      )}
-                    </span>
-                    <small>{task.enabled ? labels.enabled : labels.paused}</small>
-                  </>,
-                  "pd-task-link",
-                )}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="pd-muted">{taskStatus ?? labels.noTasks}</p>
-        )}
-      </section>
       {data && (
         <section>
           <h2>
@@ -615,6 +647,43 @@ export function ProjectDashboardDom({
             <button type="button" className="pd-more" onClick={() => setLimit(limit + 40)}>
               {labels.more}
             </button>
+          )}
+        </section>
+      )}
+      {(tasks.length > 0 || data || taskStatus) && (
+        <section>
+          <h2>
+            {labels.scheduledTasks}{" "}
+            <small>{tasks.length > 0 && tasks.length.toLocaleString(locale)}</small>
+          </h2>
+          {tasks.length ? (
+            <ul className="pd-rows">
+              {tasks.map((task) => (
+                <li key={task.id}>
+                  {renderLink(
+                    { kind: "task", taskId: task.id },
+                    <>
+                      <span className="pd-task-name">
+                        <strong>{task.title}</strong>
+                        {task.enabled && task.nextRunAt && (
+                          <small>
+                            {labels.nextRun} ·{" "}
+                            {new Intl.DateTimeFormat(locale, {
+                              dateStyle: "medium",
+                              timeStyle: "short",
+                            }).format(Date.parse(task.nextRunAt))}
+                          </small>
+                        )}
+                      </span>
+                      <small>{task.enabled ? labels.enabled : labels.paused}</small>
+                    </>,
+                    "pd-task-link",
+                  )}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="pd-muted">{taskStatus ?? labels.noTasks}</p>
           )}
         </section>
       )}
