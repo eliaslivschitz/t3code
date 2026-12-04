@@ -9,7 +9,7 @@ it.each([false, true])(
       phone: "+12025550101",
       supportsChatSync,
     };
-    const chat = { id: "12025550102@c.us", name: "Mobile fixture", unreadCount: 1 };
+    const chat = { id: "12025550102@g.us", name: "Mobile fixture", isGroup: true, unreadCount: 1 };
     const message = {
       id: "message",
       chatId: chat.id,
@@ -105,6 +105,15 @@ it.each([false, true])(
       const row = await whenRendered(() => root.querySelector(".chat-item-card"));
       expect(row.textContent).toContain(chat.name);
       const sidebar = root.querySelector(".chats-sidebar");
+      const heading = sidebar.querySelector("h1");
+      expect(heading?.textContent).toBe("WhatsApp");
+      expect(heading?.getAttribute("aria-description")).toBe(account.phone);
+      const badge = row.querySelector(".chat-kind-badge.kind-group");
+      if (badge) expect(window.getComputedStyle(badge).position).toBe("absolute");
+      const tabs = sidebar.querySelector('[role="tablist"]');
+      if (tabs) expect(window.getComputedStyle(tabs).display).toBe("none");
+      expect(sidebar.querySelector(".chat-search-input input")).not.toBeNull();
+      expect(sidebar.textContent).not.toContain(account.phone);
       const room = root.querySelector(".chats-room");
       expect(window.getComputedStyle(sidebar).maxWidth).toBe("none");
       expect(window.getComputedStyle(room).display).toBe("none");

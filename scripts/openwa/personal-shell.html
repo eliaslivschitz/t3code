@@ -1,5 +1,10 @@
 <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'"><style>/* OPENWA_CSS */
 html,body,#root,.chats-page{width:100%;height:100%!important;min-height:0!important;margin:0} [hidden]{display:none!important}
+.chats-page .sidebar-header { height: 44px; border-bottom: 0; }
+.chats-page .personal-inbox-title { margin: 0; color: var(--chat-accent-text); font-size: 1.375rem; font-weight: 600; line-height: 1.2; }
+.chats-page .chat-search-input { border-radius: 999px; }
+.chats-page .chat-search-input:not(:focus-within) { background: var(--chat-hover); border-color: transparent; }
+.chats-page .chat-kind-badge.kind-group { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); }
 .native-inbox .chats-sidebar { width: 100%; max-width: none; min-width: 0; border-inline-end: none; }
 .native-inbox .chats-layout.has-active-chat .chats-sidebar,
 .native-inbox .chats-layout:not(.has-active-chat) .chats-room { display: none; }
