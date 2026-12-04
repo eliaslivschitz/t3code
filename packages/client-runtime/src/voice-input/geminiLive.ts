@@ -268,7 +268,12 @@ export function createGeminiLiveProtocolSession(
   const socket = new Socket(buildGeminiLiveSocketUrl(input.token));
   socket.binaryType = "arraybuffer";
 
+  const threadSearch: NonNullable<LiveCallRecord["threadSearch"]> = {
+    offered: input.allowThreadSearch === true && Boolean(input.visibleThread),
+    attempts: [],
+  };
   const record: LiveCallRecord = {
+    threadSearch,
     started: now(),
     ended: 0,
     failed: false,
@@ -403,24 +408,30 @@ export function createGeminiLiveProtocolSession(
             status?: string;
             error?: string;
           }) => {
-            if (!settled && socket.readyState === SOCKET_OPEN)
-              socket.send(
-                JSON.stringify({
-                  toolResponse: {
-                    functionResponses: [{ id: message.id, name: message.name, response }],
-                  },
-                }),
-              );
+            if (settled || socket.readyState !== SOCKET_OPEN) return false;
+            socket.send(
+              JSON.stringify({
+                toolResponse: {
+                  functionResponses: [{ id: message.id, name: message.name, response }],
+                },
+              }),
+            );
+            return true;
           };
-          if (
-            message.name === "search_visible_thread" &&
-            input.allowThreadSearch &&
-            input.visibleThread
-          ) {
-            respond({
-              success: true,
-              matches: searchVisibleThread(input.visibleThread, message.text),
-            });
+          if (message.name === "search_visible_thread") {
+            const attempt: (typeof threadSearch.attempts)[number] = { at: now(), matches: null };
+            threadSearch.attempts.push(attempt);
+            if (threadSearch.offered && input.visibleThread) {
+              attempt.error = "search_failed";
+              const matches = searchVisibleThread(input.visibleThread, message.text);
+              attempt.matches = matches.length;
+              attempt.error = "response_failed";
+              if (!respond({ success: true, matches })) continue;
+              delete attempt.error;
+            } else {
+              attempt.error = "unavailable";
+              respond({ success: false });
+            }
             continue;
           }
           if (message.name === "send_thread_message" && message.text && input.onSendMessage) {

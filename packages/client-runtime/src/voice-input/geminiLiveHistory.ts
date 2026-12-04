@@ -21,6 +21,14 @@ export type LiveCallRecord = {
   ended: number;
   thread: string;
   failed: boolean;
+  threadSearch?: {
+    offered: boolean;
+    attempts: {
+      at: number;
+      matches: number | null;
+      error?: "unavailable" | "search_failed" | "response_failed";
+    }[];
+  };
   transcript: { speaker: "user" | "model"; text: string }[];
   usage: Record<string, unknown>[];
 };

@@ -542,8 +542,10 @@ it("starts in the current thread with bounded recent context and searches the ol
     ...Array.from({ length: 20 }, (_, i) => "assistant: " + i + "x".repeat(1300)),
     "user: current question",
   ];
+  const onRecord = vi.fn();
   const { socket, session } = start({
     live: {
+      onRecord,
       thread: "Release plan",
       allowThreadSearch: true,
       visibleThread: rows,
@@ -573,6 +575,10 @@ it("starts in the current thread with bounded recent context and searches the ol
     matches: [rows[0]],
   });
   session.close();
+  expect(onRecord.mock.calls[0]?.[0].threadSearch).toEqual({
+    offered: true,
+    attempts: [{ at: expect.any(Number), matches: 1 }],
+  });
 });
 
 it("keeps collapsed prompt bodies and context chip payloads outside the model's readable history", () => {
@@ -607,8 +613,9 @@ it("keeps collapsed prompt bodies and context chip payloads outside the model's 
 });
 
 it("keeps recent thread context without asking an older host for an ungranted search tool", () => {
+  const onRecord = vi.fn();
   const { socket, session } = start({
-    live: { thread: "Local title", visibleThread: ["user: visible request"] },
+    live: { onRecord, thread: "Local title", visibleThread: ["user: visible request"] },
   });
   ready(session, socket);
   const setup = JSON.parse(socket.sent[0]!).setup;
@@ -625,4 +632,8 @@ it("keeps recent thread context without asking an older host for an ungranted se
     success: false,
   });
   session.close();
+  expect(onRecord.mock.calls[0]?.[0].threadSearch).toEqual({
+    offered: false,
+    attempts: [{ at: expect.any(Number), matches: null, error: "unavailable" }],
+  });
 });
