@@ -85,6 +85,8 @@ import { EnvironmentToolkit } from "./toolkits/environment/tools.ts";
 import * as EnvironmentHandlers from "./toolkits/environment/handlers.ts";
 import { OnDemandMcpToolkit } from "./toolkits/onDemandMcp/tools.ts";
 import * as OnDemandMcpHandlers from "./toolkits/onDemandMcp/handlers.ts";
+import { ContinuityMemoryToolkit } from "./toolkits/memory/tools.ts";
+import * as ContinuityMemoryHandlers from "./toolkits/memory/handlers.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
 import { AndroidToolkit } from "./toolkits/android/tools.ts";
@@ -318,11 +320,13 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       linkedEnvironments: settings.linkedEnvironmentsEnabled,
       agentFeedback: settings.agentFeedback.mode,
       workflows: settings.workflowsEnabled,
+      continuityMemory: settings.enableContinuityMemory,
     })),
     Effect.orElseSucceed(() => ({
       linkedEnvironments: false,
       agentFeedback: "off" as const,
       workflows: false,
+      continuityMemory: false,
     })),
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
@@ -398,7 +402,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const asked = withModeLimit(withSenderThread(invocation, request), request);
     if (asked === undefined) return invalidModeLimit;
     const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
-    const { linkedEnvironments, agentFeedback, workflows } = yield* settingsFlags;
+    const { linkedEnvironments, agentFeedback, workflows, continuityMemory } = yield* settingsFlags;
     if (limited.client?.linked === true && !linkedEnvironments) return linkedEnvironmentsOff;
     const origin = Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
     // A hung forge CLI must not hold the request past the client's connect timeout, and an
@@ -418,6 +422,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       linkedEnvironments,
       agentFeedback,
       workflows,
+      continuityMemory,
       origin,
       ...(forge === undefined ? {} : { forge }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
@@ -1570,6 +1575,10 @@ const layerEnvironmentToolkit = toolkitRegistration(
 ).pipe(Layer.provide(ThreadCommandExecutor.layer));
 
 const layerOnDemandMcpToolkit = toolkitRegistration(OnDemandMcpToolkit, OnDemandMcpHandlers.layer);
+const layerContinuityMemoryToolkit = toolkitRegistration(
+  ContinuityMemoryToolkit,
+  ContinuityMemoryHandlers.layer,
+);
 
 const layerThemeToolkit = toolkitRegistration(ThemeToolkit, ThemeHandlers.layer).pipe(
   Layer.provide(ThreadCommandExecutor.layer),
@@ -1660,6 +1669,7 @@ export const layerTools = Layer.mergeAll(
   layerFeedbackToolkit,
   layerEnvironmentToolkit,
   layerOnDemandMcpToolkit,
+  layerContinuityMemoryToolkit,
   layerThemeToolkit,
   layerAndroidToolkit,
   layerPreviewControlsRegistration,

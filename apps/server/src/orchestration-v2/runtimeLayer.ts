@@ -7,6 +7,9 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as OrchestrationCommandReceipts from "../persistence/OrchestrationCommandReceipts.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
+import * as ContinuityMemoryService from "../continuityMemory/ContinuityMemoryService.ts";
+import * as MemoryBackendAdapter from "../continuityMemory/MemoryBackendAdapter.ts";
+import * as MemoryExtractor from "../continuityMemory/MemoryExtractor.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as McpAppRequests from "../mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "../mcpApps/McpSignIn.ts";
@@ -169,10 +172,23 @@ const layerProviderAuthServiceProvided = ProviderAuthService.layer.pipe(
   Layer.provide(Layer.merge(ProjectionStore.layer, layerProviderSessionManagerProvided)),
 );
 
+const layerContinuityMemoryProvided = ContinuityMemoryService.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      ProjectionStore.layer,
+      MemoryBackendAdapter.layer,
+      MemoryExtractor.layer.pipe(
+        Layer.provide(TextGeneration.layer.pipe(Layer.provide(ProviderInstallationGate.layer))),
+      ),
+    ),
+  ),
+);
+
 const layerRunExecutionServiceProvided = RunExecutionService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       McpAppModelContext.layer,
+      layerContinuityMemoryProvided,
       PreviewAgentActivity.layer,
       layerCheckpointServiceProvided,
       layerEventSink,
@@ -207,6 +223,7 @@ const layerProviderTurnControlServiceProvided = ProviderTurnControlService.layer
     Layer.mergeAll(
       layerEventSink,
       McpAppModelContext.layer,
+      layerContinuityMemoryProvided,
       ProjectionStore.layer,
       layerProviderSessionManagerProvided,
     ),
@@ -389,6 +406,7 @@ const layerEffectExecutorProvided = EffectWorker.layerExecutor.pipe(
       layerProviderTurnStartServiceProvided,
       layerRuntimeRequestServiceProvided,
       layerThreadTitleRegenerationProvided,
+      layerContinuityMemoryProvided,
       layerThreadManagementProvided,
       ProjectionStore.layer,
       layerProjectionMaintenanceProvided,
@@ -427,6 +445,7 @@ const layerMcpSignInProvided = McpSignIn.layer.pipe(
 
 export const layer = Layer.mergeAll(
   layerCommandOutputHubProvided,
+  layerContinuityMemoryProvided,
   layerOrchestratorProvided,
   layerMcpAppRequestsProvided,
   layerMcpSignInProvided,

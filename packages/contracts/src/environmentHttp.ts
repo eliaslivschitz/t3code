@@ -857,7 +857,7 @@ export class EnvironmentVoiceBodyLimit extends HttpApiMiddleware.Service<Environ
   { error: EnvironmentRequestInvalidError },
 ) {}
 
-export const GEMINI_LIVE_THREAD_TOOLS = [
+const GEMINI_LIVE_THREAD_TOOLS = [
   {
     functionDeclarations: [
       {

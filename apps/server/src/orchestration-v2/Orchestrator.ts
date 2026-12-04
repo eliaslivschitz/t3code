@@ -178,6 +178,7 @@ import {
   type GuestShareCommand,
 } from "./GuestShareDecider.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import { isOwnerMemoryMessage } from "../continuityMemory/ownerMessage.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -786,6 +787,19 @@ function pendingThreadTitleGenerationEffect(
     commandId,
     threadId,
     request: { type: "thread-title.generate", kind },
+  };
+}
+
+function pendingMemoryExtractionEffect(
+  commandId: CommandId,
+  threadId: ThreadId,
+  messageId: MessageId,
+): PendingOrchestrationEffectV2 {
+  return {
+    id: `effect:${commandId}:memory.extract`,
+    commandId,
+    threadId,
+    request: { type: "memory.extract", messageId },
   };
 }
 
@@ -7937,6 +7951,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
       ]);
       projection = applyToProjection(projection, event);
+    }
+    if (isOwnerMemoryMessage(command, projection.thread)) {
+      yield* Ref.update(effects, (existing) => [
+        ...existing,
+        pendingMemoryExtractionEffect(command.commandId, command.threadId, command.messageId),
+      ]);
     }
     let modelSelection = command.modelSelection ?? projection.thread.modelSelection;
     // Native goal commands must not steer an existing turn.

@@ -3,6 +3,7 @@ import * as Option from "effect/Option";
 import { OrchestratorMcpFailure, type ProjectId } from "@t3tools/contracts";
 
 import * as ProjectService from "../../../project/ProjectService.ts";
+import { isGuestOrSubagentThread } from "../../../continuityMemory/ownerMessage.ts";
 import { assertNotLinked } from "../../linkOrigin.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -45,9 +46,12 @@ const requireOnDemandExecutionCaller = Effect.fn(
     providerSessionId: thread.providerSessionId,
     projectId: caller.caller.projectId,
     threadOverrides: caller.caller.toolOverrides,
+    isGuestShared: isGuestOrSubagentThread(caller.caller),
     cwd,
   };
 });
+
+const OWNER_MEMORY_SERVERS = new Set(["honcho", "lobu"]);
 
 export const layer = McpToolAccess.toLayer(OnDemandMcpToolkit, {
   t3_mcp_servers_list: McpToolAccess.readsAsCaller(({ query, cursor }) =>
@@ -67,6 +71,12 @@ export const layer = McpToolAccess.toLayer(OnDemandMcpToolkit, {
   t3_mcp_tools_list: McpToolAccess.actsAsCaller(({ server, query, tool, cursor }) =>
     Effect.gen(function* () {
       const target = yield* requireOnDemandExecutionCaller("connect to an on-demand MCP server");
+      if (target.isGuestShared && OWNER_MEMORY_SERVERS.has(server)) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: `Personal memory server "${server}" is not accessible in guest-shared threads.`,
+        });
+      }
       const service = yield* OnDemandMcpServers.OnDemandMcpServers;
       return yield* service.listTools({
         ...target,
@@ -80,6 +90,12 @@ export const layer = McpToolAccess.toLayer(OnDemandMcpToolkit, {
   t3_mcp_tool_call: McpToolAccess.actsAsCaller(({ server, tool, arguments: args }) =>
     Effect.gen(function* () {
       const target = yield* requireOnDemandExecutionCaller("call an on-demand MCP tool");
+      if (target.isGuestShared && OWNER_MEMORY_SERVERS.has(server)) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: `Personal memory server "${server}" is not accessible in guest-shared threads.`,
+        });
+      }
       const service = yield* OnDemandMcpServers.OnDemandMcpServers;
       return yield* service.callTool({
         ...target,

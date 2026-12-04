@@ -30,6 +30,7 @@ import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
 import * as ProviderTurnStartService from "./ProviderTurnStartService.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
+import * as ContinuityMemoryService from "../continuityMemory/ContinuityMemoryService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
@@ -118,6 +119,9 @@ export const layerExecutor: Layer.Layer<
     const runtimeRequests = yield* RuntimeRequestService.RuntimeRequestServiceV2;
     const threadTitleRegeneration =
       yield* ThreadTitleRegenerationService.ThreadTitleRegenerationService;
+    const continuityMemory = yield* Effect.serviceOption(
+      ContinuityMemoryService.ContinuityMemoryService,
+    );
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const projectionMaintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
@@ -762,6 +766,24 @@ export const layerExecutor: Layer.Layer<
                     }),
                 ),
               );
+          case "memory.extract":
+            return Option.isNone(continuityMemory)
+              ? Effect.void
+              : continuityMemory.value
+                  .extract({
+                    threadId: effect.threadId,
+                    messageId: effect.request.messageId,
+                  })
+                  .pipe(
+                    Effect.mapError(
+                      (cause) =>
+                        new OrchestrationEffectExecutionError({
+                          effectId: effect.id,
+                          effectType: effect.request.type,
+                          cause,
+                        }),
+                    ),
+                  );
         }
       }),
     });

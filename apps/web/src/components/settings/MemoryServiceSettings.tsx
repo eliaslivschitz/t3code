@@ -39,9 +39,13 @@ export function MemoryServiceSettings({ environment }: { environment: Environmen
     config?.managedPolicy &&
     selected &&
     isManagedSettingPath(config.managedPolicy, `mcpServers.${selected}.enabled`);
+  const continuityEnabled = config?.settings.enableContinuityMemory === true;
+  const continuityLocked = Boolean(
+    config?.managedPolicy && isManagedSettingPath(config.managedPolicy, "enableContinuityMemory"),
+  );
   return (
     <>
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-3">
         {(["lobu", "honcho"] as const).map(
           (id) =>
             config?.settings.mcpServers?.[id] && (
@@ -50,6 +54,25 @@ export function MemoryServiceSettings({ environment }: { environment: Environmen
               </Button>
             ),
         )}
+        <label className="flex items-center gap-2 text-sm">
+          <span>{gt`Automatic continuity memory`}</span>
+          <Switch
+            aria-label={gt`Automatic continuity memory`}
+            checked={continuityEnabled}
+            disabled={!allowed || continuityLocked || saving}
+            onCheckedChange={async (enableContinuityMemory) => {
+              setSaving(true);
+              try {
+                await update({
+                  environmentId: environment.environmentId,
+                  input: { patch: { enableContinuityMemory } },
+                });
+              } finally {
+                setSaving(false);
+              }
+            }}
+          />
+        </label>
       </div>
       {selected && (
         <Dialog
@@ -132,8 +155,11 @@ export function MemoryServiceSettings({ environment }: { environment: Environmen
                           </h4>
                           {overview.data.recent.length === 0 && <p>{gt`No entries yet`}</p>}
                           <ul className="divide-y">
-                            {overview.data.recent.map((row, index) => (
-                              <li key={index} className="space-y-1 py-2 text-sm">
+                            {overview.data.recent.map((row) => (
+                              <li
+                                key={`${row.date ?? ""}:${row.detail ?? ""}:${row.title}`}
+                                className="space-y-1 py-2 text-sm"
+                              >
                                 <p className="break-words">{row.title}</p>
                                 <p className="text-xs text-muted-foreground">
                                   {[row.detail, row.date && new Date(row.date).toLocaleString()]

@@ -611,6 +611,7 @@ it.effect(
 
       const fakeOnDemand = Layer.succeed(OnDemandMcpServers.OnDemandMcpServers, {
         memoryOverview: () => Effect.die("Unexpected settings request"),
+        withMemoryConnection: () => Effect.die("Unexpected continuity memory request"),
         listServers: () =>
           Effect.succeed({
             servers: [

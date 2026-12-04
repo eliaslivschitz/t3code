@@ -23,6 +23,7 @@ import { TaskFolders } from "../workspace/TaskFolders.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { OnDemandMcpServers } from "../mcp/OnDemandMcpServers.ts";
+import * as ContinuityMemoryService from "../continuityMemory/ContinuityMemoryService.ts";
 import { PhoneBridgeBroker } from "../mcp/PhoneBridgeBroker.ts";
 import { PreviewAutomationBroker } from "../mcp/PreviewAutomationBroker.ts";
 import {
@@ -80,6 +81,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(ManagedProjectFolders)({ namedProjectsRoot: "" }),
   Layer.mock(McpProviderSessions)({}),
   Layer.mock(OnDemandMcpServers)({}),
+  ContinuityMemoryService.layerDisabled,
   ThreadViewers.layer,
   Layer.mock(OrchestratorV2)({}),
   Layer.mock(PeerForwarding)({}),
@@ -183,6 +185,7 @@ it.effect("agent context matches the committed budget", () =>
               const enabledWhen = Context.getOrUndefined(annotations, McpSchema.EnabledWhen);
               return (
                 enabledWhen !== McpInvocationContext.hiddenFromThreads &&
+                enabledWhen !== McpInvocationContext.hiddenWhileContinuityMemoryOff &&
                 enabledWhen !== McpInvocationContext.linkedCallersOnly
               );
             })

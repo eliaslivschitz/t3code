@@ -85,6 +85,7 @@ import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { prependAppContext } from "@t3tools/provider-core/server/appContextPrompt";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import {
   endOrphanedNativeSubagent,
@@ -3006,7 +3007,24 @@ export const layerWithOptions = (
           startTurn: (input) =>
             busyTurn(input, () =>
               agentFeedbackMode.pipe(
-                Effect.flatMap((agentFeedback) => runtime.startTurn({ ...input, agentFeedback })),
+                Effect.flatMap((agentFeedback) => {
+                  const decorated =
+                    (runtime.driver === "cursor" ||
+                      runtime.driver === "opencode" ||
+                      runtime.driver === "pi" ||
+                      runtime.driver === "muse") &&
+                    input.appContext !== undefined &&
+                    input.appContext.length > 0
+                      ? {
+                          ...input,
+                          message: {
+                            ...input.message,
+                            text: prependAppContext(input.message.text, input.appContext),
+                          },
+                        }
+                      : input;
+                  return runtime.startTurn({ ...decorated, agentFeedback });
+                }),
                 turnMetrics("send", input.modelSelection.model),
               ),
             ),
@@ -3030,10 +3048,26 @@ export const layerWithOptions = (
                     ),
                   ),
               }),
-          steerTurn: (input) =>
-            observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(
-              Effect.andThen(runtime.steerTurn(input).pipe(turnMetrics("steer"))),
-            ),
+          steerTurn: (input) => {
+            const decorated =
+              (runtime.driver === "cursor" ||
+                runtime.driver === "opencode" ||
+                runtime.driver === "pi" ||
+                runtime.driver === "muse") &&
+              input.appContext !== undefined &&
+              input.appContext.length > 0
+                ? {
+                    ...input,
+                    message: {
+                      ...input.message,
+                      text: prependAppContext(input.message.text, input.appContext),
+                    },
+                  }
+                : input;
+            return observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(
+              Effect.andThen(runtime.steerTurn(decorated).pipe(turnMetrics("steer"))),
+            );
+          },
           // A provider starved of memory can stop answering, so no caller may wait on it unbounded.
           interruptTurn: (input) =>
             observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(

@@ -768,10 +768,6 @@ export function usedPercent(window: ServerProviderUsageWindow): number {
   return Math.round(Math.max(0, Math.min(100, window.usedPercent)));
 }
 
-export function remainingPercent(window: ServerProviderUsageWindow): number {
-  return Math.round(100 - Math.max(0, Math.min(100, window.usedPercent)));
-}
-
 function resetMillis(window: ServerProviderUsageWindow): number | null {
   if (window.resetsAt === undefined) return null;
   const at = Date.parse(window.resetsAt);

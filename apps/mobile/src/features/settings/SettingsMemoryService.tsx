@@ -70,6 +70,23 @@ export function SettingsMemoryService({
                 }
                 onValueChange={(enabled) => void save({ ...entry, enabled })}
               />
+              <SettingsSwitchRow
+                label={gt`Automatic continuity memory`}
+                value={config?.settings.enableContinuityMemory === true}
+                disabled={
+                  !allowed ||
+                  saving ||
+                  isManagedSettingPath(config?.managedPolicy, "enableContinuityMemory")
+                }
+                onValueChange={(enableContinuityMemory) => {
+                  if (!allowed || saving) return;
+                  setSaving(true);
+                  void update({
+                    environmentId,
+                    input: { patch: { enableContinuityMemory } },
+                  }).finally(() => setSaving(false));
+                }}
+              />
             </SettingsSection>
             {allowed && (entry.enabled || entry.onDemand) && (
               <SettingsSection title={gt`Workspace memory`}>
@@ -92,8 +109,8 @@ export function SettingsMemoryService({
                           : gt`Messages in the newest session`}
                       </AppText>
                       {overview.data.recent.length === 0 && <AppText>{gt`No entries yet`}</AppText>}
-                      {overview.data.recent.map((row, index) => (
-                        <View key={index}>
+                      {overview.data.recent.map((row) => (
+                        <View key={`${row.date ?? ""}:${row.detail ?? ""}:${row.title}`}>
                           <AppText>{row.title}</AppText>
                           <AppText textRole="footnote" className="text-foreground-muted">
                             {[row.detail, row.date && new Date(row.date).toLocaleString()]

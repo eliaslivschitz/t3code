@@ -2,11 +2,9 @@
 import { GEMINI_LIVE_MODEL, geminiLiveThreadTools } from "@t3tools/contracts";
 
 import type { LiveCallRecord, LivePreferences } from "./geminiLiveHistory.ts";
-export { GEMINI_LIVE_MODEL };
-export { mintGeminiLiveToken } from "./environment.ts";
 
-export const GEMINI_LIVE_INPUT_SAMPLE_RATE = 16_000;
-export const GEMINI_LIVE_OUTPUT_SAMPLE_RATE = 24_000;
+const GEMINI_LIVE_INPUT_SAMPLE_RATE = 16_000;
+const GEMINI_LIVE_OUTPUT_SAMPLE_RATE = 24_000;
 export const GEMINI_LIVE_AUDIO_MIME = `audio/pcm;rate=${GEMINI_LIVE_INPUT_SAMPLE_RATE}`;
 export const GEMINI_LIVE_VIDEO_MIME = "image/jpeg";
 export const GEMINI_LIVE_SETUP_TIMEOUT_MS = 30_000;
@@ -112,7 +110,7 @@ function recentLiveThreadText(rows: readonly string[]) {
   return recent.reverse();
 }
 
-export function searchVisibleThread(rows: readonly string[], query: string) {
+function searchVisibleThread(rows: readonly string[], query: string) {
   const terms = query.trim().toLowerCase().slice(0, 240).split(/\s+/u).filter(Boolean);
   if (!terms.length) return [];
   const results: string[] = [];
@@ -440,11 +438,13 @@ export function createGeminiLiveProtocolSession(
               try {
                 const receipt = send(message.text);
                 if (!receipt) {
+                  // oxlint-disable-next-line t3code/no-untranslated-copy -- model-facing tool response
                   respond({ success: false, error: "Sending to this thread is unavailable." });
                   return;
                 }
                 await receipt;
               } catch {
+                // oxlint-disable-next-line t3code/no-untranslated-copy -- model-facing tool response
                 respond({ success: false, error: "T3 did not confirm delivery to this thread." });
                 return;
               }

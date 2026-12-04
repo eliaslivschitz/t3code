@@ -78,6 +78,15 @@ export interface OnDemandMcpServersShape {
   readonly memoryOverview: (
     service: "lobu" | "honcho",
   ) => Effect.Effect<typeof MemoryOverview.Type, OrchestratorMcpFailure>;
+  readonly withMemoryConnection: <A, E = never>(
+    service: "lobu" | "honcho",
+    use: (
+      connection: ExternalMcpClient.ExternalMcpConnection,
+    ) => Effect.Effect<A, ExternalMcpClient.ExternalMcpClientError | OrchestratorMcpFailure | E>,
+  ) => Effect.Effect<
+    A,
+    OrchestratorMcpFailure | Exclude<E, ExternalMcpClient.ExternalMcpClientError>
+  >;
   readonly listServers: (input: {
     readonly projectId: ProjectId | null;
     readonly threadOverrides?: ThreadToolOverrides | undefined;
@@ -495,7 +504,10 @@ export const makeLayer = (
         );
       });
 
-      const withPooledEntry = Effect.fn("OnDemandMcpServers.withPooledEntry")(function* <A>(
+      const withPooledEntry = Effect.fn("OnDemandMcpServers.withPooledEntry")(function* <
+        A,
+        E = never,
+      >(
         input: {
           readonly providerSessionId: string;
           readonly projectId: ProjectId | null;
@@ -504,7 +516,10 @@ export const makeLayer = (
         },
         use: (
           entry: PoolEntry,
-        ) => Effect.Effect<A, ExternalMcpClient.ExternalMcpClientError | OrchestratorMcpFailure>,
+        ) => Effect.Effect<
+          A,
+          ExternalMcpClient.ExternalMcpClientError | OrchestratorMcpFailure | E
+        >,
       ) {
         const entry = yield* acquireEntry(input).pipe(
           Effect.mapError((error) => mapClientError(input.resolved.name, error)),
@@ -522,7 +537,11 @@ export const makeLayer = (
               }
               return Effect.fail(mapClientError(input.resolved.name, error));
             }
-            return Effect.fail(error);
+            return Effect.fail(
+              error as
+                | OrchestratorMcpFailure
+                | Exclude<E, ExternalMcpClient.ExternalMcpClientError>,
+            );
           }),
           Effect.ensuring(
             Effect.gen(function* () {
@@ -731,20 +750,34 @@ export const makeLayer = (
         );
       });
 
-      const memoryOverview: OnDemandMcpServersShape["memoryOverview"] = Effect.fn(
-        "OnDemandMcpServers.memoryOverview",
-      )(function* (service) {
+      const withMemoryConnection: OnDemandMcpServersShape["withMemoryConnection"] = Effect.fn(
+        "OnDemandMcpServers.withMemoryConnection",
+      )(function* (service, use) {
         const { resolved } = yield* prepareOnDemandServer({
           server: service,
           projectId: null,
           settingsOverview: true,
         });
         return yield* withPooledEntry(
-          { providerSessionId: "settings-memory", projectId: null, resolved },
-          (entry) => readMemoryOverview(service, entry.connection),
+          { providerSessionId: `continuity-memory:${service}`, projectId: null, resolved },
+          (entry) => use(entry.connection),
         );
       });
-      return OnDemandMcpServers.of({ memoryOverview, listServers, listTools, callTool });
+
+      const memoryOverview: OnDemandMcpServersShape["memoryOverview"] = Effect.fn(
+        "OnDemandMcpServers.memoryOverview",
+      )(function* (service) {
+        return yield* withMemoryConnection(service, (connection) =>
+          readMemoryOverview(service, connection),
+        );
+      });
+      return OnDemandMcpServers.of({
+        memoryOverview,
+        withMemoryConnection,
+        listServers,
+        listTools,
+        callTool,
+      });
     }),
   );
 
