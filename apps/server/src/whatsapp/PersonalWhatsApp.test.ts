@@ -1,0 +1,223 @@
+import * as Effect from "effect/Effect";
+import { ThreadId } from "@t3tools/contracts";
+import { describe, expect, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
+import { makePersonalWhatsApp } from "./PersonalWhatsApp.ts";
+
+const account = { sessionId: "2766afda-dc04-4f43-a345-be2c34dbf131", phone: "+12025550101" };
+const binding = { ...account, apiUrl: "https://fixture.invalid/api", apiKey: "fixture" };
+const session = { id: account.sessionId, phone: account.phone.slice(1), status: "ready" };
+
+describe("personal WhatsApp", () => {
+  it.effect("synchronizes only changed or removed authorized chats across multiple clients", () =>
+    Effect.gen(function* () {
+      const first = { id: "a", name: "First fixture", unreadCount: 0 };
+      const second = { id: "b", name: "Second fixture", unreadCount: 0 };
+      const third = { id: "c", name: "Third fixture", unreadCount: 0 };
+      let rows = [first, second];
+      let key = binding.apiKey;
+      let denied = false;
+      const transport = vi.fn<typeof fetch>(async (url) => {
+        if (denied) return new Response(null, { status: 403 });
+        return Response.json(String(url).includes("/chats?") ? rows : session);
+      });
+      const service = makePersonalWhatsApp(
+        Effect.sync(() => ({ ...binding, apiKey: key })),
+        transport,
+      );
+      const original = yield* service.syncChats(account);
+      expect(original).toMatchObject({ reset: true, upsert: [first, second], removed: [] });
+      const another = yield* service.syncChats(account);
+      expect(another.cursor).toBe(original.cursor);
+      rows = [second, first];
+      expect(yield* service.syncChats({ ...account, cursor: original.cursor })).toEqual({
+        cursor: original.cursor,
+        reset: false,
+        upsert: [],
+        removed: [],
+      });
+      const changed = { ...second, unreadCount: 2 };
+      rows = [changed, third];
+      const delta = yield* service.syncChats({ ...account, cursor: original.cursor });
+      expect(delta).toMatchObject({ reset: false, upsert: [changed, third], removed: ["a"] });
+      expect(yield* service.syncChats({ ...account, cursor: another.cursor })).toEqual(delta);
+      denied = true;
+      expect(
+        yield* Effect.flip(service.syncChats({ ...account, cursor: delta.cursor })),
+      ).toMatchObject({ reason: "forbidden" });
+      denied = false;
+      key = "new-fixture-key";
+      rows = [third];
+      expect(yield* service.syncChats({ ...account, cursor: delta.cursor })).toMatchObject({
+        reset: true,
+        upsert: [third],
+        removed: [],
+      });
+    }),
+  );
+  it.effect(
+    "resets an evicted cursor against the current authorized list and rejects a switched session",
+    () =>
+      Effect.gen(function* () {
+        let revision = 0;
+        let sessionRead = 0;
+        let switchDuringRead = false;
+        const transport = vi.fn<typeof fetch>(async (url) => {
+          if (String(url).includes("/chats?"))
+            return Response.json([{ id: "fixture", name: "Fixture", unreadCount: revision }]);
+          sessionRead++;
+          return Response.json(
+            switchDuringRead && sessionRead % 2 === 0
+              ? { ...session, phone: "12025550102" }
+              : session,
+          );
+        });
+        const service = makePersonalWhatsApp(Effect.succeed(binding), transport);
+        const original = yield* service.syncChats(account);
+        for (revision = 1; revision <= 8; revision++) yield* service.syncChats(account);
+        expect(yield* service.syncChats({ ...account, cursor: original.cursor })).toMatchObject({
+          reset: true,
+          removed: [],
+          upsert: [{ unreadCount: revision }],
+        });
+        switchDuringRead = true;
+        expect(
+          yield* Effect.flip(service.syncChats({ ...account, cursor: original.cursor })),
+        ).toMatchObject({ reason: "wrongAccount" });
+      }),
+  );
+  it.effect("omits unchanged message bodies only after rechecking chat access", () =>
+    Effect.gen(function* () {
+      const conversation = { ...account, chatId: "fixture" };
+      const message = {
+        id: "message-a",
+        chatId: conversation.chatId,
+        direction: "incoming",
+        body: "Fixture",
+        type: "text",
+        createdAt: "2026-12-01T09:00:00Z",
+      };
+      let denied = false;
+      let messages = [message];
+      const transport = vi.fn<typeof fetch>(async (url) => {
+        if (!String(url).includes("/messages?")) return Response.json(session);
+        return denied ? new Response(null, { status: 403 }) : Response.json({ messages });
+      });
+      const service = makePersonalWhatsApp(Effect.succeed(binding), transport);
+      const initial = yield* service.historyHead(conversation);
+      expect(initial.messages).toEqual([message]);
+      expect(yield* service.historyHead({ ...conversation, etag: initial.etag })).toEqual({
+        etag: initial.etag,
+        messages: null,
+      });
+      messages = [{ ...message, body: "Edited fixture" }];
+      const edited = yield* service.historyHead({ ...conversation, etag: initial.etag });
+      expect(edited.messages).toEqual(messages);
+      expect(edited.etag).not.toBe(initial.etag);
+      denied = true;
+      expect(
+        yield* Effect.flip(service.historyHead({ ...conversation, etag: edited.etag })),
+      ).toMatchObject({ reason: "forbidden" });
+    }),
+  );
+  it.effect("refuses agent drafts outside the gateway's chat allowlist", () =>
+    Effect.gen(function* () {
+      const transport = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(Response.json(session))
+        .mockResolvedValueOnce(new Response(null, { status: 403 }));
+      const service = makePersonalWhatsApp(
+        Effect.succeed({ ...binding, allowAgentReadAndDraft: true }),
+        transport,
+      );
+      const attempted = service.draft(
+        { ...account, chatId: "outside" },
+        ThreadId.make("fixture"),
+        "text",
+      );
+      expect(yield* Effect.flip(attempted)).toMatchObject({ reason: "forbidden" });
+      expect(transport.mock.calls[1]?.[0]).toContain("chatId=outside");
+    }),
+  );
+  it.effect("preserves upstream sidebar previews and the manually unread sentinel", () =>
+    Effect.gen(function* () {
+      const chat = {
+        id: "a",
+        name: "Fixture",
+        kind: "individual",
+        unreadCount: -1,
+        timestamp: 1234,
+        lastMessage: "Test preview",
+        pinned: true,
+      };
+      const transport = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(Response.json(session))
+        .mockResolvedValueOnce(Response.json([chat]))
+        .mockResolvedValueOnce(Response.json(session));
+      const service = makePersonalWhatsApp(Effect.succeed(binding), transport);
+      expect(yield* service.chats(account, 0)).toEqual([chat]);
+    }),
+  );
+  it.effect("discards a page when the account changes during the read", () =>
+    Effect.gen(function* () {
+      const transport = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(Response.json(session))
+        .mockResolvedValueOnce(Response.json([{ id: "a", name: "fixture", unreadCount: 0 }]))
+        .mockResolvedValueOnce(Response.json({ ...session, phone: "12025550102" }));
+      const service = makePersonalWhatsApp(Effect.succeed(binding), transport);
+      expect(yield* Effect.flip(service.chats(account, 0))).toMatchObject({
+        reason: "wrongAccount",
+      });
+    }),
+  );
+
+  it.effect("rejects a stale conversation before contacting the gateway", () =>
+    Effect.gen(function* () {
+      const transport = vi.fn<typeof fetch>();
+      const service = makePersonalWhatsApp(Effect.succeed(binding), transport);
+      expect(
+        yield* Effect.flip(service.history({ ...account, phone: "+12025550102", chatId: "a" })),
+      ).toMatchObject({ reason: "wrongAccount" });
+      expect(transport).not.toHaveBeenCalled();
+    }),
+  );
+
+  it.effect("rechecks authorization and connection state on every request", () =>
+    Effect.gen(function* () {
+      const transport = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(Response.json({ ...session, status: "disconnected" }))
+        .mockResolvedValueOnce(Response.json(session))
+        .mockResolvedValueOnce(new Response(null, { status: 403 }));
+      const service = makePersonalWhatsApp(Effect.succeed(binding), transport);
+      expect(yield* Effect.flip(service.account())).toMatchObject({
+        reason: "disconnected",
+      });
+      expect(yield* service.account()).toEqual(account);
+      expect(yield* Effect.flip(service.account())).toMatchObject({
+        reason: "forbidden",
+      });
+    }),
+  );
+
+  it.effect("sends the original intent key once when the acknowledgement is lost", () =>
+    Effect.gen(function* () {
+      const transport = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(Response.json(session))
+        .mockRejectedValueOnce(new Error("lost acknowledgement"));
+      const service = makePersonalWhatsApp(Effect.succeed(binding), transport);
+      const requestId = "19adb2d0-8107-49c8-b1d6-cd2d22720600";
+      expect(
+        yield* Effect.flip(service.send({ ...account, chatId: "a", text: "fixture", requestId })),
+      ).toMatchObject({ reason: "sendUncertain" });
+      expect(transport).toHaveBeenCalledTimes(2);
+      expect(transport.mock.calls[1]?.[1]).toMatchObject({
+        method: "POST",
+        headers: { "Idempotency-Key": requestId },
+      });
+    }),
+  );
+});

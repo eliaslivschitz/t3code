@@ -508,7 +508,7 @@ export interface LimitPoolWindow {
   readonly remainingPercent: number;
   readonly usedPercent: number;
   readonly pace: LimitPace | null;
-  readonly paceRemainingPercent: number | null;
+  readonly paceElapsedPercent: number | null;
   readonly resets: ReadonlyArray<{
     readonly member: LimitPoolMember;
     readonly at: number;
@@ -747,7 +747,7 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
       usedPercent: Math.round(usedPercent),
       remainingPercent: Math.round(100 - usedPercent),
       pace: meanElapsed === null ? null : paceOfShares(timedUsed, meanElapsed),
-      paceRemainingPercent: meanElapsed === null ? null : Math.round((1 - meanElapsed) * 100),
+      paceElapsedPercent: meanElapsed === null ? null : Math.round(meanElapsed * 100),
       resets,
     };
   });
@@ -762,6 +762,10 @@ function limitsNotice(limits: ServerProviderUsageLimits): string | null {
     return limits.unavailable.message ?? "Could not read limits.";
   }
   return limits.windows.length === 0 ? "No limits reported." : null;
+}
+
+export function usedPercent(window: ServerProviderUsageWindow): number {
+  return Math.round(Math.max(0, Math.min(100, window.usedPercent)));
 }
 
 export function remainingPercent(window: ServerProviderUsageWindow): number {
@@ -782,13 +786,9 @@ export function elapsedShare(window: ServerProviderUsageWindow, now: number): nu
   return Math.max(0, Math.min(1, (length - (resetsAt - now)) / length));
 }
 
-// Bars show quota remaining, so even pace tracks time remaining.
-export function paceRemainingPercent(
-  window: ServerProviderUsageWindow,
-  now: number,
-): number | null {
+export function paceElapsedPercent(window: ServerProviderUsageWindow, now: number): number | null {
   const elapsed = elapsedShare(window, now);
-  return elapsed === null ? null : Math.round((1 - elapsed) * 100);
+  return elapsed === null ? null : Math.round(elapsed * 100);
 }
 
 export type LimitPace = "ahead" | "on" | "under";

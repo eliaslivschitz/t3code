@@ -857,7 +857,48 @@ export class EnvironmentVoiceBodyLimit extends HttpApiMiddleware.Service<Environ
   { error: EnvironmentRequestInvalidError },
 ) {}
 
+export const GEMINI_LIVE_THREAD_TOOLS = [
+  {
+    functionDeclarations: [
+      {
+        name: "send_thread_message",
+        description:
+          "Send the requested text as a user message in the current T3 Code thread when the user asks. Report success only after the tool succeeds.",
+        parameters: {
+          type: "OBJECT",
+          properties: { text: { type: "STRING" } },
+          required: ["text"],
+        },
+      },
+    ],
+  },
+] as const;
+
+export const GEMINI_LIVE_MODEL = "models/gemini-4-live";
+
+export const GeminiLiveVoice = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  language: Schema.String,
+});
+export type GeminiLiveVoice = typeof GeminiLiveVoice.Type;
+
 export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
+  .add(
+    HttpApiEndpoint.get("geminiLiveVoices", "/api/voice/gemini/voices", {
+      headers: OptionalBearerHeaders,
+      success: Schema.Array(GeminiLiveVoice),
+      error: EnvironmentScopedOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("geminiLiveToken", "/api/voice/gemini/live-token", {
+      query: { threadMessage: Schema.optionalKey(Schema.Literal("1")) },
+      headers: OptionalBearerHeaders,
+      success: Schema.Struct({ token: Schema.String }),
+      error: EnvironmentScopedOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
   .add(
     HttpApiEndpoint.get("cloudKeys", "/api/voice/cloud/keys", {
       headers: OptionalBearerHeaders,

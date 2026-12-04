@@ -57,6 +57,7 @@
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <queries>
+        <package android:name="local.t3.lite" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -90,6 +91,7 @@
             </intent-filter>
         </activity>
         <activity android:name="com.t3tools.t3code.plus.control.doors.NotificationTapActivity" android:exported="false" android:excludeFromRecents="true" android:noHistory="true" android:taskAffinity="" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <activity android:name="com.t3tools.t3code.plus.control.LitePairActivity" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density" android:exported="true" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <activity-alias android:name="com.t3tools.t3code.plus.control.HealthPermissionsRationale" android:targetActivity="com.t3tools.t3code.plus.control.PermissionsActivity" android:exported="true">
             <intent-filter>
                 <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" />

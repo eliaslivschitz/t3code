@@ -1,12 +1,20 @@
 package expo.modules.t3voicetranscription
 
 import android.content.res.Resources
+import android.graphics.Bitmap
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.util.Base64
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import android.view.PixelCopy
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.modules.ModuleDefinitionBuilder
+import java.io.ByteArrayOutputStream
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
@@ -19,6 +27,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
 
 class T3VoiceTranscriptionModule : Module() {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -26,11 +36,49 @@ class T3VoiceTranscriptionModule : Module() {
   private var operation: Pair<Int, Job>? = null
   private val recorders = ConcurrentHashMap<String, LiveVoiceRecorder>()
   private val hexRecorders = ConcurrentHashMap<String, HexPcmRecorder>()
+  private val duplex = lazy {
+    LiveDuplexAudio(
+      requireNotNull(appContext.reactContext),
+      emitFrame = { frame -> sendEvent("onLiveDuplexAudioFrame", mapOf("pcmBase64" to frame)) },
+      emitEnded = { reason -> sendEvent("onLiveDuplexAudioEnded", mapOf("reason" to reason)) },
+    )
+  }
 
   override fun definition() = ModuleDefinition {
     Name("T3VoiceTranscription")
+    Events("onLiveDuplexAudioFrame", "onLiveDuplexAudioEnded")
 
     defineDecodeRecording()
+    Function("isLiveDuplexAudioAvailable") { Build.VERSION.SDK_INT >= Build.VERSION_CODES.O }
+    AsyncFunction("prepareLiveDuplexAudio") {
+      check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        "Live duplex audio requires Android 8.0 or later."
+      }
+      duplex.value.prepare()
+    }
+    AsyncFunction("startLiveDuplexAudio") {
+      check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        "Live duplex audio requires Android 8.0 or later."
+      }
+      duplex.value.start()
+    }
+    AsyncFunction("writeLiveDuplexAudio") { pcm: String -> duplex.value.write(pcm) }
+    AsyncFunction("flushLiveDuplexAudio") { duplex.value.flush() }
+    AsyncFunction("stopLiveDuplexAudio") { if (duplex.isInitialized()) duplex.value.stop() }
+    AsyncFunction("captureLiveScreenFrameAsync").Coroutine { maxDimension: Int, quality: Int ->
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return@Coroutine null
+      withContext(Dispatchers.IO) {
+        val bitmap = copyForegroundWindow(maxDimension) ?: return@withContext null
+        try {
+          val jpeg = ByteArrayOutputStream()
+          if (bitmap.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(0, 100), jpeg)) {
+            Base64.encodeToString(jpeg.toByteArray(), Base64.NO_WRAP)
+          } else null
+        } finally {
+          bitmap.recycle()
+        }
+      }
+    }
 
     AsyncFunction("checkAvailability").Coroutine<Boolean> {
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
@@ -103,9 +151,41 @@ class T3VoiceTranscriptionModule : Module() {
     }
 
     OnDestroy {
+      if (duplex.isInitialized()) duplex.value.stop()
       recorders.values.toList().forEach { it.sharedObjectDidRelease() }
       hexRecorders.values.toList().forEach { it.sharedObjectDidRelease() }
       scope.cancel()
+    }
+  }
+
+  private suspend fun copyForegroundWindow(maxDimension: Int): Bitmap? = suspendCoroutine { result ->
+    val main = Handler(Looper.getMainLooper())
+    main.post {
+      val activity = appContext.currentActivity
+      val view = activity?.window?.decorView
+      // The share menu briefly owns window focus while the activity is still resumed.
+      fun foreground() = (activity as? LifecycleOwner)?.lifecycle?.currentState == Lifecycle.State.RESUMED
+      if (activity == null || view == null || !foreground() || !view.isShown || activity.isFinishing ||
+          activity.isDestroyed || view.width <= 0 || view.height <= 0 || maxDimension <= 0) {
+        result.resume(null)
+        return@post
+      }
+      val scale = minOf(1.0, maxDimension.toDouble() / maxOf(view.width, view.height))
+      val bitmap = Bitmap.createBitmap(maxOf(1, (view.width * scale).toInt()),
+        maxOf(1, (view.height * scale).toInt()), Bitmap.Config.ARGB_8888)
+      try {
+        PixelCopy.request(activity.window, bitmap, { status ->
+          if (status == PixelCopy.SUCCESS && foreground() && view.isShown && !activity.isDestroyed) {
+            result.resume(bitmap)
+          } else {
+            bitmap.recycle()
+            result.resume(null)
+          }
+        }, main)
+      } catch (_: IllegalArgumentException) {
+        bitmap.recycle()
+        result.resume(null)
+      }
     }
   }
 

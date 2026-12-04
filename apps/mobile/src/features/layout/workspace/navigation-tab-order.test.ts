@@ -15,7 +15,7 @@ import {
 
 describe("navigation tab order", () => {
   it("enables customization only above four registered sections, excluding Settings", () => {
-    expect(navigationCustomizationAvailable()).toBe(false);
+    expect(navigationCustomizationAvailable()).toBe(true);
     expect(navigationCustomizationAvailable(3)).toBe(false);
     expect(navigationCustomizationAvailable(4)).toBe(false);
     expect(navigationCustomizationAvailable(5)).toBe(true);
@@ -25,7 +25,7 @@ describe("navigation tab order", () => {
   it("fills missing sections and drops removed placeholders, duplicates, and Settings", () => {
     expect(
       resolveNavigationTabOrder(["usage", "home", "inbox", "settings", "usage", null]),
-    ).toEqual(["usage", "threads", "pullRequests", "issues"]);
+    ).toEqual(["usage", "threads", "pullRequests", "issues", "apps", "whatsapp"]);
     expect(resolveNavigationTabOrder()).toEqual(NAVIGATION_TAB_ORDER);
   });
 
@@ -48,24 +48,52 @@ describe("navigation tab order", () => {
     }
   });
 
-  it("shows every real section without overflow and keeps Settings selected during editing", () => {
+  it("keeps the original dock and leaves Apps and WhatsApp in Settings", () => {
     // Pull requests and issues share a place, so the bar is always given one of them as hidden.
     const absent = ["issues"];
-    expect(visibleNavigationTabs(undefined, absent)).toEqual(
-      NAVIGATION_TAB_ORDER.filter((tab) => tab !== "issues"),
-    );
-    expect(overflowNavigationTabs(undefined, absent)).toEqual([]);
+    expect(visibleNavigationTabs(undefined, absent)).toEqual([
+      "threads",
+      "pullRequests",
+      "usage",
+    ]);
+    expect(overflowNavigationTabs(undefined, absent)).toEqual(["apps", "whatsapp"]);
     expect(selectedNavigationTab(undefined, "threads", true)).toBe("settings");
+    expect(selectedNavigationTab(undefined, "whatsapp", false, absent)).toBe("settings");
     expect(selectedNavigationTab(undefined, "usage", false, absent)).toBe("usage");
     expect(selectedNavigationTab(undefined, "usage", false, absent, 2)).toBe("settings");
+  });
+
+  it("appends Apps and WhatsApp after a saved order instead of crowding the dock", () => {
+    const oldOrder = ["threads", "pullRequests", "issues", "usage"];
+    for (const saved of [oldOrder, [...oldOrder, "whatsapp"]]) {
+      expect(visibleNavigationTabs(saved, ["issues"])).toEqual([
+        "threads",
+        "pullRequests",
+        "usage",
+      ]);
+    }
+    expect(resolveNavigationTabOrder(["usage", "threads", "issues", "whatsapp"])).toEqual([
+      "usage",
+      "threads",
+      "issues",
+      "whatsapp",
+      "pullRequests",
+      "apps",
+    ]);
   });
 
   it("removes hidden sections from navigation and restores their saved positions", () => {
     const order = moveNavigationTab(undefined, "usage", 0);
     const hidden = toggleNavigationTabVisibility([], "usage");
-    expect(enabledNavigationTabs(order, hidden)).toEqual(["threads", "pullRequests", "issues"]);
+    expect(enabledNavigationTabs(order, hidden)).toEqual([
+      "threads",
+      "pullRequests",
+      "issues",
+      "apps",
+      "whatsapp",
+    ]);
     expect(toggleNavigationTabVisibility(hidden, "usage")).toEqual([]);
-    expect(visibleNavigationTabs(order, [], 5)).toEqual(order);
+    expect(visibleNavigationTabs(order, [], 6)).toEqual(order);
     expect(enabledNavigationTabs(undefined, ["home", "inbox", "settings"])).toEqual(
       NAVIGATION_TAB_ORDER,
     );

@@ -1,4 +1,5 @@
 import { copySnapshot } from "./copySnapshot";
+import { GeminiLiveButton, type GeminiLivePhase } from "./GeminiLiveButton";
 import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
@@ -510,6 +511,7 @@ export interface ChatComposerProps {
     | ((move: QueuedMessageStashMove) => Promise<boolean>)
     | undefined;
 
+  onLiveMessage?: ((text: string) => Promise<void>) | undefined;
   onCompactContext: () => void;
   onSend: (
     e?: { preventDefault: () => void },
@@ -631,6 +633,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onPageScrollKeyUp,
     onPageScrollRelease,
     onCompactContext,
+    onLiveMessage,
     onSend,
     onSteerNextQueuedMessage,
     captureDetachedSend,
@@ -2036,13 +2039,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const readComposerSnapshotStable = useStableCallback(readComposerSnapshot);
 
-  const dictationDisabled =
+  const [geminiLivePhase, setGeminiLivePhase] = useState<GeminiLivePhase>("idle");
+  const geminiLiveActive = geminiLivePhase !== "idle";
+  const baseDictationDisabled =
     !canOperateThread ||
     environmentUnavailable !== null ||
     projectSelectionRequired ||
     isComposerApprovalState ||
     activePendingIsResponding ||
     activePendingProgress?.activeQuestion?.allowCustomAnswer === false;
+  const dictationDisabled = baseDictationDisabled || geminiLiveActive;
   const speechInput = useEnvironmentSpeechInput({
     environmentId,
     projectId: activeProjectId,
@@ -4380,6 +4386,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   >
                     {composerControls}
                   </div>
+                  {canOperateThread &&
+                  Option.isSome(preparedConnection) &&
+                  (geminiLiveActive || !voiceInputActive) ? (
+                    <GeminiLiveButton
+                      key={composerDraftTargetKey}
+                      thread={activeThread?.title ?? ""}
+                      onSendMessage={onLiveMessage}
+                      prepared={preparedConnection.value}
+                      disabled={voiceInputActive || baseDictationDisabled}
+                      onPhaseChange={setGeminiLivePhase}
+                    />
+                  ) : null}
                   <ComposerFooterPrimaryActions
                     // Stop state belongs to one thread; the composer stays mounted across threads.
                     key={`${environmentId}:${activeThreadId ?? "new"}`}
@@ -4431,6 +4449,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                           state={speechInput.state}
                           progress={null}
                           statusMessage={speechInput.statusMessage}
+                          hexLive={speechInput.hexLiveMode}
                           finishShortcutLabel={dictationShortcutLabel}
                           cancelShortcutLabel="Esc"
                           level={speechInput.level}

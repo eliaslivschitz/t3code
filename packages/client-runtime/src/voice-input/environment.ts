@@ -81,6 +81,26 @@ export const getEnvironmentHexStatus = (prepared: PreparedConnection) =>
     run: ({ client, headers }) => client.hexStatus({ headers }),
   });
 
+export const mintGeminiLiveToken = (prepared: PreparedConnection, threadMessage = false) => {
+  const query = threadMessage ? { threadMessage: "1" as const } : {};
+  return request({
+    group: "voice",
+    prepared,
+    method: "POST",
+    path: (urls) => urls.geminiLiveToken({ query }),
+    run: ({ client, headers }) => client.geminiLiveToken({ headers, query }),
+  });
+};
+
+export const getGeminiLiveVoices = (prepared: PreparedConnection) =>
+  request({
+    group: "voice",
+    prepared,
+    method: "GET",
+    path: (urls) => urls.geminiLiveVoices(),
+    run: ({ client, headers }) => client.geminiLiveVoices({ headers }),
+  });
+
 export const getCloudSpeechKeys = (prepared: PreparedConnection) =>
   request({
     group: "voice",

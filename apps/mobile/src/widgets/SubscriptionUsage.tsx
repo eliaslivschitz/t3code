@@ -56,22 +56,24 @@ function SubscriptionUsage(
   const primary = palette?.foreground ?? "primary";
   const secondary = palette?.secondary ?? "secondary";
   // English until the app publishes its first snapshot in the UI language.
-  const text = props.text ?? {
-    refresh: "Open T3 to refresh",
-    noSessionLimit: "No session limit reported",
-    noWeeklyLimit: "No weekly limit reported",
-    subscriptionRemaining: "Subscription remaining",
-    percentLeft: "{remaining}% left",
-    windowPercentLeft: "{window} · {remaining}% left",
-    notApplicable: "N/A",
-    openApp: "Open T3",
-    noLimits: "No subscription limits available.",
-    asOf: "As of {time}",
-    tapToConnect: "Tap to connect in T3",
-    providerAccessibility: "{provider}. {detail}.",
-    windowAccessibility: "{provider}, {window}, {remaining} percent remaining. {reset}. {detail}.",
-    moreInApp: {} as Record<string, string>,
-  };
+  const text = props.text?.percentUsed
+    ? props.text
+    : {
+        refresh: "Open T3 to refresh",
+        noSessionLimit: "No session limit reported",
+        noWeeklyLimit: "No weekly limit reported",
+        subscriptionUsage: "Subscription usage",
+        percentUsed: "{used}% used",
+        windowPercentUsed: "{window} · {used}% used",
+        notApplicable: "N/A",
+        openApp: "Open T3",
+        noLimits: "No subscription limits available.",
+        asOf: "As of {time}",
+        tapToConnect: "Tap to connect in T3",
+        providerAccessibility: "{provider}. {detail}.",
+        windowAccessibility: "{provider}, {window}, {used} percent used. {reset}. {detail}.",
+        moreInApp: {} as Record<string, string>,
+      };
   const providers = props.providers ?? [
     // oxlint-disable-next-line t3code/no-untranslated-copy -- widget fallback until the app publishes translated text
     { name: "Codex", detail: "Open T3 to connect", windows: [], expiresAt: 0 },
@@ -135,7 +137,7 @@ function SubscriptionUsage(
                 ? text.windowAccessibility
                     .replace("{provider}", provider.name)
                     .replace("{window}", tightest.label)
-                    .replace("{remaining}", String(tightest.remaining))
+                    .replace("{used}", String(100 - tightest.remaining))
                     .replace("{reset}", tightest.reset)
                     .replace("{detail}", provider.detail)
                 : text.providerAccessibility
@@ -165,14 +167,14 @@ function SubscriptionUsage(
               ]}
             >
               {tightest
-                ? text.percentLeft.replace("{remaining}", String(tightest.remaining))
+                ? text.percentUsed.replace("{used}", String(100 - tightest.remaining))
                 : period !== "auto" && !stale && provider.windows.length > 0
                   ? text.notApplicable
                   : text.openApp}
             </Text>
           </HStack>
           {tightest ? (
-            <ProgressView value={tightest.remaining / 100} modifiers={barModifiers} />
+            <ProgressView value={(100 - tightest.remaining) / 100} modifiers={barModifiers} />
           ) : null}
         </VStack>
       );
@@ -200,7 +202,7 @@ function SubscriptionUsage(
           <Text
             modifiers={[font({ textStyle: "caption2" }), foregroundStyle(secondary), lineLimit(1)]}
           >
-            {detail === text.subscriptionRemaining ? " " : detail}
+            {detail === text.subscriptionUsage ? " " : detail}
           </Text>
         ) : null}
         {shown.map((window) => (
@@ -214,7 +216,7 @@ function SubscriptionUsage(
                 text.windowAccessibility
                   .replace("{provider}", provider.name)
                   .replace("{window}", window.label)
-                  .replace("{remaining}", String(window.remaining))
+                  .replace("{used}", String(100 - window.remaining))
                   .replace("{reset}", window.reset)
                   .replace("{detail}", provider.detail),
               ),
@@ -247,10 +249,10 @@ function SubscriptionUsage(
                   ),
                 ]}
               >
-                {text.percentLeft.replace("{remaining}", String(window.remaining))}
+                {text.percentUsed.replace("{used}", String(100 - window.remaining))}
               </Text>
             </HStack>
-            <ProgressView value={window.remaining / 100} modifiers={barModifiers} />
+            <ProgressView value={(100 - window.remaining) / 100} modifiers={barModifiers} />
             {!compact ? (
               <Text modifiers={[font({ size: 10 }), foregroundStyle(secondary), lineLimit(1)]}>
                 {window.reset}

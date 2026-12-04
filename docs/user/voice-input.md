@@ -44,3 +44,13 @@ When transcribing on a connected environment, you can switch **Settings → Voic
 - **Microphone priority**: Rank built-in, wired, Bluetooth, and CarPlay (iOS) devices in **Settings → Voice**—T3 Code uses the first connected device in the list.
 - **Test**: Use **Test microphone** (local 10-second loopback, no transcription) to verify input, and **Test model** to preview raw transcription without cleanup.
 - Browser recording requires **HTTPS** or `localhost`—for plain-HTTP remote servers, use the desktop app.
+
+## Talk with Gemini Live
+
+Set `GEMINI_API_KEY` on the server hosting your thread and restart that server. Tap the phone beside the composer to start or end a call. The call indicator grows with the sound level. Blue follows your microphone and purple follows Gemini. Ask Gemini to send a specific message to the current thread. Your existing draft stays in the composer.
+
+During a call, hold the phone button for sharing options. On desktop you can also right-click it or focus it and press Down Arrow. Share an image or the T3 screen, or turn on your camera. Browsers offer their own tab, window, or display picker. Stop sharing from the same menu. Audio and selected visuals go directly to Google.
+
+Open **Settings / Gemini Live**. The page lets you choose a voice, language and thinking level, set custom instructions, and control interruptions. Enable **Proactive vision** to let Gemini speak when something changes in the camera or screen you choose to share. Settings apply to the next call. Open the setup details to inspect the model, instructions, and available thread tool. Earlier thread messages and agent MCP servers are not attached to a Live call.
+
+Open a call in history to read its transcript and see its duration, token counts and estimated cost at Google's paid-tier rates. When Google omits the input or output breakdown, the estimate shows a range. Calls are stored on the device that placed them, together across connected environments.

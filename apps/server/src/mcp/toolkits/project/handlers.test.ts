@@ -1592,7 +1592,7 @@ it.effect("a read-only agent can read project activity", () =>
     const dependencies = Layer.merge(
       harness.dependencies,
       Layer.mock(UsageService.UsageService)({
-        projectDashboard: (input) => readProjectDashboard(input, new Map(), new Map(), new Map()),
+        projectDashboard: (input) => readProjectDashboard(input),
       }),
     );
     const sql = yield* SqlClient.SqlClient;

@@ -13434,6 +13434,10 @@
   "2f203d694df1d443": "Aktualizowanie serwera i kontrolowanie procesów środowiska.",
   "3784848cc2c6116c": "Kontrolowanie podglądów",
   "51010804cdb18f40": "Otwieranie podglądów przeglądarki i hostowanie automatyzacji przeglądarki.",
+  "1b20095bfcea3c66": "Odczyt WhatsApp",
+  "cafeb25b6172dc42": "Odczytuj rozmowy z połączonego konta WhatsApp.",
+  "0441ea2621bf09c7": "Wysyłanie wiadomości WhatsApp",
+  "0ac8c8a7e91d941f": "Wysyłaj tekst z połączonego konta WhatsApp.",
   "ea63f60d442e9f7b": "Wyświetlanie diagnostyki i użycia",
   "3643c52a8a8c82e8": "Odczyt diagnostyki procesów, historii zasobów i sum użycia.",
   "3be8820e21d6191e": "Wyświetlanie terminali",
@@ -14137,6 +14141,7 @@
   "4289aa2fe13992f5": "Język",
   "ecba5df38e97ffdd": "Projekty",
   "fabf341453338782": "Klawiatura",
+  "9012092f4253cf13": "Gemini Live",
   "c9fdb65e43b1029c": "Głos",
   "b531d85073316ee1": "Android integration",
   "16da8b4d8924a6a2": "Czat",
@@ -15872,24 +15877,24 @@
   ],
   "b41df0905d0e909e": "Brak zgłoszonego limitu sesji",
   "8860c743bf0b5088": "Brak zgłoszonego limitu tygodniowego",
-  "ade298c5abfaf274": "Subscription remaining",
-  "b7d2b3e87fd73e81": [
+  "df33c3f70fa60ef9": "Wykorzystanie subskrypcji",
+  "0f31682a17c49180": [
     [
-      "remaining"
+      "used"
     ],
-    "% left"
+    "% wykorzystano"
   ],
-  "a26f876cc8f667d8": [
+  "c28feb3c5a83d8d5": [
     [
       "window"
     ],
     " · ",
     [
-      "remaining"
+      "used"
     ],
-    "% left"
+    "% wykorzystano"
   ],
-  "5e206ced69aaa900": "left",
+  "7a394a97cf7b831e": "wykorzystano",
   "8ad66136ad90dd4a": "N/D",
   "f3eaa973466fdb02": [
     "Otwórz ",
@@ -15920,7 +15925,7 @@
     ],
     "."
   ],
-  "a59773556d560c4a": [
+  "43aab09acd6dfaf3": [
     [
       "provider"
     ],
@@ -15930,9 +15935,9 @@
     ],
     ", ",
     [
-      "remaining"
+      "used"
     ],
-    " percent remaining. ",
+    " procent wykorzystano. ",
     [
       "reset"
     ],
@@ -16910,6 +16915,12 @@
   "b550d04490078bda": "Agenci tutaj będą mogli wtedy uruchamiać, wysyłać wiadomości i czekać na wątki na każdej maszynie, którą wybierzesz. Każdy pojawia się w Autoryzowanych klientach w Udostępnianiu i dostępie tej maszyny, gdzie można go cofnąć.",
   "c2553b323479499a": "Ta aplikacja nie zna innych maszyn. Najpierw dodaj je w Środowiskach.",
   "03860d65c4052ab5": "Sprawdzanie, jakie maszyny są już połączone…",
+  "2972f2817ea47c52": "Connecting…",
+  "71f3f5bf3e448259": "Install T3Code+ on this phone and connect it, then try again.",
+  "7e34d9f58352377f": "Open T3Code+ and connect it, then try again.",
+  "137632dcfd2e92de": "T3Code+ refused the connection.",
+  "7ac49f4c38acbe71": "T3Code+ did not answer. Open it and try again.",
+  "ef024193861da641": "Could not connect through T3Code+.",
   "4c6b2d924da2c94d": "Nie połączono jeszcze żadnych środowisk.",
   "28494052dfb4647a": [
     "Dotknij ",
@@ -21034,6 +21045,24 @@
   "369d06ab8037283f": "Dotyczy trasy oznaczonej W użyciu. Inne trasy mogą mieć inne uprawnienia i nie zostały sprawdzone.",
   "fd5639b545281ae6": "Nie udało się sprawdzić aktualizacji.",
   "caa740edef55246a": "Sprawdzanie aktualizacji przekroczyło czas. Spróbuj ponownie.",
+  "a55e14995849143f": "Zmiany będą obowiązywać od następnej rozmowy.",
+  "40459170f73c5307": "Wybierz głos",
+  "97f5396b2104de65": "Szukaj głosów",
+  "5a0ed4e3567edb97": "Kod języka",
+  "85e5e7bc77ad4c70": "Proaktywna analiza obrazu",
+  "1c046ce23ff6bc0d": "Poziom rozumowania",
+  "a81b3c4e63d35993": "Przerwij wypowiedź Gemini, gdy zacznę mówić",
+  "696d4f99ef8a6902": "Niestandardowe instrukcje",
+  "428ccaa54b58dfcd": "Kontekst na początku rozmowy",
+  "4bc78f919a311386": "Narzędzia w wątku z prawem zapisu",
+  "a626d0fa356a75b6": "Do Gemini Live nie podłączono serwerów MCP.",
+  "17dc57eea3b65a53": "Rozmowa nie obejmuje wcześniejszych wiadomości z wątku.",
+  "aecbb1112ca50fbd": "Ukryj szczegóły konfiguracji",
+  "d499fd0b93ad2df7": "Pokaż szczegóły konfiguracji",
+  "3a7845fef0aceae5": "Historia rozmów na tym urządzeniu",
+  "ebd1ca66687d9854": "Szacunkowy koszt w planie płatnym",
+  "88faf080f6271d51": "Nie zapisano jeszcze żadnych rozmów.",
+  "33432e15bc534886": "Tokeny rozumowania",
   "2766377be360c044": "Nie udało się zapisać ustawień",
   "f43aae1e026d452e": [
     "Checking Hex on ",
@@ -21896,6 +21925,7 @@
   "2d305326dda2e5da": "Domyślne systemowe",
   "49cdf81a7cacba8c": "Informacje prawne",
   "f01e41a7616837cf": "Could not save MCP server settings.",
+  "1c1fdf673b840bff": "Możesz przełączać odziedziczone serwery dla tego projektu, ale dodawanie lub edytowanie definicji serwerów MCP wymaga uprawnień do zarządzania dostawcami.",
   "3e3733cbc1740c80": [
     "This session can view ",
     [
@@ -21905,6 +21935,7 @@
   ],
   "f6000f71c73b475d": "Always",
   "c0df6a735304b6ce": "On demand",
+  "cb0143468ec4af43": "Nadpisano",
   "923433741e1c10a2": "Connected",
   "41b2af309bcf5a67": "Reconnect required",
   "6b5aadecca829d02": "Add MCP server",
@@ -21955,6 +21986,14 @@
   "19354a7ab3136f23": "Attach to every agent session automatically.",
   "372978c9d4bbd969": "Let agents discover and call tools when needed.",
   "1a79504e28f24bca": "Do not attach or allow on-demand calls.",
+  "4fe686884bd25d44": "Resetuj nadpisanie projektu",
+  "519d6e9e5ed5344d": [
+    "Ten projekt nadpisuje ustawienie środowiska dla ",
+    [
+      "name"
+    ],
+    "."
+  ],
   "6a87ff862eb3af4d": "Settings page",
   "6f8bb697ce006528": "Connected to T3 Code",
   "9b68417d08a7713b": [
@@ -21995,6 +22034,7 @@
   "66ec9b2e1d23d749": "Start over",
   "08ace06c89b1257e": "Dokończ logowanie",
   "bd70b4e4ab279652": "Configuration",
+  "a41faf160c09638d": "Nadpisz dla tego projektu",
   "939b45f621442e6b": "Edit configuration",
   "24242fc102fe2291": "Danger zone",
   "613fe02481d0de04": "Remove server",
@@ -22019,6 +22059,13 @@
   "b23637a6f3b224c3": "No MCP servers configured.",
   "bcd0ace52472725c": "This MCP server is no longer configured.",
   "c94387592b92788c": "Approve access in your browser. It then opens a localhost page that won't load on your phone: copy that page's address and paste it below.",
+  "0114abfec0c2416c": "Pamięć obszaru roboczego",
+  "2b0a511ee39ca675": "Wpisy w pamięci",
+  "a9346ae6fb2973e6": "Sesje",
+  "2ecdd4e2c3c8e92d": "Uczestnicy",
+  "574f651042027221": "Ostatnie wpisy",
+  "3aef3e23b3189773": "Wiadomości z najnowszej sesji",
+  "6a1f280b5afd3872": "Brak wpisów",
   "f3a444c5f73803d2": "Honcho API · Swagger UI",
   "594e7e2af13a8e52": "Telefony pokazują pierwsze cztery włączone sekcje; paski tabletów Android pokazują wszystkie włączone sekcje. Pozostałe sekcje pojawiają się na górze Ustawień. Ukryte sekcje pojawiają się tylko tutaj. Ustawienia zawsze są na końcu. Zapisane na tym urządzeniu.",
   "da0dc475b7661db3": "Dostosowywanie kart staje się dostępne, gdy jest sześć sekcji, łącznie z Ustawieniami.",
@@ -25734,6 +25781,23 @@
   "33ceaf55cd028504": "Nowa wersja została pobrana i zainstaluje się automatycznie przy następnym wyjściu z aplikacji. Zainstalować ją teraz?",
   "e821adbeb7085e2f": "Później",
   "f6b7dae49b652100": "Zainstaluj teraz",
+  "60199532e63bde61": [
+    "Aktualizacja ",
+    [
+      "name"
+    ],
+    " jest gotowa"
+  ],
+  "6d867750b230439d": "Przeładuj, aby zastosować aktualizację.",
+  "08b87932f746b906": "Przeładuj",
+  "5359d383e95dbd61": [
+    "Przeładuj, aby zastosować aktualizację ",
+    [
+      "name"
+    ]
+  ],
+  "b964104163cb7d72": "Przeładuj, aby zastosować aktualizację",
+  "d8e09827df5b0063": "Zapisuje wersje robocze i uruchamia ponownie aplikację",
   "6753deea17e91bf5": "Udostępnione użycie ChatGPT",
   "6548d89073d94bb4": [
     {
@@ -25761,7 +25825,7 @@
   "552e139c0166cffe": "W tempie",
   "e9a32d3bc6c4b17d": "Poniżej tempa",
   "b6ce3d3b43671157": "Konto",
-  "ab1e5c251a7e98be": [
+  "38d68ba0b865e92e": [
     "Segment ",
     [
       "index"
@@ -25772,11 +25836,11 @@
     ],
     ", ",
     [
-      "remaining"
+      "used"
     ],
-    "% left"
+    "% wykorzystano"
   ],
-  "10dd7f02db88e9bd": [
+  "2eb7b795ef0ef286": [
     "Segment ",
     [
       "index"
@@ -25787,16 +25851,16 @@
     ],
     ", ",
     [
-      "remaining"
+      "used"
     ],
-    "% left, ",
+    "% wykorzystano, ",
     [
-      "timeLeft"
+      "elapsed"
     ],
-    "% of the window left"
+    "% okresu upłynęło"
   ],
   "94cdb67e3a37baf6": "Pokaż szczegóły konta",
-  "4dc2eff55b627972": [
+  "9bf9b364249a5911": [
     "Segment ",
     [
       "index"
@@ -25807,9 +25871,9 @@
     ],
     ", ",
     [
-      "remaining"
+      "used"
     ],
-    "% left, ",
+    "% wykorzystano, ",
     [
       "resetsIn"
     ],
@@ -25822,18 +25886,18 @@
           [
             "credits"
           ],
-          " reset credit banked"
+          " dostępnych kredytów resetowania"
         ],
         "other": [
           [
             "credits"
           ],
-          " reset credits banked"
+          " dostępnych kredytów resetowania"
         ]
       }
     ]
   ],
-  "b25a746a5575150c": [
+  "de9f2cc636afcbcc": [
     "Segment ",
     [
       "index"
@@ -25844,14 +25908,14 @@
     ],
     ", ",
     [
-      "remaining"
+      "used"
     ],
-    "% left, ",
+    "% wykorzystano, ",
     [
       "resetsIn"
     ]
   ],
-  "c305b8ae86a6c84e": [
+  "e5335fa1b7001d1d": [
     "Segment ",
     [
       "index"
@@ -25862,9 +25926,9 @@
     ],
     ", ",
     [
-      "remaining"
+      "used"
     ],
-    "% left, ",
+    "% wykorzystano, ",
     [
       "credits",
       "plural",
@@ -25873,13 +25937,13 @@
           [
             "credits"
           ],
-          " reset credit banked"
+          " dostępnych kredytów resetowania"
         ],
         "other": [
           [
             "credits"
           ],
-          " reset credits banked"
+          " dostępnych kredytów resetowania"
         ]
       }
     ]
@@ -25891,7 +25955,7 @@
   "9028c87074e02483": "Odkryj adres e-mail konta",
   "fb2fe827fc0ce688": "Zalogowano",
   "689e6589f69aad05": "Źródło",
-  "15e5138588b1ae1d": [
+  "5b846858b8f65524": [
     {
       "t": "Text",
       "i": 1,
@@ -25904,7 +25968,7 @@
       ]
     },
     " ",
-    "left"
+    "wykorzystano"
   ],
   "ef6f24ec951d5f6b": [
     {
@@ -25914,12 +25978,12 @@
     " nie udało się odświeżyć limitów. Wyświetlam ostatnie znane wartości."
   ],
   "726ece0c7139ce8a": "To konto nie zgłasza już limitów w wybranych środowiskach.",
-  "3ef5c308620f2dd2": [
+  "e888395725d21116": [
     {
       "i": 1,
       "v": "v"
     },
-    "% left"
+    "% wykorzystano"
   ],
   "1d5449700a1a967e": [
     "Resetuje",
@@ -25929,13 +25993,13 @@
       "v": "v"
     }
   ],
-  "d0c561575b60fb4c": [
-    "Even pace: ",
+  "e38451cf750023a4": [
+    "Równomierne tempo: ",
     {
       "i": 1,
       "v": "v"
     },
-    "% left by now"
+    "% wykorzystano do tej pory"
   ],
   "f0dc6d49a7bbbd01": [
     "Przywraca ",
@@ -26185,6 +26249,24 @@
   "7b24d6356be51736": "Rozpocznij dyktowanie",
   "048e5d07e2ae001e": "Twój wybór transkrypcji się zmienił.",
   "3c3a60f7ed588826": "Nie udało się odczytać tego nagrania. Spróbuj nagrać ponownie.",
+  "df5407488562c27d": "Zakończ połączenie Gemini Live",
+  "f420c38ada235238": "Anuluj połączenie Gemini Live",
+  "2ad2f2c2b468e908": "Rozmawiaj z Gemini Live",
+  "ee5cdd179bbdd3db": "Przytrzymaj, aby otworzyć opcje Gemini Live",
+  "e52034ee3ae544a2": "Wyślij obraz",
+  "3dc683d02f5068db": "Zatrzymaj udostępnianie ekranu",
+  "c007a5951a1dc1dc": "Udostępnij ekran T3",
+  "fdb3488649039978": "Wyłącz kamerę",
+  "2a3a26c070955a55": "Włącz kamerę",
+  "1ea34c1eef215ea5": "Przełącz kamerę",
+  "3eb5c29755d7b27e": "Zamknij błąd Gemini Live",
+  "13925e497518709d": "Gemini Live nie jest dostępny na tym urządzeniu.",
+  "70049161d5b0c239": "Zezwól na dostęp do mikrofonu w Ustawieniach, aby rozmawiać z Gemini Live.",
+  "13e5c4eec9dafe84": "Zezwól na dostęp do kamery w Ustawieniach, aby udostępnić kamerę w Gemini Live.",
+  "be0083c22406d669": "Inne połączenie lub nagrywanie używa dźwięku. Spróbuj ponownie, gdy się zakończy.",
+  "e8d975809032103b": "Rozłączono z Gemini Live. Sprawdź dostęp do mikrofonu oraz GEMINI_API_KEY na serwerze.",
+  "ccdba5c2fd67b661": "Udostępnianie ekranu jest niedostępne.",
+  "40f768c235abbfe7": "Nie udało się wysłać obrazu do Gemini Live.",
   "acceb71163899fef": "Szkic",
   "28e0e9951a3121ab": [
     [
@@ -26214,6 +26296,10 @@
     ]
   ],
   "ab3942bf93ba68fc": "Transkrybowanie",
+  "8311b7c713367bda": "Kopiuj czat dla agenta",
+  "670663e6cb7f8616": "Użyj szkicu agenta",
+  "ddbdb710d0bc0fff": "WhatsApp jest niedostępny.",
+  "3419cf56a764c9f0": "Potrzebny jest dostęp do WhatsApp.",
   "d5c3087874b4aaba": "Nie udało się wysłać odpowiedzi",
   "60fbd9ca94b40a70": [
     "Powód dla ",
@@ -26442,6 +26528,7 @@
   "266afba0a5935799": "Pulle",
   "307416b42698c471": "Zgłoszenia",
   "7fff1526d95995cd": "Workflows",
+  "62d108a1c0910cf0": "Aplikacje",
   "3230b4dad06dff84": "Użycie",
   "d203713c8ff65b1e": "PR-y",
   "51e4c77f8ed218f0": [
@@ -26702,7 +26789,6 @@
     ],
     " albo inny prefiks."
   ],
-  "696d4f99ef8a6902": "Niestandardowe instrukcje",
   "9a7af577fc282616": "Wygeneruj pełną nazwę bez dodawania prefiksu lub sufiksu.",
   "9a835a956650e76e": "Nazewnictwo gałęzi worktree",
   "17e45d6cdbbb63c0": [

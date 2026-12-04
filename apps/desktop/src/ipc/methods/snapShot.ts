@@ -74,6 +74,31 @@ export function snapShotRelativeFrame(
   };
 }
 
+class AppFrameCaptureError extends Schema.TaggedError<AppFrameCaptureError>()(
+  "AppFrameCaptureError",
+  {},
+) {}
+
+export const captureAppFrame = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.CAPTURE_APP_FRAME_CHANNEL,
+  payload: Schema.Void,
+  result: Schema.String,
+  handler: Effect.fn("desktop.ipc.snapShot.captureAppFrame")(function* (_, event) {
+    const window = yield* ensureTrustedSnapShotSender(event);
+    if (event?.senderFrame !== window.webContents.mainFrame)
+      return yield* new SnapShotIpcUnauthorizedSenderError();
+    const image = yield* Effect.tryPromise({
+      try: () => window.webContents.capturePage(),
+      catch: () => new AppFrameCaptureError(),
+    });
+    const { width, height } = image.getSize();
+    const scale = Math.min(1, 1280 / Math.max(width, height));
+    const frame =
+      scale < 1 ? image.resize({ width: Math.max(1, Math.round(width * scale)) }) : image;
+    return frame.toJPEG(80).toString("base64");
+  }),
+});
+
 export const getSnapShotState = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.GET_SNAP_SHOT_STATE_CHANNEL,
   payload: Schema.Void,

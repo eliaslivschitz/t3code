@@ -39,6 +39,7 @@ import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../AdaptiveWo
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 
 const PULL_REQUEST_ICON = require("../../../../assets/icons/pull-request.png");
+const WHATSAPP_ICON = require("../../../../assets/icons/whatsapp.png");
 const ISSUE_ICON = require("../../../../assets/icons/issue.png");
 
 /** Retain each native controller tree; removing its root can leave RNS's stack empty. */
@@ -259,10 +260,10 @@ export function WorkspaceNativeTabs(props: {
                           imageSource: PULL_REQUEST_ICON,
                           renderingMode: "template",
                         }
-                      : tab === "issues"
+                      : tab === "issues" || tab === "whatsapp"
                         ? {
                             type: "imageSource",
-                            imageSource: ISSUE_ICON,
+                            imageSource: tab === "whatsapp" ? WHATSAPP_ICON : ISSUE_ICON,
                             renderingMode: "template",
                           }
                         : { type: "sfSymbol", name: NAVIGATION_TAB_ICONS[tab] },

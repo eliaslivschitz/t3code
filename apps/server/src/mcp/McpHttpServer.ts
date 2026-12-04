@@ -75,6 +75,9 @@ import {
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import * as PreviewControlsHandlers from "./toolkits/previewControls/handlers.ts";
+import * as WhatsAppHandlers from "./toolkits/whatsapp/handlers.ts";
+import { WhatsAppToolkit } from "./toolkits/whatsapp/tools.ts";
+import * as WhatsAppService from "../whatsapp/PersonalWhatsApp.ts";
 import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
 import { FeedbackToolkit } from "./toolkits/feedback/tools.ts";
 import * as Feedback from "../feedback/FeedbackService.ts";
@@ -1651,6 +1654,9 @@ export const layerTools = Layer.mergeAll(
   layerWorkflowToolkit,
   layerAttachmentToolkit,
   layerProjectRegistration,
+  toolkitRegistration(WhatsAppToolkit, WhatsAppHandlers.layer).pipe(
+    Layer.provide(WhatsAppService.layer),
+  ),
   layerFeedbackToolkit,
   layerEnvironmentToolkit,
   layerOnDemandMcpToolkit,

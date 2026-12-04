@@ -215,5 +215,7 @@ module.exports = function withT3PlusAndroidControl(config) {
     return mod;
   });
 
+  config = require("./withSignedUpdateStartup.cjs")(config,
+    'com.t3tools.updates.UpdateArchiveImporter.install(this, "updates.t3plus.invalid")');
   return withT3PlusAndroidBuildPaths(config);
 };

@@ -9,6 +9,7 @@ import {
   USAGE_CONTRACT_VERSION,
   type ServerSettings as ServerSettingsValue,
   type UsageProviderKind,
+  UsageDay,
   type UsageSource,
   type UsagePricing,
   type UsageSummary,
@@ -53,6 +54,7 @@ import {
   resolveModelAliases,
   usageTimestampFilter,
   UsageAggregator,
+  type UsageContribution,
 } from "./usageAggregation.ts";
 import {
   createOverrideRateTable,
@@ -178,6 +180,7 @@ export class UsageService extends Context.Service<
     readonly projectDashboard: (
       input: ProjectDashboardInput,
       allowBbHistory?: boolean,
+      allowTranscriptUsage?: boolean,
     ) => Effect.Effect<ProjectDashboard, UsageReadError, SqlClient.SqlClient>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
   }
@@ -919,6 +922,7 @@ export const make = Effect.gen(function* () {
     input: UsageSummaryInput,
     settings: ServerSettingsValue,
     provisional: boolean,
+    onContribution?: UsageContribution,
   ) {
     if (input.sinceDay > input.untilDay) {
       return yield* new UsageReadError({
@@ -1104,6 +1108,7 @@ export const make = Effect.gen(function* () {
     const summaryPricing = pricing();
 
     const aggregator = new UsageAggregator({
+      ...(onContribution ? { onContribution } : {}),
       timeZone: input.timeZone,
       sinceDay: input.sinceDay,
       untilDay: input.untilDay,
@@ -1360,15 +1365,32 @@ export const make = Effect.gen(function* () {
   const projectDashboard = Effect.fn("UsageService.projectDashboard")(function* (
     input: ProjectDashboardInput,
     allowBbHistory?: boolean,
+    allowTranscriptUsage = allowBbHistory,
   ) {
     const settings = yield* readSettings;
-    yield* ensureRates(false);
     return yield* readProjectDashboard(
       input,
-      rates,
-      createOverrideRateTable(settings.usagePriceOverrides),
-      resolveModelAliases(settings.usageModelAliases),
       allowBbHistory,
+      allowTranscriptUsage
+        ? (start, end, onContribution) =>
+            Effect.gen(function* () {
+              const day = (ms: number) =>
+                UsageDay.make(DateTime.formatIso(DateTime.makeUnsafe(ms)).slice(0, 10));
+              const modelFilter = canonicalModelFilter(settings.usageModelFilter);
+              yield* scanSummary(
+                {
+                  sinceDay: day(start),
+                  untilDay: day(end),
+                  timeZone: "UTC",
+                  ...(modelFilter ? { modelFilter } : {}),
+                },
+                settings,
+                false,
+                onContribution,
+              );
+              yield* schedulePersist;
+            })
+        : undefined,
     );
   });
   return { readSummary, refreshRates, awaitPersisted, projectDashboard } as const;

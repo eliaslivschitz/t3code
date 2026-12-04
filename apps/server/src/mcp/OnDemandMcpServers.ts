@@ -12,6 +12,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 import {
+  type MemoryOverview,
   type McpServerAvailabilityMode,
   type McpServerName,
   type McpServerTransport,
@@ -22,6 +23,7 @@ import {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
+import { readMemoryOverview } from "./readMemoryOverview.ts";
 import { readLoginShellVariables } from "../os-jank.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ExternalMcpClient from "./ExternalMcpClient.ts";
@@ -73,6 +75,9 @@ export interface OnDemandMcpCallOutput {
 }
 
 export interface OnDemandMcpServersShape {
+  readonly memoryOverview: (
+    service: "lobu" | "honcho",
+  ) => Effect.Effect<typeof MemoryOverview.Type, OrchestratorMcpFailure>;
   readonly listServers: (input: {
     readonly projectId: ProjectId | null;
     readonly threadOverrides?: ThreadToolOverrides | undefined;
@@ -354,6 +359,7 @@ export const makeLayer = (
       const prepareOnDemandServer = Effect.fn("OnDemandMcpServers.prepareOnDemandServer")(
         function* (input: {
           readonly server: McpServerName;
+          readonly settingsOverview?: boolean;
           readonly projectId: ProjectId | null;
           readonly threadOverrides?: ThreadToolOverrides | undefined;
         }) {
@@ -377,7 +383,7 @@ export const makeLayer = (
               `No MCP server named "${input.server}" is configured for this thread. Call t3_mcp_servers_list to see available servers.`,
             );
           }
-          if (target.availability === "always") {
+          if (target.availability === "always" && !input.settingsOverview) {
             return yield* failMcp(
               "invalid_request",
               `MCP server "${input.server}" is already attached natively in this session; call its native tools directly instead of using the on-demand proxy.`,
@@ -725,7 +731,20 @@ export const makeLayer = (
         );
       });
 
-      return OnDemandMcpServers.of({ listServers, listTools, callTool });
+      const memoryOverview: OnDemandMcpServersShape["memoryOverview"] = Effect.fn(
+        "OnDemandMcpServers.memoryOverview",
+      )(function* (service) {
+        const { resolved } = yield* prepareOnDemandServer({
+          server: service,
+          projectId: null,
+          settingsOverview: true,
+        });
+        return yield* withPooledEntry(
+          { providerSessionId: "settings-memory", projectId: null, resolved },
+          (entry) => readMemoryOverview(service, entry.connection),
+        );
+      });
+      return OnDemandMcpServers.of({ memoryOverview, listServers, listTools, callTool });
     }),
   );
 

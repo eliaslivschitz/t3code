@@ -15,9 +15,9 @@ import type { AppBarAction, AppBarMenu } from "../../components/ui/AppBar.types"
 import {
   useAdaptiveWorkspaceLayout,
   useWorkspacePaneState,
-} from "../layout/AdaptiveWorkspaceLayout";
+} from "../layout/adaptive-workspace-context";
 import type { ThreadInspectorMode } from "./thread-inspector-navigation";
-import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
+import { useWorkspaceBackAffordance, useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import {
   threadTerminalMenu,
   useThreadGitMenuDefinition,
@@ -38,6 +38,7 @@ export function ThreadHeader(props: {
   const gt = useGT();
   const m = useMessages();
   const goBack = useWorkspaceBackNavigation();
+  const showBack = useWorkspaceBackAffordance();
   const { toggleAuxiliaryPane, startNewTask } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
@@ -85,7 +86,7 @@ export function ThreadHeader(props: {
     <AppBar
       title={props.title}
       subtitle={props.subtitle}
-      onBackToList={goBack}
+      onBackToList={showBack ? goBack : undefined}
       onCompose={props.draft ? undefined : startNewTask}
       backInSplitView={
         props.onReturnToThread

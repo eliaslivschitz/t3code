@@ -1,6 +1,8 @@
 import {
   AuthAccessReadScope,
   AuthAccessWriteScope,
+  AuthWhatsAppReadScope,
+  AuthWhatsAppSendScope,
   AuthDiagnosticsReadScope,
   AuthEnvironmentMaintainScope,
   AuthFilesystemReadScope,
@@ -55,6 +57,16 @@ export const AUTH_SCOPE_OPTIONS: ReadonlyArray<{
     scope: AuthPreviewOperateScope,
     title: msg("Control previews"),
     description: msg("Open browser previews and host browser automation."),
+  },
+  {
+    scope: AuthWhatsAppReadScope,
+    title: msg("Read WhatsApp"),
+    description: msg("Read conversations from the linked WhatsApp account."),
+  },
+  {
+    scope: AuthWhatsAppSendScope,
+    title: msg("Send WhatsApp messages"),
+    description: msg("Send text from the linked WhatsApp account."),
   },
   {
     scope: AuthDiagnosticsReadScope,

@@ -9875,6 +9875,10 @@
   "2f203d694df1d443": "Update the server and control environment processes.",
   "3784848cc2c6116c": "Control previews",
   "51010804cdb18f40": "Open browser previews and host browser automation.",
+  "1b20095bfcea3c66": "Read WhatsApp",
+  "cafeb25b6172dc42": "Read conversations from the linked WhatsApp account.",
+  "0441ea2621bf09c7": "Send WhatsApp messages",
+  "0ac8c8a7e91d941f": "Send text from the linked WhatsApp account.",
   "ea63f60d442e9f7b": "View diagnostics and usage",
   "3643c52a8a8c82e8": "Read process diagnostics, resource history, and usage totals.",
   "3be8820e21d6191e": "View terminals",
@@ -10528,6 +10532,7 @@
   "4289aa2fe13992f5": "Language",
   "ecba5df38e97ffdd": "Projects",
   "fabf341453338782": "Keyboard",
+  "9012092f4253cf13": "Gemini Live",
   "c9fdb65e43b1029c": "Voice",
   "b531d85073316ee1": "Android integration",
   "16da8b4d8924a6a2": "Chat",
@@ -11949,24 +11954,24 @@
   ],
   "b41df0905d0e909e": "No session limit reported",
   "8860c743bf0b5088": "No weekly limit reported",
-  "ade298c5abfaf274": "Subscription remaining",
-  "b7d2b3e87fd73e81": [
+  "df33c3f70fa60ef9": "Subscription usage",
+  "0f31682a17c49180": [
     [
-      "remaining"
+      "used"
     ],
-    "% left"
+    "% used"
   ],
-  "a26f876cc8f667d8": [
+  "c28feb3c5a83d8d5": [
     [
       "window"
     ],
     " · ",
     [
-      "remaining"
+      "used"
     ],
-    "% left"
+    "% used"
   ],
-  "5e206ced69aaa900": "left",
+  "7a394a97cf7b831e": "used",
   "8ad66136ad90dd4a": "N/A",
   "f3eaa973466fdb02": [
     "Open ",
@@ -11997,7 +12002,7 @@
     ],
     "."
   ],
-  "a59773556d560c4a": [
+  "43aab09acd6dfaf3": [
     [
       "provider"
     ],
@@ -12007,9 +12012,9 @@
     ],
     ", ",
     [
-      "remaining"
+      "used"
     ],
-    " percent remaining. ",
+    " percent used. ",
     [
       "reset"
     ],
@@ -12917,6 +12922,12 @@
   "b550d04490078bda": "Agents here can then launch, message and wait on threads on each machine you pick. Each appears under Authorized clients in that machine's Sharing & access, where it can be revoked.",
   "c2553b323479499a": "This app knows no other machines. Add them under Environments first.",
   "03860d65c4052ab5": "Checking which machines are already linked…",
+  "2972f2817ea47c52": "Connecting…",
+  "71f3f5bf3e448259": "Install T3Code+ on this phone and connect it, then try again.",
+  "7e34d9f58352377f": "Open T3Code+ and connect it, then try again.",
+  "137632dcfd2e92de": "T3Code+ refused the connection.",
+  "7ac49f4c38acbe71": "T3Code+ did not answer. Open it and try again.",
+  "ef024193861da641": "Could not connect through T3Code+.",
   "4c6b2d924da2c94d": "No environments connected yet.",
   "28494052dfb4647a": [
     "Tap ",
@@ -16500,6 +16511,24 @@
   "369d06ab8037283f": "Applies to the route marked In use. Other routes may have different permissions and have not been checked.",
   "fd5639b545281ae6": "Could not check for updates.",
   "caa740edef55246a": "Checking for updates timed out. Try again.",
+  "a55e14995849143f": "Changes apply to your next call.",
+  "40459170f73c5307": "Choose voice",
+  "97f5396b2104de65": "Search voices",
+  "5a0ed4e3567edb97": "Language code",
+  "85e5e7bc77ad4c70": "Proactive vision",
+  "1c046ce23ff6bc0d": "Thinking level",
+  "a81b3c4e63d35993": "Interrupt Gemini when I speak",
+  "696d4f99ef8a6902": "Custom instructions",
+  "428ccaa54b58dfcd": "Call startup context",
+  "4bc78f919a311386": "Tools in a writable thread",
+  "a626d0fa356a75b6": "MCP servers: none attached to Gemini Live.",
+  "17dc57eea3b65a53": "Earlier thread messages are not included in the call.",
+  "aecbb1112ca50fbd": "Hide setup details",
+  "d499fd0b93ad2df7": "Show setup details",
+  "3a7845fef0aceae5": "Call history on this device",
+  "ebd1ca66687d9854": "Estimated paid-tier cost",
+  "88faf080f6271d51": "No calls recorded yet.",
+  "33432e15bc534886": "Thinking tokens",
   "2766377be360c044": "Could not save settings",
   "f43aae1e026d452e": [
     "Checking Hex on ",
@@ -17274,6 +17303,7 @@
   "2d305326dda2e5da": "System default",
   "49cdf81a7cacba8c": "Legal",
   "f01e41a7616837cf": "Could not save MCP server settings.",
+  "1c1fdf673b840bff": "You can toggle inherited servers for this project, but adding or editing MCP server definitions requires provider management access.",
   "3e3733cbc1740c80": [
     "This session can view ",
     [
@@ -17283,6 +17313,7 @@
   ],
   "f6000f71c73b475d": "Always",
   "c0df6a735304b6ce": "On demand",
+  "cb0143468ec4af43": "Overridden",
   "923433741e1c10a2": "Connected",
   "41b2af309bcf5a67": "Reconnect required",
   "6b5aadecca829d02": "Add MCP server",
@@ -17333,6 +17364,14 @@
   "19354a7ab3136f23": "Attach to every agent session automatically.",
   "372978c9d4bbd969": "Let agents discover and call tools when needed.",
   "1a79504e28f24bca": "Do not attach or allow on-demand calls.",
+  "4fe686884bd25d44": "Reset project override",
+  "519d6e9e5ed5344d": [
+    "This project overrides the environment setting for ",
+    [
+      "name"
+    ],
+    "."
+  ],
   "6a87ff862eb3af4d": "Settings page",
   "6f8bb697ce006528": "Connected to T3 Code",
   "9b68417d08a7713b": [
@@ -17373,6 +17412,7 @@
   "66ec9b2e1d23d749": "Start over",
   "08ace06c89b1257e": "Finish sign-in",
   "bd70b4e4ab279652": "Configuration",
+  "a41faf160c09638d": "Override for this project",
   "939b45f621442e6b": "Edit configuration",
   "24242fc102fe2291": "Danger zone",
   "613fe02481d0de04": "Remove server",
@@ -17397,6 +17437,13 @@
   "b23637a6f3b224c3": "No MCP servers configured.",
   "bcd0ace52472725c": "This MCP server is no longer configured.",
   "c94387592b92788c": "Approve access in your browser. It then opens a localhost page that won't load on your phone: copy that page's address and paste it below.",
+  "0114abfec0c2416c": "Workspace memory",
+  "2b0a511ee39ca675": "Memory records",
+  "a9346ae6fb2973e6": "Sessions",
+  "2ecdd4e2c3c8e92d": "Participants",
+  "574f651042027221": "Recent memories",
+  "3aef3e23b3189773": "Messages in the newest session",
+  "6a1f280b5afd3872": "No entries yet",
   "f3a444c5f73803d2": "Honcho API · Swagger UI",
   "594e7e2af13a8e52": "Phones show the first four enabled sections; Android tablet rails show all enabled sections. Remaining sections appear at the top of Settings. Hidden sections appear only here. Settings always stays last. Saved on this device.",
   "da0dc475b7661db3": "Tab customization becomes available when there are six sections, including Settings.",
@@ -20874,6 +20921,23 @@
   "33ceaf55cd028504": "A new version has been downloaded and installs automatically the next time you leave the app. Install it now instead?",
   "e821adbeb7085e2f": "Later",
   "f6b7dae49b652100": "Install Now",
+  "60199532e63bde61": [
+    [
+      "name"
+    ],
+    " update ready"
+  ],
+  "6d867750b230439d": "Reload to apply the update.",
+  "08b87932f746b906": "Reload",
+  "5359d383e95dbd61": [
+    "Reload to apply ",
+    [
+      "name"
+    ],
+    " update"
+  ],
+  "b964104163cb7d72": "Reload to apply update",
+  "d8e09827df5b0063": "Saves drafts and restarts the app",
   "6753deea17e91bf5": "ChatGPT shared usage",
   "6548d89073d94bb4": [
     {
@@ -20901,7 +20965,7 @@
   "552e139c0166cffe": "On pace",
   "e9a32d3bc6c4b17d": "Under pace",
   "b6ce3d3b43671157": "Account",
-  "ab1e5c251a7e98be": [
+  "38d68ba0b865e92e": [
     "Segment ",
     [
       "index"
@@ -20912,11 +20976,11 @@
     ],
     ", ",
     [
-      "remaining"
+      "used"
     ],
-    "% left"
+    "% used"
   ],
-  "10dd7f02db88e9bd": [
+  "2eb7b795ef0ef286": [
     "Segment ",
     [
       "index"
@@ -20927,16 +20991,16 @@
     ],
     ", ",
     [
-      "remaining"
+      "used"
     ],
-    "% left, ",
+    "% used, ",
     [
-      "timeLeft"
+      "elapsed"
     ],
-    "% of the window left"
+    "% of the window elapsed"
   ],
   "94cdb67e3a37baf6": "Show account details",
-  "4dc2eff55b627972": [
+  "9bf9b364249a5911": [
     "Segment ",
     [
       "index"
@@ -20947,9 +21011,9 @@
     ],
     ", ",
     [
-      "remaining"
+      "used"
     ],
-    "% left, ",
+    "% used, ",
     [
       "resetsIn"
     ],
@@ -20973,7 +21037,7 @@
       }
     ]
   ],
-  "b25a746a5575150c": [
+  "de9f2cc636afcbcc": [
     "Segment ",
     [
       "index"
@@ -20984,14 +21048,14 @@
     ],
     ", ",
     [
-      "remaining"
+      "used"
     ],
-    "% left, ",
+    "% used, ",
     [
       "resetsIn"
     ]
   ],
-  "c305b8ae86a6c84e": [
+  "e5335fa1b7001d1d": [
     "Segment ",
     [
       "index"
@@ -21002,9 +21066,9 @@
     ],
     ", ",
     [
-      "remaining"
+      "used"
     ],
-    "% left, ",
+    "% used, ",
     [
       "credits",
       "plural",
@@ -21031,7 +21095,7 @@
   "9028c87074e02483": "Reveal account email",
   "fb2fe827fc0ce688": "Signed in",
   "689e6589f69aad05": "Source",
-  "15e5138588b1ae1d": [
+  "5b846858b8f65524": [
     {
       "t": "Text",
       "i": 1,
@@ -21044,7 +21108,7 @@
       ]
     },
     " ",
-    "left"
+    "used"
   ],
   "ef6f24ec951d5f6b": [
     {
@@ -21054,12 +21118,12 @@
     " could not refresh limits. Showing the last known values."
   ],
   "726ece0c7139ce8a": "This account is no longer reporting limits on the selected environments.",
-  "3ef5c308620f2dd2": [
+  "e888395725d21116": [
     {
       "i": 1,
       "v": "v"
     },
-    "% left"
+    "% used"
   ],
   "1d5449700a1a967e": [
     "Resets",
@@ -21069,13 +21133,13 @@
       "v": "v"
     }
   ],
-  "d0c561575b60fb4c": [
+  "e38451cf750023a4": [
     "Even pace: ",
     {
       "i": 1,
       "v": "v"
     },
-    "% left by now"
+    "% used by now"
   ],
   "f0dc6d49a7bbbd01": [
     "Restores ",
@@ -21321,6 +21385,24 @@
   "7b24d6356be51736": "Start dictation",
   "048e5d07e2ae001e": "Your transcription choice changed.",
   "3c3a60f7ed588826": "This recording couldn’t be read. Try recording again.",
+  "df5407488562c27d": "End Gemini Live call",
+  "f420c38ada235238": "Cancel Gemini Live call",
+  "2ad2f2c2b468e908": "Talk to Gemini Live",
+  "ee5cdd179bbdd3db": "Hold for Gemini Live options",
+  "e52034ee3ae544a2": "Send image",
+  "3dc683d02f5068db": "Stop sharing screen",
+  "c007a5951a1dc1dc": "Share T3 screen",
+  "fdb3488649039978": "Turn camera off",
+  "2a3a26c070955a55": "Turn camera on",
+  "1ea34c1eef215ea5": "Switch camera",
+  "3eb5c29755d7b27e": "Dismiss Gemini Live error",
+  "13925e497518709d": "Gemini Live is unavailable on this device.",
+  "70049161d5b0c239": "Allow microphone access in Settings to talk to Gemini Live.",
+  "13e5c4eec9dafe84": "Allow camera access in Settings to share your camera with Gemini Live.",
+  "be0083c22406d669": "Another call or recording is using audio. Try again when it ends.",
+  "e8d975809032103b": "Gemini Live disconnected. Check microphone access and the server’s GEMINI_API_KEY.",
+  "ccdba5c2fd67b661": "Screen sharing is unavailable.",
+  "40f768c235abbfe7": "Could not send the image to Gemini Live.",
   "acceb71163899fef": "Draft",
   "28e0e9951a3121ab": [
     [
@@ -21350,6 +21432,10 @@
     ]
   ],
   "ab3942bf93ba68fc": "Transcribing",
+  "8311b7c713367bda": "Copy chat for agent",
+  "670663e6cb7f8616": "Use agent draft",
+  "ddbdb710d0bc0fff": "WhatsApp is unavailable.",
+  "3419cf56a764c9f0": "WhatsApp access is required.",
   "d5c3087874b4aaba": "Could not send the answer",
   "60fbd9ca94b40a70": [
     "Reason for ",
@@ -21578,6 +21664,7 @@
   "266afba0a5935799": "Pulls",
   "307416b42698c471": "Issues",
   "7fff1526d95995cd": "Workflows",
+  "62d108a1c0910cf0": "Apps",
   "3230b4dad06dff84": "Usage",
   "d203713c8ff65b1e": "PRs",
   "51e4c77f8ed218f0": [
@@ -21812,7 +21899,6 @@
     ],
     ", or another prefix."
   ],
-  "696d4f99ef8a6902": "Custom instructions",
   "9a7af577fc282616": "Generate the complete name with no added prefix or suffix.",
   "9a835a956650e76e": "Worktree branch naming",
   "17e45d6cdbbb63c0": [

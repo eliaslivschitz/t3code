@@ -55,13 +55,15 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
         error: material.error,
       };
   // English until the app publishes its first snapshot in the UI language.
-  const text = props.text ?? {
-    refresh: "Open T3 to refresh",
-    left: "left",
-    asOf: "As of {time}",
-    tapToConnect: "Tap to connect in T3",
-    moreInApp: {} as Record<string, string>,
-  };
+  const text = props.text?.used
+    ? props.text
+    : {
+        refresh: "Open T3 to refresh",
+        used: "used",
+        asOf: "As of {time}",
+        tapToConnect: "Tap to connect in T3",
+        moreInApp: {} as Record<string, string>,
+      };
   const providers = props.providers ?? [
     // oxlint-disable-next-line t3code/no-untranslated-copy -- widget fallback until the app publishes translated text
     { name: "Codex", detail: "Open T3 to connect", windows: [], expiresAt: 0, totalWindows: 0 },
@@ -158,11 +160,13 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
   ) => {
     if (account.remaining === undefined)
       return <Spacer key={account.name} modifiers={[size(segmentWidth, barHeight)]} />;
-    const fill = (segmentWidth * account.remaining) / 100;
+    const fill = (segmentWidth * (100 - account.remaining)) / 100;
     const refill = (segmentWidth * Math.min(100 - account.remaining, account.refill ?? 0)) / 100;
     const left = timeLeft(account);
     const tick =
-      left === null ? null : Math.max(0, Math.min(segmentWidth - 5, segmentWidth * left - 2.5));
+      left === null
+        ? null
+        : Math.max(0, Math.min(segmentWidth - 5, segmentWidth * (1 - left) - 2.5));
     return (
       <Box
         key={account.name}
@@ -173,7 +177,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
         ) : null}
         {refill > 0 ? (
           <Row modifiers={[size(segmentWidth, barHeight)]}>
-            <Spacer modifiers={[width(segmentWidth - refill)]} />
+            <Spacer modifiers={[width(fill - refill)]} />
             <Image
               source={{ uri: "t3_widget_hatch" }}
               tint={color}
@@ -215,7 +219,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
               maxLines={1}
               style={{ fontSize: 10, fontWeight: "bold" }}
             >
-              {`${account.remaining}%`}
+              {`${100 - account.remaining}%`}
             </Text>
           </Row>
         ) : null}
@@ -263,7 +267,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
       maxLines={1}
       style={{ fontSize, fontWeight: "bold" }}
     >
-      {`${remaining}%`}
+      {`${100 - remaining}%`}
     </Text>
   );
 
@@ -315,7 +319,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
               style={{ fontSize: 10 }}
               modifiers={[padding(3, 0, 0, 3)]}
             >
-              {`${text.left}${paceArrow(line.window.accounts ?? [])}`}
+              {`${text.used}${paceArrow(line.window.accounts ?? [])}`}
             </Text>
           </Row>
         </Column>

@@ -9783,6 +9783,10 @@
   "2f203d694df1d443": "Den Server aktualisieren und Umgebungsprozesse steuern.",
   "3784848cc2c6116c": "Vorschauen steuern",
   "51010804cdb18f40": "Browservorschauen öffnen und die Browserautomatisierung des Hosts nutzen.",
+  "1b20095bfcea3c66": "WhatsApp lesen",
+  "cafeb25b6172dc42": "Unterhaltungen des verknüpften WhatsApp-Kontos lesen.",
+  "0441ea2621bf09c7": "WhatsApp-Nachrichten senden",
+  "0ac8c8a7e91d941f": "Text über das verknüpfte WhatsApp-Konto senden.",
   "ea63f60d442e9f7b": "Diagnose und Nutzung ansehen",
   "3643c52a8a8c82e8": "Prozessdiagnose, Ressourcenverlauf und Nutzungssummen lesen.",
   "3be8820e21d6191e": "Terminals ansehen",
@@ -10438,6 +10442,7 @@
   "4289aa2fe13992f5": "Sprache",
   "ecba5df38e97ffdd": "Projekte",
   "fabf341453338782": "Tastatur",
+  "9012092f4253cf13": "Gemini Live",
   "c9fdb65e43b1029c": "Spracheingabe",
   "b531d85073316ee1": "Android integration",
   "16da8b4d8924a6a2": "Chat",
@@ -11857,24 +11862,24 @@
   ],
   "b41df0905d0e909e": "Kein Sitzungslimit gemeldet",
   "8860c743bf0b5088": "Kein Wochenlimit gemeldet",
-  "ade298c5abfaf274": "Subscription remaining",
-  "b7d2b3e87fd73e81": [
+  "df33c3f70fa60ef9": "Abonutzung",
+  "0f31682a17c49180": [
     [
-      "remaining"
+      "used"
     ],
-    "% left"
+    "% verbraucht"
   ],
-  "a26f876cc8f667d8": [
+  "c28feb3c5a83d8d5": [
     [
       "window"
     ],
     " · ",
     [
-      "remaining"
+      "used"
     ],
-    "% left"
+    "% verbraucht"
   ],
-  "5e206ced69aaa900": "left",
+  "7a394a97cf7b831e": "verbraucht",
   "8ad66136ad90dd4a": "k. A.",
   "f3eaa973466fdb02": [
     [
@@ -11906,7 +11911,7 @@
     ],
     "."
   ],
-  "a59773556d560c4a": [
+  "43aab09acd6dfaf3": [
     [
       "provider"
     ],
@@ -11916,9 +11921,9 @@
     ],
     ", ",
     [
-      "remaining"
+      "used"
     ],
-    " percent remaining. ",
+    " Prozent verbraucht. ",
     [
       "reset"
     ],
@@ -12831,6 +12836,12 @@
   "b550d04490078bda": "Agenten hier können dann auf jedem ausgewählten Rechner Threads starten, ihnen Nachrichten senden und auf sie warten. Jede Verknüpfung erscheint unter „Autorisierte Clients“ in „Freigabe & Zugriff“ des jeweiligen Rechners und kann dort widerrufen werden.",
   "c2553b323479499a": "Diese App kennt keine anderen Rechner. Füge sie zuerst unter „Umgebungen“ hinzu.",
   "03860d65c4052ab5": "Es wird geprüft, welche Rechner bereits verknüpft sind…",
+  "2972f2817ea47c52": "Connecting…",
+  "71f3f5bf3e448259": "Install T3Code+ on this phone and connect it, then try again.",
+  "7e34d9f58352377f": "Open T3Code+ and connect it, then try again.",
+  "137632dcfd2e92de": "T3Code+ refused the connection.",
+  "7ac49f4c38acbe71": "T3Code+ did not answer. Open it and try again.",
+  "ef024193861da641": "Could not connect through T3Code+.",
   "4c6b2d924da2c94d": "Noch keine Umgebungen verbunden.",
   "28494052dfb4647a": [
     "Tippe auf ",
@@ -16388,6 +16399,24 @@
   "369d06ab8037283f": "Gilt für die als „In Verwendung“ markierte Route. Andere Routen können andere Berechtigungen haben und wurden nicht geprüft.",
   "fd5639b545281ae6": "Es konnte nicht nach Updates gesucht werden.",
   "caa740edef55246a": "Zeitüberschreitung bei der Suche nach Updates. Versuch es erneut.",
+  "a55e14995849143f": "Änderungen gelten ab dem nächsten Gespräch.",
+  "40459170f73c5307": "Stimme auswählen",
+  "97f5396b2104de65": "Stimmen suchen",
+  "5a0ed4e3567edb97": "Sprachcode",
+  "85e5e7bc77ad4c70": "Proaktive Bildanalyse",
+  "1c046ce23ff6bc0d": "Denkstufe",
+  "a81b3c4e63d35993": "Gemini unterbrechen, wenn ich spreche",
+  "696d4f99ef8a6902": "Eigene Anweisungen",
+  "428ccaa54b58dfcd": "Kontext bei Gesprächsbeginn",
+  "4bc78f919a311386": "Werkzeuge in einem beschreibbaren Thread",
+  "a626d0fa356a75b6": "Keine MCP-Server mit Gemini Live verbunden.",
+  "17dc57eea3b65a53": "Frühere Nachrichten im Thread sind im Gespräch nicht enthalten.",
+  "aecbb1112ca50fbd": "Einrichtungsdetails ausblenden",
+  "d499fd0b93ad2df7": "Einrichtungsdetails anzeigen",
+  "3a7845fef0aceae5": "Gesprächsverlauf auf diesem Gerät",
+  "ebd1ca66687d9854": "Geschätzte Kosten im Bezahltarif",
+  "88faf080f6271d51": "Noch keine Gespräche gespeichert.",
+  "33432e15bc534886": "Denk-Tokens",
   "2766377be360c044": "Einstellungen konnten nicht gespeichert werden",
   "f43aae1e026d452e": [
     "Checking Hex on ",
@@ -17157,6 +17186,7 @@
   "2d305326dda2e5da": "Systemstandard",
   "49cdf81a7cacba8c": "Rechtliches",
   "f01e41a7616837cf": "Could not save MCP server settings.",
+  "1c1fdf673b840bff": "Du kannst geerbte Server für dieses Projekt umschalten, aber zum Hinzufügen oder Bearbeiten von MCP-Serverdefinitionen ist Zugriff auf die Anbieterverwaltung erforderlich.",
   "3e3733cbc1740c80": [
     "This session can view ",
     [
@@ -17166,6 +17196,7 @@
   ],
   "f6000f71c73b475d": "Always",
   "c0df6a735304b6ce": "On demand",
+  "cb0143468ec4af43": "Überschrieben",
   "923433741e1c10a2": "Connected",
   "41b2af309bcf5a67": "Reconnect required",
   "6b5aadecca829d02": "Add MCP server",
@@ -17216,6 +17247,14 @@
   "19354a7ab3136f23": "Attach to every agent session automatically.",
   "372978c9d4bbd969": "Let agents discover and call tools when needed.",
   "1a79504e28f24bca": "Do not attach or allow on-demand calls.",
+  "4fe686884bd25d44": "Projektüberschreibung zurücksetzen",
+  "519d6e9e5ed5344d": [
+    "Dieses Projekt überschreibt die Umgebungseinstellung für ",
+    [
+      "name"
+    ],
+    "."
+  ],
   "6a87ff862eb3af4d": "Settings page",
   "6f8bb697ce006528": "Connected to T3 Code",
   "9b68417d08a7713b": [
@@ -17256,6 +17295,7 @@
   "66ec9b2e1d23d749": "Start over",
   "08ace06c89b1257e": "Anmeldung abschließen",
   "bd70b4e4ab279652": "Configuration",
+  "a41faf160c09638d": "Für dieses Projekt überschreiben",
   "939b45f621442e6b": "Edit configuration",
   "24242fc102fe2291": "Danger zone",
   "613fe02481d0de04": "Remove server",
@@ -17280,6 +17320,13 @@
   "b23637a6f3b224c3": "No MCP servers configured.",
   "bcd0ace52472725c": "This MCP server is no longer configured.",
   "c94387592b92788c": "Approve access in your browser. It then opens a localhost page that won't load on your phone: copy that page's address and paste it below.",
+  "0114abfec0c2416c": "Arbeitsbereichsspeicher",
+  "2b0a511ee39ca675": "Speichereinträge",
+  "a9346ae6fb2973e6": "Sitzungen",
+  "2ecdd4e2c3c8e92d": "Teilnehmer",
+  "574f651042027221": "Neueste Erinnerungen",
+  "3aef3e23b3189773": "Nachrichten der neuesten Sitzung",
+  "6a1f280b5afd3872": "Noch keine Einträge",
   "f3a444c5f73803d2": "Honcho API · Swagger UI",
   "594e7e2af13a8e52": "Smartphones zeigen die ersten vier aktivierten Bereiche; Android-Tablet-Leisten zeigen alle aktivierten Bereiche. Übrige Bereiche erscheinen oben in den Einstellungen. Ausgeblendete Bereiche erscheinen nur hier. Einstellungen bleibt immer zuletzt. Auf diesem Gerät gespeichert.",
   "da0dc475b7661db3": "Die Tab-Anpassung wird verfügbar, wenn es sechs Bereiche gibt, einschließlich Einstellungen.",
@@ -20822,6 +20869,24 @@
   "33ceaf55cd028504": "Eine neue Version wurde heruntergeladen und wird automatisch installiert, wenn du die App das nächste Mal verlässt. Stattdessen jetzt installieren?",
   "e821adbeb7085e2f": "Später",
   "f6b7dae49b652100": "Jetzt installieren",
+  "60199532e63bde61": [
+    "Update für ",
+    [
+      "name"
+    ],
+    " bereit"
+  ],
+  "6d867750b230439d": "Zum Anwenden des Updates neu laden.",
+  "08b87932f746b906": "Neu laden",
+  "5359d383e95dbd61": [
+    "Neu laden, um das ",
+    [
+      "name"
+    ],
+    "-Update anzuwenden"
+  ],
+  "b964104163cb7d72": "Neu laden, um das Update anzuwenden",
+  "d8e09827df5b0063": "Speichert Entwürfe und startet die App neu",
   "6753deea17e91bf5": "Geteilte ChatGPT-Nutzung",
   "6548d89073d94bb4": [
     {
@@ -20849,7 +20914,7 @@
   "552e139c0166cffe": "Im Tempo",
   "e9a32d3bc6c4b17d": "Unter dem Tempo",
   "b6ce3d3b43671157": "Konto",
-  "ab1e5c251a7e98be": [
+  "38d68ba0b865e92e": [
     "Segment ",
     [
       "index"
@@ -20860,11 +20925,11 @@
     ],
     ", ",
     [
-      "remaining"
+      "used"
     ],
-    "% left"
+    "% verbraucht"
   ],
-  "10dd7f02db88e9bd": [
+  "2eb7b795ef0ef286": [
     "Segment ",
     [
       "index"
@@ -20875,16 +20940,16 @@
     ],
     ", ",
     [
-      "remaining"
+      "used"
     ],
-    "% left, ",
+    "% verbraucht, ",
     [
-      "timeLeft"
+      "elapsed"
     ],
-    "% of the window left"
+    "% des Zeitfensters verstrichen"
   ],
   "94cdb67e3a37baf6": "Kontodetails anzeigen",
-  "4dc2eff55b627972": [
+  "9bf9b364249a5911": [
     "Segment ",
     [
       "index"
@@ -20895,9 +20960,9 @@
     ],
     ", ",
     [
-      "remaining"
+      "used"
     ],
-    "% left, ",
+    "% verbraucht, ",
     [
       "resetsIn"
     ],
@@ -20910,18 +20975,18 @@
           [
             "credits"
           ],
-          " reset credit banked"
+          " Zurücksetzungsguthaben verfügbar"
         ],
         "other": [
           [
             "credits"
           ],
-          " reset credits banked"
+          " Zurücksetzungsguthaben verfügbar"
         ]
       }
     ]
   ],
-  "b25a746a5575150c": [
+  "de9f2cc636afcbcc": [
     "Segment ",
     [
       "index"
@@ -20932,14 +20997,14 @@
     ],
     ", ",
     [
-      "remaining"
+      "used"
     ],
-    "% left, ",
+    "% verbraucht, ",
     [
       "resetsIn"
     ]
   ],
-  "c305b8ae86a6c84e": [
+  "e5335fa1b7001d1d": [
     "Segment ",
     [
       "index"
@@ -20950,9 +21015,9 @@
     ],
     ", ",
     [
-      "remaining"
+      "used"
     ],
-    "% left, ",
+    "% verbraucht, ",
     [
       "credits",
       "plural",
@@ -20961,13 +21026,13 @@
           [
             "credits"
           ],
-          " reset credit banked"
+          " Zurücksetzungsguthaben verfügbar"
         ],
         "other": [
           [
             "credits"
           ],
-          " reset credits banked"
+          " Zurücksetzungsguthaben verfügbar"
         ]
       }
     ]
@@ -20979,7 +21044,7 @@
   "9028c87074e02483": "Konto-E-Mail anzeigen",
   "fb2fe827fc0ce688": "Angemeldet",
   "689e6589f69aad05": "Quelle",
-  "15e5138588b1ae1d": [
+  "5b846858b8f65524": [
     {
       "t": "Text",
       "i": 1,
@@ -20992,7 +21057,7 @@
       ]
     },
     " ",
-    "left"
+    "verbraucht"
   ],
   "ef6f24ec951d5f6b": [
     {
@@ -21002,12 +21067,12 @@
     " konnte die Limits nicht aktualisieren. Die zuletzt bekannten Werte werden angezeigt."
   ],
   "726ece0c7139ce8a": "Dieses Konto meldet in den ausgewählten Umgebungen keine Limits mehr.",
-  "3ef5c308620f2dd2": [
+  "e888395725d21116": [
     {
       "i": 1,
       "v": "v"
     },
-    "% left"
+    "% verbraucht"
   ],
   "1d5449700a1a967e": [
     "Zurückgesetzt",
@@ -21017,13 +21082,13 @@
       "v": "v"
     }
   ],
-  "d0c561575b60fb4c": [
-    "Even pace: ",
+  "e38451cf750023a4": [
+    "Gleichmäßiger Verbrauch: ",
     {
       "i": 1,
       "v": "v"
     },
-    "% left by now"
+    "% bis jetzt verbraucht"
   ],
   "f0dc6d49a7bbbd01": [
     "Stellt ",
@@ -21269,6 +21334,24 @@
   "7b24d6356be51736": "Diktieren starten",
   "048e5d07e2ae001e": "Deine Transkriptionswahl hat sich geändert.",
   "3c3a60f7ed588826": "Diese Aufnahme konnte nicht gelesen werden. Versuch erneut aufzunehmen.",
+  "df5407488562c27d": "Gemini Live-Anruf beenden",
+  "f420c38ada235238": "Gemini Live-Anruf abbrechen",
+  "2ad2f2c2b468e908": "Mit Gemini Live sprechen",
+  "ee5cdd179bbdd3db": "Für Gemini Live-Optionen gedrückt halten",
+  "e52034ee3ae544a2": "Bild senden",
+  "3dc683d02f5068db": "Bildschirmfreigabe beenden",
+  "c007a5951a1dc1dc": "T3-Bildschirm teilen",
+  "fdb3488649039978": "Kamera ausschalten",
+  "2a3a26c070955a55": "Kamera einschalten",
+  "1ea34c1eef215ea5": "Kamera wechseln",
+  "3eb5c29755d7b27e": "Gemini Live-Fehler schließen",
+  "13925e497518709d": "Gemini Live ist auf diesem Gerät nicht verfügbar.",
+  "70049161d5b0c239": "Erlaube den Mikrofonzugriff in den Einstellungen, um mit Gemini Live zu sprechen.",
+  "13e5c4eec9dafe84": "Erlaube den Kamerazugriff in den Einstellungen, um deine Kamera mit Gemini Live zu teilen.",
+  "be0083c22406d669": "Ein anderer Anruf oder eine Aufnahme nutzt bereits Audio. Versuche es danach erneut.",
+  "e8d975809032103b": "Gemini Live getrennt. Prüfe den Mikrofonzugriff und GEMINI_API_KEY auf dem Server.",
+  "ccdba5c2fd67b661": "Bildschirmfreigabe ist nicht verfügbar.",
+  "40f768c235abbfe7": "Das Bild konnte nicht an Gemini Live gesendet werden.",
   "acceb71163899fef": "Entwurf",
   "28e0e9951a3121ab": [
     [
@@ -21298,6 +21381,10 @@
     ]
   ],
   "ab3942bf93ba68fc": "Wird transkribiert",
+  "8311b7c713367bda": "Chat für Agent kopieren",
+  "670663e6cb7f8616": "Agent-Entwurf verwenden",
+  "ddbdb710d0bc0fff": "WhatsApp ist nicht verfügbar.",
+  "3419cf56a764c9f0": "WhatsApp-Zugriff erforderlich.",
   "d5c3087874b4aaba": "Die Antwort konnte nicht gesendet werden",
   "60fbd9ca94b40a70": [
     "Begründung für ",
@@ -21526,6 +21613,7 @@
   "266afba0a5935799": "Pulls",
   "307416b42698c471": "Issues",
   "7fff1526d95995cd": "Workflows",
+  "62d108a1c0910cf0": "Apps",
   "3230b4dad06dff84": "Nutzung",
   "d203713c8ff65b1e": "PRs",
   "51e4c77f8ed218f0": [
@@ -21758,7 +21846,6 @@
     ],
     " oder ein anderes Präfix wählen lassen."
   ],
-  "696d4f99ef8a6902": "Eigene Anweisungen",
   "9a7af577fc282616": "Den vollständigen Namen ohne zusätzliches Präfix oder Suffix generieren.",
   "9a835a956650e76e": "Benennung von Worktree-Branches",
   "17e45d6cdbbb63c0": [

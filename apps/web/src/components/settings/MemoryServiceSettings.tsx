@@ -1,10 +1,11 @@
-﻿import { useState } from "react";
+import { useState } from "react";
 import { T, Var, useGT } from "gt-react";
 import { AuthProvidersManageScope, isManagedSettingPath } from "@t3tools/contracts";
 import type { EnvironmentPresentation } from "~/state/environments";
 import { useEnvironmentScope } from "~/state/session";
 import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { useEnvironmentQuery } from "~/state/query";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -26,6 +27,14 @@ export function MemoryServiceSettings({ environment }: { environment: Environmen
   const allowed = useEnvironmentScope(environment.environmentId, AuthProvidersManageScope);
   const update = useAtomCommand(serverEnvironment.updateSettings, "MCP settings");
   const entry = selected && config?.settings.mcpServers?.[selected];
+  const overview = useEnvironmentQuery(
+    selected && allowed && entry && (entry.enabled || entry.onDemand)
+      ? serverEnvironment.memoryOverview({
+          environmentId: environment.environmentId,
+          input: { service: selected },
+        })
+      : null,
+  );
   const locked =
     config?.managedPolicy &&
     selected &&
@@ -84,6 +93,62 @@ export function MemoryServiceSettings({ environment }: { environment: Environmen
                     <span>{gt`Connection`}</span>
                     <span>{entry.transport.type === "stdio" ? "stdio" : "HTTP"}</span>
                   </div>
+                  {allowed && (entry.enabled || entry.onDemand) && (
+                    <section className="mt-5 space-y-3 border-t pt-4">
+                      <div className="flex items-center justify-between">
+                        <h3 className="font-medium">{gt`Workspace memory`}</h3>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={overview.refresh}
+                          disabled={overview.isPending}
+                        >{gt`Refresh`}</Button>
+                      </div>
+                      {overview.error && <p role="alert">{overview.error}</p>}
+                      {overview.data ? (
+                        <>
+                          <dl className="flex gap-8">
+                            <div>
+                              <dt className="text-sm text-muted-foreground">
+                                {selected === "lobu" ? gt`Memory records` : gt`Sessions`}
+                              </dt>
+                              <dd className="text-xl tabular-nums">
+                                {overview.data.total.toLocaleString()}
+                              </dd>
+                            </div>
+                            {overview.data.peers !== null && (
+                              <div>
+                                <dt className="text-sm text-muted-foreground">{gt`Participants`}</dt>
+                                <dd className="text-xl tabular-nums">
+                                  {overview.data.peers.toLocaleString()}
+                                </dd>
+                              </div>
+                            )}
+                          </dl>
+                          <h4 className="text-sm font-medium">
+                            {selected === "lobu"
+                              ? gt`Recent memories`
+                              : gt`Messages in the newest session`}
+                          </h4>
+                          {overview.data.recent.length === 0 && <p>{gt`No entries yet`}</p>}
+                          <ul className="divide-y">
+                            {overview.data.recent.map((row, index) => (
+                              <li key={index} className="space-y-1 py-2 text-sm">
+                                <p className="break-words">{row.title}</p>
+                                <p className="text-xs text-muted-foreground">
+                                  {[row.detail, row.date && new Date(row.date).toLocaleString()]
+                                    .filter(Boolean)
+                                    .join(" · ")}
+                                </p>
+                              </li>
+                            ))}
+                          </ul>
+                        </>
+                      ) : (
+                        !overview.error && <p>{gt`Loading…`}</p>
+                      )}
+                    </section>
+                  )}
                 </>
               ) : (
                 gt`Unavailable`

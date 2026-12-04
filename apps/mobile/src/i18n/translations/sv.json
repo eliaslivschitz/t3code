@@ -9872,6 +9872,10 @@
   "2f203d694df1d443": "Uppdatera servern och styra miljöns processer.",
   "3784848cc2c6116c": "Styra förhandsvisningar",
   "51010804cdb18f40": "Öppna förhandsvisningar i webbläsaren och vara värd för webbläsarautomatisering.",
+  "1b20095bfcea3c66": "Läs WhatsApp",
+  "cafeb25b6172dc42": "Läs konversationer från det länkade WhatsApp-kontot.",
+  "0441ea2621bf09c7": "Skicka WhatsApp-meddelanden",
+  "0ac8c8a7e91d941f": "Skicka text från det länkade WhatsApp-kontot.",
   "ea63f60d442e9f7b": "Visa diagnostik och användning",
   "3643c52a8a8c82e8": "Läsa processdiagnostik, resurshistorik och användningstotaler.",
   "3be8820e21d6191e": "Visa terminaler",
@@ -10525,6 +10529,7 @@
   "4289aa2fe13992f5": "Språk",
   "ecba5df38e97ffdd": "Projekt",
   "fabf341453338782": "Tangentbord",
+  "9012092f4253cf13": "Gemini Live",
   "c9fdb65e43b1029c": "Röst",
   "b531d85073316ee1": "Android integration",
   "16da8b4d8924a6a2": "Chatt",
@@ -11948,24 +11953,24 @@
   ],
   "b41df0905d0e909e": "Ingen sessionsgräns rapporterades",
   "8860c743bf0b5088": "Ingen veckogräns rapporterades",
-  "ade298c5abfaf274": "Subscription remaining",
-  "b7d2b3e87fd73e81": [
+  "df33c3f70fa60ef9": "Abonnemangsanvändning",
+  "0f31682a17c49180": [
     [
-      "remaining"
+      "used"
     ],
-    "% left"
+    "% använt"
   ],
-  "a26f876cc8f667d8": [
+  "c28feb3c5a83d8d5": [
     [
       "window"
     ],
     " · ",
     [
-      "remaining"
+      "used"
     ],
-    "% left"
+    "% använt"
   ],
-  "5e206ced69aaa900": "left",
+  "7a394a97cf7b831e": "använt",
   "8ad66136ad90dd4a": "Saknas",
   "f3eaa973466fdb02": [
     "Öppna ",
@@ -11996,7 +12001,7 @@
     ],
     "."
   ],
-  "a59773556d560c4a": [
+  "43aab09acd6dfaf3": [
     [
       "provider"
     ],
@@ -12006,9 +12011,9 @@
     ],
     ", ",
     [
-      "remaining"
+      "used"
     ],
-    " percent remaining. ",
+    " procent använt. ",
     [
       "reset"
     ],
@@ -12930,6 +12935,12 @@
   "b550d04490078bda": "Agenter här kan sedan starta, skicka meddelanden till och vänta på trådar på varje dator du väljer. Varje länk visas under Auktoriserade klienter i den datorns Delning och åtkomst, där den kan återkallas.",
   "c2553b323479499a": "Den här appen känner inte till några andra datorer. Lägg först till dem under Miljöer.",
   "03860d65c4052ab5": "Kontrollerar vilka datorer som redan är länkade…",
+  "2972f2817ea47c52": "Connecting…",
+  "71f3f5bf3e448259": "Install T3Code+ on this phone and connect it, then try again.",
+  "7e34d9f58352377f": "Open T3Code+ and connect it, then try again.",
+  "137632dcfd2e92de": "T3Code+ refused the connection.",
+  "7ac49f4c38acbe71": "T3Code+ did not answer. Open it and try again.",
+  "ef024193861da641": "Could not connect through T3Code+.",
   "4c6b2d924da2c94d": "Inga miljöer anslutna än.",
   "28494052dfb4647a": [
     "Tryck på ",
@@ -16473,6 +16484,24 @@
   "369d06ab8037283f": "Gäller rutten som är markerad Används. Andra rutter kan ha andra behörigheter och har inte kontrollerats.",
   "fd5639b545281ae6": "Kunde inte söka efter uppdateringar.",
   "caa740edef55246a": "Tidsgränsen överskreds vid sökning efter uppdateringar. Försök igen.",
+  "a55e14995849143f": "Ändringarna gäller från nästa samtal.",
+  "40459170f73c5307": "Välj röst",
+  "97f5396b2104de65": "Sök röster",
+  "5a0ed4e3567edb97": "Språkkod",
+  "85e5e7bc77ad4c70": "Proaktiv bildtolkning",
+  "1c046ce23ff6bc0d": "Resonemangsnivå",
+  "a81b3c4e63d35993": "Avbryt Gemini när jag pratar",
+  "696d4f99ef8a6902": "Anpassade instruktioner",
+  "428ccaa54b58dfcd": "Kontext vid samtalsstart",
+  "4bc78f919a311386": "Verktyg i en skrivbar tråd",
+  "a626d0fa356a75b6": "Inga MCP-servrar är anslutna till Gemini Live.",
+  "17dc57eea3b65a53": "Tidigare meddelanden i tråden ingår inte i samtalet.",
+  "aecbb1112ca50fbd": "Dölj inställningsdetaljer",
+  "d499fd0b93ad2df7": "Visa inställningsdetaljer",
+  "3a7845fef0aceae5": "Samtalshistorik på den här enheten",
+  "ebd1ca66687d9854": "Beräknad kostnad med betaltaxa",
+  "88faf080f6271d51": "Inga sparade samtal ännu.",
+  "33432e15bc534886": "Resonemangstoken",
   "2766377be360c044": "Kunde inte spara inställningarna",
   "f43aae1e026d452e": [
     "Checking Hex on ",
@@ -17247,6 +17276,7 @@
   "2d305326dda2e5da": "Systemstandard",
   "49cdf81a7cacba8c": "Juridiskt",
   "f01e41a7616837cf": "Could not save MCP server settings.",
+  "1c1fdf673b840bff": "Du kan växla ärvda servrar för det här projektet, men att lägga till eller redigera MCP-serverdefinitioner kräver behörighet för leverantörshantering.",
   "3e3733cbc1740c80": [
     "This session can view ",
     [
@@ -17256,6 +17286,7 @@
   ],
   "f6000f71c73b475d": "Always",
   "c0df6a735304b6ce": "On demand",
+  "cb0143468ec4af43": "Åsidosatt",
   "923433741e1c10a2": "Connected",
   "41b2af309bcf5a67": "Reconnect required",
   "6b5aadecca829d02": "Add MCP server",
@@ -17306,6 +17337,14 @@
   "19354a7ab3136f23": "Attach to every agent session automatically.",
   "372978c9d4bbd969": "Let agents discover and call tools when needed.",
   "1a79504e28f24bca": "Do not attach or allow on-demand calls.",
+  "4fe686884bd25d44": "Återställ projektets åsidosättning",
+  "519d6e9e5ed5344d": [
+    "Det här projektet åsidosätter miljöinställningen för ",
+    [
+      "name"
+    ],
+    "."
+  ],
   "6a87ff862eb3af4d": "Settings page",
   "6f8bb697ce006528": "Connected to T3 Code",
   "9b68417d08a7713b": [
@@ -17346,6 +17385,7 @@
   "66ec9b2e1d23d749": "Start over",
   "08ace06c89b1257e": "Slutför inloggningen",
   "bd70b4e4ab279652": "Configuration",
+  "a41faf160c09638d": "Åsidosätt för det här projektet",
   "939b45f621442e6b": "Edit configuration",
   "24242fc102fe2291": "Danger zone",
   "613fe02481d0de04": "Remove server",
@@ -17370,6 +17410,13 @@
   "b23637a6f3b224c3": "No MCP servers configured.",
   "bcd0ace52472725c": "This MCP server is no longer configured.",
   "c94387592b92788c": "Approve access in your browser. It then opens a localhost page that won't load on your phone: copy that page's address and paste it below.",
+  "0114abfec0c2416c": "Arbetsytans minne",
+  "2b0a511ee39ca675": "Minnesposter",
+  "a9346ae6fb2973e6": "Sessioner",
+  "2ecdd4e2c3c8e92d": "Deltagare",
+  "574f651042027221": "Senaste minnen",
+  "3aef3e23b3189773": "Meddelanden i den senaste sessionen",
+  "6a1f280b5afd3872": "Inga poster ännu",
   "f3a444c5f73803d2": "Honcho API · Swagger UI",
   "594e7e2af13a8e52": "Telefoner visar de fyra första aktiverade avsnitten; Android-surfplattors sidolist visar alla aktiverade avsnitt. Återstående avsnitt visas överst i Inställningar. Dolda avsnitt visas bara här. Inställningar ligger alltid sist. Sparas på den här enheten.",
   "da0dc475b7661db3": "Anpassning av flikar blir tillgänglig när det finns sex avsnitt, inklusive Inställningar.",
@@ -20874,6 +20921,23 @@
   "33ceaf55cd028504": "En ny version har laddats ned och installeras automatiskt nästa gång du lämnar appen. Vill du installera den nu i stället?",
   "e821adbeb7085e2f": "Senare",
   "f6b7dae49b652100": "Installera nu",
+  "60199532e63bde61": [
+    "Uppdatering för ",
+    [
+      "name"
+    ],
+    " är redo"
+  ],
+  "6d867750b230439d": "Ladda om för att tillämpa uppdateringen.",
+  "08b87932f746b906": "Ladda om",
+  "5359d383e95dbd61": [
+    "Ladda om för att tillämpa uppdateringen för ",
+    [
+      "name"
+    ]
+  ],
+  "b964104163cb7d72": "Ladda om för att tillämpa uppdateringen",
+  "d8e09827df5b0063": "Sparar utkast och startar om appen",
   "6753deea17e91bf5": "Delad användning i ChatGPT",
   "6548d89073d94bb4": [
     {
@@ -20901,7 +20965,7 @@
   "552e139c0166cffe": "I takt",
   "e9a32d3bc6c4b17d": "Under takten",
   "b6ce3d3b43671157": "Konto",
-  "ab1e5c251a7e98be": [
+  "38d68ba0b865e92e": [
     "Segment ",
     [
       "index"
@@ -20912,11 +20976,11 @@
     ],
     ", ",
     [
-      "remaining"
+      "used"
     ],
-    "% left"
+    "% använt"
   ],
-  "10dd7f02db88e9bd": [
+  "2eb7b795ef0ef286": [
     "Segment ",
     [
       "index"
@@ -20927,16 +20991,16 @@
     ],
     ", ",
     [
-      "remaining"
+      "used"
     ],
-    "% left, ",
+    "% använt, ",
     [
-      "timeLeft"
+      "elapsed"
     ],
-    "% of the window left"
+    "% av perioden har gått"
   ],
   "94cdb67e3a37baf6": "Visa kontodetaljer",
-  "4dc2eff55b627972": [
+  "9bf9b364249a5911": [
     "Segment ",
     [
       "index"
@@ -20947,9 +21011,9 @@
     ],
     ", ",
     [
-      "remaining"
+      "used"
     ],
-    "% left, ",
+    "% använt, ",
     [
       "resetsIn"
     ],
@@ -20962,18 +21026,18 @@
           [
             "credits"
           ],
-          " reset credit banked"
+          " tillgängliga återställningskrediter"
         ],
         "other": [
           [
             "credits"
           ],
-          " reset credits banked"
+          " tillgängliga återställningskrediter"
         ]
       }
     ]
   ],
-  "b25a746a5575150c": [
+  "de9f2cc636afcbcc": [
     "Segment ",
     [
       "index"
@@ -20984,14 +21048,14 @@
     ],
     ", ",
     [
-      "remaining"
+      "used"
     ],
-    "% left, ",
+    "% använt, ",
     [
       "resetsIn"
     ]
   ],
-  "c305b8ae86a6c84e": [
+  "e5335fa1b7001d1d": [
     "Segment ",
     [
       "index"
@@ -21002,9 +21066,9 @@
     ],
     ", ",
     [
-      "remaining"
+      "used"
     ],
-    "% left, ",
+    "% använt, ",
     [
       "credits",
       "plural",
@@ -21013,13 +21077,13 @@
           [
             "credits"
           ],
-          " reset credit banked"
+          " tillgängliga återställningskrediter"
         ],
         "other": [
           [
             "credits"
           ],
-          " reset credits banked"
+          " tillgängliga återställningskrediter"
         ]
       }
     ]
@@ -21031,7 +21095,7 @@
   "9028c87074e02483": "Visa kontots e-postadress",
   "fb2fe827fc0ce688": "Inloggad",
   "689e6589f69aad05": "Källa",
-  "15e5138588b1ae1d": [
+  "5b846858b8f65524": [
     {
       "t": "Text",
       "i": 1,
@@ -21044,7 +21108,7 @@
       ]
     },
     " ",
-    "left"
+    "använt"
   ],
   "ef6f24ec951d5f6b": [
     {
@@ -21054,12 +21118,12 @@
     " kunde inte uppdatera gränserna. Visar de senast kända värdena."
   ],
   "726ece0c7139ce8a": "Kontot rapporterar inte längre gränser i de valda miljöerna.",
-  "3ef5c308620f2dd2": [
+  "e888395725d21116": [
     {
       "i": 1,
       "v": "v"
     },
-    "% left"
+    "% använt"
   ],
   "1d5449700a1a967e": [
     "Återställs",
@@ -21069,13 +21133,13 @@
       "v": "v"
     }
   ],
-  "d0c561575b60fb4c": [
-    "Even pace: ",
+  "e38451cf750023a4": [
+    "Jämn takt: ",
     {
       "i": 1,
       "v": "v"
     },
-    "% left by now"
+    "% använt hittills"
   ],
   "f0dc6d49a7bbbd01": [
     "Återställer ",
@@ -21305,6 +21369,24 @@
   "7b24d6356be51736": "Starta diktering",
   "048e5d07e2ae001e": "Ditt transkriberingsval har ändrats.",
   "3c3a60f7ed588826": "Inspelningen kunde inte läsas. Försök spela in igen.",
+  "df5407488562c27d": "Avsluta Gemini Live-samtal",
+  "f420c38ada235238": "Avbryt Gemini Live-samtal",
+  "2ad2f2c2b468e908": "Prata med Gemini Live",
+  "ee5cdd179bbdd3db": "Håll ned för att visa alternativ för Gemini Live",
+  "e52034ee3ae544a2": "Skicka bild",
+  "3dc683d02f5068db": "Sluta dela skärm",
+  "c007a5951a1dc1dc": "Dela T3-skärmen",
+  "fdb3488649039978": "Stäng av kameran",
+  "2a3a26c070955a55": "Slå på kameran",
+  "1ea34c1eef215ea5": "Byt kamera",
+  "3eb5c29755d7b27e": "Stäng Gemini Live-fel",
+  "13925e497518709d": "Gemini Live är inte tillgängligt på den här enheten.",
+  "70049161d5b0c239": "Tillåt mikrofonåtkomst i Inställningar för att prata med Gemini Live.",
+  "13e5c4eec9dafe84": "Tillåt kameraåtkomst i Inställningar för att dela din kamera med Gemini Live.",
+  "be0083c22406d669": "Ett annat samtal eller en inspelning använder ljudet. Försök igen när det är klart.",
+  "e8d975809032103b": "Gemini Live kopplades från. Kontrollera mikrofonåtkomsten och serverns GEMINI_API_KEY.",
+  "ccdba5c2fd67b661": "Skärmdelning är inte tillgängligt.",
+  "40f768c235abbfe7": "Det gick inte att skicka bilden till Gemini Live.",
   "acceb71163899fef": "Utkast",
   "28e0e9951a3121ab": [
     [
@@ -21334,6 +21416,10 @@
     ]
   ],
   "ab3942bf93ba68fc": "Transkriberar",
+  "8311b7c713367bda": "Kopiera chatt för agent",
+  "670663e6cb7f8616": "Använd agentens utkast",
+  "ddbdb710d0bc0fff": "WhatsApp är inte tillgängligt.",
+  "3419cf56a764c9f0": "Åtkomst till WhatsApp krävs.",
   "d5c3087874b4aaba": "Kunde inte skicka svaret",
   "60fbd9ca94b40a70": [
     "Skäl för ",
@@ -21562,6 +21648,7 @@
   "266afba0a5935799": "PR",
   "307416b42698c471": "Ärenden",
   "7fff1526d95995cd": "Arbetsflöden",
+  "62d108a1c0910cf0": "Appar",
   "3230b4dad06dff84": "Användning",
   "d203713c8ff65b1e": "PR",
   "51e4c77f8ed218f0": [
@@ -21796,7 +21883,6 @@
     ],
     " eller ett annat prefix."
   ],
-  "696d4f99ef8a6902": "Anpassade instruktioner",
   "9a7af577fc282616": "Generera hela namnet utan tillagt prefix eller suffix.",
   "9a835a956650e76e": "Namngivning av worktree-grenar",
   "17e45d6cdbbb63c0": [

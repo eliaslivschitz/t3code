@@ -1,10 +1,59 @@
 import AudioToolbox
 import ExpoModulesCore
 import Foundation
+import UIKit
 
 public class T3VoiceTranscriptionModule: Module {
+  private let duplex = LiveDuplexAudio()
+
   public func definition() -> ModuleDefinition {
     Name("T3VoiceTranscription")
+    Events("onLiveDuplexAudioFrame", "onLiveDuplexAudioEnded")
+
+    Function("isLiveDuplexAudioAvailable") { true }
+
+    AsyncFunction("prepareLiveDuplexAudio") { try self.duplex.prepare() }.runOnQueue(duplex.queue)
+    AsyncFunction("startLiveDuplexAudio") {
+      try self.duplex.start(
+        emit: { [weak self] frame in
+          self?.sendEvent("onLiveDuplexAudioFrame", ["pcmBase64": frame])
+        },
+        onEnded: { [weak self] reason in
+          self?.sendEvent("onLiveDuplexAudioEnded", ["reason": reason])
+        }
+      )
+    }.runOnQueue(duplex.queue)
+    AsyncFunction("writeLiveDuplexAudio") { (pcm: String) in
+      try self.duplex.write(pcm)
+    }.runOnQueue(duplex.queue)
+    AsyncFunction("flushLiveDuplexAudio") { self.duplex.flush() }.runOnQueue(duplex.queue)
+    AsyncFunction("stopLiveDuplexAudio") { self.duplex.stop() }.runOnQueue(duplex.queue)
+
+    AsyncFunction("captureLiveScreenFrameAsync") { (maxDimension: Int, quality: Int) async -> String? in
+      let image = await MainActor.run { () -> UIImage? in
+        guard maxDimension > 0, let window = self.appContext?.utilities?.currentViewController()?.viewIfLoaded?.window,
+              let scene = window.windowScene, scene.activationState == .foregroundActive,
+              let keyWindow = scene.keyWindow else { return nil }
+        let bounds = keyWindow.bounds
+        guard bounds.width > 0, bounds.height > 0 else { return nil }
+        let scale = min(scene.screen.scale, CGFloat(maxDimension) / max(bounds.width, bounds.height))
+        let size = CGSize(width: max(1, floor(bounds.width * scale)), height: max(1, floor(bounds.height * scale)))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        var drawn = false
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+          context.cgContext.scaleBy(x: size.width / bounds.width, y: size.height / bounds.height)
+          drawn = keyWindow.drawHierarchy(in: bounds, afterScreenUpdates: false)
+        }
+        return drawn ? image : nil
+      }
+      return image?.jpegData(compressionQuality: CGFloat(min(100, max(0, quality))) / 100)?.base64EncodedString()
+    }
+
+    OnDestroy {
+      self.duplex.queue.sync { self.duplex.stop() }
+    }
 
     Function("isAppleSpeechAvailable") {
       if #available(iOS 26, *) { return AppleSpeechEngine.isAvailable }

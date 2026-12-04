@@ -1,7 +1,7 @@
 import { AudioModule, setAudioModeAsync, setIsAudioActiveAsync } from "expo-audio";
 
-type AudioSessionToken = {
-  readonly kind: "playback" | "recording";
+export type AudioSessionToken = {
+  readonly kind: "playback" | "recording" | "live";
   readonly onCancel?: () => void;
   readonly onRelease?: () => void;
   released: boolean;
@@ -9,6 +9,8 @@ type AudioSessionToken = {
 
 let owner: AudioSessionToken | null = null;
 let pending = Promise.resolve();
+let recordingHandoff: { token: AudioSessionToken; done: Promise<void>; finish(): void } | null =
+  null;
 
 // Native session calls are async. Finish an old activation before releasing it
 // or configuring its successor, so it cannot reactivate a released session.
@@ -47,8 +49,20 @@ export function acquireAudioSession(
   onRelease?: () => void,
 ) {
   const token: AudioSessionToken = { kind, onCancel, onRelease, released: false };
-  if (kind === "playback" && owner?.kind === "recording" && !owner.released) return token;
   const previous = owner;
+  if (recordingHandoff && kind !== "live") return token;
+  if (previous && !previous.released) {
+    if (previous.kind === "live" || (previous.kind === "recording" && kind === "playback")) {
+      return token;
+    }
+    if (previous.kind === "recording" && kind === "live") {
+      let finish!: () => void;
+      const done = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      recordingHandoff = { token: previous, done, finish };
+    }
+  }
   // Publish before cancelling the old player, including callbacks already queued by Expo.
   AudioModule.setAudioSessionOwner?.(true);
   owner = token;
@@ -60,14 +74,17 @@ export function isAudioSessionOwner(token: AudioSessionToken): boolean {
   return owner === token && !token.released;
 }
 
-export function activateAudioSession(
+export async function activateAudioSession(
   token: AudioSessionToken,
   options: { readonly nativePlayback?: boolean; readonly allowBluetoothRecording?: boolean } = {},
 ): Promise<boolean> {
+  // Dictation stops the native microphone asynchronously after cancellation. Its release
+  // uses the same operation queue, so wait for it before entering the queue.
+  if (recordingHandoff && isAudioSessionOwner(token)) await recordingHandoff.done;
   return enqueue(async () => {
     if (!isAudioSessionOwner(token)) return false;
     // Video configures and activates its own native session, including moviePlayback on iOS.
-    if (options.nativePlayback) return true;
+    if (token.kind === "live" || options.nativePlayback) return true;
     await setAudioModeAsync({
       allowsRecording: token.kind === "recording",
       ...(token.kind === "recording" && options.allowBluetoothRecording === false
@@ -84,9 +101,31 @@ export function activateAudioSession(
 }
 
 export function releaseAudioSession(token: AudioSessionToken): Promise<void> {
+  const releaseLive = token.kind === "live" && isAudioSessionOwner(token);
   token.released = true;
   return enqueue(async () => {
-    if (owner !== token) return;
+    if (recordingHandoff?.token === token) {
+      try {
+        await setAudioModeAsync({ allowsRecording: false });
+        await setIsAudioActiveAsync(false);
+      } finally {
+        recordingHandoff.finish();
+        recordingHandoff = null;
+      }
+      return;
+    }
+    if (releaseLive) {
+      try {
+        await token.onRelease?.();
+      } finally {
+        if (owner === token) {
+          AudioModule.setAudioSessionOwner?.(false);
+          owner = null;
+        }
+      }
+      return;
+    }
+    if (owner !== token || token.kind === "live") return;
     try {
       if (token.kind === "recording") await setAudioModeAsync({ allowsRecording: false });
     } finally {

@@ -1,3 +1,4 @@
+import { OrchestratorMcpFailure } from "./orchestratorMcp.ts";
 import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
@@ -445,6 +446,19 @@ import {
   ProviderConsumeResetCreditInput,
   ProviderConsumeResetCreditResult,
 } from "./providerUsageLimits.ts";
+import {
+  WhatsAppAccount,
+  WhatsAppAccountInfo,
+  WhatsAppSyncChatsInput,
+  WhatsAppSyncChatsResult,
+  WhatsAppHistoryHeadInput,
+  WhatsAppHistoryHeadResult,
+  WhatsAppChat,
+  WhatsAppMessage,
+  WhatsAppHistoryInput,
+  WhatsAppSendInput,
+  WhatsAppError,
+} from "./whatsapp.ts";
 import { UsagePricing, UsageReadError, UsageSummary, UsageSummaryInput } from "./usage.ts";
 import { ProjectDashboard, ProjectDashboardInput } from "./projectDashboard.ts";
 import {
@@ -561,6 +575,7 @@ export const WS_METHODS = {
   providerUploadFeedback: "provider.uploadFeedback",
   providerMcpSignInStart: "provider.mcpSignIn.start",
   providerMcpSignInComplete: "provider.mcpSignIn.complete",
+  memoryOverview: "mcp.memoryOverview",
   mcpOAuthStatus: "mcp.oauth.status",
   mcpOAuthStart: "mcp.oauth.start",
   mcpOAuthComplete: "mcp.oauth.complete",
@@ -683,6 +698,13 @@ export const WS_METHODS = {
   serverPrepareTriage: "server.prepareTriage",
   serverSignalProcess: "server.signalProcess",
   serverReportClientActivity: "server.reportClientActivity",
+  whatsappDraft: "whatsapp.draft",
+  whatsappAccount: "whatsapp.account",
+  whatsappChats: "whatsapp.chats",
+  whatsappSyncChats: "whatsapp.syncChats",
+  whatsappHistoryHead: "whatsapp.historyHead",
+  whatsappHistory: "whatsapp.history",
+  whatsappSend: "whatsapp.send",
   serverGetUsageSummary: "server.getUsageSummary",
   serverGetProjectDashboard: "server.getProjectDashboard",
   serverRefreshUsageRates: "server.refreshUsageRates",
@@ -1305,6 +1327,52 @@ const WsServerGetProjectDashboardRpc = Rpc.make(WS_METHODS.serverGetProjectDashb
   payload: ProjectDashboardInput,
   success: ProjectDashboard,
   error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
+});
+
+const WsWhatsAppDraftRpc = Rpc.make(WS_METHODS.whatsappDraft, {
+  payload: WhatsAppHistoryInput,
+  success: Schema.String,
+  error: Schema.Union([WhatsAppError, EnvironmentAuthorizationError]),
+});
+
+const WsWhatsAppAccountRpc = Rpc.make(WS_METHODS.whatsappAccount, {
+  payload: Schema.Struct({}),
+  success: WhatsAppAccountInfo,
+  error: Schema.Union([EnvironmentAuthorizationError, WhatsAppError]),
+});
+
+const WsWhatsAppChatsRpc = Rpc.make(WS_METHODS.whatsappChats, {
+  payload: Schema.Struct({
+    ...WhatsAppAccount.fields,
+    offset: NonNegativeInt,
+    search: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
+  }),
+  success: Schema.Array(WhatsAppChat),
+  error: Schema.Union([EnvironmentAuthorizationError, WhatsAppError]),
+});
+
+const WsWhatsAppSyncChatsRpc = Rpc.make(WS_METHODS.whatsappSyncChats, {
+  payload: WhatsAppSyncChatsInput,
+  success: WhatsAppSyncChatsResult,
+  error: Schema.Union([EnvironmentAuthorizationError, WhatsAppError]),
+});
+
+const WsWhatsAppHistoryHeadRpc = Rpc.make(WS_METHODS.whatsappHistoryHead, {
+  payload: WhatsAppHistoryHeadInput,
+  success: WhatsAppHistoryHeadResult,
+  error: Schema.Union([EnvironmentAuthorizationError, WhatsAppError]),
+});
+
+const WsWhatsAppHistoryRpc = Rpc.make(WS_METHODS.whatsappHistory, {
+  payload: WhatsAppHistoryInput,
+  success: Schema.Array(WhatsAppMessage),
+  error: Schema.Union([EnvironmentAuthorizationError, WhatsAppError]),
+});
+
+const WsWhatsAppSendRpc = Rpc.make(WS_METHODS.whatsappSend, {
+  payload: WhatsAppSendInput,
+  success: Schema.String,
+  error: Schema.Union([EnvironmentAuthorizationError, WhatsAppError]),
 });
 
 const WsServerGetUsageSummaryRpc = Rpc.make(WS_METHODS.serverGetUsageSummary, {
@@ -1971,6 +2039,17 @@ const WsProviderMcpSignInCompleteRpc = Rpc.make(WS_METHODS.providerMcpSignInComp
   payload: ProviderMcpSignInCompleteInput,
   success: ProviderMcpSignInCompleteResult,
   error: Schema.Union([ProviderMcpSignInError, EnvironmentAuthorizationError]),
+});
+
+export const MemoryOverview = Schema.Struct({
+  total: Schema.Number,
+  peers: Schema.NullOr(Schema.Number),
+  recent: Schema.Array(Schema.Struct({ title: Schema.String, detail: Schema.String, date: Schema.NullOr(Schema.String) })),
+});
+const WsMemoryOverviewRpc = Rpc.make(WS_METHODS.memoryOverview, {
+  payload: Schema.Struct({ service: Schema.Literals(["lobu", "honcho"]) }),
+  success: MemoryOverview,
+  error: Schema.Union([OrchestratorMcpFailure, EnvironmentAuthorizationError]),
 });
 
 const WsMcpOAuthStatusRpc = Rpc.make(WS_METHODS.mcpOAuthStatus, {
@@ -2766,6 +2845,13 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerCheckOtlpEndpointRpc,
   WsServerListTextGeneratorModelsRpc,
   WsServerPrepareTriageRpc,
+  WsWhatsAppDraftRpc,
+  WsWhatsAppAccountRpc,
+  WsWhatsAppChatsRpc,
+  WsWhatsAppSyncChatsRpc,
+  WsWhatsAppHistoryHeadRpc,
+  WsWhatsAppHistoryRpc,
+  WsWhatsAppSendRpc,
   WsServerGetUsageSummaryRpc,
   WsServerGetProjectDashboardRpc,
   WsServerRefreshUsageRatesRpc,
@@ -2874,6 +2960,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProviderUploadFeedbackRpc,
   WsProviderMcpSignInStartRpc,
   WsProviderMcpSignInCompleteRpc,
+  WsMemoryOverviewRpc,
   WsMcpOAuthStatusRpc,
   WsMcpOAuthStartRpc,
   WsMcpOAuthCompleteRpc,

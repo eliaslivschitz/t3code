@@ -6,7 +6,9 @@ import assetLinks from "../web/public/.well-known/assetlinks.json";
 
 // Keep config parsing independent of local env files and build credentials.
 vi.mock("../../scripts/lib/public-config.ts", () => ({
-  loadRepoEnv: () => ({ APP_VARIANT: process.env.APP_VARIANT }),
+  loadRepoEnv: () => ({
+    APP_VARIANT: process.env.APP_VARIANT,
+  }),
 }));
 
 afterEach(() => {
@@ -20,9 +22,7 @@ async function loadConfig(variant: string | undefined) {
 }
 
 it.each(["prod", ""])("rejects APP_VARIANT=%j before selecting production IDs", async (value) => {
-  await expect(loadConfig(value)).rejects.toThrow(
-    "APP_VARIANT must be development, preview, production, or plus.",
-  );
+  await expect(loadConfig(value)).rejects.toThrow("Unknown APP_VARIANT.");
 });
 
 it.each([
@@ -44,4 +44,27 @@ it.each([
     { scheme: "https", host, pathPrefix: "/threads/" },
   ]);
   expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);
+});
+
+it("routes Plus updates to its own channel and requires a matching native runtime", async () => {
+  const config = await loadConfig("plus");
+  expect(config.updates?.url).toBe("https://updates.t3plus.invalid/manifest");
+  expect(config.updates?.checkAutomatically).toBe("NEVER");
+  expect(config.updates?.codeSigningCertificate).toBeTruthy();
+  expect(config.updates?.enabled).toBe(true);
+  expect(config.updates?.requestHeaders).toEqual({ "expo-channel-name": "plus" });
+  expect(config.runtimeVersion).toEqual({ policy: "fingerprint" });
+});
+
+it("imports signed Lite updates explicitly using the Lite channel and key", async () => {
+  const config = await loadConfig("lite");
+  expect(config.updates).toMatchObject({
+    enabled: true,
+    url: "https://updates.t3lite.invalid/manifest",
+    codeSigningCertificate: "./native/update-archive/lite-certificate.pem",
+    checkAutomatically: "NEVER",
+    fallbackToCacheTimeout: 0,
+    requestHeaders: { "expo-channel-name": "lite" },
+  });
+  expect(config.runtimeVersion).toEqual({ policy: "fingerprint" });
 });

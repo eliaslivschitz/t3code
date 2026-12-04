@@ -6,7 +6,19 @@ import type { EnvironmentPresentation } from "~/state/environments";
 import { render } from "../../../test/render";
 import { MemoryServiceSettings } from "./MemoryServiceSettings";
 
-vi.mock("~/state/server", () => ({ serverEnvironment: { updateSettings: {} } }));
+vi.mock("~/state/server", () => ({
+  serverEnvironment: { updateSettings: {}, memoryOverview: () => null },
+}));
+vi.mock("~/state/query", () => ({
+  useEnvironmentQuery: () => ({
+    data: {
+      total: 12,
+      peers: null,
+      recent: [{ title: "Offline support", detail: "decision", date: null }],
+    },
+    refresh: vi.fn(),
+  }),
+}));
 const update = vi.hoisted(() => vi.fn());
 vi.mock("~/state/use-atom-command", () => ({ useAtomCommand: () => update }));
 vi.mock("~/state/session", () => ({ useEnvironmentScope: () => true }));
@@ -27,6 +39,10 @@ it.each(["Lobu", "Honcho"])("changes only the selected %s connection", async (la
   await using _screen = await render(<MemoryServiceSettings environment={environment} />);
   await page.getByRole("button", { name: label }).click();
   await expect.element(page.getByRole("dialog", { name: label })).toBeVisible();
+  await expect.element(page.getByText("Offline support")).toBeVisible();
+  await expect
+    .element(page.getByText(label === "Lobu" ? "Memory records" : "Sessions", { exact: true }))
+    .toBeVisible();
   await page.getByRole("switch", { name: "Enabled" }).click();
   expect(update).toHaveBeenCalledWith({
     environmentId,

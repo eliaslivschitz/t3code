@@ -10,11 +10,10 @@ export function floatingTabsMetrics(
 ) {
   const unit = Math.max(1, scale);
   const spacing = 2 * FLOATING_TABS.edge + FLOATING_TABS.gap;
-  // Share width evenly when space is tight, retaining Android's 48dp touch target.
-  const height =
-    paneWidth === undefined
-      ? fabSize
-      : Math.max(48, Math.min(fabSize, (paneWidth - spacing) / (count + 1)));
+  // Square cells. A 48dp floor makes the cell taller than it is wide once more tabs share the row,
+  // and the round highlight becomes a tall oval.
+  const share = paneWidth === undefined ? fabSize : (paneWidth - spacing) / (count + 1);
+  const height = Math.min(fabSize, share);
   const beside = spacing + height;
   const room = paneWidth === undefined ? count * 60 * unit : paneWidth - beside;
   return {

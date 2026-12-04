@@ -15,7 +15,9 @@ export {
   cancelEnvironmentSpeechModelDownload,
   downloadEnvironmentSpeechModel,
   getEnvironmentSpeechModels,
+  getGeminiLiveVoices,
   getCloudSpeechKeys,
+  mintGeminiLiveToken,
   getCloudSpeechModels,
   requireCloudSpeechKey,
   setCloudSpeechKey,
@@ -34,6 +36,18 @@ export {
   updateEnvironmentSpeechModelUnloadTimeout,
 } from "./environment.ts";
 export { openHexLiveStream, type HexLiveFinishResult, type HexLiveUpdate } from "./hexStream.ts";
+export {
+  buildGeminiLiveContext,
+  type LiveCallOptions,
+  GEMINI_LIVE_VIDEO_FRAME_INTERVAL_MS,
+  createGeminiLiveProtocolSession,
+  type GeminiLiveAudioFrame,
+  type GeminiLiveInboundEvent,
+  type GeminiLiveProtocolSession,
+  type GeminiLiveProtocolSessionOptions,
+  type GeminiLiveSocketConstructor,
+  type GeminiLiveSocketLike,
+} from "./geminiLive.ts";
 export { openSpeechStream } from "./stream.ts";
 export {
   VoiceTranscriptionError,
@@ -44,3 +58,4 @@ export {
   type VoiceTranscriptionErrorCode,
   type VoiceTranscriptionOptions,
 } from "./transcription.ts";
+export * from "./geminiLiveHistory.ts";

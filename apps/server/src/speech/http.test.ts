@@ -208,6 +208,10 @@ effectIt.effect(
         Effect.promise(() =>
           handler(new Request(`http://localhost/api/voice/cloud/${path}`, init), context),
         );
+      scopes.delete(AuthOrchestrationOperateScope);
+      expect((yield* call("../gemini/live-token", { method: "POST" })).status).toBe(403);
+      expect((yield* call("../gemini/voices")).status).toBe(403);
+      scopes.add(AuthOrchestrationOperateScope);
       const saved = yield* call("openai/key", {
         method: "POST",
         headers: { "content-type": "application/json" },

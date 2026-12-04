@@ -1,3 +1,4 @@
+import { WhatsAppIcon } from "./whatsapp/WhatsAppIcon";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
@@ -1898,6 +1899,17 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
+
+  actionItems.push({
+    kind: "action",
+    value: "action:whatsapp",
+    searchTerms: ["whatsapp", "openwa"],
+    title: "WhatsApp",
+    icon: <WhatsAppIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/whatsapp" });
+    },
+  });
 
   actionItems.push({
     kind: "action",

@@ -15,6 +15,7 @@ import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import { mergeUsage } from "@t3tools/shared/usageMerge";
 import {
   EnvironmentId,
+  ProjectId,
   ProviderDriverKind,
   type ProviderInstanceConfig,
   ProviderInstanceId,
@@ -568,6 +569,63 @@ describe("Codex usage history", () => {
 });
 
 describe("UsageService", () => {
+  it.effect(
+    "uses the same filtered and priced transcript records for project and environment usage",
+    () =>
+      Effect.gen(function* () {
+        const { transcript, settings, home } = yield* setup;
+        const line = claudeLine(1, 5, "priced");
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(transcript, line + line + claudeLine(2, 9, "excluded")),
+        );
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const service = yield* UsageService.make;
+          const projectId = ProjectId.make("project");
+          const start = "2026-08-01T09:59:00Z";
+          const end = "2026-08-01T10:01:00Z";
+          yield* sql`INSERT INTO projection_projects (project_id,title,workspace_root,scripts_json,created_at,updated_at)
+          VALUES (${projectId},'Project','/repo','[]',${start},${end})`;
+          yield* sql`INSERT INTO orchestration_v2_projection_threads
+          (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+          VALUES ('thread',${projectId},'Thread','claudeAgent','default','default',${start},${end},'{}')`;
+          yield* sql`INSERT INTO orchestration_v2_projection_provider_turns
+          (provider_turn_id,thread_id,provider_thread_id,node_id,ordinal,status,started_at,completed_at,payload_json)
+          VALUES ('turn','thread','pt','node',1,'completed',${start},${end},'{"nativeThreadRef":{"nativeId":"session-1"},"nativeTurnRef":{"driver":"claudeAgent"}}')`;
+          const request = { projectId, timeZone: "UTC" };
+          const summary = yield* service.readSummary({
+            ...WINDOW,
+            modelFilter: { exclude: [{ model: "excluded" }] },
+          });
+          const dashboard = yield* service.projectDashboard(request, false, true);
+          assert.strictEqual(summary.buckets.length, 1);
+          const bucket = summary.buckets[0]!;
+          assert.strictEqual(bucket.records, 1);
+          assert.strictEqual(dashboard.usage.totalTokens, totalTokens(bucket.totals));
+          assert.strictEqual(dashboard.usage.costUsd, bucket.costUsd);
+          assert.isAbove(bucket.costUsd, 0);
+          assert.deepStrictEqual(dashboard.threads[0]?.usage, dashboard.usage);
+          assert.strictEqual(
+            (yield* service.projectDashboard(request, false, false)).usage.costUsd,
+            null,
+          );
+        }).pipe(
+          Effect.provide(
+            layerService({
+              prefix: "project-usage",
+              home,
+              settings: {
+                ...settings,
+                usageModelFilter: { exclude: [{ model: "excluded" }] },
+                usagePriceOverrides: {
+                  priced: { inputCostPerMillionTokens: 2, outputCostPerMillionTokens: 8 },
+                },
+              },
+            }),
+          ),
+        );
+      }).pipe(Effect.scoped),
+  );
   it.effect("keeps pricing metadata paired with the rates used during a concurrent refresh", () =>
     Effect.gen(function* () {
       const { home, settings } = yield* setup;

@@ -93,7 +93,10 @@ export const voiceInputAtom = Atom.make((get) => {
     hexLiveSession.appMovedToBackground();
   });
   const configureRecording = async () => {
-    const token = acquireAudioSession("recording");
+    const token = acquireAudioSession("recording", () => {
+      session.controller.cancel();
+      hexLiveSession.cancel();
+    });
     try {
       const current = registry.get(mobilePreferencesAtom);
       const preferences = AsyncResult.isSuccess(current)
@@ -108,7 +111,13 @@ export const voiceInputAtom = Atom.make((get) => {
         : null;
       const builtInMicFirst =
         Platform.OS === "ios" && recordingMicrophoneOrder?.[0]?.kind === "builtIn";
-      await activateAudioSession(token, { allowBluetoothRecording: !builtInMicFirst });
+      const activated = await activateAudioSession(token, {
+        allowBluetoothRecording: !builtInMicFirst,
+      });
+      if (!activated) {
+        await releaseAudioSession(token).catch(() => {});
+        throw new Error("Audio session displaced before recording activated.");
+      }
       return () => releaseAudioSession(token);
     } catch (error) {
       await releaseAudioSession(token).catch(() => {});

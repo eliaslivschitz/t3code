@@ -5,6 +5,9 @@ import {
   buildEnvironmentMcpServerAvailabilityPatch,
   buildEnvironmentMcpServerRemovePatch,
   buildEnvironmentMcpServerSavePatch,
+  buildProjectMcpServerAvailabilityPatch,
+  buildProjectMcpServerRemovePatch,
+  buildProjectMcpServerSavePatch,
   createMcpVariableDraft,
   type McpServerVariableDraft,
   draftFromMcpServer,
@@ -20,6 +23,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthProvidersManageScope,
+  AuthSettingsWriteScope,
   isManagedSettingPath,
   mcpServerTransportSummary,
   resolveMcpServerAvailability,
@@ -27,6 +31,8 @@ import {
   type McpServerAvailabilityMode,
   type McpServerConfig,
   type McpServerName,
+  type ProjectId,
+  type ServerSettings,
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
 import { isLoopbackHost } from "@t3tools/shared/preview";
@@ -53,6 +59,38 @@ import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilt
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
+import { resolveMobileSettingsTargets } from "./settings-scoped-server";
+
+type McpServerEntry = { readonly name: McpServerName; readonly config: McpServerConfig };
+
+/** Rows and patches for one environment, or for one project's overrides of it. */
+function mcpServerScope(settings: ServerSettings, projectId: ProjectId | null) {
+  return {
+    rows: listScopedMcpServers(settings, projectId),
+    existingNames: new Set<string>([
+      ...Object.keys(settings.mcpServers),
+      ...Object.keys(
+        projectId === null ? {} : (settings.projectSettingsOverrides[projectId]?.mcpServers ?? {}),
+      ),
+    ]),
+    savePatch: (entry: McpServerEntry, originalName?: McpServerName) =>
+      projectId === null
+        ? buildEnvironmentMcpServerSavePatch(entry, originalName)
+        : buildProjectMcpServerSavePatch(settings, projectId, entry, originalName),
+    removePatch: (name: McpServerName) =>
+      projectId === null
+        ? buildEnvironmentMcpServerRemovePatch(name)
+        : buildProjectMcpServerRemovePatch(settings, projectId, name),
+    availabilityPatch: (
+      name: McpServerName,
+      config: McpServerConfig,
+      availability: McpServerAvailabilityMode,
+    ) =>
+      projectId === null
+        ? buildEnvironmentMcpServerAvailabilityPatch(name, config, availability)
+        : buildProjectMcpServerAvailabilityPatch(settings, projectId, name, availability),
+  };
+}
 
 function isLoopbackUrl(raw: string): boolean {
   try {
@@ -102,8 +140,16 @@ function useMcpServerMutation(environmentId: EnvironmentId) {
 export function SettingsMcpServersRouteScreen() {
   const gt = useGT();
   const environmentMenu = useSettingsEnvironmentMenu();
-  const { selectedTargets } = useSettingsEnvironmentFilter();
+  const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
+  const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
+  const targets = resolveMobileSettingsTargets(
+    selectedTargets,
+    selectedProjectKey === null
+      ? null
+      : (selectedProject?.members.map((member) => member.project) ?? []),
+  );
   const permittedEnvironments = useEnvironmentsWithScope(selectedTargets, AuthProvidersManageScope);
+  const writableEnvironments = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
   const insets = useSafeAreaInsets();
 
   return (
@@ -114,16 +160,19 @@ export function SettingsMcpServersRouteScreen() {
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
-        {selectedTargets.length === 0 ? (
+        {targets.length === 0 ? (
           <Text className="text-foreground-muted">
             <T>Select a connected environment.</T>
           </Text>
         ) : (
-          selectedTargets.map((environment) => (
+          targets.map(({ environment, projectId }) => (
             <EnvironmentMcpSection
-              key={environment.environmentId}
+              key={`${environment.environmentId}:${projectId ?? "env"}`}
               environment={environment}
+              projectId={projectId}
+              projectLabel={projectId === null ? null : (selectedProject?.label ?? null)}
               canManage={permittedEnvironments.has(environment.environmentId)}
+              canWriteSettings={writableEnvironments.has(environment.environmentId)}
             />
           ))
         )}
@@ -134,23 +183,28 @@ export function SettingsMcpServersRouteScreen() {
 
 function EnvironmentMcpSection({
   environment,
+  projectId,
+  projectLabel,
   canManage,
+  canWriteSettings,
 }: {
   readonly environment: SettingsTarget;
+  readonly projectId: ProjectId | null;
+  readonly projectLabel: string | null;
   readonly canManage: boolean;
+  readonly canWriteSettings: boolean;
 }) {
   const gt = useGT();
   const navigation = useNavigation();
   const [adding, setAdding] = useState(false);
-  const settings = environment.serverConfig.settings;
   const managedPolicy = environment.serverConfig.managedPolicy;
-  const rows = listScopedMcpServers(settings, null);
-  const existingNames = new Set<string>(Object.keys(settings.mcpServers));
+  const scope = mcpServerScope(environment.serverConfig.settings, projectId);
+  const rows = scope.rows;
   const sectionLocked = isManagedSettingPath(managedPolicy, "mcpServers");
   const oauthStatusQuery = useEnvironmentQuery(
     serverEnvironment.mcpOAuthStatus({
       environmentId: environment.environmentId,
-      input: {},
+      input: projectId === null ? {} : { projectId },
     }),
   );
   const oauthByServer = new Map(
@@ -158,14 +212,18 @@ function EnvironmentMcpSection({
   );
 
   return (
-    <SettingsSection title={environment.label}>
+    <SettingsSection
+      title={projectLabel === null ? environment.label : `${projectLabel} · ${environment.label}`}
+    >
       {!canManage ? (
         <View className="gap-1 p-4">
           <Text className="text-base text-foreground">
             <T>Limited permissions</T>
           </Text>
           <Text className="text-sm text-foreground-muted">
-            {gt`This session can view ${{ environment: environment.label }}'s MCP servers but cannot change them.`}
+            {projectId !== null && canWriteSettings
+              ? gt`You can toggle inherited servers for this project, but adding or editing MCP server definitions requires provider management access.`
+              : gt`This session can view ${{ environment: environment.label }}'s MCP servers but cannot change them.`}
           </Text>
         </View>
       ) : null}
@@ -191,6 +249,11 @@ function EnvironmentMcpSection({
                 : gt`Off`;
           const detailParts = [
             transportLabel,
+            row.source === "project"
+              ? gt`Project`
+              : row.source === "overridden"
+                ? gt`Overridden`
+                : null,
             oauthConnected ? gt`Connected` : oauthNeedsReauth ? gt`Reconnect required` : null,
             summary,
           ].filter(Boolean);
@@ -209,6 +272,9 @@ function EnvironmentMcpSection({
                     environmentId: environment.environmentId,
                     environmentLabel: environment.label,
                     serverName: row.name,
+                    ...(projectId === null
+                      ? {}
+                      : { projectId, ...(projectLabel === null ? {} : { projectLabel }) }),
                   })
                 }
               />
@@ -222,8 +288,9 @@ function EnvironmentMcpSection({
           {adding ? (
             <McpServerForm
               environmentId={environment.environmentId}
-              existingNames={existingNames}
+              existingNames={scope.existingNames}
               existing={null}
+              buildPatch={scope.savePatch}
               onDone={() => setAdding(false)}
             />
           ) : (
@@ -246,13 +313,18 @@ export function SettingsMcpServerDetailRouteScreen({
   environmentId: EnvironmentId;
   environmentLabel?: string;
   serverName: McpServerName;
+  projectId?: ProjectId;
+  projectLabel?: string;
 }>) {
-  const { environmentId, environmentLabel, serverName } = route.params;
+  const { environmentId, environmentLabel, serverName, projectLabel } = route.params;
+  const projectId = route.params.projectId ?? null;
+  const projectInput = projectId === null ? {} : { projectId };
   const gt = useGT();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const canManage = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const [editing, setEditing] = useState(false);
   const [oauthState, setOAuthState] = useState<{
     readonly url: string;
@@ -287,17 +359,14 @@ export function SettingsMcpServerDetailRouteScreen({
   const oauthStatusQuery = useEnvironmentQuery(
     serverEnvironment.mcpOAuthStatus({
       environmentId,
-      input: {},
+      input: projectInput,
     }),
   );
 
-  const settings = serverConfig?.settings;
   const managedPolicy = serverConfig?.managedPolicy;
-  const config: McpServerConfig | undefined =
-    settings && Object.hasOwn(settings.mcpServers, serverName)
-      ? settings.mcpServers[serverName]
-      : undefined;
-  const existingNames = new Set<string>(Object.keys(settings?.mcpServers ?? {}));
+  const scope = serverConfig ? mcpServerScope(serverConfig.settings, projectId) : null;
+  const row = scope?.rows.find((candidate) => candidate.name === serverName);
+  const config = row?.config;
 
   const sectionLocked = isManagedSettingPath(managedPolicy, "mcpServers");
   const entryLocked =
@@ -305,6 +374,13 @@ export function SettingsMcpServerDetailRouteScreen({
     isManagedSettingPath(managedPolicy, `mcpServers.${serverName}`) ||
     isManagedSettingPath(managedPolicy, `mcpServers.${serverName}.enabled`);
   const editable = canManage && !entryLocked;
+  // A project may switch inherited servers on or off with settings access alone.
+  const canChangeAvailability =
+    !entryLocked &&
+    (projectId === null || row?.overridesTransport === true ? canManage : canWriteSettings);
+  const canResetOverride =
+    projectId !== null && row?.source === "overridden" && canChangeAvailability;
+  const canRemove = editable && (projectId === null || row?.source === "project");
 
   const isHttp = config?.transport.type === "http";
   const hasManualAuthHeader =
@@ -317,14 +393,14 @@ export function SettingsMcpServerDetailRouteScreen({
   const oauthConnected = oauthEntry?.connected === true;
   const oauthNeedsReauth = oauthEntry?.needsReauth === true;
   const settingsLink = config ? resolveMcpServerSettingsLink(serverName, config) : null;
-  const scopeLabel = environmentLabel ?? gt`this environment`;
+  const scopeLabel = projectLabel ?? environmentLabel ?? gt`this environment`;
 
   async function beginOAuth() {
     const current = ++oauthAttemptRef.current;
     setOAuthState({ url: "", redirectUri: "", callbackUrl: "", busy: true, error: null });
     const result = await startOAuth({
       environmentId,
-      input: { name: serverName },
+      input: { name: serverName, ...projectInput },
     });
     if (current !== oauthAttemptRef.current) return;
     if (result._tag === "Failure") {
@@ -359,7 +435,7 @@ export function SettingsMcpServerDetailRouteScreen({
     setOAuthState({ ...oauthState, busy: true, error: null });
     const result = await completeOAuth({
       environmentId,
-      input: { name: serverName, callbackUrl: oauthState.callbackUrl.trim() },
+      input: { name: serverName, ...projectInput, callbackUrl: oauthState.callbackUrl.trim() },
     });
     if (current !== oauthAttemptRef.current) return;
     if (result._tag === "Failure") {
@@ -391,7 +467,7 @@ export function SettingsMcpServerDetailRouteScreen({
           onPress: () => {
             void disconnectOAuth({
               environmentId,
-              input: { name: serverName },
+              input: { name: serverName, ...projectInput },
             }).then((result) => {
               if (result._tag === "Failure") {
                 const failure = squashAtomCommandFailure(result);
@@ -421,7 +497,8 @@ export function SettingsMcpServerDetailRouteScreen({
           text: gt`Remove`,
           style: "destructive",
           onPress: () => {
-            void save(buildEnvironmentMcpServerRemovePatch(serverName)).then((ok) => {
+            if (scope === null) return;
+            void save(scope.removePatch(serverName)).then((ok) => {
               if (ok) navigation.goBack();
             });
           },
@@ -446,7 +523,7 @@ export function SettingsMcpServerDetailRouteScreen({
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
-        {config === undefined ? (
+        {scope === null || row === undefined || config === undefined ? (
           <Text className="text-foreground-muted">
             <T>This MCP server is no longer configured.</T>
           </Text>
@@ -486,20 +563,25 @@ export function SettingsMcpServerDetailRouteScreen({
                       icon={selected ? "checkmark.circle.fill" : "circle"}
                       label={option.label}
                       description={option.description}
-                      disabled={!editable || pending || selected}
+                      disabled={!canChangeAvailability || pending || selected}
                       onPress={() => {
-                        void save(
-                          buildEnvironmentMcpServerAvailabilityPatch(
-                            serverName,
-                            config,
-                            option.mode,
-                          ),
-                        );
+                        void save(scope.availabilityPatch(serverName, config, option.mode));
                       }}
                     />
                   </View>
                 );
               })}
+              {canResetOverride ? (
+                <View className="border-t border-border-subtle">
+                  <ListActionRow
+                    icon="arrow.clockwise"
+                    label={gt`Reset project override`}
+                    description={gt`This project overrides the environment setting for ${{ name: serverName }}.`}
+                    disabled={pending}
+                    onPress={() => void save(scope.removePatch(serverName))}
+                  />
+                </View>
+              ) : null}
             </SettingsSection>
 
             {settingsLink !== null ? (
@@ -640,8 +722,10 @@ export function SettingsMcpServerDetailRouteScreen({
                   {editing ? (
                     <McpServerForm
                       environmentId={environmentId}
-                      existingNames={existingNames}
+                      existingNames={scope.existingNames}
                       existing={{ name: serverName, config }}
+                      buildPatch={scope.savePatch}
+                      lockName={projectId !== null && row.source !== "project"}
                       onDone={(savedName) => {
                         setEditing(false);
                         if (savedName && savedName !== serverName) {
@@ -652,7 +736,11 @@ export function SettingsMcpServerDetailRouteScreen({
                   ) : (
                     <ListActionRow
                       icon="pencil"
-                      label={gt`Edit configuration`}
+                      label={
+                        projectId !== null && row.source === "environment"
+                          ? gt`Override for this project`
+                          : gt`Edit configuration`
+                      }
                       onPress={() => setEditing(true)}
                     />
                   )}
@@ -665,7 +753,7 @@ export function SettingsMcpServerDetailRouteScreen({
               ) : null}
             </SettingsSection>
 
-            {editable ? (
+            {canRemove ? (
               <SettingsSection title={gt`Danger zone`}>
                 <ListActionRow
                   icon="trash"
@@ -687,11 +775,15 @@ function McpServerForm({
   environmentId,
   existingNames,
   existing,
+  buildPatch,
+  lockName = false,
   onDone,
 }: {
   readonly environmentId: EnvironmentId;
   readonly existingNames: ReadonlySet<string>;
-  readonly existing: { readonly name: McpServerName; readonly config: McpServerConfig } | null;
+  readonly existing: McpServerEntry | null;
+  readonly buildPatch: (entry: McpServerEntry, originalName?: McpServerName) => ServerSettingsPatch;
+  readonly lockName?: boolean;
   readonly onDone: (savedName?: McpServerName) => void;
 }) {
   const gt = useGT();
@@ -750,8 +842,7 @@ function McpServerForm({
       setError(firstIssue ?? gt`Check the server details and try again.`);
       return;
     }
-    const patch = buildEnvironmentMcpServerSavePatch(parsed.success, existing?.name);
-    void save(patch).then((ok) => {
+    void save(buildPatch(parsed.success, existing?.name)).then((ok) => {
       if (ok) onDone(parsed.success.name);
     });
   }
@@ -765,7 +856,7 @@ function McpServerForm({
         placeholder="lovable"
         autoCapitalize="none"
         autoCorrect={false}
-        editable={!pending}
+        editable={!pending && !lockName}
         value={draft.name}
         onChangeText={(name) => setDraft((current) => ({ ...current, name }))}
       />

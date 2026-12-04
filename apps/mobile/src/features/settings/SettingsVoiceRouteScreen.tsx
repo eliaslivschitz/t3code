@@ -221,6 +221,7 @@ function EnvironmentMethodSection({
           />
         ) : null}
       </SettingsSection>
+
       {hexCapable && destination?.kind === "environment" ? (
         <HexVoiceSection environment={environment} />
       ) : null}

@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import { readProjectDashboard } from "./projectDashboard.ts";
-import { createOverrideRateTable } from "./usagePricing.ts";
+import { UsageAggregator } from "./usageAggregation.ts";
 
 it.effect(
   "attributes only owned turns and human activity, including archived threads and attachment prompts",
@@ -64,14 +64,53 @@ it.effect(
       yield* turn("unknown", "two", 1, '{"tokenUsage":{"usedTokens":9999}}');
       yield* turn("elsewhere", "foreign", 1, full);
       yield* turn("local", "one", 2, '{"turnTokenUsage":{"localCommand":true}}');
-      const rates = createOverrideRateTable({
-        model: { inputCostPerMillionTokens: 1, outputCostPerMillionTokens: 2 },
-      });
+      yield* sql`UPDATE orchestration_v2_projection_provider_turns SET started_at='2026-01-10T01:00:00Z', completed_at='2026-01-10T01:09:00Z',
+        payload_json=json_set(payload_json,'$.nativeThreadRef.nativeId','session','$.nativeTurnRef.driver','codex') WHERE provider_turn_id='measured'`;
+      yield* sql`UPDATE orchestration_v2_projection_provider_turns SET started_at='2026-01-10T01:07:00Z', completed_at='2026-01-10T01:10:00Z',
+        payload_json=json_set(payload_json,'$.nativeThreadRef.nativeId','session','$.nativeTurnRef.driver','codex') WHERE provider_turn_id='elsewhere'`;
       const result = yield* readProjectDashboard(
         { projectId, timeZone: "UTC" },
-        new Map(),
-        rates,
-        new Map(),
+        false,
+        (_start, _end, visit) =>
+          Effect.sync(() => {
+            const aggregator = new UsageAggregator({
+              timeZone: "UTC",
+              sinceDay: date,
+              untilDay: date,
+              rates: new Map(),
+              onContribution: visit,
+            });
+            const record = {
+              provider: "codex" as const,
+              sessionId: "session",
+              model: "model",
+              timestampMs: Date.parse(date + "T01:05:00Z"),
+              totals: {
+                uncachedInputTokens: 80,
+                cachedInputTokens: 20,
+                cacheCreationTokens: 0,
+                outputTokens: 60,
+                reasoningTokens: 10,
+              },
+              speed: "fast" as const,
+              reportedCostUsd: 0.75,
+              dedupeKey: "response",
+            };
+            aggregator.add({
+              ...record,
+              timestampMs: Date.parse(date + "T01:08:00Z"),
+              dedupeKey: "shared",
+            });
+            aggregator.add(record);
+            aggregator.add(record);
+            aggregator.add({ ...record, sessionId: "elsewhere", dedupeKey: null });
+            aggregator.add({
+              ...record,
+              timestampMs: Date.parse(date + "T02:00:00Z"),
+              dedupeKey: null,
+            });
+            aggregator.finish();
+          }),
       );
       assert.deepStrictEqual(
         result.threads.map((t) => t.threadId),
@@ -80,33 +119,13 @@ it.effect(
       assert.strictEqual(result.threads[1]?.archivedAt, date);
       assert.strictEqual(result.hours.messageCount, 1);
       assert.strictEqual(result.hours.sessionMs, 5 * 60_000);
-      assert.strictEqual(result.usage.totalTokens, 150);
-      assert.strictEqual(result.usage.cacheCreationTokens, null);
+      assert.strictEqual(result.usage.totalTokens, 160);
+      assert.strictEqual(result.usage.cacheCreationTokens, 0);
       assert.strictEqual(result.usage.cachedInputTokens, 20);
       assert.strictEqual(result.usage.completeTurns, 1);
       assert.strictEqual(result.usage.totalTurns, 2);
       assert.strictEqual(result.usage.pricedTurns, 1);
-      assert.approximately(result.usage.costUsd ?? 0, 0.0002, 1e-10);
+      assert.strictEqual(result.usage.costUsd, 0.75);
       assert.strictEqual(result.threads[1]?.usage.costUsd, null);
-      yield* sql`INSERT INTO orchestration_v2_projection_provider_threads
-        (provider_thread_id,thread_id,provider,provider_session_id,status,updated_at,payload_json)
-        VALUES ('two','two','acp','native-session','idle',${date},
-          '{"contextUsage":{"cost":{"amount":0.5,"currency":"USD"}},"nativeThreadRef":{"nativeId":"session"}}')`;
-      yield* turn("second", "two", 2, "{}");
-      const read = readProjectDashboard(
-        { projectId, timeZone: "UTC" },
-        new Map(),
-        rates,
-        new Map(),
-      );
-      const mixed = yield* read;
-      assert.strictEqual(mixed.usage.reportedCostUsd, 0.5);
-      assert.approximately(mixed.usage.costUsd ?? 0, 0.5002, 1e-10);
-      assert.strictEqual(mixed.usage.estimatedCostUsd, result.usage.costUsd);
-      yield* sql`INSERT INTO orchestration_v2_projection_provider_threads
-        (provider_thread_id,thread_id,provider,provider_session_id,status,updated_at,payload_json)
-        VALUES ('elsewhere','foreign','acp','native-session','idle',${date},
-          '{"nativeThreadRef":{"nativeId":"session"}}')`;
-      assert.strictEqual((yield* read).usage.reportedCostUsd, null);
     }).pipe(Effect.provide(Sqlite.layerMemory)),
 );

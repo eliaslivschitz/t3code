@@ -145,6 +145,7 @@ import {
 } from "./features/settings/ScheduledTaskPickerScreens";
 import { SettingsKeyboardRouteScreen } from "./features/settings/SettingsKeyboardRouteScreen";
 import { SettingsLegalRouteScreen } from "./features/settings/SettingsLegalRouteScreen";
+import { GeminiLiveSettings } from "./features/settings/GeminiLiveSettings";
 import { SettingsVoiceRouteScreen } from "./features/settings/SettingsVoiceRouteScreen";
 import { SettingsVoiceModelsRouteScreen } from "./features/settings/SettingsVoiceModelsRouteScreen";
 import { SettingsAndroidRouteScreen } from "./features/settings/SettingsAndroidRouteScreen";
@@ -213,6 +214,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsLanguage: msg("Language"),
   SettingsProjectOverview: msg("Projects"),
   SettingsKeyboard: msg("Keyboard"),
+  SettingsGeminiLive: msg("Gemini Live"),
   SettingsVoice: msg("Voice"),
   SettingsAndroid: msg("Android integration"),
   SettingsFollowUp: msg({ context: "noun, settings page title" })`Chat`,
@@ -396,6 +398,11 @@ const SETTINGS_SCREENS = {
   SettingsKeyboard: createNativeStackScreen({
     screen: SettingsKeyboardRouteScreen,
     linking: "settings/keyboard",
+    options: settingsPage(),
+  }),
+  SettingsGeminiLive: createNativeStackScreen({
+    screen: GeminiLiveSettings,
+    linking: "settings/gemini-live",
     options: settingsPage(),
   }),
   SettingsVoice: createNativeStackScreen({

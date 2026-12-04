@@ -73,6 +73,7 @@ import IconFolderPlus from "@tabler/icons-react-native/IconFolderPlus";
 import IconGitPullRequestClosed from "@tabler/icons-react-native/IconGitPullRequestClosed";
 import IconGitPullRequestDraft from "@tabler/icons-react-native/IconGitPullRequestDraft";
 import IconGitCommit from "@tabler/icons-react-native/IconGitCommit";
+import IconBrandWhatsapp from "@tabler/icons-react-native/IconBrandWhatsapp";
 import IconGitBranch from "@tabler/icons-react-native/IconGitBranch";
 import IconGitMerge from "@tabler/icons-react-native/IconGitMerge";
 import IconGitPullRequest from "@tabler/icons-react-native/IconGitPullRequest";
@@ -101,6 +102,8 @@ import IconNetwork from "@tabler/icons-react-native/IconNetwork";
 import IconPalette from "@tabler/icons-react-native/IconPalette";
 import IconPencil from "@tabler/icons-react-native/IconPencil";
 import IconPlug from "@tabler/icons-react-native/IconPlug";
+import IconPhone from "@tabler/icons-react-native/IconPhone";
+import IconPhoneOff from "@tabler/icons-react-native/IconPhoneOff";
 import IconPhoto from "@tabler/icons-react-native/IconPhoto";
 import IconPin from "@tabler/icons-react-native/IconPin";
 import IconPinnedOff from "@tabler/icons-react-native/IconPinnedOff";
@@ -152,6 +155,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "git.pull-request.draft": IconGitPullRequestDraft,
   "git.commit": IconGitCommit,
   "git.issue": IconCircleDot,
+  whatsapp: IconBrandWhatsapp,
   "arrow.branch": IconGitBranch,
   "arrow.left": IconArrowLeft,
   "arrow.right": IconArrowRight,
@@ -250,6 +254,8 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "person.fill.xmark": IconUserX,
   "person.badge.clock": IconUserQuestion,
   "person.badge.plus": IconUserPlus,
+  phone: IconPhone,
+  "phone.down.fill": IconPhoneOff,
   photo: IconPhoto,
   pin: IconPin,
   "pin.slash": IconPinnedOff,
@@ -308,6 +314,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
     | "git.pull-request.draft"
     | "git.commit"
     | "git.issue"
+    | "whatsapp"
     | "file.diff"
     | "robot",
     Icon
@@ -320,6 +327,7 @@ const SF_ICON_LOOKUP: Partial<
     | "git.pull-request.draft"
     | "git.commit"
     | "git.issue"
+    | "whatsapp"
     | "file.diff"
     | "robot",
     Icon

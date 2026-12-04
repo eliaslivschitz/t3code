@@ -1,0 +1,14 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'"><style>/* OPENWA_CSS */
+html,body,#root,.chats-page{width:100%;height:100%!important;min-height:0!important;margin:0} [hidden]{display:none!important}
+.native-inbox .chats-sidebar { width: 100%; max-width: none; min-width: 0; border-inline-end: none; }
+.native-inbox .chats-layout.has-active-chat .chats-sidebar,
+.native-inbox .chats-layout:not(.has-active-chat) .chats-room { display: none; }
+.native-inbox .room-back { display: inline-flex; }
+.native-inbox .contact-info-panel { width: 100%; }
+.native-inbox .chats-page { background: var(--chat-panel); padding-top: var(--t3-safe-top, 0px); }
+.native-inbox .chats-list { padding-bottom: var(--t3-safe-bottom, 0px); }
+.native-inbox .room-input-footer { padding-bottom: calc(0.625rem + var(--t3-safe-bottom, 0px)); }
+</style></head><body><div id="root"></div><script>
+if (window.ReactNativeWebView) document.documentElement.classList.add("native-inbox");
+for(const key of ["sessionStorage","localStorage"]){const map=new Map();Object.defineProperty(window,key,{value:{getItem:k=>map.get(k)??null,setItem:(k,v)=>map.set(k,String(v)),removeItem:k=>map.delete(k),clear:()=>map.clear(),key:i=>Array.from(map.keys())[i]??null,get length(){return map.size}}})}
+</script><script>/* OPENWA_JS */</script></body></html>

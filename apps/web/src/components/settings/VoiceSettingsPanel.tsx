@@ -1714,6 +1714,7 @@ export function VoiceSettingsPanel() {
         {prepared && destination.hexVoiceSupported ? (
           <SpeechEngineRow prepared={prepared} speechEngine={environmentSpeechEngine} />
         ) : null}
+
         {hexEngineSelected && prepared ? <HexVoiceSettings prepared={prepared} /> : null}
         {!hexEngineSelected &&
         !destination.cloudProvider &&

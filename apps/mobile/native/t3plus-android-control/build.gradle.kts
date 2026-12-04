@@ -24,6 +24,15 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
+    testOptions.unitTests.isIncludeAndroidResources = true
+
+    sourceSets {
+        getByName("test").java.srcDir("../lite-update")
+        getByName("main") {
+            java.srcDir("../update-archive")
+        }
+    }
 }
 
 kotlin {
@@ -33,6 +42,7 @@ kotlin {
 }
 
 dependencies {
+    implementation(project(":expo-updates"))
     implementation("com.facebook.react:react-android")
     implementation("androidx.core:core-ktx:1.18.0")
     implementation("androidx.activity:activity-ktx:1.10.1")
@@ -42,6 +52,10 @@ dependencies {
     implementation("androidx.window:window:1.5.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 
+    testRuntimeOnly(project(":expo-modules-core"))
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    testImplementation("org.robolectric:robolectric:4.16.1")
+    testImplementation("org.bouncycastle:bcpkix-jdk18on:1.79")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

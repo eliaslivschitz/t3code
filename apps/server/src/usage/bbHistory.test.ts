@@ -89,17 +89,11 @@ it.effect(
           '{"nativeThreadRef":{"nativeId":"native"},"nativeTurnRef":{"driver":"codex","nativeId":"turn"},"turnTokenUsage":{"inputTokens":100,"outputTokens":30,"usageStatus":"complete"}}')`;
         yield* importBbProjectHistory(file);
         const dashboard = (id = projectId, allowed = true) =>
-          readProjectDashboard(
-            { projectId: id, timeZone: "UTC" },
-            new Map(),
-            new Map(),
-            new Map(),
-            allowed,
-          );
+          readProjectDashboard({ projectId: id, timeZone: "UTC" }, allowed);
         const combined = yield* dashboard();
 
         expect(combined.usage.totalTurns).toBe(1);
-        expect(combined.usage.totalTokens).toBe(130);
+        expect(combined.usage.totalTokens).toBe(0);
         expect(combined.hours.messageCount).toBe(1);
         expect(combined.history.bbThreads).toBe(1);
         writer.exec("INSERT INTO project_sources VALUES ('other','/repo','local_path','local')");

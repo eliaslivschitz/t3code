@@ -8138,6 +8138,10 @@
   "2f203d694df1d443": "更新服务器并控制环境进程。",
   "3784848cc2c6116c": "控制预览",
   "51010804cdb18f40": "打开浏览器预览，并在主机上运行浏览器自动化。",
+  "1b20095bfcea3c66": "读取 WhatsApp",
+  "cafeb25b6172dc42": "读取已关联 WhatsApp 账号的对话。",
+  "0441ea2621bf09c7": "发送 WhatsApp 消息",
+  "0ac8c8a7e91d941f": "使用已关联的 WhatsApp 账号发送文本。",
   "ea63f60d442e9f7b": "查看诊断和用量",
   "3643c52a8a8c82e8": "查看进程诊断、资源历史记录和总用量。",
   "3be8820e21d6191e": "查看终端",
@@ -8779,6 +8783,7 @@
   "4289aa2fe13992f5": "语言",
   "ecba5df38e97ffdd": "项目",
   "fabf341453338782": "键盘",
+  "9012092f4253cf13": "Gemini Live",
   "c9fdb65e43b1029c": "语音",
   "b531d85073316ee1": "Android integration",
   "16da8b4d8924a6a2": "聊天",
@@ -10052,24 +10057,24 @@
   ],
   "b41df0905d0e909e": "未报告会话限制",
   "8860c743bf0b5088": "未报告每周限制",
-  "ade298c5abfaf274": "Subscription remaining",
-  "b7d2b3e87fd73e81": [
+  "df33c3f70fa60ef9": "订阅用量",
+  "0f31682a17c49180": [
     [
-      "remaining"
+      "used"
     ],
-    "% left"
+    "% 已用"
   ],
-  "a26f876cc8f667d8": [
+  "c28feb3c5a83d8d5": [
     [
       "window"
     ],
     " · ",
     [
-      "remaining"
+      "used"
     ],
-    "% left"
+    "% 已用"
   ],
-  "5e206ced69aaa900": "left",
+  "7a394a97cf7b831e": "已用",
   "8ad66136ad90dd4a": "不适用",
   "f3eaa973466fdb02": [
     "打开 ",
@@ -10101,7 +10106,7 @@
     ],
     "。"
   ],
-  "a59773556d560c4a": [
+  "43aab09acd6dfaf3": [
     [
       "provider"
     ],
@@ -10111,9 +10116,9 @@
     ],
     ", ",
     [
-      "remaining"
+      "used"
     ],
-    " percent remaining. ",
+    " 百分比已用. ",
     [
       "reset"
     ],
@@ -10983,6 +10988,12 @@
   "b550d04490078bda": "这里的智能体随后就能在你选择的每台机器上启动会话、发送消息并等待结果。每个连接将显示在对应机器“共享与访问”的“已授权客户端”中，可在那里撤销。",
   "c2553b323479499a": "此应用不知道其他机器。请先在“环境”中添加。",
   "03860d65c4052ab5": "正在检查哪些机器已关联…",
+  "2972f2817ea47c52": "Connecting…",
+  "71f3f5bf3e448259": "Install T3Code+ on this phone and connect it, then try again.",
+  "7e34d9f58352377f": "Open T3Code+ and connect it, then try again.",
+  "137632dcfd2e92de": "T3Code+ refused the connection.",
+  "7ac49f4c38acbe71": "T3Code+ did not answer. Open it and try again.",
+  "ef024193861da641": "Could not connect through T3Code+.",
   "4c6b2d924da2c94d": "尚未连接任何环境。",
   "28494052dfb4647a": [
     "轻点 ",
@@ -14266,6 +14277,24 @@
   "369d06ab8037283f": "适用于标记为“使用中”的线路。其他线路的权限可能不同，且尚未检查。",
   "fd5639b545281ae6": "无法检查更新。",
   "caa740edef55246a": "检查更新超时。请重试。",
+  "a55e14995849143f": "更改将在下次通话时生效。",
+  "40459170f73c5307": "选择声音",
+  "97f5396b2104de65": "搜索声音",
+  "5a0ed4e3567edb97": "语言代码",
+  "85e5e7bc77ad4c70": "主动画面识别",
+  "1c046ce23ff6bc0d": "思考级别",
+  "a81b3c4e63d35993": "我说话时打断 Gemini",
+  "696d4f99ef8a6902": "自定义指令",
+  "428ccaa54b58dfcd": "通话开始时的上下文",
+  "4bc78f919a311386": "可发送消息的会话中的工具",
+  "a626d0fa356a75b6": "Gemini Live 未连接任何 MCP 服务器。",
+  "17dc57eea3b65a53": "通话不包含会话中的历史消息。",
+  "aecbb1112ca50fbd": "隐藏配置详情",
+  "d499fd0b93ad2df7": "显示配置详情",
+  "3a7845fef0aceae5": "此设备上的通话记录",
+  "ebd1ca66687d9854": "按付费方案估算的费用",
+  "88faf080f6271d51": "暂无保存的通话。",
+  "33432e15bc534886": "思考词元",
   "2766377be360c044": "无法保存设置",
   "f43aae1e026d452e": [
     "Checking Hex on ",
@@ -14989,6 +15018,7 @@
   "2d305326dda2e5da": "系统默认",
   "49cdf81a7cacba8c": "法律信息",
   "f01e41a7616837cf": "Could not save MCP server settings.",
+  "1c1fdf673b840bff": "你可以为此项目切换继承的服务器，但添加或编辑 MCP 服务器定义需要提供商管理权限。",
   "3e3733cbc1740c80": [
     "This session can view ",
     [
@@ -14998,6 +15028,7 @@
   ],
   "f6000f71c73b475d": "Always",
   "c0df6a735304b6ce": "On demand",
+  "cb0143468ec4af43": "已覆盖",
   "923433741e1c10a2": "Connected",
   "41b2af309bcf5a67": "Reconnect required",
   "6b5aadecca829d02": "Add MCP server",
@@ -15048,6 +15079,14 @@
   "19354a7ab3136f23": "Attach to every agent session automatically.",
   "372978c9d4bbd969": "Let agents discover and call tools when needed.",
   "1a79504e28f24bca": "Do not attach or allow on-demand calls.",
+  "4fe686884bd25d44": "重置项目覆盖",
+  "519d6e9e5ed5344d": [
+    "此项目覆盖了 ",
+    [
+      "name"
+    ],
+    " 的环境设置。"
+  ],
   "6a87ff862eb3af4d": "Settings page",
   "6f8bb697ce006528": "Connected to T3 Code",
   "9b68417d08a7713b": [
@@ -15088,6 +15127,7 @@
   "66ec9b2e1d23d749": "Start over",
   "08ace06c89b1257e": "完成登录",
   "bd70b4e4ab279652": "Configuration",
+  "a41faf160c09638d": "为此项目覆盖",
   "939b45f621442e6b": "Edit configuration",
   "24242fc102fe2291": "Danger zone",
   "613fe02481d0de04": "Remove server",
@@ -15112,6 +15152,13 @@
   "b23637a6f3b224c3": "No MCP servers configured.",
   "bcd0ace52472725c": "This MCP server is no longer configured.",
   "c94387592b92788c": "Approve access in your browser. It then opens a localhost page that won't load on your phone: copy that page's address and paste it below.",
+  "0114abfec0c2416c": "工作区记忆",
+  "2b0a511ee39ca675": "记忆记录",
+  "a9346ae6fb2973e6": "会话",
+  "2ecdd4e2c3c8e92d": "参与者",
+  "574f651042027221": "最近的记忆",
+  "3aef3e23b3189773": "最新会话中的消息",
+  "6a1f280b5afd3872": "暂无记录",
   "f3a444c5f73803d2": "Honcho API · Swagger UI",
   "594e7e2af13a8e52": "手机显示前四个已启用的分区；Android 平板侧栏显示所有已启用的分区。其余分区显示在“设置”顶部。隐藏的分区只显示在这里。“设置”始终排在最后。保存在此设备上。",
   "da0dc475b7661db3": "当有六个分区（包括“设置”）时，即可自定义标签栏。",
@@ -18472,6 +18519,23 @@
   "33ceaf55cd028504": "新版本已下载，将在你下次离开应用时自动安装。要立即安装吗？",
   "e821adbeb7085e2f": "稍后",
   "f6b7dae49b652100": "立即安装",
+  "60199532e63bde61": [
+    [
+      "name"
+    ],
+    " 更新已就绪"
+  ],
+  "6d867750b230439d": "重新加载以应用更新。",
+  "08b87932f746b906": "重新加载",
+  "5359d383e95dbd61": [
+    "重新加载以应用 ",
+    [
+      "name"
+    ],
+    " 更新"
+  ],
+  "b964104163cb7d72": "重新加载以应用更新",
+  "d8e09827df5b0063": "保存草稿并重启应用",
   "6753deea17e91bf5": "ChatGPT 共享用量",
   "6548d89073d94bb4": [
     {
@@ -18499,8 +18563,8 @@
   "552e139c0166cffe": "用量消耗适中",
   "e9a32d3bc6c4b17d": "用量消耗偏慢",
   "b6ce3d3b43671157": "账户",
-  "ab1e5c251a7e98be": [
-    "Segment ",
+  "38d68ba0b865e92e": [
+    "分段 ",
     [
       "index"
     ],
@@ -18510,12 +18574,12 @@
     ],
     ", ",
     [
-      "remaining"
+      "used"
     ],
-    "% left"
+    "% 已用"
   ],
-  "10dd7f02db88e9bd": [
-    "Segment ",
+  "2eb7b795ef0ef286": [
+    "分段 ",
     [
       "index"
     ],
@@ -18525,17 +18589,17 @@
     ],
     ", ",
     [
-      "remaining"
+      "used"
     ],
-    "% left, ",
+    "% 已用, ",
     [
-      "timeLeft"
+      "elapsed"
     ],
-    "% of the window left"
+    "% 的周期已过"
   ],
   "94cdb67e3a37baf6": "显示账户详情",
-  "4dc2eff55b627972": [
-    "Segment ",
+  "9bf9b364249a5911": [
+    "分段 ",
     [
       "index"
     ],
@@ -18545,9 +18609,9 @@
     ],
     ", ",
     [
-      "remaining"
+      "used"
     ],
-    "% left, ",
+    "% 已用, ",
     [
       "resetsIn"
     ],
@@ -18560,19 +18624,19 @@
           [
             "credits"
           ],
-          " reset credit banked"
+          " 个可用重置额度"
         ],
         "other": [
           [
             "credits"
           ],
-          " reset credits banked"
+          " 个可用重置额度"
         ]
       }
     ]
   ],
-  "b25a746a5575150c": [
-    "Segment ",
+  "de9f2cc636afcbcc": [
+    "分段 ",
     [
       "index"
     ],
@@ -18582,15 +18646,15 @@
     ],
     ", ",
     [
-      "remaining"
+      "used"
     ],
-    "% left, ",
+    "% 已用, ",
     [
       "resetsIn"
     ]
   ],
-  "c305b8ae86a6c84e": [
-    "Segment ",
+  "e5335fa1b7001d1d": [
+    "分段 ",
     [
       "index"
     ],
@@ -18600,9 +18664,9 @@
     ],
     ", ",
     [
-      "remaining"
+      "used"
     ],
-    "% left, ",
+    "% 已用, ",
     [
       "credits",
       "plural",
@@ -18611,13 +18675,13 @@
           [
             "credits"
           ],
-          " reset credit banked"
+          " 个可用重置额度"
         ],
         "other": [
           [
             "credits"
           ],
-          " reset credits banked"
+          " 个可用重置额度"
         ]
       }
     ]
@@ -18629,7 +18693,7 @@
   "9028c87074e02483": "显示账户邮箱",
   "fb2fe827fc0ce688": "已登录",
   "689e6589f69aad05": "来源",
-  "15e5138588b1ae1d": [
+  "5b846858b8f65524": [
     {
       "t": "Text",
       "i": 1,
@@ -18642,7 +18706,7 @@
       ]
     },
     " ",
-    "left"
+    "已用"
   ],
   "ef6f24ec951d5f6b": [
     {
@@ -18652,12 +18716,12 @@
     " 无法刷新限制。正在显示最近已知的值。"
   ],
   "726ece0c7139ce8a": "此账户已不再在所选环境上报告限制。",
-  "3ef5c308620f2dd2": [
+  "e888395725d21116": [
     {
       "i": 1,
       "v": "v"
     },
-    "% left"
+    "% 已用"
   ],
   "1d5449700a1a967e": [
     "重置",
@@ -18667,13 +18731,13 @@
       "v": "v"
     }
   ],
-  "d0c561575b60fb4c": [
-    "Even pace: ",
+  "e38451cf750023a4": [
+    "均匀使用进度: ",
     {
       "i": 1,
       "v": "v"
     },
-    "% left by now"
+    "% 为当前预期用量"
   ],
   "f0dc6d49a7bbbd01": [
     "恢复池的 ",
@@ -18887,6 +18951,24 @@
   "7b24d6356be51736": "开始听写",
   "048e5d07e2ae001e": "你的转写选择已更改。",
   "3c3a60f7ed588826": "无法读取此录音。请重新录制。",
+  "df5407488562c27d": "结束 Gemini Live 通话",
+  "f420c38ada235238": "取消 Gemini Live 通话",
+  "2ad2f2c2b468e908": "与 Gemini Live 对话",
+  "ee5cdd179bbdd3db": "长按以打开 Gemini Live 选项",
+  "e52034ee3ae544a2": "发送图片",
+  "3dc683d02f5068db": "停止共享屏幕",
+  "c007a5951a1dc1dc": "共享 T3 屏幕",
+  "fdb3488649039978": "关闭摄像头",
+  "2a3a26c070955a55": "开启摄像头",
+  "1ea34c1eef215ea5": "切换摄像头",
+  "3eb5c29755d7b27e": "关闭 Gemini Live 错误",
+  "13925e497518709d": "此设备不支持 Gemini Live。",
+  "70049161d5b0c239": "请在设置中允许访问麦克风以使用 Gemini Live 对话。",
+  "13e5c4eec9dafe84": "请在设置中允许访问摄像头以向 Gemini Live 共享画面。",
+  "be0083c22406d669": "另一个通话或录音正在占用音频。结束后请重试。",
+  "e8d975809032103b": "Gemini Live 已断开连接。请检查麦克风权限和服务器上的 GEMINI_API_KEY。",
+  "ccdba5c2fd67b661": "屏幕共享不可用。",
+  "40f768c235abbfe7": "无法向 Gemini Live 发送图片。",
   "acceb71163899fef": "草稿",
   "28e0e9951a3121ab": [
     [
@@ -18916,6 +18998,10 @@
     ]
   ],
   "ab3942bf93ba68fc": "正在转写",
+  "8311b7c713367bda": "复制聊天给智能体",
+  "670663e6cb7f8616": "使用智能体草稿",
+  "ddbdb710d0bc0fff": "WhatsApp 不可用。",
+  "3419cf56a764c9f0": "需要 WhatsApp 访问权限。",
   "d5c3087874b4aaba": "无法发送回答",
   "60fbd9ca94b40a70": [
     [
@@ -19136,6 +19222,7 @@
   "266afba0a5935799": "PR",
   "307416b42698c471": "issue",
   "7fff1526d95995cd": "工作流",
+  "62d108a1c0910cf0": "应用",
   "3230b4dad06dff84": "用量",
   "d203713c8ff65b1e": "PR",
   "51e4c77f8ed218f0": [
@@ -19358,7 +19445,6 @@
     ],
     " 或其他前缀。"
   ],
-  "696d4f99ef8a6902": "自定义指令",
   "9a7af577fc282616": "生成完整名称，不添加前缀或后缀。",
   "9a835a956650e76e": "工作树分支命名",
   "17e45d6cdbbb63c0": [

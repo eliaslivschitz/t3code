@@ -147,7 +147,7 @@ const AndroidActTool = Tool.make("android_act", {
 const AndroidPushFileTool = Tool.make("android_push_file", {
   ...shared,
   description:
-    "Push a local file (such as an APK) from this computer straight into a connected Android phone's storage (default `/sdcard/Download/<filename>`) via one-shot streaming over T3 Connect/LAN with SHA-256 verification. Set `install=true` to also trigger T3Code+ in-place APK update via InstallDoor.",
+    "Push a local file to the paired Android clientId from android_devices over a one-shot T3 Connect/LAN URL. A signed .t3update is imported privately and activates on next cold launch. Set updateTarget to lite for T3 Lite (default plus) and omit phonePath and install. Ordinary files default to Downloads. Use install=true to install an APK.",
   parameters: Schema.Struct({
     localPath: Schema.String.annotate({
       description: "Absolute path to the file on this computer.",
@@ -159,20 +159,32 @@ const AndroidPushFileTool = Tool.make("android_push_file", {
       }),
     ),
     clientId: OptionalClientId,
+    updateTarget: Schema.optionalKey(
+      Schema.Literals(["plus", "lite"]).annotate({
+        description: "Target app for a .t3update on the paired phone (default plus).",
+      }),
+    ),
     install: Schema.optionalKey(
       Schema.Boolean.annotate({
-        description:
-          "If true, trigger `installApk` after pushing the file (for T3Code+ self-updates).",
+        description: "Install an APK after transfer. Omit for .t3update archives.",
       }),
     ),
   }),
-  success: Schema.Struct({
-    phonePath: Schema.String,
-    size: Schema.Number,
-    sha256: Schema.String,
-    downloadResult: Schema.Unknown,
-    installResult: Schema.optionalKey(Schema.Unknown),
-  }),
+  success: Schema.Union([
+    Schema.Struct({
+      target: Schema.Literals(["plus", "lite"]),
+      status: Schema.Literals(["imported", "already-imported"]),
+      size: Schema.Number,
+      sha256: Schema.String,
+    }),
+    Schema.Struct({
+      phonePath: Schema.String,
+      size: Schema.Number,
+      sha256: Schema.String,
+      downloadResult: Schema.Unknown,
+      installResult: Schema.optionalKey(Schema.Unknown),
+    }),
+  ]),
 })
   .annotate(Tool.Title, "Push file to Android phone")
   .annotate(Tool.Readonly, false)

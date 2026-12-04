@@ -29,6 +29,7 @@ it.each([
   [300, 22 / 16, 77, 4, 51.2],
   [411, 22 / 16, 77, 4, 73.4],
   [320, 22 / 16, 77, 2, 77],
+  [320, 1, 56, 5, 46],
 ] as const)(
   "fills a %sdp row at scale %s beside a %sdp compose button",
   (width, scale, fabSize, count, height) => {

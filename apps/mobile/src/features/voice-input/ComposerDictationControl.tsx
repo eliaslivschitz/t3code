@@ -436,6 +436,7 @@ export function ComposerDictationError(props: {
 }
 
 export function ComposerDictationStatus(props: {
+  readonly quietTransition?: boolean;
   readonly audioLevels: SharedValue<ReadonlyArray<number>>;
   readonly elapsedSeconds: number;
   readonly phase: VoiceInputPhase;
@@ -446,7 +447,7 @@ export function ComposerDictationStatus(props: {
     opacity: withTiming(recording ? 1 : 0, DICTATION_TIMING),
   }));
   const labelStyle = useAnimatedStyle(() => ({
-    opacity: withTiming(recording ? 0 : 1, DICTATION_TIMING),
+    opacity: withTiming(recording || props.quietTransition ? 0 : 1, DICTATION_TIMING),
   }));
 
   if (!props.presentation.statusLabel || props.presentation.statusKind === "error") return null;
@@ -493,11 +494,13 @@ export function ComposerDictationCancelAction(props: {
 }
 
 export function ComposerDictationPrimaryAction({
+  quietTransition,
   ref,
   ...props
 }: {
   readonly ref?: Ref<ViewInstance>;
   readonly size?: "regular" | "large";
+  readonly quietTransition?: boolean;
   readonly state: VoiceInputState;
   readonly presentation: VoiceComposerPresentation;
   readonly isAvailable: boolean;
@@ -519,7 +522,7 @@ export function ComposerDictationPrimaryAction({
         }
         disabled={!props.presentation.confirmationEnabled}
         icon="checkmark"
-        loading={!props.presentation.confirmationEnabled}
+        loading={!props.presentation.confirmationEnabled && !quietTransition}
         onPress={props.onConfirm}
         variant="primary"
       />

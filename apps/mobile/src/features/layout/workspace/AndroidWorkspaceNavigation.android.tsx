@@ -1,6 +1,7 @@
 import {
   NAVIGATION_TAB_LABELS,
   selectedNavigationTab,
+  NAVIGATION_DOCK_CAPACITY,
   visibleNavigationTabs,
 } from "./navigation-tab-order";
 import { requireNativeView } from "expo";
@@ -103,7 +104,8 @@ export function AndroidWorkspaceNavigation(props: {
   const window = useWindowDimensions();
   const rail = Boolean(props.rail);
   const floating = !rail && Boolean(props.floating);
-  const tabs = [...visibleNavigationTabs(order, hidden, rail ? 5 : 4), "settings" as const];
+  const dockCapacity = rail ? 5 : NAVIGATION_DOCK_CAPACITY;
+  const tabs = [...visibleNavigationTabs(order, hidden, dockCapacity), "settings" as const];
   const { containerColor, indicatorColor, selectedColor, unselectedColor } =
     androidWorkspaceNavigationColors(colors, rail, floating);
   const selectedTab = selectedNavigationTab(
@@ -111,7 +113,7 @@ export function AndroidWorkspaceNavigation(props: {
     workspace.state.selectedTab,
     root?.settingsOpen ?? false,
     hidden,
-    rail ? 5 : 4,
+    dockCapacity,
   );
   // FloatingWorkspaceTabs starts the bar at the left inset, so a cutout narrows the room.
   const barWidth =

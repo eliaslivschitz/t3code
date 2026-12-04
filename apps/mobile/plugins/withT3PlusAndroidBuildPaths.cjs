@@ -23,6 +23,27 @@ const CXX_BLOCK = [
   "subprojects { sub ->",
   '  def t3PlusCxxRoot = System.getenv("T3CODE_PLUS_CXX_DIR") ? new File(System.getenv("T3CODE_PLUS_CXX_DIR")) : new File(rootProject.projectDir.parentFile.parentFile.parentFile, ".c")',
   "  def t3PlusShortCxxDir = new File(t3PlusCxxRoot, String.format('%06x', sub.path.hashCode() & 0xffffff))",
+  "  // Prefab writes its launcher under the module build dir. node_modules paths here exceed MAX_PATH.",
+  "  // Only native modules move: Java libraries also compile a relative build/generated tree.",
+  "  def t3PlusHasCmake = [\"CMakeLists.txt\", \"src/main/jni/CMakeLists.txt\", \"src/main/cpp/CMakeLists.txt\"].any { new File(sub.projectDir, it).isFile() }",
+  "  def t3PlusShortBuild = new File(t3PlusShortCxxDir, \"b\")",
+  "  if (t3PlusHasCmake && sub.projectDir.absolutePath.length() > 150) {",
+  "    sub.layout.buildDirectory.set(t3PlusShortBuild)",
+  "    sub.gradle.projectsEvaluated {",
+  "      def androidExt = sub.extensions.findByName(\"android\")",
+  "      if (androidExt != null) {",
+  "        def oldPrefix = new File(sub.projectDir, \"build\").absolutePath",
+  "        def shortPrefix = t3PlusShortBuild.absolutePath",
+  "        androidExt.sourceSets.each { sourceSet ->",
+  "          def javaDirs = sourceSet.java.srcDirs.collect { dir ->",
+  "            def path = dir.absolutePath",
+  "            (path == oldPrefix || path.startsWith(oldPrefix + File.separator)) ? new File(shortPrefix, path.substring(oldPrefix.length())) : dir",
+  "          }.unique { it.absolutePath }",
+  "          sourceSet.java.setSrcDirs(javaDirs)",
+  "        }",
+  "      }",
+  "    }",
+  "  }",
   '  def t3PlusNinjaEnv = System.getenv("T3CODE_PLUS_NINJA_EXE")',
   '  def t3PlusNinja = t3PlusNinjaEnv ? new File(t3PlusNinjaEnv) : new File(rootProject.projectDir.parentFile, ".tools/ninja.exe")',
   "  def t3PlusShortCmake = { ext, always ->",
@@ -54,18 +75,15 @@ const PDFIUM_BLOCK = [
   "    sourceSets.main.jniLibs.srcDir(t3PlusPdfium)",
   '    packagingOptions.jniLibs.pickFirsts += ["**/libpdfn.so"]',
   "}",
-  "",
-  "// t3PlusNoUpdatesResources: T3Code+ disables expo-updates OTA; avoid re-bundling & Node 0xC0000005 crash on Windows.",
-  'tasks.matching { it.name == "createReleaseUpdatesResources" }.configureEach { task ->',
-  "    task.actions.clear()",
-  "    task.doLast {",
-  "        task.assetDir.get().asFile.mkdirs()",
-  "    }",
-  "}",
 ].join("\n");
 
 module.exports = function withT3PlusAndroidBuildPaths(config) {
   config = withAppBuildGradle(config, (mod) => {
+    // Incremental prebuilds retain the old Gradle override that suppressed the embedded manifest.
+    mod.modResults.contents = mod.modResults.contents.replace(
+      /^\/\/ t3PlusNoUpdatesResources:[^\n]*\r?\ntasks\.matching[^\n]*createReleaseUpdatesResources[^\n]*\r?\n[\s\S]*?^\}\r?$/m,
+      "",
+    );
     if (!mod.modResults.contents.includes("t3PlusPdfium")) {
       mod.modResults.contents = `${mod.modResults.contents.trimEnd()}\n\n${PDFIUM_BLOCK}\n`;
     }
@@ -83,7 +101,23 @@ module.exports = function withT3PlusAndroidBuildPaths(config) {
   });
   return withProjectBuildGradle(config, (mod) => {
     const contents = mod.modResults.contents;
-    if (contents.includes("t3PlusShortCxxDir")) return mod;
+    if (contents.includes("t3PlusShortCxxDir")) {
+      if (!contents.includes("layout.buildDirectory.set")) {
+        mod.modResults.contents = contents.replace(
+          "def t3PlusShortCxxDir = new File(t3PlusCxxRoot, String.format('%06x', sub.path.hashCode() & 0xffffff))",
+          [
+            "def t3PlusShortCxxDir = new File(t3PlusCxxRoot, String.format('%06x', sub.path.hashCode() & 0xffffff))",
+            "  // Prefab writes its launcher under the module build dir. node_modules paths here exceed MAX_PATH.",
+            "  // Only native modules move: Java libraries also compile a relative build/generated tree.",
+            "  def t3PlusHasCmake = [\"CMakeLists.txt\", \"src/main/jni/CMakeLists.txt\", \"src/main/cpp/CMakeLists.txt\"].any { new File(sub.projectDir, it).isFile() }",
+            "  if (t3PlusHasCmake && sub.projectDir.absolutePath.length() > 150) {",
+            "    sub.layout.buildDirectory.set(new File(t3PlusShortCxxDir, \"b\"))",
+            "  }",
+          ].join("\n"),
+        );
+      }
+      return mod;
+    }
     const anchor = 'apply plugin: "expo-root-project"';
     if (!contents.includes(anchor)) {
       throw new Error(

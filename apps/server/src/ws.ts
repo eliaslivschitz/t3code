@@ -276,6 +276,8 @@ import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
 import type { TelemetryOwner } from "./telemetry/Identify.ts";
+import { OnDemandMcpServers } from "./mcp/OnDemandMcpServers.ts";
+import { PersonalWhatsApp } from "./whatsapp/PersonalWhatsApp.ts";
 import * as UsageService from "./usage/UsageService.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
@@ -1592,6 +1594,7 @@ export const layerWsRpc = (
               ),
               Effect.orElseSucceed(() => null),
             );
+      const whatsapp = yield* PersonalWhatsApp;
       const usage = yield* UsageService.UsageService;
       const usageLimitSources = yield* UsageLimitSources.UsageLimitSources;
       const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
@@ -2786,6 +2789,7 @@ export const layerWsRpc = (
         [WS_METHODS.mcpAppsReadResource]: (input) => mcpAppRequests.readResource(input),
         [WS_METHODS.providerMcpSignInStart]: (input) => mcpSignIn.start(input),
         [WS_METHODS.providerMcpSignInComplete]: (input) => mcpSignIn.complete(input),
+        [WS_METHODS.memoryOverview]: ({ service }) => Effect.flatMap(OnDemandMcpServers, (servers) => servers.memoryOverview(service)),
         [WS_METHODS.mcpOAuthStatus]: (input) =>
           requireMcpServerOAuth("mcp").pipe(
             Effect.flatMap((service) => service.listStatuses(input)),
@@ -3043,6 +3047,17 @@ export const layerWsRpc = (
           processResourceMonitor.readHistory(input),
         [WS_METHODS.serverGetResourceTelemetryHistory]: (input) =>
           resourceTelemetry.readHistory(input),
+        [WS_METHODS.whatsappDraft]: (input) => whatsapp.draft(input),
+        [WS_METHODS.whatsappAccount]: () =>
+          whatsapp
+            .account()
+            .pipe(Effect.map((account) => ({ ...account, supportsChatSync: true }))),
+        [WS_METHODS.whatsappSyncChats]: (input) => whatsapp.syncChats(input),
+        [WS_METHODS.whatsappHistoryHead]: (input) => whatsapp.historyHead(input),
+        [WS_METHODS.whatsappChats]: (input) =>
+          whatsapp.chats(input, input.offset, undefined, input.search),
+        [WS_METHODS.whatsappHistory]: (input) => whatsapp.history(input),
+        [WS_METHODS.whatsappSend]: (input) => whatsapp.send(input),
         [WS_METHODS.serverGetUsageSummary]: (input) => usage.readSummary(input),
         [WS_METHODS.serverGetProjectDashboard]: (input) =>
           usage
@@ -3050,6 +3065,7 @@ export const layerWsRpc = (
               input,
               currentSession.scopes.includes(AuthFilesystemReadScope) &&
                 currentSession.scopes.includes(AuthDiagnosticsReadScope),
+              currentSession.scopes.includes(AuthDiagnosticsReadScope),
             )
             .pipe(Effect.provideService(SqlClient.SqlClient, sql)),
         [WS_METHODS.serverRefreshUsageRates]: (_input) => usage.refreshRates,

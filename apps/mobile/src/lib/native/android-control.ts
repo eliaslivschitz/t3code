@@ -26,6 +26,12 @@ export interface AndroidControlStatusSummary {
 
 interface NativeT3PlusAndroidControl {
   getStatus(): Promise<string>;
+  importExpoUpdate?(
+    target: "plus" | "lite",
+    url: string,
+    sha256: string,
+    size: number,
+  ): Promise<string>;
   requestRole(role: string): Promise<{ role: string; held: boolean }>;
   openNativeScreen(screen: AndroidControlScreen): void;
   consumePendingNavigation(): Promise<string | null>;
@@ -47,6 +53,8 @@ export const ANDROID_BRIDGE_CAPABILITIES = [
   "userActions",
   "files",
   "notify",
+  "installApk",
+  ...(typeof getNativeModule()?.importExpoUpdate === "function" ? ["importExpoUpdate"] : []),
   "startIntent",
   "requestPermissions",
   "requestRole",
@@ -109,6 +117,30 @@ export async function dispatchAndroidBridge(
   if (!mod) {
     // oxlint-disable-next-line t3code/no-untranslated-copy -- protocol error returned to server MCP agents
     return { ok: false, error: "T3Code+ Android control module is not available on this device." };
+  }
+  if (method === "importExpoUpdate") {
+    if (!mod.importExpoUpdate) {
+      // oxlint-disable-next-line t3code/no-untranslated-copy -- protocol error returned to server MCP agents
+      return { ok: false, error: "Upgrade the T3Code+ APK to import signed updates." };
+    }
+    if (
+      (params?.target !== "plus" && params?.target !== "lite") ||
+      typeof params.url !== "string" ||
+      typeof params.sha256 !== "string" ||
+      typeof params.size !== "number" ||
+      !Number.isSafeInteger(params.size)
+    ) {
+      // oxlint-disable-next-line t3code/no-untranslated-copy -- protocol error returned to server MCP agents
+      return { ok: false, error: "Invalid signed update offer." };
+    }
+    try {
+      return {
+        ok: true,
+        result: await mod.importExpoUpdate(params.target, params.url, params.sha256, params.size),
+      };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
   }
   const id = `t3c-${++bridgeSeq}`;
   const wire = JSON.stringify({

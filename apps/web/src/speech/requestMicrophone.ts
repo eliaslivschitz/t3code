@@ -1,8 +1,37 @@
+export type MicrophoneProcessingConstraints = {
+  readonly echoCancellation?: boolean;
+  readonly noiseSuppression?: boolean;
+  readonly autoGainControl?: boolean;
+};
+
+function audioConstraints(
+  microphoneId: string,
+  processing: MicrophoneProcessingConstraints | undefined,
+): MediaStreamConstraints {
+  const track: MediaTrackConstraints = {};
+  if (processing?.echoCancellation !== undefined) {
+    track.echoCancellation = processing.echoCancellation;
+  }
+  if (processing?.noiseSuppression !== undefined) {
+    track.noiseSuppression = processing.noiseSuppression;
+  }
+  if (processing?.autoGainControl !== undefined) {
+    track.autoGainControl = processing.autoGainControl;
+  }
+  const hasProcessing =
+    track.echoCancellation !== undefined ||
+    track.noiseSuppression !== undefined ||
+    track.autoGainControl !== undefined;
+  if (microphoneId) return { audio: { deviceId: { exact: microphoneId }, ...track } };
+  return { audio: hasProcessing ? track : true };
+}
+
 export async function requestMicrophone(
   microphoneId: string,
   signal?: AbortSignal,
+  processing?: MicrophoneProcessingConstraints,
 ): Promise<MediaStream> {
-  const constraints = { audio: microphoneId ? { deviceId: { exact: microphoneId } } : true };
+  const constraints = audioConstraints(microphoneId, processing);
   const open = async () => {
     let stream: MediaStream;
     try {
@@ -12,7 +41,7 @@ export async function requestMicrophone(
       if (!microphoneId || (name !== "OverconstrainedError" && name !== "NotFoundError"))
         throw error;
       signal?.throwIfAborted();
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream = await navigator.mediaDevices.getUserMedia(audioConstraints("", processing));
     }
     if (signal?.aborted) {
       stream.getTracks().forEach((track) => track.stop());

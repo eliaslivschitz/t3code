@@ -1623,6 +1623,10 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.toolsList,
       refreshTrigger: ({ environmentId }) => toolsListInputs(environmentId),
     }),
+    memoryOverview: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:mcp:memory-overview",
+      tag: WS_METHODS.memoryOverview,
+    }),
     mcpOAuthStatus: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:mcp:oauth-status",
       tag: WS_METHODS.mcpOAuthStatus,
@@ -2155,6 +2159,46 @@ export function createServerEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) =>
           JSON.stringify([environmentId, input.threadId, input.turnItemId]),
       },
+    }),
+    whatsappDraft: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:whatsapp:draft",
+      tag: WS_METHODS.whatsappDraft,
+      idleTtlMs: 0,
+      refreshIntervalMs: 15_000,
+    }),
+    whatsappAccount: createEnvironmentRpcQueryAtomFamily(runtime, {
+      idleTtlMs: 0,
+      refreshIntervalMs: 15_000,
+      label: "environment-data:whatsapp:account",
+      tag: WS_METHODS.whatsappAccount,
+    }),
+    whatsappChats: createEnvironmentRpcQueryAtomFamily(runtime, {
+      idleTtlMs: 0,
+      refreshIntervalMs: 15_000,
+      label: "environment-data:whatsapp:chats",
+      tag: WS_METHODS.whatsappChats,
+    }),
+    whatsappHistoryHead: createEnvironmentRpcQueryAtomFamily(runtime, {
+      idleTtlMs: 0,
+      staleTimeMs: 0,
+      label: "environment-data:whatsapp:history-head",
+      tag: WS_METHODS.whatsappHistoryHead,
+    }),
+    whatsappSyncChats: createEnvironmentRpcQueryAtomFamily(runtime, {
+      idleTtlMs: 0,
+      staleTimeMs: 0,
+      label: "environment-data:whatsapp:sync-chats",
+      tag: WS_METHODS.whatsappSyncChats,
+    }),
+    whatsappHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
+      idleTtlMs: 0,
+      refreshIntervalMs: 15_000,
+      label: "environment-data:whatsapp:history",
+      tag: WS_METHODS.whatsappHistory,
+    }),
+    whatsappSend: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:whatsapp:send",
+      tag: WS_METHODS.whatsappSend,
     }),
     refreshUsageRates: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:refresh-usage-rates",

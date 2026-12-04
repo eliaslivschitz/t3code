@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 
+import { WhatsAppConversation } from "./whatsapp.ts";
 import { SnapShotSource } from "./chatAttachment.ts";
 
 import { AssistantCitation } from "./assistantCitations.ts";
@@ -231,6 +232,7 @@ export const EnvironmentContextRecord = Schema.Struct({
   ...recordBase,
   kind: Schema.Literal("environment"),
   environmentId: EnvironmentId,
+  whatsapp: Schema.optionalKey(WhatsAppConversation),
 });
 export type EnvironmentContextRecord = typeof EnvironmentContextRecord.Type;
 

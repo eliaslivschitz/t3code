@@ -20,6 +20,7 @@ import {
   restoreAttachmentOnlyBootstrapPrompt,
   stripAttachmentOnlyBootstrapPrompt,
   threadContextRecord,
+  whatsAppContextFragment,
   threadContextsOutsideEnvironment,
   threadLinkContextReferences,
   toComposerContextId,
@@ -28,6 +29,18 @@ import {
 import { hostedThreadLink } from "./threadLinks.ts";
 
 const ctx = (value: string) => value as ComposerContextId;
+
+it("projects the copied WhatsApp conversation after the user switches chats", () => {
+  const environmentId = EnvironmentId.make("fixture");
+  const account = { sessionId: "2766afda-dc04-4f43-a345-be2c34dbf131", phone: "+12025550101" };
+  const first = whatsAppContextFragment(environmentId, { ...account, chatId: "a" }, "First");
+  const second = whatsAppContextFragment(environmentId, { ...account, chatId: "b" }, "Second");
+  const records = [...first.fragment.records, ...second.fragment.records];
+  const projected = projectComposerContextForProvider({ text: first.text, records });
+  expect(projected).toContain('"chatId":"a"');
+  expect(projected).not.toContain('"chatId":"b"');
+  expect(projectComposerContextForProvider({ text: "Summarize", records })).toBe("Summarize");
+});
 
 describe("href codec", () => {
   it("round-trips kind and id", () => {

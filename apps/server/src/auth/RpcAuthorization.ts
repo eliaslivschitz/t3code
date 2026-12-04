@@ -17,6 +17,7 @@ import {
   AuthEnvironmentMaintainScope,
   AuthFilesystemReadScope,
   AuthFilesystemWriteScope,
+  AuthWhatsAppReadScope,
   AuthDiagnosticsReadScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -44,6 +45,12 @@ type WsRpcMethod = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
 
 export const RPC_REQUIRED_SCOPES = {
   ...CLIENT_GUARDED_RPC_SCOPES,
+  [WS_METHODS.whatsappHistory]: AuthWhatsAppReadScope,
+  [WS_METHODS.whatsappChats]: AuthWhatsAppReadScope,
+  [WS_METHODS.whatsappSyncChats]: AuthWhatsAppReadScope,
+  [WS_METHODS.whatsappHistoryHead]: AuthWhatsAppReadScope,
+  [WS_METHODS.whatsappDraft]: AuthWhatsAppReadScope,
+  [WS_METHODS.whatsappAccount]: AuthWhatsAppReadScope,
   [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.getNativeChildWork]: AuthOrchestrationReadScope,
@@ -78,6 +85,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.providerAuthComplete]: AuthProvidersManageScope,
   [WS_METHODS.providerMcpSignInStart]: AuthProvidersManageScope,
   [WS_METHODS.providerMcpSignInComplete]: AuthProvidersManageScope,
+  [WS_METHODS.memoryOverview]: AuthProvidersManageScope,
   [WS_METHODS.mcpOAuthStatus]: AuthOrchestrationReadScope,
   [WS_METHODS.mcpOAuthStart]: AuthProvidersManageScope,
   [WS_METHODS.mcpOAuthComplete]: AuthProvidersManageScope,

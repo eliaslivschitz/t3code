@@ -21,6 +21,7 @@ export type SettingsPath =
   | "/settings/projects"
   | "/settings/general"
   | "/settings/diagnostics"
+  | "/settings/gemini-live"
   | "/settings/voice"
   | "/settings/appearance"
   | "/settings/chat"
@@ -120,6 +121,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/maintenance": msg("Maintenance"),
   "/settings/labs": msg("Labs"),
   "/settings/about": msg("About"),
+  "/settings/gemini-live": msg("Gemini Live"),
   "/settings/voice": msg("Voice"),
   "/settings/archived": msg("Archive"),
 };
@@ -149,6 +151,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/diffs",
       "/settings/keybindings",
       "/settings/voice",
+      "/settings/gemini-live",
       "/settings/snap-shot",
     ],
   },
@@ -620,6 +623,16 @@ export const SETTINGS_SEARCH_ITEMS = [
     scope: "environment",
     fastWorktreeCheckoutOnly: true,
     searchTerms: [msg("beta fast worktree checkout clone apfs copy-on-write cache macos speed")],
+  },
+  {
+    id: "gemini-live",
+    title: msg("Gemini Live settings"),
+    to: "/settings/gemini-live",
+    searchTerms: [
+      msg("Proactive vision"),
+      msg("Call history on this device"),
+      msg("Thinking level"),
+    ],
   },
   {
     id: "voice-transcription-destination",
@@ -1628,6 +1641,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/diagnostics": "environment",
   "/settings/projects": "project",
   "/settings/general": null,
+  "/settings/gemini-live": null,
   "/settings/voice": null,
   "/settings/appearance": null,
   "/settings/chat": null,

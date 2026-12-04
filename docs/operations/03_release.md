@@ -39,6 +39,12 @@ Labeling a same-repo PR `relay:preview` deploys stage `pr-<number>` (cleaned up 
 - **iOS TestFlight / App Store:** Merges to `main` publish compatible OTAs and build TestFlight prereleases (`testflight` profile at `3.0.0`). To cut an App Store build, dispatch **Mobile EAS Production** (`mode=build`, `profile=production`, `platform=ios`, explicit version). Before shipping `3.0.0` to the App Store, advance `build.testflight.env.T3CODE_MOBILE_VERSION` in `apps/mobile/eas.json` to the next unreleased major.
 - **Android APK mirror:** `.github/workflows/mobile-android-apk.yml` polls Google Play Alpha hourly and mirrors new Play-signed universal APKs to `android-beta-<build-number>` prereleases (`GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`). Nightlies attach the latest internal-testing APK when available.
 
+### Private Android Plus updates
+
+Install the signed Plus APK once. For subsequent JavaScript or asset changes, run `node scripts/pack-plus-update.ts --key <private-key.pem> --output release.t3update` from the release checkout. The private key must match the public certificate in the APK. Use the same native sources and build environment as the APK so Expo computes the same Android runtime fingerprint. For a WhatsApp release, add `--plugin whatsapp` to show its activation control on the WhatsApp screen. Add `--document-only` only when the embedded chat HTML is the entire change and it works with the running bridge. Changes to React Native layout or bridge code require the full JavaScript update.
+
+Call `android_push_file` with the archive's `localPath` and the paired Plus device's current `clientId`. Omit `phonePath` and `install`. Plus imports its own signed update by default. For a signed Lite release, also pass `updateTarget: "lite"`. The target verifies the release privately and Expo selects it on the next cold launch. Install APKs with private import support before the first transfer. Native changes and signing certificate rotation require a new APK.
+
 ## Windows payload topology and update validation
 
 Windows packages the bundled server and its unpacked native modules in `resources/server.asar` (+ `server.asar.unpacked`) and embeds the matching-architecture Linux CLI archive as `resources/wsl-runtime.tar.gz` + SHA-256 sidecar (passed via `--wsl-runtime`). Avoid whole-package smart unpacking (keeps unpacked file counts and NSIS differential blockmaps bounded). `scripts/build-desktop-artifact.ts` enforces all structural, native-load, and WSL archive checks at build time.

@@ -52,6 +52,7 @@ export const SETUP_SNAP_SHOT_CHANNEL = "desktop:setup-snap-shot";
 export const PREVIEW_SNAP_SHOT_CONFIG_CHANNEL = "desktop:preview-snap-shot-config";
 export const APPLY_SNAP_SHOT_CONFIG_CHANNEL = "desktop:apply-snap-shot-config";
 export const REQUEST_SNAP_SHOT_PERMISSIONS_CHANNEL = "desktop:request-snap-shot-permissions";
+export const CAPTURE_APP_FRAME_CHANNEL = "desktop:capture-app-frame";
 export const GET_SNAP_SHOT_STATE_CHANNEL = "desktop:get-snap-shot-state";
 export const CHECK_SNAP_SHOT_SHORTCUT_CHANNEL = "desktop:check-snap-shot-shortcut";
 export const SET_SNAP_SHOT_SHORTCUT_SUPPRESSED_CHANNEL =

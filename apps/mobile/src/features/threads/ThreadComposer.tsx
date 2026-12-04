@@ -62,6 +62,7 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { useDelayedStatus } from "../../lib/useDelayedStatus";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
 import {
   ComposerAttachmentStrip,
@@ -124,6 +125,11 @@ import {
   ComposerDictationToolbar,
   useDictationAccessibilityFocus,
 } from "../voice-input/ComposerDictationControl";
+import {
+  GeminiLiveCallPanel,
+  GeminiLiveComposerControl,
+  useGeminiLiveCall,
+} from "../voice-input/GeminiLiveComposerControl";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
 import type { ExistingThreadSettingsRouteParams } from "./ThreadSettingsSheet";
@@ -179,6 +185,7 @@ export interface ThreadComposerProps {
   readonly canSteerActiveTurn: boolean;
   readonly hidden: boolean;
   readonly editorRef?: RefObject<ComposerEditorHandle | null>;
+  readonly onLiveMessage?: (text: string) => Promise<void>;
   readonly onChangeDraftMessage: (value: string) => void;
   readonly onPickDraftMedia: () => Promise<void>;
   readonly onPickDraftFiles: () => Promise<void>;
@@ -296,6 +303,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       );
     },
   });
+  const openThreadSettings = () => {
+    const route = props.isDraft ? "NewTaskThreadSettings" : "ThreadSettingsSheet";
+    if (!navigation.getState()?.routeNames.includes(route)) return;
+    settingsSheetPresentation.open();
+  };
   const disposeSettingsSheetPresentation = useEffectEvent(settingsSheetPresentation.dispose);
   const wasExpandedBeforePreviewRef = useRef(false);
   const inFlightThreadIdsRef = useRef(new Set<string>());
@@ -457,7 +469,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     offersUsageLimits: usageLimitsOffered,
     onUsageLimits:
       usageLimitsOffered && draftAttachments.length === 0 ? openUsageLimits : undefined,
-    onOpenModelPicker: settingsSheetPresentation.open,
+    onOpenModelPicker: openThreadSettings,
     modelOptions: mentionModelOptions,
     modelProviders: props.serverConfig?.providers,
     ...(props.onFreshSession === undefined ? {} : { onFreshSession: props.onFreshSession }),
@@ -485,6 +497,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   );
   const isVoiceInputPresented = voicePresentation.statusKind === "active";
   const isLiveDictationPresented = isVoiceInputPresented && voiceInput.isLiveMode;
+  const voicePhase = voiceInput.state.phase;
+  const pendingVoice =
+    voiceInput.isLiveMode && (voicePhase === "preparing" || voicePhase === "transcribing");
+  const shownVoiceStatus = useDelayedStatus(voicePhase, pendingVoice ? voicePhase : null);
+  const quietVoiceTransition = pendingVoice && shownVoiceStatus === null;
+  const geminiLive = useGeminiLiveCall();
+  // Gemini Live holds the microphone, so dictation stays out of the composer during a call.
+  const isGeminiLiveIdle = geminiLive.snapshot.phase === "idle";
   const isExpanded = isFocused || settingsSheetPresentation.keepsComposerExpanded;
   const { usesLargeControls, paddingVertical: surfacePaddingVertical } = useComposerChrome();
   const [compactRowWidth, setCompactRowWidth] = useState(0);
@@ -656,7 +676,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         option.selection.model === currentModelSelection.model,
     ) ?? null;
   const openSettings = () => {
-    settingsSheetPresentation.open();
+    openThreadSettings();
   };
 
   useFocusEffect(() => {
@@ -850,6 +870,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             error={voiceInput.state.phase === "error" ? voiceInput.state.error : null}
             onDismiss={voiceInput.cancel}
           />
+          <GeminiLiveCallPanel call={geminiLive} size={usesLargeControls ? "large" : "regular"} />
           {isExpanded ? editingAttachments : null}
           {attachmentBlockReason !== null ? (
             <View className="flex-row items-center gap-1.5 px-4 py-1.5">
@@ -1084,7 +1105,17 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   {compactControl}
                   {modelControl}
                 </Animated.View>
-                {!isLiveDictationPresented ? (
+                {!isGeminiLiveIdle || (props.canOperateThread && !isVoiceInputPresented) ? (
+                  <GeminiLiveComposerControl
+                    thread={props.selectedThread.title}
+                    onSendMessage={props.onLiveMessage}
+                    call={geminiLive}
+                    environmentId={props.environmentId}
+                    size={usesLargeControls ? "large" : "regular"}
+                    disabled={isSubmissionLocked}
+                  />
+                ) : null}
+                {!isLiveDictationPresented && isGeminiLiveIdle ? (
                   <ComposerDictationStartAction
                     ref={dictationStartRef}
                     size={usesLargeControls ? "large" : "regular"}
@@ -1155,11 +1186,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 <ComposerDictationStatus
                   audioLevels={voiceInput.audioLevels}
                   elapsedSeconds={voiceInput.elapsedSeconds}
+                  quietTransition={quietVoiceTransition}
                   phase={voiceInput.state.phase}
                   presentation={voicePresentation}
                 />
                 <View className="shrink-0 flex-row items-center">
                   <ComposerDictationPrimaryAction
+                    quietTransition={quietVoiceTransition}
                     ref={dictationFinishRef}
                     size={usesLargeControls ? "large" : "regular"}
                     state={voiceInput.state}

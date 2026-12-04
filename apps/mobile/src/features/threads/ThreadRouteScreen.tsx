@@ -114,10 +114,10 @@ import {
   threadSyncStatusLabel,
 } from "./threadContentPresentation";
 import {
-  Inspector,
   useAdaptiveWorkspaceLayout,
   useWorkspacePaneState,
-} from "../layout/AdaptiveWorkspaceLayout";
+} from "../layout/adaptive-workspace-context";
+import { Inspector } from "../layout/WorkspaceInspector";
 import { ThreadFileNavigatorPane } from "../files/thread-file-navigator-pane";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import type { InspectorContent } from "../layout/inspector-panes";
@@ -133,6 +133,7 @@ import { ThreadHeader } from "./ThreadHeader";
 import { resumeThread } from "./resume-thread";
 import {
   useAndroidWorkspaceBack,
+  useWorkspaceBackAffordance,
   useWorkspaceBackNavigation,
 } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import { ThreadInspectorHeader, type ThreadInspectorPresentation } from "./thread-inspector-header";
@@ -159,6 +160,7 @@ function ThreadRouteFallbackLayout(props: {
 }) {
   const gt = useGT();
   const goBack = useWorkspaceBackNavigation();
+  const showBack = useWorkspaceBackAffordance();
   const inspectorHeaderShown = use(InspectorHeaderShownContext);
   return (
     <ThreadScreenFallback
@@ -167,7 +169,7 @@ function ThreadRouteFallbackLayout(props: {
           <AppBar
             title={gt`Thread`}
             {...(props.subtitle === undefined ? {} : { subtitle: props.subtitle })}
-            onBackToList={goBack}
+            onBackToList={showBack ? goBack : undefined}
             hideBottomBorder
           />
         )
@@ -283,8 +285,8 @@ function ThreadUnavailableScreen(props: {
   readonly reason: ThreadUnavailableReason;
   readonly environment: string;
   readonly onReconnect: () => void;
-  readonly onOpenConnections: () => void;
-  readonly onAddEnvironment: () => void;
+  readonly onOpenConnections?: () => void;
+  readonly onAddEnvironment?: () => void;
 }) {
   const gt = useGT();
   const { environment } = props;
@@ -294,11 +296,13 @@ function ThreadUnavailableScreen(props: {
         title={gt`Environment not added`}
         detail={gt`Add it to open this thread.`}
       >
-        <ThreadRouteButton
-          tone="primary"
-          label={gt`Add environment`}
-          onPress={props.onAddEnvironment}
-        />
+        {props.onAddEnvironment ? (
+          <ThreadRouteButton
+            tone="primary"
+            label={gt`Add environment`}
+            onPress={props.onAddEnvironment}
+          />
+        ) : null}
       </ThreadRouteMessage>
     );
   }
@@ -310,11 +314,13 @@ function ThreadUnavailableScreen(props: {
         detail={gt`Use compatible versions of the app and server to connect.`}
         subtitle={environment}
       >
-        <ThreadRouteButton
-          tone="primary"
-          label={gt`Connections`}
-          onPress={props.onOpenConnections}
-        />
+        {props.onOpenConnections ? (
+          <ThreadRouteButton
+            tone="primary"
+            label={gt`Connections`}
+            onPress={props.onOpenConnections}
+          />
+        ) : null}
       </ThreadRouteMessage>
     );
   }
@@ -334,11 +340,13 @@ function ThreadUnavailableScreen(props: {
         label={switchedOff ? gt({ context: "switch an environment on" })`Turn on` : gt`Reconnect`}
         onPress={props.onReconnect}
       />
-      <ThreadRouteButton
-        tone="secondary"
-        label={gt`Connections`}
-        onPress={props.onOpenConnections}
-      />
+      {props.onOpenConnections ? (
+        <ThreadRouteButton
+          tone="secondary"
+          label={gt`Connections`}
+          onPress={props.onOpenConnections}
+        />
+      ) : null}
     </ThreadRouteMessage>
   );
 }
@@ -347,7 +355,7 @@ function ThreadConnectionWaitScreen(props: {
   readonly environment: string;
   readonly connecting: boolean;
   readonly onRetry: () => void;
-  readonly onOpenConnections: () => void;
+  readonly onOpenConnections?: () => void;
 }) {
   const gt = useGT();
   return (
@@ -366,11 +374,13 @@ function ThreadConnectionWaitScreen(props: {
         busy={props.connecting}
         onPress={props.onRetry}
       />
-      <ThreadRouteButton
-        tone="secondary"
-        label={gt`Connections`}
-        onPress={props.onOpenConnections}
-      />
+      {props.onOpenConnections ? (
+        <ThreadRouteButton
+          tone="secondary"
+          label={gt`Connections`}
+          onPress={props.onOpenConnections}
+        />
+      ) : null}
     </ThreadRouteMessage>
   );
 }
@@ -538,9 +548,13 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
         environment={routeEnvironment?.environmentLabel ?? environmentId}
         connecting={connectionWait === "connecting"}
         onRetry={() => onReconnectEnvironment(environmentId)}
-        onOpenConnections={() => {
-          void navigation.navigate("Connections");
-        }}
+        {...(navigation.getState()?.routeNames.includes("Connections")
+          ? {
+              onOpenConnections: () => {
+                void navigation.navigate("Connections");
+              },
+            }
+          : {})}
       />,
     );
   }
@@ -552,6 +566,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
   if (
     routeName === "Thread" &&
     !props.inspectorPresentation &&
+    navigation.getState()?.routeNames.includes("Home") &&
     threadRouteOpensDraft({
       detailStatus: selectedThreadDetailState.status,
       threadWasShown: shownThreadKey === routeThreadKey,
@@ -569,12 +584,20 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
       })}
       environment={routeEnvironment?.environmentLabel ?? environmentId}
       onReconnect={() => onReconnectEnvironment(environmentId)}
-      onOpenConnections={() => {
-        void navigation.navigate("Connections");
-      }}
-      onAddEnvironment={() => {
-        void navigation.navigate("ConnectionsNew", { linked: environmentId });
-      }}
+      {...(navigation.getState()?.routeNames.includes("Connections")
+        ? {
+            onOpenConnections: () => {
+              void navigation.navigate("Connections");
+            },
+          }
+        : {})}
+      {...(navigation.getState()?.routeNames.includes("ConnectionsNew")
+        ? {
+            onAddEnvironment: () => {
+              void navigation.navigate("ConnectionsNew", { linked: environmentId });
+            },
+          }
+        : {})}
     />,
   );
 }

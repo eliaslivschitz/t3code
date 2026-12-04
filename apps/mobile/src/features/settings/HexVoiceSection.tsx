@@ -1,6 +1,7 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
   AuthSettingsWriteScope,
+  AuthProvidersManageScope,
   DEFAULT_HEX_MODEL,
   DEFAULT_HEX_OTHER_MODEL,
   HEX_LANGUAGES,
@@ -56,6 +57,7 @@ export function HexVoiceSection(props: { readonly environment: EnvironmentPresen
   const settings = environment.serverConfig?.settings;
   const managedPolicy = environment.serverConfig?.managedPolicy;
   const canWrite = useEnvironmentScope(id, AuthSettingsWriteScope);
+  const canManageProviders = useEnvironmentScope(id, AuthProvidersManageScope);
   const hexStatusAtom = voiceHexStatusAtom(id);
   const speechStatusAtom = voiceSpeechStatusAtom(id);
   const hexStatusResult = useAtomValue(hexStatusAtom);
@@ -266,6 +268,35 @@ export function HexVoiceSection(props: { readonly environment: EnvironmentPresen
               </Menu>
             </View>
           ) : null}
+          {(
+            [
+              ["hexModel", gt`Custom primary model id`, hexModel],
+              ...(hexOtherModelEnabled
+                ? [["hexOtherModel", gt`Custom secondary model id`, hexOtherModel] as const]
+                : []),
+              ["hexPath", gt`Hex executable path`, settings?.hexPath ?? ""],
+            ] as const
+          ).map(([key, label, value]) => (
+            <ListActionRow
+              key={key}
+              label={label}
+              description={value || gt`Auto-detect`}
+              disabled={
+                !canWrite || saving || isManaged(key) || (key === "hexPath" && !canManageProviders)
+              }
+              onPress={() =>
+                Dialog.prompt({
+                  title: label,
+                  initialValue: value,
+                  confirmText: gt`Save`,
+                  onConfirm: (input) => {
+                    const next = input.trim();
+                    if (next !== value && (next || key === "hexPath")) void patch({ [key]: next });
+                  },
+                })
+              }
+            />
+          ))}
         </>
       ) : null}
     </SettingsSection>

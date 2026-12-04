@@ -33,6 +33,7 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
     override fun initialize() {
         super.initialize()
         BbBridgeCoordinator.setReactContext(reactContext)
+        LitePairBridge.setContext(reactContext)
         reactContext.addActivityEventListener(activityListener)
         reactContext.addLifecycleEventListener(this)
     }
@@ -42,6 +43,7 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
         reactContext.removeLifecycleEventListener(this)
         reactContext.currentActivity?.let(BbBridgeCoordinator::onActivityDestroyed)
         BbBridgeCoordinator.setReactContext(null)
+        LitePairBridge.setContext(null)
         moduleScope.cancel()
         super.invalidate()
     }
@@ -57,6 +59,15 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
     override fun onHostDestroy() {
         BbBridgeCoordinator.foreground = false
         reactContext.currentActivity?.let(BbBridgeCoordinator::onActivityDestroyed)
+    }
+
+    @ReactMethod
+    fun importExpoUpdate(target: String, url: String, sha256: String, size: Double, promise: Promise) {
+        moduleScope.launch(Dispatchers.IO) {
+            runCatching { PlusUpdateArchive.importRelease(reactContext, target, url, sha256, size.toLong()) }
+                .onSuccess { promise.resolve(it) }
+                .onFailure { promise.reject("UPDATE_ARCHIVE", it) }
+        }
     }
 
     @ReactMethod
@@ -117,6 +128,27 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
             if (settled.compareAndSet(false, true)) {
                 promise.resolve(reply)
             }
+        }
+    }
+
+    @ReactMethod
+    fun consumeLitePairRequest(promise: Promise) {
+        promise.resolve(LitePairBridge.pendingPayload())
+    }
+
+    @ReactMethod
+    fun completeLitePair(generation: Int, pairingUrl: String, promise: Promise) {
+        moduleScope.launch {
+            LitePairBridge.complete(generation, pairingUrl)
+            promise.resolve(null)
+        }
+    }
+
+    @ReactMethod
+    fun failLitePair(generation: Int, reason: String, promise: Promise) {
+        moduleScope.launch {
+            LitePairBridge.fail(generation, reason)
+            promise.resolve(null)
         }
     }
 

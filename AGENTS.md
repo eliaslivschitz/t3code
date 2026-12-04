@@ -56,7 +56,7 @@ Of note: Most T3 Code contributions will come from T3 Code itself, often control
 The most common defect in this repo is a change that works on the path you tested and is missing everywhere else. Before calling frontend work done, walk this list and say which entries applied:
 
 - **Entry points.** Chat view, Settings, command palette, and keybindings. Fixing one is not fixing the feature.
-- **Clients.** Web, desktop (Electron shell/IPC), and mobile (React Native). Shared logic lives in `packages/client-runtime`.
+- **Clients.** New user-facing features ship on Web/Desktop AND Mobile in the same change by default. Shared protocol, state, and encoding logic lives in `packages/client-runtime`; native Kotlin/Swift code is in scope (not a reason to defer mobile). Prefer shared bundled DOM WebViews (`project-dashboard-dom`, `openwa-personal.html`) for content-heavy read/embedded views and native views for composer, voice, camera, and gestures. Skipping mobile on a change requires a `// desktop-only: <reason>` annotation (10+ chars), enforced diff-scoped by `vp run check:changed` (pre-existing upstream differences are not flagged).
 - **Providers.** Every provider adapter needs a decision, even if the decision is "not supported here".
 - **Agents.** Capabilities a user triggers should be service methods reachable by MCP tools and scheduled tasks, not inline handler code.
 - **Contracts.** Wire changes go in `packages/contracts` so server, web, mobile, and desktop follow.

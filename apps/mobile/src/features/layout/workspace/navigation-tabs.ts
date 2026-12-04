@@ -4,7 +4,6 @@ import { AsyncResult } from "effect/reactivity";
 import { Platform } from "react-native";
 import {
   NAVIGATION_TAB_LABELS,
-  navigationCustomizationAvailable,
   resolveHiddenNavigationTabs,
   enabledNavigationTabs,
   sharedSlotAbsentee,
@@ -31,6 +30,8 @@ export const NAVIGATION_TAB_ICONS = {
   pullRequests: PullRequestGlyph.pullRequest,
   issues: "git.issue",
   workflows: "point.3.connected.trianglepath.dotted",
+  apps: "square.grid.2x2",
+  whatsapp: "whatsapp",
   usage: "chart.bar.xaxis",
 } as const satisfies Readonly<Record<NavigationTab, AppSymbolName>>;
 
@@ -47,9 +48,7 @@ export function useHiddenNavigationTabs() {
   const selected = useWorkspaceTabsSelector((state) => state.selectedTab) ?? "threads";
   const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
   return [
-    ...(navigationCustomizationAvailable()
-      ? resolveHiddenNavigationTabs(saved?.hiddenNavigationTabs)
-      : []),
+    ...resolveHiddenNavigationTabs(saved?.hiddenNavigationTabs),
     sharedSlotAbsentee(selected, saved?.sharedSlotTab),
   ];
 }

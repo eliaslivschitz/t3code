@@ -9,6 +9,7 @@ import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.FileProvider
+import com.t3tools.updates.UpdateArchiveImporter
 import com.t3tools.t3code.plus.control.BbLog
 import com.t3tools.t3code.plus.control.NativeEvents
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +25,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 class InstallDoor(private val context: Context) {
     suspend fun handle(p: JSONObject, serverUrl: String?): JSONObject = withContext(Dispatchers.IO) {
         val source = InstallSource.parse(p)
+        // Older paired servers deliver signed archives through the file-transfer install action.
+        if (source is InstallSource.Path && source.path.endsWith(".t3update")) {
+            val file = FilesDoor(context).resolve(source.path).file
+            val status = UpdateArchiveImporter.importRelease(context, file, requireNotNull(source.sha256))
+            return@withContext JSONObject().put("status", status).put("downloaded", true).put("activatesOnNextLaunch", true)
+        }
         if (!context.packageManager.canRequestPackageInstalls()) {
             throw FilesDoor.Failure("T3Code+ may not install updates: ask with requestSpecial installApps")
         }

@@ -5,7 +5,11 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { emptyBbHistory } from "./bbHistory.ts";
 import { readImportedProjectHistory } from "./bbProjectImport.ts";
-import { priceUsage, type RateTable } from "./usagePricing.ts";
+
+import type { UsageContribution } from "./usageAggregation.ts";
+import { totalTokens } from "@t3tools/provider-core/server/usage";
+
+const encodeSessionIds = (ids: readonly string[]) => JSON.stringify(ids);
 
 const isoDate = (millis: number) => DateTime.formatIso(DateTime.makeUnsafe(millis));
 
@@ -26,111 +30,171 @@ const emptyUsage = () => ({
 });
 
 interface Turn {
-  totalTokens?: number | null;
+  startedAt?: string | null | undefined;
+  completedAt?: string | null | undefined;
   nativeSessionId?: string | null;
   nativeTurnId?: string | null;
   providerId?: string | null;
   runId?: string | null;
   threadId: string;
-  providerThreadId: string;
-  model: string | null;
-  inputTokens: number | null;
-  outputTokens: number | null;
-  cachedInputTokens: number | null;
-  cacheCreationTokens: number | null;
-  reasoningTokens: number | null;
-  complete: number;
-  reportedUsd: number | null;
 }
+const tupleKey = (...parts: readonly (string | null | undefined)[]) => JSON.stringify(parts);
 
-function aggregateProjectTurns(
-  turns: readonly Turn[],
-  rates: RateTable,
-  overrides: RateTable,
-  aliases: ReadonlyMap<string, string>,
-) {
-  const project = emptyUsage();
-  const threads = new Map<string, ReturnType<typeof emptyUsage>>();
-  const countedSessionCosts = new Set<string>();
-  for (const turn of turns) {
-    const input = turn.inputTokens ?? 0;
-    const output = turn.outputTokens ?? 0;
-    const reads = turn.cachedInputTokens ?? 0;
-    const writes = turn.cacheCreationTokens ?? 0;
-    const measured =
-      turn.totalTokens != null || turn.inputTokens !== null || turn.outputTokens !== null;
-    let cost: number | null = null;
-    if (turn.reportedUsd !== null) {
-      cost = countedSessionCosts.has(turn.providerThreadId) ? 0 : turn.reportedUsd;
-      countedSessionCosts.add(turn.providerThreadId);
-    } else if (turn.complete && turn.model !== null) {
-      const priced = priceUsage(
-        rates,
-        {
-          model: aliases.get(turn.model) ?? turn.model,
-          reportedCostUsd: null,
-          speed: "standard",
-          totals: {
-            uncachedInputTokens: Math.max(0, input - reads - writes),
-            cachedInputTokens: reads,
-            cacheCreationTokens: writes,
-            outputTokens: output,
-            reasoningTokens: turn.reasoningTokens ?? 0,
-          },
-        },
-        overrides,
-      );
-      if (priced.costSource !== "unpriced") cost = priced.costUsd;
-    }
-    const thread = threads.get(turn.threadId) ?? emptyUsage();
-    threads.set(turn.threadId, thread);
-    for (const totals of [thread, project]) {
-      totals.totalTurns++;
-      totals.measuredTurns += Number(measured);
-      totals.completeTurns += Number(Boolean(turn.complete));
-      totals.totalTokens += turn.totalTokens ?? input + output;
-      for (const category of [
-        "inputTokens",
-        "outputTokens",
-        "cachedInputTokens",
-        "cacheCreationTokens",
-        "reasoningTokens",
-      ] as const) {
-        const amount = turn[category];
-        if (amount !== null) totals[category] = (totals[category] ?? 0) + amount;
-      }
-      if (cost !== null) {
-        totals.costUsd = (totals.costUsd ?? 0) + cost;
-        if (turn.reportedUsd === null)
-          totals.estimatedCostUsd = (totals.estimatedCostUsd ?? 0) + cost;
-        else totals.reportedCostUsd = (totals.reportedCostUsd ?? 0) + cost;
-        totals.pricedTurns++;
-      }
-    }
-  }
-  return { project, threads };
+function usageProvider(driver: string) {
+  return driver
+    .replace(/^acp-/, "")
+    .replace(/^claudeAgent$|^claude-code$/, "claude")
+    .replace(/^antigravity-cli$/, "antigravity");
 }
 
 function nativeTurnKey(turn: Pick<Turn, "providerId" | "nativeSessionId" | "nativeTurnId">) {
   if (!turn.providerId || !turn.nativeSessionId || !turn.nativeTurnId) return null;
-  const driver = turn.providerId
-    .replace(/^acp-/, "")
-    .replace(/^claude-code$/, "claude")
-    .replace(/^antigravity-cli$/, "antigravity");
-  return JSON.stringify([driver, turn.nativeSessionId, turn.nativeTurnId]);
+  return tupleKey(usageProvider(turn.providerId), turn.nativeSessionId, turn.nativeTurnId);
 }
+
+type ScanUsage = (
+  start: number,
+  end: number,
+  visit: UsageContribution,
+) => Effect.Effect<void, UsageReadError>;
+
+interface TurnSpan {
+  start: number;
+  end: number;
+  latestEnd: number;
+  turn: Turn;
+}
+
+function ownerAt(spans: readonly TurnSpan[], time: number): Turn | undefined {
+  let lo = 0;
+  let hi = spans.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (spans[mid]!.start <= time) lo = mid + 1;
+    else hi = mid;
+  }
+  let owner: Turn | undefined;
+  for (let i = lo - 1; i >= 0 && spans[i]!.latestEnd >= time; i--) {
+    if (spans[i]!.end < time) continue;
+    if (owner) return undefined;
+    owner = spans[i]!.turn;
+  }
+  return owner;
+}
+
+const projectTranscriptTotals = Effect.fn("UsageService.projectTranscriptTotals")(function* (
+  turns: readonly Turn[],
+  messages: readonly {
+    nativeSessionId: string | null;
+    nativeTurnId: string | null;
+    threadId: string;
+    timestampMs: number;
+  }[],
+  scan: ScanUsage | undefined,
+  foreignTurns: readonly Turn[],
+) {
+  const project = emptyUsage();
+  const threads = new Map<string, ReturnType<typeof emptyUsage>>();
+  const ranges = new Map<string, { start: number; end: number }>();
+  for (const message of messages) {
+    const key = tupleKey(message.threadId, message.nativeSessionId, message.nativeTurnId);
+    const range = ranges.get(key);
+    ranges.set(key, {
+      start: Math.min(message.timestampMs, range?.start ?? Infinity),
+      end: Math.max(message.timestampMs, range?.end ?? -Infinity),
+    });
+  }
+  const sessions = new Map<string, TurnSpan[]>();
+  let first = Infinity;
+  let last = -Infinity;
+  for (const turn of turns) {
+    const thread = threads.get(turn.threadId) ?? emptyUsage();
+    threads.set(turn.threadId, thread);
+    thread.totalTurns++;
+    project.totalTurns++;
+  }
+  if (!scan) return { project, threads };
+  for (const turn of [...turns, ...foreignTurns]) {
+    if (!turn.nativeSessionId || !turn.providerId) continue;
+    const archive = ranges.get(
+      tupleKey(turn.threadId.replace(/^bb-history:/, ""), turn.nativeSessionId, turn.nativeTurnId),
+    );
+    const start = turn.startedAt ? Date.parse(turn.startedAt) : archive?.start;
+    const end = turn.completedAt ? Date.parse(turn.completedAt) : archive?.end;
+    if (
+      start === undefined ||
+      end === undefined ||
+      !Number.isFinite(start) ||
+      !Number.isFinite(end) ||
+      start > end
+    )
+      continue;
+    const key = tupleKey(usageProvider(turn.providerId), turn.nativeSessionId);
+    const group = sessions.get(key) ?? [];
+    group.push({ start, end, latestEnd: end, turn });
+    sessions.set(key, group);
+    if (threads.has(turn.threadId)) {
+      first = Math.min(first, start);
+      last = Math.max(last, end);
+    }
+  }
+  for (const spans of sessions.values()) {
+    spans.sort((a, b) => a.start - b.start);
+    let latest = -Infinity;
+    for (const span of spans) {
+      latest = Math.max(latest, span.end);
+      span.latestEnd = latest;
+    }
+  }
+  const seen = new Set<Turn>();
+  const unpriced = new Set<Turn>();
+  if (first <= last)
+    yield* scan(first, last, (record, price) => {
+      const spans = sessions.get(tupleKey(record.provider, record.sessionId));
+      const turn = spans && ownerAt(spans, record.timestampMs);
+      if (!turn || !threads.has(turn.threadId)) return;
+      const t = record.totals;
+      for (const dest of [project, threads.get(turn.threadId)!]) {
+        dest.totalTokens += totalTokens(t);
+        dest.inputTokens =
+          (dest.inputTokens ?? 0) +
+          t.uncachedInputTokens +
+          t.cachedInputTokens +
+          t.cacheCreationTokens;
+        dest.outputTokens = (dest.outputTokens ?? 0) + t.outputTokens;
+        dest.cachedInputTokens = (dest.cachedInputTokens ?? 0) + t.cachedInputTokens;
+        dest.cacheCreationTokens = (dest.cacheCreationTokens ?? 0) + t.cacheCreationTokens;
+        dest.reasoningTokens = (dest.reasoningTokens ?? 0) + t.reasoningTokens;
+        if (price.costSource !== "unpriced") {
+          dest.costUsd = (dest.costUsd ?? 0) + price.costUsd;
+          const field =
+            price.costSource === "providerReported" ? "reportedCostUsd" : "estimatedCostUsd";
+          dest[field] = (dest[field] ?? 0) + price.costUsd;
+        }
+      }
+      seen.add(turn);
+      if (price.costSource === "unpriced") unpriced.add(turn);
+    });
+  for (const turn of seen) {
+    for (const dest of [project, threads.get(turn.threadId)!]) {
+      dest.measuredTurns++;
+      dest.completeTurns++;
+      if (!unpriced.has(turn)) dest.pricedTurns++;
+    }
+  }
+  return { project, threads };
+});
 
 export const readProjectDashboard = Effect.fn("UsageService.readProjectDashboard")(function* (
   input: ProjectDashboardInput,
-  rates: RateTable,
-  overrides: RateTable,
-  aliases: ReadonlyMap<string, string>,
   allowImportedHistory = false,
+  scanUsage?: ScanUsage,
 ) {
   const sql = yield* SqlClient.SqlClient;
   const selected = sql`t.project_id = ${input.projectId} AND t.deleted_at IS NULL`;
   const read = Effect.gen(function* () {
-    const projects = yield* sql`SELECT 1 FROM projection_projects WHERE project_id = ${input.projectId} AND deleted_at IS NULL`;
+    const projects =
+      yield* sql`SELECT 1 FROM projection_projects WHERE project_id = ${input.projectId} AND deleted_at IS NULL`;
     if (!projects.length)
       return yield* new UsageReadError({ reason: "scanFailed", detail: "Project is unavailable." });
     const threads = yield* sql<{
@@ -145,46 +209,15 @@ export const readProjectDashboard = Effect.fn("UsageService.readProjectDashboard
     // Rolled-back and archived work still incurred usage. A fork's inherited history is
     // referenced by the UI, while each provider turn has exactly one owning thread here.
     const turns = yield* sql<Turn>`
-      WITH reported AS MATERIALIZED (
-        SELECT pt.provider_thread_id, json_extract(pt.payload_json,'$.contextUsage.cost.amount') AS usd
-        FROM orchestration_v2_projection_threads t
-        JOIN orchestration_v2_projection_provider_threads pt ON pt.thread_id = t.thread_id
-        WHERE ${selected}
-          AND json_extract(pt.payload_json,'$.contextUsage.cost.currency') = 'USD' COLLATE NOCASE
-          AND json_extract(pt.payload_json,'$.contextUsage.cost.amount') >= 0
-          AND json_extract(pt.payload_json,'$.forkedFrom') IS NULL
-          AND json_extract(t.payload_json,'$.historyOrigin') IS NOT 'v1_import'
-          AND NOT EXISTS (
-            SELECT 1 FROM orchestration_v2_projection_provider_threads sibling
-            WHERE sibling.provider_session_id = pt.provider_session_id
-              AND sibling.provider_thread_id <> pt.provider_thread_id
-              AND json_extract(sibling.payload_json,'$.nativeThreadRef.nativeId')
-                IS json_extract(pt.payload_json,'$.nativeThreadRef.nativeId'))
-          AND NOT EXISTS (
-            SELECT 1 FROM orchestration_v2_projection_provider_turns shared
-            WHERE shared.provider_thread_id = pt.provider_thread_id AND shared.thread_id <> t.thread_id)
-      )
-      SELECT t.thread_id AS threadId, p.provider_thread_id AS providerThreadId, a.run_id AS runId,
+      SELECT p.started_at AS startedAt, p.completed_at AS completedAt, t.thread_id AS threadId, a.run_id AS runId,
         coalesce(json_extract(p.payload_json,'$.nativeTurnRef.driver'),pt.provider) AS providerId,
         coalesce(json_extract(p.payload_json,'$.nativeThreadRef.nativeId'),
           json_extract(pt.payload_json,'$.nativeThreadRef.nativeId')) AS nativeSessionId,
-        json_extract(p.payload_json,'$.nativeTurnRef.nativeId') AS nativeTurnId,
-        CASE WHEN json_array_length(p.payload_json,'$.turnTokenUsage.models') > 1 THEN NULL
-          ELSE coalesce(json_extract(p.payload_json,'$.turnTokenUsage.models[0]'),
-            json_extract(p.payload_json,'$.model'), json_extract(r.payload_json,'$.modelSelection.model')) END AS model,
-        json_extract(p.payload_json,'$.turnTokenUsage.inputTokens') AS inputTokens,
-        json_extract(p.payload_json,'$.turnTokenUsage.outputTokens') AS outputTokens,
-        json_extract(p.payload_json,'$.turnTokenUsage.cachedInputTokens') AS cachedInputTokens,
-        json_extract(p.payload_json,'$.turnTokenUsage.cacheCreationTokens') AS cacheCreationTokens,
-        json_extract(p.payload_json,'$.turnTokenUsage.reasoningTokens') AS reasoningTokens,
-        json_extract(p.payload_json,'$.turnTokenUsage.usageStatus') IS 'complete' AS complete,
-        reported.usd AS reportedUsd
+        json_extract(p.payload_json,'$.nativeTurnRef.nativeId') AS nativeTurnId
       FROM orchestration_v2_projection_threads t
       JOIN orchestration_v2_projection_provider_turns p ON p.thread_id = t.thread_id
       LEFT JOIN orchestration_v2_projection_provider_threads pt ON pt.provider_thread_id = p.provider_thread_id
-      LEFT JOIN reported ON reported.provider_thread_id = p.provider_thread_id
       LEFT JOIN orchestration_v2_projection_run_attempts a ON a.attempt_id = p.run_attempt_id
-      LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = a.run_id
       WHERE ${selected} AND p.status NOT IN ('running','pending')
         AND json_extract(p.payload_json,'$.turnTokenUsage.localCommand') IS NOT 1
         AND json_extract(p.payload_json,'$.promptDropped') IS NOT 1`;
@@ -256,30 +289,40 @@ export const readProjectDashboard = Effect.fn("UsageService.readProjectDashboard
     const turn = {
       ...row,
       threadId: bbId(row.threadId),
-      providerThreadId: bbId(row.providerThreadId),
     };
     const key = nativeTurnKey(turn);
     const existing = key ? byNativeTurn.get(key) : undefined;
     if (existing === undefined) {
       if (key) byNativeTurn.set(key, turns.length);
       turns.push(turn);
-    } else {
-      const previous = turns[existing]!;
-      if (
-        !previous.complete &&
-        (turn.complete || (previous.inputTokens === null && previous.outputTokens === null))
-      ) {
-        turns[existing] = {
-          ...turn,
-          threadId: previous.threadId,
-          providerThreadId: previous.providerThreadId,
-          reportedUsd: previous.reportedUsd ?? turn.reportedUsd,
-          runId: previous.runId ?? null,
-        };
-      }
     }
   }
-  const usage = aggregateProjectTurns(turns, rates, overrides, aliases);
+  // A native session can be resumed in another project. Its overlapping turns cannot own the same usage twice.
+  const sessionIds = [
+    ...new Set(turns.flatMap((turn) => (turn.nativeSessionId ? [turn.nativeSessionId] : []))),
+  ];
+  const foreignTurns =
+    scanUsage && sessionIds.length
+      ? yield* sql<Turn>`
+    SELECT p.thread_id AS threadId, p.started_at AS startedAt, p.completed_at AS completedAt,
+      coalesce(json_extract(p.payload_json,'$.nativeTurnRef.driver'),pt.provider) AS providerId,
+      coalesce(json_extract(p.payload_json,'$.nativeThreadRef.nativeId'),json_extract(pt.payload_json,'$.nativeThreadRef.nativeId')) AS nativeSessionId
+    FROM orchestration_v2_projection_provider_turns p
+    JOIN orchestration_v2_projection_threads t ON t.thread_id=p.thread_id
+    LEFT JOIN orchestration_v2_projection_provider_threads pt ON pt.provider_thread_id=p.provider_thread_id
+    WHERE t.project_id <> ${input.projectId} AND nativeSessionId IN (SELECT value FROM json_each(${encodeSessionIds(sessionIds)}))
+    AND p.started_at IS NOT NULL AND p.completed_at IS NOT NULL`.pipe(
+          Effect.mapError(
+            (cause) =>
+              new UsageReadError({
+                reason: "scanFailed",
+                detail: "Project usage ownership could not be read.",
+                cause,
+              }),
+          ),
+        )
+      : [];
+  const usage = yield* projectTranscriptTotals(turns, archive.messages, scanUsage, foreignTurns);
   const activities = data.messages.map(({ threadId, role, timestamp }) => ({
     threadId,
     role,

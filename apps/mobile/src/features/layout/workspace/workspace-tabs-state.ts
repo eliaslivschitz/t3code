@@ -1,15 +1,8 @@
 import { Atom } from "effect/reactivity";
-import {
-  NAVIGATION_TAB_ORDER,
-  navigationCustomizationAvailable,
-  resolveNavigationTabOrder,
-  type NavigationTab,
-} from "./navigation-tab-order";
+import { resolveNavigationTabOrder, type NavigationTab } from "./navigation-tab-order";
 
 export function resolveWorkspaceTabOrder(saved: readonly unknown[] | undefined) {
-  return navigationCustomizationAvailable()
-    ? resolveNavigationTabOrder(saved)
-    : NAVIGATION_TAB_ORDER;
+  return resolveNavigationTabOrder(saved);
 }
 
 export type WorkspaceTab = NavigationTab;
@@ -19,7 +12,9 @@ export type WorkspaceSearchMode = "resting" | "active" | "expanded";
 
 /** Settings, Chats, pull requests and issues pair a list with a detail column; the others are one page. */
 export function workspaceUsesColumns(tab: WorkspaceTab, settingsOpen = false) {
-  return settingsOpen || (tab !== "usage" && tab !== "workflows");
+  return (
+    settingsOpen || (tab !== "usage" && tab !== "workflows" && tab !== "whatsapp" && tab !== "apps")
+  );
 }
 
 export interface WorkspaceTabState {
@@ -32,6 +27,7 @@ export interface WorkspaceTabState {
 export interface WorkspaceTabsState {
   readonly selectedTab: WorkspaceTab;
   readonly selectionRevision: number;
+  readonly whatsAppConversationOpen: boolean;
   readonly tabs: Readonly<Record<WorkspaceSearchTab, WorkspaceTabState>>;
 }
 
@@ -59,18 +55,22 @@ export function initialWorkspaceTabsState(
   return {
     selectedTab,
     selectionRevision: 0,
+    whatsAppConversationOpen: false,
     tabs: {
       threads: emptyTab(),
       pullRequests: emptyTab(),
       issues: emptyTab(),
       workflows: emptyTab(),
       usage: emptyTab(),
+      apps: emptyTab(),
+      whatsapp: emptyTab(),
       settings: emptyTab(),
     },
   };
 }
 
 export type WorkspaceTabsAction =
+  | { readonly type: "whatsAppConversation"; readonly open: boolean }
   | { readonly type: "select"; readonly tab: WorkspaceTab }
   | { readonly type: "search"; readonly tab?: WorkspaceSearchTab }
   | { readonly type: "query"; readonly query: string; readonly tab?: WorkspaceSearchTab }
@@ -82,6 +82,8 @@ export function workspaceTabsReducer(
   state: WorkspaceTabsState,
   action: WorkspaceTabsAction,
 ): WorkspaceTabsState {
+  if (action.type === "whatsAppConversation")
+    return state.whatsAppConversationOpen === action.open ? state : { ...state, whatsAppConversationOpen: action.open };
   if (action.type === "select")
     return action.tab === state.selectedTab
       ? state
@@ -91,7 +93,7 @@ export function workspaceTabsReducer(
           selectionRevision: state.selectionRevision + 1,
         };
   const tab = action.tab ?? state.selectedTab;
-  if (tab === "usage" || tab === "workflows") return state;
+  if (tab === "usage" || tab === "workflows" || tab === "whatsapp" || tab === "apps") return state;
   const current = state.tabs[tab];
   let next: WorkspaceTabState;
   switch (action.type) {

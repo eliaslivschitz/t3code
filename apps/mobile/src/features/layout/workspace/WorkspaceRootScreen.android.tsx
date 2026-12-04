@@ -45,6 +45,7 @@ function WorkspaceRoot() {
   const { layout, startNewTask, workspacePageWidth } = useAdaptiveWorkspaceLayout();
   const controls = useWorkspaceTabControls()!;
   const tab = useWorkspaceTabsSelector((state) => state.selectedTab)!;
+  const conversationOpen = useWorkspaceTabsSelector((state) => state.whatsAppConversationOpen);
   const searchResting = useWorkspaceTabsSelector(
     (state) => state.tabs[state.selectedTab].searchMode === "resting",
   );
@@ -64,7 +65,7 @@ function WorkspaceRoot() {
             : 16;
       return {
         context: { ...controls, bottomClearance },
-        insets: layout.usesSplitView
+        insets: layout.usesSplitView || (paneTab === "whatsapp" && conversationOpen)
           ? insets
           : floatingTabsEnabled
             ? !workspaceUsesColumns(paneTab)
@@ -77,12 +78,15 @@ function WorkspaceRoot() {
       WorkspaceTab,
       ReturnType<typeof paneFor>
     >;
-  }, [controls, layout.usesSplitView, floatingTabsEnabled, insets, fabClearance, fabSize]);
+  }, [controls, layout.usesSplitView, floatingTabsEnabled, insets, fabClearance, fabSize, conversationOpen]);
   const selectTab = useSelectWorkspaceTab();
   // Tabs are panes of Home, not routes, so Back has nothing to pop and would leave the app.
   // An open search keeps Back for itself.
   useHardwareBack(
-    tab !== "threads" && enabled.includes("threads") && searchResting === true,
+    tab !== "threads" &&
+      !(tab === "whatsapp" && conversationOpen) &&
+      enabled.includes("threads") &&
+      searchResting === true,
     () => {
       selectTab("threads");
       return true;
@@ -92,8 +96,8 @@ function WorkspaceRoot() {
   const renderPane = (tab: WorkspaceTab) =>
     tab === "threads" ? (
       <HomeRouteScreen />
-    ) : tab === "usage" || tab === "workflows" ? (
-      <WorkspacePageFrame width={workspacePageWidth ?? null}>
+    ) : tab === "usage" || tab === "workflows" || tab === "whatsapp" || tab === "apps" ? (
+      <WorkspacePageFrame width={tab === "whatsapp" ? null : (workspacePageWidth ?? null)}>
         <WorkspaceExtraTab tab={tab} />
       </WorkspacePageFrame>
     ) : layout.usesSplitView ? (
@@ -132,7 +136,7 @@ function WorkspaceRoot() {
   return (
     <WorkspaceTabsContext value={panes[tab].context}>
       <View className={layout.usesSplitView ? "flex-1 bg-screen" : "flex-1 bg-header"}>
-        {!layout.usesSplitView ? (
+        {!layout.usesSplitView || tab === "whatsapp" ? (
           <NativeStackScreenOptions options={{ headerShown: false }} />
         ) : null}
         {enabled.length === 0 ? (
@@ -140,7 +144,7 @@ function WorkspaceRoot() {
             {layout.usesSplitView ? <View className="flex-1 bg-screen" /> : <WorkspaceNoTabs />}
           </SafeAreaInsetsContext>
         ) : (
-          <WorkspaceAppBarScope enabled={!layout.usesSplitView}>
+          <WorkspaceAppBarScope enabled={!layout.usesSplitView && tab !== "whatsapp"}>
             <WorkspaceTabPanes
               tabs={TABS}
               selected={tab}
@@ -154,7 +158,7 @@ function WorkspaceRoot() {
             />
           </WorkspaceAppBarScope>
         )}
-        {layout.usesSplitView ? null : floatingTabsEnabled ? (
+        {layout.usesSplitView || (tab === "whatsapp" && conversationOpen) ? null : floatingTabsEnabled ? (
           <FloatingWorkspaceTabs fillWidth onNewThread={startNewTask} />
         ) : (
           <AndroidWorkspaceNavigation onNewThread={startNewTask} />

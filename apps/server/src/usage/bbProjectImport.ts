@@ -35,6 +35,8 @@ const archiveJson = Schema.fromJsonString(
         threadId: Schema.String,
         providerId: Schema.String,
         providerThreadId: Schema.String,
+        startedAt: Schema.optional(Schema.String),
+        completedAt: Schema.optional(Schema.String),
         nativeSessionId: stringOrNull,
         nativeTurnId: Schema.String,
         model: stringOrNull,

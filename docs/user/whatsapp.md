@@ -1,0 +1,23 @@
+# Personal WhatsApp
+
+Open **Apps ? WhatsApp** to see your linked account in the OpenWA inbox. On mobile you can also use the WhatsApp shortcut in the bottom bar. The inbox shows the conversations approved for your environment?s OpenWA key. Search by chat name or phone number. Select a chat to read messages, page back through history, or send text. If delivery is unconfirmed, check the conversation first. Retrying the pending draft uses the same OpenWA idempotency key.
+
+**Copy chat for agent** copies a reference. Paste it into a T3 thread on the same environment and review the chip before sending. Delete the chip to remove it. The reference identifies the selected conversation even after you open another chat. An authorized agent can read messages and prepare a draft while WhatsApp is closed. **Use agent draft** brings its text into the message field for review.
+
+## Connect an environment
+
+On the machine running the T3 server, place `openwa.json` beside that server’s `settings.json`. Give the server account read access. Use the OpenWA API base URL including `/api`, the session UUID, the expected international phone number and the file containing a session-scoped API key. Use HTTPS for a gateway on another machine. A loopback URL works when OpenWA runs on the T3 host.
+
+```json
+{
+  "apiUrl": "http://127.0.0.1:2785/api",
+  "sessionId": "2766afda-dc04-4f43-a345-be2c34dbf131",
+  "phone": "+12025550101",
+  "apiKeyFile": "/path/to/openwa-session-key",
+  "agentThreadIds": ["your-agent-thread-id"]
+}
+```
+
+Use a key that can read the session, chats and messages. Sending also needs permission to send text. The gateway must support idempotent sends and cursor pagination. With BB, use its configured OpenWA session and a scoped key. The original dashboard configuration remains managed by BB.
+
+Grant paired T3 clients **Read WhatsApp** and, for clients used to send messages, **Send WhatsApp messages**. Agent access is a separate setting. List permitted thread IDs under `agentThreadIds`, or set `allowAgentReadAndDraft` to `true` to authorize agent threads throughout this environment, including threads started by schedules. Remove the grant to revoke agent access. The server rereads the binding on each operation.

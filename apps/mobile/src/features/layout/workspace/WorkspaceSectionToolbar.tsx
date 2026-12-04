@@ -14,6 +14,7 @@ import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import { useCompactWorkspaceTabs, useSidebarWorkspaceTabs } from "./useSystemWorkspaceTabBar";
 
 const PULL_REQUEST_ICON = require("../../../../assets/icons/pull-request.png");
+const WHATSAPP_ICON = require("../../../../assets/icons/whatsapp.png");
 const ISSUE_ICON = require("../../../../assets/icons/issue.png");
 
 export function WorkspaceTabToolbarButtons() {
@@ -40,8 +41,12 @@ export function WorkspaceTabToolbarButtons() {
           icon={
             tab === "pullRequests"
               ? { type: "image", source: PULL_REQUEST_ICON, tinted: true }
-              : tab === "issues"
-                ? { type: "image", source: ISSUE_ICON, tinted: true }
+              : tab === "issues" || tab === "whatsapp"
+                ? {
+                    type: "image",
+                    source: tab === "whatsapp" ? WHATSAPP_ICON : ISSUE_ICON,
+                    tinted: true,
+                  }
                 : NAVIGATION_TAB_ICONS[tab]
           }
           tintColor={selected === tab ? selectedTint : undefined}

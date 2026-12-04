@@ -33,6 +33,7 @@ import {
   MenuSubPopup,
   MenuSubTrigger,
 } from "../ui/menu";
+import { useDelayedStatus } from "../../hooks/useDelayedStatus";
 import { Spinner } from "../ui/spinner";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -316,6 +317,7 @@ export function ComposerSpeechRecordingPill(props: {
   state: VoiceInputState;
   progress: DownloadProgress;
   statusMessage?: string | null;
+  hexLive?: boolean;
   finishShortcutLabel?: string | null;
   cancelShortcutLabel?: string | null;
   level: number;
@@ -332,6 +334,9 @@ export function ComposerSpeechRecordingPill(props: {
   const gt = useGT();
   const m = useMessages();
   const { phase } = props.state;
+  const pending = props.hexLive && (phase === "preparing" || phase === "transcribing");
+  const shown = useDelayedStatus(phase, pending ? phase : null);
+  const quietTransition = pending && shown === null;
   const compact = props.size === "compact";
   if (phase === "error") {
     return (
@@ -353,7 +358,7 @@ export function ComposerSpeechRecordingPill(props: {
   const recording = phase === "recording";
   const starting = phase === "preparing" && props.progress === null && !props.statusMessage;
   const showRecordingLayout = starting || recording;
-  const trailing = showRecordingLayout || phase === "post-processing";
+  const trailing = showRecordingLayout || quietTransition || phase === "post-processing";
 
   return (
     <VoiceInputPill size={props.size}>
@@ -389,6 +394,8 @@ export function ComposerSpeechRecordingPill(props: {
               recordingLimitSeconds={props.recordingLimitSeconds}
             />
           </>
+        ) : quietTransition ? (
+          <span className="sr-only">{statusText}</span>
         ) : (
           <>
             <Spinner aria-hidden size="sm" tone="muted" className="shrink-0" />
@@ -407,18 +414,18 @@ export function ComposerSpeechRecordingPill(props: {
         >
           {gt({ context: "verb, skips cleaning up the transcript" })`Skip`}
         </Button>
-      ) : showRecordingLayout ? (
+      ) : showRecordingLayout || quietTransition ? (
         <ShortcutTooltip label={gt`Finish voice input`} shortcut={props.finishShortcutLabel}>
           <Button
             type="button"
             size={compact ? "icon-xs" : "icon-sm-pill"}
             aria-label={gt`Finish voice input`}
-            disabled={starting}
+            disabled={!recording}
             onPointerDown={keepFocus}
             onClick={props.onStop}
             className="shrink-0"
           >
-            {starting ? <Spinner aria-hidden /> : <CheckIcon />}
+            {starting && !quietTransition ? <Spinner aria-hidden /> : <CheckIcon />}
           </Button>
         </ShortcutTooltip>
       ) : null}

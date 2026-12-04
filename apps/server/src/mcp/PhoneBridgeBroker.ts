@@ -229,6 +229,85 @@ function removeConnectionFromState(
   };
 }
 
+export const pushFile = Effect.fn("PhoneBridgeBroker.pushFile")(function* (input: {
+  readonly localPath: string;
+  readonly phonePath?: string;
+  readonly clientId?: string;
+  readonly install?: boolean;
+  readonly updateTarget?: "plus" | "lite";
+}) {
+  const broker = yield* PhoneBridgeBroker;
+  const isUpdate = input.localPath.toLowerCase().endsWith(".t3update");
+  const target = input.updateTarget ?? "plus";
+  if (isUpdate && (input.phonePath !== undefined || input.install !== undefined)) {
+    return yield* new PhoneBridgeError({
+      code: "bridge_error",
+      message: `Call android_push_file with localPath, the paired clientId and updateTarget="${target}". Omit phonePath and install for a .t3update.`,
+    });
+  }
+  if (!isUpdate && input.updateTarget !== undefined) {
+    return yield* new PhoneBridgeError({
+      code: "bridge_error",
+      message: "updateTarget applies only to a .t3update file.",
+    });
+  }
+  const baseUrl = yield* broker.resolveReachableBaseUrl;
+  if (Option.isNone(baseUrl)) {
+    return yield* new PhoneBridgeError({
+      code: "bridge_error",
+      message:
+        "No reachable T3 Connect tunnel or LAN URL is available on this server for streaming files to the phone.",
+    });
+  }
+  return yield* Effect.acquireUseRelease(
+    broker.offerFile(input.localPath),
+    (offer) =>
+      Effect.gen(function* () {
+        const { size, sha256 } = offer;
+        const url = `${baseUrl.value}${PHONE_BRIDGE_FILE_ROUTE}?t=${encodeURIComponent(offer.token)}`;
+        if (isUpdate) {
+          const status = yield* broker.invoke({
+            clientId: input.clientId,
+            method: "importExpoUpdate",
+            params: { target, url, sha256, size },
+            timeoutMs: MAX_TIMEOUT_MS,
+          });
+          if (status !== "imported" && status !== "already-imported") {
+            return yield* new PhoneBridgeError({
+              code: "bridge_error",
+              message: "Unexpected Android update import status.",
+            });
+          }
+          return { target, status, size, sha256 } as const;
+        }
+        const phonePath = input.phonePath?.trim() || `/sdcard/Download/${offer.fileName}`;
+        const downloadResult = yield* broker.invoke({
+          clientId: input.clientId,
+          method: "files",
+          params: { action: "download", path: phonePath, url, sha256 },
+          timeoutMs: MAX_TIMEOUT_MS,
+        });
+        const installResult =
+          input.install === true
+            ? yield* broker.invoke({
+                clientId: input.clientId,
+                method: "installApk",
+                params: { path: phonePath, sha256 },
+                timeoutMs: 120_000,
+              })
+            : undefined;
+        return {
+          phonePath,
+          size,
+          sha256,
+          downloadResult,
+          ...(installResult === undefined ? {} : { installResult }),
+        };
+      }),
+    (offer) => broker.revokeFileOffer(offer.token),
+  );
+});
+
 const make = Effect.gen(function* PhoneBridgeBrokerMake() {
   const random = yield* SecureRandom.SecureRandom;
   const cloudLinkOpt = yield* Effect.serviceOption(CloudLink.CloudLink);
@@ -451,11 +530,18 @@ const make = Effect.gen(function* PhoneBridgeBrokerMake() {
     return devices;
   });
 
+  const upgradeApkError = () =>
+    new PhoneBridgeError({
+      code: "bridge_error",
+      message: "Upgrade the T3Code+ APK on the paired phone to import signed updates.",
+    });
+
   const invokeLocalDoor = Effect.fn("PhoneBridgeBroker.invokeLocalDoor")(function* (
     door: LocalDoorConfig,
     input: PhoneBridgeInvokeInput,
     timeoutMs: number,
   ) {
+    if (input.method === "importExpoUpdate") return yield* upgradeApkError();
     const requestId = yield* random.uuidV4();
     const wire = yield* Effect.try({
       try: () => encodeLocalDoorPayload(requestId, input.method, input.params),
@@ -511,6 +597,7 @@ const make = Effect.gen(function* PhoneBridgeBrokerMake() {
       const deferred = yield* Deferred.make<unknown, PhoneBridgeError>();
 
       type TargetResolution =
+        | { readonly kind: "unsupported" }
         | { readonly kind: "missing" }
         | { readonly kind: "none" }
         | { readonly kind: "ready"; readonly client: ConnectedPhone };
@@ -531,6 +618,12 @@ const make = Effect.gen(function* PhoneBridgeBrokerMake() {
               return [{ kind: "none" }, current];
             }
           }
+          if (
+            input.method === "importExpoUpdate" &&
+            (chosen.appVariant !== "plus" || !chosen.capabilities.includes(input.method))
+          ) {
+            return [{ kind: "unsupported" }, current];
+          }
           const pending = new Map(current.pending);
           pending.set(requestId, { queue: chosen.queue, deferred });
           return [
@@ -540,6 +633,7 @@ const make = Effect.gen(function* PhoneBridgeBrokerMake() {
         },
       );
 
+      if (target.kind === "unsupported") return yield* upgradeApkError();
       if (target.kind === "missing") {
         return yield* new PhoneBridgeError({
           code: "device_not_found",

@@ -653,17 +653,23 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
   ),
   t3_project_dashboard: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
-      yield* readCaller();
+      const context = yield* readCaller();
       const usage = yield* UsageService.UsageService;
-      const dashboard = yield* usage.projectDashboard(input).pipe(
-        Effect.mapError(
-          (error) =>
-            new OrchestratorMcpFailure({
-              code: error.reason === "invalidWindow" ? "invalid_request" : "orchestration_error",
-              message: error.detail,
-            }),
-        ),
-      );
+      const dashboard = yield* usage
+        .projectDashboard(
+          input,
+          false,
+          context.caller !== undefined && context.limits.runtimeMode === "full-access",
+        )
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new OrchestratorMcpFailure({
+                code: error.reason === "invalidWindow" ? "invalid_request" : "orchestration_error",
+                message: error.detail,
+              }),
+          ),
+        );
       const start = input.cursor ?? 0;
       const end = start + (input.limit ?? 20);
       return {

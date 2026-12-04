@@ -1977,6 +1977,10 @@ function ThreadDetailBody(
                   ) : (
                     <>
                       <ThreadComposer
+                        key={selectedThreadKey}
+                        onLiveMessage={async (text) => {
+                          if (!(await props.onSendCommand(text))) throw new Error("Message was not queued");
+                        }}
                         isDraft={Boolean(props.draftMode)}
                         canOperateThread={props.canOperateThread}
                         reportedModelSelection={reportedModelSelection}

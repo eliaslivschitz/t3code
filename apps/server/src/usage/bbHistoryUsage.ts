@@ -1,5 +1,7 @@
 import type * as NodeSqlite from "node:sqlite";
 
+import * as DateTime from "effect/DateTime";
+
 interface Counts {
   totalTokens: number | null;
   inputTokens: number | null;
@@ -9,6 +11,8 @@ interface Counts {
   reasoningTokens: number | null;
 }
 interface BbUsageTurn extends Counts {
+  startedAt?: string;
+  completedAt?: string;
   threadId: string;
   providerId: string;
   providerThreadId: string;
@@ -119,6 +123,12 @@ export async function readBbUsageTurns(
     };
     if (turn.threadId !== threadId) continue;
     turns.set(key, turn);
+    if (typeof row.recordedAt === "number" && Number.isFinite(row.recordedAt)) {
+      if (row.type === "turn/started")
+        turn.startedAt = DateTime.formatIso(DateTime.makeUnsafe(row.recordedAt));
+      if (row.type === "turn/completed")
+        turn.completedAt = DateTime.formatIso(DateTime.makeUnsafe(row.recordedAt));
+    }
     if (row.type === "thread/contextWindowUsage/updated" && typeof row.model === "string")
       turn.model = row.model;
     if (row.type !== "thread/tokenUsage/updated") continue;

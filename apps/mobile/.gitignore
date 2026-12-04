@@ -29,6 +29,8 @@ yarn-error.*
 # macOS
 .DS_Store
 *.pem
+!native/t3plus-android-control/update-certificate.pem
+!native/update-archive/lite-certificate.pem
 
 # local env files
 .env*.local

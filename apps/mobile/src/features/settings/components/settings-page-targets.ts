@@ -19,6 +19,7 @@ export const SETTINGS_PAGE_TARGETS = [
   "SettingsMcpServers",
   "SettingsKeyboard",
   "SettingsVoice",
+  "SettingsGeminiLive",
   "SettingsFollowUp",
   "SettingsScheduledTasks",
   "SettingsProjectGrouping",

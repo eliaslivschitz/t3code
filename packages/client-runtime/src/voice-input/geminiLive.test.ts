@@ -1,0 +1,487 @@
+import {
+  defaultLivePreferences,
+  liveCallTotals,
+  liveHistoryCost,
+  liveNotebook,
+  type LiveCallRecord,
+} from "./geminiLiveHistory.ts";
+import { GEMINI_LIVE_MODEL } from "@t3tools/contracts";
+import { expect, it, vi } from "vite-plus/test";
+import {
+  GEMINI_LIVE_AUDIO_MIME,
+  GEMINI_LIVE_MAX_BUFFERED_BYTES,
+  GEMINI_LIVE_SETUP_TIMEOUT_MS,
+  GEMINI_LIVE_VIDEO_FRAME_INTERVAL_MS,
+  GEMINI_LIVE_VIDEO_MIME,
+  buildGeminiLiveSetupMessage,
+  buildGeminiLiveSocketUrl,
+  createGeminiLiveProtocolSession,
+  decodeBase64Bytes,
+  decodePcm16Base64,
+  encodePcm16Base64,
+  parseGeminiLiveServerPayload,
+  type GeminiLiveAudioFrame,
+  type GeminiLiveProtocolSession,
+  type GeminiLiveSocketConstructor,
+} from "./geminiLive.ts";
+
+class FakeSocket {
+  static last: FakeSocket | undefined;
+  readyState = 0;
+  binaryType = "blob";
+  bufferedAmount: number | undefined = 0;
+  readonly url: string;
+  readonly sent: string[] = [];
+  closed = false;
+  onopen: ((event: unknown) => void) | null = null;
+  onmessage: ((event: { readonly data: unknown }) => void) | null = null;
+  onerror: ((event: unknown) => void) | null = null;
+  onclose: ((event: { readonly wasClean?: boolean; readonly code?: number }) => void) | null = null;
+
+  constructor(url: string) {
+    this.url = url;
+    FakeSocket.last = this;
+  }
+
+  send(data: string) {
+    this.sent.push(data);
+  }
+
+  close() {
+    this.closed = true;
+    this.readyState = 3;
+  }
+
+  open() {
+    this.readyState = 1;
+    this.onopen?.({});
+  }
+
+  receive(data: unknown) {
+    const payload = typeof data === "string" ? data : JSON.stringify(data);
+    this.onmessage?.({ data: payload });
+  }
+}
+
+function start(options?: {
+  readonly live?: import("./geminiLive.ts").LiveCallOptions;
+  readonly signal?: AbortSignal;
+  readonly now?: () => number;
+  readonly bufferedAmount?: number;
+}) {
+  const onReady = vi.fn();
+  const onAudio = vi.fn<(frame: GeminiLiveAudioFrame) => void>();
+  const onInterrupted = vi.fn();
+  const onClose = vi.fn<(failed: boolean) => void>();
+  const session = createGeminiLiveProtocolSession({
+    ...options?.live,
+    token: "tok en",
+    ...(options?.signal ? { signal: options.signal } : {}),
+    ...(options?.now ? { now: options.now } : {}),
+    onReady,
+    onAudioPcm16: onAudio,
+    onInterrupted,
+    onClose,
+    WebSocket: FakeSocket as unknown as GeminiLiveSocketConstructor,
+  });
+  const socket = FakeSocket.last;
+  if (!socket) throw new Error("socket was not created");
+  if (options && "bufferedAmount" in options) socket.bufferedAmount = options.bufferedAmount;
+  return { session, socket, onReady, onAudio, onInterrupted, onClose };
+}
+
+function ready(session: GeminiLiveProtocolSession, socket: FakeSocket) {
+  socket.open();
+  socket.receive({ setupComplete: {} });
+  return session;
+}
+
+const pcm = Int16Array.of(0, 1, -1, 32767, -32768);
+
+it("builds the constrained socket url and the shared setup message", () => {
+  expect(buildGeminiLiveSocketUrl("tok en")).toBe(
+    "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token=tok%20en",
+  );
+  expect(buildGeminiLiveSetupMessage()).toEqual({
+    setup: {
+      model: GEMINI_LIVE_MODEL,
+      generationConfig: { responseModalities: ["AUDIO"] },
+    },
+  });
+});
+
+it("round-trips pcm16 past 64KiB, including a byte view and a missing btoa", () => {
+  const bytes = new Uint8Array(70_000);
+  for (let i = 0; i < bytes.length; i += 1) bytes[i] = i & 0xff;
+  const encoded = encodePcm16Base64(bytes);
+  expect(decodeBase64Bytes(encoded)).toEqual(bytes);
+  const backing = new Uint8Array([9, 9, 1, 0, 2, 0, 9]);
+  const view = new Int16Array(backing.buffer, 2, 2);
+  expect(decodePcm16Base64(encodePcm16Base64(view))).toEqual(Int16Array.of(1, 2));
+  expect(encodePcm16Base64(Uint8Array.of(0))).toBe("AA==");
+  expect(encodePcm16Base64(Uint8Array.of(0, 1))).toBe("AAE=");
+  vi.stubGlobal("btoa", undefined);
+  vi.stubGlobal("atob", undefined);
+  try {
+    expect(typeof globalThis.btoa).not.toBe("function");
+    expect(typeof globalThis.atob).not.toBe("function");
+    expect(encodePcm16Base64(bytes)).toBe(encoded);
+    expect(decodeBase64Bytes(encodePcm16Base64(Uint8Array.of(0, 1, 2)))).toEqual(
+      Uint8Array.of(0, 1, 2),
+    );
+    expect(decodePcm16Base64(encodePcm16Base64(pcm))).toEqual(pcm);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("parses setup, interruption, and pcm from text or binary payloads", () => {
+  const encoded = encodePcm16Base64(pcm);
+  const message = {
+    serverContent: {
+      modelTurn: {
+        parts: [
+          { inlineData: { mimeType: "audio/wav", data: encoded } },
+          { inlineData: { mimeType: "audio/pcm;rate=24000", data: encoded } },
+        ],
+      },
+    },
+  };
+  const json = JSON.stringify(message);
+  const bytes = new TextEncoder().encode(json);
+  const fromText = parseGeminiLiveServerPayload(json);
+  const fromBuffer = parseGeminiLiveServerPayload(
+    bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+  );
+  const fromBytes = parseGeminiLiveServerPayload(bytes);
+  expect(fromText).toEqual(fromBuffer);
+  expect(fromBuffer).toEqual(fromBytes);
+  expect(fromText).toHaveLength(1);
+  const audio = fromText[0];
+  expect(audio?.type).toBe("audio");
+  if (audio?.type !== "audio") throw new Error("expected audio");
+  expect(audio.frame.pcm16).toEqual(pcm);
+  expect(audio.frame.base64).toBe(encoded);
+  expect(audio.frame.bytes.buffer).toBe(audio.frame.pcm16.buffer);
+  expect(audio.frame.sampleRate).toBe(24_000);
+  expect(parseGeminiLiveServerPayload(JSON.stringify({ setupComplete: {} }))).toEqual([
+    { type: "setupComplete" },
+  ]);
+  expect(
+    parseGeminiLiveServerPayload(
+      JSON.stringify({
+        serverContent: {
+          interrupted: true,
+          modelTurn: { parts: [{ inlineData: { mimeType: "audio/pcm", data: encoded } }] },
+        },
+      }),
+    ),
+  ).toEqual([{ type: "interrupted" }]);
+});
+
+it("completes setup and plays parsed pcm until the model interrupts", () => {
+  const { session, socket, onReady, onAudio, onInterrupted, onClose } = start();
+  try {
+    expect(socket.url).toBe(buildGeminiLiveSocketUrl("tok en"));
+    expect(session.sendAudioBase64("AAEC")).toBe(false);
+    socket.open();
+    expect(JSON.parse(socket.sent[0] ?? "")).toEqual(buildGeminiLiveSetupMessage());
+    socket.receive({ setupComplete: {} });
+    expect(onReady).toHaveBeenCalledOnce();
+    socket.receive({ setupComplete: {} });
+    expect(onReady).toHaveBeenCalledOnce();
+    expect(session.sendAudioPcm16(pcm)).toBe(true);
+    expect(JSON.parse(socket.sent[1] ?? "")).toEqual({
+      realtimeInput: { audio: { mimeType: GEMINI_LIVE_AUDIO_MIME, data: encodePcm16Base64(pcm) } },
+    });
+    socket.receive({
+      serverContent: {
+        modelTurn: {
+          parts: [
+            { inlineData: { mimeType: "audio/pcm;rate=16000", data: encodePcm16Base64(pcm) } },
+          ],
+        },
+      },
+    });
+    expect(onAudio).toHaveBeenCalledOnce();
+    expect(onAudio.mock.calls[0]?.[0].pcm16).toEqual(pcm);
+    expect(onAudio.mock.calls[0]?.[0].sampleRate).toBe(16_000);
+    socket.receive({ serverContent: { interrupted: true } });
+    expect(onInterrupted).toHaveBeenCalledOnce();
+    socket.receive("not-json");
+    expect(onClose).toHaveBeenCalledExactlyOnceWith(true);
+  } finally {
+    session.close();
+  }
+});
+
+it("fails when setup does not finish within 30s and ignores the deadline after setup", () => {
+  vi.useFakeTimers();
+  try {
+    const timedOut = start();
+    timedOut.socket.open();
+    vi.advanceTimersByTime(GEMINI_LIVE_SETUP_TIMEOUT_MS - 1);
+    expect(timedOut.onClose).not.toHaveBeenCalled();
+    expect(timedOut.onReady).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(timedOut.onClose).toHaveBeenCalledExactlyOnceWith(true);
+    expect(timedOut.socket.closed).toBe(true);
+    timedOut.socket.onclose?.({ wasClean: false, code: 1006 });
+    expect(timedOut.onClose).toHaveBeenCalledOnce();
+
+    const readySession = start();
+    ready(readySession.session, readySession.socket);
+    vi.advanceTimersByTime(GEMINI_LIVE_SETUP_TIMEOUT_MS);
+    expect(readySession.onClose).not.toHaveBeenCalled();
+    readySession.session.close();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("drops audio at the buffer cap and sends when bufferedAmount is missing", () => {
+  const blocked = start();
+  try {
+    ready(blocked.session, blocked.socket);
+    blocked.socket.bufferedAmount = GEMINI_LIVE_MAX_BUFFERED_BYTES;
+    expect(blocked.session.sendAudioBase64("AAEC")).toBe(false);
+    expect(blocked.socket.sent).toHaveLength(1);
+    blocked.socket.bufferedAmount = GEMINI_LIVE_MAX_BUFFERED_BYTES - 1;
+    expect(blocked.session.sendAudioBase64("AAEC")).toBe(true);
+    blocked.socket.bufferedAmount = undefined;
+    expect(blocked.session.sendAudioPcm16(pcm)).toBe(true);
+    expect(blocked.socket.sent).toHaveLength(3);
+  } finally {
+    blocked.session.close();
+  }
+});
+
+it("sends at most one video frame per second unless forced", () => {
+  let now = 5_000;
+  const { session, socket } = start({ now: () => now });
+  try {
+    ready(session, socket);
+    expect(session.sendVideoJpegBase64("one")).toBe(true);
+    expect(session.sendVideoJpegBase64("two")).toBe(false);
+    now += GEMINI_LIVE_VIDEO_FRAME_INTERVAL_MS - 1;
+    expect(session.sendVideoJpegBase64("three")).toBe(false);
+    now += 1;
+    expect(session.sendVideoJpegBase64("four")).toBe(true);
+    expect(session.sendVideoJpegBase64("five", true)).toBe(true);
+    expect(session.sendVideoJpegBase64("six")).toBe(false);
+    expect(socket.sent.slice(1).map((frame) => JSON.parse(frame))).toEqual([
+      { realtimeInput: { video: { mimeType: GEMINI_LIVE_VIDEO_MIME, data: "one" } } },
+      { realtimeInput: { video: { mimeType: GEMINI_LIVE_VIDEO_MIME, data: "four" } } },
+      { realtimeInput: { video: { mimeType: GEMINI_LIVE_VIDEO_MIME, data: "five" } } },
+    ]);
+  } finally {
+    session.close();
+  }
+});
+
+it("closes cleanly, reports socket errors, and tears down an abort once", () => {
+  const clean = start();
+  clean.session.close();
+  expect(clean.onClose).toHaveBeenCalledExactlyOnceWith(false);
+  expect(clean.socket.closed).toBe(true);
+  clean.session.close();
+  clean.socket.onerror?.({});
+  clean.socket.onclose?.({ wasClean: true, code: 1000 });
+  expect(clean.onClose).toHaveBeenCalledOnce();
+
+  const failed = start();
+  try {
+    failed.socket.open();
+    failed.socket.onerror?.({});
+    expect(failed.onClose).toHaveBeenCalledExactlyOnceWith(true);
+    failed.socket.onclose?.({ wasClean: false, code: 1006 });
+    expect(failed.onClose).toHaveBeenCalledOnce();
+  } finally {
+    failed.session.close();
+  }
+
+  const remote = start();
+  remote.socket.onclose?.({ wasClean: false, code: 1006 });
+  expect(remote.onClose).toHaveBeenCalledExactlyOnceWith(true);
+  expect(remote.socket.closed).toBe(true);
+
+  const abort = new AbortController();
+  const cancelled = start({ signal: abort.signal });
+  abort.abort();
+  expect(cancelled.onClose).toHaveBeenCalledExactlyOnceWith(false);
+  expect(cancelled.socket.closed).toBe(true);
+  abort.abort();
+  cancelled.session.close();
+  cancelled.socket.onclose?.({ wasClean: false, code: 1006 });
+  expect(cancelled.onClose).toHaveBeenCalledOnce();
+
+  const already = new AbortController();
+  already.abort();
+  FakeSocket.last = undefined;
+  const onClose = vi.fn();
+  const session = createGeminiLiveProtocolSession({
+    token: "tok en",
+    signal: already.signal,
+    onReady: vi.fn(),
+    onAudioPcm16: vi.fn(),
+    onInterrupted: vi.fn(),
+    onClose,
+    WebSocket: FakeSocket as unknown as GeminiLiveSocketConstructor,
+  });
+  expect(onClose).toHaveBeenCalledExactlyOnceWith(false);
+  expect(FakeSocket.last).toBeUndefined();
+  session.close();
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
+it("queues a requested message once, acknowledges its result and records the completed call", async () => {
+  const send = vi.fn<(text: string) => Promise<void>>();
+  const delivery = Promise.withResolvers<void>();
+  send.mockReturnValue(delivery.promise);
+  const data = new Map<string, string>();
+  const storage = {
+    read: (key: string) => data.get(key) ?? null,
+    write: (key: string, value: string) => {
+      data.set(key, value);
+    },
+    keys: () => [...data.keys()],
+  };
+  const book = liveNotebook(storage);
+  const { socket, session } = start({
+    live: {
+      preferences: { ...defaultLivePreferences, proactiveVideo: true, voice: "Kore" },
+      onSendMessage: send,
+      onRecord: book.saveCall,
+      thread: "Test",
+    },
+  });
+  ready(session, socket);
+  expect(JSON.parse(socket.sent[0]!)).toMatchObject({
+    setup: {
+      proactivity: { proactiveVideo: true },
+      generationConfig: {
+        speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Kore" } } },
+      },
+    },
+  });
+  const payload = {
+    toolCall: {
+      functionCalls: [{ id: "call", name: "send_thread_message", args: { text: "A message" } }],
+    },
+  };
+  socket.receive(payload);
+  socket.receive(payload);
+  expect(send).toHaveBeenCalledExactlyOnceWith("A message");
+  expect(socket.sent).toHaveLength(1);
+  delivery.resolve();
+  await delivery.promise;
+  expect(JSON.parse(socket.sent[1]!)).toMatchObject({
+    toolResponse: { functionResponses: [{ id: "call", response: { success: true } }] },
+  });
+  socket.receive({
+    serverContent: { outputTranscription: { text: "Queued." } },
+    usageMetadata: {
+      promptTokenCount: 10,
+      responseTokenCount: 20,
+      totalTokenCount: 30,
+      promptTokensDetails: [{ modality: "TEXT", tokenCount: 10 }],
+      responseTokensDetails: [{ modality: "AUDIO", tokenCount: 20 }],
+    },
+  });
+  session.close();
+  const records = liveNotebook(storage).calls();
+  expect(records).toHaveLength(1);
+  expect(records[0]).toMatchObject({
+    thread: "Test",
+    transcript: [{ speaker: "model", text: "Queued." }],
+  });
+  expect(liveCallTotals(records[0]!).usd?.min).toBeCloseTo(0.0002475, 9);
+});
+
+it("estimates a price range when Gemini omits modality counts", () => {
+  const call: LiveCallRecord = {
+    started: 1,
+    ended: 2,
+    thread: "",
+    failed: false,
+    transcript: [],
+    usage: [
+      {
+        promptTokenCount: 146,
+        responseTokenCount: 18,
+        totalTokenCount: 164,
+        promptTokensDetails: [{ modality: "TEXT", tokenCount: 97 }],
+        thoughtsTokenCount: 32,
+      },
+    ],
+  };
+  const { usd, total } = liveCallTotals(call);
+  expect(total).toBe(164);
+  expect(usd?.min).toBeLessThan(usd!.max);
+  expect(liveCallTotals({ ...call, usage: [] }).usd).toBeNull();
+});
+
+it("follows queued model speech until interruption", () => {
+  vi.useFakeTimers();
+  try {
+    const onLevel = vi.fn();
+    const { socket, session } = start({ live: { onLevel } });
+    ready(session, socket);
+    const samples = new Int16Array(7200).fill(16384);
+    socket.receive({
+      serverContent: {
+        modelTurn: {
+          parts: [
+            {
+              inlineData: {
+                mimeType: "audio/pcm;rate=24000",
+                data: encodePcm16Base64(samples),
+              },
+            },
+          ],
+        },
+      },
+    });
+    expect(onLevel).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(100);
+    expect(onLevel).toHaveBeenCalledTimes(2);
+    socket.receive({ serverContent: { interrupted: true } });
+    expect(onLevel).toHaveBeenLastCalledWith("model", 0);
+    vi.advanceTimersByTime(500);
+    expect(onLevel).toHaveBeenCalledTimes(3);
+    session.close();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("combines earlier machine histories with new device calls and shares preferences", () => {
+  const data = new Map<string, string>();
+  const storage = {
+    read: (key: string) => data.get(key) ?? null,
+    write: (key: string, value: string) => {
+      data.set(key, value);
+    },
+    keys: () => [...data.keys()],
+  };
+  data.set("t3.gemini-live.a/preferences", JSON.stringify({ voice: "Kore" }));
+  const call: LiveCallRecord = {
+    started: 1,
+    ended: 2,
+    failed: false,
+    thread: "thread",
+    transcript: [],
+    usage: [{ promptTokenCount: 1, totalTokenCount: 1 }],
+  };
+  data.set("t3.gemini-live.a/call/1", JSON.stringify(call));
+  data.set("t3.gemini-live.b/call/2", JSON.stringify({ ...call, started: 2 }));
+  const book = liveNotebook(storage);
+  expect(book.preferences().voice).toBe("Kore");
+  book.savePreferences({ ...book.preferences(), thinking: "HIGH" });
+  book.saveCall({ ...call, started: 3 });
+  expect(liveNotebook(storage).preferences().thinking).toBe("HIGH");
+  expect(book.calls().map((record) => record.started)).toEqual([3, 2, 1]);
+  const cost = liveCallTotals(call).usd!;
+  expect(liveHistoryCost(book.calls())).toEqual({ min: cost.min * 3, max: cost.max * 3 });
+  expect(liveHistoryCost([{ ...call, usage: [] }])).toBeNull();
+});

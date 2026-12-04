@@ -3,6 +3,7 @@ import {
   ArrowRightIcon,
   ChartNoAxesColumnIcon,
   FoldersIcon,
+  LayoutGridIcon,
   SettingsIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -30,6 +31,8 @@ import {
 } from "../SidebarStageBackdrop";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { WhatsAppIcon } from "../whatsapp/WhatsAppIcon";
 import {
   SidebarFooter,
   SidebarMenu,
@@ -274,8 +277,40 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     void navigateToMainApp();
   };
 
+  const handleProjectsClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/projects" });
+  };
+  const handleWhatsAppClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/whatsapp" });
+  };
+
   return (
     <SidebarMenu className="flex-row items-center">
+      <SidebarMenuItem className="shrink-0">
+        <Menu>
+          <MenuTrigger
+            render={<SidebarMenuButton size="icon" aria-label={gt`Apps`} title={gt`Apps`} />}
+          >
+            <LayoutGridIcon />
+          </MenuTrigger>
+          <MenuPopup side="top" align="start">
+            <MenuItem onClick={handleWhatsAppClick}>
+              <WhatsAppIcon />
+              WhatsApp
+            </MenuItem>
+            <MenuItem onClick={handleProjectsClick}>
+              <FoldersIcon />
+              <T>Projects</T>
+            </MenuItem>
+            <MenuItem onClick={handleUsageClick}>
+              <ChartNoAxesColumnIcon />
+              <T>Usage</T>
+            </MenuItem>
+          </MenuPopup>
+        </Menu>
+      </SidebarMenuItem>
       {isOnUtilityPage ? (
         <SidebarMenuItem className="min-w-0 flex-1">
           <SidebarMenuButton onClick={handleBackClick}>
@@ -309,10 +344,12 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
           <SidebarUtilityItem
             icon={<FoldersIcon />}
             label={gt`Projects`}
-            onClick={() => {
-              closeMobileSidebar();
-              void navigate({ to: "/projects" });
-            }}
+            onClick={handleProjectsClick}
+          />
+          <SidebarUtilityItem
+            icon={<WhatsAppIcon />}
+            label="WhatsApp"
+            onClick={handleWhatsAppClick}
           />
           <SidebarUtilityItem
             icon={<ChartNoAxesColumnIcon />}

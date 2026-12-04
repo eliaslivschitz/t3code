@@ -610,6 +610,7 @@ it.effect(
       } as unknown as ProjectService.ProjectService["Service"]);
 
       const fakeOnDemand = Layer.succeed(OnDemandMcpServers.OnDemandMcpServers, {
+        memoryOverview: () => Effect.die("Unexpected settings request"),
         listServers: () =>
           Effect.succeed({
             servers: [

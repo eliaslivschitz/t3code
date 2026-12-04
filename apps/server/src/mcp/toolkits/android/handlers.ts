@@ -1,6 +1,4 @@
-import { PhoneBridgeError } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as PhoneBridgeBroker from "../../PhoneBridgeBroker.ts";
@@ -43,54 +41,5 @@ export const layer = McpToolAccess.toLayer(AndroidToolkit, {
       }),
     { linkedCallers: "allowed" },
   ),
-  android_push_file: McpToolAccess.writes(
-    ({ localPath, phonePath, clientId, install }) =>
-      Effect.gen(function* () {
-        const broker = yield* PhoneBridgeBroker.PhoneBridgeBroker;
-        const baseUrlOpt = yield* broker.resolveReachableBaseUrl;
-        if (Option.isNone(baseUrlOpt)) {
-          return yield* new PhoneBridgeError({
-            code: "bridge_error",
-            message:
-              "No reachable T3 Connect tunnel or LAN URL is available on this server for streaming files to the phone.",
-          });
-        }
-        const offer = yield* broker.offerFile(localPath);
-        const destPath = phonePath?.trim() || `/sdcard/Download/${offer.fileName}`;
-        const url = `${baseUrlOpt.value}${PhoneBridgeBroker.PHONE_BRIDGE_FILE_ROUTE}?t=${encodeURIComponent(offer.token)}`;
-        const downloadResult = yield* broker
-          .invoke({
-            clientId,
-            method: "files",
-            params: {
-              action: "download",
-              path: destPath,
-              url,
-              sha256: offer.sha256,
-            },
-            timeoutMs: 600_000,
-          })
-          .pipe(Effect.ensuring(broker.revokeFileOffer(offer.token)));
-        const installResult =
-          install === true
-            ? yield* broker.invoke({
-                clientId,
-                method: "installApk",
-                params: {
-                  path: destPath,
-                  sha256: offer.sha256,
-                },
-                timeoutMs: 120_000,
-              })
-            : undefined;
-        return {
-          phonePath: destPath,
-          size: offer.size,
-          sha256: offer.sha256,
-          downloadResult,
-          ...(installResult === undefined ? {} : { installResult }),
-        };
-      }),
-    { linkedCallers: "allowed" },
-  ),
+  android_push_file: McpToolAccess.writes(PhoneBridgeBroker.pushFile, { linkedCallers: "allowed" }),
 });

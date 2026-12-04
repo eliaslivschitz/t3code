@@ -100,6 +100,7 @@ export function deriveLayout(input: {
   readonly height: number;
   readonly nativeMetrics?: NativeLayoutMetrics | null;
   readonly nativeWorkspace?: boolean;
+  readonly singleColumn?: boolean;
 }): Layout {
   const { width, height } = input;
   const metrics = input.nativeMetrics;
@@ -132,9 +133,9 @@ export function deriveLayout(input: {
             ? "compact"
             : "medium";
 
-  if (variant === "compact") {
+  if (input.singleColumn || variant === "compact") {
     return {
-      variant,
+      variant: "compact",
       usesSplitView: false,
       listPaneWidth: null,
       shellPadding: 0,

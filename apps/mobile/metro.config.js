@@ -4,9 +4,18 @@ const { pathToFileURL } = require("node:url");
 const { getDefaultConfig } = require("expo/metro-config");
 const { withUniwindConfig } = require("uniwind/metro");
 const extraThemes = require("./generated-uniwind-theme-names.json");
+const { withLiteEntry } = require("./metro.lite-entry.cjs");
 
 /** @type {import("expo/metro-config").MetroConfig} */
 const config = getDefaultConfig(__dirname);
+// The Expo embedded-manifest pass crashes in parallel Metro workers on Windows Plus builds.
+if (
+  process.platform === "win32" &&
+  (process.env.APP_VARIANT === "plus" || process.env.APP_VARIANT === "lite") &&
+  process.env.CI
+) {
+  config.maxWorkers = 1;
+}
 const workspaceRoot = path.resolve(__dirname, "../..");
 const generatedLicenseModuleRoot = path.join(__dirname, ".generated", "third-party-licenses");
 const licenseGeneratorSource = path.join(
@@ -118,9 +127,11 @@ async function prepareStreamScripts() {
 
 module.exports = Promise.all([generateMobileThirdPartyLicenses(), prepareStreamScripts()]).then(
   () =>
-    withUniwindConfig(config, {
-      cssEntryFile: "./global.css",
-      extraThemes,
-      polyfills: { rem: 14 },
-    }),
+    withLiteEntry(
+      withUniwindConfig(config, {
+        cssEntryFile: "./global.css",
+        extraThemes,
+        polyfills: { rem: 14 },
+      }),
+    ),
 );

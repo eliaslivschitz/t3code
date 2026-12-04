@@ -171,7 +171,7 @@ describe("subscription widget snapshots", () => {
       ],
     ]);
     expect(buildSubscriptionUsageSnapshot(input, deepLink).providers[0]?.detail).toBe(
-      "Subscription remaining",
+      "Subscription usage",
     );
     input.get(EnvironmentId.make("env"))!.serverConfig.providers = [];
     const snapshot = buildSubscriptionUsageSnapshot(input, deepLink);
@@ -208,7 +208,7 @@ describe("subscription widget snapshots", () => {
       },
     });
     const snapshot = buildSubscriptionUsageSnapshot(input, deepLink);
-    expect(snapshot.providers[0]?.detail).toBe("Subscription remaining");
+    expect(snapshot.providers[0]?.detail).toBe("Subscription usage");
     expect(snapshot.providers[0]?.windows[0]?.remaining).toBe(20);
   });
 });
@@ -226,7 +226,7 @@ describe("subscription widget expiry", () => {
     "keeps usage whose reset at %s already happened when observed",
     (resetsAt) => {
       expect(single(resetsAt)).toMatchObject({
-        detail: "Subscription remaining",
+        detail: "Subscription usage",
         expiresAt: maxAgeDeadline,
         windows: [{ remaining: 60, reset: expect.stringMatching(/^Reset /) }],
       });

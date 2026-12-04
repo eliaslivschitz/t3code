@@ -11,8 +11,8 @@ import {
   type LimitPace,
   type LimitPoolWindow,
   paceOf,
-  paceRemainingPercent,
-  remainingPercent,
+  paceElapsedPercent,
+  usedPercent,
 } from "@t3tools/shared/usageLimits";
 import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
@@ -54,13 +54,13 @@ export interface ThreadDetailsUsageInput {
 
 export type UsageTone = "error" | "warning" | null;
 
-function limitTone(left: number): UsageTone {
-  if (left <= 10) return "error";
-  if (left <= 20) return "warning";
+function limitTone(used: number): UsageTone {
+  if (used >= 90) return "error";
+  if (used >= 80) return "warning";
   return null;
 }
 
-/** The selected provider's limit windows. Each row reads as room left and opens the usage page. */
+/** The selected provider's limit windows. Each row reads as quota used and opens the usage page. */
 export function ThreadDetailsUsage({
   environmentId,
   providerInstanceId,
@@ -250,14 +250,14 @@ function LimitRow({
   const gt = useGT();
   const m = useMessages();
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
-  const left = remainingPercent(window);
+  const used = usedPercent(window);
   const pace = paceOf(window, now);
-  const timeLeft = paceRemainingPercent(window, now);
+  const elapsed = paceElapsedPercent(window, now);
   const resetsAt = window.resetsAt ? Date.parse(window.resetsAt) : Number.NaN;
   const details = [
     accountLabel || null,
-    pace && timeLeft !== null
-      ? `${m(PACE_LABEL[pace])} · ${gt`${{ timeLeft }}% of the window left`}`
+    pace && elapsed !== null
+      ? `${m(PACE_LABEL[pace])} · ${gt`${{ elapsed }}% of the window elapsed`}`
       : null,
     window.resetsAt && resetsAt > now
       ? gt`Resets in ${{ duration: formatDuration(resetsAt - now, m) }} · ${{ time: formatUpcomingTimestamp(window.resetsAt, timestampFormat, now, undefined, m) }}`
@@ -266,17 +266,17 @@ function LimitRow({
   return (
     <UsageRow
       label={window.label}
-      fill={left}
-      tone={limitTone(left)}
-      tick={timeLeft}
-      value={`${left}%`}
-      ariaValue={gt`${{ left }}% left`}
+      fill={used}
+      tone={limitTone(used)}
+      tick={elapsed}
+      value={`${used}%`}
+      ariaValue={gt`${{ used }}% used`}
       description={details}
       opensUsage
       tooltip={
         <>
           <span className="text-foreground">
-            {gt`${{ label: window.label }}: ${{ left }}% left`}
+            {gt`${{ label: window.label }}: ${{ used }}% used`}
           </span>
           {details.map((detail) => (
             <span key={detail} className="text-muted-foreground">
@@ -293,7 +293,7 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
   const gt = useGT();
   const m = useMessages();
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
-  const left = window.remainingPercent;
+  const used = window.usedPercent;
   const accounts = window.members.length;
   const from = poolSources(window);
   const sourceLabels = [...from.hubs, ...(from.signedIn ? [gt`Signed-in accounts`] : [])];
@@ -318,19 +318,19 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
   return (
     <UsageRow
       label={window.label}
-      fill={left}
-      tone={limitTone(left)}
-      tick={window.paceRemainingPercent}
-      value={`${left}%`}
-      ariaValue={gt`${{ left }}% left`}
+      fill={used}
+      tone={limitTone(used)}
+      tick={window.paceElapsedPercent}
+      value={`${used}%`}
+      ariaValue={gt`${{ used }}% used`}
       description={details}
       opensUsage
       tooltip={
         <>
           <span className="text-foreground">
             {accounts > 1
-              ? gt`${{ label: window.label }}: ${{ left }}% left across ${{ accounts }} accounts`
-              : gt`${{ label: window.label }}: ${{ left }}% left`}
+              ? gt`${{ label: window.label }}: ${{ used }}% used across ${{ accounts }} accounts`
+              : gt`${{ label: window.label }}: ${{ used }}% used`}
           </span>
           {details.map((detail) => (
             <span key={detail} className="text-muted-foreground">

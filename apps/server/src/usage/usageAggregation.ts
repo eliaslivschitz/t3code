@@ -63,7 +63,10 @@ interface MutableBucket {
   sessions: Set<string>;
 }
 
+export type UsageContribution = (record: UsageRecord, price: ReturnType<typeof priceUsage>) => void;
+
 export interface AggregateOptions {
+  readonly onContribution?: UsageContribution;
   readonly timeZone: string;
   readonly sinceDay: string;
   readonly untilDay: string;
@@ -328,6 +331,7 @@ export class UsageAggregator {
   #accumulate(bucket: MutableBucket, record: UsageRecord): void {
     const priced = priceUsage(this.#options.rates, record, this.#options.priceOverrides);
 
+    this.#options.onContribution?.(record, priced);
     const totals = bucket.totals;
     totals.uncachedInputTokens += record.totals.uncachedInputTokens;
     totals.cachedInputTokens += record.totals.cachedInputTokens;

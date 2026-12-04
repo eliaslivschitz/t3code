@@ -23,6 +23,7 @@ export type AppUpdateCheckState =
   | "current";
 
 export interface AppUpdateClient {
+  readonly channel?: string | null;
   readonly isEnabled: boolean;
   readonly checkForUpdateAsync: () => Promise<{
     readonly isAvailable: boolean;
@@ -65,6 +66,14 @@ interface AppUpdateCheckOptions {
   readonly onStateChange?: (state: AppUpdateCheckState) => void;
 }
 
+export interface PendingAppUpdateInstallOptions {
+  readonly client?: Pick<AppUpdateClient, "reloadAsync">;
+  readonly deferral?: AppUpdateDeferral;
+  readonly environment?: Pick<AppUpdateEnvironment, "flushPendingWrites">;
+  readonly onFailure?: (message: string) => void;
+  readonly onStateChange?: (state: AppUpdateCheckState) => void;
+}
+
 interface AppUpdateCheckProgress {
   failure: string | undefined;
   state: AppUpdateCheckState | undefined;
@@ -90,9 +99,16 @@ const UPDATE_CHECK_UNAVAILABLE_ERROR_CODES = new Set([
 ]);
 let appUpdateCheckInFlight: AppUpdateCheckInFlight | undefined;
 
-/** Expo's development launcher reports updates as enabled even though its OTA APIs reject. */
-export function isAppUpdateCheckAvailable(client: Pick<AppUpdateClient, "isEnabled"> = Updates) {
-  return client.isEnabled && !(typeof __DEV__ !== "undefined" && __DEV__);
+export function isAppUpdateCheckAvailable(
+  client: Pick<AppUpdateClient, "isEnabled" | "channel"> = Updates,
+) {
+  // Private channels expose an archive only while their native import is awaiting Expo.
+  return (
+    client.isEnabled &&
+    client.channel !== "plus" &&
+    client.channel !== "lite" &&
+    !(typeof __DEV__ !== "undefined" && __DEV__)
+  );
 }
 
 export function registerHiddenUpdateTap(count: number): {
@@ -273,10 +289,10 @@ type AppUpdateInstallOutcome = "installed" | "flush-failed" | "restart-failed";
 
 /** Flush persistence and wait for backgrounding before restarting mounted native surfaces. */
 async function installAppUpdate(
-  client: AppUpdateClient,
-  environment: AppUpdateEnvironment,
+  client: Pick<AppUpdateClient, "reloadAsync">,
+  environment: Pick<AppUpdateEnvironment, "flushPendingWrites">,
   deferral: AppUpdateDeferral,
-  options: AppUpdateCheckOptions,
+  options: Pick<AppUpdateCheckOptions, "onFailure" | "onStateChange">,
   userRequested: boolean,
 ): Promise<AppUpdateInstallOutcome> {
   if (deferral.installInProgress) return "installed";
@@ -306,15 +322,27 @@ async function installAppUpdate(
 }
 
 async function installPendingAppUpdate(
-  client: AppUpdateClient,
-  environment: AppUpdateEnvironment,
+  client: Pick<AppUpdateClient, "reloadAsync">,
+  environment: Pick<AppUpdateEnvironment, "flushPendingWrites">,
   deferral: AppUpdateDeferral,
-  options: AppUpdateCheckOptions,
-): Promise<void> {
+  options: Pick<AppUpdateCheckOptions, "onFailure" | "onStateChange">,
+): Promise<boolean> {
   const outcome = await installAppUpdate(client, environment, deferral, options, true);
   if (outcome === "restart-failed") {
     deferral.pendingInstall = false;
+    return false;
   }
+  return true;
+}
+
+/** Flush pending drafts/outbox and reload into an already-downloaded Expo update. */
+export async function applyPendingAppUpdate(
+  options: PendingAppUpdateInstallOptions = {},
+): Promise<boolean> {
+  const client = options.client ?? Updates;
+  const environment = options.environment ?? defaultAppUpdateEnvironment;
+  const deferral = options.deferral ?? appUpdateDeferral;
+  return installPendingAppUpdate(client, environment, deferral, options);
 }
 
 function armDeferredAppUpdateInstall(

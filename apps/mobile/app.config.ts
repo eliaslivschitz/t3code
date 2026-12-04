@@ -3,7 +3,7 @@ import type { ExpoConfig } from "expo/config";
 import { BRAND_ASSET_PATHS } from "../../scripts/lib/brand-assets.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
 
-type AppVariant = "development" | "preview" | "production" | "plus";
+type AppVariant = "development" | "preview" | "production" | "plus" | "lite";
 
 const repoEnv = loadRepoEnv();
 Object.assign(process.env, repoEnv);
@@ -102,6 +102,14 @@ const VARIANT_CONFIG = {
     relyingParty: "clerk.t3.codes",
     assets: RELEASE_ASSETS,
   },
+  lite: {
+    appName: "T3 Lite",
+    scheme: "t3code-lite",
+    iosBundleIdentifier: "local.t3.lite",
+    androidPackage: "local.t3.lite",
+    relyingParty: "clerk.t3.codes",
+    assets: RELEASE_ASSETS,
+  },
   plus: {
     appName: "T3Code+",
     scheme: "t3code",
@@ -118,15 +126,18 @@ function resolveAppVariant(value: string | undefined): AppVariant {
     case "preview":
     case "production":
     case "plus":
+    case "lite":
       return value;
     case undefined:
       return "production";
     default:
-      throw new Error("APP_VARIANT must be development, preview, production, or plus.");
+      throw new Error("Unknown APP_VARIANT.");
   }
 }
 
 const isPlusVariant = APP_VARIANT === "plus";
+const isLiteVariant = APP_VARIANT === "lite";
+
 
 const variant = VARIANT_CONFIG[APP_VARIANT];
 // Copied thread links open the app. app.t3.codes/.well-known lists every variant's identifiers.
@@ -258,15 +269,24 @@ const config: ExpoConfig = {
   version: repoEnv.T3CODE_MOBILE_VERSION ?? "2.4.0",
   runtimeVersion: {
     // Skip costly fingerprinting on dev launches; preview and production OTAs require matching native projects.
-    policy: runtimeVersionPolicy,
+    policy: isPlusVariant || isLiteVariant ? "fingerprint" : runtimeVersionPolicy,
   },
   orientation: "portrait",
   icon: variant.assets.appIcon,
   userInterfaceStyle: "automatic",
   updates: {
-    enabled: !isPlusVariant && repoEnv.T3CODE_MOBILE_UPDATES_ENABLED !== "0",
-    url: "https://u.expo.dev/d763fcb8-d37c-41ea-a773-b54a0ab4a454",
-    checkAutomatically: "ON_LOAD",
+    enabled: repoEnv.T3CODE_MOBILE_UPDATES_ENABLED !== "0",
+    url: isLiteVariant ? "https://updates.t3lite.invalid/manifest" : isPlusVariant
+      ? "https://updates.t3plus.invalid/manifest"
+      : "https://u.expo.dev/d763fcb8-d37c-41ea-a773-b54a0ab4a454",
+    ...(isLiteVariant || isPlusVariant
+      ? {
+          codeSigningCertificate: isLiteVariant ? "./native/update-archive/lite-certificate.pem" : "./native/t3plus-android-control/update-certificate.pem",
+          codeSigningMetadata: { keyid: "main", alg: "rsa-v1_5-sha256" },
+          requestHeaders: { "expo-channel-name": isLiteVariant ? "lite" : "plus" },
+        }
+      : {}),
+    checkAutomatically: isPlusVariant || isLiteVariant ? "NEVER" : "ON_LOAD",
     fallbackToCacheTimeout: 0,
   },
   ios: {
@@ -317,7 +337,8 @@ const config: ExpoConfig = {
   android: {
     icon: variant.assets.appIcon,
     package: variant.androidPackage,
-    ...(isPlusVariant ? { versionCode: 6 } : {}),
+    ...(APP_VARIANT === "lite" ? { versionCode: 7 } : {}),
+    ...(isPlusVariant ? { versionCode: 18 } : {}),
     ...(repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE
       ? { googleServicesFile: repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE }
       : {}),
@@ -471,7 +492,7 @@ const config: ExpoConfig = {
       "expo-build-properties",
       {
         android: {
-          minSdkVersion: isPlusVariant ? 29 : 24,
+          minSdkVersion: isPlusVariant || isLiteVariant ? 29 : 24,
           ...(isPlusVariant ? { targetSdkVersion: 36 } : {}),
           // SDK 58 lacks Kotlin 2.3's runtime-inert annotation. R8 needs explicit InputMerger constructors for widgets.
           extraProguardRules: [
@@ -503,6 +524,7 @@ const config: ExpoConfig = {
     // MainActivity mods run in reverse order; extend the tablet-orientation override.
     "./plugins/withAndroidWindowDisplayMetrics.cjs",
     "./plugins/withAndroidTabletOrientation.cjs",
+    ...(isLiteVariant ? ["./plugins/withLiteUpdates.cjs"] : []),
     ...(isPlusVariant ? ["./plugins/withT3PlusAndroidControl.cjs"] : []),
     ...(isIosPersonalTeamBuild ? ["./plugins/withoutIosPersonalTeamCapabilities.cjs"] : []),
   ],

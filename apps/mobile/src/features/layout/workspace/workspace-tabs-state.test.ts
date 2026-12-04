@@ -65,16 +65,23 @@ describe("workspace root navigation", () => {
     expect(workspaceUsesColumns("pullRequests")).toBe(true);
   });
 
-  it("keeps the registered defaults while customization is unavailable", () => {
+  it("preserves the saved order and appends newly registered tabs", () => {
     expect(resolveWorkspaceTabOrder(undefined)).toEqual([
       "threads",
       "pullRequests",
       "issues",
+      "apps",
+      "whatsapp",
       "usage",
     ]);
-    expect(resolveWorkspaceTabOrder(["home", "usage", "issues", "threads"])).toEqual(
-      resolveWorkspaceTabOrder(undefined),
-    );
+    expect(resolveWorkspaceTabOrder(["home", "usage", "issues", "threads"])).toEqual([
+      "usage",
+      "issues",
+      "threads",
+      "apps",
+      "pullRequests",
+      "whatsapp",
+    ]);
   });
 
   it("retains separate queries and positions across tabs, and cancels only the current search", () => {
@@ -287,14 +294,15 @@ vi.mock("../../pull-requests/PullRequestsScreen", () => ({ PullRequestsScreen: (
 vi.mock("../../issues/IssuesScreen", () => ({ IssuesScreen: () => null }));
 vi.mock("./ListSearchToolbar.android", () => ({ ListSearchToolbar: () => null }));
 vi.mock("./AndroidWorkspaceNavigation", () => ({
-  AndroidWorkspaceNavigation: () => null,
-  FloatingWorkspaceTabs: () => null,
+  AndroidWorkspaceNavigation: () => createElement("nav"),
+  FloatingWorkspaceTabs: () => createElement("nav"),
 }));
 vi.mock("./WorkspaceNoTabs", () => ({ WorkspaceNoTabs: () => null }));
 vi.mock("../../../components/ui/Pane", () => ({ usePaneRole: () => "screen" }));
 vi.mock("./AndroidWorkspaceSidebar.android", () => ({ AndroidWorkspaceSidebar: () => null }));
 vi.mock("../../../components/ui/WorkspaceAppBar.android", () => ({
-  WorkspaceAppBarScope: ({ children }: { children: ReactNode }) => children,
+  WorkspaceAppBarScope: ({ children, enabled }: { children: ReactNode; enabled: boolean }) =>
+    createElement("div", { "data-app-bar": String(enabled) }, children),
 }));
 
 function setup(split: boolean, floating: boolean, state = selected("usage")) {
@@ -354,3 +362,30 @@ it.each([
     }
   },
 );
+
+it("gives WhatsApp the space occupied by the shared Android header", async () => {
+  using _actEnvironment = setup(false, true, selected("whatsapp"));
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+  await act(async () => root.render(createElement(WorkspaceRootScreen)));
+  expect(container.querySelector("[data-app-bar]")?.getAttribute("data-app-bar")).toBe("false");
+});
+
+it.each([false, true])("restores the Android dock when leaving a conversation (floating: %s)", async (floating) => {
+  using _actEnvironment = setup(false, floating, selected("whatsapp"));
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+  const render = async (open: boolean) => {
+    mocks.state = workspaceTabsReducer(mocks.state!, { type: "whatsAppConversation", open });
+    await act(async () => root.render(createElement(WorkspaceRootScreen)));
+  };
+  await render(false);
+  expect(container.querySelector("nav")).not.toBeNull();
+  await render(true);
+  expect(container.querySelector("nav")).toBeNull();
+  expect(pressBack()).toBe(false);
+  await render(false);
+  expect(container.querySelector("nav")).not.toBeNull();
+});

@@ -35,6 +35,8 @@ export const AuthSettingsWriteScope = "settings:write" as const;
 export const AuthProvidersManageScope = "providers:manage" as const;
 export const AuthEnvironmentMaintainScope = "environment:maintain" as const;
 export const AuthPreviewOperateScope = "preview:operate" as const;
+export const AuthWhatsAppReadScope = "whatsapp:read" as const;
+export const AuthWhatsAppSendScope = "whatsapp:send" as const;
 export const AuthDiagnosticsReadScope = "diagnostics:read" as const;
 export const AuthTerminalReadScope = "terminal:read" as const;
 export const AuthTerminalOperateScope = "terminal:operate" as const;
@@ -49,6 +51,8 @@ export const AuthRelayReadScope = "relay:read" as const;
 export const AuthRelayWriteScope = "relay:write" as const;
 export const AuthRelayConfigureScope = "relay:configure" as const;
 export const AuthEnvironmentScope = Schema.Literals([
+  AuthWhatsAppReadScope,
+  AuthWhatsAppSendScope,
   AuthOrchestrationReadScope,
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
@@ -100,6 +104,12 @@ const authScopeResponseFields = {
 };
 
 // Client-only fallback for old servers. Servers never expand grants; empty permissions grant nothing.
+const legacyErrorScopes: Partial<Record<AuthEnvironmentScope, AuthEnvironmentScope>> = {
+  [AuthWhatsAppReadScope]: AuthOrchestrationReadScope,
+  [AuthWhatsAppSendScope]: AuthOrchestrationOperateScope,
+  [AuthRelayConfigureScope]: AuthRelayWriteScope,
+};
+
 const legacyParents: Partial<Record<AuthEnvironmentScope, AuthEnvironmentScope>> = {
   [AuthFilesystemReadScope]: AuthOrchestrationReadScope,
   [AuthDiagnosticsReadScope]: AuthOrchestrationReadScope,
@@ -116,9 +126,9 @@ const legacyParents: Partial<Record<AuthEnvironmentScope, AuthEnvironmentScope>>
 export function authScopeRequiredResponse(requiredPermission: AuthEnvironmentScope) {
   return {
     requiredScope:
-      requiredPermission === AuthRelayConfigureScope
-        ? AuthRelayWriteScope
-        : (legacyParents[requiredPermission] ?? requiredPermission),
+      legacyErrorScopes[requiredPermission] ??
+      legacyParents[requiredPermission] ??
+      requiredPermission,
     requiredPermission,
   };
 }
@@ -154,6 +164,8 @@ export function sessionHasLegacyPermissions(session: SessionGrantInput): boolean
 
 // Shell and full-access agent scopes already confer access and relay authority.
 export const AuthStandardClientScopes = [
+  AuthWhatsAppReadScope,
+  AuthWhatsAppSendScope,
   AuthOrchestrationReadScope,
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,

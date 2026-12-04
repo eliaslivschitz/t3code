@@ -2,6 +2,7 @@ import { AppState } from "react-native";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  applyPendingAppUpdate,
   createAppUpdateDeferral,
   installAppUpdateChecks,
   runAppUpdateCheck,
@@ -11,6 +12,7 @@ import {
 } from "./app-updates";
 
 vi.mock("expo-updates", () => ({
+  channel: null,
   isEnabled: true,
   checkForUpdateAsync: vi.fn(),
   fetchUpdateAsync: vi.fn(),
@@ -76,6 +78,15 @@ function makeAvailableUpdateClient(overrides: Partial<AppUpdateClient> = {}): Ap
 }
 
 describe("runAppUpdateCheck", () => {
+  it.each(["plus", "lite"])("leaves the native %s archive fetch in control", async (channel) => {
+    const client = makeAvailableUpdateClient({ channel });
+    const dispose = installAppUpdateChecks(client);
+    await runAppUpdateCheck({ client, applyMode: "immediate" });
+    dispose();
+    expect(client.checkForUpdateAsync).not.toHaveBeenCalled();
+    expect(client.reloadAsync).not.toHaveBeenCalled();
+  });
+
   it("flushes pending writes before restarting", async () => {
     const client = makeAvailableUpdateClient();
     const { environment } = makeUpdateEnvironment();
@@ -314,5 +325,77 @@ describe("installAppUpdateChecks", () => {
     dispose();
 
     expect(remove).toHaveBeenCalledOnce();
+  });
+});
+
+describe("applyPendingAppUpdate", () => {
+  it("flushes pending writes before reloading on private plus/lite channels", async () => {
+    const client = makeUpdateClient({ channel: "plus" });
+    const { environment } = makeUpdateEnvironment();
+    const states: AppUpdateCheckState[] = [];
+
+    const applied = await applyPendingAppUpdate({
+      client,
+      deferral: createAppUpdateDeferral(),
+      environment,
+      onStateChange: (state) => states.push(state),
+    });
+
+    expect(applied).toBe(true);
+    expect(states).toEqual(["restarting"]);
+    const flushOrder = vi.mocked(environment.flushPendingWrites).mock.invocationCallOrder[0]!;
+    const reloadOrder = vi.mocked(client.reloadAsync).mock.invocationCallOrder[0]!;
+    expect(flushOrder).toBeLessThan(reloadOrder);
+  });
+
+  it("still reloads on explicit request if flush fails, and unlocks on reload failure", async () => {
+    const reportError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const deferral = createAppUpdateDeferral();
+    const { environment } = makeUpdateEnvironment({
+      flushPendingWrites: vi.fn(async () => {
+        throw new Error("storage busy");
+      }),
+    });
+    const reloadAsync = vi
+      .fn<() => Promise<void>>()
+      .mockRejectedValueOnce(new Error("reload failed"))
+      .mockResolvedValueOnce();
+    const failures: string[] = [];
+
+    const first = await applyPendingAppUpdate({
+      client: { reloadAsync },
+      deferral,
+      environment,
+      onFailure: (message) => failures.push(message),
+    });
+    expect(first).toBe(false);
+    expect(deferral.installInProgress).toBe(false);
+    expect(failures).toEqual(["reload failed"]);
+
+    const second = await applyPendingAppUpdate({
+      client: { reloadAsync },
+      deferral,
+      environment,
+    });
+    expect(second).toBe(true);
+    expect(reloadAsync).toHaveBeenCalledTimes(2);
+    reportError.mockRestore();
+  });
+
+  it("ignores overlapping reload requests while an install is already in progress", async () => {
+    const deferral = createAppUpdateDeferral();
+    deferral.installInProgress = true;
+    const { environment } = makeUpdateEnvironment();
+    const reloadAsync = vi.fn(async () => {});
+
+    const applied = await applyPendingAppUpdate({
+      client: { reloadAsync },
+      deferral,
+      environment,
+    });
+
+    expect(applied).toBe(true);
+    expect(environment.flushPendingWrites).not.toHaveBeenCalled();
+    expect(reloadAsync).not.toHaveBeenCalled();
   });
 });

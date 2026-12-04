@@ -15,6 +15,7 @@ import {
 } from "@t3tools/contracts";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -30,6 +31,7 @@ import {
 } from "../auth/http.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SpeechPostProcessing from "./postProcessing.ts";
+import { mintGeminiLiveToken, listGeminiLiveVoices } from "./geminiLive.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
 import * as HexService from "./hex/HexService.ts";
 import * as SpeechService from "./SpeechService.ts";
@@ -110,7 +112,26 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
       yield* annotateEnvironmentRequest(endpoint);
       yield* requireEnvironmentScope(scope);
     });
+    const voices = yield* Effect.cachedWithTTL(listGeminiLiveVoices(), (exit) =>
+      Exit.isSuccess(exit) ? "1 hour" : 0,
+    );
     return handlers
+      .handle(
+        "geminiLiveVoices",
+        Effect.fn("environment.voice.geminiLiveVoices")(function* (args) {
+          yield* guard(args.endpoint.name);
+          return yield* voices.pipe(Effect.catch(() => failEnvironmentInternal("internal_error")));
+        }),
+      )
+      .handle(
+        "geminiLiveToken",
+        Effect.fn("environment.voice.geminiLiveToken")(function* (args) {
+          yield* guard(args.endpoint.name);
+          return yield* mintGeminiLiveToken(args.query.threadMessage === "1").pipe(
+            Effect.catch(() => failEnvironmentInternal("internal_error")),
+          );
+        }),
+      )
       .handle(
         "cloudKeys",
         Effect.fn("environment.voice.cloudKeys")(function* (args) {
