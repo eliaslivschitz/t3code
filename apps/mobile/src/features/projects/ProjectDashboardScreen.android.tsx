@@ -12,6 +12,7 @@ import { projectLiveThreads } from "@t3tools/client-runtime/state/thread-inbox";
 import { useProjects, useQuietThreadShells } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { previewEnvironment } from "../../state/preview";
+import { useEnvironmentSessionState } from "../../state/session";
 import { serverEnvironment } from "../../state/server";
 import { useWorkspaceState } from "../../state/workspace";
 import { browserTabTitle, latestBrowserTab } from "../browser/browserTabs";
@@ -216,9 +217,13 @@ function Dashboard({
   const environmentLabel = environment?.environmentLabel ?? environmentId;
   const connected = environment?.connectionState === "connected";
   const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const { data: session, hasError: sessionError } = useEnvironmentSessionState(environmentId);
   const dashboard = useEnvironmentQuery(
-    connected
-      ? serverEnvironment.projectDashboard({ environmentId, input: { projectId, timeZone } })
+    session || sessionError
+      ? serverEnvironment.projectDashboard(
+          { environmentId, input: { projectId, timeZone } },
+          sessionError ? null : session,
+        )
       : null,
   );
   const taskList = useEnvironmentQuery(

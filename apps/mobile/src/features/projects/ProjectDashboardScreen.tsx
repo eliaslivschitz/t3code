@@ -18,6 +18,7 @@ import { useProjects } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { previewEnvironment } from "../../state/preview";
 import { useEnvironmentQuery } from "../../state/query";
+import { useEnvironmentSessionState } from "../../state/session";
 import { serverEnvironment } from "../../state/server";
 import { browserTabTitle, latestBrowserTab } from "../browser/browserTabs";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
@@ -265,8 +266,14 @@ function Dashboard({
   const labels = projectDashboardLabels(useMessages());
   const navigation = useNavigation();
   const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const { data: session, hasError: sessionError } = useEnvironmentSessionState(environmentId);
   const dashboard = useEnvironmentQuery(
-    serverEnvironment.projectDashboard({ environmentId, input: { projectId, timeZone } }),
+    session || sessionError
+      ? serverEnvironment.projectDashboard(
+          { environmentId, input: { projectId, timeZone } },
+          sessionError ? null : session,
+        )
+      : null,
   );
   const taskList = useEnvironmentQuery(
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),

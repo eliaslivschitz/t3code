@@ -47,6 +47,11 @@ vi.mock("../../state/environments", () => ({ useEnvironments: () => ({ environme
 vi.mock("../../state/entities", () => ({ useProjects: () => [] }));
 vi.mock("../../state/preview", () => ({ previewEnvironment: { list: readPreview } }));
 vi.mock("../../state/query", () => ({ useEnvironmentQuery: (query: unknown) => query }));
+vi.mock("../../state/session", () => ({
+  useEnvironmentSessionState: () => ({
+    data: { authenticated: true, sessionId: "device-session" },
+  }),
+}));
 vi.mock("../../state/server", () => ({
   serverEnvironment: {
     projectDashboard: () => {
