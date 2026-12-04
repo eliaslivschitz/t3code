@@ -70,16 +70,16 @@ describe("workspace root navigation", () => {
       "threads",
       "pullRequests",
       "issues",
+      "usage",
       "apps",
       "whatsapp",
-      "usage",
     ]);
     expect(resolveWorkspaceTabOrder(["home", "usage", "issues", "threads"])).toEqual([
       "usage",
       "issues",
       "threads",
-      "apps",
       "pullRequests",
+      "apps",
       "whatsapp",
     ]);
   });
