@@ -107,7 +107,7 @@ const LITE_ASSETS = {
   ...RELEASE_ASSETS,
   androidAdaptiveForeground: "./assets/android-icon-foreground-lite.png",
   androidAdaptiveBackgroundColor: "#F4EFE6",
-  androidAdaptiveBackgroundImage: "./assets/android-icon-background-lite.png",
+  androidAdaptiveBackgroundImage: undefined,
   androidSplashIcon: "./assets/android-splash-icon-lite.png",
   androidSplashBackground: "#F4EFE6",
   androidMonochromeIcon: "./assets/android-icon-mono-lite.png",
@@ -175,7 +175,6 @@ function resolveAppVariant(value: string | undefined): AppVariant {
 
 const isPlusVariant = APP_VARIANT === "plus";
 const isLiteVariant = APP_VARIANT === "lite";
-
 
 const variant = VARIANT_CONFIG[APP_VARIANT];
 // Copied thread links open the app. app.t3.codes/.well-known lists every variant's identifiers.
@@ -314,12 +313,16 @@ const config: ExpoConfig = {
   userInterfaceStyle: "automatic",
   updates: {
     enabled: repoEnv.T3CODE_MOBILE_UPDATES_ENABLED !== "0",
-    url: isLiteVariant ? "https://updates.t3lite.invalid/manifest" : isPlusVariant
-      ? "https://updates.t3plus.invalid/manifest"
-      : "https://u.expo.dev/d763fcb8-d37c-41ea-a773-b54a0ab4a454",
+    url: isLiteVariant
+      ? "https://updates.t3lite.invalid/manifest"
+      : isPlusVariant
+        ? "https://updates.t3plus.invalid/manifest"
+        : "https://u.expo.dev/d763fcb8-d37c-41ea-a773-b54a0ab4a454",
     ...(isLiteVariant || isPlusVariant
       ? {
-          codeSigningCertificate: isLiteVariant ? "./native/update-archive/lite-certificate.pem" : "./native/t3plus-android-control/update-certificate.pem",
+          codeSigningCertificate: isLiteVariant
+            ? "./native/update-archive/lite-certificate.pem"
+            : "./native/t3plus-android-control/update-certificate.pem",
           codeSigningMetadata: { keyid: "main", alg: "rsa-v1_5-sha256" },
           requestHeaders: { "expo-channel-name": isLiteVariant ? "lite" : "plus" },
         }
@@ -373,9 +376,13 @@ const config: ExpoConfig = {
     },
   },
   android: {
-    icon: isPlusVariant ? "./assets/android-icon-plus.png" : variant.assets.appIcon,
+    icon: isPlusVariant
+      ? "./assets/android-icon-plus.png"
+      : APP_VARIANT === "lite"
+        ? "./assets/android-icon-lite.png"
+        : variant.assets.appIcon,
     package: variant.androidPackage,
-    ...(APP_VARIANT === "lite" ? { versionCode: 11 } : {}),
+    ...(APP_VARIANT === "lite" ? { versionCode: 12 } : {}),
     ...(isPlusVariant ? { versionCode: 26 } : {}),
     ...(repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE
       ? { googleServicesFile: repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE }
