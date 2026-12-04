@@ -95,9 +95,9 @@ const RELEASE_ASSETS = {
 const PLUS_ASSETS = {
   ...RELEASE_ASSETS,
   androidAdaptiveForeground: "./assets/android-icon-foreground-plus.png",
-  androidAdaptiveBackgroundColor: "#0E0E0E",
+  androidAdaptiveBackgroundColor: "#242039",
   androidSplashIcon: "./assets/android-splash-icon-plus.png",
-  androidSplashBackground: "#0E0E0E",
+  androidSplashBackground: "#242039",
   androidMonochromeIcon: "./assets/android-icon-mono-plus.png",
   androidNotificationIcon: "./assets/android-notification-icon-plus.png",
   androidNotificationColor: "#F4F4F4",
@@ -361,10 +361,10 @@ const config: ExpoConfig = {
     },
   },
   android: {
-    icon: variant.assets.appIcon,
+    icon: isPlusVariant ? "./assets/android-icon-plus.png" : variant.assets.appIcon,
     package: variant.androidPackage,
     ...(APP_VARIANT === "lite" ? { versionCode: 9 } : {}),
-    ...(isPlusVariant ? { versionCode: 22 } : {}),
+    ...(isPlusVariant ? { versionCode: 23 } : {}),
     ...(repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE
       ? { googleServicesFile: repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE }
       : {}),
