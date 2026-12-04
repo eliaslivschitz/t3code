@@ -35,8 +35,6 @@ import { deriveProjectGroupLabel } from "@t3tools/client-runtime/state/project-g
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
-import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
-import { useAndroidFloatingTabs } from "./appearance/AppearancePreferencesProvider";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection, SettingsSidebarContext } from "./components/SettingsSection";
@@ -381,13 +379,7 @@ function useOverflowRows(): SettingsListRow[] {
   const m = useMessages();
   const order = useNavigationTabOrder();
   const hidden = useHiddenNavigationTabs();
-  const { layout } = useAdaptiveWorkspaceLayout();
-  const floatingTabs = useAndroidFloatingTabs();
-  // The side rail already shows these. The bottom bar does not, including on a fold.
-  const tabs =
-    Platform.OS === "android" && layout.usesSplitView && !floatingTabs
-      ? []
-      : overflowNavigationTabs(order, hidden);
+  const tabs = Platform.OS === "android" ? [] : overflowNavigationTabs(order, hidden);
   const selectTab = useSelectWorkspaceTab();
   return tabs.map((tab) => ({
     id: tab,

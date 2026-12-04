@@ -285,30 +285,17 @@ function AdaptiveWorkspaceLayoutContent(
     setHinge(next);
     setWindowHinge(nextWindow);
   };
-  const layout = useMemo(() => {
-    const aligned = alignListPaneToHinge({
+  const layout = useMemo(() =>
+    alignListPaneToHinge({
       layout: baseLayout,
       hinge,
       viewportWidth,
       leadingWidth: navigationRailWidth,
-    });
-    if (
-      !floatingTabsEnabled ||
-      !aligned.usesSplitView ||
-      aligned.listPaneGap !== undefined ||
-      aligned.listPaneWidth === null ||
-      aligned.listPaneWidth >= floatingTabs.row ||
-      viewportWidth - floatingTabs.row < 320
-    )
-      return aligned;
-    return { ...aligned, listPaneWidth: floatingTabs.row };
-  }, [
+    }), [
     baseLayout,
     hinge,
     navigationRailWidth,
     viewportWidth,
-    floatingTabs.row,
-    floatingTabsEnabled,
   ]);
   // The rail keeps its room even while the sidebar floats; only the list pane overlays the page.
   const width = viewportWidth - navigationRailWidth;
@@ -1055,7 +1042,7 @@ function AdaptiveWorkspaceLayoutContent(
               </SafeAreaInsetsContext>
               {showContentDock ? (
                 <FloatingWorkspaceTabs
-                  paneWidth={layout.usesSplitView ? (layout.listPaneWidth ?? undefined) : undefined}
+                  paneWidth={workspacePageWidth ?? undefined}
                   fillWidth={compactAndroidSettings}
                   onNewThread={handleStartNewTask}
                 />

@@ -34,6 +34,8 @@ describe("navigation tab order", () => {
     expect(sharedSlotAbsentee("pullRequests", "issues")).toBe("issues");
     expect(sharedSlotAbsentee("threads", "issues")).toBe("pullRequests");
     expect(sharedSlotAbsentee("usage", undefined)).toBe("issues");
+    expect(sharedSlotAbsentee("threads", undefined, ["pullRequests"])).toBe("pullRequests");
+    expect(sharedSlotAbsentee("threads", "issues", ["issues"])).toBe("issues");
   });
 
   it("moves a section without changing the relative order of the others", () => {
