@@ -2,6 +2,7 @@ import { createContext, startTransition, use, useMemo, type ReactNode } from "re
 import { AppState, Appearance, Platform, useColorScheme } from "react-native";
 
 import { manufacturer } from "expo-device";
+import Constants from "expo-constants";
 import {
   resolveAndroidNavigationStyle,
   type AndroidNavigationStyle,
@@ -223,7 +224,10 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   );
   const themeMode = normalizeMobileThemeMode(storedPreferences?.themeMode);
   const themeAppearance = themeMode === "system" ? systemColorScheme : themeMode;
-  const resolvedThemeIds = resolveMobileThemeIds(storedPreferences ?? {});
+  const resolvedThemeIds = resolveMobileThemeIds(
+    storedPreferences ?? {},
+    Constants.expoConfig?.extra?.appVariant,
+  );
   const themeIds = useMemo<MobileThemeIds>(
     () => ({ light: resolvedThemeIds.light, dark: resolvedThemeIds.dark }),
     [resolvedThemeIds.dark, resolvedThemeIds.light],

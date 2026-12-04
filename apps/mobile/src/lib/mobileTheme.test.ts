@@ -18,7 +18,9 @@ import {
   createMobileThemeSelectionPatch,
   createMobileThemeVariables,
   DEFAULT_MOBILE_THEME_ID,
+  PERSONAL_MOBILE_THEME_ID,
   flattenThemeColor,
+  getMobileThemeColors,
   getMobileThemeVariables,
   resolveMobileThemeIds,
   themeColorWithAlpha,
@@ -57,6 +59,39 @@ function compositeOver(overlay: string, background: string): string {
 }
 
 describe("mobile themes", () => {
+  it("defaults personal editions to Plum & Lime without replacing saved themes", () => {
+    for (const variant of ["plus", "lite"]) {
+      expect(resolveMobileThemeIds({}, variant)).toEqual({
+        light: PERSONAL_MOBILE_THEME_ID,
+        dark: PERSONAL_MOBILE_THEME_ID,
+      });
+      expect(resolveMobileThemeIds({ lightThemeId: "material-you" }, variant)).toEqual({
+        light: "material-you",
+        dark: PERSONAL_MOBILE_THEME_ID,
+      });
+      expect(resolveMobileThemeIds({ themeId: "t3-code" }, variant)).toEqual({
+        light: "t3-code",
+        dark: "t3-code",
+      });
+    }
+    expect(resolveMobileThemeIds({}, "preview").light).toBe(DEFAULT_MOBILE_THEME_ID);
+  });
+
+  it.each(["light", "dark"] as const)("keeps Plum & Lime readable in %s mode", (appearance) => {
+    const colors = getMobileThemeColors(PERSONAL_MOBILE_THEME_ID, appearance);
+    for (const [foreground, background] of [
+      [colors.text, colors.canvas],
+      [colors.textMuted, colors.surfaceRaised],
+      [colors.placeholder, colors.surface],
+      [colors.accentForeground, colors.accent],
+      [colors.messageActionForeground, colors.messageAction],
+      [colors.accentSurfaceForeground, colors.accentSurface],
+      [colors.messageForeground, colors.messageSurface],
+    ] as const) {
+      expect(contrastRatio(foreground, background)).toBeGreaterThanOrEqual(4.5);
+    }
+    expect(contrastRatio(colors.focus, colors.surface)).toBeGreaterThanOrEqual(3);
+  });
   it("declares every runtime theme variable in the static stylesheet", () => {
     const generatedVariables = createMobileThemeVariables(T3_CHAT_THEME.colors, "light");
     expect(Object.keys(readDefaultMobileThemeVariables("light")).sort()).toEqual(

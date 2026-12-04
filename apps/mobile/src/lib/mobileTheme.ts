@@ -1,5 +1,6 @@
 import {
   BUILT_IN_THEMES,
+  BUILT_IN_THEME_IDS,
   T3_CHAT_THEME,
   T3_CODE_LIGHT_THEME_COLORS,
   T3_CODE_DARK_THEME_COLORS,
@@ -16,8 +17,17 @@ import {
 } from "@t3tools/shared/themePreview";
 
 export const DEFAULT_MOBILE_THEME_ID = MOBILE_DEFAULT_THEME_ID;
-export const MOBILE_THEME_IDS = [...SHARED_MOBILE_THEME_IDS, "material-you"] as const;
-export type MobileThemeId = SharedMobileThemeId | "material-you";
+export const PERSONAL_MOBILE_THEME_ID = "plum-lime";
+export const NAMED_MOBILE_THEME_IDS = [
+  ...BUILT_IN_THEME_IDS,
+  PERSONAL_MOBILE_THEME_ID,
+] as const;
+export const MOBILE_THEME_IDS = [
+  ...SHARED_MOBILE_THEME_IDS,
+  "material-you",
+  PERSONAL_MOBILE_THEME_ID,
+] as const;
+export type MobileThemeId = SharedMobileThemeId | "material-you" | typeof PERSONAL_MOBILE_THEME_ID;
 export type MobileThemeAppearance = ThemeAppearance;
 export type MobileThemeMode = MobileThemeAppearance | "system";
 export type MobileThemeIds = Readonly<Record<MobileThemeAppearance, MobileThemeId>>;
@@ -27,6 +37,7 @@ export const MOBILE_THEME_OPTIONS: ReadonlyArray<{
   readonly label: string;
 }> = [
   { id: DEFAULT_MOBILE_THEME_ID, label: "T3 Code" },
+  { id: PERSONAL_MOBILE_THEME_ID, label: "Plum & Lime" },
   { id: "material-you", label: "Material You" },
   ...BUILT_IN_THEMES.map((theme) => ({ id: theme.id as MobileThemeId, label: theme.label })),
 ];
@@ -44,12 +55,18 @@ export function normalizeMobileThemeMode(value: unknown): MobileThemeMode {
   return value === "light" || value === "dark" || value === "system" ? value : "system";
 }
 
-export function resolveMobileThemeIds(preferences: {
-  readonly themeId?: unknown;
-  readonly lightThemeId?: unknown;
-  readonly darkThemeId?: unknown;
-}): MobileThemeIds {
-  const legacyThemeId = normalizeMobileThemeId(preferences.themeId);
+export function resolveMobileThemeIds(
+  preferences: {
+    readonly themeId?: unknown;
+    readonly lightThemeId?: unknown;
+    readonly darkThemeId?: unknown;
+  },
+  appVariant?: unknown,
+): MobileThemeIds {
+  const legacyThemeId =
+    preferences.themeId === undefined && (appVariant === "plus" || appVariant === "lite")
+      ? PERSONAL_MOBILE_THEME_ID
+      : normalizeMobileThemeId(preferences.themeId);
   return {
     light:
       preferences.lightThemeId === undefined
@@ -448,19 +465,126 @@ export function createMobileThemeVariables(
   };
 }
 
+const personalLight: ThemeColors = {
+  ...T3_CODE_LIGHT_THEME_COLORS,
+  canvas: "#f3efe2",
+  chrome: "#eae4d8",
+  toolbar: "#eae4d8",
+  toolbarForeground: "#292337",
+  toolbarBorder: "#cfc6ba",
+  toolbarControl: "#faf7ee",
+  toolbarControlForeground: "#292337",
+  toolbarControlHover: "#e9e0eb",
+  surface: "#faf7ee",
+  surfaceRaised: "#fffcf3",
+  surfaceOverlay: "#fffcf3",
+  text: "#292337",
+  textMuted: "#625668",
+  border: "#d1c7bf",
+  input: "#86758b",
+  focus: "#65447a",
+  accent: "#533663",
+  accentForeground: "#fff9ee",
+  secondary: "#e9e0eb",
+  secondaryForeground: "#292337",
+  muted: "#eee8dd",
+  mutedForeground: "#625668",
+  placeholder: "#625668",
+  secondaryLabel: "#625668",
+  iconMuted: "#625668",
+  accentSurface: "#e4edcd",
+  accentSurfaceForeground: "#364820",
+  messageSurface: "#e9e0eb",
+  messageForeground: "#292337",
+  messageAction: "#533663",
+  messageActionForeground: "#fff9ee",
+  messageActionHover: "#65447a",
+  sidebar: "#eae4d8",
+  sidebarForeground: "#292337",
+  sidebarMutedForeground: "#625668",
+  sidebarControlSurface: "#f3efe2",
+  sidebarRowHover: "#f3efe2",
+  sidebarRowActive: "#e2d5e7",
+  sidebarRowSelected: "#e2d5e7",
+  sidebarBorder: "#cfc6ba",
+  codeBackground: "#faf7ee",
+  codeForeground: "#292337",
+  terminalBackground: "#faf7ee",
+  terminalForeground: "#292337",
+  terminalCursor: "#533663",
+  terminalSelection: "#dfd4e7",
+  terminalScrollbar: "#c7bec6",
+  terminalScrollbarHover: "#a69aa9",
+};
+
+const personalDark: ThemeColors = {
+  ...T3_CODE_DARK_THEME_COLORS,
+  canvas: "#1b1827",
+  chrome: "#242039",
+  toolbar: "#242039",
+  toolbarForeground: "#f3efe2",
+  toolbarBorder: "#494059",
+  toolbarControl: "#322b44",
+  toolbarControlForeground: "#f3efe2",
+  toolbarControlHover: "#443959",
+  surface: "#2a243c",
+  surfaceRaised: "#322b44",
+  surfaceOverlay: "#372e49",
+  text: "#f3efe2",
+  textMuted: "#bcb0c6",
+  border: "#494059",
+  input: "#85758e",
+  focus: "#d7f77a",
+  accent: "#d7f77a",
+  accentForeground: "#242039",
+  secondary: "#373048",
+  secondaryForeground: "#f3efe2",
+  muted: "#322b44",
+  mutedForeground: "#bcb0c6",
+  placeholder: "#bcb0c6",
+  secondaryLabel: "#bcb0c6",
+  iconMuted: "#bcb0c6",
+  accentSurface: "#354029",
+  accentSurfaceForeground: "#dcf4a8",
+  messageSurface: "#373048",
+  messageForeground: "#f3efe2",
+  messageAction: "#d7f77a",
+  messageActionForeground: "#242039",
+  messageActionHover: "#e4fa9d",
+  sidebar: "#242039",
+  sidebarForeground: "#f3efe2",
+  sidebarMutedForeground: "#bcb0c6",
+  sidebarControlSurface: "#322b44",
+  sidebarRowHover: "#373048",
+  sidebarRowActive: "#483b59",
+  sidebarRowSelected: "#483b59",
+  sidebarBorder: "#494059",
+  codeBackground: "#242039",
+  codeForeground: "#f3efe2",
+  terminalBackground: "#1b1827",
+  terminalForeground: "#f3efe2",
+  terminalCursor: "#d7f77a",
+  terminalSelection: "#483b59",
+  terminalScrollbar: "#494059",
+  terminalScrollbarHover: "#6e607d",
+};
+
 export function getMobileThemeColors(
-  themeId: SharedMobileThemeId,
+  themeId: Exclude<MobileThemeId, "material-you">,
   appearance: MobileThemeAppearance,
 ): ThemeColors {
   if (themeId === DEFAULT_MOBILE_THEME_ID) {
     return appearance === "dark" ? T3_CODE_DARK_THEME_COLORS : T3_CODE_LIGHT_THEME_COLORS;
+  }
+  if (themeId === PERSONAL_MOBILE_THEME_ID) {
+    return appearance === "dark" ? personalDark : personalLight;
   }
   const theme = BUILT_IN_THEMES.find((candidate) => candidate.id === themeId) ?? T3_CHAT_THEME;
   return getThemeColorsForAppearance(theme, appearance) ?? theme.colors;
 }
 
 export function getMobileThemeVariables(
-  themeId: SharedMobileThemeId,
+  themeId: Exclude<MobileThemeId, "material-you">,
   appearance: MobileThemeAppearance,
   overrides: Partial<MobileThemeVariables> | null = null,
 ): MobileThemeVariables {
@@ -508,8 +632,7 @@ export function getMobileThemePreviewColors(
 ): ThemePreviewColors {
   if (themeId === DEFAULT_MOBILE_THEME_ID || themeId === "material-you")
     return STANDARD_THEME_PREVIEW_COLORS[appearance];
-  const theme = BUILT_IN_THEMES.find((candidate) => candidate.id === themeId) ?? T3_CHAT_THEME;
-  const colors = getThemeColorsForAppearance(theme, appearance) ?? theme.colors;
+  const colors = getMobileThemeColors(themeId, appearance);
   return {
     canvas: themeColorToNativeColor(colors.canvas),
     accent: themeColorToNativeColor(colors.accent),
