@@ -58,6 +58,7 @@ const DEVELOPMENT_ASSETS = {
   androidAdaptiveBackgroundColor: "#347FF8",
   androidAdaptiveBackgroundImage: "./assets/android-icon-background-dev.png",
   androidSplashIcon: "./assets/android-splash-icon-dev.png",
+  androidSplashBackground: "#0a0a0a",
   androidMonochromeIcon: "./assets/android-icon-mark.png",
   androidNotificationIcon: "./assets/android-notification-icon.png",
   androidNotificationColor: "#00639B",
@@ -71,6 +72,7 @@ const PREVIEW_ASSETS = {
   androidAdaptiveBackgroundColor: "#111533",
   androidAdaptiveBackgroundImage: "./assets/android-icon-background-nightly.png",
   androidSplashIcon: "./assets/android-splash-icon-nightly.png",
+  androidSplashBackground: "#0a0a0a",
   androidMonochromeIcon: "./assets/android-icon-mark.png",
   androidNotificationIcon: "./assets/android-notification-icon.png",
   androidNotificationColor: "#7565C7",
@@ -84,9 +86,21 @@ const RELEASE_ASSETS = {
   androidAdaptiveBackgroundColor: "#000000",
   androidAdaptiveBackgroundImage: undefined,
   androidSplashIcon: "./assets/android-splash-icon-prod.png",
+  androidSplashBackground: "#0a0a0a",
   androidMonochromeIcon: "./assets/android-icon-mark.png",
   androidNotificationIcon: "./assets/android-notification-icon.png",
   androidNotificationColor: "#FFFFFF",
+} as const;
+
+const PLUS_ASSETS = {
+  ...RELEASE_ASSETS,
+  androidAdaptiveForeground: "./assets/android-icon-foreground-plus.png",
+  androidAdaptiveBackgroundColor: "#0E0E0E",
+  androidSplashIcon: "./assets/android-splash-icon-plus.png",
+  androidSplashBackground: "#0E0E0E",
+  androidMonochromeIcon: "./assets/android-icon-mono-plus.png",
+  androidNotificationIcon: "./assets/android-notification-icon-plus.png",
+  androidNotificationColor: "#F4F4F4",
 } as const;
 
 const VARIANT_CONFIG = {
@@ -123,12 +137,12 @@ const VARIANT_CONFIG = {
     assets: RELEASE_ASSETS,
   },
   plus: {
-    appName: "T3Code+",
+    appName: "T3 Plus",
     scheme: "t3code",
     iosBundleIdentifier: "com.t3tools.t3code",
     androidPackage: "com.t3tools.t3code",
     relyingParty: "clerk.t3.codes",
-    assets: RELEASE_ASSETS,
+    assets: PLUS_ASSETS,
   },
 } as const;
 
@@ -350,7 +364,7 @@ const config: ExpoConfig = {
     icon: variant.assets.appIcon,
     package: variant.androidPackage,
     ...(APP_VARIANT === "lite" ? { versionCode: 9 } : {}),
-    ...(isPlusVariant ? { versionCode: 21 } : {}),
+    ...(isPlusVariant ? { versionCode: 22 } : {}),
     ...(repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE
       ? { googleServicesFile: repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE }
       : {}),
@@ -496,7 +510,11 @@ const config: ExpoConfig = {
           // Android 12+ masks the central two thirds of the 288dp canvas; adaptive layers avoid clipped corners.
           image: variant.assets.androidSplashIcon,
           imageWidth: 288,
-          dark: { image: variant.assets.androidSplashIcon },
+          backgroundColor: variant.assets.androidSplashBackground,
+          dark: {
+            image: variant.assets.androidSplashIcon,
+            backgroundColor: variant.assets.androidSplashBackground,
+          },
         },
       },
     ],
