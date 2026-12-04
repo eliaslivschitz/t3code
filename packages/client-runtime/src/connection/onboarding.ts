@@ -51,6 +51,7 @@ export interface PairingConnectionInput {
   readonly pairingUrl?: string;
   readonly host?: string;
   readonly pairingCode?: string;
+  readonly requireDpop?: boolean;
   readonly expectedEnvironmentId?: EnvironmentId;
 }
 
@@ -192,6 +193,12 @@ export const preparePairingRegistration = Effect.fn(
         accessToken: access.access_token,
         expiresAtEpochMs: (yield* Clock.currentTimeMillis) + access.expires_in * 1_000,
       }),
+    });
+  }
+  if (input.requireDpop) {
+    return yield* new ConnectionBlockedError({
+      reason: "configuration",
+      ...translatableDetail(msg("Could not create the environment authorization proof.")),
     });
   }
   const access = yield* bootstrapRemoteBearerSession({

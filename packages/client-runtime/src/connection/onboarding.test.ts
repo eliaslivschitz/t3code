@@ -681,6 +681,25 @@ describe("connection onboarding", () => {
     ),
   );
 
+  it.effect(
+    "keeps the grant unspent when pairing requires a device proof and none is available",
+    () =>
+      Effect.gen(function* () {
+        const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
+        const result = yield* preparePairingRegistration({
+          ...PAIRING_INPUT,
+          requireDpop: true,
+        }).pipe(
+          Effect.provide(layerPairingOnboarding({ accessTokenRenewal: true }, calls)),
+          Effect.result,
+        );
+        expect(result._tag).toBe("Failure");
+        expect(calls.map(({ url }) => url)).toEqual([
+          "https://remote.example.test/.well-known/t3/environment",
+        ]);
+      }),
+  );
+
   const layerDpopPairing = (failExchangeDpopReason?: DpopFailureReason) =>
     Layer.merge(
       layerPairingOnboarding({

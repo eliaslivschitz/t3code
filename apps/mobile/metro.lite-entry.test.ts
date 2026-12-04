@@ -32,27 +32,12 @@ it("resolves the mobile entry to the thread app for the lite variant", () => {
   const previous = process.env.APP_VARIANT;
   process.env.APP_VARIANT = "lite";
   const fallback = () => ({ type: "fallback" });
-  const resolved = withLiteEntry({
-    resolver: { resolveRequest: fallback },
-  }).resolver.resolveRequest(
+  const resolved = withLiteEntry({ resolver: { resolveRequest: fallback } }).resolver.resolveRequest(
     { originModulePath: path.join(mobileDir, "index.ts"), resolveRequest: fallback },
     "./src/App",
     "android",
   );
   expect(resolved.filePath?.endsWith(`${path.sep}LiteApp.tsx`)).toBe(true);
-  const primaryAuth = withLiteEntry({
-    resolver: { resolveRequest: fallback },
-  }).resolver.resolveRequest(
-    {
-      originModulePath: path.join(mobileDir, "src", "connection", "platform.ts"),
-      resolveRequest: fallback,
-    },
-    "./primary-auth",
-    "android",
-  );
-  expect(primaryAuth.filePath).toBe(
-    path.join(mobileDir, "src", "features", "connection", "litePairClient.ts"),
-  );
   const otherIndex = withLiteEntry({
     resolver: { resolveRequest: fallback },
   }).resolver.resolveRequest(

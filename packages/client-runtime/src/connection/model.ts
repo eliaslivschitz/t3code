@@ -1,7 +1,5 @@
 import { EnvironmentId, type ExecutionEnvironmentDescriptor } from "@t3tools/contracts";
 import { RelayEnvironmentEndpointFailure } from "@t3tools/contracts/relay";
-import type * as Effect from "effect/Effect";
-import type { HttpMethod } from "effect/http";
 import * as Schema from "effect/Schema";
 
 import { MarkedText } from "../errors/translatable.ts";
@@ -147,16 +145,6 @@ export type ConnectionAttemptError = ConnectionTransientError | ConnectionBlocke
 export const DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS = 60_000;
 
 export type PreparedHttpAuthorization =
-  | {
-      readonly _tag: "Delegated";
-      readonly headers: (
-        method: HttpMethod.HttpMethod,
-        url: string,
-      ) => Effect.Effect<
-        { readonly authorization: string; readonly dpop?: string },
-        ConnectionAttemptError
-      >;
-    }
   | {
       readonly _tag: "Bearer";
       readonly token: string;

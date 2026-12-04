@@ -103,6 +103,18 @@ const PLUS_ASSETS = {
   androidNotificationColor: "#F4F4F4",
 } as const;
 
+const LITE_ASSETS = {
+  ...RELEASE_ASSETS,
+  androidAdaptiveForeground: "./assets/android-icon-foreground-lite.png",
+  androidAdaptiveBackgroundColor: "#F4EFE6",
+  androidAdaptiveBackgroundImage: "./assets/android-icon-background-lite.png",
+  androidSplashIcon: "./assets/android-splash-icon-lite.png",
+  androidSplashBackground: "#F4EFE6",
+  androidMonochromeIcon: "./assets/android-icon-mono-lite.png",
+  androidNotificationIcon: "./assets/android-notification-icon-lite.png",
+  androidNotificationColor: "#1C1814",
+} as const;
+
 const VARIANT_CONFIG = {
   development: {
     appName: "T3 Code Dev",
@@ -134,7 +146,7 @@ const VARIANT_CONFIG = {
     iosBundleIdentifier: "local.t3.lite",
     androidPackage: "local.t3.lite",
     relyingParty: "clerk.t3.codes",
-    assets: RELEASE_ASSETS,
+    assets: LITE_ASSETS,
   },
   plus: {
     appName: "T3 Plus",
@@ -363,8 +375,8 @@ const config: ExpoConfig = {
   android: {
     icon: isPlusVariant ? "./assets/android-icon-plus.png" : variant.assets.appIcon,
     package: variant.androidPackage,
-    ...(APP_VARIANT === "lite" ? { versionCode: 9 } : {}),
-    ...(isPlusVariant ? { versionCode: 23 } : {}),
+    ...(APP_VARIANT === "lite" ? { versionCode: 11 } : {}),
+    ...(isPlusVariant ? { versionCode: 24 } : {}),
     ...(repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE
       ? { googleServicesFile: repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE }
       : {}),

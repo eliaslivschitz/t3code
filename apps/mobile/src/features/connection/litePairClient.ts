@@ -1,65 +1,59 @@
-import { requireOptionalNativeModule } from "expo";
-import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
-import type { ClientCapabilities } from "@t3tools/client-runtime/platform";
+import {
+  ConnectionOnboarding,
+  CredentialStore,
+  EnvironmentRegistry,
+  credentialConnectionId,
+} from "@t3tools/client-runtime/connection";
+import { Persistence } from "@t3tools/client-runtime/platform";
+import { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import { msg } from "gt-react-native";
-import { m } from "../../i18n/messages";
-import * as Schema from "effect/Schema";
-import { LiteEndpoint, LiteHeaders, LiteSocket, type LiteRequest } from "./litePair";
+import * as Option from "effect/Option";
+import { requireOptionalNativeModule } from "expo";
+
+import { liteEnvironmentId } from "./lite";
+import {
+  decodeLiteGrant,
+  LiteConnectionError,
+  liteConnectionErrorKey,
+  liteHandoffRequest,
+} from "./litePair";
 
 interface LiteConnectionModule {
   requestConnection(request: string): Promise<string>;
 }
 
-async function request(request: LiteRequest) {
-  const mod = requireOptionalNativeModule<LiteConnectionModule>("T3LiteConnection");
-  if (!mod) throw new Error("plus_missing");
-  return mod.requestConnection(JSON.stringify(request));
-}
+export const ensureLiteSession = Effect.fn("mobile.ensureLiteSession")(function* () {
+  const environmentId = EnvironmentId.make(liteEnvironmentId);
+  const targets = yield* Persistence.ConnectionTargetStore;
+  for (const target of yield* targets.list) {
+    if (target.environmentId !== environmentId || target._tag !== "BearerConnectionTarget")
+      continue;
+    const credentials = yield* CredentialStore.ConnectionCredentialStore;
+    const credential = yield* credentials.get(credentialConnectionId(target.connectionId));
+    if (Option.isSome(credential)) {
+      if ((yield* targets.listDisabled).includes(environmentId)) {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        yield* registry.setEnabled(environmentId, true);
+      }
+      return environmentId;
+    }
+  }
 
-const decodeEndpoint = Schema.decodeUnknownSync(Schema.fromJsonString(LiteEndpoint));
-const decodeSocket = Schema.decodeUnknownSync(Schema.fromJsonString(LiteSocket));
-const decodeHeaders = Schema.decodeUnknownSync(Schema.fromJsonString(LiteHeaders));
-
-export async function describePlusConnection(environmentId: string) {
-  const endpoint = decodeEndpoint(await request({ environmentId, operation: "describe" }));
-  if (endpoint.environmentId !== environmentId) throw new Error("not_connected");
-  return endpoint;
-}
-
-const unavailable = () =>
-  new ConnectionTransientError({
-    reason: "remote-unavailable",
-    detail: m(msg("Could not connect through T3Code+.")),
+  const grant = yield* Effect.tryPromise({
+    try: async () => {
+      const mod = requireOptionalNativeModule<LiteConnectionModule>("T3LiteConnection");
+      if (!mod) throw new LiteConnectionError({ code: "plus_missing" });
+      const raw = await mod.requestConnection(liteHandoffRequest);
+      return decodeLiteGrant(raw);
+    },
+    catch: (cause) => new LiteConnectionError({ code: liteConnectionErrorKey(cause) }),
   });
 
-export const primaryEnvironmentAuth: ClientCapabilities.PrimaryEnvironmentAuth["Service"] = {
-  bearerToken: Effect.succeedNone,
-  prepareConnection: (target) =>
-    Effect.tryPromise({
-      try: async () => {
-        const environmentId = target.environmentId;
-        const socket = decodeSocket(await request({ environmentId, operation: "socket" }));
-        if (socket.environmentId !== environmentId) throw new Error("not_connected");
-        return {
-          environmentId,
-          label: socket.label,
-          httpBaseUrl: socket.httpBaseUrl,
-          socketUrl: socket.socketUrl,
-          target,
-          httpAuthorization: {
-            _tag: "Delegated" as const,
-            headers: (method, url) =>
-              Effect.tryPromise({
-                try: async () =>
-                  decodeHeaders(
-                    await request({ environmentId, operation: "headers", method, url }),
-                  ),
-                catch: unavailable,
-              }),
-          },
-        };
-      },
-      catch: unavailable,
-    }),
-};
+  const onboarding = yield* ConnectionOnboarding.ConnectionOnboarding;
+  return yield* onboarding.registerPairing({
+    expectedEnvironmentId: environmentId,
+    host: grant.httpBaseUrl,
+    pairingCode: grant.credential,
+    requireDpop: true,
+  });
+});

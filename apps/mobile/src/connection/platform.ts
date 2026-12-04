@@ -25,7 +25,6 @@ import * as MobileStorage from "../persistence/mobile-storage";
 import { appAtomRegistry } from "../state/atom-registry";
 import { mobileApplicationActiveWakeup } from "./app-state-wakeups";
 import * as EnvironmentOwnedDataCleanup from "./environment-owned-data-cleanup";
-import { primaryEnvironmentAuth } from "./primary-auth";
 import * as ConnectionStorage from "./storage";
 
 function networkStatus(state: Network.NetworkState): "unknown" | "offline" | "online" {
@@ -181,7 +180,12 @@ const layerCapabilities = Layer.effectContext(
         }),
       }),
     ).pipe(
-      Context.add(ClientCapabilities.PrimaryEnvironmentAuth, primaryEnvironmentAuth),
+      Context.add(
+        ClientCapabilities.PrimaryEnvironmentAuth,
+        ClientCapabilities.PrimaryEnvironmentAuth.of({
+          bearerToken: Effect.succeedNone,
+        }),
+      ),
       Context.add(ClientCapabilities.AnalyticsDevice, {
         id: storage.loadOrCreateAnalyticsDeviceId.pipe(Effect.option),
       }),

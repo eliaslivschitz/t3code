@@ -8,11 +8,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
 
-import type {
-  ConnectionAttemptError,
-  PreparedConnection,
-  PrimaryConnectionTarget,
-} from "../connection/model.ts";
+import type { ConnectionAttemptError } from "../connection/model.ts";
 
 export interface PreparedSshEnvironment {
   readonly bootstrap: DesktopSshEnvironmentBootstrap;
@@ -68,9 +64,6 @@ export class PrimaryEnvironmentAuth extends Context.Service<
   PrimaryEnvironmentAuth,
   {
     readonly bearerToken: Effect.Effect<Option.Option<string>, ConnectionAttemptError>;
-    readonly prepareConnection?: (
-      target: PrimaryConnectionTarget,
-    ) => Effect.Effect<PreparedConnection, ConnectionAttemptError>;
   }
 >()("@t3tools/client-runtime/platform/capabilities/PrimaryEnvironmentAuth") {}
 
