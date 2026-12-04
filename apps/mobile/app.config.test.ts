@@ -46,6 +46,15 @@ it.each([
   expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);
 });
 
+it("ships the working T3 Connect configuration in a clean personal Plus build", async () => {
+  const config = await loadConfig("plus");
+  expect(config.extra?.relay).toEqual({ url: "https://relay.t3.codes" });
+  expect(config.extra?.clerk).toEqual({
+    publishableKey: "pk_live_Y2xlcmsudDMuY29kZXMk",
+    jwtTemplate: "t3-relay",
+  });
+});
+
 it("routes Plus updates to its own channel and requires a matching native runtime", async () => {
   const config = await loadConfig("plus");
   expect(config.updates?.url).toBe("https://updates.t3plus.invalid/manifest");

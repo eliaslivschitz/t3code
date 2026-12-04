@@ -1,21 +1,31 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Button, View } from "react-native";
 import { CommonActions, useNavigation } from "@react-navigation/native";
 import { EnvironmentId } from "@t3tools/contracts";
+import {
+  EnvironmentRegistry,
+  PrimaryConnectionRegistration,
+  PrimaryConnectionTarget,
+} from "@t3tools/client-runtime/connection";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import { AtomRegistry } from "effect/reactivity";
 import { useGT } from "gt-react-native";
 import { AppText } from "../../components/ui/AppText";
 import { LoadingScreen } from "../../components/LoadingScreen";
-import { useConnectionsReady, useWorkspaceEnvironments } from "../../state/workspace";
-import { pairEnvironment } from "../../state/use-remote-environment-registry";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { connectionAtomRuntime } from "../../connection/runtime";
 import { liteEnvironmentId, liteThreadId } from "./lite";
-import { litePairErrorKey, type LitePairErrorKey } from "./litePair";
-import { requestPlusPairing } from "./litePairClient";
+import {
+  LiteConnectionError,
+  liteConnectionErrorKey,
+  type LiteConnectionErrorKey,
+} from "./litePair";
+import { describePlusConnection } from "./litePairClient";
 
-type Failure =
-  | { readonly kind: "plus"; readonly key: LitePairErrorKey }
-  | { readonly kind: "pair"; readonly message: string };
-
-function plusMessage(gt: ReturnType<typeof useGT>, key: LitePairErrorKey): string {
+function plusMessage(gt: ReturnType<typeof useGT>, key: LiteConnectionErrorKey): string {
   switch (key) {
     case "plus_missing":
       return gt`Install T3Code+ on this phone and connect it, then try again.`;
@@ -30,70 +40,92 @@ function plusMessage(gt: ReturnType<typeof useGT>, key: LitePairErrorKey): strin
   }
 }
 
+async function connect(signal: AbortSignal) {
+  const endpoint = await describePlusConnection(liteEnvironmentId);
+  const environmentId = EnvironmentId.make(endpoint.environmentId);
+  const target = new PrimaryConnectionTarget({
+    environmentId,
+    label: endpoint.label,
+    httpBaseUrl: endpoint.httpBaseUrl,
+    wsBaseUrl: endpoint.httpBaseUrl.replace(/^http/, "ws"),
+  });
+  await Effect.runPromise(
+    AtomRegistry.getResult(appAtomRegistry, connectionAtomRuntime).pipe(
+      Effect.flatMap((context) =>
+        Effect.gen(function* () {
+          const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+          yield* registry.reconcilePlatform([new PrimaryConnectionRegistration({ target })]);
+          // An older Lite install can still have an independently paired entry if replacement failed.
+          if (
+            (yield* SubscriptionRef.get(registry.entries)).get(environmentId)?.target._tag !==
+            "PrimaryConnectionTarget"
+          ) {
+            return yield* new LiteConnectionError({ code: "not_connected" });
+          }
+          const current = yield* registry.state(environmentId);
+          if (current.phase === "backoff" || current.phase === "blocked")
+            yield* registry.retryNow(environmentId);
+          const settled = yield* registry.stateChanges(environmentId).pipe(
+            Stream.filter((state) =>
+              ["connected", "offline", "blocked", "backoff"].includes(state.phase),
+            ),
+            Stream.runHead,
+          );
+          if (!Option.isSome(settled) || settled.value.phase !== "connected")
+            return yield* new LiteConnectionError({ code: "not_connected" });
+        }).pipe(Effect.provide(context)),
+      ),
+      Effect.timeoutOrElse({
+        duration: "30 seconds",
+        orElse: () => Effect.fail(new LiteConnectionError({ code: "timeout" })),
+      }),
+    ),
+    { signal },
+  );
+}
+
 export function LiteThreadEntry() {
   const gt = useGT();
   const navigation = useNavigation();
-  const ready = useConnectionsReady();
-  const environments = useWorkspaceEnvironments();
-  const saved = environments.some((environment) => environment.environmentId === liteEnvironmentId);
-  const started = useRef(false);
-  const [failure, setFailure] = useState<Failure | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [failure, setFailure] = useState<LiteConnectionErrorKey | null>(null);
 
-  async function connect() {
-    setFailure(null);
-    if (!liteEnvironmentId || !liteThreadId) {
-      setFailure({ kind: "plus", key: "failed" });
-      return;
-    }
-    try {
-      const url = await requestPlusPairing(liteEnvironmentId);
-      const result = await pairEnvironment(url, EnvironmentId.make(liteEnvironmentId));
-      if (!result.ok) {
-        setFailure(
-          result.error
-            ? { kind: "pair", message: result.error }
-            : { kind: "plus", key: "failed" },
-        );
-      }
-    } catch (error) {
-      setFailure({ kind: "plus", key: litePairErrorKey(error) });
-    }
-  }
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ask the installed T3Code+ once after the connection catalog loads
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the signed Plus app owns the live connection used on each launch and retry
   useEffect(() => {
-    if (!ready) return;
-    if (!liteEnvironmentId || !liteThreadId) {
-      setFailure({ kind: "plus", key: "failed" });
-      return;
-    }
-    if (saved) {
-      navigation.dispatch(
-        CommonActions.reset({
-          index: 0,
-          routes: [
-            {
-              name: "Thread",
-              params: { environmentId: liteEnvironmentId, threadId: liteThreadId },
-            },
-          ],
-        }),
-      );
-    } else if (!started.current) {
-      started.current = true;
-      void connect();
-    }
-  }, [ready, saved, navigation]);
+    const controller = new AbortController();
+    void connect(controller.signal).then(
+      () => {
+        if (!controller.signal.aborted)
+          navigation.dispatch(
+            CommonActions.reset({
+              index: 0,
+              routes: [
+                {
+                  name: "Thread",
+                  params: { environmentId: liteEnvironmentId, threadId: liteThreadId },
+                },
+              ],
+            }),
+          );
+      },
+      (error: unknown) => {
+        if (!controller.signal.aborted) setFailure(liteConnectionErrorKey(error));
+      },
+    );
+    return () => controller.abort();
+  }, [attempt, navigation]);
 
   if (!failure) return <LoadingScreen message={gt`Connecting…`} />;
-  const message =
-    failure.kind === "pair" && failure.message
-      ? failure.message
-      : plusMessage(gt, failure.kind === "plus" ? failure.key : "failed");
   return (
     <View className="flex-1 justify-center gap-4 bg-screen px-6">
-      <AppText className="text-foreground">{message}</AppText>
-      <Button title={gt`Try again`} onPress={() => void connect()} />
+      <AppText className="text-foreground">{plusMessage(gt, failure)}</AppText>
+      <Button
+        title={gt`Try again`}
+        onPress={() => {
+          setFailure(null);
+          setAttempt((n) => n + 1);
+        }}
+      />
     </View>
   );
 }

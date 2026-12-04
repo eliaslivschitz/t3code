@@ -1,58 +1,55 @@
 package expo.modules.t3nativecontrols
 
-import android.app.Activity
-import android.content.ActivityNotFoundException
-import android.content.ComponentName
-import android.content.Intent
+import android.content.pm.PackageManager
 import expo.modules.kotlin.Promise
-import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
 class T3LitePairModule : Module() {
-  private var pending: Promise? = null
-
   override fun definition() = ModuleDefinition {
-    Name("T3LitePair")
+    Name("T3LiteConnection")
 
-    AsyncFunction("requestPairing") { environmentId: String, promise: Promise ->
-      if (pending != null) {
-        promise.reject("BUSY", "cancelled", null)
-        return@AsyncFunction
-      }
-      val activity = appContext.currentActivity
-      if (activity == null) {
-        promise.reject("UNAVAILABLE", "cancelled", null)
-        return@AsyncFunction
-      }
-      val intent = Intent().setComponent(
-        ComponentName(PLUS_PACKAGE, "com.t3tools.t3code.plus.control.LitePairActivity"),
-      ).putExtra("environmentId", environmentId)
-      pending = promise
+    AsyncFunction("requestConnection") { request: String, promise: Promise ->
+      val context = appContext.reactContext ?: return@AsyncFunction promise.reject("failed", "failed", null)
+      val pm = context.packageManager
       try {
-        activity.startActivityForResult(intent, REQUEST)
-      } catch (_: ActivityNotFoundException) {
-        pending = null
-        promise.reject("PLUS_MISSING", "T3Code+ is not installed.", null)
-      }
-    }.runOnQueue(Queues.MAIN)
-
-    OnActivityResult { _, (requestCode, resultCode, data) ->
-      if (requestCode != REQUEST) return@OnActivityResult
-      val promise = pending ?: return@OnActivityResult
-      pending = null
-      if (resultCode == Activity.RESULT_OK) {
-        val url = data?.getStringExtra("pairingUrl")
-        if (url.isNullOrBlank()) promise.reject("PLUS_REFUSED", "mint_failed", null)
-        else promise.resolve(url)
-      } else {
-        promise.reject("PLUS_REFUSED", data?.getStringExtra("error") ?: "cancelled", null)
+        val client = context.contentResolver.acquireUnstableContentProviderClient(AUTHORITY)
+        if (client == null) {
+          val installed = try {
+            pm.getApplicationInfo(PLUS_PACKAGE, 0)
+            true
+          } catch (_: PackageManager.NameNotFoundException) { false }
+          val reason = if (installed) "failed" else "plus_missing"
+          promise.reject(reason, reason, null)
+          return@AsyncFunction
+        }
+        client.use {
+          val provider = pm.resolveContentProvider(AUTHORITY, 0)
+          if (context.packageName != "local.t3.lite" || provider?.packageName != PLUS_PACKAGE ||
+            provider.name != "com.t3tools.t3code.plus.control.LiteConnectionProvider" ||
+            !pm.hasSigningCertificate(PLUS_PACKAGE, PLUS_DIGEST, PackageManager.CERT_INPUT_SHA256)) {
+            promise.reject("denied", "denied", null)
+            return@AsyncFunction
+          }
+          val reply = it.call("connection", request, null)
+          val response = reply?.getString("response")
+          if (response == null) {
+            val reason = reply?.getString("error") ?: "not_connected"
+            promise.reject(reason, reason, null)
+          } else promise.resolve(response)
+        }
+      } catch (_: SecurityException) {
+        promise.reject("denied", "denied", null)
+      } catch (_: Exception) {
+        promise.reject("not_connected", "not_connected", null)
       }
     }
   }
 
   private companion object {
     const val PLUS_PACKAGE = "com.t3tools.t3code"
-    const val REQUEST = 48151
+    const val AUTHORITY = "com.t3tools.t3code.liteconnection"
+    val PLUS_DIGEST = "40b512db3a17af8cca4e263a715e1694887ff0d99d09bd9776ec9421223da8fe"
+      .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
   }
 }

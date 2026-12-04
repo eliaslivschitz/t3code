@@ -6,6 +6,18 @@ import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
 type AppVariant = "development" | "preview" | "production" | "plus" | "lite";
 
 const repoEnv = loadRepoEnv();
+// Personal Plus releases are built from clean checkouts without the local .env files.
+// Keep the same Clerk frontend as earlier installs so their saved sign-in can resume.
+if (
+  repoEnv.APP_VARIANT === "plus" &&
+  !repoEnv.T3CODE_RELAY_URL &&
+  !repoEnv.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY &&
+  !repoEnv.EXPO_PUBLIC_CLERK_JWT_TEMPLATE
+) {
+  repoEnv.T3CODE_RELAY_URL = "https://relay.t3.codes";
+  repoEnv.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY = "pk_live_Y2xlcmsudDMuY29kZXMk";
+  repoEnv.EXPO_PUBLIC_CLERK_JWT_TEMPLATE = "t3-relay";
+}
 Object.assign(process.env, repoEnv);
 // Expo's TypeScript setup otherwise installs `typescript` on every start; we typecheck with tsrs.
 process.env.EXPO_NO_TYPESCRIPT_SETUP = "1";
@@ -337,8 +349,8 @@ const config: ExpoConfig = {
   android: {
     icon: variant.assets.appIcon,
     package: variant.androidPackage,
-    ...(APP_VARIANT === "lite" ? { versionCode: 7 } : {}),
-    ...(isPlusVariant ? { versionCode: 18 } : {}),
+    ...(APP_VARIANT === "lite" ? { versionCode: 8 } : {}),
+    ...(isPlusVariant ? { versionCode: 19 } : {}),
     ...(repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE
       ? { googleServicesFile: repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE }
       : {}),

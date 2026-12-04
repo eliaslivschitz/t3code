@@ -273,6 +273,33 @@ describe("authenticated environment HTTP requests", () => {
     }),
   );
 
+  it.effect("uses the companion app to authorize a thread snapshot at the requested URL", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness(() => Response.json(encodeBoundedSnapshot(BOUNDED_THREAD)));
+      const signed: string[] = [];
+      const snapshot = yield* fetchEnvironmentBoundedThreadSnapshot({
+        ...harness.input,
+        threadId: THREAD.projection.thread.id,
+        prepared: {
+          ...PREPARED,
+          httpAuthorization: {
+            _tag: "Delegated",
+            headers: (method, url) =>
+              Effect.sync(() => {
+                signed.push(method + " " + url);
+                return { authorization: "DPoP plus-session", dpop: "plus-proof" };
+              }),
+          },
+        },
+      }).pipe(Effect.provide(harness.httpLayer));
+      expect(snapshot).toEqual(BOUNDED_THREAD);
+      const sent = harness.calls[0]!;
+      expect(signed).toEqual(["GET " + sent.url]);
+      expect(new Headers(sent.init.headers).get("dpop")).toBe("plus-proof");
+      expect(new Headers(sent.init.headers).get("authorization")).toBe("DPoP plus-session");
+    }),
+  );
+
   it.effect("keeps the status of a shell snapshot error that is not a declared error", () =>
     Effect.gen(function* () {
       const harness = makeHarness(() => Response.json({ error: "bad_gateway" }, { status: 502 }));

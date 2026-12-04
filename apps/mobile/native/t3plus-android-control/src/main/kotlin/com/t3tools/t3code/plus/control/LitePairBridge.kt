@@ -1,69 +1,49 @@
 package com.t3tools.t3code.plus.control
 
-import android.os.Handler
-import android.os.Looper
+import android.os.Bundle
+import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.modules.core.DeviceEventManagerModule
-import org.json.JSONObject
+import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 internal object LitePairBridge {
-    const val EVENT = "t3LitePairRequest"
+    @Volatile private var host: ReactApplicationContext? = null
+    private val pending = ConcurrentHashMap<String, CompletableFuture<Bundle>>()
 
-    private val ui = Handler(Looper.getMainLooper())
-    private var generation = 0
-    private var current: LitePairActivity? = null
-    private var reactContext: ReactApplicationContext? = null
-
-    fun attach(activity: LitePairActivity) {
-        val previous = current
-        generation += 1
-        activity.ticket = generation
-        activity.payload = JSONObject()
-            .put("environmentId", activity.intent.getStringExtra(LitePairActivity.EXTRA_ENVIRONMENT) ?: "")
-            .put("generation", generation)
-            .toString()
-        current = activity
-        if (previous != null && previous !== activity) previous.settle(android.app.Activity.RESULT_CANCELED, "cancelled")
-        dispatch()
+    fun setHost(context: ReactApplicationContext?) {
+        host = context
+        if (context == null) pending.values.forEach { it.complete(error("not_connected")) }
     }
 
-    fun detach(activity: LitePairActivity) {
-        if (current === activity) current = null
-    }
-
-    fun setContext(context: ReactApplicationContext?) {
-        reactContext = context
-        if (context != null) dispatch()
-    }
-
-    fun pendingPayload(): String? = current?.payload
-
-    fun complete(ticket: Int, url: String) {
-        val activity = current ?: return
-        if (activity.ticket != ticket) return
-        if (!url.startsWith("https://") && !url.startsWith("http://")) {
-            activity.settle(android.app.Activity.RESULT_CANCELED, "mint_failed")
-            return
-        }
-        activity.settle(android.app.Activity.RESULT_OK, url = url)
-    }
-
-    fun fail(ticket: Int, reason: String) {
-        val activity = current ?: return
-        if (activity.ticket != ticket) return
-        activity.settle(android.app.Activity.RESULT_CANCELED, reason.ifBlank { "mint_failed" })
-    }
-
-    private fun dispatch() {
-        if (current?.payload == null || reactContext?.hasActiveReactInstance() != true) return
-        ui.post {
-            val payload = current?.payload ?: return@post
-            val context = reactContext ?: return@post
-            if (!context.hasActiveReactInstance()) return@post
-            runCatching {
-                context.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
-                    .emit(EVENT, payload)
-            }
+    // ContentProvider.call runs on a Binder worker. JS and native module queues stay free to answer.
+    fun request(request: String): Bundle {
+        val id = UUID.randomUUID().toString()
+        val reply = CompletableFuture<Bundle>()
+        pending[id] = reply
+        try {
+            val context = host ?: return error("not_connected")
+            if (!context.hasActiveReactInstance()) return error("not_connected")
+            context.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+                .emit("t3LiteConnection", Arguments.createMap().apply {
+                    putString("id", id)
+                    putString("request", request)
+                })
+            return reply.get(15, TimeUnit.SECONDS)
+        } catch (_: TimeoutException) {
+            return error("timeout")
+        } finally {
+            pending.remove(id)
         }
     }
+
+    fun complete(id: String, response: String?, reason: String?) {
+        pending[id]?.complete(if (response == null) error(reason ?: "failed")
+            else Bundle().apply { putString("response", response) })
+    }
+
+    private fun error(reason: String) = Bundle().apply { putString("error", reason) }
 }

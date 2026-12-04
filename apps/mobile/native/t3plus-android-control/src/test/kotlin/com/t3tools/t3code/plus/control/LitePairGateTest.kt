@@ -5,17 +5,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LitePairGateTest {
-    @Test
-    fun acceptsTheLiteReleaseCertificate() {
-        assertTrue(LitePairGate.allowed(LitePairGate.PACKAGE, LitePairGate.CERT_SHA256))
-        assertTrue(LitePairGate.allowed(LitePairGate.PACKAGE, LitePairGate.CERT_SHA256.uppercase()))
-    }
+    private val lite = LitePairGate.PACKAGE
 
     @Test
-    fun rejectsAnythingElse() {
-        assertFalse(LitePairGate.allowed("com.example.fake", LitePairGate.CERT_SHA256))
-        assertFalse(LitePairGate.allowed(LitePairGate.PACKAGE, "ab"))
-        assertFalse(LitePairGate.allowed(null, LitePairGate.CERT_SHA256))
-        assertFalse(LitePairGate.allowed(LitePairGate.PACKAGE, null))
+    fun requiresTheSignedLitePackageAsTheSoleCallingUidOwner() {
+        assertTrue(LitePairGate.allowed(lite, arrayOf(lite)) { true })
+        assertFalse(LitePairGate.allowed(lite, arrayOf(lite)) { false })
+        assertFalse(LitePairGate.allowed("fake", arrayOf(lite)) { true })
+        assertFalse(LitePairGate.allowed(lite, arrayOf("fake")) { true })
+        assertFalse(LitePairGate.allowed(lite, arrayOf(lite, "fake")) { true })
+        assertFalse(LitePairGate.allowed(null, null) { true })
     }
 }

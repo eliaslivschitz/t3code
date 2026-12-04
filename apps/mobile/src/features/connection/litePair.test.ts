@@ -1,146 +1,96 @@
-import { resolveRemotePairingTarget } from "@t3tools/shared/remote";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
+import { EnvironmentId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import { answerLiteRequest, decodeLiteRequest, liteConnectionErrorKey } from "./litePair";
+import { describePlusConnection, primaryEnvironmentAuth } from "./litePairClient";
 
-import {
-  fulfillLitePairRequest,
-  litePairErrorKey,
-  pairingUrlForLite,
-  parseLitePairRequest,
-  watchPreparedBaseUrl,
-} from "./litePair";
+const nativeRequest = vi.hoisted(() => vi.fn<(request: string) => Promise<string>>());
+vi.mock("expo", () => ({
+  requireOptionalNativeModule: () => ({ requestConnection: nativeRequest }),
+}));
 
-describe("parseLitePairRequest", () => {
-  it("reads the environment and the request generation", () => {
-    expect(parseLitePairRequest('{"environmentId":"env_1","generation":2}')).toEqual({
-      environmentId: "env_1",
-      generation: 2,
+const environmentId = "env-1";
+const endpoint = { environmentId, label: "Desk", httpBaseUrl: "https://desk.example/" };
+const connection = {
+  ...endpoint,
+  openSocket: async () => "wss://desk.example/ws?wsTicket=fresh",
+  headers: async (method: string, url: string) => ({
+    authorization: "DPoP session",
+    dpop: method + " " + url,
+  }),
+};
+const request = (operation: "describe" | "socket") => ({ environmentId, operation });
+
+describe("the Lite connection handoff", () => {
+  it("exposes the live endpoint without serializing session secrets", async () => {
+    expect(await answerLiteRequest(request("describe"), connection)).toEqual(endpoint);
+  });
+  it("opens and reopens the socket through Plus and authorizes the thread HTTP requests", async () => {
+    let attempts = 0;
+    const host = {
+      ...connection,
+      openSocket: async () => "wss://desk.example/ws?wsTicket=" + ++attempts,
+    };
+    nativeRequest.mockImplementation(async (raw) =>
+      JSON.stringify(await answerLiteRequest(decodeLiteRequest(raw), host)),
+    );
+    const endpoint = await describePlusConnection(environmentId);
+    const target = new PrimaryConnectionTarget({
+      environmentId: EnvironmentId.make(endpoint.environmentId),
+      label: endpoint.label,
+      httpBaseUrl: endpoint.httpBaseUrl,
+      wsBaseUrl: "wss://desk.example/",
     });
-  });
-
-  it("rejects a payload that is not a pairing request", () => {
-    expect(parseLitePairRequest("{")).toBeNull();
-    expect(parseLitePairRequest('{"environmentId":1,"generation":2}')).toBeNull();
-  });
-});
-
-describe("pairingUrlForLite", () => {
-  it("builds a one-time link on the address Plus is using", () => {
-    const pairingUrl = pairingUrlForLite("http://192.168.1.20:3773/ws?x=1", "pairing-token");
-    expect(pairingUrl).toBe("http://192.168.1.20:3773/#token=pairing-token");
-    expect(resolveRemotePairingTarget({ pairingUrl: pairingUrl! })).toEqual({
-      credential: "pairing-token",
-      httpBaseUrl: "http://192.168.1.20:3773/",
-      wsBaseUrl: "ws://192.168.1.20:3773/",
+    const prepare = primaryEnvironmentAuth.prepareConnection!;
+    const first = await Effect.runPromise(prepare(target));
+    expect(first.socketUrl).toBe("wss://desk.example/ws?wsTicket=1");
+    const auth = first.httpAuthorization;
+    if (auth?._tag !== "Delegated") throw new Error("Expected Plus to own authorization");
+    const url = endpoint.httpBaseUrl + "api/orchestration/threads/baked";
+    await expect(Effect.runPromise(auth.headers("GET", url))).resolves.toEqual({
+      authorization: "DPoP session",
+      dpop: "GET " + url,
     });
+    expect((await Effect.runPromise(prepare(target))).socketUrl).toBe(
+      "wss://desk.example/ws?wsTicket=2",
+    );
+    nativeRequest.mockResolvedValueOnce(JSON.stringify({ ...endpoint, environmentId: "other" }));
+    await expect(describePlusConnection(environmentId)).rejects.toThrow("not_connected");
   });
-
-  it("rejects a credential-less or non-http address", () => {
-    expect(pairingUrlForLite("http://192.168.1.20:3773/", "  ")).toBeNull();
-    expect(pairingUrlForLite("file:///tmp/host", "pairing-token")).toBeNull();
-  });
-});
-
-describe("litePairErrorKey", () => {
-  it("maps Plus replies onto the screen the user sees", () => {
-    expect(litePairErrorKey(Object.assign(new Error("cancelled"), { code: "PLUS_MISSING" }))).toBe(
-      "plus_missing",
-    );
-    expect(litePairErrorKey(Object.assign(new Error("not_connected"), { code: "PLUS_REFUSED" }))).toBe(
-      "not_connected",
-    );
-    expect(litePairErrorKey(Object.assign(new Error("denied"), { code: "PLUS_REFUSED" }))).toBe(
-      "denied",
-    );
-    expect(litePairErrorKey(Object.assign(new Error("timeout"), { code: "PLUS_REFUSED" }))).toBe(
-      "timeout",
-    );
-    expect(litePairErrorKey(new Error("mint exploded"))).toBe("failed");
-  });
-});
-
-describe("watchPreparedBaseUrl", () => {
-  it("uses a url that is already prepared", async () => {
+  it("requires the requested live environment even when Lite has opened it before", async () => {
+    await expect(answerLiteRequest(request("describe"), null)).rejects.toThrow("not_connected");
     await expect(
-      watchPreparedBaseUrl({ get: () => "https://host.example/", subscribe: () => () => {} }, 1_000),
-    ).resolves.toBe("https://host.example/");
+      answerLiteRequest({ environmentId: "other", operation: "socket" }, connection),
+    ).rejects.toThrow("not_connected");
   });
-
-  it("keeps a url delivered while subscribe is still returning", async () => {
-    await expect(
-      watchPreparedBaseUrl(
-        {
-          get: () => null,
-          subscribe: (listener) => {
-            listener("https://host.example/");
-            return () => {};
-          },
-        },
-        1_000,
+  it("authorizes HTTP for the current origin only", async () => {
+    const url = "https://desk.example/api/auth/session";
+    expect(
+      await answerLiteRequest(
+        { environmentId, operation: "headers", method: "GET", url },
+        connection,
       ),
-    ).resolves.toBe("https://host.example/");
-  });
-
-  it("resolves a url that arrives later and stops listening", async () => {
-    const captured: { notify?: (url: string | null) => void } = {};
-    let stopped = false;
-    const pending = watchPreparedBaseUrl(
-      {
-        get: () => null,
-        subscribe: (next) => {
-          captured.notify = next;
-          return () => {
-            stopped = true;
-          };
+    ).toEqual({
+      authorization: "DPoP session",
+      dpop: "GET " + url,
+    });
+    await expect(
+      answerLiteRequest(
+        {
+          environmentId,
+          operation: "headers",
+          method: "GET",
+          url: "https://desk.example.evil.test/api/auth/session",
         },
-      },
-      1_000,
-    );
-    const notify = captured.notify;
-    if (notify === undefined) throw new Error("The update source did not subscribe.");
-    notify("https://later.example/");
-    await expect(pending).resolves.toBe("https://later.example/");
-    expect(stopped).toBe(true);
+        connection,
+      ),
+    ).rejects.toThrow("denied");
   });
-});
-
-describe("fulfillLitePairRequest", () => {
-  it("returns a signed pairing url for the connected environment", async () => {
-    const finished: unknown[] = [];
-    await fulfillLitePairRequest(
-      { environmentId: "env_1", generation: 4 },
-      {
-        baseUrl: async () => "https://desk.tailnet.ts.net/pair",
-        mint: async () => "pairing-token",
-        finish: async (generation, result) => {
-          finished.push([generation, result]);
-        },
-      },
-    );
-    expect(finished).toEqual([
-      [
-        4,
-        { ok: true, url: "https://desk.tailnet.ts.net/#token=pairing-token" },
-      ],
-    ]);
-  });
-
-  it("reports that Plus is not connected instead of minting a link", async () => {
-    let minted = false;
-    const finished: unknown[] = [];
-    await fulfillLitePairRequest(
-      { environmentId: "env_1", generation: 5 },
-      {
-        baseUrl: async () => null,
-        mint: async () => {
-          minted = true;
-          return "pairing-token";
-        },
-        finish: async (generation, result) => {
-          finished.push([generation, result]);
-        },
-      },
-    );
-    expect(minted).toBe(false);
-    expect(finished).toEqual([[5, { ok: false, reason: "not_connected" }]]);
-  });
+  it.each(["plus_missing", "not_connected", "denied", "timeout"] as const)(
+    "preserves retry feedback for %s",
+    (reason) => {
+      expect(liteConnectionErrorKey({ code: reason })).toBe(reason);
+    },
+  );
 });

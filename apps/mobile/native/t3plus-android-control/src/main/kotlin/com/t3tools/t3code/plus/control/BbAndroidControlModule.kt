@@ -33,7 +33,6 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
     override fun initialize() {
         super.initialize()
         BbBridgeCoordinator.setReactContext(reactContext)
-        LitePairBridge.setContext(reactContext)
         reactContext.addActivityEventListener(activityListener)
         reactContext.addLifecycleEventListener(this)
     }
@@ -43,7 +42,7 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
         reactContext.removeLifecycleEventListener(this)
         reactContext.currentActivity?.let(BbBridgeCoordinator::onActivityDestroyed)
         BbBridgeCoordinator.setReactContext(null)
-        LitePairBridge.setContext(null)
+        LitePairBridge.setHost(null)
         moduleScope.cancel()
         super.invalidate()
     }
@@ -132,24 +131,13 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
     }
 
     @ReactMethod
-    fun consumeLitePairRequest(promise: Promise) {
-        promise.resolve(LitePairBridge.pendingPayload())
+    fun setLiteConnectionReady(ready: Boolean) {
+        LitePairBridge.setHost(if (ready) reactContext else null)
     }
 
     @ReactMethod
-    fun completeLitePair(generation: Int, pairingUrl: String, promise: Promise) {
-        moduleScope.launch {
-            LitePairBridge.complete(generation, pairingUrl)
-            promise.resolve(null)
-        }
-    }
-
-    @ReactMethod
-    fun failLitePair(generation: Int, reason: String, promise: Promise) {
-        moduleScope.launch {
-            LitePairBridge.fail(generation, reason)
-            promise.resolve(null)
-        }
+    fun completeLiteConnection(id: String, response: String?, reason: String?) {
+        LitePairBridge.complete(id, response, reason)
     }
 
     @ReactMethod

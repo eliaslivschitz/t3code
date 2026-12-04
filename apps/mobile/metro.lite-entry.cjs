@@ -1,8 +1,8 @@
 const path = require("node:path");
 
-function isMobileEntry(origin) {
+function isMobileSource(origin, relativePath) {
   if (!origin) return false;
-  const entry = path.resolve(__dirname, "index.ts");
+  const entry = path.resolve(__dirname, relativePath);
   const from = path.resolve(origin);
   return process.platform === "win32" ? from.toLowerCase() === entry.toLowerCase() : from === entry;
 }
@@ -17,9 +17,18 @@ function withLiteEntry(config) {
     resolveRequest(context, moduleName, platform) {
       if (
         (moduleName === "./src/App" || moduleName === "./src/App.tsx") &&
-        isMobileEntry(context.originModulePath)
+        isMobileSource(context.originModulePath, "index.ts")
       ) {
         return { type: "sourceFile", filePath: liteApp };
+      }
+      if (
+        moduleName === "./primary-auth" &&
+        isMobileSource(context.originModulePath, "src/connection/platform.ts")
+      ) {
+        return {
+          type: "sourceFile",
+          filePath: path.resolve(__dirname, "src/features/connection/litePairClient.ts"),
+        };
       }
       if (previous) return previous(context, moduleName, platform);
       return context.resolveRequest(context, moduleName, platform);

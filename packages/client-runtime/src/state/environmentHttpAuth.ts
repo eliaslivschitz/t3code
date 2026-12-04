@@ -68,6 +68,17 @@ const buildEnvironmentAuthHeaders = Effect.fn("environmentHttpAuth.buildEnvironm
     if (authorization === null) {
       return {};
     }
+    if (authorization._tag === "Delegated") {
+      return yield* authorization.headers(method, url).pipe(
+        Effect.mapError(
+          (cause) =>
+            new RemoteEnvironmentAuthFetchError({
+              ...translatableMessage(msg("Could not authorize the environment request.")),
+              cause,
+            }),
+        ),
+      );
+    }
     if (authorization._tag === "Bearer") {
       return { authorization: `Bearer ${authorization.token}` };
     }
