@@ -30,6 +30,7 @@ const FileBinding = Schema.Struct({
   ...Binding.fields,
   apiKey: Schema.optionalKey(Schema.NonEmptyString),
   apiKeyFile: Schema.optionalKey(Schema.NonEmptyString),
+  clientApiKeyFile: Schema.optionalKey(Schema.NonEmptyString),
 });
 const Session = Schema.Struct({
   id: Schema.String,
@@ -48,6 +49,7 @@ const fail = (reason: WhatsAppError["reason"]) => new WhatsAppError({ reason });
 export function makePersonalWhatsApp(
   loadBinding: Effect.Effect<unknown, WhatsAppError>,
   transport = fetch,
+  loadClientBinding = loadBinding,
 ) {
   const snapshotKey = NodeCrypto.randomBytes(32);
   const snapshots = new Map<string, { bindingId: string; hashes: Map<string, string> }>();
@@ -58,7 +60,7 @@ export function makePersonalWhatsApp(
     expected?: WhatsAppAccount,
     agent?: ThreadId,
   ) {
-    const readBinding = loadBinding.pipe(
+    const readBinding = (agent === undefined ? loadClientBinding : loadBinding).pipe(
       Effect.flatMap(Schema.decodeUnknownEffect(Binding)),
       Effect.mapError(() => fail("unconfigured")),
     );
@@ -295,21 +297,21 @@ export const layer = Layer.effect(
     const fs = yield* FileSystem.FileSystem;
     const config = yield* ServerConfig;
     const path = yield* Path.Path;
-    const binding = Effect.suspend(() => {
-      const file = path.join(config.stateDir, "openwa.json");
-      return fs.readFileString(file).pipe(
-        Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(FileBinding))),
-        Effect.flatMap(
-          Effect.fnUntraced(function* (stored) {
-            const apiKey = stored.apiKeyFile
-              ? (yield* fs.readFileString(stored.apiKeyFile)).trim()
-              : stored.apiKey;
-            return { ...stored, apiKey };
-          }),
-        ),
-        Effect.mapError(() => fail("unconfigured")),
-      );
-    });
-    return makePersonalWhatsApp(binding);
+    const binding = (client: boolean) =>
+      Effect.suspend(() => {
+        const file = path.join(config.stateDir, "openwa.json");
+        return fs.readFileString(file).pipe(
+          Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(FileBinding))),
+          Effect.flatMap(
+            Effect.fnUntraced(function* (stored) {
+              const keyFile = (client && stored.clientApiKeyFile) || stored.apiKeyFile;
+              const apiKey = keyFile ? (yield* fs.readFileString(keyFile)).trim() : stored.apiKey;
+              return { ...stored, apiKey };
+            }),
+          ),
+          Effect.mapError(() => fail("unconfigured")),
+        );
+      });
+    return makePersonalWhatsApp(binding(false), fetch, binding(true));
   }),
 );

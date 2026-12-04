@@ -9,6 +9,42 @@ const binding = { ...account, apiUrl: "https://fixture.invalid/api", apiKey: "fi
 const session = { id: account.sessionId, phone: account.phone.slice(1), status: "ready" };
 
 describe("personal WhatsApp", () => {
+  it.effect(
+    "keeps an agent on its original credential when the client has full account access",
+    () =>
+      Effect.gen(function* () {
+        const chat = { id: "outside", name: "Fixture", unreadCount: 0 };
+        const transport = vi.fn<typeof fetch>(async (url, init) => {
+          const path = new URL(String(url)).pathname;
+          if (path.endsWith(account.sessionId)) return Response.json(session);
+          const client = new Headers(init?.headers).get("X-API-Key") === "client-fixture";
+          if (path.endsWith("/chats")) return Response.json(client ? [chat] : []);
+          if (!client) return new Response(null, { status: 403 });
+          if (path.endsWith("/messages/send-text") && init?.method === "POST")
+            return Response.json({ messageId: "receipt" });
+          throw new Error("unexpected fixture request");
+        });
+        const service = makePersonalWhatsApp(
+          Effect.succeed({ ...binding, allowAgentReadAndDraft: true }),
+          transport,
+          Effect.succeed({ ...binding, apiKey: "client-fixture" }),
+        );
+        const agent = ThreadId.make("fixture");
+        expect(yield* service.chats(account, 0)).toEqual([chat]);
+        expect(yield* service.chats(account, 0, agent)).toEqual([]);
+        expect(
+          yield* Effect.flip(service.draft({ ...account, chatId: chat.id }, agent, "draft")),
+        ).toMatchObject({ reason: "forbidden" });
+        expect(
+          yield* service.send({
+            ...account,
+            chatId: chat.id,
+            text: "fixture",
+            requestId: "19adb2d0-8107-49c8-b1d6-cd2d22720600",
+          }),
+        ).toBe("receipt");
+      }),
+  );
   it.effect("synchronizes only changed or removed authorized chats across multiple clients", () =>
     Effect.gen(function* () {
       const first = { id: "a", name: "First fixture", unreadCount: 0 };
