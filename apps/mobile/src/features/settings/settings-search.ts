@@ -67,7 +67,13 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`new line`,
     msg({ context: "settings search keyword" })`hardware keyboard`,
   ],
-  SettingsGeminiLive: ["Gemini Live", "thinking level", "call history"],
+  SettingsGeminiLive: [
+    msg("Gemini Live"),
+    msg("Thinking level"),
+    msg("Proactive vision"),
+    msg("Call history on this device"),
+    msg("Call startup context"),
+  ],
   SettingsVoice: [
     msg({ context: "settings search keyword" })`microphone`,
     msg({ context: "settings search keyword" })`dictation`,

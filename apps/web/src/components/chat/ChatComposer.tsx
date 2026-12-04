@@ -511,6 +511,7 @@ export interface ChatComposerProps {
     | ((move: QueuedMessageStashMove) => Promise<boolean>)
     | undefined;
 
+  readLiveThread?: import("@t3tools/client-runtime/voice-input").LiveThreadReader | undefined;
   onLiveMessage?: ((text: string) => Promise<void>) | undefined;
   onCompactContext: () => void;
   onSend: (
@@ -4390,8 +4391,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   Option.isSome(preparedConnection) &&
                   (geminiLiveActive || !voiceInputActive) ? (
                     <GeminiLiveButton
-                      key={composerDraftTargetKey}
+                      key={`gemini-live:${composerDraftTargetKey}`}
                       thread={activeThread?.title ?? ""}
+                      readLiveThread={props.readLiveThread}
                       onSendMessage={onLiveMessage}
                       prepared={preparedConnection.value}
                       disabled={voiceInputActive || baseDictationDisabled}

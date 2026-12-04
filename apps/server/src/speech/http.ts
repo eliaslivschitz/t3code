@@ -127,9 +127,10 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         "geminiLiveToken",
         Effect.fn("environment.voice.geminiLiveToken")(function* (args) {
           yield* guard(args.endpoint.name);
-          return yield* mintGeminiLiveToken(args.query.threadMessage === "1").pipe(
-            Effect.catch(() => failEnvironmentInternal("internal_error")),
-          );
+          return yield* mintGeminiLiveToken(
+            args.query.threadMessage === "1",
+            args.query.threadSearch === "1",
+          ).pipe(Effect.catch(() => failEnvironmentInternal("internal_error")));
         }),
       )
       .handle(

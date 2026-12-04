@@ -89,7 +89,7 @@ function setup(overrides: Partial<GeminiLiveMobileDependencies> = {}) {
     activateAudioSession: vi.fn(async () => true),
     releaseAudioSession: vi.fn(async () => {}),
     keepAwake: vi.fn(() => releaseKeepAwake),
-    mintToken: vi.fn(async () => "ephemeral-token"),
+    mintToken: vi.fn(async () => ({ token: "ephemeral-token" })),
     createProtocolSession: vi.fn((options) =>
       createGeminiLiveProtocolSession({ ...options, WebSocket: FakeSocket }),
     ),
@@ -146,7 +146,12 @@ describe("GeminiLiveMobileSession", () => {
     harness.session.subscribe(() => phases.push(harness.session.getSnapshot().phase));
 
     const socket = await connect(harness);
-    expect(harness.deps.mintToken).toHaveBeenCalledWith(prepared, expect.any(AbortSignal), false);
+    expect(harness.deps.mintToken).toHaveBeenCalledWith(
+      prepared,
+      expect.any(AbortSignal),
+      false,
+      false,
+    );
     expect(socket.url).toContain("access_token=ephemeral-token");
     expect(harness.deps.activateAudioSession).toHaveBeenCalledWith(harness.token);
     expect(harness.deps.keepAwake).toHaveBeenCalledOnce();
@@ -233,12 +238,12 @@ describe("GeminiLiveMobileSession", () => {
   });
 
   it("cancels a connecting call without opening a socket", async () => {
-    const minted = Promise.withResolvers<string>();
+    const minted = Promise.withResolvers<{ token: string }>();
     const harness = setup({ mintToken: vi.fn(() => minted.promise) });
     const starting = harness.session.start(prepared);
     await vi.waitFor(() => expect(harness.deps.mintToken).toHaveBeenCalled());
     harness.session.hangUp();
-    minted.resolve("late-token");
+    minted.resolve({ token: "late-token" });
     await starting;
     expect(harness.deps.createProtocolSession).not.toHaveBeenCalled();
     expect(harness.session.getSnapshot()).toEqual({ phase: "idle", visual: "none", error: null });

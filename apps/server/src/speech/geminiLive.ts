@@ -1,4 +1,4 @@
-import { GEMINI_LIVE_MODEL, GEMINI_LIVE_THREAD_TOOLS } from "@t3tools/contracts";
+import { GEMINI_LIVE_MODEL, geminiLiveThreadTools } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -9,7 +9,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } fr
 const Token = Schema.Struct({ name: Schema.NonEmptyString });
 
 export const mintGeminiLiveToken = Effect.fn("GeminiLive.mintToken")(
-  function* (allowThreadMessage: boolean) {
+  function* (allowThreadMessage: boolean, threadSearch = false) {
     const key = yield* Config.Redacted("GEMINI_API_KEY");
     const now = yield* DateTime.now;
     const request = HttpClientRequest.post(
@@ -22,7 +22,7 @@ export const mintGeminiLiveToken = Effect.fn("GeminiLive.mintToken")(
         newSessionExpireTime: DateTime.formatIso(DateTime.add(now, { minutes: 1 })),
         bidiGenerateContentSetup: {
           model: GEMINI_LIVE_MODEL,
-          ...(allowThreadMessage && { tools: GEMINI_LIVE_THREAD_TOOLS }),
+          tools: geminiLiveThreadTools(allowThreadMessage, threadSearch),
           generationConfig: { responseModalities: ["AUDIO"] },
         },
         fieldMask: "model,generationConfig.responseModalities,sessionResumption,tools",
@@ -31,7 +31,7 @@ export const mintGeminiLiveToken = Effect.fn("GeminiLive.mintToken")(
     const http = yield* HttpClient.HttpClient;
     const response = yield* HttpClient.filterStatusOk(http).execute(request);
     const { name } = yield* HttpClientResponse.schemaBodyJson(Token)(response);
-    return { token: name };
+    return { token: name, ...(threadSearch && { threadSearch: true }) };
   },
   (effect) =>
     effect.pipe(

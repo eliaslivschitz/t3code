@@ -4,36 +4,56 @@ import {
   buildGeminiLiveContext,
   getGeminiLiveVoices,
   formatLiveCost,
-  liveNotebook,
   liveCallTotals,
   liveHistoryCost,
   liveThinkingLevels,
   type LivePreferences,
+  type LiveCallRecord,
 } from "@t3tools/client-runtime/voice-input";
-import { useState, useEffect } from "react";
-import { useAtomValue } from "@effect/atom-react";
+import { useState, useEffect, useSyncExternalStore } from "react";
+
 import * as Option from "effect/Option";
-import type { EnvironmentId, GeminiLiveVoice } from "@t3tools/contracts";
-import { environmentSession } from "../../state/session";
+import type { GeminiLiveVoice } from "@t3tools/contracts";
+import { usePreparedConnection } from "../../state/session";
 import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
 import { useGT } from "gt-react";
 import { Switch } from "../ui/switch";
 import { Input } from "../ui/input";
 
-export const webLiveNotebook = () =>
-  liveNotebook({
-    read: (key) => localStorage.getItem(key),
-    write: (key, value) => localStorage.setItem(key, value),
-    keys: () => Object.keys(localStorage),
-  });
+import { useEnvironments } from "../../state/environments";
+import { webLiveNotebook } from "../../speech/geminiLiveNotebook";
+import { SettingsSection, SettingsRow } from "./settingsLayout";
+import {
+  SelectButton,
+  Select,
+  SelectTrigger,
+  SelectPopup,
+  SelectItem,
+  SelectValue,
+} from "../ui/select";
+import { Textarea } from "../ui/textarea";
+import {
+  Combobox,
+  ComboboxTrigger,
+  ComboboxPopup,
+  ComboboxSearchInput,
+  ComboboxEmpty,
+  ComboboxList,
+  ComboboxItem,
+} from "../ui/combobox";
+import { ChevronRightIcon } from "lucide-react";
 
-export function GeminiLiveSettings({ environment }: { environment: EnvironmentId }) {
+export function GeminiLiveSettings() {
   const gt = useGT();
-  const [expanded, setExpanded] = useState<number | null>(null);
+  const [expanded, setExpanded] = useState<LiveCallRecord | null>(null);
+  const [dialog, setDialog] = useState<"context" | "instructions" | null>(null);
   const book = webLiveNotebook();
   const [prefs, setPrefs] = useState(book.preferences);
-  const [calls] = useState(book.calls);
-  const prepared = useAtomValue(environmentSession.preparedConnectionValueAtom(environment));
+  const calls = useSyncExternalStore(book.subscribeCalls, book.calls);
+  const { environments } = useEnvironments();
+  const prepared = usePreparedConnection(
+    environments.find((e) => e.connection.phase === "connected")?.environmentId ?? null,
+  );
   const [voices, setVoices] = useState<readonly GeminiLiveVoice[]>([]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads Google's current voice catalog from the paired environment while the dialog is open
   useEffect(() => {
@@ -53,154 +73,295 @@ export function GeminiLiveSettings({ environment }: { environment: EnvironmentId
         name,
         language: "",
       }));
-  const context = buildGeminiLiveContext(prefs, true, true).setup;
+  const context = buildGeminiLiveContext(prefs, true, true, true).setup;
   function change(patch: Partial<LivePreferences>) {
     const next = { ...prefs, ...patch };
     book.savePreferences(next);
     setPrefs(next);
   }
+  const total = liveHistoryCost(calls);
+  const levels = { MINIMAL: gt`Minimal`, LOW: gt`Low`, MEDIUM: gt`Medium`, HIGH: gt`High` };
   return (
-    <div className="grid gap-4">
-      <p className="text-sm text-muted-foreground">{gt`Changes apply to your next call.`}</p>
-      <label className="grid gap-1">
-        {gt`Voice`}
-        <Input
-          list="gemini-live-voices"
-          value={prefs.voice}
-          onChange={(e) => change({ voice: e.target.value })}
-        />
-      </label>
-      <datalist id="gemini-live-voices">
-        {catalog
-          .filter((v) =>
-            (v.name + " " + v.id + " " + v.language)
-              .toLowerCase()
-              .includes(prefs.voice.toLowerCase()),
-          )
-          .slice(0, 100)
-          .map((v) => (
-            <option key={v.id} value={v.id}>
-              {v.name} {v.language}
-            </option>
-          ))}
-      </datalist>
-      <label className="grid gap-1">
-        {gt`Language code`}
-        <Input
-          placeholder={"he-IL"}
-          value={prefs.language}
-          onChange={(e) => change({ language: e.target.value })}
-        />
-      </label>
-      <label className="flex items-center justify-between">
-        {gt`Proactive vision`}
-        <Switch
-          checked={prefs.proactiveVideo}
-          onCheckedChange={(value) => change({ proactiveVideo: value })}
-        />
-      </label>
-      <label className="flex items-center justify-between">
-        {gt`Thinking level`}
-        <select
-          value={prefs.thinking}
-          onChange={(e) =>
-            change({ thinking: liveThinkingLevels.find((v) => v === e.target.value)! })
-          }
-        >
-          {liveThinkingLevels.map((v) => (
-            <option key={v}>{v}</option>
-          ))}
-        </select>
-      </label>
-      <label className="flex items-center justify-between">
-        {gt`Interrupt Gemini when I speak`}
-        <Switch
-          checked={prefs.interruptible}
-          onCheckedChange={(interruptible) => change({ interruptible })}
-        />
-      </label>
-      <label className="grid gap-1">
-        {gt`Custom instructions`}
-        <Input
-          value={prefs.instructions}
-          onChange={(e) => change({ instructions: e.target.value })}
-        />
-      </label>
-      <h3 className="font-semibold">{gt`Call startup context`}</h3>
-      <p>
-        {gt`Tools in a writable thread`}{" "}
-        {context.tools
-          ?.flatMap((group) => group.functionDeclarations.map((tool) => tool.name))
-          .join(", ")}
-      </p>
-      <p>{gt`MCP servers: none attached to Gemini Live.`}</p>
-      <p>{gt`Earlier thread messages are not included in the call.`}</p>
-      <details>
-        <summary>{gt`Show setup details`}</summary>
-        <pre className="whitespace-pre-wrap break-all text-xs">
-          {JSON.stringify(context, null, 2)}
-        </pre>
-      </details>
-      <h3 className="font-semibold">{gt`Call history on this device`}</h3>
-      <p>
-        {gt`Estimated paid-tier cost`} · {formatLiveCost(liveHistoryCost(calls))}
-      </p>
-      {calls.length === 0 && <p>{gt`No calls recorded yet.`}</p>}
-      {calls.map((call) => {
-        const totals = liveCallTotals(call);
-        return (
-          <div key={call.started}>
-            <Button
-              variant="ghost"
-              className="w-full justify-between"
-              onClick={() => setExpanded(call.started)}
+    <>
+      <SettingsSection id="gemini-live" title={gt`Gemini Live`}>
+        <SettingsRow
+          title={gt`Voice`}
+          description={gt`Changes apply to your next call.`}
+          control={
+            <Combobox
+              items={catalog}
+              itemToStringLabel={(voice: GeminiLiveVoice) => voice.name}
+              itemToStringValue={(voice: GeminiLiveVoice) => voice.id}
+              isItemEqualToValue={(a, b) => a.id === b.id}
+              filter={(voice, query) =>
+                [voice.name, voice.id, voice.language]
+                  .join(" ")
+                  .toLowerCase()
+                  .includes(query.trim().toLowerCase())
+              }
+              value={catalog.find((v) => v.id === prefs.voice) ?? null}
+              onValueChange={(voice) => {
+                if (voice) change({ voice: voice.id });
+              }}
+              autoHighlight
             >
-              <span>{new Date(call.started).toLocaleString()}</span>
-              <span>{formatLiveCost(totals.usd)}</span>
-            </Button>
-            {expanded === call.started && (
-              <Dialog
-                open={expanded === call.started}
-                onOpenChange={(open) => {
-                  if (!open) setExpanded(null);
-                }}
-              >
-                <DialogPopup>
-                  <DialogHeader>
-                    <DialogTitle>{new Date(call.started).toLocaleString()}</DialogTitle>
-                  </DialogHeader>
-                  <DialogPanel>
-                    <p>
-                      {call.thread} · {Math.round((call.ended - call.started) / 1000)}s
-                    </p>
-                    <p>
-                      {gt`Tokens`} · {call.usage.length ? totals.total : "-"} ·{" "}
-                      {gt`Estimated paid-tier cost`} · {formatLiveCost(totals.usd)}
-                    </p>
-                    <p>
-                      {gt`Input tokens`} {totals.input} / {gt`Output tokens`} {totals.output} /{" "}
-                      {gt`Thinking tokens`} {totals.thinking}
-                    </p>
-                    {call.transcript.map((line, i) => (
-                      // oxlint-disable-next-line react/no-array-index-key -- completed transcripts are immutable and repeated utterances are distinct
-                      <p key={line.speaker + i}>
-                        <strong>{line.speaker === "user" ? gt`You` : gt`Gemini Live`}</strong>{" "}
-                        {line.text}
-                      </p>
-                    ))}
-                    <details>
-                      <summary>{gt`Usage details`}</summary>
-                      <pre className="text-xs whitespace-pre-wrap">
-                        {JSON.stringify(call.usage, null, 2)}
-                      </pre>
-                    </details>
-                  </DialogPanel>
-                </DialogPopup>
-              </Dialog>
+              <ComboboxTrigger aria-label={gt`Voice`} render={<SelectButton size="sm" />}>
+                {catalog.find((v) => v.id === prefs.voice)?.name ?? prefs.voice}
+              </ComboboxTrigger>
+              <ComboboxPopup align="end">
+                <ComboboxSearchInput
+                  autoFocus
+                  aria-label={gt`Search voices`}
+                  placeholder={gt`Search voices`}
+                />
+                <ComboboxEmpty>{gt`No results`}</ComboboxEmpty>
+                <ComboboxList scrollAreaClassName="max-h-64">
+                  {(voice: GeminiLiveVoice) => (
+                    <ComboboxItem key={voice.id} value={voice}>
+                      {voice.name} {voice.language}
+                    </ComboboxItem>
+                  )}
+                </ComboboxList>
+              </ComboboxPopup>
+            </Combobox>
+          }
+        />
+        <SettingsRow
+          title={gt`Language code`}
+          control={
+            <Input
+              aria-label={gt`Language code`}
+              placeholder={gt`Automatic`}
+              value={prefs.language}
+              onChange={(e) => change({ language: e.target.value })}
+            />
+          }
+        />
+      </SettingsSection>
+      <SettingsSection title={gt`Conversation`}>
+        <SettingsRow
+          title={gt`Thinking level`}
+          control={
+            <Select
+              value={prefs.thinking}
+              onValueChange={(thinking) => {
+                if (thinking) change({ thinking });
+              }}
+            >
+              <SelectTrigger aria-label={gt`Thinking level`} size="sm">
+                <SelectValue>{levels[prefs.thinking]}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                {liveThinkingLevels.map((level) => (
+                  <SelectItem key={level} value={level}>
+                    {levels[level]}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          }
+        />
+        <SettingsRow
+          title={gt`Proactive vision`}
+          control={
+            <Switch
+              aria-label={gt`Proactive vision`}
+              checked={prefs.proactiveVideo}
+              onCheckedChange={(proactiveVideo) => change({ proactiveVideo })}
+            />
+          }
+        />
+        <SettingsRow
+          title={gt`Interrupt Gemini when I speak`}
+          control={
+            <Switch
+              aria-label={gt`Interrupt Gemini when I speak`}
+              checked={prefs.interruptible}
+              onCheckedChange={(interruptible) => change({ interruptible })}
+            />
+          }
+        />
+        <SettingsRow
+          title={gt`Custom instructions`}
+          description={
+            prefs.instructions ? (
+              <span className="line-clamp-1">{prefs.instructions}</span>
+            ) : undefined
+          }
+          control={
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setDialog("instructions")}
+            >{gt`Edit`}</Button>
+          }
+        />
+
+        <SettingsRow
+          title={gt`Call startup context`}
+          description={gt`Recent visible messages are included. Gemini can search earlier visible messages in this thread.`}
+          control={
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setDialog("context")}
+            >{gt`Show setup details`}</Button>
+          }
+        />
+      </SettingsSection>
+      <SettingsSection title={gt`Call history on this device`}>
+        <SettingsRow
+          title={gt`Estimated paid-tier cost`}
+          description={
+            total.unpriced ? gt`Calls without a price: ${{ count: total.unpriced }}` : undefined
+          }
+          control={
+            <span className="text-sm font-medium tabular-nums">{formatLiveCost(total.usd)}</span>
+          }
+        />
+        {calls.length === 0 && (
+          <p className="px-4 py-3 text-sm text-muted-foreground">{gt`No calls recorded yet.`}</p>
+        )}
+        {calls.map((call) => (
+          <button
+            type="button"
+            key={call.key}
+            className="flex w-full items-center gap-3 px-4 py-3 text-start text-sm hover:bg-muted/50 focus-visible:outline-ring"
+            onClick={() => setExpanded(call)}
+          >
+            <span className="min-w-0 flex-1 truncate">
+              {new Date(call.started).toLocaleString()}
+            </span>
+            <span className="tabular-nums text-muted-foreground">
+              {formatLiveCost(liveCallTotals(call).usd)}
+            </span>
+            <ChevronRightIcon aria-hidden className="size-4 text-muted-foreground" />
+          </button>
+        ))}
+      </SettingsSection>
+      {dialog === "instructions" && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setDialog(null);
+          }}
+        >
+          <DialogPopup>
+            <DialogHeader>
+              <DialogTitle>{gt`Custom instructions`}</DialogTitle>
+            </DialogHeader>
+            <DialogPanel>
+              <Textarea
+                aria-label={gt`Custom instructions`}
+                rows={5}
+                autoFocus
+                value={prefs.instructions}
+                onChange={(e) => change({ instructions: e.target.value })}
+              />
+            </DialogPanel>
+          </DialogPopup>
+        </Dialog>
+      )}
+      {dialog === "context" && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setDialog(null);
+          }}
+        >
+          <DialogPopup>
+            <DialogHeader>
+              <DialogTitle>{gt`Call startup context`}</DialogTitle>
+            </DialogHeader>
+            <DialogPanel>
+              <div className="space-y-4 text-sm">
+                <p>{gt`Recent visible messages are included. Gemini can search earlier visible messages in this thread.`}</p>
+                <p>
+                  {gt`Tools in a writable thread`} ·{" "}
+                  {context.tools
+                    ?.flatMap((group) => group.functionDeclarations.map((tool) => tool.name))
+                    .join(", ")}
+                </p>
+                <p>{gt`MCP servers: none attached to Gemini Live.`}</p>
+                <details>
+                  <summary>{gt`Show setup details`}</summary>
+                  <pre className="mt-2 whitespace-pre-wrap break-all text-xs">
+                    {JSON.stringify(context, null, 2)}
+                  </pre>
+                </details>
+              </div>
+            </DialogPanel>
+          </DialogPopup>
+        </Dialog>
+      )}
+      {expanded && <HistoryDetails call={expanded} onClose={() => setExpanded(null)} />}
+    </>
+  );
+}
+
+function HistoryDetails({ call, onClose }: { call: LiveCallRecord; onClose: () => void }) {
+  const gt = useGT();
+  const totals = liveCallTotals(call);
+  const rows = [
+    ...(call.thread ? [[gt`Thread`, call.thread]] : []),
+    [gt`Duration`, Math.round((call.ended - call.started) / 1000) + "s"],
+    ...(call.failed ? [[gt`Status`, gt`Failed`]] : []),
+    [gt`Estimated paid-tier cost`, formatLiveCost(totals.usd)],
+    ...(call.usage.length
+      ? [
+          [gt`Tokens`, totals.total.toLocaleString()],
+          [gt`Input tokens`, totals.input.toLocaleString()],
+          [gt`Output tokens`, totals.output.toLocaleString()],
+          [gt`Thinking tokens`, totals.thinking.toLocaleString()],
+        ]
+      : []),
+  ];
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogPopup>
+        <DialogHeader>
+          <DialogTitle>{new Date(call.started).toLocaleString()}</DialogTitle>
+        </DialogHeader>
+        <DialogPanel>
+          <div className="space-y-5 text-sm">
+            <dl className="divide-y divide-border">
+              {rows.map(([label, value]) => (
+                <div className="flex items-baseline justify-between gap-4 py-2" key={label}>
+                  <dt className="text-muted-foreground">{label}</dt>
+                  <dd className="min-w-0 text-end break-words tabular-nums">{value}</dd>
+                </div>
+              ))}
+            </dl>
+            {call.transcript.length > 0 && (
+              <section className="space-y-3">
+                <h3 className="font-medium">{gt`Transcript`}</h3>
+                {call.transcript.map((line, i) => (
+                  // oxlint-disable-next-line react/no-array-index-key -- completed transcripts are immutable
+                  <p key={i}>
+                    <span className="block text-xs text-muted-foreground">
+                      {line.speaker === "user" ? gt`You` : gt`Gemini Live`}
+                    </span>
+                    {line.text}
+                  </p>
+                ))}
+              </section>
+            )}
+            {call.usage.length > 0 && (
+              <details>
+                <summary>{gt`Usage details`}</summary>
+                <pre className="mt-2 whitespace-pre-wrap break-all text-xs">
+                  {JSON.stringify(call.usage, null, 2)}
+                </pre>
+              </details>
             )}
           </div>
-        );
-      })}
-    </div>
+        </DialogPanel>
+      </DialogPopup>
+    </Dialog>
   );
 }

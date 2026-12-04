@@ -1,3 +1,4 @@
+import { visibleLiveMessage, type LiveThreadReader } from "@t3tools/client-runtime/voice-input";
 import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
 import { msg, T, useGT, useLocale, useMessages } from "gt-react-native";
 import { m } from "../../i18n/messages";
@@ -138,6 +139,7 @@ import {
   useEffect,
   useEffectEvent,
   useLayoutEffect,
+  useImperativeHandle,
   useMemo,
   useRef,
   useState,
@@ -196,7 +198,7 @@ import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { downloadAndShareAttachment } from "../../lib/attachmentDownload";
-import { splitMarkdownDetails } from "../../lib/markdownDetails";
+import { splitMarkdownDetails, visibleMarkdownDetails } from "../../lib/markdownDetails";
 import { markdownReferenceDefinitions, withReferenceDefinitions } from "../../lib/markdownDocument";
 import { hasWideMarkdownBlock } from "../../lib/wideMarkdownBlocks";
 import {
@@ -262,6 +264,7 @@ import {
   type ThreadFeedLatestRun,
   messageFoldRunId,
   threadFeedEntryMatchesSource,
+  workEntryRowLabel,
 } from "../../lib/threadActivity";
 import {
   historyGapSeamsByRow,
@@ -395,6 +398,7 @@ export interface ThreadFeedHistoryControls {
 }
 
 export interface ThreadFeedProps {
+  readonly liveThreadRef?: React.Ref<LiveThreadReader> | undefined;
   readonly toolCallVisibility?: ToolCallVisibility;
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
   readonly preparingWorktree?: boolean;
@@ -1366,6 +1370,9 @@ function ArtifactTemplateCard(props: {
 }
 
 const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
+  readonly liveFoldPath?: string | undefined;
+  readonly liveFolds?: Map<string, boolean> | undefined;
+
   readonly markdown: string;
   readonly environmentId: EnvironmentId;
   readonly citationSource?: Pick<AssistantCitation, "threadId" | "messageId">;
@@ -1420,6 +1427,8 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
     <>
       <AssistantMarkdownBlocks
         markdown={liveMarkdown}
+        liveFoldPath={props.liveFoldPath}
+        liveFolds={props.liveFolds}
         onCiteText={
           props.onCiteAssistantText && props.citationSource
             ? (text, path) => {
@@ -1478,6 +1487,9 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
 
 // Folds split first, so an artifact card inside a fold stays inside it.
 function AssistantMarkdownBlocks(props: {
+  readonly liveFoldPath?: string | undefined;
+  readonly liveFolds?: Map<string, boolean> | undefined;
+
   readonly markdown: string;
   readonly citationPath?: string;
   readonly onCiteText?: (text: string, path: string) => void;
@@ -1512,10 +1524,13 @@ function AssistantMarkdownBlocks(props: {
           key={`details:${block.sourceOffset}`}
           summary={block.summary}
           initiallyOpen={block.open}
+          liveFolds={props.liveFolds}
+          liveFoldPath={props.liveFoldPath + "/" + blockIndex}
         >
           <AssistantMarkdownBlocks
             {...props}
             markdown={block.body}
+            liveFoldPath={props.liveFoldPath + "/" + blockIndex}
             definitions={definitions}
             citationPath={`${props.citationPath ?? ""}${blockIndex}/`}
           />
@@ -1561,11 +1576,15 @@ function AssistantMarkdownBlocks(props: {
 }
 
 function MarkdownDetailsFold(props: {
+  readonly liveFolds?: Map<string, boolean> | undefined;
+  readonly liveFoldPath: string;
   readonly summary: string;
   readonly initiallyOpen: boolean;
   readonly children: ReactNode;
 }) {
-  const [expanded, setExpanded] = useState(props.initiallyOpen);
+  const [expanded, setExpanded] = useState(
+    () => props.liveFolds?.get(props.liveFoldPath) ?? props.initiallyOpen,
+  );
   const iconSubtleColor = useUniwindTheme()["--color-icon-subtle"];
   return (
     <View className="my-2 border-y border-border">
@@ -1577,7 +1596,8 @@ function MarkdownDetailsFold(props: {
         className="min-h-10 flex-row items-center gap-2 py-2"
         onPress={() => {
           void Haptics.selectionAsync();
-          setExpanded((value) => !value);
+          props.liveFolds?.set(props.liveFoldPath, !expanded);
+          setExpanded(!expanded);
         }}
       >
         <ThreadDisclosureChevron
@@ -2030,6 +2050,9 @@ function renderFeedEntry(
     readonly onOpenSetupDetails: () => void;
     readonly pendingFoldMessageId: string | null;
     readonly formatMessageTime: (input: string) => string;
+    readonly measuredFolds: Map<string, boolean>;
+    readonly markdownFolds: Map<string, boolean>;
+    readonly liveWorkReaders: Map<string, () => string>;
     readonly copiedRowId: string | null;
     readonly expandedWorkRows: Record<string, boolean>;
     readonly workRowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
@@ -2172,6 +2195,8 @@ function renderFeedEntry(
         <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
           <AssistantMarkdownContent
             markdown={entry.text}
+            liveFolds={props.markdownFolds}
+            liveFoldPath={entry.id}
             environmentId={props.environmentId}
             markdownStyles={markdownStyles.assistant}
             linkHandlers={props.markdownLinkHandlers}
@@ -2629,6 +2654,8 @@ function renderFeedEntry(
                       value={props.userBubbleMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2}
                     >
                       <CollapsibleUserMessageBody
+                        messageId={message.id}
+                        measuredFolds={props.measuredFolds}
                         collapsible={foldRowId === null}
                         expanded={props.expandedWorkRows[`message:${message.id}`] ?? false}
                         onToggle={() =>
@@ -2751,6 +2778,8 @@ function renderFeedEntry(
           <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
             <AssistantMarkdownContent
               markdown={renderedText}
+              liveFolds={props.markdownFolds}
+              liveFoldPath={entry.id}
               environmentId={props.environmentId}
               citationSource={{ threadId: props.threadId, messageId: message.id }}
               onCiteAssistantText={props.onCiteAssistantText}
@@ -2806,6 +2835,7 @@ function renderFeedEntry(
   return (
     <ThreadWorkLog
       activities={entry.activities}
+      liveReaders={props.liveWorkReaders}
       continuesWorkLog={entry.continuesWorkLog}
       environmentId={props.environmentId}
       workspaceRoot={props.workspaceRoot}
@@ -3194,6 +3224,18 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const m = useMessages();
   const formatMessageTime = useMessageTimeFormatter();
   const { listRef, onIsAtEndChange, onHeaderMaterialVisibilityChange } = props;
+  const measuredFolds = useMemo(
+    () => new Map<string, boolean>(),
+    [props.environmentId, props.threadId],
+  );
+  const liveWorkReaders = useMemo(
+    () => new Map<string, () => string>(),
+    [props.environmentId, props.threadId],
+  );
+  const markdownFolds = useMemo(
+    () => new Map<string, boolean>(),
+    [props.environmentId, props.threadId],
+  );
   const workflowOpening = useWorkflowOpening(props.detailRef);
   const guestShare = useThreadGuestShare(props.detailRef);
   const deviceType = useDeviceType();
@@ -3811,6 +3853,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const renderReasoning = (text: string, sourceId?: MessageId) => (
     <AssistantMarkdownContent
       markdown={text}
+      liveFolds={sourceId ? markdownFolds : undefined}
+      liveFoldPath={sourceId}
       environmentId={props.environmentId}
       {...(sourceId
         ? {
@@ -3942,6 +3986,85 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     ),
     guestShare,
     m,
+  );
+  useImperativeHandle(
+    props.liveThreadRef,
+    () => () =>
+      presentedFeed.flatMap((entry) => {
+        switch (entry.type) {
+          case "message": {
+            const { message } = entry;
+            if (workflowOpening?.messageId === message.id)
+              return [workflowOpening.name ?? "Workflow"];
+            if (isThreadMoveMessage(message)) return ["Thread moved"];
+            const attribution = resolveUserMessagePresentation(message).attribution;
+            const folded = attribution === "automation" || attribution === "agent";
+            const expanded =
+              expandedWorkRows[(folded ? attribution : "message") + ":" + message.id];
+            const collapsed = folded ? !expanded : measuredFolds.get(message.id);
+            const text = visibleLiveMessage(
+              message.role === "assistant"
+                ? {
+                    ...message,
+                    text: visibleMarkdownDetails(message.text, entry.id, markdownFolds, m),
+                  }
+                : message,
+              collapsed === true
+                ? "preview"
+                : expanded || collapsed === false
+                  ? "open"
+                  : "unmeasured",
+            );
+            return text ? [message.role + ": " + text] : [];
+          }
+          case "guest-pending":
+            return ["guest: " + entry.message.text];
+          case "sent-message":
+            return [
+              "assistant: " +
+                visibleLiveMessage(
+                  {
+                    role: "assistant",
+                    text: visibleMarkdownDetails(entry.text, entry.id, markdownFolds, m),
+                  },
+                  "open",
+                ),
+            ];
+          case "activity-group":
+            return entry.activities.map((activity) => {
+              const item = activity.projectedItem.item;
+              if (item.type === "proposed_plan")
+                return visibleLiveMessage(
+                  {
+                    role: "assistant",
+                    text: visibleMarkdownDetails(item.markdown, item.id, markdownFolds, m),
+                  },
+                  "open",
+                );
+              const read = liveWorkReaders.get(activity.id);
+              if (read) return visibleLiveMessage({ role: "assistant", text: read() }, "open");
+              const open = expandedWorkRows[activity.id] === true;
+              const label =
+                activity.groupStandIn?.label ?? workEntryRowLabel(activity.workEntry, open, m);
+              const reasoning = activity.projectedItem.item.type === "reasoning";
+              const detail =
+                reasoning && (open || activity.groupedToolDetail)
+                  ? activity.workEntry.detail
+                  : open
+                    ? activity.detail
+                    : undefined;
+              return [label, detail].filter(Boolean).join(" ");
+            });
+          case "work-toggle":
+            return [entry.summary];
+          case "run-fold":
+            return [entry.label];
+          case "thinking":
+            return entry.label ? [entry.label] : [];
+          default:
+            return [];
+        }
+      }),
   );
   const pendingFoldMessageId =
     presentedFeed.findLast((entry) => entry.type === "pending-fold")?.messageId ?? null;
@@ -4364,6 +4487,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onUseArtifactTemplate: props.onUseArtifactTemplate,
             onCiteAssistantText: props.onCiteAssistantText,
             threadId: props.threadId,
+            measuredFolds,
+            markdownFolds,
+            liveWorkReaders,
             copiedRowId,
             expandedWorkRows,
             workRowSizing,

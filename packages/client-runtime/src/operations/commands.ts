@@ -4,6 +4,7 @@ import { remapComposerContextAttachments } from "@t3tools/shared/composerContext
 import {
   type ThreadLinkedPullRequest,
   CommandId,
+  DEFAULT_PROVIDER_INTERACTION_MODE,
   CheckpointId,
   CheckpointScopeId,
   ORCHESTRATION_V2_WS_METHODS,
@@ -219,6 +220,24 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
   readonly freshContext?: boolean;
   /** Defaults to true. Callers with their own retry queue opt out so a dead socket fails fast. */
   readonly resendAfterSocketLoss?: boolean;
+}
+
+/** A standalone message from an app or voice call keeps the user's composer draft intact. */
+export function standaloneThreadMessage(input: {
+  readonly creationSource: "web" | "mobile";
+  readonly threadId: ThreadId;
+  readonly runtimeMode: RuntimeMode;
+  readonly messageId: MessageId;
+  readonly text: string;
+}): StartThreadTurnInput {
+  return {
+    creationSource: input.creationSource,
+    threadId: input.threadId,
+    runtimeMode: input.runtimeMode,
+    interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+    dispatchMode: "queue",
+    message: { messageId: input.messageId, role: "user", text: input.text, attachments: [] },
+  };
 }
 
 export interface InterruptThreadTurnInput extends ThreadCommandInput {

@@ -43,27 +43,85 @@ export function liveNotebook(storage: LiveStorage) {
       return fallback;
     }
   }
+  const listeners = new Set<() => void>();
+  function calls() {
+    return storage
+      .keys()
+      .filter(
+        (key) => key.startsWith(prefix) && (key.startsWith(callPrefix) || key.includes("/call/")),
+      )
+      .flatMap((key) => {
+        const call = read<LiveCallRecord | null>(key, null);
+        if (
+          !call ||
+          !Number.isFinite(call.started) ||
+          !Number.isFinite(call.ended) ||
+          !Array.isArray(call.usage) ||
+          !Array.isArray(call.transcript)
+        )
+          return [];
+        return [
+          {
+            ...call,
+            key,
+            thread: typeof call.thread === "string" ? call.thread : "",
+            usage: call.usage.filter((entry) => entry && typeof entry === "object"),
+            transcript: call.transcript.filter(
+              (line) =>
+                line &&
+                typeof line.text === "string" &&
+                (line.speaker === "user" || line.speaker === "model"),
+            ),
+          },
+        ];
+      })
+      .sort((a, b) => b.started - a.started);
+  }
+  let snapshot: ReturnType<typeof calls> | undefined;
+  function invalidateCalls() {
+    snapshot = undefined;
+    for (const listener of listeners) listener();
+  }
   return {
     preferences: (): LivePreferences => {
-      const saved = read<Partial<LivePreferences> | null>(prefsKey, null);
-      if (saved) return { ...defaultLivePreferences, ...saved };
-      const legacyKey = storage
-        .keys()
-        .filter((key) => key.startsWith(prefix) && key.endsWith("/preferences"))
-        .sort()[0];
-      return { ...defaultLivePreferences, ...(legacyKey ? read(legacyKey, {}) : {}) };
+      let saved = read<Partial<LivePreferences> | null>(prefsKey, null);
+      if (!saved) {
+        for (const key of storage
+          .keys()
+          .filter((key) => key.startsWith(prefix) && key.endsWith("/preferences"))
+          .sort()) {
+          saved = read(key, null);
+          if (saved) break;
+        }
+      }
+      return {
+        instructions: typeof saved?.instructions === "string" ? saved.instructions : "",
+        language: typeof saved?.language === "string" ? saved.language : "",
+        voice:
+          typeof saved?.voice === "string" && saved.voice
+            ? saved.voice
+            : defaultLivePreferences.voice,
+        thinking:
+          saved?.thinking && liveThinkingLevels.includes(saved.thinking)
+            ? saved.thinking
+            : defaultLivePreferences.thinking,
+        proactiveVideo: saved?.proactiveVideo === true,
+        interruptible: saved?.interruptible !== false,
+      };
     },
     savePreferences: (value: LivePreferences) => storage.write(prefsKey, JSON.stringify(value)),
-    saveCall: (value: LiveCallRecord) =>
-      storage.write(callPrefix + value.started, JSON.stringify(value)),
-    calls: () =>
-      storage
-        .keys()
-        .filter(
-          (key) => (key.startsWith(prefix) && key.includes("/call/")) || key.startsWith(callPrefix),
-        )
-        .flatMap((key) => read<LiveCallRecord | null>(key, null) ?? [])
-        .sort((a, b) => b.started - a.started),
+    saveCall: (value: LiveCallRecord) => {
+      storage.write(callPrefix + value.started, JSON.stringify(value));
+      invalidateCalls();
+    },
+    calls: () => (snapshot ??= calls()),
+    subscribeCalls: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    invalidateCalls,
   };
 }
 
@@ -137,11 +195,13 @@ export function formatLiveCost(cost: ReturnType<typeof liveCallTotals>["usd"]) {
 
 export function liveHistoryCost(calls: readonly LiveCallRecord[]) {
   const total = { min: 0, max: 0 };
+  let priced = 0;
   for (const call of calls) {
     const cost = liveCallTotals(call).usd;
-    if (!cost) return null;
+    if (!cost) continue;
+    priced++;
     total.min += cost.min;
     total.max += cost.max;
   }
-  return total;
+  return { usd: priced || !calls.length ? total : null, unpriced: calls.length - priced };
 }

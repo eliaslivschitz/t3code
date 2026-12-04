@@ -59,3 +59,5 @@ export {
   type VoiceTranscriptionOptions,
 } from "./transcription.ts";
 export * from "./geminiLiveHistory.ts";
+
+export { visibleLiveMessage, type LiveThreadReader } from "./geminiLiveVisibleThread.ts";

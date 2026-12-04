@@ -185,7 +185,8 @@ export interface ThreadComposerProps {
   readonly canSteerActiveTurn: boolean;
   readonly hidden: boolean;
   readonly editorRef?: RefObject<ComposerEditorHandle | null>;
-  readonly onLiveMessage?: (text: string) => Promise<void>;
+  readLiveThread?: import("@t3tools/client-runtime/voice-input").LiveThreadReader | undefined;
+  readonly onLiveMessage?: ((text: string) => Promise<void>) | undefined;
   readonly onChangeDraftMessage: (value: string) => void;
   readonly onPickDraftMedia: () => Promise<void>;
   readonly onPickDraftFiles: () => Promise<void>;
@@ -1108,6 +1109,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 {!isGeminiLiveIdle || (props.canOperateThread && !isVoiceInputPresented) ? (
                   <GeminiLiveComposerControl
                     thread={props.selectedThread.title}
+                    readLiveThread={props.readLiveThread}
                     onSendMessage={props.onLiveMessage}
                     call={geminiLive}
                     environmentId={props.environmentId}

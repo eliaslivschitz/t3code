@@ -5,6 +5,7 @@ import {
   liveNotebook,
   type LiveCallRecord,
 } from "./geminiLiveHistory.ts";
+import { visibleLiveMessage } from "./geminiLiveVisibleThread.ts";
 import { GEMINI_LIVE_MODEL } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import {
@@ -378,6 +379,19 @@ it("queues a requested message once, acknowledges its result and records the com
   expect(JSON.parse(socket.sent[1]!)).toMatchObject({
     toolResponse: { functionResponses: [{ id: "call", response: { success: true } }] },
   });
+  const refusal = Promise.withResolvers<void>();
+  send.mockReturnValueOnce(refusal.promise);
+  socket.receive({
+    toolCall: {
+      functionCalls: [{ id: "late-denial", name: "send_thread_message", args: { text: "second" } }],
+    },
+  });
+  expect(socket.sent).toHaveLength(2);
+  refusal.reject(new Error("permission revoked"));
+  await refusal.promise.catch(() => {});
+  expect(JSON.parse(socket.sent.at(-1)!)).toMatchObject({
+    toolResponse: { functionResponses: [{ id: "late-denial", response: { success: false } }] },
+  });
   socket.receive({
     serverContent: { outputTranscription: { text: "Queued." } },
     usageMetadata: {
@@ -396,6 +410,31 @@ it("queues a requested message once, acknowledges its result and records the com
     transcript: [{ speaker: "model", text: "Queued." }],
   });
   expect(liveCallTotals(records[0]!).usd?.min).toBeCloseTo(0.0002475, 9);
+});
+
+it("reports a rejected thread send to Gemini and keeps the call open", () => {
+  const { socket, session, onClose } = start({
+    live: {
+      onSendMessage: () => {
+        throw new Error("Thread permission revoked");
+      },
+    },
+  });
+  ready(session, socket);
+  socket.receive({
+    toolCall: {
+      functionCalls: [{ id: "denied", name: "send_thread_message", args: { text: "Send this" } }],
+    },
+  });
+  expect(onClose).not.toHaveBeenCalled();
+  expect(JSON.parse(socket.sent.at(-1)!)).toMatchObject({
+    toolResponse: {
+      functionResponses: [
+        { id: "denied", name: "send_thread_message", response: { success: false } },
+      ],
+    },
+  });
+  session.close();
 });
 
 it("estimates a price range when Gemini omits modality counts", () => {
@@ -475,6 +514,7 @@ it("combines earlier machine histories with new device calls and shares preferen
   };
   data.set("t3.gemini-live.a/call/1", JSON.stringify(call));
   data.set("t3.gemini-live.b/call/2", JSON.stringify({ ...call, started: 2 }));
+  data.set("t3.gemini-live.call/corrupt", "{}");
   const book = liveNotebook(storage);
   expect(book.preferences().voice).toBe("Kore");
   book.savePreferences({ ...book.preferences(), thinking: "HIGH" });
@@ -482,6 +522,107 @@ it("combines earlier machine histories with new device calls and shares preferen
   expect(liveNotebook(storage).preferences().thinking).toBe("HIGH");
   expect(book.calls().map((record) => record.started)).toEqual([3, 2, 1]);
   const cost = liveCallTotals(call).usd!;
-  expect(liveHistoryCost(book.calls())).toEqual({ min: cost.min * 3, max: cost.max * 3 });
-  expect(liveHistoryCost([{ ...call, usage: [] }])).toBeNull();
+  expect(liveHistoryCost(book.calls())).toEqual({
+    usd: { min: cost.min * 3, max: cost.max * 3 },
+    unpriced: 0,
+  });
+  expect(liveHistoryCost([call, { ...call, usage: [] }])).toEqual({ usd: cost, unpriced: 1 });
+  expect(liveHistoryCost([{ ...call, usage: [] }])).toEqual({ usd: null, unpriced: 1 });
+  const listener = vi.fn();
+  const unsubscribe = book.subscribeCalls(listener);
+  book.saveCall({ ...call, started: 4 });
+  expect(listener).toHaveBeenCalledTimes(1);
+  expect(book.calls()[0]?.started).toBe(4);
+  unsubscribe();
+});
+
+it("starts in the current thread with bounded recent context and searches the older visible rows", () => {
+  const rows = [
+    "user: early zebra decision",
+    ...Array.from({ length: 20 }, (_, i) => "assistant: " + i + "x".repeat(1300)),
+    "user: current question",
+  ];
+  const { socket, session } = start({
+    live: {
+      thread: "Release plan",
+      allowThreadSearch: true,
+      visibleThread: rows,
+      preferences: { ...defaultLivePreferences, instructions: "Respond in Hebrew." },
+    },
+  });
+  ready(session, socket);
+  const setup = JSON.parse(socket.sent[0]!).setup;
+  expect(setup.tools[0].functionDeclarations.map((tool: { name: string }) => tool.name)).toEqual([
+    "search_visible_thread",
+  ]);
+  expect(setup.systemInstruction.parts[0].text).toBe("Respond in Hebrew.");
+  const context = JSON.parse(setup.systemInstruction.parts.at(-1).text);
+  expect(context.title).toBe("Release plan");
+  expect(context.recent.at(-1)).toBe("user: current question");
+  expect(context.recent).not.toContain(rows[0]);
+  expect(context.recent.join("\n").length).toBeLessThanOrEqual(12000);
+  socket.receive({
+    toolCall: {
+      functionCalls: [
+        { id: "look", name: "search_visible_thread", args: { query: "EARLY zebra" } },
+      ],
+    },
+  });
+  expect(JSON.parse(socket.sent.at(-1)!).toolResponse.functionResponses[0].response).toEqual({
+    success: true,
+    matches: [rows[0]],
+  });
+  session.close();
+});
+
+it("keeps collapsed prompt bodies and context chip payloads outside the model's readable history", () => {
+  const message = {
+    role: "user",
+    text: "Visible heading\nprivate folded detail",
+    createdBy: "agent" as const,
+  };
+  expect(visibleLiveMessage(message, "preview")).toBe("Visible heading");
+  expect(
+    visibleLiveMessage(
+      { role: "assistant", text: "Open [report](https://example.com/private) <!--hidden-->" },
+      "open",
+    ),
+  ).toBe("Open report");
+  expect(visibleLiveMessage(message, "open")).toBe(message.text);
+  expect(
+    visibleLiveMessage(
+      { role: "user", text: 'Read this <t3_context version="1">provider metadata</t3_context>' },
+      "open",
+    ),
+  ).toBe("Read this");
+  expect(
+    visibleLiveMessage(
+      {
+        role: "assistant",
+        text: "Plan <details><summary>Notes</summary><details>nested</details>hidden</details>",
+      },
+      "unmeasured",
+    ),
+  ).toBe("Plan Notes");
+});
+
+it("keeps recent thread context without asking an older host for an ungranted search tool", () => {
+  const { socket, session } = start({
+    live: { thread: "Local title", visibleThread: ["user: visible request"] },
+  });
+  ready(session, socket);
+  const setup = JSON.parse(socket.sent[0]!).setup;
+  expect(setup.tools).toBeUndefined();
+  expect(JSON.parse(setup.systemInstruction.parts.at(-1).text).recent).toEqual([
+    "user: visible request",
+  ]);
+  socket.receive({
+    toolCall: {
+      functionCalls: [{ id: "look", name: "search_visible_thread", args: { query: "request" } }],
+    },
+  });
+  expect(JSON.parse(socket.sent.at(-1)!).toolResponse.functionResponses[0].response).toEqual({
+    success: false,
+  });
+  session.close();
 });

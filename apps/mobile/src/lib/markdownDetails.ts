@@ -105,3 +105,20 @@ export function splitMarkdownDetails(
   }
   return segments;
 }
+
+export function visibleMarkdownDetails(
+  markdown: string,
+  path: string,
+  expanded: ReadonlyMap<string, boolean>,
+  resolve: MessageResolver = m,
+): string {
+  return splitMarkdownDetails(markdown, resolve)
+    .map((block, index) => {
+      if (block.kind === "markdown") return block.markdown;
+      const key = path + "/" + index;
+      return (expanded.get(key) ?? block.open)
+        ? block.summary + "\n" + visibleMarkdownDetails(block.body, key, expanded, resolve)
+        : block.summary;
+    })
+    .join("\n");
+}

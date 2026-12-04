@@ -326,6 +326,7 @@ export interface ThreadDetailScreenProps {
     ) => Promise<boolean | "responded">,
     onWillEnqueue?: () => void,
   ) => Promise<MessageId | null>;
+  readonly onLiveMessage?: ((text: string) => Promise<void>) | undefined;
   /** Queues a standalone text command, such as `/goal clear`, without touching the draft. */
   readonly onSendCommand: (text: string) => Promise<MessageId | null>;
   readonly onReconnectEnvironment: () => void;
@@ -535,6 +536,8 @@ function ThreadDetailBody(
   const columnMetrics = useNativeColumnLayoutMetrics();
   const nativeMetrics = usesNativeWorkspaceColumns ? columnMetrics : screenMetrics;
   const controlInsets = deriveBottomControlInsets(nativeMetrics);
+  const liveThreadRef =
+    useRef<import("@t3tools/client-runtime/voice-input").LiveThreadReader>(null);
   const selectedThreadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
   const childThreadInputs = useChildThreadInputs({
     environmentId: props.environmentId,
@@ -1575,6 +1578,7 @@ function ThreadDetailBody(
             <WorkspaceMutationIdProvider threadRef={props.selectedThreadDetailRef}>
               <ColumnWidth width={columnWidth}>
                 <ThreadFeed
+                  liveThreadRef={liveThreadRef}
                   toolCallVisibility={toolCallVisibility}
                   environmentId={props.environmentId}
                   threadId={props.selectedThread.id}
@@ -1978,9 +1982,8 @@ function ThreadDetailBody(
                     <>
                       <ThreadComposer
                         key={selectedThreadKey}
-                        onLiveMessage={async (text) => {
-                          if (!(await props.onSendCommand(text))) throw new Error("Message was not queued");
-                        }}
+                        readLiveThread={() => liveThreadRef.current?.() ?? []}
+                        onLiveMessage={props.canOperateThread ? props.onLiveMessage : undefined}
                         isDraft={Boolean(props.draftMode)}
                         canOperateThread={props.canOperateThread}
                         reportedModelSelection={reportedModelSelection}

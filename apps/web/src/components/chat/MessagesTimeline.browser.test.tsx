@@ -1023,19 +1023,32 @@ describe("MessagesTimeline work rows", () => {
       expect(toggles, label).toHaveLength(0);
     }
 
+    const liveThreadRef = createRef<() => readonly string[]>();
     await using screen = await renderTimeline(
       searchRow({
         title: "Searched needle",
         pattern: "needle",
         results: [{ fileName: "src/a.ts", line: 3, preview: "const needle = 1;" }],
       }),
+      { liveThreadRef },
     );
+    expect(liveThreadRef.current?.().join(" ")).not.toContain("const needle = 1;");
     await click(screen.button(/Searched needle/));
     await vi.waitFor(() => expect(screen.text()).toContain("const needle = 1;"));
+    expect(liveThreadRef.current?.().join(" ")).toContain("const needle = 1;");
   });
 });
 
 describe("MessagesTimeline messages", () => {
+  it("provides the displayed conversation to the live thread reader", async () => {
+    const liveThreadRef = createRef<() => readonly string[]>();
+    await using screen = await renderTimeline([message("Visible reply", { role: "assistant" })], {
+      liveThreadRef,
+    });
+    await expect.element(screen.getByText("Visible reply", { exact: true })).toBeVisible();
+    expect(liveThreadRef.current?.()).toContain("assistant: Visible reply");
+  });
+
   it("shows the empty-response fallback when a whitespace-only reply finishes streaming", async () => {
     const props = baseProps();
     const timeline = (streaming: boolean) => (

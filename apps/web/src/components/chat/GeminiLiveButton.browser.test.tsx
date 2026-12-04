@@ -30,13 +30,23 @@ it("ends screen sharing independently and releases the call on navigation", asyn
   await press("Talk to Gemini Live");
   const callSignal = vi.mocked(openGeminiLive).mock.calls[0]![1];
   expect(shareGeminiScreen).not.toHaveBeenCalled();
-  const openOptions = () =>
-    act(() => {
-      screen
-        .getByRole("button", { name: "End Gemini Live call" })
-        .element()
-        .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  const callButton = screen.getByRole("button", { name: "End Gemini Live call" });
+  callButton
+    .element()
+    .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  expect(screen.getByRole("dialog").query()).toBeNull();
+  const openOptions = async () => {
+    const button = callButton.element() as HTMLButtonElement;
+    button.dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }),
+    );
+    await expect.element(screen.getByRole("dialog")).toBeVisible();
+    await act(() => {
+      button.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0 }));
+      button.click();
     });
+    expect(callSignal.aborted).toBe(false);
+  };
   await openOptions();
   await press("Share your screen with Gemini Live");
   const first = vi.mocked(shareGeminiScreen).mock.calls[0]![0];

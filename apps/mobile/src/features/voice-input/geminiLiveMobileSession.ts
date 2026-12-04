@@ -66,7 +66,8 @@ export type GeminiLiveMobileDependencies = {
     prepared: PreparedConnection,
     signal: AbortSignal,
     threadMessage: boolean,
-  ) => Promise<string>;
+    threadSearch: boolean,
+  ) => Promise<{ token: string; threadSearch?: boolean | undefined }>;
   readonly createProtocolSession: (
     options: GeminiLiveProtocolSessionOptions,
   ) => GeminiLiveProtocolSession;
@@ -189,13 +190,15 @@ export class GeminiLiveMobileSession {
         prepared,
         run.abort.signal,
         Boolean(options.onSendMessage),
+        Boolean(options.visibleThread),
       );
       if (!this.isCurrent(run)) return;
       await this.deps.prepareAudio();
       if (!this.isCurrent(run)) return;
       run.protocol = this.deps.createProtocolSession({
         ...options,
-        token: liveToken,
+        token: liveToken.token,
+        allowThreadSearch: liveToken.threadSearch === true,
         signal: run.abort.signal,
         onReady: () => this.handleReady(run),
         onAudioPcm16: (frame) => {
@@ -427,8 +430,8 @@ export function createGeminiLiveMobileSession(): GeminiLiveMobileSession {
     activateAudioSession: (token) => activateAudioSession(token),
     releaseAudioSession,
     keepAwake: () => keepScreenAwake(`gemini-live:${++keepAwakeSequence}`),
-    mintToken: async (prepared, signal, threadMessage) =>
-      (await runSpeech(mintGeminiLiveToken(prepared, threadMessage), signal)).token,
+    mintToken: async (prepared, signal, threadMessage, threadSearch) =>
+      runSpeech(mintGeminiLiveToken(prepared, threadMessage, threadSearch), signal),
     createProtocolSession: createGeminiLiveProtocolSession,
     prepareAudio: prepareLiveDuplexAudio,
     startAudio: startLiveDuplexAudio,

@@ -1,3 +1,4 @@
+import { useImperativeHandle } from "react";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
 import { ThreadSubagentGroup } from "./thread-subagent-group";
@@ -486,7 +487,21 @@ export function collapsedWorkLogHeight(
   );
 }
 
+type LiveWorkReaders = Map<string, () => string>;
+
+function LiveWorkText(props: { readers: LiveWorkReaders; id: string; read: () => string }) {
+  useImperativeHandle(
+    (read: (() => string) | null) => {
+      if (read) props.readers.set(props.id, read);
+      else props.readers.delete(props.id);
+    },
+    () => props.read,
+  );
+  return null;
+}
+
 interface ThreadWorkLogProps {
+  readonly liveReaders: LiveWorkReaders;
   readonly continuesWorkLog?: boolean | undefined;
   readonly activities: ReadonlyArray<ThreadFeedActivity>;
   readonly anchorKey: string;
@@ -512,6 +527,7 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
     <ThreadWorkLogRow
       key={row.id}
       row={row}
+      liveReaders={props.liveReaders}
       anchorKey={props.anchorKey}
       copied={props.copiedRowId === row.id}
       expanded={props.expandedRows[row.id] ?? false}
@@ -1262,6 +1278,23 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       className="overflow-hidden"
       {...(isFreshRow(row.createdAt) ? { entering: FadeIn.duration(200) } : {})}
     >
+      <LiveWorkText
+        readers={props.liveReaders}
+        id={row.id}
+        read={() =>
+          [
+            displayText,
+            answerPreview,
+            expanded ? (reasoning?.text ?? call?.command ?? fullDetail) : null,
+            ...(expanded ? (call?.args?.map(({ key, text }) => key + " " + text) ?? []) : []),
+            expanded ? call?.argsText : null,
+            expanded ? fetchedOutput : null,
+            failedExitCode == null ? null : "exit " + failedExitCode,
+          ]
+            .filter(Boolean)
+            .join("\n")
+        }
+      />
       <WorkLogPressable
         trailing={
           readRef && readTitle ? (

@@ -1,3 +1,5 @@
+import { readLiveTimelineRows } from "./liveTimelineText";
+import type { LiveThreadReader } from "@t3tools/client-runtime/voice-input";
 import { T, useGT, useMessages, Var } from "gt-react";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import type { ThreadRunSummary } from "@t3tools/client-runtime/state/models";
@@ -47,6 +49,7 @@ import {
   use,
   useContext,
   useLayoutEffect,
+  useImperativeHandle,
   useEffect,
   useEffectEvent,
   useRef,
@@ -242,6 +245,7 @@ export interface MessagesTimelineHistoryControls {
 }
 
 interface MessagesTimelineProps {
+  liveThreadRef?: React.Ref<LiveThreadReader> | undefined;
   pendingApprovals?: ReadonlyArray<PendingApproval>;
   heldApprovalRequestIds?: ReadonlySet<string> | undefined;
   respondingRequestIds?: TimelineRowSharedState["respondingRequestIds"];
@@ -373,6 +377,7 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
 }
 
 const ConversationTimeline = memo(function ConversationTimeline({
+  liveThreadRef,
   pendingApprovals = EMPTY_PENDING_APPROVALS,
   heldApprovalRequestIds,
   respondingRequestIds = EMPTY_RESPONDING_REQUEST_IDS,
@@ -800,6 +805,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
 
   const [timelineViewportElement, setTimelineViewportElement] = useState<HTMLDivElement | null>(
     null,
+  );
+  useImperativeHandle(
+    liveThreadRef,
+    () => () => readLiveTimelineRows(rows, timelineViewportElement, workflowOpening),
   );
   const {
     target: readyCitationRequest,

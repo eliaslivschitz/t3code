@@ -6,36 +6,41 @@ import {
   liveHistoryCost,
   liveThinkingLevels,
   type LivePreferences,
+  type LiveCallRecord,
 } from "@t3tools/client-runtime/voice-input";
-import { useState, useEffect } from "react";
-import { useAtomValue } from "@effect/atom-react";
+import { useState, useEffect, useSyncExternalStore, useRef } from "react";
+
 import * as Option from "effect/Option";
 import type { GeminiLiveVoice } from "@t3tools/contracts";
-import { environmentSession } from "../../state/session";
+import { usePreparedConnection } from "../../state/session";
 import { runSpeech } from "../voice-input/voiceDestination";
 import { mobileLiveNotebook } from "../voice-input/geminiLiveNotebook";
-import { Switch, TextInput, View } from "react-native";
+import { LegendList } from "@legendapp/list/react-native";
+import { NativeScrollView } from "../../native/NativeScrollViewMarker";
+import { View, type TextInputInstance } from "react-native";
 import { useGT } from "gt-react-native";
-import { Button } from "../../components/ui/Button";
-import { AppText as Text } from "../../components/ui/AppText";
-import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
+import { ListRow } from "../../components/ui/ListRow";
+import { ListRowLayout } from "../../components/ui/ListRowLayout";
+import { ListToggleRow } from "../../components/ui/ListToggleRow";
+import { SearchField } from "../../components/ui/SearchField";
 import { Sheet } from "../../components/ui/Sheet";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
-import { ListActionRow } from "../../components/ui/ListActionRow";
+
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useEnvironments } from "../../state/environments";
-import { EnvironmentId as Id } from "@t3tools/contracts";
 
 export function GeminiLiveSettings() {
   const { environments } = useEnvironments();
-  const environment = environments[0]?.environmentId ?? Id.make("local");
+  const environment =
+    environments.find((e) => e.connection.phase === "connected")?.environmentId ?? null;
   const gt = useGT();
   const book = mobileLiveNotebook();
   const [prefs, setPrefs] = useState(book.preferences);
-  const [calls] = useState(book.calls);
-  const prepared = useAtomValue(environmentSession.preparedConnectionValueAtom(environment));
+  const calls = useSyncExternalStore(book.subscribeCalls, book.calls);
+  const prepared = usePreparedConnection(environment);
   const [voices, setVoices] = useState<readonly GeminiLiveVoice[]>([]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads Google's current voice catalog from the paired environment while the dialog is open
   useEffect(() => {
@@ -55,10 +60,23 @@ export function GeminiLiveSettings() {
         name,
         language: "",
       }));
-  const [query, setQuery] = useState<string | null>(null);
-  const [expanded, setExpanded] = useState<number | null>(null);
-  const [showContext, setShowContext] = useState(false);
-  const context = buildGeminiLiveContext(prefs, true, true).setup;
+  const [panel, setPanel] = useState<
+    "voice" | "language" | "instructions" | "thinking" | "context" | null
+  >(null);
+  const [query, setQuery] = useState("");
+  const searchRef = useRef<TextInputInstance | null>(null);
+  const total = liveHistoryCost(calls);
+  const levels = { MINIMAL: gt`Minimal`, LOW: gt`Low`, MEDIUM: gt`Medium`, HIGH: gt`High` };
+  const panelTitles = {
+    voice: gt`Voice`,
+    language: gt`Language code`,
+    instructions: gt`Custom instructions`,
+    thinking: gt`Thinking level`,
+    context: gt`Call startup context`,
+  };
+  const [expanded, setExpanded] = useState<LiveCallRecord | null>(null);
+
+  const context = buildGeminiLiveContext(prefs, true, true, true).setup;
   function change(patch: Partial<LivePreferences>) {
     const next = { ...prefs, ...patch };
     book.savePreferences(next);
@@ -68,156 +86,257 @@ export function GeminiLiveSettings() {
     <SettingsScreen title={gt`Gemini Live`}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
-        contentContainerClassName="gap-4 px-5 pt-4 pb-12"
+        contentContainerClassName="gap-5 px-5 pt-4 pb-12"
       >
-        <SettingsSection title={gt`Voice`} footer={gt`Changes apply to your next call.`}>
-          <ListActionRow label={gt`Voice`} detail={prefs.voice} onPress={() => setQuery("")} />
-          <View className="gap-3 p-4">
-            {query !== null && (
-              <Sheet title={gt`Choose voice`} onClose={() => setQuery(null)}>
-                <ScrollView
-                  contentContainerClassName="gap-2 p-4"
-                  keyboardShouldPersistTaps="handled"
-                >
-                  <TextInput
-                    accessibilityLabel={gt`Search voices`}
-                    placeholder={gt`Search voices`}
-                    value={query}
-                    onChangeText={setQuery}
-                    className="rounded-lg bg-subtle-strong p-3 text-foreground"
-                  />
-                  {catalog
-                    .filter((v) =>
-                      (v.name + " " + v.id + " " + v.language)
-                        .toLowerCase()
-                        .includes(query.toLowerCase()),
-                    )
-                    .slice(0, 40)
-                    .map((v) => (
-                      <ListChoiceRow
-                        key={v.id}
-                        label={v.name + " " + v.language}
-                        selected={prefs.voice === v.id}
-                        onPress={() => {
-                          change({ voice: v.id });
-                          setQuery(null);
-                        }}
-                      />
-                    ))}
-                </ScrollView>
-              </Sheet>
-            )}
-            <Text>{gt`Language code`}</Text>
-            <TextInput
-              className="rounded-lg bg-subtle-strong p-3 text-foreground"
-              accessibilityLabel={gt`Language code`}
-              placeholder={"he-IL"}
-              value={prefs.language}
-              onChangeText={(language) => change({ language })}
-            />
-          </View>
+        <SettingsSection title={gt`Voice`}>
+          <ListRow
+            icon="mic"
+            label={gt`Voice`}
+            detail={prefs.voice}
+            onPress={() => {
+              setQuery("");
+              setPanel("voice");
+            }}
+          />
+          <ListRow
+            icon="globe"
+            label={gt`Language`}
+            detail={prefs.language || gt`Automatic`}
+            onPress={() => setPanel("language")}
+          />
         </SettingsSection>
-        <SettingsSection title={gt`Gemini Live`}>
-          <View className="gap-4 p-4">
-            <View className="flex-row items-center justify-between">
-              <Text>{gt`Proactive vision`}</Text>
-              <Switch
-                accessibilityLabel={gt`Proactive vision`}
-                value={prefs.proactiveVideo}
-                onValueChange={(v) => change({ proactiveVideo: v })}
-              />
-            </View>
-            <Text>{gt`Thinking level`}</Text>
-            <SegmentedControl
-              options={liveThinkingLevels.map((value) => ({
-                value,
-                label: value[0] + value.slice(1).toLowerCase(),
-              }))}
-              selected={prefs.thinking}
-              onSelect={(thinking) => change({ thinking })}
-            />
-
-            <View className="flex-row items-center justify-between">
-              <Text>{gt`Interrupt Gemini when I speak`}</Text>
-              <Switch
-                accessibilityLabel={gt`Interrupt Gemini when I speak`}
-                value={prefs.interruptible}
-                onValueChange={(interruptible) => change({ interruptible })}
-              />
-            </View>
-            <Text>{gt`Custom instructions`}</Text>
-            <TextInput
-              className="rounded-lg bg-subtle-strong p-3 text-foreground"
-              accessibilityLabel={gt`Custom instructions`}
-              value={prefs.instructions}
-              onChangeText={(instructions) => change({ instructions })}
-              multiline
-            />
-          </View>
-        </SettingsSection>
-        <SettingsSection title={gt`Call startup context`}>
-          <View className="gap-3 p-4">
-            <Text>
-              {gt`Tools in a writable thread`}{" "}
-              {context.tools
-                ?.flatMap((group) => group.functionDeclarations.map((tool) => tool.name))
-                .join(", ")}
-            </Text>
-            <Text>{gt`MCP servers: none attached to Gemini Live.`}</Text>
-            <Text>{gt`Earlier thread messages are not included in the call.`}</Text>
-            <Button
-              label={showContext ? gt`Hide setup details` : gt`Show setup details`}
-              onPress={() => setShowContext(!showContext)}
-            />
-            {showContext && <Text selectable>{JSON.stringify(context, null, 2)}</Text>}
-          </View>
+        <SettingsSection title={gt`Conversation`} footer={gt`Changes apply to your next call.`}>
+          <ListRow
+            label={gt`Thinking level`}
+            detail={levels[prefs.thinking]}
+            onPress={() => setPanel("thinking")}
+          />
+          <ListToggleRow
+            label={gt`Proactive vision`}
+            value={prefs.proactiveVideo}
+            onValueChange={(proactiveVideo) => change({ proactiveVideo })}
+          />
+          <ListToggleRow
+            label={gt`Interrupt Gemini when I speak`}
+            value={prefs.interruptible}
+            onValueChange={(interruptible) => change({ interruptible })}
+          />
+          <ListRow
+            label={gt`Custom instructions`}
+            {...(prefs.instructions && { detail: prefs.instructions })}
+            onPress={() => setPanel("instructions")}
+          />
+          <ListRow label={gt`Call startup context`} onPress={() => setPanel("context")} />
         </SettingsSection>
         <SettingsSection title={gt`Call history on this device`}>
-          <Text className="px-4 py-3 font-t3-medium">
-            {gt`Estimated paid-tier cost`} · {formatLiveCost(liveHistoryCost(calls))}
-          </Text>
-          {calls.length === 0 && <Text>{gt`No calls recorded yet.`}</Text>}
-          {calls.map((call) => {
-            const totals = liveCallTotals(call);
-            return (
-              <View key={call.started} className="gap-2">
-                <ListActionRow
-                  label={new Date(call.started).toLocaleString()}
-                  detail={formatLiveCost(totals.usd)}
-                  onPress={() => setExpanded(call.started)}
-                />
-                {expanded === call.started && (
-                  <Sheet
-                    title={new Date(call.started).toLocaleString()}
-                    onClose={() => setExpanded(null)}
-                  >
-                    <ScrollView contentContainerClassName="gap-3 p-5">
-                      <Text>
-                        {call.thread} · {Math.round((call.ended - call.started) / 1000)}s
-                      </Text>
-                      <Text>
-                        {gt`Tokens`} · {call.usage.length ? totals.total : "-"} ·{" "}
-                        {gt`Estimated paid-tier cost`} · {formatLiveCost(totals.usd)}
-                      </Text>
-                      <Text>
-                        {gt`Input tokens`} {totals.input} / {gt`Output tokens`} {totals.output} /{" "}
-                        {gt`Thinking tokens`} {totals.thinking}
-                      </Text>
-                      {call.transcript.map((line, i) => (
-                        // oxlint-disable-next-line react/no-array-index-key -- completed transcripts are immutable and repeated utterances are distinct
-                        <Text key={line.speaker + i}>
-                          {line.speaker === "user" ? gt`You` : gt`Gemini Live`} · {line.text}
-                        </Text>
-                      ))}
-                      <Text selectable>{JSON.stringify(call.usage, null, 2)}</Text>
-                    </ScrollView>
-                  </Sheet>
-                )}
-              </View>
-            );
-          })}
+          <ListRowLayout
+            label={gt`Estimated paid-tier cost`}
+            detail={formatLiveCost(total.usd)}
+            {...(total.unpriced
+              ? { description: gt`Calls without a price: ${{ count: total.unpriced }}` }
+              : {})}
+          />
+          {calls.length === 0 && (
+            <Text
+              className="px-4 pb-4 text-foreground-muted"
+              textRole="footnote"
+            >{gt`No calls recorded yet.`}</Text>
+          )}
+          {calls.map((call) => (
+            <ListRow
+              key={call.key}
+              label={new Date(call.started).toLocaleString()}
+              detail={formatLiveCost(liveCallTotals(call).usd)}
+              onPress={() => setExpanded(call)}
+            />
+          ))}
         </SettingsSection>
       </ScrollView>
+      {panel === "voice" && (
+        <Sheet title={panelTitles.voice} onClose={() => setPanel(null)}>
+          <LegendList
+            renderScrollComponent={NativeScrollView}
+            className="flex-1"
+            estimatedItemSize={58}
+            extraData={prefs}
+            recycleItems
+            contentInsetAdjustmentBehavior="automatic"
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 40 }}
+            data={catalog.filter((v) =>
+              [v.name, v.id, v.language]
+                .join(" ")
+                .toLowerCase()
+                .includes(query.trim().toLowerCase()),
+            )}
+            keyExtractor={(v) => v.id}
+            ListHeaderComponent={
+              <View className="mb-3 flex-row">
+                <SearchField
+                  inputRef={searchRef}
+                  autoFocus={false}
+                  value={query}
+                  onChangeText={setQuery}
+                  accessibilityLabel={gt`Search voices`}
+                  placeholder={gt`Search voices`}
+                  clearAccessibilityLabel={gt`Clear search`}
+                />
+              </View>
+            }
+            ListEmptyComponent={
+              <Text
+                textRole="footnote"
+                className="px-4 py-3 text-foreground-muted"
+              >{gt`No results`}</Text>
+            }
+            renderItem={({ item }) => (
+              <ListChoiceRow
+                label={item.name}
+                {...(item.language ? { description: item.language } : {})}
+                selected={prefs.voice === item.id}
+                onPress={() => {
+                  change({ voice: item.id });
+                  setPanel(null);
+                }}
+              />
+            )}
+          />
+        </Sheet>
+      )}
+      {panel !== null && panel !== "voice" && (
+        <Sheet title={panelTitles[panel]} onClose={() => setPanel(null)}>
+          <ScrollView
+            contentInsetAdjustmentBehavior="automatic"
+            contentContainerClassName="gap-3 px-5 pt-4 pb-10"
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+          >
+            {panel === "thinking" && (
+              <SettingsSection>
+                {liveThinkingLevels.map((level) => (
+                  <ListChoiceRow
+                    key={level}
+                    label={levels[level]}
+                    selected={prefs.thinking === level}
+                    onPress={() => {
+                      change({ thinking: level });
+                      setPanel(null);
+                    }}
+                  />
+                ))}
+              </SettingsSection>
+            )}
+            {panel === "language" && (
+              <AppTextInput
+                accessibilityLabel={panelTitles.language}
+                autoCapitalize="none"
+                autoCorrect={false}
+                placeholder="he-IL"
+                value={prefs.language}
+                onChangeText={(language) => change({ language })}
+              />
+            )}
+            {panel === "instructions" && (
+              <AppTextInput
+                accessibilityLabel={panelTitles.instructions}
+                multiline
+                textAlignVertical="top"
+                className="min-h-32"
+                value={prefs.instructions}
+                onChangeText={(instructions) => change({ instructions })}
+              />
+            )}
+            {panel === "context" && (
+              <SettingsSection>
+                <ListRowLayout
+                  label={gt`Thread context`}
+                  description={gt`Recent visible messages are included. Gemini can search earlier visible messages in this thread.`}
+                />
+                <ListRowLayout
+                  label={gt`Tools in a writable thread`}
+                  description={
+                    context.tools
+                      ?.flatMap((group) => group.functionDeclarations.map((tool) => tool.name))
+                      .join(", ") ?? ""
+                  }
+                />
+                <ListRowLayout label={gt`MCP servers`} detail={gt`None`} />
+                <SetupDetails value={context} />
+              </SettingsSection>
+            )}
+          </ScrollView>
+        </Sheet>
+      )}
+      {expanded && <HistoryDetails call={expanded} onClose={() => setExpanded(null)} />}
     </SettingsScreen>
+  );
+}
+
+function SetupDetails({ value }: { value: unknown }) {
+  const gt = useGT();
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <ListRow
+        label={open ? gt`Hide setup details` : gt`Show setup details`}
+        onPress={() => setOpen(!open)}
+      />
+      {open && (
+        <Text selectable className="px-4 pb-4 font-mono text-xs">
+          {JSON.stringify(value, null, 2)}
+        </Text>
+      )}
+    </>
+  );
+}
+
+function HistoryDetails({ call, onClose }: { call: LiveCallRecord; onClose: () => void }) {
+  const gt = useGT();
+  const totals = liveCallTotals(call);
+  const [raw, setRaw] = useState(false);
+  return (
+    <Sheet title={new Date(call.started).toLocaleString()} onClose={onClose}>
+      <ScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerClassName="gap-4 px-5 pt-4 pb-12"
+      >
+        <SettingsSection>
+          {call.thread && <ListRowLayout label={gt`Thread`} detail={call.thread} />}
+          <ListRowLayout
+            label={gt`Duration`}
+            detail={Math.round((call.ended - call.started) / 1000) + "s"}
+          />
+          {call.failed && <ListRowLayout label={gt`Status`} detail={gt`Failed`} />}
+          <ListRowLayout label={gt`Estimated paid-tier cost`} detail={formatLiveCost(totals.usd)} />
+        </SettingsSection>
+        {call.usage.length > 0 && (
+          <SettingsSection title={gt`Tokens`}>
+            <ListRowLayout label={gt`Total`} detail={totals.total.toLocaleString()} />
+            <ListRowLayout label={gt`Input tokens`} detail={totals.input.toLocaleString()} />
+            <ListRowLayout label={gt`Output tokens`} detail={totals.output.toLocaleString()} />
+            <ListRowLayout label={gt`Thinking tokens`} detail={totals.thinking.toLocaleString()} />
+            <ListRow label={gt`Usage details`} onPress={() => setRaw(!raw)} />
+            {raw && (
+              <Text selectable className="px-4 pb-4 font-mono text-xs">
+                {JSON.stringify(call.usage, null, 2)}
+              </Text>
+            )}
+          </SettingsSection>
+        )}
+        {call.transcript.length > 0 && (
+          <SettingsSection title={gt`Transcript`}>
+            {call.transcript.map((line, i) => (
+              // oxlint-disable-next-line react/no-array-index-key -- completed transcripts are immutable
+              <View key={i} className="gap-1 px-4 py-3">
+                <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
+                  {line.speaker === "user" ? gt`You` : gt`Gemini Live`}
+                </Text>
+                <Text selectable>{line.text}</Text>
+              </View>
+            ))}
+          </SettingsSection>
+        )}
+      </ScrollView>
+    </Sheet>
   );
 }

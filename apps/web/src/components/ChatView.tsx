@@ -183,7 +183,8 @@ import {
 } from "../session-logic";
 import { type LegendListRef } from "@legendapp/list/react";
 import { useWorkspaceRevision } from "../hooks/useWorkspaceRevision";
-import { DEFAULT_INTERACTION_MODE, type ChatMessage } from "../types";
+import type { ChatMessage } from "../types";
+import { standaloneThreadMessage } from "@t3tools/client-runtime/operations";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { useTheme } from "../hooks/useTheme";
 import { copyThreadReference } from "../lib/copyThreadReference";
@@ -1780,6 +1781,8 @@ export default function ChatView(props: ChatViewProps) {
     entry.kind === "message" ? [entry.message] : [],
   );
   const timelineEmpty = timelineEntries.length === 0 && !hasStreamedTimelineRows;
+  const liveThreadRef =
+    useRef<import("@t3tools/client-runtime/voice-input").LiveThreadReader>(null);
   const displayedTimelineKey = activeThreadKey ?? routeThreadKey;
   const displayedThreadRef = parseScopedThreadKey(displayedTimelineKey);
   const {
@@ -2106,13 +2109,13 @@ export default function ChatView(props: ChatViewProps) {
     }
     const result = await startThreadTurn({
       environmentId,
-      input: {
+      input: standaloneThreadMessage({
+        creationSource: "web",
         threadId: activeThreadId,
-        message: { messageId: newMessageId(), role: "user", text, attachments: [] },
+        messageId: newMessageId(),
         runtimeMode,
-        interactionMode: DEFAULT_INTERACTION_MODE,
-        dispatchMode: "queue",
-      },
+        text,
+      }),
     });
     if (result._tag === "Failure") {
       const error = squashAtomCommandFailure(result);
@@ -3759,6 +3762,7 @@ export default function ChatView(props: ChatViewProps) {
             >
               <WorkspaceMutationIdContext value={workspaceMutationId}>
                 <ThreadTimeline
+                  liveThreadRef={liveThreadRef}
                   pendingApprovals={pendingApprovals}
                   heldApprovalRequestIds={heldApprovalRequestIds}
                   respondingRequestIds={respondingRequestIds}
@@ -3966,7 +3970,10 @@ export default function ChatView(props: ChatViewProps) {
                             ) : null}
                             {!composerMounted ? null : (
                               <ChatComposer
-                                onLiveMessage={isServerThread ? sendAppMessageStable : undefined}
+                                readLiveThread={() => liveThreadRef.current?.() ?? []}
+                                onLiveMessage={
+                                  isServerThread && canOperateThread ? sendAppMessage : undefined
+                                }
                                 canOperateThread={canOperateThread}
                                 reportedModelSelection={reportedModelSelection}
                                 multipleModelSelections={multipleModelSelections}

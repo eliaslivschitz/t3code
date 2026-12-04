@@ -17,6 +17,8 @@ const isTallEnoughToFold = (height: number) => height >= FOLDED_HEIGHT * 2;
 
 export function CollapsibleUserMessageBody(props: {
   readonly collapsible: boolean;
+  readonly messageId: string;
+  readonly measuredFolds: Map<string, boolean>;
   readonly expanded: boolean;
   readonly onToggle: () => void;
   readonly bubbleColor: ColorValue;
@@ -32,6 +34,10 @@ export function CollapsibleUserMessageBody(props: {
   }, []);
   const canCollapse = props.collapsible && tallEnough;
   const collapsed = canCollapse && !props.expanded;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- preserve the measured fold for the call-start reader, including after list virtualization
+  useLayoutEffect(() => {
+    props.measuredFolds.set(props.messageId, collapsed);
+  }, [props.measuredFolds, props.messageId, collapsed]);
 
   return (
     <View>

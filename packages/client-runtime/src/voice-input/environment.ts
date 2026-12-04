@@ -81,8 +81,15 @@ export const getEnvironmentHexStatus = (prepared: PreparedConnection) =>
     run: ({ client, headers }) => client.hexStatus({ headers }),
   });
 
-export const mintGeminiLiveToken = (prepared: PreparedConnection, threadMessage = false) => {
-  const query = threadMessage ? { threadMessage: "1" as const } : {};
+export const mintGeminiLiveToken = (
+  prepared: PreparedConnection,
+  threadMessage = false,
+  threadSearch = false,
+) => {
+  const query = {
+    ...(threadMessage && { threadMessage: "1" as const }),
+    ...(threadSearch && { threadSearch: "1" as const }),
+  };
   return request({
     group: "voice",
     prepared,

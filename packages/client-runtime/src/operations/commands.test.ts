@@ -51,6 +51,7 @@ import {
   promoteQueuedRun,
   revertThreadCheckpoint,
   resumeThreadQueue,
+  standaloneThreadMessage,
   startThreadTurn,
 } from "./commands.ts";
 
@@ -307,6 +308,35 @@ describe("V2 environment commands", () => {
           branch: "feature",
         },
       });
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect("dispatches standalone Live messages to the originating thread on mobile and web", () =>
+    Effect.gen(function* () {
+      const commands: OrchestrationV2Command[] = [];
+      const supervisor = yield* makeSupervisor({ commands, projects: [] });
+      for (const creationSource of ["mobile", "web"] as const) {
+        const messageId = MessageId.make("voice-" + creationSource);
+        const receipt = yield* startThreadTurn(
+          standaloneThreadMessage({
+            threadId: v2ThreadId,
+            runtimeMode: "full-access",
+            creationSource,
+            messageId,
+            text: "Add the review note",
+          }),
+        ).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+        expect(receipt).toMatchObject({ sequence: commands.length });
+        expect(commands.at(-1)).toMatchObject({
+          type: "message.dispatch",
+          threadId: v2ThreadId,
+          createdBy: "user",
+          creationSource,
+          text: "Add the review note",
+          messageId,
+          dispatchMode: { type: "queue_after_active" },
+        });
+      }
     }).pipe(Effect.provide(layerTestRandom)),
   );
 

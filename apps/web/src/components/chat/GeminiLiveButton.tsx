@@ -3,7 +3,7 @@ import { useGT } from "gt-react";
 import { PhoneIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { openGeminiLive, shareGeminiScreen } from "~/speech/geminiLive";
-import { webLiveNotebook } from "../settings/GeminiLiveSettings";
+import { webLiveNotebook } from "../../speech/geminiLiveNotebook";
 import { Dialog, DialogHeader, DialogTitle, DialogPanel, DialogPopup } from "../ui/dialog";
 import { Button } from "../ui/button";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
@@ -16,10 +16,12 @@ export function GeminiLiveButton({
   disabled = false,
   onPhaseChange,
   thread = "",
+  readLiveThread,
   onSendMessage,
 }: {
   prepared: PreparedConnection;
   thread?: string;
+  readLiveThread?: import("@t3tools/client-runtime/voice-input").LiveThreadReader | undefined;
   onSendMessage?: ((text: string) => Promise<void>) | undefined;
   disabled?: boolean;
   onPhaseChange?: (phase: GeminiLivePhase) => void;
@@ -93,6 +95,7 @@ export function GeminiLiveButton({
         () => setPhase("active"),
         {
           thread,
+          visibleThread: readLiveThread?.(),
           preferences: book.preferences(),
           onRecord: book.saveCall,
           onSendMessage,
@@ -146,13 +149,6 @@ export function GeminiLiveButton({
         title={phase === "active" ? label + " · " + gt`Hold for Gemini Live options` : label}
         aria-label={label}
         aria-haspopup={phase === "active" ? "dialog" : undefined}
-        onContextMenu={(e) => {
-          if (phase !== "active") return;
-          e.preventDefault();
-          clearTimeout(hold.current);
-          held.current = true;
-          setPanel("options");
-        }}
         onPointerDown={(e) => {
           held.current = false;
           if (phase === "active" && e.button === 0)

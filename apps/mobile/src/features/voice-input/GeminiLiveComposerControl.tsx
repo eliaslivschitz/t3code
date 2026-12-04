@@ -106,6 +106,9 @@ export function GeminiLiveComposerControl(props: {
   readonly call: GeminiLiveCall;
   readonly environmentId: EnvironmentId;
   readonly thread: string;
+  readonly readLiveThread?:
+    | import("@t3tools/client-runtime/voice-input").LiveThreadReader
+    | undefined;
   readonly onSendMessage?: ((text: string) => Promise<void>) | undefined;
   readonly size?: "regular" | "large";
   readonly disabled?: boolean;
@@ -153,6 +156,7 @@ export function GeminiLiveComposerControl(props: {
         }
         void session.start(prepared.value, {
           thread: props.thread,
+          visibleThread: props.readLiveThread?.(),
           preferences: book.preferences(),
           onRecord: book.saveCall,
           onSendMessage: props.onSendMessage,

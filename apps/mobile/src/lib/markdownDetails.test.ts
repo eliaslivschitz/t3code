@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { splitMarkdownDetails } from "./markdownDetails";
+import { splitMarkdownDetails, visibleMarkdownDetails } from "./markdownDetails";
 import {
   markdownForNativeParsing,
   markdownReferenceDefinitions,
@@ -185,4 +185,16 @@ describe("withReferenceDefinitions", () => {
       "Plain text.",
     );
   });
+});
+
+it("exposes exactly the opened disclosures to the Live call, including nested folds", () => {
+  const markdown =
+    "<details><summary>Outer</summary>Visible\n\n<details open><summary>Nested</summary>Private</details>\n</details>";
+  const folds = new Map<string, boolean>();
+  expect(visibleMarkdownDetails(markdown, "message", folds)).toBe("Outer");
+  folds.set("message/0", true);
+  expect(visibleMarkdownDetails(markdown, "message", folds)).toContain("Private");
+  folds.set("message/0/1", false);
+  expect(visibleMarkdownDetails(markdown, "message", folds)).toContain("Nested");
+  expect(visibleMarkdownDetails(markdown, "message", folds)).not.toContain("Private");
 });

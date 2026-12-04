@@ -874,6 +874,21 @@ export const GEMINI_LIVE_THREAD_TOOLS = [
   },
 ] as const;
 
+const searchVisibleThread = {
+  name: "search_visible_thread",
+  description:
+    "Search the readable rows of the current thread as they appeared at the start of this call. Use this for earlier discussion before asking the user to repeat it.",
+  parameters: { type: "OBJECT", properties: { query: { type: "STRING" } }, required: ["query"] },
+} as const;
+
+export function geminiLiveThreadTools(send: boolean, search: boolean) {
+  const functionDeclarations = [
+    ...(send ? GEMINI_LIVE_THREAD_TOOLS[0].functionDeclarations : []),
+    ...(search ? [searchVisibleThread] : []),
+  ];
+  return functionDeclarations.length ? [{ functionDeclarations }] : undefined;
+}
+
 export const GEMINI_LIVE_MODEL = "models/gemini-4-live";
 
 export const GeminiLiveVoice = Schema.Struct({
@@ -893,9 +908,15 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
   )
   .add(
     HttpApiEndpoint.post("geminiLiveToken", "/api/voice/gemini/live-token", {
-      query: { threadMessage: Schema.optionalKey(Schema.Literal("1")) },
+      query: {
+        threadMessage: Schema.optionalKey(Schema.Literal("1")),
+        threadSearch: Schema.optionalKey(Schema.Literal("1")),
+      },
       headers: OptionalBearerHeaders,
-      success: Schema.Struct({ token: Schema.String }),
+      success: Schema.Struct({
+        token: Schema.String,
+        threadSearch: Schema.optionalKey(Schema.Boolean),
+      }),
       error: EnvironmentScopedOperationErrors,
     }).middleware(EnvironmentAuthenticatedAuth),
   )

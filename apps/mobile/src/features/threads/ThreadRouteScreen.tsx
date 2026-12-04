@@ -1,3 +1,4 @@
+import { standaloneThreadMessage } from "@t3tools/client-runtime/operations";
 import * as Dialog from "../../components/ui/Dialog";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useRememberThreadProject } from "./useRememberThreadProject";
@@ -1444,6 +1445,23 @@ function ThreadRouteContent(
         onResumeQueue={composer.canResume && missingWorkspace === null ? handleResumeQueue : null}
         onSendMessage={composer.onSendMessage}
         offersSideChat={composer.sideChatUnavailableReason === null}
+        onLiveMessage={
+          selectedThreadCreation === null && !missingWorkspace
+            ? async (text) => {
+                const result = await continueThreadRun({
+                  environmentId: selectedThread.environmentId,
+                  input: standaloneThreadMessage({
+                    creationSource: "mobile",
+                    threadId: selectedThread.id,
+                    messageId: MessageId.make(uuidv4()),
+                    runtimeMode: selectedThread.runtimeMode,
+                    text,
+                  }),
+                });
+                if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+              }
+            : undefined
+        }
         onSendCommand={composer.onSendCommand}
         onReconnectEnvironment={handleReconnectEnvironment}
         canSwitchThreadProvider={composer.canSwitchThreadProvider}
