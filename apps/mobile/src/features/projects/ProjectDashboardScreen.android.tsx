@@ -7,6 +7,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Platform, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
+import type { AppBarProps } from "../../components/ui/AppBar.types";
+import { useProjectDirectoryToolbar } from "./useProjectDirectoryToolbar";
 import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
@@ -66,10 +68,12 @@ const source = { html: projectDashboardHtml, baseUrl: projectPageOrigin + "/" };
 function ProjectWebView({
   page,
   title,
+  toolbar,
   onAction,
 }: {
   page: ProjectPage;
   title: string;
+  toolbar?: Pick<AppBarProps, "menus" | "search"> | undefined;
   onAction: (action: ProjectPageAction) => void;
 }) {
   const locale = useLocale();
@@ -107,7 +111,7 @@ function ProjectWebView({
     if (documentReady.current) update();
   }, [update]);
   return (
-    <SettingsScreen title={title}>
+    <SettingsScreen title={title} {...toolbar}>
       <WebView<object>
         key={generation}
         ref={ref}
@@ -144,7 +148,8 @@ function ProjectWebView({
 
 export function ProjectDirectoryScreen() {
   const gt = useGT();
-  const m = useMessages();
+  const labels = projectDashboardLabels(useMessages());
+  const { query, sort, menus, search } = useProjectDirectoryToolbar(labels);
   const navigation = useNavigation();
   const projects = useProjects();
   const { environments, state } = useWorkspaceState();
@@ -196,7 +201,9 @@ export function ProjectDirectoryScreen() {
     kind: "directory",
     content: {
       groups: [...groups.values()],
-      labels: projectDashboardLabels(m),
+      labels,
+      query,
+      sort,
       emptyMessage: groups.size
         ? undefined
         : state.isLoadingConnections
@@ -208,6 +215,7 @@ export function ProjectDirectoryScreen() {
     <ProjectWebView
       page={page}
       title={gt`Projects`}
+      toolbar={groups.size ? { menus, search } : undefined}
       onAction={(action) => {
         if (
           action.kind === "project" &&

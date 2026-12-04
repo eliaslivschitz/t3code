@@ -634,9 +634,6 @@
 .pd-directory {
   --pd-paper: var(--card, var(--background, Canvas));
 }
-.pd-directory .pd-thread-controls {
-  margin-block: 0;
-}
 .pd-task-name {
   display: grid;
   gap: 0.15rem;

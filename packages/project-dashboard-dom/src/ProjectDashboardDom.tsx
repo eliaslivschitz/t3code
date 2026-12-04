@@ -48,7 +48,11 @@ function ProjectInitial({ title }: { title: string }) {
   );
 }
 
+export type ProjectDirectorySort = "recent" | "name" | "newest";
+
 export interface ProjectDirectoryDomProps<Project extends DirectoryProject = DirectoryProject> {
+  readonly query?: string;
+  readonly sort?: ProjectDirectorySort;
   readonly groups: ReadonlyArray<{
     environmentId: string;
     label: string;
@@ -63,14 +67,14 @@ export interface ProjectDirectoryDomProps<Project extends DirectoryProject = Dir
 
 export function ProjectDirectoryDom<Project extends DirectoryProject>({
   groups,
+  query = "",
+  sort = "recent",
   labels,
   renderLink,
   emptyMessage,
   renderIcon,
   locale,
 }: ProjectDirectoryDomProps<Project>) {
-  const [query, setQuery] = useState("");
-  const [order, setOrder] = useState("recent");
   const date = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", year: "numeric" });
   const needle = query.trim().toLocaleLowerCase();
   const visible = groups
@@ -84,36 +88,16 @@ export function ProjectDirectoryDom<Project extends DirectoryProject>({
         )
         .sort(
           (a, b) =>
-            (order === "recent"
+            (sort === "recent"
               ? (lastActivity(b) ?? "").localeCompare(lastActivity(a) ?? "")
               : 0) ||
-            (order === "newest" ? (b.createdAt ?? "").localeCompare(a.createdAt ?? "") : 0) ||
+            (sort === "newest" ? (b.createdAt ?? "").localeCompare(a.createdAt ?? "") : 0) ||
             a.title.localeCompare(b.title),
         ),
     }))
     .filter((group) => group.projects.length > 0);
   return (
     <div className="t3-projects pd-directory">
-      {groups.length > 0 && (
-        <div className="pd-thread-controls">
-          <input
-            type="search"
-            value={query}
-            aria-label={labels.projectSearch}
-            placeholder={labels.projectSearch}
-            onChange={(event) => setQuery(event.currentTarget.value)}
-          />
-          <select
-            value={order}
-            aria-label={labels.sortBy}
-            onChange={(event) => setOrder(event.currentTarget.value)}
-          >
-            <option value="recent">{labels.recentFirst}</option>
-            <option value="name">{labels.projectName}</option>
-            <option value="newest">{labels.newestFirst}</option>
-          </select>
-        </div>
-      )}
       {!visible.length && groups.length > 0 && (
         <p role="status" className="pd-muted">
           {labels.noProjectsMatch}

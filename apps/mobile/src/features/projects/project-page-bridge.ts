@@ -18,7 +18,7 @@ export function isProjectPageUrl(url: string) {
 export type ProjectPage =
   | {
       readonly kind: "directory";
-      readonly content: Pick<Directory, "groups" | "labels" | "emptyMessage">;
+      readonly content: Pick<Directory, "groups" | "labels" | "emptyMessage" | "query" | "sort">;
     }
   | {
       readonly kind: "dashboard";
