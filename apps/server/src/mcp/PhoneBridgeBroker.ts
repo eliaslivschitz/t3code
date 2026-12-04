@@ -229,6 +229,12 @@ function removeConnectionFromState(
   };
 }
 
+const upgradeApkError = () =>
+  new PhoneBridgeError({
+    code: "bridge_error",
+    message: "Upgrade the T3Code+ APK on the paired phone to import signed updates.",
+  });
+
 export const pushFile = Effect.fn("PhoneBridgeBroker.pushFile")(function* (input: {
   readonly localPath: string;
   readonly phonePath?: string;
@@ -250,6 +256,18 @@ export const pushFile = Effect.fn("PhoneBridgeBroker.pushFile")(function* (input
       code: "bridge_error",
       message: "updateTarget applies only to a .t3update file.",
     });
+  }
+  if (isUpdate) {
+    const devices = yield* broker.listDevices;
+    const device = input.clientId
+      ? devices.find((entry) => entry.clientId === input.clientId)
+      : devices[0];
+    if (
+      device &&
+      (device.appVariant !== "plus" || !device.capabilities.includes("importExpoUpdate"))
+    ) {
+      return yield* upgradeApkError();
+    }
   }
   const baseUrl = yield* broker.resolveReachableBaseUrl;
   if (Option.isNone(baseUrl)) {
@@ -529,12 +547,6 @@ const make = Effect.gen(function* PhoneBridgeBrokerMake() {
     }
     return devices;
   });
-
-  const upgradeApkError = () =>
-    new PhoneBridgeError({
-      code: "bridge_error",
-      message: "Upgrade the T3Code+ APK on the paired phone to import signed updates.",
-    });
 
   const invokeLocalDoor = Effect.fn("PhoneBridgeBroker.invokeLocalDoor")(function* (
     door: LocalDoorConfig,
