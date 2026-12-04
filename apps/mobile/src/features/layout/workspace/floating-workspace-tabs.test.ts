@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
 
-import { androidDockTabs, floatingTabsMetrics } from "./floating-workspace-tabs";
+import { floatingTabsMetrics } from "./floating-workspace-tabs";
 import { resolveAndroidNavigationStyle } from "../../../lib/androidNavigationStyle";
 
 it.each([
@@ -39,13 +39,3 @@ it.each([
     expect(metrics.pill / count).toBeGreaterThanOrEqual(metrics.height - 0.001);
   },
 );
-
-it("keeps narrow Android overflow in the dock and shows every tab when it fits", () => {
-  const tabs = ["threads", "apps", "pullRequests", "usage", "whatsapp"];
-  expect(androidDockTabs(tabs, 320, false, true)).toEqual({
-    direct: tabs.slice(0, 2),
-    overflow: tabs.slice(2),
-  });
-  expect(androidDockTabs(tabs, 420, false, true)).toEqual({ direct: tabs, overflow: [] });
-  expect(androidDockTabs(tabs, 72, true, false)).toEqual({ direct: tabs, overflow: [] });
-});

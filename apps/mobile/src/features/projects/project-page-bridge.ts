@@ -18,12 +18,10 @@ export function isProjectPageUrl(url: string) {
 export type ProjectPage =
   | {
       readonly kind: "directory";
-      readonly content: Pick<Directory, "groups" | "labels" | "emptyMessage" | "query" | "sort">;
+      readonly content: Pick<Directory, "groups" | "labels" | "emptyMessage">;
     }
   | {
       readonly kind: "dashboard";
-      readonly iconDataUrl: string | null;
-      readonly iconText: string | null;
       readonly content: Pick<
         Dashboard,
         | "title"

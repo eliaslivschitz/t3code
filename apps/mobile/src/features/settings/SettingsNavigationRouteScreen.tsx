@@ -1,6 +1,7 @@
 import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
+import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
@@ -21,7 +22,6 @@ import {
   useNavigationTabOrder,
   useHiddenNavigationTabs,
   useEnabledNavigationTabs,
-  useExplicitlyHiddenNavigationTabs,
 } from "../layout/workspace/navigation-tabs";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
@@ -32,10 +32,9 @@ export function SettingsNavigationRouteScreen() {
   const m = useMessages();
   const insets = useSafeAreaInsets();
   const order = useNavigationTabOrder();
-  const android = Platform.OS === "android";
-  const dockHidden = useHiddenNavigationTabs();
-  const explicitHidden = useExplicitlyHiddenNavigationTabs();
-  const hidden = android ? explicitHidden : dockHidden;
+  const { layout } = useAdaptiveWorkspaceLayout();
+  const capacity = Platform.OS === "android" && layout.usesSplitView ? 5 : 4;
+  const hidden = useHiddenNavigationTabs();
   const enabled = useEnabledNavigationTabs();
   const preferences = useAtomValue(mobilePreferencesAtom);
   const customizable = navigationCustomizationAvailable();
@@ -50,9 +49,7 @@ export function SettingsNavigationRouteScreen() {
       >
         <Text className="px-2 text-sm text-foreground-muted">
           {customizable
-            ? android
-              ? gt`Change the order and visibility of tabs in the dock. Tabs that don’t fit are under More. Pull requests and Issues share a slot. Settings stays last.`
-              : gt`Phones show the first four enabled sections; Android tablet rails show all enabled sections. Remaining sections appear at the top of Settings. Hidden sections appear only here. Settings always stays last. Saved on this device.`
+            ? gt`Phones show the first four enabled sections; Android tablet rails show all enabled sections. Remaining sections appear at the top of Settings. Hidden sections appear only here. Settings always stays last. Saved on this device.`
             : gt`Tab customization becomes available when there are six sections, including Settings.`}
         </Text>
         <SettingsSection title={gt`Tab order`}>
@@ -68,9 +65,7 @@ export function SettingsNavigationRouteScreen() {
                 <Text className="text-xs text-foreground-muted">
                   {hidden.includes(tab)
                     ? gt({ context: "navigation tab visibility status" })`Hidden`
-                    : android
-                      ? gt`Tab ${{ position: order.filter((item) => !hidden.includes(item)).indexOf(tab) + 1 }}`
-                    : enabled.indexOf(tab) < 4
+                    : enabled.indexOf(tab) < capacity
                       ? gt`Tab ${{ position: enabled.indexOf(tab) + 1 }}`
                       : gt`In Settings`}
                 </Text>

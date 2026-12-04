@@ -3,8 +3,8 @@ import { EnvironmentId, ProjectId, type ProjectDashboard, type ThreadId } from "
 import { bbHistoryLabel, projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import { formatCount, formatUsd } from "@t3tools/shared/usageFormat";
 import { useGT, useLocale, useMessages } from "gt-react-native";
-import { useRef, useState, type ReactNode } from "react";
-import { Pressable, View, type TextInputInstance } from "react-native";
+import { useState, type ReactNode } from "react";
+import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { AppText } from "../../components/ui/AppText";
@@ -13,20 +13,14 @@ import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ListSection } from "../../components/ui/ListSection";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
-import { SearchField } from "../../components/ui/SearchField";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { projectDirectoryActivity } from "@t3tools/client-runtime/state/thread-inbox";
-import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { useProjects, useQuietThreadShells } from "../../state/entities";
+import { useProjects } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { previewEnvironment } from "../../state/preview";
 import { useEnvironmentQuery } from "../../state/query";
-import { useEnvironmentSessionState } from "../../state/session";
 import { serverEnvironment } from "../../state/server";
 import { browserTabTitle, latestBrowserTab } from "../browser/browserTabs";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
-
-import { useProjectDirectoryToolbar } from "./useProjectDirectoryToolbar";
 
 function Content({
   children,
@@ -65,73 +59,18 @@ export function ProjectDirectoryScreen() {
   const navigation = useNavigation();
   const projects = useProjects();
   const { environments, isReady } = useEnvironments();
-  const activity = projectDirectoryActivity(useQuietThreadShells());
-  const labels = projectDashboardLabels(useMessages());
-  const { query, sort, menus, search } = useProjectDirectoryToolbar(labels);
-  const [searchOpen, setSearchOpen] = useState(false);
-  const inputRef = useRef<TextInputInstance>(null);
-  const needle = query.trim().toLocaleLowerCase();
   const groups = new Map<EnvironmentId, (typeof projects)[number][]>();
-  const activityAt = (p: (typeof projects)[number]) =>
-    activity.get(scopedProjectKey(scopeProjectRef(p.environmentId, p.id)))?.lastActiveAt ??
-    p.createdAt;
-  for (const project of projects) {
-    const environmentTitle =
-      environments.find((env) => env.environmentId === project.environmentId)?.label ??
-      project.environmentId;
-    if (
-      needle &&
-      ![project.title, project.workspaceRoot, environmentTitle].some((value) =>
-        value.toLocaleLowerCase().includes(needle),
-      )
-    )
-      continue;
+  for (const project of [...projects].sort((a, b) => a.title.localeCompare(b.title))) {
     const group = groups.get(project.environmentId);
     if (group) group.push(project);
     else groups.set(project.environmentId, [project]);
   }
-  for (const members of groups.values()) {
-    members.sort(
-      (a, b) =>
-        (sort === "recent" ? activityAt(b).localeCompare(activityAt(a)) : 0) ||
-        (sort === "newest" ? b.createdAt.localeCompare(a.createdAt) : 0) ||
-        a.title.localeCompare(b.title),
-    );
-  }
   return (
-    <SettingsScreen
-      title={gt`Projects`}
-      menus={projects.length ? menus : undefined}
-      actions={
-        projects.length
-          ? [
-              {
-                icon: searchOpen ? "xmark" : "magnifyingglass",
-                accessibilityLabel: searchOpen ? gt`Close search` : labels.projectSearch,
-                onPress: () => {
-                  if (searchOpen) search.onChangeText("");
-                  setSearchOpen(!searchOpen);
-                },
-              },
-            ]
-          : undefined
-      }
-    >
-      {searchOpen && (
-        <View className="px-4 pt-2">
-          <SearchField
-            {...search}
-            inputRef={inputRef}
-            accessibilityLabel={labels.projectSearch}
-            clearAccessibilityLabel={gt`Clear search`}
-          />
-        </View>
-      )}
+    <SettingsScreen title={gt`Projects`}>
       <Content>
         {projects.length === 0 ? (
           <Notice>{isReady ? gt`No projects yet.` : gt`Loading…`}</Notice>
         ) : null}
-        {projects.length > 0 && !groups.size && <Notice>{labels.noProjectsMatch}</Notice>}
         {Array.from(groups, ([environmentId, members]) => (
           <ListSection
             key={environmentId}
@@ -144,7 +83,7 @@ export function ProjectDirectoryScreen() {
               <ListActionRow
                 key={project.id}
                 label={project.title}
-                description={`T3 · ${labels.threads} · ${activity.get(scopedProjectKey(scopeProjectRef(environmentId, project.id)))?.threadCount ?? 0}`}
+                description={project.workspaceRoot}
                 leading={
                   <ProjectFavicon
                     environmentId={environmentId}
@@ -326,14 +265,8 @@ function Dashboard({
   const labels = projectDashboardLabels(useMessages());
   const navigation = useNavigation();
   const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const { data: session, hasError: sessionError } = useEnvironmentSessionState(environmentId);
   const dashboard = useEnvironmentQuery(
-    session || sessionError
-      ? serverEnvironment.projectDashboard(
-          { environmentId, input: { projectId, timeZone } },
-          sessionError ? null : session,
-        )
-      : null,
+    serverEnvironment.projectDashboard({ environmentId, input: { projectId, timeZone } }),
   );
   const taskList = useEnvironmentQuery(
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),

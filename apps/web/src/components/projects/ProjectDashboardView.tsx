@@ -9,7 +9,6 @@ import { useGT, useLocale, useMessages } from "gt-react";
 
 import { useEnvironment } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
-import { useEnvironmentSessionState } from "../../state/session";
 import { serverEnvironment } from "../../state/server";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { ProjectPreview, ThreadPreviewLookup } from "./ProjectPreview";
@@ -29,16 +28,12 @@ export function ProjectDashboardView({
   const environment = useEnvironment(environmentId);
   const connected = environment?.connection.phase === "connected";
   const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const { data: session, hasError: sessionError } = useEnvironmentSessionState(environmentId);
   const result = useEnvironmentQuery(
-    session || sessionError
-      ? serverEnvironment.projectDashboard(
-          {
-            environmentId,
-            input: { projectId: project.id, timeZone },
-          },
-          sessionError ? null : session,
-        )
+    connected
+      ? serverEnvironment.projectDashboard({
+          environmentId,
+          input: { projectId: project.id, timeZone },
+        })
       : null,
     resolve,
   );
@@ -57,7 +52,7 @@ export function ProjectDashboardView({
       liveThreads={connected ? projectLiveThreads(shells, environmentId, project.id) : []}
       tasks={scheduled.data?.tasks.filter((task) => task.projectId === project.id) ?? []}
       taskStatus={scheduled.error ?? (scheduled.data ? null : status)}
-      status={result.error || (data && connected) ? null : status}
+      status={data || result.error ? null : status}
       error={result.error}
       locale={locale}
       labels={projectDashboardLabels(resolve)}

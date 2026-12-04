@@ -1,8 +1,7 @@
 ﻿import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
-import type { AppBarProps } from "../../components/ui/AppBar.types";
-import { ProjectDirectoryScreen, ProjectDashboardScreen } from "./ProjectDashboardScreen";
+import { ProjectDashboardScreen } from "./ProjectDashboardScreen";
 
 const { dispatch, readPreview } = vi.hoisted(() => ({
   dispatch: vi.fn(),
@@ -43,47 +42,11 @@ vi.mock("../../components/ui/ListRowLayout", () => ({
 }));
 vi.mock("../../components/ui/ListSection", () => ({ ListSection: body }));
 vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: body }));
-let fieldChange: (value: string) => void;
-vi.mock("../../components/ui/SearchField", () => ({
-  SearchField: ({ onChangeText }: { onChangeText: (value: string) => void }) => {
-    fieldChange = onChangeText;
-    return <input aria-label="Search projects" />;
-  },
-}));
-let directoryBar: Pick<AppBarProps, "menus" | "actions">;
-vi.mock("../settings/components/SettingsScreen", () => ({
-  SettingsScreen: (props: Pick<AppBarProps, "menus" | "actions"> & { children: ReactNode }) => {
-    directoryBar = props;
-    return props.children;
-  },
-}));
+vi.mock("../settings/components/SettingsScreen", () => ({ SettingsScreen: body }));
 vi.mock("../../state/environments", () => ({ useEnvironments: () => ({ environments: [] }) }));
-vi.mock("../../state/entities", () => ({
-  useQuietThreadShells: () => [],
-  useProjects: () => [
-    {
-      id: "a",
-      environmentId: "local",
-      title: "Alpha",
-      workspaceRoot: "/work/alpha",
-      createdAt: "2024-01-01",
-    },
-    {
-      id: "z",
-      environmentId: "local",
-      title: "Zulu",
-      workspaceRoot: "/work/bee",
-      createdAt: "2025-01-01",
-    },
-  ],
-}));
+vi.mock("../../state/entities", () => ({ useProjects: () => [] }));
 vi.mock("../../state/preview", () => ({ previewEnvironment: { list: readPreview } }));
 vi.mock("../../state/query", () => ({ useEnvironmentQuery: (query: unknown) => query }));
-vi.mock("../../state/session", () => ({
-  useEnvironmentSessionState: () => ({
-    data: { authenticated: true, sessionId: "device-session" },
-  }),
-}));
 vi.mock("../../state/server", () => ({
   serverEnvironment: {
     projectDashboard: () => {
@@ -167,32 +130,6 @@ it("reveals missing usage and mixed prices before opening a thread on its own en
       name: "Thread",
       params: { environmentId: "remote", threadId: "thread" },
     });
-  } finally {
-    await act(() => root.unmount());
-    vi.unstubAllGlobals();
-  }
-});
-
-it("filters and orders project rows from the directory app bar", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const container = document.createElement("div");
-  const root = createRoot(container);
-  const titles = () => Array.from(container.querySelectorAll("button"), (row) => row.textContent);
-  try {
-    await act(() => root.render(<ProjectDirectoryScreen />));
-    expect(titles()).toEqual(["Zulu", "Alpha"]);
-    const byName = directoryBar.menus?.[0]?.items.find((item) => item.id === "name");
-    if (!byName || !("onPress" in byName)) throw new Error("Missing name sort");
-    await act(byName.onPress);
-    expect(titles()).toEqual(["Alpha", "Zulu"]);
-    expect(container.querySelector("input")).toBeNull();
-    await act(() => directoryBar.actions?.[0]?.onPress());
-    expect(container.querySelector("input")).not.toBeNull();
-    await act(() => fieldChange("bee"));
-    expect(titles()).toEqual(["Zulu"]);
-    await act(() => directoryBar.actions?.[0]?.onPress());
-    expect(container.querySelector("input")).toBeNull();
-    expect(titles()).toEqual(["Alpha", "Zulu"]);
   } finally {
     await act(() => root.unmount());
     vi.unstubAllGlobals();

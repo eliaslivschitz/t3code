@@ -1,12 +1,14 @@
-import { NAVIGATION_TAB_LABELS, enabledNavigationTabs } from "./navigation-tab-order";
+import {
+  NAVIGATION_TAB_LABELS,
+  selectedNavigationTab,
+  NAVIGATION_DOCK_CAPACITY,
+  visibleNavigationTabs,
+} from "./navigation-tab-order";
 import { requireNativeView } from "expo";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { CommonActions, useNavigation } from "@react-navigation/native";
-import { useState } from "react";
 import {
   Keyboard,
-  Modal,
-  Pressable,
   processColor,
   useWindowDimensions,
   View,
@@ -14,8 +16,6 @@ import {
   type ViewProps,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { AppText } from "../../../components/ui/AppText";
-import { SymbolView } from "../../../components/ui/AppSymbol";
 
 import { useAndroidControlSizing } from "../../../components/ui/useAndroidControlSizing";
 import { useToolbarLayout } from "../../../components/ui/useToolbarLayout";
@@ -30,15 +30,9 @@ import { useAppearancePreferences } from "../../settings/appearance/AppearancePr
 import { useSoftKeyboardShowing } from "../../keyboard/useSoftKeyboardShowing";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
 import { useAndroidWorkspaceRoot } from "./AndroidWorkspaceTabsProvider";
-import {
-  NAVIGATION_TAB_ICONS,
-  useNavigationTabOrder,
-  useHiddenNavigationTabs,
-} from "./navigation-tabs";
+import { useNavigationTabOrder, useHiddenNavigationTabs } from "./navigation-tabs";
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
-import { FLOATING_TABS, androidDockTabs, floatingTabsMetrics } from "./floating-workspace-tabs";
-
-type DockTab = AndroidWorkspaceNavigationTab | "more";
+import { FLOATING_TABS, floatingTabsMetrics } from "./floating-workspace-tabs";
 
 // Matches RAIL_WIDTH in the native rail.
 export const ANDROID_WORKSPACE_RAIL_WIDTH = 72;
@@ -50,7 +44,7 @@ interface NativeNavigationProps extends ViewProps {
   readonly tabTitles: Readonly<Record<string, string>>;
   readonly expandedTabTitles: Readonly<Record<string, string>>;
   readonly newThreadTitle: string;
-  readonly selectedTab: DockTab;
+  readonly selectedTab: AndroidWorkspaceNavigationTab;
   readonly dark: boolean;
   readonly textScale: number;
   readonly newEnabled: boolean;
@@ -63,7 +57,9 @@ interface NativeNavigationProps extends ViewProps {
   readonly unselectedColor: number;
   readonly actionColor: number;
   readonly actionContentColor: number;
-  readonly onTabSelected: (event: NativeSyntheticEvent<{ readonly tab: DockTab }>) => void;
+  readonly onTabSelected: (
+    event: NativeSyntheticEvent<{ readonly tab: AndroidWorkspaceNavigationTab }>,
+  ) => void;
   readonly onNewThread: () => void;
   readonly onOverlayChange: (event: NativeSyntheticEvent<{ readonly overlay: boolean }>) => void;
 }
@@ -72,7 +68,6 @@ const TAB_TITLES = {
   ...NAVIGATION_TAB_LABELS,
   threads: msg({ context: "navigation tab, list of chat threads" })`Chats`,
   settings: msg("Settings"),
-  more: msg("More"),
 };
 
 const NativeNavigation = requireNativeView<NativeNavigationProps>("T3WorkspaceNavigation");
@@ -93,7 +88,6 @@ export function AndroidWorkspaceNavigation(props: {
   readonly onOverlayChange?: (overlay: boolean) => void;
 }) {
   const workspace = useWorkspaceTabs()!;
-  const [moreOpen, setMoreOpen] = useState(false);
   const gt = useGT();
   const m = useMessages();
   const order = useNavigationTabOrder();
@@ -110,44 +104,23 @@ export function AndroidWorkspaceNavigation(props: {
   const window = useWindowDimensions();
   const rail = Boolean(props.rail);
   const floating = !rail && Boolean(props.floating);
+  const dockCapacity = rail ? 5 : NAVIGATION_DOCK_CAPACITY;
+  const tabs = [...visibleNavigationTabs(order, hidden, dockCapacity), "settings" as const];
   const { containerColor, indicatorColor, selectedColor, unselectedColor } =
     androidWorkspaceNavigationColors(colors, rail, floating);
+  const selectedTab = selectedNavigationTab(
+    order,
+    workspace.state.selectedTab,
+    root?.settingsOpen ?? false,
+    hidden,
+    dockCapacity,
+  );
   // FloatingWorkspaceTabs starts the bar at the left inset, so a cutout narrows the room.
   const barWidth =
     (props.paneWidth ?? window.width) -
     (Math.max(insets.left, FLOATING_TABS.edge) - FLOATING_TABS.edge);
-  const { direct, overflow } = androidDockTabs(
-    enabledNavigationTabs(order, hidden),
-    barWidth,
-    rail,
-    floating,
-  );
-  const tabs: DockTab[] = [...direct, ...(overflow.length ? ["more" as const] : []), "settings"];
-  const currentTab = workspace.state.selectedTab;
-  const selectedTab = root?.settingsOpen
-    ? "settings"
-    : overflow.includes(currentTab)
-      ? "more"
-      : currentTab;
-  const metrics = floatingTabsMetrics(tabs.length, scale, fabSize, barWidth, true);
+  const metrics = floatingTabsMetrics(tabs.length, scale, fabSize, barWidth, props.fillWidth);
   if (!rail && keyboardVisible) return null;
-
-  function selectTab(tab: AndroidWorkspaceNavigationTab) {
-    Keyboard.dismiss();
-    if (tab !== "settings") workspace.dispatch({ type: "select", tab });
-    const rootState = rootNavigationRef.getRootState();
-    const alreadyHome =
-      tab !== "settings" && rootState?.routes.length === 1 && rootState.routes[0]?.name === "Home";
-    if (root && rootState && !alreadyHome) {
-      navigation.dispatch({
-        ...CommonActions.reset(
-          androidWorkspaceTabNavigationState(rootState, tab, layout.usesSplitView),
-        ),
-        target: root.key,
-      });
-    }
-    props.onSelect?.();
-  }
 
   return (
     <View
@@ -182,9 +155,28 @@ export function AndroidWorkspaceNavigation(props: {
         actionColor={nativeColor(colors["--color-primary"])}
         actionContentColor={nativeColor(colors["--color-primary-foreground"])}
         onTabSelected={(event) => {
+          Keyboard.dismiss();
           const tab = event.nativeEvent.tab;
-          if (tab === "more") setMoreOpen(true);
-          else selectTab(tab);
+          if (tab !== "settings") workspace.dispatch({ type: "select", tab });
+          // Reset the root stack even when a nested settings navigator has focus.
+          // The provider renders inside the root stack's layout, so the container's root state is
+          // that stack's current state.
+          const rootState = rootNavigationRef.getRootState();
+          // Between list tabs over Home alone the reset changes nothing, but its new state object
+          // still re-renders every screen that reads focus.
+          const alreadyHome =
+            tab !== "settings" &&
+            rootState?.routes.length === 1 &&
+            rootState.routes[0]?.name === "Home";
+          if (root && rootState && !alreadyHome) {
+            navigation.dispatch({
+              ...CommonActions.reset(
+                androidWorkspaceTabNavigationState(rootState, tab, layout.usesSplitView),
+              ),
+              target: root.key,
+            });
+          }
+          props.onSelect?.();
         }}
         onNewThread={() => {
           Keyboard.dismiss();
@@ -202,44 +194,6 @@ export function AndroidWorkspaceNavigation(props: {
               : { height: 80 * Math.max(1, scale) }
         }
       />
-      {moreOpen && overflow.length > 0 && (
-        <Modal transparent animationType="fade" onRequestClose={() => setMoreOpen(false)}>
-          <View className="flex-1 justify-end" style={{ paddingBottom: insets.bottom + 12 }}>
-            <Pressable
-              className="absolute inset-0 bg-black/50"
-              onPress={() => setMoreOpen(false)}
-              accessibilityLabel={gt`Close`}
-            />
-            <View
-              accessibilityViewIsModal
-              className="mx-4 w-full max-w-sm self-center rounded-2xl bg-sheet-solid p-2"
-            >
-              <AppText accessibilityRole="header" className="px-3 py-2 font-semibold">
-                {m(TAB_TITLES.more)}
-              </AppText>
-              {overflow.map((tab) => (
-                <Pressable
-                  key={tab}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: tab === currentTab }}
-                  className="min-h-12 flex-row items-center gap-3 rounded-xl px-3 active:bg-secondary"
-                  onPress={() => {
-                    setMoreOpen(false);
-                    selectTab(tab);
-                  }}
-                >
-                  <SymbolView
-                    name={NAVIGATION_TAB_ICONS[tab]}
-                    size={20}
-                    tintColorClassName="accent-icon"
-                  />
-                  <AppText>{m(TAB_TITLES[tab])}</AppText>
-                </Pressable>
-              ))}
-            </View>
-          </View>
-        </Modal>
-      )}
     </View>
   );
 }

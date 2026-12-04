@@ -1,19 +1,6 @@
 // Keep the native drawing inset out of the visible size and edge margins.
 export const FLOATING_TABS = { edge: 16, bottom: 6, gap: 12, shadow: 8 };
 
-export function androidDockTabs<T extends string>(
-  enabled: readonly T[],
-  width: number,
-  rail: boolean,
-  floating: boolean,
-) {
-  const fixedSpace = floating ? 2 * FLOATING_TABS.edge + FLOATING_TABS.gap : 0;
-  // Reserve one 48dp cell each for Settings and Compose. More uses one remaining cell.
-  const available = rail ? enabled.length : Math.max(1, Math.floor((width - fixedSpace) / 48) - 2);
-  const count = enabled.length > available ? available - 1 : available;
-  return { direct: enabled.slice(0, count), overflow: enabled.slice(count) };
-}
-
 export function floatingTabsMetrics(
   count: number,
   scale: number,

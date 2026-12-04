@@ -448,7 +448,6 @@ class T3WorkspaceNavigationView(
       "apps" -> R.drawable.t3_apps
       "whatsapp" -> R.drawable.t3_whatsapp
       "usage" -> R.drawable.t3_usage
-      "more" -> R.drawable.t3_dock_more
       else -> R.drawable.t3_settings
     }
   )

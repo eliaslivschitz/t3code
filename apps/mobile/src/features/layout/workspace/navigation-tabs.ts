@@ -43,19 +43,14 @@ export function useNavigationTabOrder() {
   return resolveWorkspaceTabOrder(saved);
 }
 
-export function useExplicitlyHiddenNavigationTabs() {
-  const preferences = useAtomValue(mobilePreferencesAtom);
-  return resolveHiddenNavigationTabs(
-    AsyncResult.isSuccess(preferences) ? preferences.value.hiddenNavigationTabs : undefined,
-  );
-}
-
 export function useHiddenNavigationTabs() {
   const preferences = useAtomValue(mobilePreferencesAtom);
   const selected = useWorkspaceTabsSelector((state) => state.selectedTab) ?? "threads";
   const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
-  const hidden = resolveHiddenNavigationTabs(saved?.hiddenNavigationTabs);
-  return [...new Set([...hidden, sharedSlotAbsentee(selected, saved?.sharedSlotTab, hidden)])];
+  return [
+    ...resolveHiddenNavigationTabs(saved?.hiddenNavigationTabs),
+    sharedSlotAbsentee(selected, saved?.sharedSlotTab),
+  ];
 }
 
 export function useEnabledNavigationTabs() {
