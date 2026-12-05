@@ -344,9 +344,8 @@ function AppContent() {
         `/threads/${encodeURIComponent(liteEnvironmentId)}/${encodeURIComponent(liteThreadId)}`,
       );
     } else if (rootNavigationRef.isReady()) {
-      setAgentNotificationPathname(
-        workspaceLocationFromState(rootNavigationRef.getRootState()).pathname,
-      );
+      const state = rootNavigationRef.getRootState();
+      if (state) setAgentNotificationPathname(workspaceLocationFromState(state).pathname);
       flushRootNavigationQueue();
     }
   }, [cover]);
