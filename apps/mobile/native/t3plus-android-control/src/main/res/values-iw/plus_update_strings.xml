@@ -1,0 +1,8 @@
+<resources>
+    <string name="plus_update_channel">עדכוני אפליקציה</string>
+    <string name="plus_update_ready">עדכון T3Code+ מוכן</string>
+    <string name="plus_update_guidance">אפשר לבדוק ולאשר את העדכון במתקין של Android.</string>
+    <string name="plus_update_samsung_guidance">במכשירי Galaxy, חסימה אוטומטית נמצאת בהגדרות תחת אבטחה ופרטיות. שינוי ההגדרה נתון לבחירתך.</string>
+    <string name="plus_update_auto_blocker">הגדרות חסימה אוטומטית</string>
+    <string name="plus_update_install">התקנת העדכון</string>
+</resources>

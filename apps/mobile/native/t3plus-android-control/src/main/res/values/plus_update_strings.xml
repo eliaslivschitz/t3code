@@ -1,0 +1,8 @@
+<resources>
+    <string name="plus_update_channel">App updates</string>
+    <string name="plus_update_ready">T3Code+ update ready</string>
+    <string name="plus_update_guidance">Review and confirm the update in the Android installer.</string>
+    <string name="plus_update_samsung_guidance">On Galaxy, find Auto Blocker in Settings under Security and privacy. Only change it if you choose to.</string>
+    <string name="plus_update_auto_blocker">Auto Blocker settings</string>
+    <string name="plus_update_install">Install update</string>
+</resources>

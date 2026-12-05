@@ -57,6 +57,9 @@
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <queries>
+        <intent>
+            <action android:name="android.settings.SECURITY_SETTINGS" />
+        </intent>
         <package android:name="local.t3.lite" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -104,7 +107,6 @@
             </intent-filter>
         </activity-alias>
         <receiver android:name="com.t3tools.t3code.plus.control.doors.NotificationActionReceiver" android:exported="false" />
-        <receiver android:name="com.t3tools.t3code.plus.control.doors.InstallStatusReceiver" android:exported="false" />
         <provider android:name="com.t3tools.t3code.plus.control.doors.UpdateFileProvider" android:authorities="${applicationId}.updates" android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths" />
         </provider>

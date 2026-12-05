@@ -1,17 +1,20 @@
 package com.t3tools.t3code.plus.control.doors
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
-import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
+import androidx.core.app.NotificationCompat
+import com.t3tools.t3code.plus.control.R
 import androidx.core.content.FileProvider
 import com.t3tools.updates.UpdateArchiveImporter
 import com.t3tools.t3code.plus.control.BbLog
-import com.t3tools.t3code.plus.control.NativeEvents
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -31,31 +34,26 @@ class InstallDoor(private val context: Context) {
             val status = UpdateArchiveImporter.importRelease(context, file, requireNotNull(source.sha256))
             return@withContext JSONObject().put("status", status).put("downloaded", true).put("activatesOnNextLaunch", true)
         }
-        if (!context.packageManager.canRequestPackageInstalls()) {
-            throw FilesDoor.Failure("T3Code+ may not install updates: ask with requestSpecial installApps")
-        }
         if (!busy.compareAndSet(false, true)) throw FilesDoor.Failure("Another T3Code+ update is being installed")
         val updates = File(context.cacheDir, "updates")
         val staging = File(updates, "${UUID.randomUUID()}.apk")
         try {
             updates.mkdirs()
-            updates.listFiles()?.forEach { old ->
+            val cutoff = System.currentTimeMillis() - RETENTION_MS
+            updates.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { old ->
                 if (!old.delete()) BbLog.w(TAG, "Could not remove old update ${old.name}")
             }
             val stagedSha = stage(source, staging, serverUrl)
             InstallSource.checkSha(source.sha256, stagedSha)
             staging.setReadOnly()
             val archive = verify(staging)
-            val via = if (sessionBlocked(context)) {
-                openSystemInstaller(context, staging)
-                VIA_SYSTEM_INSTALLER
-            } else {
-                commit(staging, stagedSha)
-                VIA_SESSION
-            }
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", staging)
+            val notified = postReadyNotification(uri)
             JSONObject()
-                .put("started", true)
-                .put("via", via)
+                .put("status", if (notified) "ready-to-install" else "notifications-disabled")
+                .put("downloaded", true)
+                .put("notificationPosted", notified)
+                .put("started", false)
                 .put("packageName", archive.packageName)
                 .put("versionName", archive.versionName ?: JSONObject.NULL)
                 .put("versionCode", archive.longVersionCode)
@@ -89,38 +87,45 @@ class InstallDoor(private val context: Context) {
         return archive
     }
 
-    private fun commit(apk: File, stagedSha: String) {
-        val installer = context.packageManager.packageInstaller
-        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
-            setAppPackageName(context.packageName)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
-            }
+    internal fun postReadyNotification(uri: Uri): Boolean {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL, context.getString(R.string.plus_update_channel), NotificationManager.IMPORTANCE_DEFAULT),
+        )
+        if (!manager.areNotificationsEnabled() ||
+            manager.getNotificationChannel(CHANNEL).importance == NotificationManager.IMPORTANCE_NONE
+        ) return false
+
+        val install = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val security = Intent(Settings.ACTION_SECURITY_SETTINGS)
+        val settings = if (security.resolveActivity(context.packageManager) != null) security else Intent(Settings.ACTION_SETTINGS)
+        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        val installAction = PendingIntent.getActivity(context, 0, install, flags)
+        val settingsAction = PendingIntent.getActivity(context, 0, settings, flags)
+        val guidance = if (Build.MANUFACTURER.equals("samsung", ignoreCase = true)) {
+            R.string.plus_update_samsung_guidance
+        } else {
+            R.string.plus_update_guidance
         }
-        val sessionId = installer.createSession(params)
-        val session = installer.openSession(sessionId)
-        try {
-            val writtenSha = apk.inputStream().use { input ->
-                session.openWrite("base.apk", 0, apk.length()).use { out ->
-                    copyHashing(input, out).also { session.fsync(out) }
-                }
-            }
-            if (writtenSha != stagedSha) throw FilesDoor.Failure("The staged update changed while it was being installed")
-            val flags = PendingIntent.FLAG_UPDATE_CURRENT or
-                (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
-            val status = PendingIntent.getBroadcast(
-                context,
-                sessionId,
-                Intent(context, InstallStatusReceiver::class.java).setAction(ACTION_STATUS).putExtra(EXTRA_STAGED_APK, apk.path),
-                flags,
-            )
-            session.commit(status.intentSender)
-            session.close()
-        } catch (e: Throwable) {
-            runCatching { session.abandon() }.onFailure { BbLog.w(TAG, "Could not abandon install session $sessionId", it) }
-            throw e
-        }
-        NativeEvents.emit("install", JSONObject().put("status", "committed").put("sessionId", sessionId))
+        val body = context.getString(guidance)
+        manager.notify(
+            CHANNEL,
+            0,
+            NotificationCompat.Builder(context, CHANNEL)
+                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setContentTitle(context.getString(R.string.plus_update_ready))
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setOnlyAlertOnce(true)
+                .setTimeoutAfter(RETENTION_MS)
+                .addAction(0, context.getString(R.string.plus_update_auto_blocker), settingsAction)
+                .addAction(0, context.getString(R.string.plus_update_install), installAction)
+                .build(),
+        )
+        return true
     }
 
     @Suppress("DEPRECATION")
@@ -143,33 +148,10 @@ class InstallDoor(private val context: Context) {
         info.signingInfo?.apkContentsSigners.orEmpty().map { sig -> hex(MessageDigest.getInstance("SHA-256").digest(sig.toByteArray())) }.toSet()
 
     companion object {
-        const val ACTION_STATUS = "com.t3tools.t3code.plus.control.INSTALL_STATUS"
-        const val EXTRA_STAGED_APK = "com.t3tools.t3code.plus.control.STAGED_APK"
-        const val VIA_SESSION = "session"
-        const val VIA_SYSTEM_INSTALLER = "system-installer"
         private const val TAG = "InstallDoor"
-        private const val PREFS = "bb_install"
-        private const val KEY_SESSION_BLOCKED = "sessionBlocked"
-        private const val USER_REJECTED = "User rejected"
+        private const val CHANNEL = "plus-apk-updates"
+        private const val RETENTION_MS = 24 * 60 * 60 * 1000L
         private val busy = AtomicBoolean(false)
-
-        fun sessionBlocked(context: Context): Boolean =
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_SESSION_BLOCKED, false)
-
-        fun rememberSessionBlocked(context: Context) {
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_SESSION_BLOCKED, true).apply()
-        }
-
-        fun abortedBySystem(message: String?): Boolean = message == null || !message.contains(USER_REJECTED, ignoreCase = true)
-
-        fun openSystemInstaller(context: Context, apk: File) {
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", apk)
-            val view = Intent(Intent.ACTION_VIEW)
-                .setDataAndType(uri, "application/vnd.android.package-archive")
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            context.startActivity(view)
-            NativeEvents.emit("install", JSONObject().put("status", VIA_SYSTEM_INSTALLER))
-        }
 
         fun copyHashing(input: InputStream, out: OutputStream): String {
             val digest = MessageDigest.getInstance("SHA-256")
@@ -209,40 +191,6 @@ sealed interface InstallSource {
         fun checkSha(expected: String?, actual: String) {
             if (expected != null && !expected.equals(actual, ignoreCase = true)) {
                 throw FilesDoor.Failure("APK sha256 $actual does not match $expected")
-            }
-        }
-    }
-}
-
-class InstallStatusReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) {
-        val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
-        val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
-        val label = when (status) {
-            PackageInstaller.STATUS_PENDING_USER_ACTION -> "needs-confirmation"
-            PackageInstaller.STATUS_SUCCESS -> "installed"
-            PackageInstaller.STATUS_FAILURE_ABORTED -> "cancelled"
-            else -> "failed"
-        }
-        NativeEvents.emit("install", JSONObject().put("status", label).put("message", message ?: JSONObject.NULL))
-        if (status == PackageInstaller.STATUS_FAILURE_ABORTED && InstallDoor.abortedBySystem(message)) {
-            val staged = intent.getStringExtra(InstallDoor.EXTRA_STAGED_APK)?.let(::File)
-            InstallDoor.rememberSessionBlocked(context)
-            if (staged != null && staged.isFile) {
-                runCatching { InstallDoor.openSystemInstaller(context, staged) }
-                    .onFailure { err -> BbLog.w("InstallStatus", "Could not open the system installer", err) }
-            }
-        }
-        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
-            @Suppress("DEPRECATION")
-            val confirm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
-            } else {
-                intent.getParcelableExtra(Intent.EXTRA_INTENT)
-            }
-            confirm?.let {
-                runCatching { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                    .onFailure { err -> BbLog.w("InstallStatus", "Could not open the install confirmation", err) }
             }
         }
     }

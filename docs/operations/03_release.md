@@ -45,6 +45,12 @@ Install the signed Plus APK once. For subsequent JavaScript or asset changes, ru
 
 Call `android_push_file` with the archive's `localPath` and the paired Plus device's current `clientId`. Omit `phonePath` and `install`. Plus imports its own signed update by default. For a signed Lite release, also pass `updateTarget: "lite"`. The target verifies the release privately and Expo selects it on the next cold launch. Install APKs with private import support before the first transfer. Native changes and signing certificate rotation require a new APK.
 
+### Personal Plus APK handoff
+
+The phone bridge lists live connections, not all paired devices. A locked screen or a backgrounded app can drop the bridge before the transfer finishes. A failed transfer is not queued. Reopen Plus, wait until the intended client appears in `android_devices`, and retry. Doze can defer network work even on a connected phone. A force-stopped app needs to be opened again. A powered-off phone cannot receive anything until it is back online.
+
+For a verified Plus APK, `install=true` stages the file and reports whether the update notification was posted. It does not mean Android started or completed installation. The notification has **Auto Blocker settings** and **Install update** actions. Samsung documents the manual route under **Settings > Security and privacy > Auto Blocker**. Plus opens Android's supported security settings or general Settings and never changes Auto Blocker. **Install update** opens the Android installer with the verified APK. Android still enforces installation permissions, signature checks, and user confirmation. The notification expires after 24 hours. If Android clears the app cache sooner, send the APK again.
+
 ## Windows payload topology and update validation
 
 Windows packages the bundled server and its unpacked native modules in `resources/server.asar` (+ `server.asar.unpacked`) and embeds the matching-architecture Linux CLI archive as `resources/wsl-runtime.tar.gz` + SHA-256 sidecar (passed via `--wsl-runtime`). Avoid whole-package smart unpacking (keeps unpacked file counts and NSIS differential blockmaps bounded). `scripts/build-desktop-artifact.ts` enforces all structural, native-load, and WSL archive checks at build time.
