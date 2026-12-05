@@ -915,3 +915,10 @@
     font-size: clamp(1.35rem, 2vw, 2.1rem);
   }
 }
+
+.pd-thread-topic h3 {
+  margin: 1rem 0 0.375rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}

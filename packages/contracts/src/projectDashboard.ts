@@ -58,6 +58,7 @@ export const ProjectDashboard = Schema.Struct({
       threadId: ThreadId,
       source: Schema.optional(Schema.Literals(["bb", "t3"])),
       title: Schema.String,
+      topic: Schema.optional(Schema.NullOr(Schema.String)),
       updatedAt: Schema.String,
       archivedAt: Schema.NullOr(Schema.String),
       usage: ProjectDashboardUsage,

@@ -200,10 +200,13 @@ export const readProjectDashboard = Effect.fn("UsageService.readProjectDashboard
     const threads = yield* sql<{
       threadId: string;
       title: string;
+      topic: string | null;
       updatedAt: string;
       archivedAt: string | null;
     }>`
-      SELECT t.thread_id AS threadId, t.title, t.updated_at AS updatedAt, t.archived_at AS archivedAt
+      SELECT t.thread_id AS threadId, t.title,
+        CASE WHEN json_type(t.payload_json,'$.tags[0]') = 'text' THEN json_extract(t.payload_json,'$.tags[0]') END AS topic,
+        t.updated_at AS updatedAt, t.archived_at AS archivedAt
       FROM orchestration_v2_projection_threads t WHERE ${selected}
       ORDER BY t.updated_at DESC, t.thread_id`;
     // Rolled-back and archived work still incurred usage. A fork's inherited history is

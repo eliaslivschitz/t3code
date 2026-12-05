@@ -47,7 +47,16 @@ it("keeps BB records inspectable while opening live T3 threads", async () => {
       data={{
         usage,
         hours,
-        threads: [thread],
+        threads: [
+          thread,
+          {
+            ...thread,
+            threadId: ThreadId.make("mobile"),
+            source: "t3",
+            topic: "Android",
+            title: "Build installer",
+          },
+        ],
         history: {
           bbStatus: "included",
           bbThreads: 1,
@@ -74,6 +83,8 @@ it("keeps BB records inspectable while opening live T3 threads", async () => {
   await expect
     .element(screen.getByRole("link", { name: "Earlier research" }))
     .not.toBeInTheDocument();
+  await expect.element(screen.getByRole("heading", { name: "Android" })).toBeVisible();
+  await expect.element(screen.getByRole("heading", { name: "Other" })).toBeVisible();
   const detail = screen.getByRole("button", { name: /Thread details.*Earlier research/ });
   await detail.click();
   await expect.element(detail).toHaveAttribute("aria-expanded", "true");

@@ -83,6 +83,7 @@ export function projectDashboardLabels(resolve: M) {
       ),
     ),
     threads: resolve(msg("Threads")),
+    other: resolve(msg("Other")),
     archived: resolve(msg("Archived")),
     threadDetails: resolve(msg("Thread details")),
     noThreads: resolve(msg("No threads yet.")),

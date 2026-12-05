@@ -1,4 +1,5 @@
 import type { ProjectDashboard } from "@t3tools/contracts";
+import { indexThreadTopics, groupVisibleThreads } from "@t3tools/shared/projectThreadTopics";
 import { bbHistoryLabel, type ProjectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { ActivityHistory, formatActivityTime } from "./ActivityHistory.tsx";
@@ -342,6 +343,7 @@ export function ProjectDashboardDom({
   const [query, setQuery] = useState("");
   const [source, setSource] = useState("all");
   const [sort, setSort] = useState("recent");
+  const topics = useMemo(() => indexThreadTopics(data?.threads ?? []), [data?.threads]);
   const list = useMemo(() => {
     const search = query.trim().toLocaleLowerCase(locale);
     const filtered = (data?.threads ?? []).filter(
@@ -543,87 +545,92 @@ export function ProjectDashboardDom({
             </div>
           )}
           {list.length ? (
-            <ul className="pd-rows pd-thread-list">
-              {list.slice(0, limit).map((thread) => {
-                const historical = thread.source === "bb";
-                const isExpanded = expanded === thread.threadId;
-                return (
-                  <li key={thread.threadId} className="pd-thread">
-                    <div className="pd-thread-line">
-                      <div className="pd-thread-title">
-                        {historical || thread.archivedAt ? (
-                          <strong>{thread.title}</strong>
-                        ) : (
-                          renderLink(
-                            { kind: "thread", threadId: thread.threadId },
-                            thread.title,
-                            "pd-thread-link",
-                          )
+            groupVisibleThreads(list.slice(0, limit), topics).map(([topic, threads]) => (
+              <section key={JSON.stringify(topic)} className="pd-thread-topic">
+                <h3 dir="auto">{topic ?? labels.other}</h3>
+                <ul className="pd-rows pd-thread-list">
+                  {threads.map((thread) => {
+                    const historical = thread.source === "bb";
+                    const isExpanded = expanded === thread.threadId;
+                    return (
+                      <li key={thread.threadId} className="pd-thread">
+                        <div className="pd-thread-line">
+                          <div className="pd-thread-title">
+                            {historical || thread.archivedAt ? (
+                              <strong>{thread.title}</strong>
+                            ) : (
+                              renderLink(
+                                { kind: "thread", threadId: thread.threadId },
+                                thread.title,
+                                "pd-thread-link",
+                              )
+                            )}
+                            <small>
+                              {historical ? "BB" : "T3 Code"} ·{" "}
+                              {date.format(Date.parse(thread.updatedAt))}
+                              {thread.usage.measuredTurns > 0 && (
+                                <>
+                                  {" "}
+                                  {"\u00b7"}{" "}
+                                  {thread.usage.completeTurns < thread.usage.totalTurns
+                                    ? labels.tokensPartial
+                                    : labels.tokens}{" "}
+                                  {tokenCount.format(thread.usage.totalTokens)}
+                                </>
+                              )}
+                              {thread.archivedAt && (
+                                <>
+                                  {" "}
+                                  ·{" "}
+                                  {historical
+                                    ? labels.archived
+                                    : renderLink(
+                                        { kind: "archive" },
+                                        labels.archived,
+                                        "pd-archive-link",
+                                      )}
+                                </>
+                              )}
+                            </small>
+                          </div>
+                          <div className="pd-thread-amount">
+                            <strong>
+                              {thread.hours.messageCount
+                                ? formatActivityTime(thread.hours.sessionMs, locale)
+                                : labels.unavailable}
+                            </strong>
+                            <small>{labels.activeTime}</small>
+                          </div>
+                          <button
+                            type="button"
+                            className="pd-expand"
+                            aria-label={labels.threadDetails + " · " + thread.title}
+                            aria-expanded={isExpanded}
+                            onClick={() => {
+                              if (historical) {
+                                setExpanded(isExpanded ? null : thread.threadId);
+                                onExpandThread?.(null);
+                              } else expand(thread.threadId);
+                            }}
+                          >
+                            <i className="pd-chevron" aria-hidden />
+                          </button>
+                        </div>
+                        {isExpanded && (
+                          <div className="pd-thread-details">
+                            <Hours hours={thread.hours} labels={labels} formatter={hours} />
+                            <Usage usage={thread.usage} labels={labels} locale={locale} />
+                            {!historical &&
+                              !thread.archivedAt &&
+                              renderThreadPreview?.(thread.threadId)}
+                          </div>
                         )}
-                        <small>
-                          {historical ? "BB" : "T3 Code"} ·{" "}
-                          {date.format(Date.parse(thread.updatedAt))}
-                          {thread.usage.measuredTurns > 0 && (
-                            <>
-                              {" "}
-                              {"\u00b7"}{" "}
-                              {thread.usage.completeTurns < thread.usage.totalTurns
-                                ? labels.tokensPartial
-                                : labels.tokens}{" "}
-                              {tokenCount.format(thread.usage.totalTokens)}
-                            </>
-                          )}
-                          {thread.archivedAt && (
-                            <>
-                              {" "}
-                              ·{" "}
-                              {historical
-                                ? labels.archived
-                                : renderLink(
-                                    { kind: "archive" },
-                                    labels.archived,
-                                    "pd-archive-link",
-                                  )}
-                            </>
-                          )}
-                        </small>
-                      </div>
-                      <div className="pd-thread-amount">
-                        <strong>
-                          {thread.hours.messageCount
-                            ? formatActivityTime(thread.hours.sessionMs, locale)
-                            : labels.unavailable}
-                        </strong>
-                        <small>{labels.activeTime}</small>
-                      </div>
-                      <button
-                        type="button"
-                        className="pd-expand"
-                        aria-label={labels.threadDetails + " · " + thread.title}
-                        aria-expanded={isExpanded}
-                        onClick={() => {
-                          if (historical) {
-                            setExpanded(isExpanded ? null : thread.threadId);
-                            onExpandThread?.(null);
-                          } else expand(thread.threadId);
-                        }}
-                      >
-                        <i className="pd-chevron" aria-hidden />
-                      </button>
-                    </div>
-                    {isExpanded && (
-                      <div className="pd-thread-details">
-                        <Hours hours={thread.hours} labels={labels} formatter={hours} />
-                        <Usage usage={thread.usage} labels={labels} locale={locale} />
-                        {!historical &&
-                          !thread.archivedAt &&
-                          renderThreadPreview?.(thread.threadId)}
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            ))
           ) : (
             <p className="pd-empty">{data.threads.length ? labels.noMatches : labels.noThreads}</p>
           )}

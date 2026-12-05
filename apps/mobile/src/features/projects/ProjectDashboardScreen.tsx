@@ -1,9 +1,10 @@
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId, ProjectId, type ProjectDashboard, type ThreadId } from "@t3tools/contracts";
+import { indexThreadTopics, groupVisibleThreads } from "@t3tools/shared/projectThreadTopics";
 import { bbHistoryLabel, projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import { formatCount, formatUsd } from "@t3tools/shared/usageFormat";
 import { useGT, useLocale, useMessages } from "gt-react-native";
-import { useRef, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { Pressable, View, type TextInputInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
@@ -342,6 +343,7 @@ function Dashboard({
   const [selected, setSelected] = useState<ThreadId | null>(null);
   const [limit, setLimit] = useState(25);
   const data = dashboard.data;
+  const topics = useMemo(() => indexThreadTopics(data?.threads ?? []), [data?.threads]);
   return (
     <SettingsScreen
       title={title}
@@ -420,43 +422,53 @@ function Dashboard({
             {data.threads.length === 0 ? (
               <Notice>{gt`No threads yet.`}</Notice>
             ) : (
-              data.threads.slice(0, limit).map((thread) => (
-                <View key={thread.threadId} className="border-t border-border-subtle">
-                  <Disclosure
-                    label={thread.title}
-                    description={[
-                      thread.source === "bb" ? "BB" : "T3 Code",
-                      thread.archivedAt ? gt`Archived` : null,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                    expanded={selected === thread.threadId}
-                    onPress={() =>
-                      setSelected(selected === thread.threadId ? null : thread.threadId)
-                    }
-                  />
-                  {selected === thread.threadId ? (
-                    <>
-                      <Hours hours={thread.hours} />
-                      <Usage usage={thread.usage} />
-                      {thread.source !== "bb" && (
+              groupVisibleThreads(data.threads.slice(0, limit), topics).map(([topic, threads]) => (
+                <View key={JSON.stringify(topic)}>
+                  <AppText accessibilityRole="header" className="px-4 py-2 font-semibold">
+                    {topic ?? labels.other}
+                  </AppText>
+                  {threads.map((thread) => (
+                    <View key={thread.threadId} className="border-t border-border-subtle">
+                      <Disclosure
+                        label={thread.title}
+                        description={[
+                          thread.source === "bb" ? "BB" : "T3 Code",
+                          thread.archivedAt ? gt`Archived` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                        expanded={selected === thread.threadId}
+                        onPress={() =>
+                          setSelected(selected === thread.threadId ? null : thread.threadId)
+                        }
+                      />
+                      {selected === thread.threadId ? (
                         <>
-                          <ListActionRow
-                            label={gt`Open thread`}
-                            onPress={() =>
-                              navigation.dispatch(
-                                StackActions.push("Thread", {
-                                  environmentId,
-                                  threadId: thread.threadId,
-                                }),
-                              )
-                            }
-                          />
-                          <ThreadPreview threadId={thread.threadId} environmentId={environmentId} />
+                          <Hours hours={thread.hours} />
+                          <Usage usage={thread.usage} />
+                          {thread.source !== "bb" && (
+                            <>
+                              <ListActionRow
+                                label={gt`Open thread`}
+                                onPress={() =>
+                                  navigation.dispatch(
+                                    StackActions.push("Thread", {
+                                      environmentId,
+                                      threadId: thread.threadId,
+                                    }),
+                                  )
+                                }
+                              />
+                              <ThreadPreview
+                                threadId={thread.threadId}
+                                environmentId={environmentId}
+                              />
+                            </>
+                          )}
                         </>
-                      )}
-                    </>
-                  ) : null}
+                      ) : null}
+                    </View>
+                  ))}
                 </View>
               ))
             )}
