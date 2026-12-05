@@ -110,7 +110,7 @@ export function GeminiLiveComposerControl(props: {
   readonly readLiveThread?:
     | import("@t3tools/client-runtime/voice-input").LiveThreadReader
     | undefined;
-  readonly onSendMessage?: ((text: string) => Promise<void>) | undefined;
+  readonly onSendMessage?: import("@t3tools/client-runtime/voice-input").LiveCallOptions["onSendMessage"];
   readonly size?: "regular" | "large";
   readonly disabled?: boolean;
 }) {

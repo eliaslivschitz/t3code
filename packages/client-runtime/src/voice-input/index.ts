@@ -62,3 +62,5 @@ export {
 export * from "./geminiLiveHistory.ts";
 
 export { visibleLiveMessage, type LiveThreadReader } from "./geminiLiveVisibleThread.ts";
+
+export { liveRunReceipt } from "./liveRunResult.ts";

@@ -512,7 +512,7 @@ export interface ChatComposerProps {
     | undefined;
 
   readLiveThread?: import("@t3tools/client-runtime/voice-input").LiveThreadReader | undefined;
-  onLiveMessage?: ((text: string) => Promise<void>) | undefined;
+  onLiveMessage?: import("@t3tools/client-runtime/voice-input").LiveCallOptions["onSendMessage"];
   onCompactContext: () => void;
   onSend: (
     e?: { preventDefault: () => void },

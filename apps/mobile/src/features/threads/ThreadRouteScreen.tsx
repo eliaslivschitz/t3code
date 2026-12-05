@@ -106,7 +106,9 @@ import { useMissingWorkspace } from "./useThreadWorkspace";
 import { useThreadComposerState } from "../../state/use-thread-composer-state";
 import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
-import { threadEnvironment } from "../../state/threads";
+import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { liveRunReceipt } from "@t3tools/client-runtime/voice-input";
 import { threadErrorText } from "@t3tools/client-runtime/state/threads";
 import { useProjects } from "../../state/entities";
 import {
@@ -1448,17 +1450,26 @@ function ThreadRouteContent(
         onLiveMessage={
           selectedThreadCreation === null && !missingWorkspace
             ? async (text) => {
+                const messageId = MessageId.make(uuidv4());
                 const result = await continueThreadRun({
                   environmentId: selectedThread.environmentId,
                   input: standaloneThreadMessage({
                     creationSource: "mobile",
                     threadId: selectedThread.id,
-                    messageId: MessageId.make(uuidv4()),
+                    messageId,
                     runtimeMode: selectedThread.runtimeMode,
                     text,
                   }),
                 });
                 if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+                return liveRunReceipt(
+                  appAtomRegistry,
+                  environmentThreadDetails.threadAtom({
+                    environmentId: selectedThread.environmentId,
+                    threadId: selectedThread.id,
+                  }),
+                  messageId,
+                );
               }
             : undefined
         }

@@ -667,6 +667,7 @@ it("negotiates Realtime, streams 24 kHz PCM and JPEG, and acknowledges a tool ba
   expect(onAudio.mock.calls[0]?.[0].sampleRate).toBe(24000);
   socket.receive({ type: "input_audio_buffer.speech_started" });
   expect(onInterrupted).toHaveBeenCalledOnce();
+  socket.receive({ type: "input_audio_buffer.speech_stopped" });
   const done = {
     type: "response.done",
     response: {
@@ -759,3 +760,52 @@ it("prices Realtime audio, cached images, reasoning, and separately billed trans
     10,
   );
 });
+
+it.each(["gemini", "openai"] as const)(
+  "delivers one run result to the active %s call, while allowing audio and stopping on hangup",
+  async (provider) => {
+    const watcher = vi.fn<import("./liveRunResult.ts").LiveRunReceipt>();
+    const { session, socket } = start({ live: { provider, onSendMessage: async () => watcher } });
+    socket.open();
+    const openai = provider === "openai";
+    socket.receive(openai ? { type: "session.updated" } : { setupComplete: {} });
+    const call = { name: "send_thread_message", text: "run the verification" };
+    socket.receive(
+      openai
+        ? {
+            type: "response.done",
+            response: {
+              status: "completed",
+              output: [
+                {
+                  type: "function_call",
+                  call_id: "send",
+                  name: call.name,
+                  arguments: JSON.stringify({ text: call.text }),
+                },
+              ],
+            },
+          }
+        : {
+            toolCall: {
+              functionCalls: [{ id: "send", name: call.name, args: { text: call.text } }],
+            },
+          },
+    );
+    await Promise.resolve();
+    const [publish, signal] = watcher.mock.calls[0]!;
+    expect(session.sendAudioPcm16(new Int16Array(160))).toBe(true);
+    if (openai) {
+      socket.receive({ type: "input_audio_buffer.speech_started" });
+      socket.receive({ type: "response.done", response: { status: "cancelled" } });
+    }
+    const before = socket.sent.length;
+    publish({ status: "completed", text: "ORCHID-9271" });
+    expect(socket.sent.slice(before).join("")).toContain("ORCHID-9271");
+    if (openai) expect(socket.sent.slice(before).join("")).not.toContain("response.create");
+    session.close();
+    expect(signal.aborted).toBe(true);
+    publish({ status: "completed", text: "late result" });
+    expect(socket.sent.join("")).not.toContain("late result");
+  },
+);

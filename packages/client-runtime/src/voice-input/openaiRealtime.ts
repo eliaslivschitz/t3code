@@ -85,19 +85,29 @@ export function createOpenAIRealtimeWire(
   let itemStart = 0;
   let itemDuration = 0;
   let responseActive = false;
+  let callerSpeaking = false;
+  let interruptedItem = "";
   let continuationPending = false;
   function continueAfterTools() {
-    if (!continuationPending || responseActive || pendingTools.size) return;
+    if (!continuationPending || responseActive || callerSpeaking || pendingTools.size) return;
     continuationPending = false;
+    responseActive = true;
     socket.send(JSON.stringify({ type: "response.create" }));
   }
   function parseOpenAI(event: unknown): GeminiLiveInboundEvent[] {
     if (!isRecord(event)) return [];
     switch (event.type) {
       case "response.created":
+        continuationPending = false;
         responseActive = true;
         return [];
       case "error":
+        if (
+          isRecord(event.error) &&
+          typeof event.error.event_id === "string" &&
+          event.error.event_id.startsWith("t3-truncate-")
+        )
+          return [];
         if (
           isRecord(event.error) &&
           event.error.code === "conversation_already_has_active_response"
@@ -111,6 +121,7 @@ export function createOpenAIRealtimeWire(
         return [{ type: "setupComplete" }];
       case "response.output_audio.delta": {
         if (typeof event.delta !== "string" || typeof event.item_id !== "string") return [];
+        if (event.item_id === interruptedItem) return [];
         const frame = pcm16Frame(event.delta);
         if (playbackItem !== event.item_id) {
           playbackItem = event.item_id;
@@ -121,21 +132,28 @@ export function createOpenAIRealtimeWire(
         return [{ type: "audio", frame }];
       }
       case "input_audio_buffer.speech_started": {
+        callerSpeaking = true;
         if (input.preferences?.interruptible === false) return [];
         const heard = Math.max(0, Math.floor(now() - itemStart));
         if (playbackItem && heard < itemDuration) {
           socket.send(
             JSON.stringify({
               type: "conversation.item.truncate",
+              event_id: "t3-truncate-" + playbackItem,
               item_id: playbackItem,
               content_index: 0,
               audio_end_ms: heard,
             }),
           );
         }
+        interruptedItem = playbackItem;
         playbackItem = "";
         return [{ type: "interrupted" }];
       }
+      case "input_audio_buffer.speech_stopped":
+        callerSpeaking = false;
+        // Server VAD creates the reply to this utterance with the newly added result in context.
+        return [];
       case "conversation.item.input_audio_transcription.completed":
         if (typeof event.transcript !== "string") return [];
         return [
@@ -204,6 +222,16 @@ export function createOpenAIRealtimeWire(
   }
   return {
     parse: parseOpenAI,
+    runResult(text: string) {
+      socket.send(
+        JSON.stringify({
+          type: "conversation.item.create",
+          item: { type: "message", role: "user", content: [{ type: "input_text", text }] },
+        }),
+      );
+      continuationPending = true;
+      continueAfterTools();
+    },
     media(field: "audio" | "video", data: string) {
       const event =
         field === "audio"

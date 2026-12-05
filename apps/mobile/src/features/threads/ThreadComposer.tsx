@@ -186,7 +186,7 @@ export interface ThreadComposerProps {
   readonly hidden: boolean;
   readonly editorRef?: RefObject<ComposerEditorHandle | null>;
   readLiveThread?: import("@t3tools/client-runtime/voice-input").LiveThreadReader | undefined;
-  readonly onLiveMessage?: ((text: string) => Promise<void>) | undefined;
+  readonly onLiveMessage?: import("@t3tools/client-runtime/voice-input").LiveCallOptions["onSendMessage"];
   readonly onChangeDraftMessage: (value: string) => void;
   readonly onPickDraftMedia: () => Promise<void>;
   readonly onPickDraftFiles: () => Promise<void>;

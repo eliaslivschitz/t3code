@@ -23,7 +23,7 @@ export function GeminiLiveButton({
   prepared: PreparedConnection;
   thread?: string;
   readLiveThread?: import("@t3tools/client-runtime/voice-input").LiveThreadReader | undefined;
-  onSendMessage?: ((text: string) => Promise<void>) | undefined;
+  onSendMessage?: import("@t3tools/client-runtime/voice-input").LiveCallOptions["onSendMessage"];
   disabled?: boolean;
   onPhaseChange?: (phase: GeminiLivePhase) => void;
 }) {

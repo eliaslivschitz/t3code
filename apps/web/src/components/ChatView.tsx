@@ -291,7 +291,8 @@ import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import { useEnvironmentScope } from "~/state/session";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
 import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
-import { threadEnvironment } from "../state/threads";
+import { environmentThreadDetails, threadEnvironment } from "../state/threads";
+import { liveRunReceipt } from "@t3tools/client-runtime/voice-input";
 import {
   resolveProviderSkillsForCwd,
   resolveProvidersForCwd,
@@ -2107,12 +2108,13 @@ export default function ChatView(props: ChatViewProps) {
     if (!isServerThread || activeThreadId === null) {
       throw new Error(gt`Messages from apps need a started thread.`);
     }
+    const messageId = newMessageId();
     const result = await startThreadTurn({
       environmentId,
       input: standaloneThreadMessage({
         creationSource: "web",
         threadId: activeThreadId,
-        messageId: newMessageId(),
+        messageId,
         runtimeMode,
         text,
       }),
@@ -2121,8 +2123,15 @@ export default function ChatView(props: ChatViewProps) {
       const error = squashAtomCommandFailure(result);
       throw error instanceof Error ? error : new Error(gt`Could not send the app's message.`);
     }
+    return liveRunReceipt(
+      appAtomRegistry,
+      environmentThreadDetails.threadAtom({ environmentId, threadId: activeThreadId }),
+      messageId,
+    );
   };
-  const sendAppMessageStable = useStableCallback(sendAppMessage);
+  const sendAppMessageStable = useStableCallback(async (text: string) => {
+    await sendAppMessage(text);
+  });
   const queuedRunsControlRef = useRef<QueuedRunsControlHandle>(null);
   const steerNextQueuedMessage = (repeat = false) =>
     routeKind !== "draft" && queuedRunsControlRef.current?.steerNext(repeat) === true;
