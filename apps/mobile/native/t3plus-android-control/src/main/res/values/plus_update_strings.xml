@@ -5,4 +5,5 @@
     <string name="plus_update_samsung_guidance">On Galaxy, find Auto Blocker in Settings under Security and privacy. Only change it if you choose to.</string>
     <string name="plus_update_auto_blocker">Auto Blocker settings</string>
     <string name="plus_update_install">Install update</string>
+    <string name="lite_update_ready">T3 Lite update ready</string>
 </resources>

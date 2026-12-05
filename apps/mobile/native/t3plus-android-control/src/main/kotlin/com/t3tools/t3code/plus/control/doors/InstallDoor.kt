@@ -15,6 +15,7 @@ import com.t3tools.t3code.plus.control.R
 import androidx.core.content.FileProvider
 import com.t3tools.updates.UpdateArchiveImporter
 import com.t3tools.t3code.plus.control.BbLog
+import com.t3tools.t3code.plus.control.LitePairGate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -28,16 +29,33 @@ import java.util.concurrent.atomic.AtomicBoolean
 class InstallDoor(private val context: Context) {
     suspend fun handle(p: JSONObject, serverUrl: String?): JSONObject = withContext(Dispatchers.IO) {
         val source = InstallSource.parse(p)
+        when (p.optString("apkTarget", "plus")) {
+            "lite" -> {
+                require(source is InstallSource.Path &&
+                    source.path.startsWith("cache:/") && source.path.endsWith(".apk", ignoreCase = true)) {
+                    "Pass a Lite APK previously uploaded to a cache:/ path"
+                }
+                require(source.sha256?.let(SHA256::matches) == true) { "Missing or invalid Lite APK SHA-256" }
+                return@withContext stageApk(source, serverUrl = null, lite = true)
+            }
+            "plus" -> Unit
+            else -> throw FilesDoor.Failure("Unknown APK target")
+        }
         // Older paired servers deliver signed archives through the file-transfer install action.
         if (source is InstallSource.Path && source.path.endsWith(".t3update")) {
             val file = FilesDoor(context).resolve(source.path).file
             val status = UpdateArchiveImporter.importRelease(context, file, requireNotNull(source.sha256))
             return@withContext JSONObject().put("status", status).put("downloaded", true).put("activatesOnNextLaunch", true)
         }
+        stageApk(source, serverUrl, lite = false)
+    }
+
+    private fun stageApk(source: InstallSource, serverUrl: String?, lite: Boolean): JSONObject {
+        val installedLite = if (lite) trustedInstalledLite() else null
         if (!busy.compareAndSet(false, true)) throw FilesDoor.Failure("Another T3Code+ update is being installed")
         val updates = File(context.cacheDir, "updates")
         val staging = File(updates, "${UUID.randomUUID()}.apk")
-        try {
+        return try {
             updates.mkdirs()
             val cutoff = System.currentTimeMillis() - RETENTION_MS
             updates.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { old ->
@@ -46,9 +64,9 @@ class InstallDoor(private val context: Context) {
             val stagedSha = stage(source, staging, serverUrl)
             InstallSource.checkSha(source.sha256, stagedSha)
             staging.setReadOnly()
-            val archive = verify(staging)
+            val archive = verify(staging, installedLite)
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", staging)
-            val notified = postReadyNotification(uri)
+            val notified = postReadyNotification(uri, lite)
             JSONObject()
                 .put("status", if (notified) "ready-to-install" else "notifications-disabled")
                 .put("downloaded", true)
@@ -74,9 +92,13 @@ class InstallDoor(private val context: Context) {
         }
     }
 
-    private fun verify(apk: File): PackageInfo {
+    private fun verify(apk: File, installedLite: PackageInfo?): PackageInfo {
         val pm = context.packageManager
         val archive = archiveInfo(pm, apk) ?: throw FilesDoor.Failure("Not an APK Android can read")
+        if (installedLite != null) {
+            verifyLiteApk(archive.packageName, currentSigners(archive), archive.longVersionCode, installedLite.longVersionCode)
+            return archive
+        }
         if (archive.packageName != context.packageName) {
             throw FilesDoor.Failure("Only T3Code+ updates (${context.packageName}) can be installed, not ${archive.packageName}")
         }
@@ -87,7 +109,19 @@ class InstallDoor(private val context: Context) {
         return archive
     }
 
-    internal fun postReadyNotification(uri: Uri): Boolean {
+    private fun trustedInstalledLite(): PackageInfo {
+        val installed = try {
+            installedInfo(context.packageManager, LitePairGate.PACKAGE)
+        } catch (_: PackageManager.NameNotFoundException) {
+            throw FilesDoor.Failure("Install the signed T3 Lite APK before requesting an update")
+        }
+        if (currentSigners(installed) != setOf(LitePairGate.CERT_SHA256)) {
+            throw FilesDoor.Failure("The installed T3 Lite package does not match the release signer")
+        }
+        return installed
+    }
+
+    internal fun postReadyNotification(uri: Uri, lite: Boolean = false): Boolean {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL, context.getString(R.string.plus_update_channel), NotificationManager.IMPORTANCE_DEFAULT),
@@ -111,11 +145,11 @@ class InstallDoor(private val context: Context) {
         }
         val body = context.getString(guidance)
         manager.notify(
-            CHANNEL,
+            if (lite) "lite-apk-updates" else CHANNEL,
             0,
             NotificationCompat.Builder(context, CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_sys_download_done)
-                .setContentTitle(context.getString(R.string.plus_update_ready))
+                .setContentTitle(context.getString(if (lite) R.string.lite_update_ready else R.string.plus_update_ready))
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
@@ -137,11 +171,11 @@ class InstallDoor(private val context: Context) {
         }
 
     @Suppress("DEPRECATION")
-    private fun installedInfo(pm: PackageManager): PackageInfo =
+    private fun installedInfo(pm: PackageManager, packageName: String = context.packageName): PackageInfo =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pm.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()))
+            pm.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()))
         } else {
-            pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+            pm.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
         }
 
     private fun currentSigners(info: PackageInfo): Set<String> =
@@ -151,6 +185,7 @@ class InstallDoor(private val context: Context) {
         private const val TAG = "InstallDoor"
         private const val CHANNEL = "plus-apk-updates"
         private const val RETENTION_MS = 24 * 60 * 60 * 1000L
+        private val SHA256 = Regex("[a-fA-F0-9]{64}")
         private val busy = AtomicBoolean(false)
 
         fun copyHashing(input: InputStream, out: OutputStream): String {
@@ -194,6 +229,12 @@ sealed interface InstallSource {
             }
         }
     }
+}
+
+internal fun verifyLiteApk(packageName: String, signers: Set<String>, version: Long, installedVersion: Long) {
+    if (packageName != LitePairGate.PACKAGE) throw FilesDoor.Failure("The APK is not a T3 Lite update")
+    if (signers != setOf(LitePairGate.CERT_SHA256)) throw FilesDoor.Failure("The APK does not match the T3 Lite release signer")
+    if (version <= installedVersion) throw FilesDoor.Failure("The Lite APK must be newer than the installed version")
 }
 
 class UpdateFileProvider : FileProvider()

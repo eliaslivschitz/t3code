@@ -5,4 +5,5 @@
     <string name="plus_update_samsung_guidance">במכשירי Galaxy, חסימה אוטומטית נמצאת בהגדרות תחת אבטחה ופרטיות. שינוי ההגדרה נתון לבחירתך.</string>
     <string name="plus_update_auto_blocker">הגדרות חסימה אוטומטית</string>
     <string name="plus_update_install">התקנת העדכון</string>
+    <string name="lite_update_ready">עדכון T3 Lite מוכן</string>
 </resources>
