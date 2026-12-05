@@ -30,8 +30,9 @@ import {
   type WorkspaceSelectionCheck,
 } from "./workspace-tab-navigation";
 
-// Only iOS columns reopen a remembered page; Android always opens a tab on its list.
-const REMEMBERS = Platform.OS === "ios";
+import { isPlusFold } from "../plus-fold";
+
+const REMEMBERS = Platform.OS === "ios" || isPlusFold;
 
 // Read synchronously when a tab opens, so it lives in memory and is saved when the app leaves
 // the foreground rather than on every chat switch.

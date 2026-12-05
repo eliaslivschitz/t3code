@@ -7,7 +7,7 @@ import * as Linking from "expo-linking";
 import * as SplashScreen from "expo-splash-screen";
 import { requireNativeModule } from "expo";
 import { useLocale } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
+import { Activity, useEffect, useRef, useState } from "react";
 import { Platform, StatusBar } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
@@ -22,6 +22,10 @@ import {
   type NavigationState,
 } from "@react-navigation/native";
 import { pipe } from "effect/Function";
+import { createNativeStackNavigator } from "@react-navigation/native-stack";
+import { liteEnvironmentId, liteThreadId } from "./features/connection/lite";
+import { isPlusFold, isPlusFoldCoverDisplay, usePlusFoldCover } from "./features/layout/plus-fold";
+import { ThreadRouteScreen } from "./features/threads/ThreadRouteScreen";
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
@@ -140,7 +144,28 @@ function getAppStateFromPath(path: string, options: Parameters<typeof getStateFr
   );
 }
 
+// The workspace linking effect disconnects while Activity hides it on the cover.
+const pendingFoldURLs: string[] = [];
+let workspaceURLListener: ((url: string) => void) | undefined;
+const foldURLSubscription = isPlusFold
+  ? Linking.addEventListener("url", ({ url }) => {
+      if (workspaceURLListener) workspaceURLListener(url);
+      else pendingFoldURLs.push(url);
+    })
+  : undefined;
+
 const appLinking = {
+  ...(isPlusFold
+    ? {
+        subscribe(listener: (url: string) => void) {
+          workspaceURLListener = listener;
+          for (const url of pendingFoldURLs.splice(0)) listener(url);
+          return () => {
+            if (workspaceURLListener === listener) workspaceURLListener = undefined;
+          };
+        },
+      }
+    : {}),
   prefixes: [
     Linking.createURL("/"),
     "t3code://",
@@ -180,6 +205,18 @@ function linkToAppPath(href: string): void {
 
 const Navigation = createStaticNavigation(RootStack);
 
+const CoverNavigation = createStaticNavigation(
+  createNativeStackNavigator({
+    screenOptions: { headerShown: false },
+    screens: {
+      Thread: {
+        screen: ThreadRouteScreen,
+        initialParams: { environmentId: liteEnvironmentId, threadId: liteThreadId },
+      },
+    },
+  }),
+);
+
 function handleNavigationStateChange(state: NavigationState | undefined): void {
   recordWorkspaceSelections(state);
   presentPendingIncomingShare();
@@ -188,7 +225,8 @@ function handleNavigationStateChange(state: NavigationState | undefined): void {
   if (!state) return;
   // A launch that opens another route has no Home rows for the splash to wait for.
   if (state.routes[state.index]?.name !== "Home") settleLaunchSplashHomeRows();
-  setAgentNotificationPathname(workspaceLocationFromState(state).pathname);
+  if (!isPlusFoldCoverDisplay())
+    setAgentNotificationPathname(workspaceLocationFromState(state).pathname);
   recordAppShortcutNavigationState(state);
   pruneNewTaskFlowStates(state);
   pruneNewTaskBranchCheckouts(state);
@@ -224,6 +262,7 @@ const appServiceDisposers = [
   installShowcaseCapture(rootPathnameFromState),
 ];
 disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.hot, () => {
+  foldURLSubscription?.remove();
   for (const dispose of appServiceDisposers) dispose();
 });
 
@@ -293,6 +332,24 @@ export default function App() {
 function AppContent() {
   const { themeAppearance } = useAppearancePreferences();
   const navigationTheme = useMobileNavigationTheme();
+  const cover = usePlusFoldCover();
+  const [openedWorkspace, setOpenedWorkspace] = useState(!cover);
+  if (!cover && !openedWorkspace) setOpenedWorkspace(true);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resume queued notification navigation when Activity reconnects the workspace ref
+  useEffect(() => {
+    if (!isPlusFold) return;
+    if (cover) {
+      setAgentNotificationPathname(
+        `/threads/${encodeURIComponent(liteEnvironmentId)}/${encodeURIComponent(liteThreadId)}`,
+      );
+    } else if (rootNavigationRef.isReady()) {
+      setAgentNotificationPathname(
+        workspaceLocationFromState(rootNavigationRef.getRootState()).pathname,
+      );
+      flushRootNavigationQueue();
+    }
+  }, [cover]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- matches the Android navigation bar to the app theme, as StatusBar does for the status bar
   useEffect(() => {
@@ -320,13 +377,18 @@ function AppContent() {
             {/* native-stack needs the theme's dark flag to select dark native headers. */}
             <GlobalVoiceInputControl>
               <NativeLayoutMetricsProvider>
-                <Navigation
-                  ref={attachRootNavigation}
-                  linking={appLinking}
-                  onReady={handleNavigationReady}
-                  theme={navigationTheme}
-                  onStateChange={handleNavigationStateChange}
-                />
+                {openedWorkspace && (
+                  <Activity mode={cover ? "hidden" : "visible"}>
+                    <Navigation
+                      ref={attachRootNavigation}
+                      linking={appLinking}
+                      onReady={handleNavigationReady}
+                      theme={navigationTheme}
+                      onStateChange={handleNavigationStateChange}
+                    />
+                  </Activity>
+                )}
+                {cover && <CoverNavigation theme={navigationTheme} />}
                 <Dialog.Host />
                 <ThreadArrangementHost />
                 <ProjectChipIconRasterizer />
