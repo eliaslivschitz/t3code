@@ -41,6 +41,16 @@ Labeling a same-repo PR `relay:preview` deploys stage `pr-<number>` (cleaned up 
 
 ### Private Android Plus updates
 
+For an approved personal Plus release, the Android intake records one paired plan before queueing it to the central executor:
+
+```sh
+node scripts/personal-android-release.ts --approval approved-plus.json --ledger <private-release-ledger>
+```
+
+The approval JSON identifies the intake message (`approvalId`), full local-main `sourceSha`, Plus compatibility evidence (`plus`), and Lite applicability (`lite`). Set Lite to `{"scope":"plus-only","reason":"…"}` for a recorded skip, or `{"scope":"shared","evidence":{...}}` for a Lite job. Each evidence object declares `nativeChanged`. To qualify for OTA it also includes `candidate` with `runtime` and `updateCertificate` (SHA-256) and `installed` with those same fields, `variant`, `package` and `privateRouteVerified`. Use independently verified evidence for each variant. Add `--dry-run` to see the paired decision without recording or dispatching anything.
+
+Queue the resulting plan as one handoff to the existing executor using the plan's `clientRequestId` for `t3_thread_send`. Use the same ID on retry, including if the plan already exists and the first handoff was interrupted. The executor uses the recorded variant job IDs to resume incomplete jobs and reuse verified artifacts or receipts. It builds both variants from the plan's exact clean source and records version codes, signing identities, runtimes, artifact digests and delivery/activation evidence separately. Lite keeps its own conversation, assets and key. No personal release is triggered by a Git push.
+
 Install the signed Plus APK once. For subsequent JavaScript or asset changes, run `node scripts/pack-plus-update.ts --key <private-key.pem> --output release.t3update` from the release checkout. The private key must match the public certificate in the APK. Use the same native sources and build environment as the APK so Expo computes the same Android runtime fingerprint. For a WhatsApp release, add `--plugin whatsapp` to show its activation control on the WhatsApp screen. Add `--document-only` only when the embedded chat HTML is the entire change and it works with the running bridge. Changes to React Native layout or bridge code require the full JavaScript update.
 
 Call `android_push_file` with the archive's `localPath` and the paired Plus device's current `clientId`. Omit `phonePath` and `install`. Plus imports its own signed update by default. For a signed Lite release, also pass `updateTarget: "lite"`. The target verifies the release privately and Expo selects it on the next cold launch. Install APKs with private import support before the first transfer. Native changes and signing certificate rotation require a new APK.
