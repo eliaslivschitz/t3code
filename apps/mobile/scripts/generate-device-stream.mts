@@ -15,6 +15,7 @@ async function generateWebViewScript(
     configFile: false,
     root: mobileRoot,
     define: { "process.env.NODE_ENV": JSON.stringify("production") },
+    oxc: { jsx: { development: false } },
     resolve: { dedupe: ["react", "react-dom"] },
     logLevel: "silent",
     build: {
