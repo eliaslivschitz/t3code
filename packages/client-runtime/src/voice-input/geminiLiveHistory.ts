@@ -1,3 +1,18 @@
+export const liveProviders = ["gemini", "openai"] as const;
+export type LiveProvider = (typeof liveProviders)[number];
+export const liveProviderNames = { gemini: "Gemini Live", openai: "ChatGPT Live" } as const;
+export const openaiLiveVoices = [
+  "marin",
+  "cedar",
+  "alloy",
+  "ash",
+  "ballad",
+  "coral",
+  "echo",
+  "sage",
+  "shimmer",
+  "verse",
+];
 export const liveThinkingLevels = ["MINIMAL", "LOW", "MEDIUM", "HIGH"] as const;
 export type LivePreferences = {
   instructions: string;
@@ -17,6 +32,7 @@ export const defaultLivePreferences: LivePreferences = {
 };
 
 export type LiveCallRecord = {
+  provider?: LiveProvider;
   started: number;
   ended: number;
   thread: string;
@@ -91,9 +107,18 @@ export function liveNotebook(storage: LiveStorage) {
     for (const listener of listeners) listener();
   }
   return {
-    preferences: (): LivePreferences => {
-      let saved = read<Partial<LivePreferences> | null>(prefsKey, null);
-      if (!saved) {
+    provider: (): LiveProvider =>
+      read<string>(prefix + "provider", "gemini") === "openai" ? "openai" : "gemini",
+    selectProvider: (provider: LiveProvider) => {
+      storage.write(prefix + "provider", JSON.stringify(provider));
+      for (const listener of listeners) listener();
+    },
+    preferences: (provider: LiveProvider = "gemini"): LivePreferences => {
+      let saved = read<Partial<LivePreferences> | null>(
+        provider === "openai" ? prefix + "openai-preferences" : prefsKey,
+        null,
+      );
+      if (!saved && provider === "gemini") {
         for (const key of storage
           .keys()
           .filter((key) => key.startsWith(prefix) && key.endsWith("/preferences"))
@@ -108,7 +133,9 @@ export function liveNotebook(storage: LiveStorage) {
         voice:
           typeof saved?.voice === "string" && saved.voice
             ? saved.voice
-            : defaultLivePreferences.voice,
+            : provider === "openai"
+              ? "marin"
+              : defaultLivePreferences.voice,
         thinking:
           saved?.thinking && liveThinkingLevels.includes(saved.thinking)
             ? saved.thinking
@@ -117,7 +144,11 @@ export function liveNotebook(storage: LiveStorage) {
         interruptible: saved?.interruptible !== false,
       };
     },
-    savePreferences: (value: LivePreferences) => storage.write(prefsKey, JSON.stringify(value)),
+    savePreferences: (value: LivePreferences, provider: LiveProvider = "gemini") =>
+      storage.write(
+        provider === "openai" ? prefix + "openai-preferences" : prefsKey,
+        JSON.stringify(value),
+      ),
     saveCall: (value: LiveCallRecord) => {
       storage.write(callPrefix + value.started, JSON.stringify(value));
       invalidateCalls();
@@ -133,6 +164,14 @@ export function liveNotebook(storage: LiveStorage) {
   };
 }
 
+function isDetails(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function tokenCount(value: unknown) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
+}
+
 export function liveCallTotals(call: LiveCallRecord) {
   let input = 0,
     output = 0,
@@ -144,6 +183,50 @@ export function liveCallTotals(call: LiveCallRecord) {
   let priced = call.usage.length > 0;
   for (const usage of call.usage) {
     const count = (key: string) => (typeof usage[key] === "number" ? usage[key] : 0);
+    if (call.provider === "openai") {
+      input += count("input_tokens");
+      output += count("output_tokens");
+      total += count("total_tokens");
+      if (usage.model === "gpt-4o-mini-transcribe") {
+        if (usage.type === "tokens" && Number.isFinite(usage.total_tokens)) {
+          estimate += count("input_tokens") * 1.25 + count("output_tokens") * 5;
+        } else priced = false;
+        continue;
+      }
+      const ins = usage.input_token_details;
+      const outs = usage.output_token_details;
+      if (!isDetails(ins) || !isDetails(outs)) {
+        priced = false;
+        continue;
+      }
+      const cached = isDetails(ins.cached_tokens_details) ? ins.cached_tokens_details : {};
+      let cachedSum = 0,
+        inputSum = 0,
+        outputSum = 0;
+      for (const [key, rate, cacheRate, outRate] of [
+        ["text_tokens", 4, 0.4, 24],
+        ["audio_tokens", 32, 0.4, 64],
+        ["image_tokens", 5, 0.5, 0],
+      ] as const) {
+        const hit = tokenCount(cached[key]);
+        const incoming = tokenCount(ins[key]);
+        const outgoing = tokenCount(outs[key]);
+        cachedSum += hit;
+        inputSum += incoming;
+        outputSum += outgoing;
+        estimate += (incoming - hit) * rate + hit * cacheRate + outgoing * outRate;
+        if (hit > incoming) priced = false;
+      }
+      thinking += tokenCount(outs.reasoning_tokens);
+      if (
+        inputSum !== count("input_tokens") ||
+        cachedSum !== tokenCount(ins.cached_tokens) ||
+        outputSum > count("output_tokens")
+      )
+        priced = false;
+      estimate += (count("output_tokens") - outputSum) * 24;
+      continue;
+    }
     const prompt = count("promptTokenCount");
     const response = count("responseTokenCount") || count("candidatesTokenCount");
     const thoughts = count("thoughtsTokenCount");

@@ -1,7 +1,8 @@
+import { liveProviderNames, liveProviders } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import { useGT } from "gt-react";
 import { PhoneIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { openGeminiLive, shareGeminiScreen } from "~/speech/geminiLive";
 import { webLiveNotebook } from "../../speech/geminiLiveNotebook";
 import { Dialog, DialogHeader, DialogTitle, DialogPanel, DialogPopup } from "../ui/dialog";
@@ -27,10 +28,15 @@ export function GeminiLiveButton({
   onPhaseChange?: (phase: GeminiLivePhase) => void;
 }) {
   const gt = useGT();
+  const book = webLiveNotebook();
+  const selectedProvider = useSyncExternalStore(book.subscribeCalls, book.provider);
+  const [callProvider, setCallProvider] = useState(selectedProvider);
   const call = useRef<AbortController | null>(null);
   const screen = useRef<AbortController | null>(null);
   const send = useRef<((jpeg: string, force?: boolean) => void) | null>(null);
   const [phase, setPhaseState] = useState<GeminiLivePhase>("idle");
+  const provider = phase === "idle" ? selectedProvider : callProvider;
+  const name = liveProviderNames[provider];
   const [sharing, setSharing] = useState<"camera" | "screen" | null>(null);
   const [panel, setPanel] = useState<"options" | null>(null);
   const hold = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -76,6 +82,7 @@ export function GeminiLiveButton({
     if (disabled) return;
     const session = new AbortController();
     call.current = session;
+    setCallProvider(selectedProvider);
     setPhase("connecting");
     const close = (failed: boolean) => {
       if (session.signal.aborted) return;
@@ -83,11 +90,13 @@ export function GeminiLiveButton({
       if (failed)
         toastManager.add({
           type: "error",
-          title: gt`Gemini Live disconnected. Check microphone access and the server’s GEMINI_API_KEY.`,
+          title:
+            provider === "openai"
+              ? gt`ChatGPT Live disconnected. Check microphone access and the OpenAI speech key.`
+              : gt`Gemini Live disconnected. Check microphone access and the server’s GEMINI_API_KEY.`,
         });
     };
     try {
-      const book = webLiveNotebook();
       const sendFrame = await openGeminiLive(
         prepared,
         session.signal,
@@ -96,7 +105,8 @@ export function GeminiLiveButton({
         {
           thread,
           visibleThread: readLiveThread?.(),
-          preferences: book.preferences(),
+          provider,
+          preferences: book.preferences(provider),
           onRecord: book.saveCall,
           onSendMessage,
           onLevel: (speaker, level) => {
@@ -136,9 +146,20 @@ export function GeminiLiveButton({
         });
     }
   }
-  const label = phase === "idle" ? gt`Talk to Gemini Live` : gt`End Gemini Live call`;
+  const label =
+    phase === "idle"
+      ? provider === "openai"
+        ? gt`Talk to ChatGPT Live`
+        : gt`Talk to Gemini Live`
+      : provider === "openai"
+        ? gt`End ChatGPT Live call`
+        : gt`End Gemini Live call`;
   const screenLabel =
-    sharing === "screen" ? gt`Stop sharing your screen` : gt`Share your screen with Gemini Live`;
+    sharing === "screen"
+      ? gt`Stop sharing your screen`
+      : provider === "gemini"
+        ? gt`Share your screen with Gemini Live`
+        : gt`Share your screen`;
   return (
     <>
       <Button
@@ -146,12 +167,16 @@ export function GeminiLiveButton({
         variant={phase === "active" ? "secondary" : "ghost"}
         size="icon-sm-pill"
         disabled={phase === "idle" && disabled}
-        title={phase === "active" ? label + " · " + gt`Hold for Gemini Live options` : label}
+        title={
+          phase === "active"
+            ? label + " · " + gt`Hold for call options`
+            : label + " \u00b7 " + gt`Hold to choose a voice provider`
+        }
         aria-label={label}
-        aria-haspopup={phase === "active" ? "dialog" : undefined}
+        aria-haspopup={phase !== "connecting" ? "dialog" : undefined}
         onPointerDown={(e) => {
           held.current = false;
-          if (phase === "active" && e.button === 0)
+          if (phase !== "connecting" && e.button === 0)
             hold.current = setTimeout(() => {
               held.current = true;
               setPanel("options");
@@ -161,7 +186,7 @@ export function GeminiLiveButton({
         onPointerCancel={() => clearTimeout(hold.current)}
         onPointerLeave={() => clearTimeout(hold.current)}
         onKeyDown={(e) => {
-          if (phase === "active" && e.key === "ArrowDown") {
+          if (phase !== "connecting" && e.key === "ArrowDown") {
             e.preventDefault();
             setPanel("options");
           }
@@ -203,9 +228,23 @@ export function GeminiLiveButton({
         >
           <DialogPopup>
             <DialogHeader>
-              <DialogTitle>{gt`Gemini Live`}</DialogTitle>
+              <DialogTitle>{phase === "idle" ? gt`Voice` : name}</DialogTitle>
             </DialogHeader>
             <DialogPanel>
+              {phase === "idle" &&
+                liveProviders.map((id) => (
+                  <Button
+                    key={id}
+                    variant={provider === id ? "secondary" : "ghost"}
+                    aria-pressed={provider === id}
+                    onClick={() => {
+                      book.selectProvider(id);
+                      setPanel(null);
+                    }}
+                  >
+                    {liveProviderNames[id]}
+                  </Button>
+                ))}
               {phase === "active" && (
                 <>
                   <Button
@@ -268,7 +307,7 @@ export function GeminiLiveButton({
           } catch {
             toastManager.add({
               type: "error",
-              title: gt`Could not send the image to Gemini Live.`,
+              title: gt`Could not send the image.`,
             });
           }
         }}

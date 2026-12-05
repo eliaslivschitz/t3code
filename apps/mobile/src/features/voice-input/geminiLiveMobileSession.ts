@@ -49,6 +49,7 @@ export type GeminiLiveError =
   | "image_failed";
 
 export type GeminiLiveSnapshot = {
+  readonly provider?: LiveCallOptions["provider"];
   readonly phase: GeminiLivePhase;
   readonly visual: GeminiLiveVisual;
   readonly error: GeminiLiveError | null;
@@ -67,6 +68,7 @@ export type GeminiLiveMobileDependencies = {
     signal: AbortSignal,
     threadMessage: boolean,
     threadSearch: boolean,
+    provider?: LiveCallOptions["provider"],
   ) => Promise<{ token: string; threadSearch?: boolean | undefined }>;
   readonly createProtocolSession: (
     options: GeminiLiveProtocolSessionOptions,
@@ -148,7 +150,7 @@ export class GeminiLiveMobileSession {
   ): Promise<void> => {
     if (this.run) return;
     if (!this.deps.isAvailable()) {
-      this.publish({ ...IDLE, error: "unavailable" });
+      this.publish({ ...IDLE, error: "unavailable", provider: options.provider });
       return;
     }
     const run: Run = {
@@ -163,7 +165,7 @@ export class GeminiLiveMobileSession {
       externalUi: 0,
     };
     this.run = run;
-    this.publish({ phase: "connecting", visual: "none", error: null });
+    this.publish({ phase: "connecting", visual: "none", error: null, provider: options.provider });
     run.unsubscribeAppState = this.deps.subscribeAppState((state) => {
       if (state === "background" && run.externalUi === 0) this.end(run, null);
     });
@@ -191,6 +193,7 @@ export class GeminiLiveMobileSession {
         run.abort.signal,
         Boolean(options.onSendMessage),
         Boolean(options.visibleThread),
+        options.provider ?? "gemini",
       );
       if (!this.isCurrent(run)) return;
       await this.deps.prepareAudio();
@@ -430,8 +433,8 @@ export function createGeminiLiveMobileSession(): GeminiLiveMobileSession {
     activateAudioSession: (token) => activateAudioSession(token),
     releaseAudioSession,
     keepAwake: () => keepScreenAwake(`gemini-live:${++keepAwakeSequence}`),
-    mintToken: async (prepared, signal, threadMessage, threadSearch) =>
-      runSpeech(mintGeminiLiveToken(prepared, threadMessage, threadSearch), signal),
+    mintToken: async (prepared, signal, threadMessage, threadSearch, provider) =>
+      runSpeech(mintGeminiLiveToken(prepared, threadMessage, threadSearch, provider), signal),
     createProtocolSession: createGeminiLiveProtocolSession,
     prepareAudio: prepareLiveDuplexAudio,
     startAudio: startLiveDuplexAudio,

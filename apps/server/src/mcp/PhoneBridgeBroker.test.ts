@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
 import { PhoneBridgeError } from "@t3tools/contracts";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -163,9 +164,7 @@ describe("PhoneBridgeBroker", () => {
       }
       expect(offers).toBe(0);
       for (const target of ["plus", "lite"] as const) {
-        const result = yield* push(
-          target === "plus" ? args : { ...args, updateTarget: target },
-        );
+        const result = yield* push(target === "plus" ? args : { ...args, updateTarget: target });
         expect(result).toEqual({ target, status: "imported", size: 10, sha256: "a".repeat(64) });
         expect(calls.at(-1)).toMatchObject({
           method: "importExpoUpdate",
@@ -182,9 +181,9 @@ describe("PhoneBridgeBroker", () => {
       expect((yield* push(args).pipe(Effect.flip)).message).toBe("Wrong runtime");
       expect(calls.map((call) => call.method)).toEqual(Array(3).fill("importExpoUpdate"));
       rejected = false;
-      expect((yield* push({ localPath: "notes.txt", updateTarget: "lite" }).pipe(Effect.flip)).message).toBe(
-        "updateTarget applies only to a .t3update file.",
-      );
+      expect(
+        (yield* push({ localPath: "notes.txt", updateTarget: "lite" }).pipe(Effect.flip)).message,
+      ).toBe("updateTarget applies only to a .t3update file.");
       expect(yield* push({ localPath: "notes.txt" })).toMatchObject({
         phonePath: "/sdcard/Download/notes.txt",
         downloadResult: { ok: true },
@@ -210,7 +209,8 @@ describe("PhoneBridgeBroker", () => {
       const [fs, os, path] = yield* Effect.promise(() =>
         Promise.all([import("node:fs"), import("node:os"), import("node:path")]),
       );
-      const file = path.join(os.tmpdir(), `t3-${crypto.randomUUID()}.t3update`);
+      const random = yield* SecureRandom.SecureRandom.pipe(Effect.provide(NodeCrypto.layer));
+      const file = path.join(os.tmpdir(), `t3-${yield* random.uuidV4()}.t3update`);
       fs.writeFileSync(file, "archive");
       const seen: string[] = [];
       const connected = yield* Deferred.make<void>();

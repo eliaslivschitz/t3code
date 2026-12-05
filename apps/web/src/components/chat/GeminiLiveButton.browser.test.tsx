@@ -1,3 +1,4 @@
+import { webLiveNotebook } from "../../speech/geminiLiveNotebook";
 import { BearerConnectionTarget } from "@t3tools/client-runtime/connection";
 import { EnvironmentId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
@@ -7,16 +8,17 @@ import { GeminiLiveButton } from "./GeminiLiveButton";
 
 vi.mock("~/speech/geminiLive", () => ({ openGeminiLive: vi.fn(), shareGeminiScreen: vi.fn() }));
 
+const environmentId = EnvironmentId.make("test");
+const prepared = {
+  environmentId,
+  label: "Test",
+  httpBaseUrl: "https://example.test",
+  socketUrl: "wss://example.test/ws",
+  httpAuthorization: null,
+  target: new BearerConnectionTarget({ environmentId, label: "Test", connectionId: "test" }),
+};
+
 it("ends screen sharing independently and releases the call on navigation", async () => {
-  const environmentId = EnvironmentId.make("test");
-  const prepared = {
-    environmentId,
-    label: "Test",
-    httpBaseUrl: "https://example.test",
-    socketUrl: "wss://example.test/ws",
-    httpAuthorization: null,
-    target: new BearerConnectionTarget({ environmentId, label: "Test", connectionId: "test" }),
-  };
   vi.mocked(openGeminiLive).mockImplementation(async (_prepared, _signal, _close, ready) => {
     ready();
     return vi.fn<(jpeg: string) => void>();
@@ -60,4 +62,45 @@ it("ends screen sharing independently and releases the call on navigation", asyn
   await screen.unmount();
   expect(second.aborted).toBe(true);
   expect(callSignal.aborted).toBe(true);
+});
+
+it("selects the provider on an idle primary hold and uses it on the next short press", async () => {
+  const book = webLiveNotebook();
+  const original = book.provider();
+  book.selectProvider("gemini");
+  try {
+    await using screen = await render(<GeminiLiveButton prepared={prepared} />);
+    const phone = screen
+      .getByRole("button", { name: "Talk to Gemini Live" })
+      .element() as HTMLButtonElement;
+    const calls = vi.mocked(openGeminiLive).mock.calls.length;
+    phone.dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }),
+    );
+    await expect.element(screen.getByRole("dialog")).toBeVisible();
+    await act(() => {
+      phone.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+      phone.click();
+    });
+    await act(() =>
+      (
+        screen
+          .getByRole("button", { name: "ChatGPT Live", exact: true })
+          .element() as HTMLButtonElement
+      ).click(),
+    );
+    expect(book.provider()).toBe("openai");
+    expect(openGeminiLive).toHaveBeenCalledTimes(calls);
+    await act(() =>
+      (
+        screen.getByRole("button", { name: "Talk to ChatGPT Live" }).element() as HTMLButtonElement
+      ).click(),
+    );
+    expect(vi.mocked(openGeminiLive).mock.calls.at(-1)?.[4]).toMatchObject({
+      provider: "openai",
+      preferences: { voice: "marin" },
+    });
+  } finally {
+    book.selectProvider(original);
+  }
 });

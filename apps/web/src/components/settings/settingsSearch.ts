@@ -121,8 +121,8 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/maintenance": msg("Maintenance"),
   "/settings/labs": msg("Labs"),
   "/settings/about": msg("About"),
-  "/settings/gemini-live": msg("Gemini Live"),
-  "/settings/voice": msg("Voice"),
+  "/settings/gemini-live": msg("Voice"),
+  "/settings/voice": msg("Dictation"),
   "/settings/archived": msg("Archive"),
 };
 
@@ -626,9 +626,11 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "gemini-live",
-    title: msg("Gemini Live settings"),
+    title: msg("Voice settings"),
     to: "/settings/gemini-live",
     searchTerms: [
+      msg("ChatGPT Live"),
+      msg("Gemini Live"),
       msg("Proactive vision"),
       msg("Call history on this device"),
       msg("Thinking level"),

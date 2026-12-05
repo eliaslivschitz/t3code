@@ -637,3 +637,125 @@ it("keeps recent thread context without asking an older host for an ungranted se
     attempts: [{ at: expect.any(Number), matches: null, error: "unavailable" }],
   });
 });
+
+it("negotiates Realtime, streams 24 kHz PCM and JPEG, and acknowledges a tool batch after delivery", async () => {
+  const receipt = Promise.withResolvers<void>();
+  const send = vi.fn(() => receipt.promise);
+  const { session, socket, onReady, onAudio, onInterrupted } = start({
+    live: {
+      provider: "openai",
+      allowThreadSearch: true,
+      visibleThread: ["orchid 78139"],
+      onSendMessage: send,
+    },
+  });
+  socket.open();
+  expect(JSON.parse(socket.sent[0]!)).toMatchObject({
+    type: "session.update",
+    session: { tools: expect.any(Array) },
+  });
+  expect(onReady).not.toHaveBeenCalled();
+  socket.receive({ type: "session.updated" });
+  expect(onReady).toHaveBeenCalledOnce();
+  session.sendAudioPcm16(new Int16Array(160));
+  expect(decodePcm16Base64(JSON.parse(socket.sent.at(-1)!).audio)).toHaveLength(240);
+  session.sendVideoJpegBase64("jpeg", true);
+  expect(JSON.parse(socket.sent.at(-1)!).item.content[0].image_url).toBe(
+    "data:image/jpeg;base64,jpeg",
+  );
+  socket.receive({ type: "response.output_audio.delta", item_id: "a", delta: "AAAAAA==" });
+  expect(onAudio.mock.calls[0]?.[0].sampleRate).toBe(24000);
+  socket.receive({ type: "input_audio_buffer.speech_started" });
+  expect(onInterrupted).toHaveBeenCalledOnce();
+  const done = {
+    type: "response.done",
+    response: {
+      status: "completed",
+      output: [
+        {
+          type: "function_call",
+          call_id: "1",
+          name: "search_visible_thread",
+          arguments: '{"query":"orchid"}',
+        },
+        {
+          type: "function_call",
+          call_id: "2",
+          name: "send_thread_message",
+          arguments: '{"text":"78139"}',
+        },
+      ],
+    },
+  };
+  socket.receive(done);
+  socket.receive(done);
+  expect(send).toHaveBeenCalledExactlyOnceWith("78139");
+  expect(JSON.parse(socket.sent.at(-1)!).item.output).toContain("orchid 78139");
+  receipt.resolve();
+  await receipt.promise;
+  expect(JSON.parse(socket.sent.at(-2)!).item.output).toContain("accepted_by_thread");
+  expect(JSON.parse(socket.sent.at(-1)!)).toEqual({ type: "response.create" });
+  session.close();
+});
+
+it("keeps provider choices and voices on the device, including legacy Gemini preferences", () => {
+  const values = new Map<string, string>([
+    ["t3.gemini-live.preferences", JSON.stringify({ ...defaultLivePreferences, voice: "Puck" })],
+  ]);
+  const storage = {
+    read: (key: string) => values.get(key) ?? null,
+    write: (key: string, value: string) => {
+      values.set(key, value);
+    },
+    keys: () => [...values.keys()],
+  };
+  const book = liveNotebook(storage);
+  expect(book.provider()).toBe("gemini");
+  book.selectProvider("openai");
+  expect(book.preferences("openai").voice).toBe("marin");
+  book.savePreferences({ ...book.preferences("openai"), voice: "cedar" }, "openai");
+  const reopened = liveNotebook(storage);
+  expect(reopened.provider()).toBe("openai");
+  expect(reopened.preferences("openai").voice).toBe("cedar");
+  expect(reopened.preferences().voice).toBe("Puck");
+});
+
+it("prices Realtime audio, cached images, reasoning, and separately billed transcription", () => {
+  const call: LiveCallRecord = {
+    provider: "openai",
+    started: 0,
+    ended: 1,
+    failed: false,
+    thread: "",
+    transcript: [],
+    usage: [
+      {
+        total_tokens: 150,
+        input_tokens: 120,
+        output_tokens: 30,
+        input_token_details: {
+          text_tokens: 50,
+          audio_tokens: 50,
+          image_tokens: 20,
+          cached_tokens: 10,
+          cached_tokens_details: { image_tokens: 10 },
+        },
+        output_token_details: { text_tokens: 5, audio_tokens: 20, reasoning_tokens: 5 },
+      },
+      {
+        model: "gpt-4o-mini-transcribe",
+        type: "tokens",
+        input_tokens: 10,
+        output_tokens: 5,
+        total_tokens: 15,
+      },
+    ],
+  };
+  const totals = liveCallTotals(call);
+  expect(totals.total).toBe(165);
+  expect(totals.thinking).toBe(5);
+  expect(totals.usd?.min).toBeCloseTo(
+    (50 * 4 + 50 * 32 + 10 * 5 + 10 * 0.5 + 10 * 24 + 20 * 64 + 10 * 1.25 + 5 * 5) / 1e6,
+    10,
+  );
+});

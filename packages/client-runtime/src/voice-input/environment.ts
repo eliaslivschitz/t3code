@@ -85,17 +85,19 @@ export const mintGeminiLiveToken = (
   prepared: PreparedConnection,
   threadMessage = false,
   threadSearch = false,
+  provider: "gemini" | "openai" = "gemini",
 ) => {
   const query = {
     ...(threadMessage && { threadMessage: "1" as const }),
     ...(threadSearch && { threadSearch: "1" as const }),
   };
+  const endpoint = provider === "openai" ? "openaiRealtimeToken" : "geminiLiveToken";
   return request({
     group: "voice",
     prepared,
     method: "POST",
-    path: (urls) => urls.geminiLiveToken({ query }),
-    run: ({ client, headers }) => client.geminiLiveToken({ headers, query }),
+    path: (urls) => urls[endpoint]({ query }),
+    run: ({ client, headers }) => client[endpoint]({ headers, query }),
   });
 };
 

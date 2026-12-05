@@ -1,3 +1,4 @@
+import { liveProviderNames } from "@t3tools/client-runtime/voice-input";
 import { useAtomValue } from "@effect/atom-react";
 import type { ReactNode } from "react";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -118,6 +119,9 @@ export function GeminiLiveComposerControl(props: {
     environmentSession.preparedConnectionValueAtom(props.environmentId),
   );
   const { session, snapshot } = props.call;
+  const book = mobileLiveNotebook();
+  const selectedProvider = useSyncExternalStore(book.subscribeCalls, book.provider);
+  const provider = snapshot.phase === "idle" ? selectedProvider : (snapshot.provider ?? "gemini");
   const [facing, setFacing] = useState<CameraFacing>("front");
   const [levels, setLevels] = useState({ user: 0, model: 0 });
   const reset = useRef<Partial<Record<"user" | "model", ReturnType<typeof setTimeout>>>>({});
@@ -133,13 +137,19 @@ export function GeminiLiveComposerControl(props: {
   const camera = snapshot.visual === "camera";
   const screen = snapshot.visual === "screen";
   if (Option.isNone(prepared) || !isLiveDuplexAudioAvailable()) return null;
-  const book = mobileLiveNotebook();
   const flip = () => setFacing((current) => (current === "front" ? "back" : "front"));
-  const label = active
-    ? gt`End Gemini Live call`
-    : snapshot.phase === "connecting"
-      ? gt`Cancel Gemini Live call`
-      : gt`Talk to Gemini Live`;
+  const label =
+    provider === "openai"
+      ? active
+        ? gt`End ChatGPT Live call`
+        : snapshot.phase === "connecting"
+          ? gt`Cancel ChatGPT Live call`
+          : gt`Talk to ChatGPT Live`
+      : active
+        ? gt`End Gemini Live call`
+        : snapshot.phase === "connecting"
+          ? gt`Cancel Gemini Live call`
+          : gt`Talk to Gemini Live`;
   const button = (
     <LiveIconButton
       size={props.size}
@@ -148,7 +158,7 @@ export function GeminiLiveComposerControl(props: {
       loading={snapshot.phase === "connecting"}
       disabled={snapshot.phase === "idle" && props.disabled === true}
       accessibilityLabel={label}
-      {...(active && { accessibilityHint: gt`Hold for Gemini Live options` })}
+      accessibilityHint={active ? gt`Hold for call options` : gt`Hold to choose a voice provider`}
       onPress={() => {
         if (snapshot.phase !== "idle") {
           session.hangUp();
@@ -157,7 +167,8 @@ export function GeminiLiveComposerControl(props: {
         void session.start(prepared.value, {
           thread: props.thread,
           visibleThread: props.readLiveThread?.(),
-          preferences: book.preferences(),
+          provider,
+          preferences: book.preferences(provider),
           onRecord: book.saveCall,
           onSendMessage: props.onSendMessage,
           onLevel: (speaker, level) => {
@@ -190,17 +201,36 @@ export function GeminiLiveComposerControl(props: {
           <GeminiLiveCameraPreview session={session} facing={facing} onFlip={flip} />
         </View>
       )}
-      {active ? (
+      {snapshot.phase !== "connecting" ? (
         <Menu
           shouldOpenOnLongPress
-          actions={[
-            { id: "image", title: gt`Send image` },
-            { id: "screen", title: screen ? gt`Stop sharing screen` : gt`Share T3 screen` },
-            { id: "camera", title: camera ? gt`Turn camera off` : gt`Turn camera on` },
-            ...(camera ? [{ id: "flip", title: gt`Switch camera` }] : []),
-          ]}
+          actions={
+            active
+              ? [
+                  { id: "image", title: gt`Send image` },
+                  { id: "screen", title: screen ? gt`Stop sharing screen` : gt`Share T3 screen` },
+                  { id: "camera", title: camera ? gt`Turn camera off` : gt`Turn camera on` },
+                  ...(camera ? [{ id: "flip", title: gt`Switch camera` }] : []),
+                ]
+              : [
+                  {
+                    id: "gemini",
+                    title: liveProviderNames.gemini,
+                    state: provider === "gemini" ? "on" : "off",
+                  },
+                  {
+                    id: "openai",
+                    title: liveProviderNames.openai,
+                    state: provider === "openai" ? "on" : "off",
+                  },
+                ]
+          }
           onPressAction={({ nativeEvent }) => {
             switch (nativeEvent.event) {
+              case "gemini":
+              case "openai":
+                book.selectProvider(nativeEvent.event);
+                break;
               case "image":
                 void session.shareImage();
                 break;
@@ -305,22 +335,28 @@ function GeminiLiveCameraPreview(props: {
   );
 }
 
-function errorMessage(error: GeminiLiveError, gt: ReturnType<typeof useGT>): string {
+function errorMessage(
+  error: GeminiLiveError,
+  gt: ReturnType<typeof useGT>,
+  provider: GeminiLiveSnapshot["provider"],
+): string {
   switch (error) {
     case "unavailable":
-      return gt`Gemini Live is unavailable on this device.`;
+      return gt`Voice calling is unavailable on this device.`;
     case "microphone_denied":
-      return gt`Allow microphone access in Settings to talk to Gemini Live.`;
+      return gt`Allow microphone access in Settings to start a voice call.`;
     case "camera_denied":
-      return gt`Allow camera access in Settings to share your camera with Gemini Live.`;
+      return gt`Allow camera access in Settings to share your camera.`;
     case "audio_busy":
       return gt`Another call or recording is using audio. Try again when it ends.`;
     case "connection_failed":
-      return gt`Gemini Live disconnected. Check microphone access and the server’s GEMINI_API_KEY.`;
+      return provider === "openai"
+        ? gt`ChatGPT Live disconnected. Check microphone access and the OpenAI speech key.`
+        : gt`Gemini Live disconnected. Check microphone access and the server’s GEMINI_API_KEY.`;
     case "screen_unavailable":
       return gt`Screen sharing is unavailable.`;
     case "image_failed":
-      return gt`Could not send the image to Gemini Live.`;
+      return gt`Could not send the image.`;
   }
 }
 
@@ -337,7 +373,7 @@ export function GeminiLiveCallPanel(props: {
     error === null ? null : (
       <View className="min-w-0 flex-row items-center gap-2 px-4 py-3">
         <Text accessibilityRole="alert" className="min-w-0 flex-1 text-sm text-danger-foreground">
-          {errorMessage(error, gt)}
+          {errorMessage(error, gt, snapshot.provider)}
         </Text>
         {opensSettings ? (
           <Pressable
@@ -353,7 +389,7 @@ export function GeminiLiveCallPanel(props: {
           </Pressable>
         ) : null}
         <Pressable
-          accessibilityLabel={gt`Dismiss Gemini Live error`}
+          accessibilityLabel={gt`Dismiss voice call error`}
           accessibilityRole="button"
           className="size-7 items-center justify-center active:opacity-70"
           hitSlop={8}

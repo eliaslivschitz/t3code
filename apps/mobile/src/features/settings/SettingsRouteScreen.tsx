@@ -281,8 +281,8 @@ function useSettingsIndexSections(): SettingsListSection[] {
           ? [page("SettingsNavigation", "line.3.horizontal", gt`Navigation tabs`)]
           : []),
         page("SettingsKeyboard", "keyboard", gt`Keyboard`),
-        page("SettingsVoice", "mic", gt`Voice`),
-        page("SettingsGeminiLive", "phone", gt`Gemini Live`),
+        page("SettingsVoice", "mic", gt`Dictation`),
+        page("SettingsGeminiLive", "phone", gt`Voice`),
       ],
     },
     {

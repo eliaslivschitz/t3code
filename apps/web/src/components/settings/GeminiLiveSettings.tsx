@@ -2,6 +2,10 @@ import { Dialog, DialogPopup, DialogHeader, DialogTitle, DialogPanel } from "../
 import { Button } from "../ui/button";
 import {
   buildGeminiLiveContext,
+  buildOpenAIRealtimeSetup,
+  liveProviderNames,
+  openaiLiveVoices,
+  type LiveProvider,
   getGeminiLiveVoices,
   formatLiveCost,
   liveCallTotals,
@@ -44,11 +48,23 @@ import {
 import { ChevronRightIcon } from "lucide-react";
 
 export function GeminiLiveSettings() {
+  const book = webLiveNotebook();
+  const provider = useSyncExternalStore(book.subscribeCalls, book.provider);
+  return <ProviderSettings key={provider} provider={provider} select={book.selectProvider} />;
+}
+
+function ProviderSettings({
+  provider,
+  select,
+}: {
+  provider: LiveProvider;
+  select: (provider: LiveProvider) => void;
+}) {
   const gt = useGT();
   const [expanded, setExpanded] = useState<LiveCallRecord | null>(null);
   const [dialog, setDialog] = useState<"context" | "instructions" | null>(null);
   const book = webLiveNotebook();
-  const [prefs, setPrefs] = useState(book.preferences);
+  const [prefs, setPrefs] = useState(() => book.preferences(provider));
   const calls = useSyncExternalStore(book.subscribeCalls, book.calls);
   const { environments } = useEnvironments();
   const prepared = usePreparedConnection(
@@ -57,7 +73,7 @@ export function GeminiLiveSettings() {
   const [voices, setVoices] = useState<readonly GeminiLiveVoice[]>([]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads Google's current voice catalog from the paired environment while the dialog is open
   useEffect(() => {
-    if (Option.isNone(prepared)) return;
+    if (provider === "openai" || Option.isNone(prepared)) return;
     const abort = new AbortController();
     void runEnvironmentSpeech(getGeminiLiveVoices(prepared.value), { signal: abort.signal })
       .then((result) => {
@@ -65,25 +81,52 @@ export function GeminiLiveSettings() {
       })
       .catch(() => {});
     return () => abort.abort();
-  }, [prepared]);
-  const catalog = voices.length
-    ? voices
-    : ["Zephyr", "Kore", "Puck", "Aoede", "Charon", "Fenrir"].map((name) => ({
-        id: name,
-        name,
-        language: "",
-      }));
+  }, [prepared, provider]);
+  const catalog =
+    provider === "openai"
+      ? openaiLiveVoices.map((name) => ({ name, id: name, language: "" }))
+      : voices.length
+        ? voices
+        : ["Zephyr", "Kore", "Puck", "Aoede", "Charon", "Fenrir"].map((name) => ({
+            id: name,
+            name,
+            language: "",
+          }));
   const context = buildGeminiLiveContext(prefs, true, true, true).setup;
+  const setupDetails =
+    provider === "openai"
+      ? buildOpenAIRealtimeSetup({ preferences: prefs }, context).session
+      : context;
   function change(patch: Partial<LivePreferences>) {
     const next = { ...prefs, ...patch };
-    book.savePreferences(next);
+    book.savePreferences(next, provider);
     setPrefs(next);
   }
   const total = liveHistoryCost(calls);
   const levels = { MINIMAL: gt`Minimal`, LOW: gt`Low`, MEDIUM: gt`Medium`, HIGH: gt`High` };
   return (
     <>
-      <SettingsSection id="gemini-live" title={gt`Gemini Live`}>
+      <SettingsSection id="gemini-live" title={gt`Voice`}>
+        <SettingsRow
+          title={gt`Provider`}
+          control={
+            <Select
+              value={provider}
+              onValueChange={(value) => {
+                if (value) select(value);
+              }}
+            >
+              <SelectTrigger aria-label={gt`Provider`} size="sm">
+                <SelectValue>{liveProviderNames[provider]}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                <SelectItem value="gemini">{liveProviderNames.gemini}</SelectItem>
+                <SelectItem value="openai">{liveProviderNames.openai}</SelectItem>
+              </SelectPopup>
+            </Select>
+          }
+        />
+
         <SettingsRow
           title={gt`Voice`}
           description={gt`Changes apply to your next call.`}
@@ -139,43 +182,47 @@ export function GeminiLiveSettings() {
         />
       </SettingsSection>
       <SettingsSection title={gt`Conversation`}>
-        <SettingsRow
-          title={gt`Thinking level`}
-          control={
-            <Select
-              value={prefs.thinking}
-              onValueChange={(thinking) => {
-                if (thinking) change({ thinking });
-              }}
-            >
-              <SelectTrigger aria-label={gt`Thinking level`} size="sm">
-                <SelectValue>{levels[prefs.thinking]}</SelectValue>
-              </SelectTrigger>
-              <SelectPopup align="end" alignItemWithTrigger={false}>
-                {liveThinkingLevels.map((level) => (
-                  <SelectItem key={level} value={level}>
-                    {levels[level]}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          }
-        />
-        <SettingsRow
-          title={gt`Proactive vision`}
-          control={
-            <Switch
-              aria-label={gt`Proactive vision`}
-              checked={prefs.proactiveVideo}
-              onCheckedChange={(proactiveVideo) => change({ proactiveVideo })}
+        {provider === "gemini" && (
+          <>
+            <SettingsRow
+              title={gt`Thinking level`}
+              control={
+                <Select
+                  value={prefs.thinking}
+                  onValueChange={(thinking) => {
+                    if (thinking) change({ thinking });
+                  }}
+                >
+                  <SelectTrigger aria-label={gt`Thinking level`} size="sm">
+                    <SelectValue>{levels[prefs.thinking]}</SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup align="end" alignItemWithTrigger={false}>
+                    {liveThinkingLevels.map((level) => (
+                      <SelectItem key={level} value={level}>
+                        {levels[level]}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              }
             />
-          }
-        />
+            <SettingsRow
+              title={gt`Proactive vision`}
+              control={
+                <Switch
+                  aria-label={gt`Proactive vision`}
+                  checked={prefs.proactiveVideo}
+                  onCheckedChange={(proactiveVideo) => change({ proactiveVideo })}
+                />
+              }
+            />
+          </>
+        )}
         <SettingsRow
-          title={gt`Interrupt Gemini when I speak`}
+          title={gt`Interrupt when I speak`}
           control={
             <Switch
-              aria-label={gt`Interrupt Gemini when I speak`}
+              aria-label={gt`Interrupt when I speak`}
               checked={prefs.interruptible}
               onCheckedChange={(interruptible) => change({ interruptible })}
             />
@@ -199,7 +246,7 @@ export function GeminiLiveSettings() {
 
         <SettingsRow
           title={gt`Call startup context`}
-          description={gt`Recent visible messages are included. Gemini can search earlier visible messages in this thread.`}
+          description={gt`Recent visible messages are included. The voice assistant can search earlier visible messages in this thread.`}
           control={
             <Button
               variant="outline"
@@ -231,6 +278,9 @@ export function GeminiLiveSettings() {
           >
             <span className="min-w-0 flex-1 truncate">
               {new Date(call.started).toLocaleString()}
+              <span className="ms-2 text-muted-foreground">
+                {liveProviderNames[call.provider ?? "gemini"]}
+              </span>
             </span>
             <span className="tabular-nums text-muted-foreground">
               {formatLiveCost(liveCallTotals(call).usd)}
@@ -275,18 +325,18 @@ export function GeminiLiveSettings() {
             </DialogHeader>
             <DialogPanel>
               <div className="space-y-4 text-sm">
-                <p>{gt`Recent visible messages are included. Gemini can search earlier visible messages in this thread.`}</p>
+                <p>{gt`Recent visible messages are included. The voice assistant can search earlier visible messages in this thread.`}</p>
                 <p>
                   {gt`Tools in a writable thread`} ·{" "}
                   {context.tools
                     ?.flatMap((group) => group.functionDeclarations.map((tool) => tool.name))
                     .join(", ")}
                 </p>
-                <p>{gt`MCP servers: none attached to Gemini Live.`}</p>
+                <p>{gt`MCP servers: none attached.`}</p>
                 <details>
                   <summary>{gt`Show setup details`}</summary>
                   <pre className="mt-2 whitespace-pre-wrap break-all text-xs">
-                    {JSON.stringify(context, null, 2)}
+                    {JSON.stringify(setupDetails, null, 2)}
                   </pre>
                 </details>
               </div>
@@ -344,7 +394,9 @@ function HistoryDetails({ call, onClose }: { call: LiveCallRecord; onClose: () =
                   // oxlint-disable-next-line react/no-array-index-key -- completed transcripts are immutable
                   <p key={i}>
                     <span className="block text-xs text-muted-foreground">
-                      {line.speaker === "user" ? gt`You` : gt`Gemini Live`}
+                      {line.speaker === "user"
+                        ? gt`You`
+                        : liveProviderNames[call.provider ?? "gemini"]}
                     </span>
                     {line.text}
                   </p>

@@ -134,6 +134,16 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         }),
       )
       .handle(
+        "openaiRealtimeToken",
+        Effect.fn("environment.voice.openaiRealtimeToken")(function* (args) {
+          yield* guard(args.endpoint.name);
+          const token = yield* cloud
+            .mintRealtimeToken()
+            .pipe(Effect.catch(() => failEnvironmentInternal("internal_error")));
+          return { token, threadSearch: args.query.threadSearch === "1" };
+        }),
+      )
+      .handle(
         "cloudKeys",
         Effect.fn("environment.voice.cloudKeys")(function* (args) {
           yield* guard(args.endpoint.name);

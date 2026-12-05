@@ -889,6 +889,7 @@ export function geminiLiveThreadTools(send: boolean, search: boolean) {
   return functionDeclarations.length ? [{ functionDeclarations }] : undefined;
 }
 
+export const OPENAI_REALTIME_MODEL = "gpt-realtime-2.1";
 export const GEMINI_LIVE_MODEL = "models/gemini-4-live";
 
 export const GeminiLiveVoice = Schema.Struct({
@@ -908,6 +909,20 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
   )
   .add(
     HttpApiEndpoint.post("geminiLiveToken", "/api/voice/gemini/live-token", {
+      query: {
+        threadMessage: Schema.optionalKey(Schema.Literal("1")),
+        threadSearch: Schema.optionalKey(Schema.Literal("1")),
+      },
+      headers: OptionalBearerHeaders,
+      success: Schema.Struct({
+        token: Schema.String,
+        threadSearch: Schema.optionalKey(Schema.Boolean),
+      }),
+      error: EnvironmentScopedOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("openaiRealtimeToken", "/api/voice/openai/live-token", {
       query: {
         threadMessage: Schema.optionalKey(Schema.Literal("1")),
         threadSearch: Schema.optionalKey(Schema.Literal("1")),

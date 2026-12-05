@@ -1,0 +1,241 @@
+import type {
+  buildGeminiLiveSetupMessage,
+  GeminiLiveInboundEvent,
+  GeminiLiveSocketLike,
+  LiveCallOptions,
+} from "./geminiLive.ts";
+import {
+  GEMINI_LIVE_OUTPUT_SAMPLE_RATE,
+  encodePcm16Base64,
+  decodePcm16Base64,
+  pcm16Frame,
+} from "./livePcm.ts";
+
+export function buildOpenAIRealtimeSetup(
+  options: LiveCallOptions,
+  setup: ReturnType<typeof buildGeminiLiveSetupMessage>["setup"],
+) {
+  const prefs = options.preferences;
+  return {
+    type: "session.update",
+    session: {
+      type: "realtime",
+      instructions: setup.systemInstruction?.parts.map((part) => part.text).join("\n"),
+      output_modalities: ["audio"],
+      audio: {
+        input: {
+          format: { type: "audio/pcm", rate: GEMINI_LIVE_OUTPUT_SAMPLE_RATE },
+          turn_detection: {
+            type: "server_vad",
+            interrupt_response: prefs?.interruptible !== false,
+          },
+          ...(setup.inputAudioTranscription && {
+            transcription: {
+              model: "gpt-4o-mini-transcribe",
+              ...(prefs?.language && { language: prefs.language.split("-")[0] }),
+            },
+          }),
+        },
+        output: {
+          format: { type: "audio/pcm", rate: GEMINI_LIVE_OUTPUT_SAMPLE_RATE },
+          voice: prefs?.voice || "marin",
+        },
+      },
+      tools:
+        setup.tools?.flatMap(({ functionDeclarations }) =>
+          functionDeclarations.map(({ name, description, parameters }) => ({
+            type: "function",
+            name,
+            description,
+            parameters: {
+              type: "object",
+              required: parameters.required,
+              properties: Object.fromEntries(
+                parameters.required.map((key) => [key, { type: "string" }]),
+              ),
+            },
+          })),
+        ) ?? [],
+    },
+  };
+}
+
+// Both capture backends supply 16 kHz PCM. Realtime WebSocket PCM input is 24 kHz.
+function upsample(base64: string) {
+  const input = decodePcm16Base64(base64);
+  const output = new Int16Array(Math.round(input.length * 1.5));
+  for (let i = 0; i < output.length; i++) {
+    const position = (i * 2) / 3;
+    const index = Math.floor(position);
+    const left = input[index]!;
+    output[i] = left + ((input[index + 1] ?? left) - left) * (position - index);
+  }
+  return encodePcm16Base64(output);
+}
+
+export function createOpenAIRealtimeWire(
+  input: LiveCallOptions,
+  socket: GeminiLiveSocketLike,
+  handled: ReadonlySet<string>,
+  now: () => number,
+  playbackEnd: () => number,
+) {
+  const pendingTools = new Set<string>();
+  let playbackItem = "";
+  let itemStart = 0;
+  let itemDuration = 0;
+  let responseActive = false;
+  let continuationPending = false;
+  function continueAfterTools() {
+    if (!continuationPending || responseActive || pendingTools.size) return;
+    continuationPending = false;
+    socket.send(JSON.stringify({ type: "response.create" }));
+  }
+  function parseOpenAI(event: unknown): GeminiLiveInboundEvent[] {
+    if (!isRecord(event)) return [];
+    switch (event.type) {
+      case "response.created":
+        responseActive = true;
+        return [];
+      case "error":
+        if (
+          isRecord(event.error) &&
+          event.error.code === "conversation_already_has_active_response"
+        ) {
+          responseActive = true;
+          continuationPending = true;
+          return [];
+        }
+        throw new Error("Realtime session error");
+      case "session.updated":
+        return [{ type: "setupComplete" }];
+      case "response.output_audio.delta": {
+        if (typeof event.delta !== "string" || typeof event.item_id !== "string") return [];
+        const frame = pcm16Frame(event.delta);
+        if (playbackItem !== event.item_id) {
+          playbackItem = event.item_id;
+          itemStart = Math.max(now(), playbackEnd());
+          itemDuration = 0;
+        }
+        itemDuration += (1000 * frame.pcm16.length) / frame.sampleRate;
+        return [{ type: "audio", frame }];
+      }
+      case "input_audio_buffer.speech_started": {
+        if (input.preferences?.interruptible === false) return [];
+        const heard = Math.max(0, Math.floor(now() - itemStart));
+        if (playbackItem && heard < itemDuration) {
+          socket.send(
+            JSON.stringify({
+              type: "conversation.item.truncate",
+              item_id: playbackItem,
+              content_index: 0,
+              audio_end_ms: heard,
+            }),
+          );
+        }
+        playbackItem = "";
+        return [{ type: "interrupted" }];
+      }
+      case "conversation.item.input_audio_transcription.completed":
+        if (typeof event.transcript !== "string") return [];
+        return [
+          {
+            type: "usage",
+            usage: {
+              ...(isRecord(event.usage) ? event.usage : {}),
+              model: "gpt-4o-mini-transcribe",
+            },
+          },
+          { type: "transcript", speaker: "user", text: event.transcript + "\n" },
+        ];
+      case "response.output_audio_transcript.done":
+        return typeof event.transcript === "string"
+          ? [
+              {
+                type: "transcript",
+                speaker: "model",
+                text: event.transcript + "\n",
+              },
+            ]
+          : [];
+      case "response.done": {
+        responseActive = false;
+        const response = event.response;
+        if (!isRecord(response)) return [];
+        const events: GeminiLiveInboundEvent[] = [];
+        if (isRecord(response.usage)) events.push({ type: "usage", usage: response.usage });
+        if (response.status === "failed") throw new Error("Realtime response failed");
+        if (response.status !== "completed" || !Array.isArray(response.output)) {
+          continueAfterTools();
+          return events;
+        }
+        for (const item of response.output) {
+          if (
+            !isRecord(item) ||
+            item.type !== "function_call" ||
+            typeof item.call_id !== "string" ||
+            typeof item.name !== "string" ||
+            handled.has(item.call_id)
+          )
+            continue;
+          let args: unknown;
+          try {
+            args = JSON.parse(String(item.arguments));
+          } catch {
+            args = null;
+          }
+          const value = isRecord(args)
+            ? args[item.name === "search_visible_thread" ? "query" : "text"]
+            : null;
+          pendingTools.add(item.call_id);
+          events.push({
+            type: "tool",
+            id: item.call_id,
+            name: item.name,
+            text: typeof value === "string" ? value.trim() : "",
+          });
+        }
+        continueAfterTools();
+        return events;
+      }
+      default:
+        return [];
+    }
+  }
+  return {
+    parse: parseOpenAI,
+    media(field: "audio" | "video", data: string) {
+      const event =
+        field === "audio"
+          ? { type: "input_audio_buffer.append", audio: upsample(data) }
+          : {
+              type: "conversation.item.create",
+              item: {
+                type: "message",
+                role: "user",
+                content: [{ type: "input_image", image_url: "data:image/jpeg;base64," + data }],
+              },
+            };
+      socket.send(JSON.stringify(event));
+    },
+    respond(id: string, response: object) {
+      socket.send(
+        JSON.stringify({
+          type: "conversation.item.create",
+          item: {
+            type: "function_call_output",
+            call_id: id,
+            output: JSON.stringify(response),
+          },
+        }),
+      );
+      pendingTools.delete(id);
+      continuationPending = true;
+      continueAfterTools();
+    },
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object";
+}

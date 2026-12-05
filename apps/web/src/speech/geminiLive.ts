@@ -98,7 +98,12 @@ export async function openGeminiLive(
       if (data instanceof Float32Array) session?.sendAudioPcm16(floatToPcm16(data));
     };
     const { token, threadSearch } = await runEnvironmentSpeech(
-      mintGeminiLiveToken(prepared, Boolean(options.onSendMessage), Boolean(options.visibleThread)),
+      mintGeminiLiveToken(
+        prepared,
+        Boolean(options.onSendMessage),
+        Boolean(options.visibleThread),
+        options.provider,
+      ),
       { signal },
     );
     signal.throwIfAborted();

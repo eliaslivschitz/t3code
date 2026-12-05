@@ -140,6 +140,33 @@ afterEach(() => {
 });
 
 describe("GeminiLiveMobileSession", () => {
+  it("routes ChatGPT calls through native duplex audio and image capture", async () => {
+    const h = setup();
+    await h.session.start(prepared, { provider: "openai" });
+    const socket = FakeSocket.last!;
+    expect(socket.url).toContain("api.openai.com/v1/realtime");
+    socket.open();
+    socket.receive({ type: "session.updated" });
+    await vi.waitFor(() => expect(h.session.getSnapshot().phase).toBe("active"));
+    h.emitFrame("AAAAAA==");
+    expect(socket.sent).toContainEqual({ type: "input_audio_buffer.append", audio: "AAAAAAAA" });
+    socket.receive({ type: "response.output_audio.delta", item_id: "voice", delta: "AAAA" });
+    expect(h.deps.writeAudio).toHaveBeenCalledWith("AAAA");
+    socket.receive({ type: "input_audio_buffer.speech_started" });
+    expect(h.deps.flushAudio).toHaveBeenCalled();
+    await h.session.shareImage();
+    expect(socket.sent).toContainEqual({
+      type: "conversation.item.create",
+      item: {
+        type: "message",
+        role: "user",
+        content: [{ type: "input_image", image_url: "data:image/jpeg;base64,picked-jpeg" }],
+      },
+    });
+    h.session.hangUp();
+    expect(h.session.getSnapshot().phase).toBe("idle");
+  });
+
   it("streams duplex audio, flushes on barge-in, and releases everything on hang-up", async () => {
     const harness = setup();
     const phases: string[] = [];
@@ -151,6 +178,7 @@ describe("GeminiLiveMobileSession", () => {
       expect.any(AbortSignal),
       false,
       false,
+      "gemini",
     );
     expect(socket.url).toContain("access_token=ephemeral-token");
     expect(harness.deps.activateAudioSession).toHaveBeenCalledWith(harness.token);

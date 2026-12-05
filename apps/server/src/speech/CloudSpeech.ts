@@ -1,4 +1,5 @@
 import {
+  OPENAI_REALTIME_MODEL,
   CloudSpeechApiKey,
   CloudSpeechError,
   CloudSpeechModel,
@@ -14,6 +15,7 @@ import {
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import { cloudSpeechLanguages, effectiveSpeechLanguage } from "@t3tools/shared/speech";
+import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -107,6 +109,7 @@ function openRouterBody(model: string, audio: ArrayBuffer, language: string) {
 export class CloudSpeech extends Context.Service<
   CloudSpeech,
   {
+    readonly mintRealtimeToken: () => Effect.Effect<string, CloudSpeechError | ServerSettingsError>;
     readonly configured: Effect.Effect<CloudSpeechKeys, ServerSettingsError>;
     /** OpenRouter's public transcription catalog, cached briefly on this server. */
     readonly models: Effect.Effect<ReadonlyArray<CloudSpeechModel>, CloudSpeechError>;
@@ -256,6 +259,36 @@ export const layer = Layer.effect(
           }),
         ),
     );
-    return CloudSpeech.of({ configured, models, setKey, transcribe });
+    const mintRealtimeToken = Effect.fn("CloudSpeech.mintRealtimeToken")(function* () {
+      const source = (yield* credentials).openai;
+      const failure = () => new CloudSpeechError({ provider: "openai", reason: "unavailable" });
+      if (isSecretReference(source)) yield* resolver.invalidate([source]);
+      const key = source
+        ? yield* requireSettingsSecret(resolver, source).pipe(
+            Effect.map(Redacted.make),
+            Effect.mapError(failure),
+          )
+        : yield* Config.Redacted("OPENAI_API_KEY").pipe(Effect.mapError(failure));
+      if (source && !sameCredential(source, (yield* credentials).openai)) return yield* failure();
+      const request = HttpClientRequest.post(
+        "https://api.openai.com/v1/realtime/client_secrets",
+      ).pipe(
+        HttpClientRequest.bearerToken(key),
+        HttpClientRequest.bodyJsonUnsafe({
+          expires_after: { anchor: "created_at", seconds: 60 },
+          session: { type: "realtime", model: OPENAI_REALTIME_MODEL },
+        }),
+      );
+      const response = yield* execute(request).pipe(
+        Effect.timeout("10 seconds"),
+        Effect.mapError(failure),
+      );
+      if (response.status !== 200 && response.status !== 201) return yield* failure();
+      const { value } = yield* HttpClientResponse.schemaBodyJson(
+        Schema.Struct({ value: Schema.NonEmptyString }),
+      )(response).pipe(Effect.mapError(failure));
+      return value;
+    });
+    return CloudSpeech.of({ mintRealtimeToken, configured, models, setKey, transcribe });
   }),
 );

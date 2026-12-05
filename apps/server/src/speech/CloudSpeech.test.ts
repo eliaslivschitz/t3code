@@ -1,5 +1,9 @@
 import { it } from "@effect/vitest";
-import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, SecretProviderId } from "@t3tools/contracts";
+import {
+  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+  OPENAI_REALTIME_MODEL,
+  SecretProviderId,
+} from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -204,4 +208,37 @@ it.effect("removing a key while a catalog read is pending prevents the upload", 
     expect(uploads).toEqual([]);
     expect(exit._tag).toBe("Failure");
   }),
+);
+
+it.effect(
+  "exchanges the configured OpenAI speech credential for a short-lived Realtime credential",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* CloudSpeech.CloudSpeech.pipe(
+        Effect.provide(
+          CloudSpeech.layer.pipe(
+            Layer.provide(FetchHttpClient.layer),
+            Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+            Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
+          ),
+        ),
+      );
+      yield* service.setKey("openai", Redacted.make("saved-key"));
+      const upstream: typeof fetch = async (input, init) => {
+        const request = new Request(input, init);
+        expect(request.url).toBe("https://api.openai.com/v1/realtime/client_secrets");
+        expect(request.headers.get("authorization")).toBe("Bearer saved-key");
+        expect(request.redirect).toBe("error");
+        expect(await request.json()).toEqual({
+          expires_after: { anchor: "created_at", seconds: 60 },
+          session: { type: "realtime", model: OPENAI_REALTIME_MODEL },
+        });
+        return Response.json({ value: "ephemeral" });
+      };
+      expect(
+        yield* service
+          .mintRealtimeToken()
+          .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream)),
+      ).toBe("ephemeral");
+    }),
 );
