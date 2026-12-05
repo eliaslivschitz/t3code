@@ -33,7 +33,10 @@ export function ProjectDashboardView({
   const result = useEnvironmentQuery(
     session || sessionError
       ? serverEnvironment.projectDashboard(
-          { environmentId, input: { projectId: project.id, timeZone } },
+          {
+            environmentId,
+            input: { projectId: project.id, timeZone },
+          },
           sessionError ? null : session,
         )
       : null,
@@ -54,7 +57,7 @@ export function ProjectDashboardView({
       liveThreads={connected ? projectLiveThreads(shells, environmentId, project.id) : []}
       tasks={scheduled.data?.tasks.filter((task) => task.projectId === project.id) ?? []}
       taskStatus={scheduled.error ?? (scheduled.data ? null : status)}
-      status={data || result.error ? null : status}
+      status={result.error || (data && connected) ? null : status}
       error={result.error}
       locale={locale}
       labels={projectDashboardLabels(resolve)}

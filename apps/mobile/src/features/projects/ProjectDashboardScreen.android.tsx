@@ -7,8 +7,19 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Platform, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
+import type { AppBarProps } from "../../components/ui/AppBar.types";
+import { useProjectDirectoryToolbar } from "./useProjectDirectoryToolbar";
 import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
-import { projectLiveThreads } from "@t3tools/client-runtime/state/thread-inbox";
+import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
+import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { projectFaviconUrlAtom } from "../../state/assets";
+import { environmentProjects } from "../../state/projects";
+import { resolveProjectIconGlyph } from "../../lib/projectIcon";
+import {
+  projectDirectoryActivity,
+  projectLiveThreads,
+} from "@t3tools/client-runtime/state/thread-inbox";
 import { useProjects, useQuietThreadShells } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { previewEnvironment } from "../../state/preview";
@@ -29,15 +40,40 @@ import {
   type ProjectPageState,
 } from "./project-page-bridge";
 
+const noFavicon = Atom.make<string | null>(null);
+
+const projectDirectoryIcons = Atom.make((get) => {
+  const icons = new Map<string, { iconDataUrl: string | null; iconText: string | null }>();
+  for (const project of get(environmentProjects.projectsAtom)) {
+    const glyph = resolveProjectIconGlyph(project.projectIcon, project.title);
+    const url = glyph
+      ? null
+      : get(
+          projectFaviconUrlAtom({
+            environmentId: project.environmentId,
+            cwd: project.workspaceRoot,
+            faviconPath: project.faviconPath,
+          }),
+        );
+    icons.set(scopedProjectKey(scopeProjectRef(project.environmentId, project.id)), {
+      iconDataUrl: url?.startsWith("data:image/") ? url : null,
+      iconText: glyph?.kind === "emoji" ? glyph.emoji : (glyph?.text ?? null),
+    });
+  }
+  return icons;
+});
+
 const source = { html: projectDashboardHtml, baseUrl: projectPageOrigin + "/" };
 
 function ProjectWebView({
   page,
   title,
+  toolbar,
   onAction,
 }: {
   page: ProjectPage;
   title: string;
+  toolbar?: Pick<AppBarProps, "menus" | "search"> | undefined;
   onAction: (action: ProjectPageAction) => void;
 }) {
   const locale = useLocale();
@@ -75,7 +111,7 @@ function ProjectWebView({
     if (documentReady.current) update();
   }, [update]);
   return (
-    <SettingsScreen title={title}>
+    <SettingsScreen title={title} {...toolbar}>
       <WebView<object>
         key={generation}
         ref={ref}
@@ -112,16 +148,24 @@ function ProjectWebView({
 
 export function ProjectDirectoryScreen() {
   const gt = useGT();
-  const m = useMessages();
+  const labels = projectDashboardLabels(useMessages());
+  const { query, sort, menus, search } = useProjectDirectoryToolbar(labels);
   const navigation = useNavigation();
   const projects = useProjects();
   const { environments, state } = useWorkspaceState();
+  const icons = useAtomValue(projectDirectoryIcons);
+  const activity = projectDirectoryActivity(useQuietThreadShells());
   const groups = new Map<
     string,
     {
       environmentId: string;
       label: string;
       projects: {
+        threadCount: number;
+        lastActiveAt: string | null;
+        activeCount: number;
+        iconDataUrl?: string | null;
+        iconText?: string | null;
         id: string;
         title: string;
         workspaceRoot: string;
@@ -142,7 +186,10 @@ export function ProjectDirectoryScreen() {
       };
       groups.set(project.environmentId, group);
     }
+    const key = scopedProjectKey(scopeProjectRef(project.environmentId, project.id));
     group.projects.push({
+      ...(activity.get(key) ?? { threadCount: 0, activeCount: 0, lastActiveAt: null }),
+      ...icons.get(key),
       id: project.id,
       title: project.title,
       workspaceRoot: project.workspaceRoot,
@@ -154,7 +201,9 @@ export function ProjectDirectoryScreen() {
     kind: "directory",
     content: {
       groups: [...groups.values()],
-      labels: projectDashboardLabels(m),
+      labels,
+      query,
+      sort,
       emptyMessage: groups.size
         ? undefined
         : state.isLoadingConnections
@@ -166,6 +215,7 @@ export function ProjectDirectoryScreen() {
     <ProjectWebView
       page={page}
       title={gt`Projects`}
+      toolbar={groups.size ? { menus, search } : undefined}
       onAction={(action) => {
         if (
           action.kind === "project" &&
@@ -245,10 +295,22 @@ function Dashboard({
     ) ?? [],
   );
   const title = project?.title ?? gt`Project dashboard`;
+  const glyph = resolveProjectIconGlyph(project?.projectIcon, title);
+  const iconUrl = useAtomValue(
+    project && !glyph
+      ? projectFaviconUrlAtom({
+          environmentId,
+          cwd: project.workspaceRoot,
+          faviconPath: project.faviconPath,
+        })
+      : noFavicon,
+  );
   const status = connected ? gt`Loading…` : gt`Disconnected`;
   const liveThreads = connected ? projectLiveThreads(shells, environmentId, projectId) : [];
   const page: ProjectPage = {
     kind: "dashboard",
+    iconDataUrl: iconUrl?.startsWith("data:image/") ? iconUrl : null,
+    iconText: glyph?.kind === "emoji" ? glyph.emoji : (glyph?.text ?? null),
     content: {
       title,
       workspaceRoot: project?.workspaceRoot ?? "",
@@ -256,7 +318,7 @@ function Dashboard({
       labels: projectDashboardLabels(m),
       data: dashboard.data,
       locale,
-      status: dashboard.data || dashboard.error ? null : status,
+      status: dashboard.error || (dashboard.data && connected) ? null : status,
       error: dashboard.error,
       liveThreads,
       refreshDisabled: !connected || dashboard.isPending,

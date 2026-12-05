@@ -1,4 +1,5 @@
 // @effect-diagnostics globalTimers:off - Shelf placement timers run in web and native clients, outside an Effect runtime.
+import { scopedProjectKey } from "../environment/scoped.ts";
 import { threadRuntimeIsActive, type EnvironmentThreadShell } from "./models.ts";
 import { toSortableTimestamp } from "./threadSort.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
@@ -32,6 +33,28 @@ export function isThreadWorking(thread: WorkingThreadInput): boolean {
   return !(thread.interactionMode === "plan" && thread.hasActionableProposedPlan && runSettled);
 }
 
+export function projectDirectoryActivity(threads: readonly EnvironmentThreadShell[]) {
+  const projects = new Map<
+    string,
+    { threadCount: number; activeCount: number; lastActiveAt: string }
+  >();
+  for (const thread of threads) {
+    if (thread.deletedAt) continue;
+    const key = scopedProjectKey(thread);
+    const activity = projects.get(key) ?? {
+      threadCount: 0,
+      activeCount: 0,
+      lastActiveAt: thread.updatedAt,
+    };
+    activity.threadCount += 1;
+    if (!thread.archivedAt && isThreadWorking(thread)) activity.activeCount += 1;
+    if (thread.updatedAt > activity.lastActiveAt) activity.lastActiveAt = thread.updatedAt;
+    projects.set(key, activity);
+  }
+  return projects;
+}
+
+/** Current work is derived from the shell rather than the historical dashboard snapshot. */
 export function projectLiveThreads(
   threads: readonly EnvironmentThreadShell[],
   environmentId: string,

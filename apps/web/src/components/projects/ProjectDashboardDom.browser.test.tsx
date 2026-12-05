@@ -1,8 +1,15 @@
 import { ThreadId } from "@t3tools/contracts";
-import { ProjectDashboardDom } from "@t3tools/project-dashboard-dom";
+import {
+  ProjectDashboardDom,
+  ProjectDirectoryDom,
+  type ProjectDirectorySort,
+} from "@t3tools/project-dashboard-dom";
 import { projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import { mFallback } from "gt-react";
 import { expect, it, vi } from "vite-plus/test";
+import { useState } from "react";
+import { ProjectDirectoryActions } from "./ProjectDirectoryActions";
+import { page } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 
 it("keeps BB records inspectable while opening live T3 threads", async () => {
@@ -73,4 +80,81 @@ it("keeps BB records inspectable while opening live T3 threads", async () => {
   expect(preview).not.toHaveBeenCalled();
   await screen.getByRole("searchbox", { name: "Search threads" }).fill("absent");
   await expect.element(screen.getByText("No matching threads.")).toBeVisible();
+});
+
+it("opens projects by recent activity and searches folder names without exposing paths in cards", async () => {
+  const icon =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==";
+  function Directory() {
+    const [query, setQuery] = useState<string | null>(null);
+    const [sort, setSort] = useState<ProjectDirectorySort>("recent");
+    const labels = projectDashboardLabels(mFallback);
+    return (
+      <>
+        <ProjectDirectoryActions
+          labels={labels}
+          query={query}
+          sort={sort}
+          onQueryChange={setQuery}
+          onSortChange={setSort}
+        />
+        <ProjectDirectoryDom
+          query={query ?? ""}
+          sort={sort}
+          groups={[
+            {
+              environmentId: "local",
+              label: "Legion",
+              projects: [
+                {
+                  id: "a",
+                  title: "Archive",
+                  workspaceRoot: "/private/research",
+                  createdAt: "2024-01-01",
+                  threadCount: 0,
+                },
+                {
+                  id: "b",
+                  title: "Studio",
+                  workspaceRoot: "/private/work",
+                  lastActiveAt: "2026-01-01",
+                  threadCount: 7,
+                  activeCount: 2,
+                  iconDataUrl: icon,
+                },
+              ],
+            },
+          ]}
+          locale="en-US"
+          labels={projectDashboardLabels(mFallback)}
+          renderLink={(target, children, className) => (
+            <a href={"#" + target.projectId} className={className}>
+              {children}
+            </a>
+          )}
+        />
+      </>
+    );
+  }
+  await using screen = await render(<Directory />);
+  const first = screen.getByRole("link").first();
+  await expect.element(first).toHaveAttribute("href", "#b");
+  expect(first.element().textContent).toMatch(/Active now.*2/);
+  expect(first.element().textContent).toMatch(/Threads.*T3.*7/);
+  expect(first.element().querySelector("img")?.getAttribute("src")).toBe(icon);
+  await expect.element(screen.getByText("/private/work")).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("searchbox")).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Sort by" }).click();
+  await page.getByRole("menuitemradio", { name: "Project name" }).click();
+  await expect.element(first).toHaveAttribute("href", "#a");
+  const searchButton = screen.getByRole("button", { name: "Search projects" });
+  await searchButton.click();
+  await screen.getByRole("searchbox", { name: "Search projects" }).fill("research");
+  await expect
+    .element(screen.getByRole("link", { name: /Archive.*Last activity.*Jan 1, 2024/ }))
+    .toBeVisible();
+  await expect.element(screen.getByRole("link", { name: /Studio/ })).not.toBeInTheDocument();
+  await searchButton.click();
+  await expect.element(screen.getByRole("searchbox")).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("link", { name: /Studio/ })).toBeVisible();
 });
