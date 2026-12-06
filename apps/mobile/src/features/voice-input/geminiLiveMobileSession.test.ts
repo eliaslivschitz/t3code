@@ -28,6 +28,7 @@ vi.mock("./liveDuplexAudio", () => ({}));
 vi.mock("./voiceDestination", () => ({ runSpeech: vi.fn() }));
 vi.mock("@t3tools/client-runtime/voice-input", () => ({
   GEMINI_LIVE_VIDEO_FRAME_INTERVAL_MS: 1_000,
+  encodePcm16Base64: (bytes: Uint8Array) => Buffer.from(bytes).toString("base64"),
   createGeminiLiveProtocolSession: vi.fn(),
   mintGeminiLiveToken: vi.fn(),
 }));
@@ -95,7 +96,7 @@ function setup(overrides: Partial<GeminiLiveMobileDependencies> = {}) {
     ),
     prepareAudio: vi.fn(async () => {}),
     startAudio: vi.fn(async () => {}),
-    writeAudio: vi.fn(async () => {}),
+    writeAudio: vi.fn(async (_pcmBase64: string) => {}),
     flushAudio: vi.fn(async () => {}),
     subscribeAudioFrames: vi.fn((listener: (pcmBase64: string) => void) => {
       frameListener = listener;
@@ -141,19 +142,47 @@ afterEach(() => {
 
 describe("GeminiLiveMobileSession", () => {
   it("routes ChatGPT calls through native duplex audio and image capture", async () => {
-    const h = setup();
+    vi.useFakeTimers();
+    const started = Promise.withResolvers<void>();
+    const h = setup({ startAudio: () => started.promise });
     await h.session.start(prepared, { provider: "openai" });
     const socket = FakeSocket.last!;
     expect(socket.url).toContain("api.openai.com/v1/realtime");
     socket.open();
     socket.receive({ type: "session.updated" });
+    socket.receive({ type: "response.output_audio.delta", item_id: "intro", delta: "AQI=" });
+    expect(h.deps.writeAudio).not.toHaveBeenCalled();
+    started.resolve();
     await vi.waitFor(() => expect(h.session.getSnapshot().phase).toBe("active"));
+    expect(h.deps.writeAudio).toHaveBeenCalledWith("AQI=");
+    h.deps.writeAudio.mockClear();
     h.emitFrame("AAAAAA==");
     expect(socket.sent).toContainEqual({ type: "input_audio_buffer.append", audio: "AAAAAAAA" });
-    socket.receive({ type: "response.output_audio.delta", item_id: "voice", delta: "AAAA" });
-    expect(h.deps.writeAudio).toHaveBeenCalledWith("AAAA");
+    const burst = Buffer.alloc(4 * 24_000 * 2);
+    for (let i = 0; i < burst.length; i++) burst[i] = i % 251;
+    socket.receive({
+      type: "response.output_audio.delta",
+      item_id: "voice",
+      delta: burst.toString("base64"),
+    });
+    const written = () =>
+      Buffer.concat(
+        vi.mocked(h.deps.writeAudio).mock.calls.map(([encoded]) => Buffer.from(encoded, "base64")),
+      );
+    expect(written().length).toBeGreaterThan(0);
+    expect(written().length).toBeLessThan(3 * 24_000 * 2);
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(written()).toEqual(burst);
+    socket.receive({
+      type: "response.output_audio.delta",
+      item_id: "voice",
+      delta: burst.toString("base64"),
+    });
     socket.receive({ type: "input_audio_buffer.speech_started" });
     expect(h.deps.flushAudio).toHaveBeenCalled();
+    const writesAtInterrupt = h.deps.writeAudio.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(h.deps.writeAudio).toHaveBeenCalledTimes(writesAtInterrupt);
     await h.session.shareImage();
     expect(socket.sent).toContainEqual({
       type: "conversation.item.create",
@@ -192,10 +221,10 @@ describe("GeminiLiveMobileSession", () => {
 
     socket.receive({
       serverContent: {
-        modelTurn: { parts: [{ inlineData: { mimeType: "audio/pcm;rate=24000", data: "AAAA" } }] },
+        modelTurn: { parts: [{ inlineData: { mimeType: "audio/pcm;rate=24000", data: "AAA=" } }] },
       },
     });
-    expect(harness.deps.writeAudio).toHaveBeenCalledWith("AAAA");
+    expect(harness.deps.writeAudio).toHaveBeenCalledWith("AAA=");
 
     socket.receive({ serverContent: { interrupted: true } });
     expect(harness.deps.flushAudio).toHaveBeenCalledOnce();
@@ -233,12 +262,14 @@ describe("GeminiLiveMobileSession", () => {
   });
 
   it("gives up when another owner keeps the audio session", async () => {
-    const harness = setup({ activateAudioSession: vi.fn(async () => false) });
+    const subscribeAudioEnded = vi.fn(() => () => {});
+    const harness = setup({ activateAudioSession: vi.fn(async () => false), subscribeAudioEnded });
     await harness.session.start(prepared);
     expect(harness.session.getSnapshot()).toMatchObject({ phase: "idle", error: "audio_busy" });
     expect(harness.deps.keepAwake).not.toHaveBeenCalled();
     expect(harness.deps.mintToken).not.toHaveBeenCalled();
     expect(harness.deps.releaseAudioSession).toHaveBeenCalledWith(harness.token);
+    expect(subscribeAudioEnded).not.toHaveBeenCalled();
   });
 
   it("hangs up when the audio session is taken over", async () => {

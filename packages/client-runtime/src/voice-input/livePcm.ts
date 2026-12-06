@@ -105,11 +105,18 @@ function base64Value(code: number): number {
 }
 
 export function pcm16Frame(base64: string, mimeType = ""): GeminiLiveAudioFrame {
-  const decoded = decodeBase64Bytes(base64);
+  return pcm16FrameFromBytes(decodeBase64Bytes(base64), base64, mimeType);
+}
+
+export function pcm16FrameFromBytes(
+  decoded: Uint8Array,
+  base64?: string,
+  mimeType = "",
+): GeminiLiveAudioFrame {
   const length = decoded.byteLength & ~1;
   const bytes = length === decoded.byteLength ? decoded : decoded.subarray(0, length);
   return {
-    base64,
+    base64: base64 && length === decoded.byteLength ? base64 : encodeBase64(bytes),
     bytes,
     pcm16: new Int16Array(bytes.buffer, bytes.byteOffset, length / 2),
     sampleRate: sampleRateFromMime(mimeType),

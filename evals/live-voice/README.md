@@ -11,3 +11,13 @@ node evals/live-voice/run.ts --origin http://localhost:3773 --task /path/to/task
 ```
 
 Review each saved transcript alongside the dispatch count and expected stdout. The automatic check expects a single dispatch, audio, and Paris followed by the exact digits. A provider spelling the number out requires manual review. Audio and model usage are billed by the configured providers. To verify the T3 agent and UI in addition to the protocol, repeat through the composer in a disposable thread and compare the spoken output with the completed run there.
+
+## Next-action lookup
+
+A reported Gemini call answered a next-action question with repeated promises to check. This case places a concrete action before a burst of synthetic tool output. The caller asks for the next action. Passing requires a successful thread lookup, the action in the spoken answer, and zero messages dispatched to the coding agent.
+
+Supply a 16 kHz mono signed little-endian PCM clip asking "So, what's the status? No, not the status. What is the next action?" with trailing silence and configure GEMINI_API_KEY. Run from the repository root:
+
+```sh
+node evals/live-voice/next-action.ts --question /path/to/question.pcm --out evals/runs/live-voice-next-action
+```

@@ -104,3 +104,29 @@ it("selects the provider on an idle primary hold and uses it on the next short p
     book.selectProvider(original);
   }
 });
+
+it("releases the previous control's call before starting a different provider", async () => {
+  const book = webLiveNotebook();
+  const original = book.provider();
+  book.selectProvider("gemini");
+  try {
+    await using first = await render(<GeminiLiveButton prepared={prepared} />);
+    await act(() =>
+      (
+        first.getByRole("button", { name: "Talk to Gemini Live" }).element() as HTMLButtonElement
+      ).click(),
+    );
+    const previous = vi.mocked(openGeminiLive).mock.calls.at(-1)![1];
+    await act(() => book.selectProvider("openai"));
+    await using second = await render(<GeminiLiveButton prepared={prepared} />);
+    await act(() =>
+      (
+        second.getByRole("button", { name: "Talk to ChatGPT Live" }).element() as HTMLButtonElement
+      ).click(),
+    );
+    expect(previous.aborted).toBe(true);
+    expect(vi.mocked(openGeminiLive).mock.calls.at(-1)![1].aborted).toBe(false);
+  } finally {
+    book.selectProvider(original);
+  }
+});

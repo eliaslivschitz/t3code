@@ -12,6 +12,8 @@ import { toastManager } from "../ui/toast";
 
 export type GeminiLivePhase = "idle" | "connecting" | "active";
 
+let activeCall: { controller: AbortController; end: () => void } | null = null;
+
 export function GeminiLiveButton({
   prepared,
   disabled = false,
@@ -55,6 +57,7 @@ export function GeminiLiveButton({
       clearTimeout(reset.current.user);
       clearTimeout(reset.current.model);
       screen.current?.abort();
+      if (activeCall?.controller === call.current) activeCall = null;
       call.current?.abort();
       call.current = null;
       screen.current = null;
@@ -69,6 +72,7 @@ export function GeminiLiveButton({
   }
   function end() {
     stopSharing();
+    if (activeCall?.controller === call.current) activeCall = null;
     call.current?.abort();
     call.current = null;
     send.current = null;
@@ -80,8 +84,10 @@ export function GeminiLiveButton({
       return;
     }
     if (disabled) return;
+    activeCall?.end();
     const session = new AbortController();
     call.current = session;
+    activeCall = { controller: session, end };
     setCallProvider(selectedProvider);
     setPhase("connecting");
     const close = (failed: boolean) => {
@@ -101,7 +107,9 @@ export function GeminiLiveButton({
         prepared,
         session.signal,
         close,
-        () => setPhase("active"),
+        () => {
+          if (!session.signal.aborted) setPhase("active");
+        },
         {
           thread,
           visibleThread: readLiveThread?.(),

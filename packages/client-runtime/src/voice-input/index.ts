@@ -42,6 +42,7 @@ export {
   GEMINI_LIVE_VIDEO_FRAME_INTERVAL_MS,
   createGeminiLiveProtocolSession,
   type GeminiLiveAudioFrame,
+  encodePcm16Base64,
   type GeminiLiveInboundEvent,
   type GeminiLiveProtocolSession,
   type GeminiLiveProtocolSessionOptions,

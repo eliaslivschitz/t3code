@@ -37,11 +37,21 @@ export type LiveCallRecord = {
   ended: number;
   thread: string;
   failed: boolean;
+  visibleRowsAtStart?: number;
+  threadSend?: {
+    offered: boolean;
+    attempts: {
+      at: number;
+      status: "pending" | "accepted" | "unconfirmed" | "unavailable" | "empty";
+      runStatus?: string;
+    }[];
+  };
   threadSearch?: {
     offered: boolean;
     attempts: {
       at: number;
       matches: number | null;
+      source?: "client_recovery";
       error?: "unavailable" | "search_failed" | "response_failed";
     }[];
   };

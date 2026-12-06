@@ -1,5 +1,6 @@
 import { liveProviderNames } from "@t3tools/client-runtime/voice-input";
 import { useAtomValue } from "@effect/atom-react";
+import { useIsFocused } from "@react-navigation/native";
 import type { ReactNode } from "react";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -35,11 +36,12 @@ export type GeminiLiveCall = {
 };
 
 /** The composer owns the call so it can hide dictation while Gemini holds the microphone. */
-export function useGeminiLiveCall(): GeminiLiveCall {
+export function useGeminiLiveCall(threadKey: string): GeminiLiveCall {
   const [session] = useState(createGeminiLiveMobileSession);
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hangs up the native call, socket, and audio session when the composer unmounts
-  useEffect(() => () => session.hangUp(), [session]);
+  const focused = useIsFocused();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync, react/exhaustive-effect-dependencies -- a retained composer must release its microphone on blur or thread change
+  useEffect(() => (focused ? session.hangUp : undefined), [session, threadKey, focused]);
   return { session, snapshot };
 }
 

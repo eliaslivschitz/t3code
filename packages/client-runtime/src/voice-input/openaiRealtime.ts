@@ -1,3 +1,4 @@
+import { recentCallerSpokeHebrew } from "./liveSpeechLanguage.ts";
 import type {
   buildGeminiLiveSetupMessage,
   GeminiLiveInboundEvent,
@@ -8,7 +9,8 @@ import {
   GEMINI_LIVE_OUTPUT_SAMPLE_RATE,
   encodePcm16Base64,
   decodePcm16Base64,
-  pcm16Frame,
+  decodeBase64Bytes,
+  pcm16FrameFromBytes,
 } from "./livePcm.ts";
 
 export function buildOpenAIRealtimeSetup(
@@ -32,7 +34,11 @@ export function buildOpenAIRealtimeSetup(
           ...(setup.inputAudioTranscription && {
             transcription: {
               model: "gpt-4o-mini-transcribe",
-              ...(prefs?.language && { language: prefs.language.split("-")[0] }),
+              ...(prefs?.language?.trim()
+                ? { language: prefs.language.trim().split(/[-_]/)[0]?.toLowerCase() }
+                : recentCallerSpokeHebrew(options.visibleThread)
+                  ? { prompt: "השיחה בעברית. שמות מוצרים ומונחי קוד יכולים להופיע באנגלית." }
+                  : {}),
             },
           }),
         },
@@ -82,6 +88,7 @@ export function createOpenAIRealtimeWire(
 ) {
   const pendingTools = new Set<string>();
   let playbackItem = "";
+  let trailingByte: number | undefined;
   let itemStart = 0;
   let itemDuration = 0;
   let responseActive = false;
@@ -122,12 +129,24 @@ export function createOpenAIRealtimeWire(
       case "response.output_audio.delta": {
         if (typeof event.delta !== "string" || typeof event.item_id !== "string") return [];
         if (event.item_id === interruptedItem) return [];
-        const frame = pcm16Frame(event.delta);
         if (playbackItem !== event.item_id) {
           playbackItem = event.item_id;
+          trailingByte = undefined;
           itemStart = Math.max(now(), playbackEnd());
           itemDuration = 0;
         }
+        let bytes = decodeBase64Bytes(event.delta);
+        let encoded: string | undefined = event.delta;
+        if (trailingByte !== undefined) {
+          const joined = new Uint8Array(bytes.length + 1);
+          joined[0] = trailingByte;
+          joined.set(bytes, 1);
+          bytes = joined;
+          encoded = undefined;
+        }
+        trailingByte = bytes.length % 2 ? bytes[bytes.length - 1] : undefined;
+        if (bytes.length < 2) return [];
+        const frame = pcm16FrameFromBytes(bytes, encoded);
         itemDuration += (1000 * frame.pcm16.length) / frame.sampleRate;
         return [{ type: "audio", frame }];
       }

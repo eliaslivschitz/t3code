@@ -29,6 +29,7 @@ import {
   subscribeLiveDuplexAudioFrames,
   writeLiveDuplexAudio,
 } from "./liveDuplexAudio";
+import { MobileLivePlayback } from "./mobileLivePlayback";
 import { runSpeech } from "./voiceDestination";
 
 export const GEMINI_LIVE_SCREEN_FRAME_INTERVAL_MS = GEMINI_LIVE_VIDEO_FRAME_INTERVAL_MS;
@@ -91,6 +92,7 @@ export type GeminiLiveMobileDependencies = {
 type ScreenShare = { stopped: boolean; timer: ReturnType<typeof setTimeout> | null };
 
 type Run = {
+  readonly playback: MobileLivePlayback;
   readonly abort: AbortController;
   token: AudioSessionToken | null;
   protocol: GeminiLiveProtocolSession | null;
@@ -154,6 +156,9 @@ export class GeminiLiveMobileSession {
       return;
     }
     const run: Run = {
+      playback: new MobileLivePlayback((pcm) => {
+        void this.deps.writeAudio(pcm).catch(() => this.end(run, "connection_failed"));
+      }),
       abort: new AbortController(),
       token: null,
       protocol: null,
@@ -169,10 +174,6 @@ export class GeminiLiveMobileSession {
     run.unsubscribeAppState = this.deps.subscribeAppState((state) => {
       if (state === "background" && run.externalUi === 0) this.end(run, null);
     });
-    run.unsubscribeAudioEnded =
-      this.deps.subscribeAudioEnded?.(() => {
-        if (this.isCurrent(run)) this.end(run, "connection_failed");
-      }) ?? null;
     try {
       const granted = await this.withExternalUi(run, this.deps.requestMicrophonePermission);
       if (!this.isCurrent(run)) return;
@@ -196,6 +197,10 @@ export class GeminiLiveMobileSession {
         options.provider ?? "gemini",
       );
       if (!this.isCurrent(run)) return;
+      run.unsubscribeAudioEnded =
+        this.deps.subscribeAudioEnded?.(() => {
+          if (this.isCurrent(run)) this.end(run, "connection_failed");
+        }) ?? null;
       await this.deps.prepareAudio();
       if (!this.isCurrent(run)) return;
       run.protocol = this.deps.createProtocolSession({
@@ -205,11 +210,13 @@ export class GeminiLiveMobileSession {
         signal: run.abort.signal,
         onReady: () => this.handleReady(run),
         onAudioPcm16: (frame) => {
-          if (this.run === run) void this.deps.writeAudio(frame.base64).catch(() => {});
+          if (this.run === run) run.playback.enqueue(frame);
         },
         // Gemini heard the user speak over it; drop queued speech immediately.
         onInterrupted: () => {
-          if (this.run === run) void this.deps.flushAudio().catch(() => {});
+          if (this.run !== run) return;
+          run.playback.clear();
+          void this.deps.flushAudio().catch(() => {});
         },
         onClose: (failed) => this.end(run, failed ? "connection_failed" : null),
       });
@@ -225,7 +232,9 @@ export class GeminiLiveMobileSession {
     });
     this.deps.startAudio().then(
       () => {
-        if (this.isCurrent(run)) this.publish({ phase: "active" });
+        if (!this.isCurrent(run)) return;
+        run.playback.start();
+        this.publish({ phase: "active" });
       },
       () => this.end(run, "connection_failed"),
     );
@@ -234,6 +243,7 @@ export class GeminiLiveMobileSession {
   private end(run: Run, error: GeminiLiveError | null): void {
     if (this.run !== run) return;
     this.run = null;
+    run.playback.clear();
     run.abort.abort();
     this.stopScreen(run);
     run.unsubscribeAppState?.();

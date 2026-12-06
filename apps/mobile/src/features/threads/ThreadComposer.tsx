@@ -503,7 +503,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     voiceInput.isLiveMode && (voicePhase === "preparing" || voicePhase === "transcribing");
   const shownVoiceStatus = useDelayedStatus(voicePhase, pendingVoice ? voicePhase : null);
   const quietVoiceTransition = pendingVoice && shownVoiceStatus === null;
-  const geminiLive = useGeminiLiveCall();
+  const geminiLive = useGeminiLiveCall(composerOwnerKey);
   // Gemini Live holds the microphone, so dictation stays out of the composer during a call.
   const isGeminiLiveIdle = geminiLive.snapshot.phase === "idle";
   const isExpanded = isFocused || settingsSheetPresentation.keepsComposerExpanded;

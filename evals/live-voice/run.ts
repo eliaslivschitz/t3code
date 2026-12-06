@@ -104,7 +104,8 @@ for (const provider of ["gemini", "openai"] as const) {
       const spoken = record.transcript
         .filter((line) => line.speaker === "model")
         .map((line) => line.text)
-        .join(" ");
+        .join(" ")
+        .replace(/(?<=\d),(?=\d{3}\b)/g, "");
       const paris = spoken.search(/paris/i),
         number = spoken.indexOf(expected);
       const passed =

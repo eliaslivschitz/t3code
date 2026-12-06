@@ -407,6 +407,7 @@ it("queues a requested message once, acknowledges its result and records the com
   expect(records).toHaveLength(1);
   expect(records[0]).toMatchObject({
     thread: "Test",
+    threadSend: { offered: true, attempts: [{ status: "accepted" }, { status: "unconfirmed" }] },
     transcript: [{ speaker: "model", text: "Queued." }],
   });
   expect(liveCallTotals(records[0]!).usd?.min).toBeCloseTo(0.0002475, 9);
@@ -563,6 +564,15 @@ it("starts in the current thread with bounded recent context and searches the ol
   expect(context.recent.at(-1)).toBe("user: current question");
   expect(context.recent).not.toContain(rows[0]);
   expect(context.recent.join("\n").length).toBeLessThanOrEqual(12000);
+  const conversation = buildGeminiLiveSetupMessage({
+    visibleThread: [
+      "assistant: Verify the cobalt badge before delivery.",
+      ...Array.from({ length: 14 }, () => "Build output ".repeat(100)),
+    ],
+  }).setup.systemInstruction;
+  expect(JSON.parse(conversation!.parts.at(-1)!.text).recent).toContain(
+    "assistant: Verify the cobalt badge before delivery.",
+  );
   socket.receive({
     toolCall: {
       functionCalls: [
@@ -574,11 +584,69 @@ it("starts in the current thread with bounded recent context and searches the ol
     success: true,
     matches: [rows[0]],
   });
+  socket.receive({
+    toolCall: {
+      functionCalls: [{ id: "recent", name: "search_visible_thread", args: { query: "" } }],
+    },
+  });
+  expect(JSON.parse(socket.sent.at(-1)!).toolResponse.functionResponses[0].response).toEqual({
+    success: true,
+    matches: context.recent,
+  });
   session.close();
   expect(onRecord.mock.calls[0]?.[0].threadSearch).toEqual({
     offered: true,
-    attempts: [{ at: expect.any(Number), matches: 1 }],
+    attempts: [
+      { at: expect.any(Number), matches: 1 },
+      { at: expect.any(Number), matches: context.recent.length },
+    ],
   });
+});
+
+it.each([
+  ["מה הפעולה הבאה?", "אבדוק מה הסטטוס."],
+  ["מה הסטֹאטוס?", "תן לי רגע לבדוק."],
+  ["מה הפעולה הבאה?", "בדוק את המצב עבורך."],
+  ["מה הפעולה הבאה?", "Revisaré el estado actual de las pruebas ahora mismo."],
+  ["What's next?", "Let me check the thread."],
+])("completes a stalled thread lookup once after %s", (question, promise) => {
+  const onSendMessage = vi.fn(async () => {});
+  const onRecord = vi.fn();
+  const { socket, session } = start({
+    live: {
+      visibleThread: ["assistant: Verify the staging badge."],
+      allowThreadSearch: true,
+      onSendMessage,
+      onRecord,
+    },
+  });
+  ready(session, socket);
+  socket.receive({ serverContent: { inputTranscription: { text: question } } });
+  socket.receive({ serverContent: { outputTranscription: { text: promise }, turnComplete: true } });
+  expect(JSON.parse(socket.sent.at(-1)!).realtimeInput.text).toContain("Verify the staging badge.");
+  const sent = socket.sent.length;
+  socket.receive({ serverContent: { outputTranscription: { text: promise }, turnComplete: true } });
+  expect(socket.sent).toHaveLength(sent);
+  socket.receive({
+    toolCall: {
+      functionCalls: [
+        { id: "spurious", name: "send_thread_message", args: { text: "Verify the staging badge" } },
+      ],
+    },
+  });
+  expect(onSendMessage).not.toHaveBeenCalled();
+  socket.receive({ serverContent: { inputTranscription: { text: question } } });
+  socket.receive({
+    toolCall: {
+      functionCalls: [{ id: "lookup", name: "search_visible_thread", args: { query: "badge" } }],
+    },
+  });
+  const afterLookup = socket.sent.length;
+  socket.receive({ serverContent: { outputTranscription: { text: promise }, turnComplete: true } });
+  expect(socket.sent).toHaveLength(afterLookup);
+  session.close();
+  expect(onRecord.mock.calls[0]?.[0].threadSearch.attempts).toHaveLength(2);
+  expect(onRecord.mock.calls[0]?.[0].threadSearch.attempts[0].source).toBe("client_recovery");
 });
 
 it("keeps collapsed prompt bodies and context chip payloads outside the model's readable history", () => {
@@ -663,8 +731,10 @@ it("negotiates Realtime, streams 24 kHz PCM and JPEG, and acknowledges a tool ba
   expect(JSON.parse(socket.sent.at(-1)!).item.content[0].image_url).toBe(
     "data:image/jpeg;base64,jpeg",
   );
-  socket.receive({ type: "response.output_audio.delta", item_id: "a", delta: "AAAAAA==" });
+  socket.receive({ type: "response.output_audio.delta", item_id: "a", delta: "AQID" });
   expect(onAudio.mock.calls[0]?.[0].sampleRate).toBe(24000);
+  socket.receive({ type: "response.output_audio.delta", item_id: "a", delta: "BA==" });
+  expect(onAudio.mock.calls.map(([frame]) => frame.base64)).toEqual(["AQI=", "AwQ="]);
   socket.receive({ type: "input_audio_buffer.speech_started" });
   expect(onInterrupted).toHaveBeenCalledOnce();
   socket.receive({ type: "input_audio_buffer.speech_stopped" });
