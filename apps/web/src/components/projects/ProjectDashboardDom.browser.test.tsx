@@ -93,6 +93,86 @@ it("keeps BB records inspectable while opening live T3 threads", async () => {
   await expect.element(screen.getByText("No matching threads.")).toBeVisible();
 });
 
+it("opens every local thread before usage arrives", async () => {
+  const hours = { dailySpanMs: 0, threadUnionMs: 0, sessionMs: 0, messageCount: 0 };
+  const usage = {
+    totalTokens: 0,
+    inputTokens: null,
+    outputTokens: null,
+    cachedInputTokens: null,
+    cacheCreationTokens: null,
+    reasoningTokens: null,
+    totalTurns: 0,
+    measuredTurns: 0,
+    completeTurns: 0,
+    pricedTurns: 0,
+    costUsd: null,
+    reportedCostUsd: null,
+    estimatedCostUsd: null,
+  };
+  const thread = {
+    threadId: ThreadId.make("open"),
+    title: "Homepage",
+    source: "t3" as const,
+    updatedAt: "2026-04-02T00:00:00.000Z",
+    archivedAt: null,
+    usage,
+    hours,
+  };
+  await using screen = await render(
+    <ProjectDashboardDom
+      title="Beingyou"
+      workspaceRoot="/work"
+      environmentLabel="Legion"
+      data={{
+        usage,
+        hours,
+        threads: [
+          thread,
+          {
+            ...thread,
+            threadId: ThreadId.make("old"),
+            title: "Footer",
+            archivedAt: "2026-01-01T00:00:00.000Z",
+          },
+        ],
+      }}
+      detailPending
+      marks={{
+        open: { state: "approval", note: null },
+        old: { state: "archived", note: null },
+      }}
+      client={{ name: "Beingyou", unread: 2, lastMessage: "The footer is still wrong." }}
+      tasks={[]}
+      taskStatus={null}
+      status={null}
+      error={null}
+      locale="en"
+      labels={projectDashboardLabels(mFallback)}
+      refreshDisabled={false}
+      onRefresh={vi.fn()}
+      renderLink={(target, children, className) => (
+        <a
+          className={className}
+          href={"#" + ("threadId" in target ? target.threadId : target.kind)}
+        >
+          {children}
+        </a>
+      )}
+    />,
+  );
+  await expect.element(screen.getByRole("heading", { level: 1, name: "Beingyou" })).toBeVisible();
+  await expect.element(screen.getByText("The footer is still wrong.")).toBeVisible();
+  await expect.element(screen.getByRole("link", { name: "Homepage" })).toBeVisible();
+  await expect.element(screen.getByRole("link", { name: "Footer" })).toBeVisible();
+  await expect.element(screen.getByText("Usage loads in the background.")).toBeVisible();
+  await expect.element(screen.getByText("Unavailable")).not.toBeInTheDocument();
+  expect(document.querySelector(".pd-loading-frame")).toBeNull();
+  await screen.getByRole("button", { name: /Needs you/ }).click();
+  await expect.element(screen.getByRole("link", { name: "Homepage" })).toBeVisible();
+  await expect.element(screen.getByRole("link", { name: "Footer" })).not.toBeInTheDocument();
+});
+
 it("opens projects by recent activity and searches folder names without exposing paths in cards", async () => {
   const icon =
     "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==";

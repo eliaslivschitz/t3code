@@ -1,5 +1,9 @@
 ﻿import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { EnvironmentId, ProjectId, type ThreadId } from "@t3tools/contracts";
+import { AuthWhatsAppReadScope, EnvironmentId, ProjectId, type ThreadId } from "@t3tools/contracts";
+import {
+  matchProjectWhatsAppChat,
+  presentedProjectDashboard,
+} from "@t3tools/client-runtime/state/project-board";
 import projectDashboardHtml from "@t3tools/mobile-project-dashboard";
 import { projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import { useGT, useLocale, useMessages } from "gt-react-native";
@@ -23,7 +27,7 @@ import {
 import { useProjects, useQuietThreadShells } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { previewEnvironment } from "../../state/preview";
-import { useEnvironmentSessionState } from "../../state/session";
+import { useEnvironmentScope, useEnvironmentSessionState } from "../../state/session";
 import { serverEnvironment } from "../../state/server";
 import { useWorkspaceState } from "../../state/workspace";
 import { browserTabTitle, latestBrowserTab } from "../browser/browserTabs";
@@ -268,6 +272,7 @@ function Dashboard({
   const connected = environment?.connectionState === "connected";
   const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
   const { data: session, hasError: sessionError } = useEnvironmentSessionState(environmentId);
+  const canReadWhatsApp = useEnvironmentScope(environmentId, AuthWhatsAppReadScope);
   const dashboard = useEnvironmentQuery(
     session || sessionError
       ? serverEnvironment.projectDashboard(
@@ -276,12 +281,36 @@ function Dashboard({
         )
       : null,
   );
+  const account = useEnvironmentQuery(
+    connected && canReadWhatsApp
+      ? serverEnvironment.whatsappAccount({ environmentId, input: {} })
+      : null,
+  );
+  const chats = useEnvironmentQuery(
+    account.data
+      ? serverEnvironment.whatsappChats({
+          environmentId,
+          input: {
+            sessionId: account.data.sessionId,
+            phone: account.data.phone,
+            offset: 0,
+            search: (project?.title ?? "").slice(0, 200),
+          },
+        })
+      : null,
+  );
   const taskList = useEnvironmentQuery(
     connected ? serverEnvironment.scheduledTasksLive({ environmentId, input: {} }) : null,
   );
   const tasks = taskList.data?.tasks.filter((t) => t.projectId === projectId) ?? [];
   const [expanded, setExpanded] = useState<ThreadId | null>(null);
-  const previewThread = dashboard.data?.threads.find(
+  const presented = presentedProjectDashboard(
+    shells,
+    environmentId,
+    projectId,
+    dashboard.data ?? null,
+  );
+  const previewThread = presented.data.threads.find(
     (t) => t.source !== "bb" && t.threadId === expanded,
   );
   const previews = useEnvironmentQuery(
@@ -295,6 +324,7 @@ function Dashboard({
     ) ?? [],
   );
   const title = project?.title ?? gt`Project dashboard`;
+  const client = matchProjectWhatsAppChat(title, chats.data ?? []);
   const glyph = resolveProjectIconGlyph(project?.projectIcon, title);
   const iconUrl = useAtomValue(
     project && !glyph
@@ -305,7 +335,8 @@ function Dashboard({
         })
       : noFavicon,
   );
-  const status = connected ? gt`Loading…` : gt`Disconnected`;
+  const labels = projectDashboardLabels(m);
+  const status = connected ? null : gt`Disconnected`;
   const liveThreads = connected ? projectLiveThreads(shells, environmentId, projectId) : [];
   const page: ProjectPage = {
     kind: "dashboard",
@@ -315,10 +346,13 @@ function Dashboard({
       title,
       workspaceRoot: project?.workspaceRoot ?? "",
       environmentLabel,
-      labels: projectDashboardLabels(m),
-      data: dashboard.data,
+      labels,
+      data: presented.data,
+      detailPending: connected && !dashboard.error && presented.detailPending,
+      marks: presented.marks,
+      client,
       locale,
-      status: dashboard.error || (dashboard.data && connected) ? null : status,
+      status: dashboard.error ? null : status,
       error: dashboard.error,
       liveThreads,
       refreshDisabled: !connected || dashboard.isPending,
@@ -328,7 +362,7 @@ function Dashboard({
         enabled: task.enabled,
         nextRunAt: task.nextRunAt,
       })),
-      taskStatus: taskList.error ?? (!taskList.data ? status : null),
+      taskStatus: taskList.error ?? (taskList.data && tasks.length === 0 ? labels.noTasks : null),
     },
     preview: previewThread
       ? {
@@ -352,14 +386,14 @@ function Dashboard({
           case "expand":
             if (action.threadId === null) setExpanded(null);
             else {
-              const thread = dashboard.data?.threads.find(
+              const thread = presented.data.threads.find(
                 (t) => t.source !== "bb" && t.threadId === action.threadId,
               );
               if (thread) setExpanded(thread.threadId);
             }
             break;
           case "thread": {
-            const thread = dashboard.data?.threads.find(
+            const thread = presented.data.threads.find(
               (t) => t.source !== "bb" && t.threadId === action.threadId,
             );
             const id = thread?.threadId ?? liveThreads.find((t) => t.id === action.threadId)?.id;
@@ -378,7 +412,7 @@ function Dashboard({
               );
             break;
           case "archive":
-            if (dashboard.data?.threads.some((t) => t.archivedAt))
+            if (presented.data.threads.some((t) => t.archivedAt))
               navigation.dispatch(StackActions.push("SettingsArchive"));
             break;
           case "task": {

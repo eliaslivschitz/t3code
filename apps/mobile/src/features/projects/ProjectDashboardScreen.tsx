@@ -1,5 +1,15 @@
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { EnvironmentId, ProjectId, type ProjectDashboard, type ThreadId } from "@t3tools/contracts";
+import {
+  AuthWhatsAppReadScope,
+  EnvironmentId,
+  ProjectId,
+  type ProjectDashboard,
+  type ThreadId,
+} from "@t3tools/contracts";
+import {
+  matchProjectWhatsAppChat,
+  presentedProjectDashboard,
+} from "@t3tools/client-runtime/state/project-board";
 import { indexThreadTopics, groupVisibleThreads } from "@t3tools/shared/projectThreadTopics";
 import { bbHistoryLabel, projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import { formatCount, formatUsd } from "@t3tools/shared/usageFormat";
@@ -22,7 +32,7 @@ import { useProjects, useQuietThreadShells } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { previewEnvironment } from "../../state/preview";
 import { useEnvironmentQuery } from "../../state/query";
-import { useEnvironmentSessionState } from "../../state/session";
+import { useEnvironmentScope, useEnvironmentSessionState } from "../../state/session";
 import { serverEnvironment } from "../../state/server";
 import { browserTabTitle, latestBrowserTab } from "../browser/browserTabs";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
@@ -328,6 +338,7 @@ function Dashboard({
   const navigation = useNavigation();
   const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
   const { data: session, hasError: sessionError } = useEnvironmentSessionState(environmentId);
+  const canReadWhatsApp = useEnvironmentScope(environmentId, AuthWhatsAppReadScope);
   const dashboard = useEnvironmentQuery(
     session || sessionError
       ? serverEnvironment.projectDashboard(
@@ -336,14 +347,39 @@ function Dashboard({
         )
       : null,
   );
+  const account = useEnvironmentQuery(
+    canReadWhatsApp ? serverEnvironment.whatsappAccount({ environmentId, input: {} }) : null,
+  );
+  const chats = useEnvironmentQuery(
+    account.data
+      ? serverEnvironment.whatsappChats({
+          environmentId,
+          input: {
+            sessionId: account.data.sessionId,
+            phone: account.data.phone,
+            offset: 0,
+            search: title.slice(0, 200),
+          },
+        })
+      : null,
+  );
   const taskList = useEnvironmentQuery(
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
   );
   const tasks = taskList.data?.tasks.filter((t) => t.projectId === projectId);
   const [selected, setSelected] = useState<ThreadId | null>(null);
   const [limit, setLimit] = useState(25);
+  const shells = useQuietThreadShells();
+  const presented = useMemo(
+    () => presentedProjectDashboard(shells, environmentId, projectId, dashboard.data ?? null),
+    [shells, environmentId, projectId, dashboard.data],
+  );
+  const client = useMemo(
+    () => matchProjectWhatsAppChat(title, chats.data ?? []),
+    [title, chats.data],
+  );
   const data = dashboard.data;
-  const topics = useMemo(() => indexThreadTopics(data?.threads ?? []), [data?.threads]);
+  const topics = useMemo(() => indexThreadTopics(presented.data.threads), [presented.data.threads]);
   return (
     <SettingsScreen
       title={title}
@@ -361,7 +397,19 @@ function Dashboard({
             onPress={dashboard.refresh}
           />
         ) : null}
-        {!data && !dashboard.error ? <Notice>{gt`Loading…`}</Notice> : null}
+        {client ? (
+          <ListSection title={client.name}>
+            <ListRowLayout
+              label={labels.whatsApp}
+              {...(client.lastMessage
+                ? { description: client.lastMessage }
+                : client.unread > 0
+                  ? { description: gt`Unread ${{ count: client.unread }}` }
+                  : {})}
+              {...(client.unread > 0 ? { detail: String(client.unread) } : {})}
+            />
+          </ListSection>
+        ) : null}
         {data ? (
           <>
             {data.history && (
@@ -395,6 +443,8 @@ function Dashboard({
               <Hours hours={data.hours} />
             </ListSection>
           </>
+        ) : presented.detailPending && !dashboard.error && presented.data.threads.length > 0 ? (
+          <Notice>{labels.usagePending}</Notice>
         ) : null}
         <ListSection title={gt`Scheduled tasks`}>
           {taskList.error ? (
@@ -417,12 +467,12 @@ function Dashboard({
             ))
           )}
         </ListSection>
-        {data ? (
-          <ListSection title={gt`Threads`}>
-            {data.threads.length === 0 ? (
-              <Notice>{gt`No threads yet.`}</Notice>
-            ) : (
-              groupVisibleThreads(data.threads.slice(0, limit), topics).map(([topic, threads]) => (
+        <ListSection title={gt`Threads`}>
+          {presented.data.threads.length === 0 ? (
+            <Notice>{gt`No threads yet.`}</Notice>
+          ) : (
+            groupVisibleThreads(presented.data.threads.slice(0, limit), topics).map(
+              ([topic, threads]) => (
                 <View key={JSON.stringify(topic)}>
                   <AppText accessibilityRole="header" className="px-4 py-2 font-semibold">
                     {topic ?? labels.other}
@@ -433,6 +483,17 @@ function Dashboard({
                         label={thread.title}
                         description={[
                           thread.source === "bb" ? "BB" : "T3 Code",
+                          presented.marks[thread.threadId]?.state === "approval"
+                            ? labels.approval
+                            : presented.marks[thread.threadId]?.state === "input"
+                              ? labels.input
+                              : presented.marks[thread.threadId]?.state === "working"
+                                ? labels.working
+                                : presented.marks[thread.threadId]?.state === "settled"
+                                  ? labels.settled
+                                  : thread.source === "bb"
+                                    ? labels.done
+                                    : null,
                           thread.archivedAt ? gt`Archived` : null,
                         ]
                           .filter(Boolean)
@@ -444,8 +505,12 @@ function Dashboard({
                       />
                       {selected === thread.threadId ? (
                         <>
-                          <Hours hours={thread.hours} />
-                          <Usage usage={thread.usage} />
+                          {(thread.hours.messageCount > 0 || thread.usage.measuredTurns > 0) && (
+                            <>
+                              <Hours hours={thread.hours} />
+                              <Usage usage={thread.usage} />
+                            </>
+                          )}
                           {thread.source !== "bb" && (
                             <>
                               <ListActionRow
@@ -470,13 +535,13 @@ function Dashboard({
                     </View>
                   ))}
                 </View>
-              ))
-            )}
-            {data.threads.length > limit ? (
-              <ListActionRow label={gt`Show more threads`} onPress={() => setLimit(limit + 25)} />
-            ) : null}
-          </ListSection>
-        ) : null}
+              ),
+            )
+          )}
+          {presented.data.threads.length > limit ? (
+            <ListActionRow label={gt`Show more threads`} onPress={() => setLimit(limit + 25)} />
+          ) : null}
+        </ListSection>
       </Content>
     </SettingsScreen>
   );

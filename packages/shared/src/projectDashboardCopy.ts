@@ -85,9 +85,22 @@ export function projectDashboardLabels(resolve: M) {
     threads: resolve(msg("Threads")),
     other: resolve(msg("Other")),
     archived: resolve(msg("Archived")),
+    settled: resolve(msg("Settled")),
     threadDetails: resolve(msg("Thread details")),
     noThreads: resolve(msg("No threads yet.")),
     more: resolve(msg("Show more")),
+    needsYou: resolve(msg("Needs you")),
+    allThreads: resolve(msg({ context: "thread lane" })`All`),
+    openLane: resolve(msg({ context: "thread lane" })`Open`),
+    done: resolve(msg({ context: "thread lane" })`Done`),
+    threadLane: resolve(msg("Filter threads")),
+    usagePending: resolve(msg("Usage loads in the background.")),
+    whatsApp: resolve(msg("WhatsApp")),
+    unread: resolve(msg("Unread")),
+    planReady: resolve(msg("Plan ready")),
+    guestWaiting: resolve(msg("Guest messages waiting")),
+    openPullRequest: resolve(msg("Open pull request")),
+    linkedIssue: resolve(msg("Linked issue")),
   };
 }
 

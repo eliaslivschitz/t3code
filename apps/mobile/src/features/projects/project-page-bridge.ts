@@ -38,6 +38,9 @@ export type ProjectPage =
         | "locale"
         | "labels"
         | "refreshDisabled"
+        | "detailPending"
+        | "marks"
+        | "client"
       >;
       readonly preview: {
         readonly threadId: string;

@@ -12090,5 +12090,18 @@
   "729aee320c60dae6": "全部隐藏",
   "85e05be6a9ae3c23": "专注模式",
   "9ef3a733ac26bb62": "聊天中的工具调用",
-  "8d545d54c0a9e950": "隐藏智能体执行的命令、编辑和搜索。“隐藏成功的调用”仍保留失败项；“专注模式”仅显示最终回答。审批、提问和错误始终显示。"
+  "8d545d54c0a9e950": "隐藏智能体执行的命令、编辑和搜索。“隐藏成功的调用”仍保留失败项；“专注模式”仅显示最终回答。审批、提问和错误始终显示。",
+  "8e4718c779c60cce": "Settled",
+  "4b4347a583a51a97": "Needs you",
+  "0ad4aee87aa4697a": "All",
+  "64caac5b7f93541e": "Open",
+  "113ad15c1b69b21a": "Done",
+  "c347e6643bb67eae": "Usage loads in the background.",
+  "3b6ebe5a82709b9b": "WhatsApp",
+  "33db9717f03232b4": "Unread",
+  "2d84f2abd5fe5225": "Plan ready",
+  "fc237d3746300004": "Guest messages waiting",
+  "babcd4b974e6ebd8": "Open pull request",
+  "20a54f22f3abdeb1": "Linked issue",
+  "93302dcd848d50d7": ["Unread ", ["count"]]
 }

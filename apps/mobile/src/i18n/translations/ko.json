@@ -12379,5 +12379,18 @@
   "729aee320c60dae6": "모두 숨기기",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "채팅의 도구 호출",
-  "8d545d54c0a9e950": "에이전트가 실행하는 명령, 편집, 검색을 숨깁니다. 성공한 항목 숨기기는 실패를 남겨 둡니다. Zen은 최종 답변만 표시합니다. 승인, 질문, 오류는 항상 표시됩니다."
+  "8d545d54c0a9e950": "에이전트가 실행하는 명령, 편집, 검색을 숨깁니다. 성공한 항목 숨기기는 실패를 남겨 둡니다. Zen은 최종 답변만 표시합니다. 승인, 질문, 오류는 항상 표시됩니다.",
+  "8e4718c779c60cce": "Settled",
+  "4b4347a583a51a97": "Needs you",
+  "0ad4aee87aa4697a": "All",
+  "64caac5b7f93541e": "Open",
+  "113ad15c1b69b21a": "Done",
+  "c347e6643bb67eae": "Usage loads in the background.",
+  "3b6ebe5a82709b9b": "WhatsApp",
+  "33db9717f03232b4": "Unread",
+  "2d84f2abd5fe5225": "Plan ready",
+  "fc237d3746300004": "Guest messages waiting",
+  "babcd4b974e6ebd8": "Open pull request",
+  "20a54f22f3abdeb1": "Linked issue",
+  "93302dcd848d50d7": ["Unread ", ["count"]]
 }

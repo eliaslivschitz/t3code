@@ -1,5 +1,10 @@
 import type { ProjectDashboard } from "@t3tools/contracts";
 import { indexThreadTopics, groupVisibleThreads } from "@t3tools/shared/projectThreadTopics";
+import {
+  projectThreadLane,
+  type ProjectThreadLane,
+  type ProjectThreadMark,
+} from "@t3tools/shared/projectThreadLane";
 import { bbHistoryLabel, type ProjectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { ActivityHistory, formatActivityTime } from "./ActivityHistory.tsx";
@@ -29,6 +34,63 @@ interface DirectoryProject {
   readonly threadCount?: number | undefined;
   readonly activeCount?: number | undefined;
   readonly archivedAt?: string | null | undefined;
+}
+
+function WorkMark({ done }: { readonly done: boolean }) {
+  return (
+    <svg className="pd-check" data-done={done ? "true" : "false"} viewBox="0 0 16 16" aria-hidden>
+      <rect
+        x="1.5"
+        y="1.5"
+        width="13"
+        height="13"
+        rx="2"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+      />
+      {done && (
+        <path
+          d="M4.2 8.2 6.7 10.7 11.8 5.2"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      )}
+    </svg>
+  );
+}
+
+function stateWord(mark: ProjectThreadMark | undefined, labels: ProjectDashboardLabels) {
+  switch (mark?.state) {
+    case "approval":
+      return labels.approval;
+    case "input":
+      return labels.input;
+    case "working":
+      return labels.working;
+    case "settled":
+      return labels.settled;
+    default:
+      return null;
+  }
+}
+
+function noteWord(note: ProjectThreadMark["note"], labels: ProjectDashboardLabels) {
+  switch (note) {
+    case "plan":
+      return labels.planReady;
+    case "guest":
+      return labels.guestWaiting;
+    case "pullRequest":
+      return labels.openPullRequest;
+    case "issue":
+      return labels.linkedIssue;
+    default:
+      return null;
+  }
 }
 
 function lastActivity(project: DirectoryProject) {
@@ -317,6 +379,13 @@ export interface ProjectDashboardDomProps {
   readonly renderThreadPreview?: (threadId: string) => ReactNode;
   readonly preview?: ReactNode;
   readonly icon?: ReactNode;
+  readonly detailPending?: boolean;
+  readonly marks?: Readonly<Record<string, ProjectThreadMark>>;
+  readonly client?: {
+    readonly name: string;
+    readonly unread: number;
+    readonly lastMessage: string | null;
+  } | null;
 }
 
 export function ProjectDashboardDom({
@@ -337,17 +406,32 @@ export function ProjectDashboardDom({
   renderThreadPreview,
   preview,
   icon,
+  detailPending = false,
+  marks,
+  client = null,
 }: ProjectDashboardDomProps) {
   const [limit, setLimit] = useState(40);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [source, setSource] = useState("all");
   const [sort, setSort] = useState("recent");
+  const [lane, setLane] = useState<ProjectThreadLane | "all">("all");
   const topics = useMemo(() => indexThreadTopics(data?.threads ?? []), [data?.threads]);
+  const lanes = useMemo(() => {
+    const counts = { all: 0, needsYou: 0, working: 0, open: 0, done: 0 };
+    for (const thread of data?.threads ?? []) {
+      counts.all += 1;
+      counts[projectThreadLane(thread, marks?.[thread.threadId])] += 1;
+    }
+    return counts;
+  }, [data?.threads, marks]);
+  const visibleLane = lane !== "all" && lanes[lane] === 0 ? "all" : lane;
   const list = useMemo(() => {
     const search = query.trim().toLocaleLowerCase(locale);
     const filtered = (data?.threads ?? []).filter(
       (thread) =>
+        (visibleLane === "all" ||
+          projectThreadLane(thread, marks?.[thread.threadId]) === visibleLane) &&
         (source === "all" || (thread.source ?? "t3") === source) &&
         (!search || thread.title.toLocaleLowerCase(locale).includes(search)),
     );
@@ -358,7 +442,7 @@ export function ProjectDashboardDom({
     if (sort === "tokens")
       filtered.sort((left, right) => right.usage.totalTokens - left.usage.totalTokens);
     return filtered;
-  }, [data?.threads, locale, query, sort, source]);
+  }, [data?.threads, locale, marks, query, sort, source, visibleLane]);
   const history = data?.history;
   const date = new Intl.DateTimeFormat(locale, { dateStyle: "medium" });
   const tokenCount = new Intl.NumberFormat(locale, { notation: "compact" });
@@ -414,12 +498,22 @@ export function ProjectDashboardDom({
           {status}
         </p>
       )}
-      {!data && status && !error && (
-        <div className="pd-loading-frame" aria-hidden>
-          <i />
-          <i />
-          <i />
-        </div>
+      {client && (
+        <section className="pd-client">
+          <h2 dir="auto">
+            {client.name}
+            <small>
+              {labels.whatsApp}
+              {client.unread > 0 && (
+                <>
+                  {" "}
+                  · {labels.unread} {client.unread.toLocaleString(locale)}
+                </>
+              )}
+            </small>
+          </h2>
+          {client.lastMessage && <p dir="auto">{client.lastMessage}</p>}
+        </section>
       )}
       {liveThreads && liveThreads.length > 0 && (
         <section className="pd-live">
@@ -448,7 +542,7 @@ export function ProjectDashboardDom({
           </ul>
         </section>
       )}
-      {data && (
+      {data && !detailPending && (
         <>
           <div className="pd-overview">
             {data.days && <ActivityHistory days={data.days} locale={locale} labels={labels} />}
@@ -506,6 +600,37 @@ export function ProjectDashboardDom({
           <h2>
             {labels.threads} <small>{data.threads.length.toLocaleString(locale)}</small>
           </h2>
+          {detailPending && data.threads.length > 0 && (
+            <p className="pd-muted">{labels.usagePending}</p>
+          )}
+          {data.threads.length > 0 && (
+            <div className="pd-lanes" role="group" aria-label={labels.threadLane}>
+              {(
+                [
+                  ["all", labels.allThreads],
+                  ["needsYou", labels.needsYou],
+                  ["working", labels.working],
+                  ["open", labels.openLane],
+                  ["done", labels.done],
+                ] as const
+              ).map(([id, label]) =>
+                id !== "all" && lanes[id] === 0 ? null : (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={visibleLane === id}
+                    onClick={() => {
+                      setLane(id);
+                      setLimit(40);
+                    }}
+                  >
+                    {label}
+                    <b>{lanes[id].toLocaleString(locale)}</b>
+                  </button>
+                ),
+              )}
+            </div>
+          )}
           {data.threads.length > 0 && (
             <div className="pd-thread-controls">
               <input
@@ -518,30 +643,34 @@ export function ProjectDashboardDom({
                   setLimit(40);
                 }}
               />
-              <select
-                aria-label={labels.threadSource}
-                value={source}
-                onChange={(event) => {
-                  setSource(event.currentTarget.value);
-                  setLimit(40);
-                }}
-              >
-                <option value="all">{labels.allSources}</option>
-                <option value="t3">T3 Code</option>
-                <option value="bb">BB</option>
-              </select>
-              <select
-                aria-label={labels.threadSort}
-                value={sort}
-                onChange={(event) => {
-                  setSort(event.currentTarget.value);
-                  setLimit(40);
-                }}
-              >
-                <option value="recent">{labels.recentFirst}</option>
-                <option value="time">{labels.mostTime}</option>
-                <option value="tokens">{labels.mostTokens}</option>
-              </select>
+              {!detailPending && (
+                <>
+                  <select
+                    aria-label={labels.threadSource}
+                    value={source}
+                    onChange={(event) => {
+                      setSource(event.currentTarget.value);
+                      setLimit(40);
+                    }}
+                  >
+                    <option value="all">{labels.allSources}</option>
+                    <option value="t3">T3 Code</option>
+                    <option value="bb">BB</option>
+                  </select>
+                  <select
+                    aria-label={labels.threadSort}
+                    value={sort}
+                    onChange={(event) => {
+                      setSort(event.currentTarget.value);
+                      setLimit(40);
+                    }}
+                  >
+                    <option value="recent">{labels.recentFirst}</option>
+                    <option value="time">{labels.mostTime}</option>
+                    <option value="tokens">{labels.mostTokens}</option>
+                  </select>
+                </>
+              )}
             </div>
           )}
           {list.length ? (
@@ -552,11 +681,20 @@ export function ProjectDashboardDom({
                   {threads.map((thread) => {
                     const historical = thread.source === "bb";
                     const isExpanded = expanded === thread.threadId;
+                    const mark = marks?.[thread.threadId];
+                    const laneOf = projectThreadLane(thread, mark);
+                    const words = [
+                      historical ? "BB" : "T3 Code",
+                      date.format(Date.parse(thread.updatedAt)),
+                      stateWord(mark, labels),
+                      noteWord(mark?.note ?? null, labels),
+                    ].filter((word) => word !== null);
                     return (
-                      <li key={thread.threadId} className="pd-thread">
+                      <li key={thread.threadId} className="pd-thread" data-lane={laneOf}>
                         <div className="pd-thread-line">
+                          <WorkMark done={laneOf === "done"} />
                           <div className="pd-thread-title">
-                            {historical || thread.archivedAt ? (
+                            {historical ? (
                               <strong>{thread.title}</strong>
                             ) : (
                               renderLink(
@@ -566,8 +704,7 @@ export function ProjectDashboardDom({
                               )
                             )}
                             <small>
-                              {historical ? "BB" : "T3 Code"} ·{" "}
-                              {date.format(Date.parse(thread.updatedAt))}
+                              {words.join(" · ")}
                               {thread.usage.measuredTurns > 0 && (
                                 <>
                                   {" "}
@@ -578,29 +715,32 @@ export function ProjectDashboardDom({
                                   {tokenCount.format(thread.usage.totalTokens)}
                                 </>
                               )}
-                              {thread.archivedAt && (
-                                <>
-                                  {" "}
-                                  ·{" "}
-                                  {historical
-                                    ? labels.archived
-                                    : renderLink(
-                                        { kind: "archive" },
-                                        labels.archived,
-                                        "pd-archive-link",
-                                      )}
-                                </>
-                              )}
+                              {thread.archivedAt &&
+                                (historical ? (
+                                  <> · {labels.archived}</>
+                                ) : (
+                                  <>
+                                    {" "}
+                                    ·{" "}
+                                    {renderLink(
+                                      { kind: "archive" },
+                                      labels.archived,
+                                      "pd-archive-link",
+                                    )}
+                                  </>
+                                ))}
                             </small>
                           </div>
-                          <div className="pd-thread-amount">
-                            <strong>
-                              {thread.hours.messageCount
-                                ? formatActivityTime(thread.hours.sessionMs, locale)
-                                : labels.unavailable}
-                            </strong>
-                            <small>{labels.activeTime}</small>
-                          </div>
+                          {!detailPending && (
+                            <div className="pd-thread-amount">
+                              <strong>
+                                {thread.hours.messageCount
+                                  ? formatActivityTime(thread.hours.sessionMs, locale)
+                                  : labels.unavailable}
+                              </strong>
+                              <small>{labels.activeTime}</small>
+                            </div>
+                          )}
                           <button
                             type="button"
                             className="pd-expand"
@@ -618,8 +758,12 @@ export function ProjectDashboardDom({
                         </div>
                         {isExpanded && (
                           <div className="pd-thread-details">
-                            <Hours hours={thread.hours} labels={labels} formatter={hours} />
-                            <Usage usage={thread.usage} labels={labels} locale={locale} />
+                            {!detailPending && (
+                              <>
+                                <Hours hours={thread.hours} labels={labels} formatter={hours} />
+                                <Usage usage={thread.usage} labels={labels} locale={locale} />
+                              </>
+                            )}
                             {!historical &&
                               !thread.archivedAt &&
                               renderThreadPreview?.(thread.threadId)}
@@ -641,7 +785,7 @@ export function ProjectDashboardDom({
           )}
         </section>
       )}
-      {(tasks.length > 0 || data || taskStatus) && (
+      {(tasks.length > 0 || taskStatus) && (
         <section>
           <h2>
             {labels.scheduledTasks}{" "}

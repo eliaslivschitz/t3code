@@ -78,11 +78,15 @@ vi.mock("../../state/entities", () => ({
   ],
 }));
 vi.mock("../../state/preview", () => ({ previewEnvironment: { list: readPreview } }));
-vi.mock("../../state/query", () => ({ useEnvironmentQuery: (query: unknown) => query }));
+vi.mock("../../state/query", () => ({
+  useEnvironmentQuery: (query: unknown) =>
+    query ?? { data: null, error: null, isPending: false, refresh: () => undefined },
+}));
 vi.mock("../../state/session", () => ({
   useEnvironmentSessionState: () => ({
     data: { authenticated: true, sessionId: "device-session" },
   }),
+  useEnvironmentScope: () => false,
 }));
 vi.mock("../../state/server", () => ({
   serverEnvironment: {

@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./projectThreadTopics": "./src/projectThreadTopics.ts",
+    "./projectThreadLane": "./src/projectThreadLane.ts",
     "./projectDashboardCopy": {
       "types": "./src/projectDashboardCopy.ts",
       "default": "./src/projectDashboardCopy.ts"

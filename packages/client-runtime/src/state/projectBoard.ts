@@ -1,0 +1,212 @@
+import { ThreadId, type ProjectDashboard } from "@t3tools/contracts";
+import { projectThreadLane, type ProjectThreadMark } from "@t3tools/shared/projectThreadLane";
+
+import { isThreadWorking } from "./threadInbox.ts";
+import type { EnvironmentThreadShell } from "./models.ts";
+
+type ProjectBoardShell = Pick<
+  EnvironmentThreadShell,
+  | "title"
+  | "updatedAt"
+  | "archivedAt"
+  | "deletedAt"
+  | "hasPendingApprovals"
+  | "hasPendingUserInput"
+  | "hasActionableProposedPlan"
+  | "interactionMode"
+  | "settledOverride"
+  | "latestRun"
+  | "runtime"
+> &
+  Partial<
+    Pick<
+      EnvironmentThreadShell,
+      | "pendingGuestMessageCount"
+      | "pendingSubagentRequest"
+      | "remoteWorking"
+      | "pullRequests"
+      | "issues"
+    >
+  > & {
+    readonly environmentId: string;
+    readonly id: string;
+    readonly projectId: string;
+  };
+
+export interface ProjectBoardThread {
+  readonly id: string;
+  readonly title: string;
+  readonly updatedAt: string;
+  readonly archivedAt: string | null;
+  readonly mark: ProjectThreadMark;
+}
+
+export interface ProjectBoard {
+  readonly threads: readonly ProjectBoardThread[];
+  readonly counts: Record<"needsYou" | "working" | "open" | "done", number>;
+}
+
+function openPullRequest(thread: ProjectBoardShell) {
+  return (
+    thread.pullRequests?.some(
+      (pullRequest) => pullRequest.snapshot === null || pullRequest.snapshot.state === "open",
+    ) ?? false
+  );
+}
+
+function markOf(thread: ProjectBoardShell): ProjectThreadMark {
+  const note =
+    (thread.pendingGuestMessageCount ?? 0) > 0
+      ? "guest"
+      : thread.interactionMode === "plan" && thread.hasActionableProposedPlan
+        ? "plan"
+        : openPullRequest(thread)
+          ? "pullRequest"
+          : (thread.issues?.length ?? 0) > 0
+            ? "issue"
+            : null;
+  const state = thread.archivedAt
+    ? "archived"
+    : thread.hasPendingApprovals
+      ? "approval"
+      : thread.hasPendingUserInput
+        ? "input"
+        : thread.settledOverride === "settled"
+          ? "settled"
+          : isThreadWorking(thread)
+            ? "working"
+            : "open";
+  return { state, note };
+}
+
+function projectBoard(
+  threads: readonly ProjectBoardShell[],
+  environmentId: string,
+  projectId: string,
+): ProjectBoard {
+  const rows: ProjectBoardThread[] = [];
+  for (const thread of threads) {
+    if (
+      thread.deletedAt ||
+      thread.environmentId !== environmentId ||
+      thread.projectId !== projectId
+    ) {
+      continue;
+    }
+    rows.push({
+      id: thread.id,
+      title: thread.title,
+      updatedAt: thread.updatedAt,
+      archivedAt: thread.archivedAt,
+      mark: markOf(thread),
+    });
+  }
+  rows.sort(
+    (left, right) =>
+      right.updatedAt.localeCompare(left.updatedAt) || left.id.localeCompare(right.id),
+  );
+  const counts = { needsYou: 0, working: 0, open: 0, done: 0 };
+  for (const row of rows) counts[projectThreadLane(row, row.mark)] += 1;
+  return { threads: rows, counts };
+}
+
+function projectBoardMarks(board: ProjectBoard): Record<string, ProjectThreadMark> {
+  return Object.fromEntries(board.threads.map((thread) => [thread.id, thread.mark]));
+}
+
+const emptyUsage = (): ProjectDashboard["usage"] => ({
+  totalTokens: 0,
+  inputTokens: null,
+  outputTokens: null,
+  cachedInputTokens: null,
+  cacheCreationTokens: null,
+  reasoningTokens: null,
+  totalTurns: 0,
+  measuredTurns: 0,
+  completeTurns: 0,
+  pricedTurns: 0,
+  costUsd: null,
+  reportedCostUsd: null,
+  estimatedCostUsd: null,
+});
+
+const emptyHours = (): ProjectDashboard["hours"] => ({
+  dailySpanMs: 0,
+  threadUnionMs: 0,
+  sessionMs: 0,
+  messageCount: 0,
+});
+
+function localProjectDashboard(board: ProjectBoard): ProjectDashboard {
+  const usage = emptyUsage();
+  const hours = emptyHours();
+  return {
+    usage,
+    hours,
+    threads: board.threads.map((thread) => ({
+      threadId: ThreadId.make(thread.id),
+      source: "t3" as const,
+      title: thread.title,
+      updatedAt: thread.updatedAt,
+      archivedAt: thread.archivedAt,
+      usage,
+      hours,
+    })),
+  };
+}
+
+function mergeProjectDashboard(
+  local: ProjectDashboard,
+  remote: ProjectDashboard | null,
+): ProjectDashboard {
+  if (!remote) return local;
+  const seen = new Set(remote.threads.map((thread) => thread.threadId));
+  return {
+    ...remote,
+    threads: [...remote.threads, ...local.threads.filter((thread) => !seen.has(thread.threadId))],
+  };
+}
+
+export function presentedProjectDashboard(
+  threads: readonly ProjectBoardShell[],
+  environmentId: string,
+  projectId: string,
+  remote: ProjectDashboard | null,
+) {
+  const board = projectBoard(threads, environmentId, projectId);
+  return {
+    board,
+    marks: projectBoardMarks(board),
+    data: mergeProjectDashboard(localProjectDashboard(board), remote),
+    detailPending: remote === null,
+  };
+}
+
+export interface ProjectClientCard {
+  readonly name: string;
+  readonly unread: number;
+  readonly lastMessage: string | null;
+}
+
+export function matchProjectWhatsAppChat(
+  projectTitle: string,
+  chats: readonly {
+    readonly name: string;
+    readonly unreadCount: number;
+    readonly lastMessage?: string | undefined;
+  }[],
+): ProjectClientCard | null {
+  const needle = projectTitle.trim().toLocaleLowerCase();
+  if (!needle) return null;
+  const nameOf = (chat: (typeof chats)[number]) => chat.name.trim().toLocaleLowerCase();
+  const exact = chats.find((chat) => nameOf(chat) === needle);
+  const included = needle.length >= 4 ? chats.filter((chat) => nameOf(chat).includes(needle)) : [];
+  const chat = exact ?? (included.length === 1 ? included[0] : undefined);
+  if (!chat) return null;
+  const text = chat.lastMessage?.replace(/\s+/g, " ").trim();
+  return {
+    name: chat.name.trim(),
+    unread: chat.unreadCount,
+    lastMessage: text ? (text.length > 180 ? `${text.slice(0, 179)}…` : text) : null,
+  };
+}

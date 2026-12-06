@@ -1,0 +1,178 @@
+import { ThreadId, type ProjectDashboard } from "@t3tools/contracts";
+import { expect, it } from "vite-plus/test";
+
+import {
+  matchProjectWhatsAppChat,
+  presentedProjectDashboard,
+  type ProjectClientCard,
+} from "./projectBoard.ts";
+
+const shell = {
+  environmentId: "local",
+  projectId: "beingyou",
+  deletedAt: null,
+  hasPendingApprovals: false,
+  hasPendingUserInput: false,
+  hasActionableProposedPlan: false,
+  interactionMode: "default" as const,
+  settledOverride: null,
+  latestRun: null,
+  runtime: null,
+  pendingGuestMessageCount: 0,
+  pullRequests: [],
+  issues: [],
+};
+
+function row(
+  id: string,
+  title: string,
+  extra: {
+    updatedAt?: string;
+    archivedAt?: string | null;
+    deletedAt?: string | null;
+    projectId?: string;
+    hasPendingApprovals?: boolean;
+    pendingGuestMessageCount?: number;
+    settledOverride?: "settled" | "active" | null;
+  } = {},
+) {
+  return {
+    ...shell,
+    id,
+    title,
+    updatedAt: "2026-04-02T00:00:00.000Z",
+    archivedAt: null as string | null,
+    deletedAt: null as string | null,
+    ...extra,
+  };
+}
+
+it("lists every project thread immediately and keeps a remote-only history row", () => {
+  const remote = {
+    usage: {
+      totalTokens: 5,
+      inputTokens: 5,
+      outputTokens: null,
+      cachedInputTokens: null,
+      cacheCreationTokens: null,
+      reasoningTokens: null,
+      totalTurns: 1,
+      measuredTurns: 1,
+      completeTurns: 1,
+      pricedTurns: 0,
+      costUsd: null,
+      reportedCostUsd: null,
+      estimatedCostUsd: null,
+    },
+    hours: { dailySpanMs: 0, threadUnionMs: 0, sessionMs: 0, messageCount: 1 },
+    threads: [
+      {
+        threadId: ThreadId.make("live"),
+        source: "t3" as const,
+        title: "Live from the server",
+        updatedAt: "2026-04-02T00:00:00.000Z",
+        archivedAt: null,
+        usage: {
+          totalTokens: 5,
+          inputTokens: 5,
+          outputTokens: null,
+          cachedInputTokens: null,
+          cacheCreationTokens: null,
+          reasoningTokens: null,
+          totalTurns: 1,
+          measuredTurns: 1,
+          completeTurns: 1,
+          pricedTurns: 0,
+          costUsd: null,
+          reportedCostUsd: null,
+          estimatedCostUsd: null,
+        },
+        hours: { dailySpanMs: 0, threadUnionMs: 0, sessionMs: 0, messageCount: 1 },
+      },
+      {
+        threadId: ThreadId.make("bb:old"),
+        source: "bb" as const,
+        title: "Old client note",
+        updatedAt: "2025-01-01T00:00:00.000Z",
+        archivedAt: null,
+        usage: {
+          totalTokens: 0,
+          inputTokens: null,
+          outputTokens: null,
+          cachedInputTokens: null,
+          cacheCreationTokens: null,
+          reasoningTokens: null,
+          totalTurns: 0,
+          measuredTurns: 0,
+          completeTurns: 0,
+          pricedTurns: 0,
+          costUsd: null,
+          reportedCostUsd: null,
+          estimatedCostUsd: null,
+        },
+        hours: { dailySpanMs: 0, threadUnionMs: 0, sessionMs: 0, messageCount: 0 },
+      },
+    ],
+  } satisfies ProjectDashboard;
+  const waiting = presentedProjectDashboard(
+    [
+      row("live", "Homepage", { hasPendingApprovals: true }),
+      row("settled", "Footer", {
+        settledOverride: "settled",
+        updatedAt: "2026-03-01T00:00:00.000Z",
+      }),
+      row("other-project", "Elsewhere", { projectId: "other" }),
+      row("gone", "Deleted", { deletedAt: "2026-01-01T00:00:00.000Z" }),
+      row("guest", "Logo", { pendingGuestMessageCount: 2, updatedAt: "2026-04-01T00:00:00.000Z" }),
+    ],
+    "local",
+    "beingyou",
+    null,
+  );
+  expect(waiting.detailPending).toBe(true);
+  expect(waiting.data.threads.map((thread) => thread.title)).toEqual([
+    "Homepage",
+    "Logo",
+    "Footer",
+  ]);
+  expect(waiting.board.counts).toEqual({ needsYou: 2, working: 0, open: 0, done: 1 });
+  expect(waiting.marks.live).toMatchObject({ state: "approval" });
+  expect(waiting.marks.guest).toMatchObject({ note: "guest" });
+
+  const ready = presentedProjectDashboard(
+    [row("live", "Homepage"), row("only-local", "Unsynced")],
+    "local",
+    "beingyou",
+    remote,
+  );
+  expect(ready.detailPending).toBe(false);
+  expect(ready.data.threads.map((thread) => thread.threadId)).toEqual([
+    "live",
+    "bb:old",
+    "only-local",
+  ]);
+  expect(ready.data.usage.totalTokens).toBe(5);
+});
+
+it("matches a WhatsApp chat by the project name and ignores an ambiguous list", () => {
+  const chats = [
+    { name: "Beingyou", unreadCount: 3, lastMessage: "  The   footer is still wrong.  " },
+    { name: "Other", unreadCount: 0, lastMessage: "hi" },
+  ];
+  expect(matchProjectWhatsAppChat("beingyou", chats)).toEqual({
+    name: "Beingyou",
+    unread: 3,
+    lastMessage: "The footer is still wrong.",
+  } satisfies ProjectClientCard);
+  expect(
+    matchProjectWhatsAppChat("Studio", [
+      { name: "Studio website", unreadCount: 1 },
+      { name: "Studio billing", unreadCount: 0 },
+    ]),
+  ).toBeNull();
+  expect(
+    matchProjectWhatsAppChat("Beingyou", [
+      { name: "Beingyou design", unreadCount: 1, lastMessage: "ok" },
+    ]),
+  ).toEqual({ name: "Beingyou design", unread: 1, lastMessage: "ok" });
+});
