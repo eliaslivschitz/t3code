@@ -468,7 +468,7 @@ it("stops a detail-panel checkout handoff when its loading toast is dismissed", 
         branch: "feature",
         worktreePath: "/workspace-worktrees/feature",
         isOnPullRequestHead: true,
-        pullRequest: { url: detail.url },
+        pullRequest: { url: detail.url ?? "" },
       },
     });
     await prepared.promise;

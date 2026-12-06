@@ -13063,5 +13063,6 @@
   "fc237d3746300004": "Guest messages waiting",
   "babcd4b974e6ebd8": "Open pull request",
   "20a54f22f3abdeb1": "Linked issue",
-  "93302dcd848d50d7": ["Unread ", ["count"]]
+  "93302dcd848d50d7": ["Unread ", ["count"]],
+  "d694678b31d052f3": ["Waiting on ", ["count"], " required checks"]
 }

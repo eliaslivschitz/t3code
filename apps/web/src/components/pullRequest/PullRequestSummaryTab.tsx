@@ -132,9 +132,10 @@ function CommentIdentity({
   const url = comment.url;
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const actor = comment.author;
-  const profileUrl = actor
-    ? sourceControlClients.get(detail.provider).authorProfileUrl(actor, detail.url)
-    : null;
+  const profileUrl =
+    actor && detail.url !== undefined
+      ? sourceControlClients.get(detail.provider).authorProfileUrl(actor, detail.url)
+      : null;
   return (
     <h2 className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-1 text-xs">
       <PullRequestActorLabel
@@ -560,7 +561,12 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   const fixCheckLabel =
     requestedFixCheckLabel ?? gt({ context: "verb, fix a review finding" })`Fix`;
   const terminology = sourceControlClients.get(detail.provider).changeRequest;
-  const viewKey = `${environmentId}:${detail.url}`;
+  const detailKey =
+    detail.url ??
+    (detail.local
+      ? `top-git:${detail.local.repoId}:${detail.local.updateId}`
+      : `${detail.repository}#${detail.number}`);
+  const viewKey = `${environmentId}:${detailKey}`;
   const rememberView = (patch: Partial<SummaryView>) => {
     const view = summaryViewByScopeKey.get(viewKey) ?? {
       order: "newest",
@@ -570,14 +576,14 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     summaryViewByScopeKey.set(viewKey, { ...view, ...patch });
   };
   const [shown, setShownState] = useState(() => ({
-    url: detail.url,
+    url: detailKey,
     count: summaryViewByScopeKey.get(viewKey)?.shown ?? COMMENT_PAGE,
   }));
   const setShown = (next: { url: string; count: number }) => {
     setShownState(next);
     rememberView({ shown: next.count });
   };
-  const shownConversations = shown.url === detail.url ? shown.count : COMMENT_PAGE;
+  const shownConversations = shown.url === detailKey ? shown.count : COMMENT_PAGE;
   const [commentFilter, setCommentFilter] = useLocalStorage(
     COMMENT_FILTER_STORAGE_KEY,
     DEFAULT_COMMENT_FILTER,
@@ -612,7 +618,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         size="sm"
         variant="outline"
         className="w-full"
-        onClick={() => setShown({ url: detail.url, count: shownConversations + COMMENT_PAGE })}
+        onClick={() => setShown({ url: detailKey, count: shownConversations + COMMENT_PAGE })}
       >
         {gt`${plural(
           { count: hiddenConversationCount },
@@ -675,7 +681,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     readonly body: string;
   } | null>(null);
   const [descriptionDraft, setDescriptionDraft] = useState<DescriptionDraft | null>(null);
-  const descriptionDraftKept = descriptionDraftInForce(descriptionDraft, detail.url, observedAt);
+  const descriptionDraftKept = descriptionDraftInForce(descriptionDraft, detailKey, observedAt);
   if (descriptionDraftKept !== descriptionDraft) setDescriptionDraft(descriptionDraftKept);
   const description = descriptionDraftKept?.body ?? detail.body;
   const descriptionSaving = (descriptionDraftKept?.saves ?? 0) > 0;
@@ -686,7 +692,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     readonly commentId: string;
   } | null>(null);
   const [commentSaving, setCommentSaving] = useState(false);
-  const editingCommentId = commentScope?.pullRequest === detail.url ? commentScope.commentId : null;
+  const editingCommentId = commentScope?.pullRequest === detailKey ? commentScope.commentId : null;
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const location = parsePullRequestAnchor(revealUrl);
@@ -734,7 +740,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     );
     onRevealSettled?.(revealUrl);
   });
-  const editingDescription = bodyScope?.url === detail.url;
+  const editingDescription = bodyScope?.url === detailKey;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls to a linked section, description or heading once it renders
   useEffect(() => {
     revealSummary();
@@ -754,10 +760,10 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   useEffect(() => () => stopHolding.current?.(), []);
   // Checkbox ticks and the editor share one draft, so each starts from the other's latest body.
   const saveDescription = async (body: string) => {
-    const key = detail.url;
+    const key = detailKey;
     // The shown detail keeps its older stamp across refreshes; the draft must use the live one.
     setDescriptionDraft((draft) =>
-      startDescriptionSave(draft, { url: detail.url, observedAt }, body),
+      startDescriptionSave(draft, { url: detailKey, observedAt }, body),
     );
     descriptionSavesRunning.current += 1;
     const result = await update({ environmentId, input: { ...reference, body } });
@@ -790,7 +796,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     editingId: editingCommentId,
     saving: commentSaving,
     onEdit: (comment) =>
-      setCommentScope(comment === null ? null : { pullRequest: detail.url, commentId: comment.id }),
+      setCommentScope(comment === null ? null : { pullRequest: detailKey, commentId: comment.id }),
     onSave: async (comment, body) => {
       if (commentSaving || comment.kind === "review") return;
       setCommentSaving(true);
@@ -1069,27 +1075,29 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         <WorkflowRunsAbout
           environmentId={environmentId}
           item={{
-            subject: detail.url,
+            subject: detail.url ?? detailKey,
             pullRequest: {
               projectId: reference.projectId,
               repository: reference.repository,
               number: reference.number,
               host:
                 reference.host ??
-                (URL.canParse(detail.url) ? new URL(detail.url).hostname : undefined),
+                (detail.url !== undefined && URL.canParse(detail.url)
+                  ? new URL(detail.url).hostname
+                  : undefined),
             },
           }}
         />
       </section>
 
       <PullRequestSection
-        key={`description:${detail.url}`}
+        key={`description:${detailKey}`}
         title={gt`Description`}
         keepMounted
         revealCount={descriptionReveals}
       >
         <div className="group">
-          {editingDescription ? (
+          {editingDescription && bodyScope !== null ? (
             <PullRequestMarkdownEditor
               allowEmpty
               value={bodyScope.body}
@@ -1130,7 +1138,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
               {canEditDescription ? (
                 <PullRequestEditButton
                   aria-label={gt`Edit description`}
-                  onClick={() => setBodyScope({ url: detail.url, body: description })}
+                  onClick={() => setBodyScope({ url: detailKey, body: description })}
                 />
               ) : null}
             </div>
@@ -1139,7 +1147,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
       </PullRequestSection>
 
       <PullRequestSection
-        key={`checks:${detail.url}`}
+        key={`checks:${detailKey}`}
         title={gt({ context: "CI checks section" })`Checks`}
         name="checks"
         defaultOpen={false}
@@ -1319,7 +1327,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
                     size="sm"
                     variant="ghost"
                     className="w-full"
-                    onClick={() => setShown({ url: detail.url, count: COMMENT_PAGE })}
+                    onClick={() => setShown({ url: detailKey, count: COMMENT_PAGE })}
                   >
                     <T>
                       Show only <Var>{COMMENT_PAGE}</Var> recent conversations

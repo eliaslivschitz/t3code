@@ -33,12 +33,14 @@ export function pullRequestPanelReference(target: {
   readonly repository: string;
   readonly number: number;
   readonly host?: string | undefined;
+  readonly local?: PullRequestRef["local"] | undefined;
 }): PullRequestRef {
   return {
     projectId: target.projectId,
     repository: target.repository,
     number: target.number,
     ...(target.host ? { host: target.host } : {}),
+    ...(target.local ? { local: target.local } : {}),
   };
 }
 
@@ -56,6 +58,7 @@ export function internPullRequestReference(reference: PullRequestRef): PullReque
     reference.number,
     reference.expectedAccountId ?? null,
     reference.allowStale ?? null,
+    reference.local?.updateId ?? null,
   ]);
   const interned = internedReferences.get(key);
   if (interned !== undefined) return interned;

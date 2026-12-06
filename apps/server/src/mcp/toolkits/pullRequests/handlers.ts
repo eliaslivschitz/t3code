@@ -1129,7 +1129,7 @@ const make = Effect.gen(function* () {
           pullRequests: listed.entries.map((entry) => ({
             number: entry.number,
             title: entry.title,
-            url: entry.url,
+            url: entry.url ?? "",
             author: entry.author?.login ?? null,
             headBranch: entry.headBranch,
             baseBranch: entry.baseBranch,

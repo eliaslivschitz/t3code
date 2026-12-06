@@ -192,7 +192,7 @@ describe("pull request summary cache", () => {
       host: "github.com",
       repository: stale.repository,
       number: stale.number,
-      url: stale.url,
+      url: stale.url ?? "https://github.com/acme/web/pull/1",
       source: "manual" as const,
       linkedAt: stale.updatedAt,
       stack: null,

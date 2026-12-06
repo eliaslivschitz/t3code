@@ -171,23 +171,32 @@ export function PullRequestDetailGhost({
             {seed ? (
               <>
                 <span className="min-w-0 truncate font-medium">{seed.repository}</span>
-                <InlineButton
-                  onClick={(event) => void openLink(seed.url, { event }).catch(console.error)}
-                  onAuxClick={(event) => {
-                    if (event.button === 1) void openLink(seed.url, { event }).catch(console.error);
-                  }}
-                  aria-label={gt`Open ${select(
-                    { term: changeRequestTermKind(terminology) },
-                    {
-                      mr: "merge request",
-                      cr: "change request",
-                      other: "pull request",
-                    },
-                  )} #${{ number: seed.number }} on host`}
-                >
+                {seed.url ? (
+                  <InlineButton
+                    onClick={(event) => {
+                      if (!seed.url) return;
+                      void openLink(seed.url, { event }).catch(console.error);
+                    }}
+                    onAuxClick={(event) => {
+                      if (event.button === 1 && seed.url) {
+                        void openLink(seed.url, { event }).catch(console.error);
+                      }
+                    }}
+                    aria-label={gt`Open ${select(
+                      { term: changeRequestTermKind(terminology) },
+                      {
+                        mr: "merge request",
+                        cr: "change request",
+                        other: "pull request",
+                      },
+                    )} #${{ number: seed.number }} on host`}
+                  >
+                    <span className={statePresentation?.toneClassName}>#{seed.number}</span>
+                    <ExternalLinkIcon aria-hidden className="size-2.5" />
+                  </InlineButton>
+                ) : (
                   <span className={statePresentation?.toneClassName}>#{seed.number}</span>
-                  <ExternalLinkIcon aria-hidden className="size-2.5" />
-                </InlineButton>
+                )}
               </>
             ) : (
               <>

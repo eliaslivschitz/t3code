@@ -37,7 +37,7 @@ export function usePullRequestMaintainerEdits(
     pending.current = true;
     const previousChoice = choice;
     setSaving(true);
-    setChoice({ key: pr.url, observedAt: pr.observedAt, value: next });
+    setChoice({ key: pr.url ?? "", observedAt: pr.observedAt, value: next });
     const response = await update({
       ...target,
       input: { ...target.input, maintainerCanModify: next },

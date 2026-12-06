@@ -57,6 +57,7 @@ export function usePullRequestListActions(
     host: entry.host,
     repository: entry.repository,
     number: entry.number,
+    ...(entry.local ? { local: entry.local } : {}),
     initialSummary: entry,
   });
   const perform = async (
@@ -114,7 +115,14 @@ export function usePullRequestListActions(
             },
           )}.`,
         );
-      const result = await run({ ...target, input: { ...target.input, action } });
+      const result = await run({
+        ...target,
+        input: {
+          ...target.input,
+          action,
+          ...(pr.headSha ? { expectedHeadSha: pr.headSha } : {}),
+        },
+      });
       if (result._tag === "Failure") throw squashAtomCommandFailure(result);
       if (result.value !== undefined) return;
       onChanged(
@@ -155,15 +163,15 @@ export function usePullRequestListActions(
       return;
     }
     if (action === "copy") {
-      copyPullRequestLink(entry);
+      if (entry.url) copyPullRequestLink({ ...entry, url: entry.url });
       return;
     }
     if (action === "provider") {
-      void tryOpenExternalUrl(entry.url, "pull-request");
+      if (entry.url) void tryOpenExternalUrl(entry.url, "pull-request");
       return;
     }
     if (action === "share") {
-      sharePullRequestLink(entry);
+      if (entry.url) sharePullRequestLink({ ...entry, url: entry.url });
       return;
     }
     const supported = (["close", "reopen", "ready", "draft"] as const).find(
@@ -227,17 +235,21 @@ export function usePullRequestListActions(
               },
             ]
           : []),
-      {
-        id: "share",
-        title: gt`Share…`,
-        image: "square.and.arrow.up",
-      },
-      { id: "copy", title: gt`Copy link`, image: "link" },
-      {
-        id: "provider",
-        title: openOnProviderLabel(entry.provider, m),
-        image: "safari",
-      },
+      ...(entry.url
+        ? [
+            {
+              id: "share",
+              title: gt`Share…`,
+              image: "square.and.arrow.up" as const,
+            },
+            { id: "copy", title: gt`Copy link`, image: "link" as const },
+            {
+              id: "provider",
+              title: openOnProviderLabel(entry.provider, m),
+              image: "safari" as const,
+            },
+          ]
+        : []),
     ];
   };
   return { actions, select, busyKey };

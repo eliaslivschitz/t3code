@@ -644,7 +644,9 @@ function restoreSharedPullRequestDetail(
   // A hostless cache entry can predate a change to the checkout's remote, so share only its own.
   const matches = (cached: PullRequestDetail | null): cached is PullRequestDetail => {
     const link =
-      cached === null ? undefined : sourceControlClients.parseChangeRequestUrl(cached.url)?.link;
+      cached === null || cached.url === undefined
+        ? undefined
+        : sourceControlClients.parseChangeRequestUrl(cached.url)?.link;
     return link !== undefined && threadPullRequestKeyOf(link) === threadPullRequestKeyOf(hosted);
   };
   if (!matches(detail)) detail = null;

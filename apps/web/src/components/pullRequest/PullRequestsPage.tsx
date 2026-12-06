@@ -132,7 +132,7 @@ import {
 } from "~/state/pullRequests";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { cn } from "~/lib/utils";
-import { primaryServerKeybindingsAtom } from "~/state/server";
+import { primaryServerKeybindingsAtom, primaryServerSettingsAtom } from "~/state/server";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
 import {
   rememberPullRequestHosts,
@@ -207,6 +207,12 @@ export function PullRequestsPage() {
     sort === "ready" || sort === "largest" || sort === "smallest" ? "eager" : "visible";
   const navigate = useNavigate({ from: "/pull-requests" });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const personalView = useAtomValue(primaryServerSettingsAtom).topGit.personalView;
+  const listHost = personalView
+    ? { host: "top-git.local" as const }
+    : search.host
+      ? { host: search.host }
+      : {};
   const [hostReads, setHostReads] = useState<ReadonlyMap<EnvironmentId, PullRequestHostRead>>(
     () => new Map(),
   );
@@ -385,7 +391,7 @@ export function PullRequestsPage() {
             limit: pageSize,
             ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
             ...(projectIds ? { projectIds } : {}),
-            ...(search.host ? { host: search.host } : {}),
+            ...listHost,
             ...(hasFilters ? { filters } : {}),
             ...(sentParsed.text ? { query: sentParsed.text } : {}),
             ...(cursors === undefined ? {} : { cursors }),
@@ -410,7 +416,7 @@ export function PullRequestsPage() {
         limit: PAGE_SIZE,
         ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
         ...(projectIds ? { projectIds } : {}),
-        ...(search.host ? { host: search.host } : {}),
+        ...listHost,
         ...(menuFiltered ? { filters: menuFilters } : {}),
       } satisfies PullRequestListInput,
     }));
@@ -432,7 +438,7 @@ export function PullRequestsPage() {
         limit: PAGE_SIZE,
         ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
         ...(projectIds ? { projectIds } : {}),
-        ...(search.host ? { host: search.host } : {}),
+        ...listHost,
       } satisfies PullRequestListInput,
     }));
   })();
@@ -442,7 +448,7 @@ export function PullRequestsPage() {
     input: {
       ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
       ...(projectIds ? { projectIds } : {}),
-      ...(search.host ? { host: search.host } : {}),
+      ...listHost,
     },
   }));
   const partitionsWanted = search.involvement === "all" && typedQuery.length === 0;
@@ -466,7 +472,7 @@ export function PullRequestsPage() {
           limit: PAGE_SIZE,
           ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
           ...(projectIds ? { projectIds } : {}),
-          ...(search.host ? { host: search.host } : {}),
+          ...listHost,
           ...(menuFiltered ? { filters: menuFilters } : {}),
         } satisfies PullRequestListInput,
       }));
@@ -1688,6 +1694,7 @@ export function PullRequestsPage() {
                   repository: reference.repository,
                   number: reference.number,
                   ...(reference.host ? { host: reference.host } : {}),
+                  ...(reference.local ? { local: reference.local } : {}),
                   environmentId: panelEnvironmentId,
                 });
                 updateSearch({

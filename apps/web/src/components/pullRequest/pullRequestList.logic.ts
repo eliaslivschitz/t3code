@@ -375,6 +375,21 @@ export function groupPullRequestsByInvolvement<Entry extends ScopedEntry>(
     .map((key) => ({ key, label: GROUP_LABELS[key], entries: buckets[key] }));
 }
 
+function pullRequestRecordKey(entry: {
+  readonly url?: string | undefined;
+  readonly host: string;
+  readonly repository: string;
+  readonly number: number;
+  readonly local?:
+    | { readonly kind: string; readonly repoId: string; readonly updateId: string }
+    | undefined;
+}): string {
+  if (entry.local?.kind === "top-git") {
+    return `top-git:${entry.local.repoId}:${entry.local.updateId}`;
+  }
+  return entry.url ?? `${entry.host}:${entry.repository}#${entry.number}`;
+}
+
 export function pullRequestEntryKey(entry: ScopedEntry): string {
   const scope = entry.environmentId === undefined ? "" : `${entry.environmentId}:`;
   return `${scope}${entry.host}:${entry.repository}#${entry.number}`;
@@ -534,15 +549,16 @@ export function partitionPullRequestsWithPriority<Entry extends PullRequestListE
   reviewRequested: ReadonlyArray<Entry>,
 ): ReadonlyArray<PullRequestGroup<Entry>> {
   // Matched by URL: each list may hold the pull request under a different environment.
-  const authoredByKey = new Map(authored.map((entry) => [entry.url, entry]));
+  const authoredByKey = new Map(authored.map((entry) => [pullRequestRecordKey(entry), entry]));
   const reviewByKey = new Map(
-    reviewRequested.flatMap((entry) =>
-      authoredByKey.has(entry.url) ? [] : [[entry.url, entry] as const],
-    ),
+    reviewRequested.flatMap((entry) => {
+      const key = pullRequestRecordKey(entry);
+      return authoredByKey.has(key) ? [] : [[key, entry] as const];
+    }),
   );
   const others: Entry[] = [];
   for (const entry of entries) {
-    const key = entry.url;
+    const key = pullRequestRecordKey(entry);
     if (authoredByKey.has(key)) {
       authoredByKey.set(key, entry);
     } else if (reviewByKey.has(key)) {
@@ -654,13 +670,13 @@ export function mergePullRequestLists(
       );
     }
     for (const entry of answer.entries) {
-      const held = entries.get(entry.url);
+      const held = entries.get(pullRequestRecordKey(entry));
       // The first environment to answer keeps a pull request that several of them read.
       if (
         held === undefined ||
         (held.environmentId === environmentId && entry.updatedAt > held.updatedAt)
       ) {
-        entries.set(entry.url, { ...entry, environmentId });
+        entries.set(pullRequestRecordKey(entry), { ...entry, environmentId });
       }
     }
     errors.push(...answer.errors.map((error) => ({ ...error, environmentId })));

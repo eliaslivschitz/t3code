@@ -274,7 +274,7 @@ export function PullRequestActionsMenu({
           display="menu-item"
           environmentId={environmentId}
           reference={reference}
-          url={detail.url}
+          url={detail.url ?? ""}
           threadRef={linkThreadRef}
           onPickerOpenChange={onThreadPickerOpenChange}
         />
@@ -464,33 +464,42 @@ export function PullRequestActionsMenu({
             ) : null}
           </>
         ) : null}
-        <MenuItem onClick={(event) => void openLink(detail.url, { event }).catch(console.error)}>
-          <ArrowUpRightIcon className="size-3.5" />
-          {openOnHostText}
-        </MenuItem>
-        <MenuItem
-          onClick={() =>
-            copyReference(
-              detail.url,
-              resolve(
-                msg`Failed to copy ${select(
-                  { term: changeRequestTermKind(terminology) },
-                  {
-                    mr: "MR",
-                    cr: "change request",
-                    other: "PR",
-                  },
-                )} link`,
-              ),
-            )
-          }
-        >
-          <LinkIcon className="size-3.5" />
-          <T>Copy link</T>
-          <MenuShortcut>
-            {shortcutLabelForCommand(keybindings, "thread.copyReference")}
-          </MenuShortcut>
-        </MenuItem>
+        {detail.url ? (
+          <MenuItem
+            onClick={(event) => {
+              if (!detail.url) return;
+              void openLink(detail.url, { event }).catch(console.error);
+            }}
+          >
+            <ArrowUpRightIcon className="size-3.5" />
+            {openOnHostText}
+          </MenuItem>
+        ) : null}
+        {detail.url ? (
+          <MenuItem
+            onClick={() =>
+              copyReference(
+                detail.url ?? "",
+                resolve(
+                  msg`Failed to copy ${select(
+                    { term: changeRequestTermKind(terminology) },
+                    {
+                      mr: "MR",
+                      cr: "change request",
+                      other: "PR",
+                    },
+                  )} link`,
+                ),
+              )
+            }
+          >
+            <LinkIcon className="size-3.5" />
+            <T>Copy link</T>
+            <MenuShortcut>
+              {shortcutLabelForCommand(keybindings, "thread.copyReference")}
+            </MenuShortcut>
+          </MenuItem>
+        ) : null}
         <MenuItem
           onClick={() =>
             copyReference(

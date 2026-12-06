@@ -29,6 +29,7 @@ export function observePullRequestSummary(
   environmentId: EnvironmentId,
   summary: PullRequestSummary,
 ): void {
+  if (summary.url === undefined) return;
   const link = sourceControlClients.parseChangeRequestUrl(summary.url)?.link;
   if (link === undefined) return;
   const key = observationKey(environmentId, link);

@@ -3,6 +3,7 @@ import {
   EnvironmentId,
   ProjectId,
   type PullRequestListEntry,
+  type PullRequestRef,
   type PullRequestSummary,
 } from "@t3tools/contracts";
 import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
@@ -27,6 +28,7 @@ export type PullRequestParams = {
   readonly repository: string;
   readonly number: number;
   readonly host?: string;
+  readonly local?: PullRequestRef["local"];
   readonly navigationUrl?: string;
   readonly navigationId?: number;
   readonly initialSummary?: PullRequestListEntry | PullRequestSummary;
@@ -42,6 +44,7 @@ export function pullRequestParams(params: PullRequestParams): PullRequestParams 
     repository: params.repository,
     number: params.number,
     ...(params.host === undefined ? {} : { host: params.host }),
+    ...(params.local === undefined ? {} : { local: params.local }),
     ...(params.navigationUrl === undefined ? {} : { navigationUrl: params.navigationUrl }),
     ...(params.navigationId === undefined ? {} : { navigationId: params.navigationId }),
     ...(params.initialSummary === undefined ? {} : { initialSummary: params.initialSummary }),
@@ -56,6 +59,7 @@ export function pullRequestTarget(params: PullRequestParams) {
       repository: params.repository,
       number: params.number,
       ...(params.host ? { host: params.host } : {}),
+      ...(params.local ? { local: params.local } : {}),
     },
   };
 }

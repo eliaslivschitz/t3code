@@ -154,6 +154,7 @@ import {
   readableFailure,
   resolvePullRequestReferenceHost,
   resolvePullRequestPrimaryControl,
+  requiredChecksMergeReason,
   allowedPullRequestMergeMethods,
   allowsSinglePullRequestMerge,
   canDeletePullRequestBranch,
@@ -353,7 +354,11 @@ function pullRequestStackReference(
     ? null
     : {
         ...reference,
-        host: reference.host ?? sourceControlClients.parseChangeRequestUrl(detail.url)?.link.host,
+        host:
+          reference.host ??
+          (detail.url !== undefined
+            ? sourceControlClients.parseChangeRequestUrl(detail.url)?.link.host
+            : undefined),
       };
 }
 
@@ -711,7 +716,7 @@ export function PullRequestDetailPanel({
     if (detail?.autoMergeMethod !== undefined) setMergeMethod(detail.autoMergeMethod);
   }
   const repositoryUrl =
-    detail === null
+    detail === null || detail.url === undefined
       ? null
       : (sourceControlClients.parseChangeRequestUrl(detail.url)?.link.repositoryUrl ?? null);
   const hostClient = sourceControlClients.get(detail?.provider);
@@ -732,7 +737,10 @@ export function PullRequestDetailPanel({
         handoffSummary.number,
         handoffSummary.headBranch,
         detail?.headRepositoryNameWithOwner,
-        sourceControlClients.parseChangeRequestUrl(handoffSummary.url)?.link.repositoryUrl ?? null,
+        handoffSummary.url !== undefined
+          ? (sourceControlClients.parseChangeRequestUrl(handoffSummary.url)?.link.repositoryUrl ??
+              null)
+          : null,
       )
     : loadingCheckoutCommand;
   const branchRefsQuery = useEnvironmentQuery(
@@ -765,11 +773,13 @@ export function PullRequestDetailPanel({
   });
   const stackOwnsMerge = supportsStackActions && nativeStack !== null;
   const stackAutoMerge = supportsStackActions && detail?.capabilities.stackAutoMerge === true;
-  const mergeBlockedReason = canMergeSinglePullRequest
-    ? null
-    : nativeStackQuery.error
-      ? gt`Couldn't check stack membership`
-      : gt`Checking stack membership…`;
+  const mergeBlockedReason =
+    (detail ? requiredChecksMergeReason(detail, resolve) : null) ??
+    (canMergeSinglePullRequest
+      ? null
+      : nativeStackQuery.error
+        ? gt`Couldn't check stack membership`
+        : gt`Checking stack membership…`);
   const activityPending = activityQuery.isPending && activity === null;
   const activityError = activity === null ? activityQuery.error : null;
   // Reads only the refresh functions: the query views are new whenever a read starts or settles,
@@ -1113,7 +1123,7 @@ export function PullRequestDetailPanel({
             ...(reference.host === undefined ? {} : { host: reference.host }),
             repository: reference.repository,
             number: reference.number,
-            url: detail.url,
+            ...(detail.url === undefined ? {} : { url: detail.url }),
             detailTab: "guide",
           });
       }
@@ -1217,7 +1227,7 @@ export function PullRequestDetailPanel({
       opened.draftId,
       projectRef,
       prepareThread.run({
-        reference: handoffSummary.url,
+        reference: handoffSummary.url ?? "",
         mode,
         threadId: opened.threadId,
       }),
@@ -1300,7 +1310,7 @@ export function PullRequestDetailPanel({
       ...buildAskAboutPullRequestHandoff({
         number: detail.number,
         title: detail.title,
-        url: detail.url,
+        url: detail.url ?? "",
         headBranch: detail.headBranch,
         baseBranch: detail.baseBranch,
         state: detail.state,
@@ -1315,7 +1325,7 @@ export function PullRequestDetailPanel({
       ...buildExplainPullRequestHandoff({
         number: detail.number,
         title: detail.title,
-        url: detail.url,
+        url: detail.url ?? "",
         headBranch: detail.headBranch,
         baseBranch: detail.baseBranch,
         state: detail.state,
@@ -1331,7 +1341,7 @@ export function PullRequestDetailPanel({
       buildAskAboutGuideStopHandoff({
         number: detail.number,
         title: detail.title,
-        url: detail.url,
+        url: detail.url ?? "",
         headBranch: detail.headBranch,
         baseBranch: detail.baseBranch,
         state: detail.state,
@@ -1359,7 +1369,7 @@ export function PullRequestDetailPanel({
       buildAddSelectionToAgentHandoff({
         number: detail.number,
         title: detail.title,
-        url: detail.url,
+        url: detail.url ?? "",
         headBranch: detail.headBranch,
         baseBranch: detail.baseBranch,
         state: detail.state,
@@ -1385,7 +1395,7 @@ export function PullRequestDetailPanel({
           )
         : undefined;
     const comment = buildPullRequestCommentContext(
-      detail,
+      { ...detail, url: detail.url ?? "" },
       thread === undefined ? subject : { kind: "thread", thread },
     );
     if (comment === null) return;
@@ -1393,14 +1403,14 @@ export function PullRequestDetailPanel({
     const reference = buildPullRequestContext({
       number: detail.number,
       title: detail.title,
-      url: detail.url,
+      url: detail.url ?? "",
       headBranch: detail.headBranch,
       baseBranch: detail.baseBranch,
       state: detail.state,
       isDraft: detail.isDraft,
     });
     const hasReference = (store.getComposerDraft(attachTarget)?.reviewComments ?? []).some(
-      (existing) => existing.pullRequest?.url === detail.url,
+      (existing) => existing.pullRequest?.url === (detail.url ?? ""),
     );
     // The active editor may be answering a provider question rather than editing this draft.
     if (!hasReference) store.addReviewComment(attachTarget, reference, { insertAtCaret: false });
@@ -1420,7 +1430,7 @@ export function PullRequestDetailPanel({
       buildFixFindingHandoff({
         number: detail.number,
         title: detail.title,
-        url: detail.url,
+        url: detail.url ?? "",
         headBranch: detail.headBranch,
         baseBranch: detail.baseBranch,
         state: detail.state,
@@ -1438,7 +1448,7 @@ export function PullRequestDetailPanel({
       buildFixFindingsHandoff({
         number: detail.number,
         title: detail.title,
-        url: detail.url,
+        url: detail.url ?? "",
         headBranch: detail.headBranch,
         baseBranch: detail.baseBranch,
         state: detail.state,
@@ -1457,7 +1467,7 @@ export function PullRequestDetailPanel({
     void startHandoff("conflicts", {
       prompt: buildResolveConflictsPrompt({
         number: handoffSummary.number,
-        url: handoffSummary.url,
+        url: handoffSummary.url ?? "",
         headBranch: handoffSummary.headBranch,
         baseBranch: handoffSummary.baseBranch,
         inThisThread: attachTarget !== null,
@@ -1647,11 +1657,11 @@ export function PullRequestDetailPanel({
     <div className="relative flex h-full min-h-0 w-full flex-col bg-background">
       {threadPickerOpen && detail ? (
         <PullRequestThreadLinks
-          key={`${environmentId}:${detail.url}`}
+          key={`${environmentId}:${detail.url ?? pullRequestKey}`}
           display="picker"
           environmentId={environmentId}
           reference={reference}
-          url={detail.url}
+          url={detail.url ?? ""}
           threadRef={null}
           onPickerOpenChange={setThreadPickerOpen}
         />
@@ -1681,7 +1691,7 @@ export function PullRequestDetailPanel({
                   display="count"
                   environmentId={environmentId}
                   reference={reference}
-                  url={detail.url}
+                  url={detail.url ?? ""}
                   threadRef={null}
                 />
               ) : null}

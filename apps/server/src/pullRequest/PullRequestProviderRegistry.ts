@@ -4,6 +4,7 @@ import * as Layer from "effect/Layer";
 import type { SourceControlProviderKind } from "@t3tools/contracts";
 
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
+import { topGitPullRequestProvider } from "../topGit/topGitProvider.ts";
 import type { PullRequestProviderApi } from "@t3tools/source-control-core/server/PullRequestProvider";
 
 export class PullRequestProviderRegistry extends Context.Service<
@@ -27,7 +28,10 @@ export function fromProviders(
 /** @public */
 export const make = Effect.gen(function* () {
   const drivers = yield* BuiltInDrivers.SourceControlDrivers;
-  return fromProviders(drivers.flatMap(({ instance }) => instance.pullRequests ?? []));
+  return fromProviders([
+    ...drivers.flatMap(({ instance }) => instance.pullRequests ?? []),
+    topGitPullRequestProvider,
+  ]);
 });
 
 export const layer = Layer.effect(PullRequestProviderRegistry, make).pipe(

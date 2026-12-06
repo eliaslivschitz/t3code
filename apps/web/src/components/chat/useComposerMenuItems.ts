@@ -411,7 +411,7 @@ export function useComposerMenuItems({
         pullRequest: {
           number: pullRequest.number,
           title: pullRequest.title,
-          url: pullRequest.url,
+          url: pullRequest.url ?? "",
           headBranch: pullRequest.headBranch,
           baseBranch: pullRequest.baseBranch,
           state: pullRequest.state,

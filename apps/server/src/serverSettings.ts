@@ -182,6 +182,7 @@ export function redactServerSettingsForClient(
       );
   return redactMcpServerSecrets({
     ...shaped,
+    topGit: { ...shaped.topGit, path: "" },
     hexPath: client.hostPaths === false ? "" : shaped.hexPath,
     secretProviders: withoutUnknownSecretProviderConfigs(shaped),
     // Older clients decode only "cliproxy" sources and reject the whole settings payload otherwise.

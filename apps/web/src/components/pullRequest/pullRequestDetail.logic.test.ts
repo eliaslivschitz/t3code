@@ -62,6 +62,8 @@ import {
   readableFailure,
   samePullRequestReadExceptStamps,
   seenPullRequestHead,
+  canPerformPullRequestAction,
+  requiredChecksMergeReason,
 } from "./pullRequestDetail.logic";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 
@@ -2233,5 +2235,68 @@ describe("samePullRequestReadExceptStamps", () => {
       }),
     ).toBe(false);
     expect(samePullRequestReadExceptStamps(read, { ...read, draft: true })).toBe(false);
+  });
+});
+
+describe("merge waits on required checks only when the capability says so", () => {
+  const baseCapabilities: {
+    readonly diff: boolean;
+    readonly comment: boolean;
+    readonly actions: readonly ["merge"];
+    readonly mergeMethods: readonly ["merge"];
+    readonly search: boolean;
+    readonly review: {
+      readonly inlineComment: boolean;
+      readonly reply: boolean;
+      readonly resolve: boolean;
+      readonly verdicts: readonly [];
+    };
+    readonly reviewers: { readonly request: boolean; readonly listCandidates: boolean };
+    readonly mergeRequiresPassingChecks?: boolean | undefined;
+  } = {
+    diff: true,
+    comment: false,
+    actions: ["merge"],
+    mergeMethods: ["merge"],
+    search: false,
+    review: { inlineComment: false, reply: false, resolve: false, verdicts: [] },
+    reviewers: { request: false, listCandidates: false },
+  };
+  const basePermissions = {
+    actions: ["merge" as const],
+    comment: false,
+    resolve: false,
+    verdicts: [] as const,
+    requestReviewers: false,
+  };
+  const mergeDetail = {
+    capabilities: {
+      ...baseCapabilities,
+      mergeRequiresPassingChecks: true,
+    },
+    viewerPermissions: basePermissions,
+    checks: [
+      {
+        name: "Request: REQ-2",
+        status: "failure" as const,
+        description: null,
+        url: null,
+        required: true,
+      },
+    ],
+  };
+
+  it("disables Merge with the same waiting reason", () => {
+    expect(canPerformPullRequestAction(mergeDetail, "merge")).toBe(false);
+    expect(requiredChecksMergeReason(mergeDetail)).toBe("Waiting on 1 required checks");
+  });
+
+  it("matches today's behavior when the capability is absent", () => {
+    const absent = {
+      ...mergeDetail,
+      capabilities: baseCapabilities,
+    };
+    expect(canPerformPullRequestAction(absent, "merge")).toBe(true);
+    expect(requiredChecksMergeReason(absent)).toBeNull();
   });
 });

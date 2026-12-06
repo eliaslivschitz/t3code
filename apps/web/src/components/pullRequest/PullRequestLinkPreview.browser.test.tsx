@@ -59,7 +59,7 @@ function renderPreview() {
   return render(
     <PullRequestLinkPreview
       link={<a href={known.url}>#1</a>}
-      originalUrl={known.url}
+      originalUrl={known.url ?? ""}
       target={{
         environmentId: EnvironmentId.make("environment"),
         input: { projectId: ProjectId.make("project"), repository: "owner/repo", number: 1 },
@@ -96,7 +96,7 @@ it("shows the known summary while the preview loads", async () => {
   await using screen = await render(
     <PullRequestLinkPreview
       link={<a href={known.url}>#1</a>}
-      originalUrl={known.url}
+      originalUrl={known.url ?? ""}
       target={{
         environmentId: EnvironmentId.make("environment"),
         input: { projectId: ProjectId.make("project"), repository: "owner/repo", number: 1 },
@@ -164,7 +164,7 @@ it("shows when a pull request was opened in the active language", async () => {
   await using screen = await render(
     <PullRequestLinkPreview
       link={<a href={known.url}>#1</a>}
-      originalUrl={known.url}
+      originalUrl={known.url ?? ""}
       target={{
         environmentId: EnvironmentId.make("environment"),
         input: { projectId: ProjectId.make("project"), repository: "owner/repo", number: 1 },

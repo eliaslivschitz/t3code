@@ -1704,6 +1704,11 @@ export const ServerSettings = Schema.Struct({
   mcpServers: McpServers.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Skill names hidden from every agent on this environment. */
   disabledSkills: DisabledSkills.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  /** Server-owned Top Git checkout. Clients can change `personalView` and cannot send `path`. */
+  topGit: Schema.Struct({
+    path: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+    personalView: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  }).pipe(Schema.withDecodingDefault(Effect.succeed({ path: "", personalView: false }))),
 });
 export type ServerSettings = typeof ServerSettings.Type;
 
@@ -2112,13 +2117,30 @@ export const ServerSettingsPatch = Schema.Struct({
    */
   mcpServers: Schema.optionalKey(Schema.Record(McpServerName, Schema.NullOr(McpServerConfig))),
   disabledSkills: Schema.optionalKey(DisabledSkills),
+  topGit: Schema.optionalKey(
+    Schema.Struct({
+      path: Schema.optionalKey(Schema.String),
+      personalView: Schema.optionalKey(Schema.Boolean),
+    }),
+  ),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 
 /** The theme service sets theme defaults after it validates them, so clients cannot. */
-export const ClientServerSettingsPatch = ServerSettingsPatch.mapFields(
-  Struct.omit(["defaultTheme", "defaultThemeSetAt", "defaultAppearance", "defaultAppearanceSetAt"]),
-);
+export const ClientServerSettingsPatch = ServerSettingsPatch.mapFields((fields) => ({
+  ...Struct.omit(fields, [
+    "defaultTheme",
+    "defaultThemeSetAt",
+    "defaultAppearance",
+    "defaultAppearanceSetAt",
+    "topGit",
+  ]),
+  topGit: Schema.optionalKey(
+    Schema.Struct({
+      personalView: Schema.optionalKey(Schema.Boolean),
+    }),
+  ),
+}));
 
 /** The host runs saved project scripts, some without anyone asking: on worktree creation and on settle. */
 function carriesProjectScripts(patch: ServerSettingsPatch): boolean {

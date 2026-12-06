@@ -10,8 +10,8 @@ import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import type { SourceControlDefinitionRegistry } from "./definition.ts";
 
 type ThreadPullRequestKeySource = ThreadPullRequestKey & {
-  readonly authority?: string;
-  readonly url?: string;
+  readonly authority?: string | undefined;
+  readonly url?: string | undefined;
 };
 
 function isOpen(link: ThreadPullRequestLink): boolean {
@@ -108,10 +108,12 @@ export function makeThreadPullRequests(
   }
 
   function legacyThreadPullRequestKey(
-    linked: Pick<ThreadLinkedPullRequest, "repository" | "number" | "url">,
+    linked: Pick<ThreadLinkedPullRequest, "repository" | "number"> & {
+      readonly url?: string | undefined;
+    },
     fallbackHost?: string,
   ): ThreadPullRequestKey {
-    const parsed = parse(linked.url);
+    const parsed = linked.url === undefined ? null : parse(linked.url);
     if (parsed !== null && parsed.number === linked.number) {
       if (
         parsed.authority !== undefined ||
@@ -121,7 +123,7 @@ export function makeThreadPullRequests(
       }
     }
     let host = fallbackHost;
-    if (host === undefined) {
+    if (host === undefined && linked.url !== undefined) {
       try {
         host = new URL(linked.url).hostname;
       } catch {
@@ -129,7 +131,7 @@ export function makeThreadPullRequests(
       }
     }
     return {
-      host: host.trim().toLowerCase() || "unknown",
+      host: (host ?? "unknown").trim().toLowerCase() || "unknown",
       repository: linked.repository.trim().toLowerCase(),
       number: linked.number,
     };

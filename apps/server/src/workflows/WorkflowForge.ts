@@ -111,7 +111,7 @@ export const standingOf = (
     // Pending first: the wait is for none of them still running, even once one has failed.
     checks: counted.length === 0 ? "none" : pending ? "pending" : failing ? "failing" : "passing",
     mergeability: detail.mergeability,
-    url: detail.url,
+    url: detail.url ?? "",
   };
 };
 
@@ -541,7 +541,11 @@ export const layer = Layer.effect(
           const detail = yield* pullRequests
             .detail({ ...ref, allowStale: false })
             .pipe(Effect.mapError(failed("Could not read the pull request")));
-          yield* pullRequestTouched(ref, detail);
+          yield* pullRequestTouched(ref, {
+            title: detail.title,
+            ...(detail.url !== undefined ? { url: detail.url } : {}),
+            state: detail.state,
+          });
           return detail;
         }),
         comment: Effect.fn("WorkflowForge.pullRequests.comment")(function* (pullRequest, body) {

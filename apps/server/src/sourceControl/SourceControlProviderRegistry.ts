@@ -130,7 +130,7 @@ function unsupportedProvider(
   });
 }
 
-function selectProviderContext(
+export function selectProviderContext(
   remotes: ReadonlyArray<{
     readonly name: string;
     readonly url: string;

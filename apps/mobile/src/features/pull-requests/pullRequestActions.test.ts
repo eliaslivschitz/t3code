@@ -90,4 +90,31 @@ describe("mobile pull request actions", () => {
       "This merge request has been merged.",
     );
   });
+
+  it("disables Merge with the same waiting reason when required checks must pass", () => {
+    const waiting = detail({
+      capabilities: {
+        actions: ["merge"],
+        mergeMethods: ["merge"],
+        mergeRequiresPassingChecks: true,
+      },
+      checks: [
+        {
+          name: "Request: REQ-2",
+          status: "failure",
+          description: null,
+          url: null,
+          required: true,
+        },
+      ],
+    });
+    expect(canPerformPullRequestAction(waiting, "merge")).toBe(false);
+    expect(mergeUnavailableReason(waiting, true, GITHUB)).toBe("Waiting on 1 required checks");
+  });
+
+  it("matches today's behavior when the capability is absent", () => {
+    const open = detail();
+    expect(canPerformPullRequestAction(open, "merge")).toBe(true);
+    expect(mergeUnavailableReason(open, true, GITHUB)).toBeNull();
+  });
 });

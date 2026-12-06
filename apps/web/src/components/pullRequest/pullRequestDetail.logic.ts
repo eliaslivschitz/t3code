@@ -305,14 +305,50 @@ export function allowedPullRequestMergeMethods(
     : detail.capabilities.mergeMethods.filter((method) => detail.mergeCapabilities[method]);
 }
 
-function canPerformPullRequestAction(
-  detail: Pick<PullRequestActionableDetail, "capabilities" | "viewerPermissions"> | null,
+function waitingRequiredCheckCount(
+  checks: ReadonlyArray<Pick<PullRequestCheck, "status" | "required">>,
+): number {
+  return checks.filter(
+    (check) =>
+      check.required === true &&
+      check.status !== "success" &&
+      check.status !== "skipped" &&
+      check.status !== "neutral",
+  ).length;
+}
+
+export function requiredChecksMergeReason(
+  detail: {
+    readonly capabilities: { readonly mergeRequiresPassingChecks?: boolean | undefined };
+    readonly checks?: ReadonlyArray<Pick<PullRequestCheck, "status" | "required">> | undefined;
+  },
+  resolve: MessageResolver = m,
+): string | null {
+  if (detail.capabilities.mergeRequiresPassingChecks !== true) return null;
+  const count = waitingRequiredCheckCount(detail.checks ?? []);
+  if (count === 0) return null;
+  return resolve(msg`Waiting on ${{ count }} required checks`);
+}
+
+export function canPerformPullRequestAction(
+  detail:
+    | (Pick<PullRequestActionableDetail, "capabilities" | "viewerPermissions"> & {
+        readonly checks?: ReadonlyArray<Pick<PullRequestCheck, "status" | "required">> | undefined;
+      })
+    | null,
   action: PullRequestAction,
 ): boolean {
+  if (
+    detail === null ||
+    !detail.capabilities.actions.includes(action) ||
+    !detail.viewerPermissions.actions.includes(action)
+  ) {
+    return false;
+  }
   return (
-    detail !== null &&
-    detail.capabilities.actions.includes(action) &&
-    detail.viewerPermissions.actions.includes(action)
+    action !== "merge" ||
+    detail.capabilities.mergeRequiresPassingChecks !== true ||
+    waitingRequiredCheckCount(detail.checks ?? []) === 0
   );
 }
 
@@ -1769,7 +1805,16 @@ export function resolveDisplayedPullRequestDetail(input: {
     return null;
   }
   if (input.reference.host === undefined) return input.cached;
-  const link = sourceControlClients.parseChangeRequestUrl(input.cached.url)?.link;
+  if (
+    input.reference.host.toLowerCase() === "top-git.local" &&
+    input.cached.local?.kind === "top-git"
+  ) {
+    return input.cached;
+  }
+  const link =
+    input.cached.url === undefined
+      ? undefined
+      : sourceControlClients.parseChangeRequestUrl(input.cached.url)?.link;
   return link !== undefined && (link.authority ?? link.host) === input.reference.host.toLowerCase()
     ? input.cached
     : null;

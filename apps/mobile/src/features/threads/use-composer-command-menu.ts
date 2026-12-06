@@ -392,7 +392,7 @@ export function useComposerCommandMenu({
         pullRequest: {
           number: entry.number,
           title: entry.title,
-          url: entry.url,
+          url: entry.url ?? "",
           headBranch: entry.headBranch,
           baseBranch: entry.baseBranch,
           state: entry.state,

@@ -14,7 +14,7 @@ import { openOnHostLabel, showPullRequestLinkContextMenu } from "./pullRequestLi
 import { changeRequestTermKind } from "./changeRequestTerm";
 
 interface CrumbsPullRequest {
-  readonly url: string;
+  readonly url?: string | undefined;
   readonly provider: string;
   readonly number: number;
   readonly repository: string;
@@ -22,6 +22,7 @@ interface CrumbsPullRequest {
 }
 
 const openNumberContextMenu = (event: ReactMouseEvent, detail: CrumbsPullRequest): void => {
+  if (!detail.url) return;
   event.preventDefault();
   event.stopPropagation();
   void showPullRequestLinkContextMenu({
@@ -75,15 +76,23 @@ function NumberLink({
 }) {
   const gt = useGT();
   const openLink = useOpenLink(threadRef);
+  const url = detail.url;
+  if (!url) {
+    return (
+      <span className={cn("inline-flex shrink-0 items-center gap-0.5 font-medium", toneClassName)}>
+        #{detail.number}
+      </span>
+    );
+  }
   return (
     <SharedTooltipTrigger
       render={
         <button
           type="button"
           {...(focusable ? {} : { tabIndex: -1 })}
-          onClick={(event) => void openLink(detail.url, { event }).catch(console.error)}
+          onClick={(event) => void openLink(url, { event }).catch(console.error)}
           onAuxClick={(event) => {
-            if (event.button === 1) void openLink(detail.url, { event }).catch(console.error);
+            if (event.button === 1) void openLink(url, { event }).catch(console.error);
           }}
           onContextMenu={(event) => openNumberContextMenu(event, detail)}
           className={cn(

@@ -140,6 +140,17 @@ describe("resolveDisplayedThreadPr", () => {
     ).toBeNull();
   });
 
+  it("does not relink a branch pull request while personal view is on", () => {
+    const branchPr = { ...mergedPr, state: "open" as const };
+    expect(
+      resolveDisplayedThreadPr({
+        threadBranch: featureBranch,
+        gitStatus: status({ pr: branchPr }),
+        personalView: true,
+      }),
+    ).toBeNull();
+  });
+
   it("never attaches a PR reported by main to the feature thread", () => {
     const mainPr = {
       number: 99,

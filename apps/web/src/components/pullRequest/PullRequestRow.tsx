@@ -143,6 +143,7 @@ function PullRequestRowImpl({
             <span
               className={PULL_REQUEST_ROW_NUMBER_CLASS}
               onContextMenu={(event) => {
+                if (!entry.url) return;
                 event.preventDefault();
                 event.stopPropagation();
                 void showPullRequestLinkContextMenu({

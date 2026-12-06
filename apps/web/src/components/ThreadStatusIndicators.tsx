@@ -44,6 +44,8 @@ import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
 import { revealThreadTerminal } from "../lib/revealThreadTerminal";
 
+import { useAtomValue } from "@effect/atom-react";
+import { primaryServerSettingsAtom } from "~/state/server";
 import { useEnvironmentQuery } from "../state/query";
 import {
   linkedPullRequestDetailAtom,
@@ -876,11 +878,13 @@ export function resolveDisplayedThreadPr(input: {
   linkedPullRequest?: ThreadLinkedPullRequest | null | undefined;
   linkedPullRequestStatus?: LinkedThreadPullRequestStatus | null | undefined;
   pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
+  personalView?: boolean | undefined;
 }): ThreadPr | null {
   const { threadBranch, gitStatus, linkedPullRequest, linkedPullRequestStatus } = input;
   if (linkedPullRequest != null) {
     return linkedPullRequestStatus?.pr ?? null;
   }
+  if (input.personalView) return null;
   if (
     threadBranch !== null &&
     gitStatus !== null &&
@@ -1088,6 +1092,7 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
   const threadProject = useProject(scopeProjectRef(thread.environmentId, thread.projectId));
   const threadProjectCwd = threadProject?.workspaceRoot ?? null;
   const gitCwd = thread.worktreePath ?? threadProjectCwd;
+  const personalView = useAtomValue(primaryServerSettingsAtom).topGit.personalView;
   const linkedPullRequest = useLinkedThreadPullRequest(
     thread.environmentId,
     thread.linkedPullRequest,
@@ -1097,7 +1102,8 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
     thread.projectId,
   );
   const gitStatus = useEnvironmentQuery(
-    leaseLiveStatus &&
+    !personalView &&
+      leaseLiveStatus &&
       thread.linkedPullRequest == null &&
       (thread.branch != null || thread.worktreePath !== null) &&
       gitCwd !== null
@@ -1117,6 +1123,7 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
     linkedPullRequest: thread.linkedPullRequest,
     linkedPullRequestStatus: linkedPullRequest,
     pullRequests: thread.pullRequests,
+    personalView,
   };
   const pr = linkedPullRequest?.pr ?? resolveDisplayedThreadPr(displayedPrInput);
   const prStatus = prStatusIndicator(

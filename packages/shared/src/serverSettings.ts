@@ -409,6 +409,7 @@ export function applyServerSettingsPatch(
     usagePriceOverrides: usagePriceOverridesPatch,
     usageModelAliases: usageModelAliasesPatch,
     mcpServers: mcpServersPatch,
+    topGit: topGitPatch,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
     projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
@@ -546,6 +547,16 @@ export function applyServerSettingsPatch(
     ...(patch.providerInstances !== undefined
       ? { providerInstances: patch.providerInstances }
       : {}),
+    topGit:
+      topGitPatch === undefined
+        ? current.topGit
+        : {
+            path: topGitPatch.path !== undefined ? topGitPatch.path : current.topGit.path,
+            personalView:
+              topGitPatch.personalView !== undefined
+                ? topGitPatch.personalView
+                : current.topGit.personalView,
+          },
     ...(patch.worktreesDirectory !== undefined &&
     patch.worktreesDirectory !== current.worktreesDirectory
       ? {

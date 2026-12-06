@@ -19,10 +19,13 @@ type ActionDetail = Pick<
   PullRequestDetail,
   "state" | "isDraft" | "mergeability" | "autoMergeEnabled" | "workflowApprovalsRequired"
 > & {
+  readonly checks?: PullRequestDetail["checks"] | undefined;
   readonly capabilities: Pick<
     PullRequestDetail["capabilities"],
     "actions" | "mergeMethods" | "updateMethods" | "deleteBranch"
-  >;
+  > & {
+    readonly mergeRequiresPassingChecks?: boolean | undefined;
+  };
   readonly viewerPermissions: Pick<
     PullRequestDetail["viewerPermissions"],
     "actions" | "updateMethods"
@@ -178,7 +181,12 @@ export function canPerformPullRequestAction(pr: ActionDetail, action: PullReques
     case "draft":
       return !pr.isDraft;
     case "merge":
-      return !pr.isDraft && pr.mergeability !== "conflicting" && allowedMergeMethods(pr).length > 0;
+      return (
+        !pr.isDraft &&
+        pr.mergeability !== "conflicting" &&
+        allowedMergeMethods(pr).length > 0 &&
+        waitingRequiredCheckCount(pr) === 0
+      );
     case "enable-auto-merge":
       return !pr.isDraft && pr.autoMergeEnabled === false && allowedMergeMethods(pr).length > 0;
     case "disable-auto-merge":
@@ -236,7 +244,20 @@ export function mergeUnavailableReason(
     return resolve(msg("Resolve the branch conflicts before merging."));
   if (!allowedMergeMethods(pr).length)
     return resolve(msg("This repository has no available merge methods."));
+  const waiting = waitingRequiredCheckCount(pr);
+  if (waiting > 0) return resolve(msg`Waiting on ${{ count: waiting }} required checks`);
   return null;
+}
+
+function waitingRequiredCheckCount(pr: ActionDetail): number {
+  if (pr.capabilities.mergeRequiresPassingChecks !== true) return 0;
+  return (pr.checks ?? []).filter(
+    (check) =>
+      check.required === true &&
+      check.status !== "success" &&
+      check.status !== "skipped" &&
+      check.status !== "neutral",
+  ).length;
 }
 
 export const openOnProviderLabel = (

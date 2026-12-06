@@ -887,7 +887,7 @@ export function pullRequestDetailToVcsStatus(
   return {
     number: detail.number,
     title: detail.title,
-    url: detail.url,
+    url: detail.url ?? "",
     baseRef: detail.baseBranch,
     headRef: detail.headBranch,
     state: detail.state,

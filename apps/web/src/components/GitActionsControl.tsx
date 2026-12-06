@@ -1142,11 +1142,13 @@ function CheckoutGitActionsControl({
   );
   const isDefaultRef = gitStatusForActions?.isDefaultRef ?? false;
 
+  const personalView = serverConfig?.settings.topGit.personalView === true;
   const gitActionMenuItems = buildMenuItems(
     gitStatusForActions,
     isGitActionRunning,
     hasPrimaryRemote,
     messages,
+    personalView,
   );
   const quickAction = resolveQuickAction(
     gitStatusForActions,
@@ -1154,6 +1156,7 @@ function CheckoutGitActionsControl({
     isDefaultRef,
     hasPrimaryRemote,
     messages,
+    personalView,
   );
   const quickActionDisabledReason = !canWriteSourceControl
     ? gt`This connection cannot change source control.`

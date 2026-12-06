@@ -100,7 +100,13 @@ export function PullRequestLinkPreview({
             void readPreview(target)
               .then(async (result) => {
                 if (isAtomCommandInterrupted(result)) return;
-                if (result._tag === "Success" && onOpenPullRequest?.(result.value.url)) return;
+                if (
+                  result._tag === "Success" &&
+                  result.value.url !== undefined &&
+                  onOpenPullRequest?.(result.value.url)
+                ) {
+                  return;
+                }
                 await onOpenFallback?.(originalUrl);
               })
               .catch((error: unknown) => {

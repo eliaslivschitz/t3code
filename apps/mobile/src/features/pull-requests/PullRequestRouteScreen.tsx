@@ -397,13 +397,14 @@ function PullRequestOverview(props: {
       <WorkflowRunsAbout
         environmentId={EnvironmentId.make(props.params.environmentId)}
         item={{
-          subject: pr.url,
+          subject: pr.url ?? "",
           pullRequest: {
             projectId: ProjectId.make(props.params.projectId),
             repository: props.params.repository,
             number: props.params.number,
             host:
-              props.params.host ?? (URL.canParse(pr.url) ? new URL(pr.url).hostname : undefined),
+              props.params.host ??
+              (pr.url !== undefined && URL.canParse(pr.url) ? new URL(pr.url).hostname : undefined),
           },
         }}
       />
@@ -699,27 +700,30 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
             },
           ]
         : []),
-      ...(identity
-        ? [
-            {
-              id: "open-on-provider",
-              title: openOnProviderLabel(identity.provider, messages),
-              icon: "arrow.up.right",
-              onPress: () => void tryOpenExternalUrl(identity.url, "pull-request"),
-            },
-            {
-              id: "copy-link",
-              title: gt`Copy link`,
-              icon: "link",
-              onPress: () => copyPullRequestLink(identity),
-            },
-            {
-              id: "share",
-              title: gt`Share…`,
-              icon: "square.and.arrow.up",
-              onPress: () => sharePullRequestLink(identity),
-            },
-          ]
+      ...(identity?.url
+        ? (() => {
+            const hostedIdentity = { ...identity, url: identity.url };
+            return [
+              {
+                id: "open-on-provider",
+                title: openOnProviderLabel(hostedIdentity.provider, messages),
+                icon: "arrow.up.right",
+                onPress: () => void tryOpenExternalUrl(hostedIdentity.url, "pull-request"),
+              },
+              {
+                id: "copy-link",
+                title: gt`Copy link`,
+                icon: "link",
+                onPress: () => copyPullRequestLink(hostedIdentity),
+              },
+              {
+                id: "share",
+                title: gt`Share…`,
+                icon: "square.and.arrow.up",
+                onPress: () => sharePullRequestLink(hostedIdentity),
+              },
+            ];
+          })()
         : []),
       ...(stateAction
         ? [

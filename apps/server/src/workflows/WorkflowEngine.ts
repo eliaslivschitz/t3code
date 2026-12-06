@@ -566,7 +566,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                         null,
                         "tracker" in entry
                           ? issueReference(entry, entry)
-                          : pullRequestReferenceOf(entry, entry),
+                          : pullRequestReferenceOf(entry, {
+                              title: entry.title,
+                              ...(entry.url !== undefined ? { url: entry.url } : {}),
+                              state: entry.state,
+                            }),
                       ),
                     ),
                     Effect.catchTags({

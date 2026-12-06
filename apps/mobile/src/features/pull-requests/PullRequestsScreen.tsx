@@ -144,6 +144,7 @@ export function PullRequestsScreen(
       repository: item.repository,
       number: item.number,
       host: item.host,
+      ...(item.local ? { local: item.local } : {}),
       initialSummary: item,
     };
     selectDetail({ name: "PullRequest", params });
@@ -167,7 +168,11 @@ export function PullRequestsScreen(
         .sort((left, right) => left.environmentId.localeCompare(right.environmentId))
         .map((environment) => ({
           environmentId: environment.environmentId,
-          input: pullRequestListInput(controls, query),
+          input: pullRequestListInput(
+            controls,
+            query,
+            configs.get(environment.environmentId)?.settings.topGit.personalView === true,
+          ),
         })),
     [environments, environmentId, configs, controls, query],
   );
