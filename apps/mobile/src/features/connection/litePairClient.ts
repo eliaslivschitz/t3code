@@ -7,7 +7,6 @@ import {
   ConnectionOnboarding,
   CredentialStore,
   DpopConnectionCredential,
-  DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS,
   EnvironmentRegistry,
   ProfileStore,
   credentialConnectionId,
@@ -156,10 +155,7 @@ const classifySavedLiteSession = Effect.fn("mobile.classifySavedLiteSession")(fu
       : ("replace-or-keep" as const);
   }
   if (probed.success.environmentId !== environmentId) return "replace" as const;
-  const now = yield* Clock.currentTimeMillis;
-  if (saved.credential.expiresAtEpochMs - DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS > now) {
-    return "keep" as const;
-  }
+  // Local expiry cannot reveal a revoked session. Renewal also proves Lite still owns its key.
   const renewed = yield* renewSavedLiteSession({ ...saved, credential: saved.credential });
   if (renewed === "fresh") return "keep" as const;
   return renewed === "stale" ? ("replace" as const) : ("replace-or-keep" as const);

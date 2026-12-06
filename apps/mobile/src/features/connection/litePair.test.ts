@@ -245,7 +245,11 @@ describe("the Lite session handoff", () => {
           const form = new URLSearchParams(
             body instanceof Uint8Array ? new TextDecoder().decode(body) : String(body),
           );
-          expect(form.get("subject_token")).toBe(grant.credential);
+          expect(form.get("subject_token")).toBe(
+            form.get("subject_token_type") === AuthAccessTokenType
+              ? "lite-session"
+              : grant.credential,
+          );
           return Response.json({
             access_token: "lite-session",
             issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
@@ -269,6 +273,7 @@ describe("the Lite session handoff", () => {
           host + ".well-known/t3/environment",
           host + "oauth/token",
           host + ".well-known/t3/environment",
+          host + "oauth/token",
         ]);
       }),
   );
@@ -295,13 +300,10 @@ describe("the Lite session handoff", () => {
     }),
   );
 
-  it.effect("asks Plus for a new handoff when the saved token is rejected", () =>
+  it.effect("asks Plus for a new handoff when an unexpired saved token has been revoked", () =>
     Effect.gen(function* () {
       const storage = new Map<string, string>();
       expect(yield* seedLiteSession(storage)).toBe(liteEnvironmentId);
-      const saved = readCatalog(storage);
-      saved.credentials[0]!.credential.expiresAtEpochMs = 0;
-      writeCatalog(storage, saved);
       nativeRequest.mockResolvedValueOnce(
         JSON.stringify({ ...grant, credential: "replacement-grant" }),
       );
