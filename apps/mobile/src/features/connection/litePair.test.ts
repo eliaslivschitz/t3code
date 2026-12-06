@@ -14,7 +14,11 @@ import {
 import { ClientCapabilities, Persistence } from "@t3tools/client-runtime/platform";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import { layerRemoteHttpClient, type RpcSession } from "@t3tools/client-runtime/rpc";
-import { EnvironmentId, ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
+import {
+  AuthAccessTokenType,
+  EnvironmentId,
+  ORCHESTRATION_PROTOCOL_VERSION,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -38,6 +42,74 @@ vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
 
 const host = "https://desk.example/";
 const grant = { environmentId: liteEnvironmentId, httpBaseUrl: host, credential: "one-use-grant" };
+
+function environmentResponse(environmentId = liteEnvironmentId) {
+  return Response.json({
+    environmentId,
+    label: "Desk",
+    platform: { os: "linux", arch: "x64" },
+    serverVersion: "test",
+    orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+    capabilities: { repositoryIdentity: true, accessTokenRenewal: true },
+  });
+}
+
+function accessTokenResponse(accessToken: string) {
+  return Response.json({
+    access_token: accessToken,
+    issued_token_type: AuthAccessTokenType,
+    token_type: "DPoP",
+    expires_in: 3600,
+    scope: "orchestration:read orchestration:operate",
+  });
+}
+
+function rejectedCredentialResponse() {
+  return Response.json(
+    {
+      _tag: "EnvironmentAuthInvalidError",
+      code: "auth_invalid",
+      reason: "invalid_credential",
+      traceId: "trace-lite-session",
+    },
+    { status: 401 },
+  );
+}
+
+function formBody(body: BodyInit | null | undefined) {
+  return new URLSearchParams(
+    body instanceof Uint8Array ? new TextDecoder().decode(body) : String(body),
+  );
+}
+
+interface StoredCatalog {
+  profiles: Array<{ httpBaseUrl: string }>;
+  credentials: Array<{
+    credential: {
+      _tag: string;
+      accessToken?: string;
+      expiresAtEpochMs?: number;
+      token?: string;
+    };
+  }>;
+}
+
+function readCatalog(storage: Map<string, string>): StoredCatalog {
+  return JSON.parse(storage.get(CONNECTION_CATALOG_KEY)!);
+}
+
+function writeCatalog(storage: Map<string, string>, document: StoredCatalog) {
+  storage.set(CONNECTION_CATALOG_KEY, JSON.stringify(document));
+}
+
+function seedLiteSession(storage: Map<string, string>) {
+  nativeRequest.mockReset().mockResolvedValueOnce(JSON.stringify(grant));
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
+    if (String(input) === host + ".well-known/t3/environment") return environmentResponse();
+    return accessTokenResponse("lite-session");
+  });
+  return launch(storage, fetch);
+}
 
 function plusGrant(phase: "connected" | "offline", fetch: typeof globalThis.fetch) {
   return Effect.gen(function* () {
@@ -193,8 +265,189 @@ describe("the Lite session handoff", () => {
         expect(stored).not.toContain(grant.credential);
         expect(yield* launch(storage, fetch)).toBe(liteEnvironmentId);
         expect(nativeRequest).toHaveBeenCalledTimes(1);
-        expect(fetch).toHaveBeenCalledTimes(2);
+        expect(fetch.mock.calls.map((call) => String(call[0]))).toEqual([
+          host + ".well-known/t3/environment",
+          host + "oauth/token",
+          host + ".well-known/t3/environment",
+        ]);
       }),
+  );
+
+  it.effect("renews an expired saved token in place and does not ask Plus", () =>
+    Effect.gen(function* () {
+      const storage = new Map<string, string>();
+      expect(yield* seedLiteSession(storage)).toBe(liteEnvironmentId);
+      const saved = readCatalog(storage);
+      saved.credentials[0]!.credential.expiresAtEpochMs = 0;
+      writeCatalog(storage, saved);
+      nativeRequest.mockRejectedValue(new Error("plus_missing"));
+      const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+        const url = String(input);
+        if (url === host + ".well-known/t3/environment") return environmentResponse();
+        const form = formBody(init?.body);
+        expect(form.get("subject_token")).toBe("lite-session");
+        expect(form.get("subject_token_type")).toBe(AuthAccessTokenType);
+        return accessTokenResponse("renewed-session");
+      });
+      expect(yield* launch(storage, fetch)).toBe(liteEnvironmentId);
+      expect(nativeRequest).toHaveBeenCalledTimes(1);
+      expect(readCatalog(storage).credentials[0]?.credential.accessToken).toBe("renewed-session");
+    }),
+  );
+
+  it.effect("asks Plus for a new handoff when the saved token is rejected", () =>
+    Effect.gen(function* () {
+      const storage = new Map<string, string>();
+      expect(yield* seedLiteSession(storage)).toBe(liteEnvironmentId);
+      const saved = readCatalog(storage);
+      saved.credentials[0]!.credential.expiresAtEpochMs = 0;
+      writeCatalog(storage, saved);
+      nativeRequest.mockResolvedValueOnce(
+        JSON.stringify({ ...grant, credential: "replacement-grant" }),
+      );
+      const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+        const url = String(input);
+        if (url.endsWith("/.well-known/t3/environment")) return environmentResponse();
+        const form = formBody(init?.body);
+        if (form.get("subject_token_type") === AuthAccessTokenType) {
+          return rejectedCredentialResponse();
+        }
+        expect(form.get("subject_token")).toBe("replacement-grant");
+        return accessTokenResponse("replaced-session");
+      });
+      expect(yield* launch(storage, fetch)).toBe(liteEnvironmentId);
+      expect(nativeRequest).toHaveBeenCalledTimes(2);
+      expect(readCatalog(storage).credentials[0]?.credential.accessToken).toBe("replaced-session");
+      expect(JSON.stringify(readCatalog(storage))).not.toContain("lite-session");
+    }),
+  );
+
+  it.effect("asks Plus when the saved host answers as a different environment", () =>
+    Effect.gen(function* () {
+      const storage = new Map<string, string>();
+      expect(yield* seedLiteSession(storage)).toBe(liteEnvironmentId);
+      const fresh = "https://fresh.example/";
+      nativeRequest.mockResolvedValueOnce(
+        JSON.stringify({ ...grant, httpBaseUrl: fresh, credential: "fresh-grant" }),
+      );
+      let described = 0;
+      const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+        const url = String(input);
+        if (url.endsWith("/.well-known/t3/environment")) {
+          described += 1;
+          return environmentResponse(described === 1 ? "other-environment" : liteEnvironmentId);
+        }
+        expect(formBody(init?.body).get("subject_token")).toBe("fresh-grant");
+        return accessTokenResponse("fresh-session");
+      });
+      expect(yield* launch(storage, fetch)).toBe(liteEnvironmentId);
+      expect(nativeRequest).toHaveBeenCalledTimes(2);
+      expect(readCatalog(storage).profiles[0]?.httpBaseUrl).toBe(fresh);
+      expect(readCatalog(storage).credentials[0]?.credential.accessToken).toBe("fresh-session");
+    }),
+  );
+
+  it.effect("does not keep a saved session whose host answers that it is gone", () =>
+    Effect.gen(function* () {
+      const storage = new Map<string, string>();
+      expect(yield* seedLiteSession(storage)).toBe(liteEnvironmentId);
+      nativeRequest.mockRejectedValueOnce({ code: "plus_missing" });
+      let described = 0;
+      const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
+        if (!String(input).endsWith("/.well-known/t3/environment")) {
+          return accessTokenResponse("should-not-mint");
+        }
+        described += 1;
+        return described === 1
+          ? Response.json(
+              {
+                _tag: "EnvironmentResourceNotFoundError",
+                code: "not_found",
+                reason: "thread_not_found",
+                traceId: "trace-lite-gone",
+              },
+              { status: 404 },
+            )
+          : environmentResponse();
+      });
+      expect(yield* launch(storage, fetch).pipe(Effect.flip)).toMatchObject({
+        code: "plus_missing",
+      });
+      expect(readCatalog(storage).credentials[0]?.credential.accessToken).toBe("lite-session");
+    }),
+  );
+
+  it.effect("keeps a saved session when its host is unreachable and Plus is closed", () =>
+    Effect.gen(function* () {
+      const storage = new Map<string, string>();
+      expect(yield* seedLiteSession(storage)).toBe(liteEnvironmentId);
+      const saved = readCatalog(storage);
+      saved.profiles[0]!.httpBaseUrl = "https://old.example/";
+      writeCatalog(storage, saved);
+      nativeRequest.mockRejectedValueOnce({ code: "plus_missing" });
+      const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
+        if (String(input).startsWith("https://old.example")) {
+          throw new TypeError("network down");
+        }
+        return environmentResponse();
+      });
+      expect(yield* launch(storage, fetch)).toBe(liteEnvironmentId);
+      expect(nativeRequest).toHaveBeenCalledTimes(2);
+      expect(readCatalog(storage).credentials[0]?.credential.accessToken).toBe("lite-session");
+      expect(readCatalog(storage).profiles[0]?.httpBaseUrl).toBe("https://old.example/");
+    }),
+  );
+
+  it.effect("replaces an unreachable saved host when Plus can hand off", () =>
+    Effect.gen(function* () {
+      const storage = new Map<string, string>();
+      expect(yield* seedLiteSession(storage)).toBe(liteEnvironmentId);
+      const saved = readCatalog(storage);
+      saved.profiles[0]!.httpBaseUrl = "https://old.example/";
+      writeCatalog(storage, saved);
+      const fresh = "https://fresh.example/";
+      nativeRequest.mockResolvedValueOnce(
+        JSON.stringify({ ...grant, httpBaseUrl: fresh, credential: "fresh-grant" }),
+      );
+      const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+        const url = String(input);
+        if (url.startsWith("https://old.example")) throw new TypeError("network down");
+        if (url.endsWith("/.well-known/t3/environment")) return environmentResponse();
+        expect(formBody(init?.body).get("subject_token")).toBe("fresh-grant");
+        return accessTokenResponse("fresh-session");
+      });
+      expect(yield* launch(storage, fetch)).toBe(liteEnvironmentId);
+      expect(readCatalog(storage).profiles[0]?.httpBaseUrl).toBe(fresh);
+      expect(readCatalog(storage).credentials[0]?.credential.accessToken).toBe("fresh-session");
+    }),
+  );
+
+  it.effect("asks Plus when the saved credential is not a device session", () =>
+    Effect.gen(function* () {
+      const storage = new Map<string, string>();
+      expect(yield* seedLiteSession(storage)).toBe(liteEnvironmentId);
+      const saved = readCatalog(storage);
+      saved.credentials[0]!.credential = { _tag: "BearerConnectionCredential", token: "bearer" };
+      writeCatalog(storage, saved);
+      nativeRequest.mockResolvedValueOnce(
+        JSON.stringify({ ...grant, credential: "replacement-grant" }),
+      );
+      const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+        if (String(input).endsWith("/.well-known/t3/environment")) return environmentResponse();
+        expect(formBody(init?.body).get("subject_token")).toBe("replacement-grant");
+        return accessTokenResponse("replaced-session");
+      });
+      expect(yield* launch(storage, fetch)).toBe(liteEnvironmentId);
+      expect(nativeRequest).toHaveBeenCalledTimes(2);
+      expect(fetch.mock.calls.map((call) => String(call[0]))).toEqual([
+        host + ".well-known/t3/environment",
+        host + "oauth/token",
+      ]);
+      expect(readCatalog(storage).credentials[0]?.credential).toMatchObject({
+        _tag: "DpopConnectionCredential",
+        accessToken: "replaced-session",
+      });
+    }),
   );
 
   it.effect("requires a connected Plus supervisor before minting", () =>
