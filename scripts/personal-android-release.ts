@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
@@ -14,6 +15,8 @@ const Fingerprint = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
 const Variant = Schema.Literals(["plus", "lite"]);
 const Evidence = Schema.Struct({
   nativeChanged: Schema.Boolean,
+  unclassified: Schema.optional(Schema.Boolean),
+  installUnverified: Schema.optional(Schema.Boolean),
   candidate: Schema.optional(
     Schema.Struct({ runtime: Schema.NonEmptyString, updateCertificate: Fingerprint }),
   ),
@@ -27,10 +30,14 @@ const Evidence = Schema.Struct({
     }),
   ),
 });
+const VariantJob = Schema.Union([
+  Evidence,
+  Schema.Struct({ scope: Schema.Literal("skip"), reason: Schema.NonEmptyString }),
+]);
 const Approval = Schema.Struct({
   approvalId: Schema.NonEmptyString,
   sourceSha: Sha,
-  plus: Evidence,
+  plus: VariantJob,
   lite: Schema.Union([
     Schema.Struct({ scope: Schema.Literal("shared"), evidence: Evidence }),
     Schema.Struct({ scope: Schema.Literal("plus-only"), reason: Schema.NonEmptyString }),
@@ -47,7 +54,12 @@ class ReleasePlanError extends Schema.TaggedError<ReleasePlanError>()("ReleasePl
 
 const packages = { plus: "com.t3tools.t3code", lite: "local.t3.lite" } as const;
 
-export function planPersonalAndroidRelease(approval: Approval) {
+export type AndroidReleaseSurfaces = {
+  readonly plus: AndroidSurfacePaths;
+  readonly lite: AndroidSurfacePaths;
+};
+
+export function planPersonalAndroidRelease(approval: Approval, surfaces?: AndroidReleaseSurfaces) {
   const base = (variant: keyof typeof packages) => ({
     jobId: `${approval.sourceSha}:${variant}`,
     sourceSha: approval.sourceSha,
@@ -56,27 +68,34 @@ export function planPersonalAndroidRelease(approval: Approval) {
   });
   const evaluate = (variant: keyof typeof packages, evidence: Evidence) => {
     const { installed, candidate } = evidence;
-    const reason = evidence.nativeChanged
-      ? "native-change"
-      : !installed || !candidate
-        ? "missing-compatibility-evidence"
-        : installed.variant !== variant || installed.package !== packages[variant]
-          ? "installed-variant-mismatch"
-          : installed.runtime !== candidate.runtime
-            ? "runtime-mismatch"
-            : installed.updateCertificate !== candidate.updateCertificate
-              ? "update-certificate-mismatch"
-              : !installed.privateRouteVerified
-                ? "private-route-unverified"
-                : null;
+    const reason = evidence.installUnverified
+      ? "install-unverified"
+      : evidence.unclassified
+        ? "unclassified-path"
+        : evidence.nativeChanged
+          ? "native-change"
+          : !installed || !candidate
+            ? "missing-compatibility-evidence"
+            : installed.variant !== variant || installed.package !== packages[variant]
+              ? "installed-variant-mismatch"
+              : installed.runtime !== candidate.runtime
+                ? "runtime-mismatch"
+                : installed.updateCertificate !== candidate.updateCertificate
+                  ? "update-certificate-mismatch"
+                  : !installed.privateRouteVerified
+                    ? "private-route-unverified"
+                    : null;
     return { ...base(variant), action: reason ? ("apk" as const) : ("ota" as const), reason };
   };
   return {
     approvalId: approval.approvalId,
     sourceSha: approval.sourceSha,
     clientRequestId: `personal-android:${approval.sourceSha}`,
+    ...(surfaces ? { surfaces } : {}),
     jobs: [
-      evaluate("plus", approval.plus),
+      "nativeChanged" in approval.plus
+        ? evaluate("plus", approval.plus)
+        : { ...base("plus"), action: "skip" as const, reason: approval.plus.reason },
       approval.lite.scope === "shared"
         ? evaluate("lite", approval.lite.evidence)
         : { ...base("lite"), action: "skip" as const, reason: approval.lite.reason },
@@ -84,14 +103,193 @@ export function planPersonalAndroidRelease(approval: Approval) {
   };
 }
 
+const testFile = /(^|\/)[^/]*\.test\.[cm]?[jt]sx?$/;
+const fileIs = (path: string, exact: string) => path === exact;
+const fileUnder = (path: string, prefix: string) => path.startsWith(prefix);
+
+export type AndroidReleaseSurface =
+  | "shared-native"
+  | "plus-native"
+  | "lite-native"
+  | "lite-bundle"
+  | "bundle"
+  | "irrelevant"
+  | "unclassified";
+
+// Unclassified paths fail closed to an APK. Expo's fingerprint hashes more than this list.
+export function classifyAndroidReleasePath(file: string): AndroidReleaseSurface {
+  const path = file.replaceAll("\\", "/");
+  if (testFile.test(path)) return "irrelevant";
+  if (
+    fileIs(path, "apps/mobile/app.config.ts") ||
+    fileIs(path, "apps/mobile/fingerprint.config.js") ||
+    fileIs(path, "apps/mobile/eas.json") ||
+    fileIs(path, "apps/mobile/package.json") ||
+    fileIs(path, "scripts/lib/brand-assets.ts") ||
+    fileIs(path, "scripts/lib/public-config.ts") ||
+    fileUnder(path, "apps/mobile/android/") ||
+    fileUnder(path, "apps/mobile/modules/") ||
+    fileUnder(path, "apps/mobile/plugins/") ||
+    fileUnder(path, "apps/mobile/native/update-archive/") ||
+    fileUnder(path, "apps/mobile/assets/android-") ||
+    fileUnder(path, "native/") ||
+    fileUnder(path, "patches/")
+  ) {
+    return "shared-native";
+  }
+  if (fileUnder(path, "apps/mobile/native/t3plus-android-control/")) return "plus-native";
+  if (fileUnder(path, "apps/mobile/native/lite-update/")) return "lite-native";
+  if (fileIs(path, "apps/mobile/metro.lite-entry.cjs")) return "lite-bundle";
+  if (
+    fileUnder(path, "apps/mobile/src/") ||
+    fileUnder(path, "apps/mobile/assets/") ||
+    fileIs(path, "apps/mobile/index.ts") ||
+    fileIs(path, "apps/mobile/metro.config.js") ||
+    fileIs(path, "apps/mobile/babel.config.js") ||
+    fileUnder(path, "packages/client-runtime/") ||
+    fileUnder(path, "packages/shared/") ||
+    fileUnder(path, "packages/contracts/") ||
+    fileUnder(path, "packages/project-dashboard-dom/")
+  ) {
+    return "bundle";
+  }
+  if (
+    fileUnder(path, "docs/") ||
+    fileUnder(path, "apps/web/") ||
+    fileUnder(path, "apps/desktop/") ||
+    fileUnder(path, "apps/server/") ||
+    fileUnder(path, "apps/marketing/") ||
+    fileUnder(path, "apps/mobile/ios/") ||
+    fileUnder(path, ".github/") ||
+    fileUnder(path, "scripts/")
+  ) {
+    return "irrelevant";
+  }
+  return "unclassified";
+}
+
+type AndroidSurfacePaths = {
+  readonly native: ReadonlyArray<string>;
+  readonly bundle: ReadonlyArray<string>;
+  readonly unclassified: ReadonlyArray<string>;
+};
+
+const emptySurfaces: AndroidSurfacePaths = { native: [], bundle: [], unclassified: [] };
+
+function surfacesFor(paths: readonly string[], variant: "plus" | "lite"): AndroidSurfacePaths {
+  const native: Array<string> = [];
+  const bundle: Array<string> = [];
+  const unclassified: Array<string> = [];
+  for (const file of paths) {
+    const surface = classifyAndroidReleasePath(file);
+    if (surface === "shared-native" || surface === `${variant}-native`) native.push(file);
+    else if (surface === "bundle" || surface === `${variant}-bundle`) bundle.push(file);
+    else if (surface === "unclassified") unclassified.push(file);
+  }
+  return { native, bundle, unclassified };
+}
+
+const touched = (surfaces: AndroidSurfacePaths) =>
+  surfaces.native.length + surfaces.bundle.length + surfaces.unclassified.length > 0;
+
+const Receipt = Schema.Struct({
+  variant: Variant,
+  package: Schema.NonEmptyString,
+  sourceSha: Sha,
+  runtime: Schema.NonEmptyString,
+  updateCertificate: Fingerprint,
+  privateRouteVerified: Schema.Boolean,
+  installed: Schema.Boolean,
+});
+type Receipt = typeof Receipt.Type;
+const CandidateProof = Schema.Struct({
+  runtime: Schema.NonEmptyString,
+  updateCertificate: Fingerprint,
+});
+type CandidateProof = typeof CandidateProof.Type;
+
+const unverifiedInstall = (): Evidence => ({ nativeChanged: true, installUnverified: true });
+
+function evidenceFor(
+  surfaces: AndroidSurfacePaths,
+  receipt: Receipt | undefined,
+  candidate: CandidateProof | undefined,
+): Evidence {
+  const unclassified = surfaces.unclassified.length > 0;
+  const nativeChanged = unclassified || surfaces.native.length > 0;
+  if (nativeChanged || !receipt) {
+    return { nativeChanged, ...(unclassified ? { unclassified: true } : {}) };
+  }
+  return {
+    nativeChanged,
+    ...(candidate ? { candidate } : {}),
+    installed: {
+      variant: receipt.variant,
+      package: receipt.package,
+      runtime: receipt.runtime,
+      updateCertificate: receipt.updateCertificate,
+      privateRouteVerified: receipt.privateRouteVerified,
+    },
+  };
+}
+
+export function collectPersonalAndroidRelease(input: {
+  readonly plus: {
+    readonly paths: readonly string[];
+    readonly receipt?: Receipt;
+    readonly candidate?: CandidateProof;
+  };
+  readonly lite: {
+    readonly paths: readonly string[];
+    readonly receipt?: Receipt;
+    readonly candidate?: CandidateProof;
+  };
+}) {
+  const plusInstalled = input.plus.receipt?.installed === true;
+  const liteInstalled = input.lite.receipt?.installed === true;
+  const plusDeliveryOnly = input.plus.receipt !== undefined && !plusInstalled;
+  const liteDeliveryOnly = input.lite.receipt !== undefined && !liteInstalled;
+  const plus = plusDeliveryOnly ? emptySurfaces : surfacesFor(input.plus.paths, "plus");
+  const lite = liteDeliveryOnly ? emptySurfaces : surfacesFor(input.lite.paths, "lite");
+  if (!plusDeliveryOnly && !liteDeliveryOnly && !touched(plus) && !touched(lite)) {
+    return { kind: "none" as const, reason: "no-android-surface" as const };
+  }
+  const liteUnverified = liteDeliveryOnly || (plusDeliveryOnly && input.lite.receipt === undefined);
+  return {
+    kind: "release" as const,
+    plus: plusDeliveryOnly
+      ? unverifiedInstall()
+      : touched(plus)
+        ? evidenceFor(plus, plusInstalled ? input.plus.receipt : undefined, input.plus.candidate)
+        : { scope: "skip" as const, reason: "No Plus files changed since the installed receipt." },
+    lite: liteUnverified
+      ? { scope: "shared" as const, evidence: unverifiedInstall() }
+      : touched(lite)
+        ? {
+            scope: "shared" as const,
+            evidence: evidenceFor(
+              lite,
+              liteInstalled ? input.lite.receipt : undefined,
+              input.lite.candidate,
+            ),
+          }
+        : {
+            scope: "plus-only" as const,
+            reason: "No Lite files changed since the installed receipt.",
+          },
+    surfaces: { plus, lite },
+  };
+}
+
 export const recordPersonalAndroidRelease = Effect.fn("recordPersonalAndroidRelease")(function* (
   directory: string,
   approval: Approval,
+  surfaces?: AndroidReleaseSurfaces,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   yield* fs.makeDirectory(directory, { recursive: true });
-  const plan = planPersonalAndroidRelease(approval);
+  const plan = planPersonalAndroidRelease(approval, surfaces);
   const entry = path.join(directory, `${plan.sourceSha}.json`);
   const contents = yield* encodeJson(plan);
   return yield* Effect.scoped(
@@ -103,7 +301,7 @@ export const recordPersonalAndroidRelease = Effect.fn("recordPersonalAndroidRele
         Effect.as(true),
         Effect.catch((error) =>
           Effect.gen(function* () {
-            if (!(yield* fs.exists(entry))) return yield* Effect.fail(error);
+            if (!(yield* fs.exists(entry))) return yield* error;
             return false;
           }),
         ),
@@ -118,38 +316,147 @@ export const recordPersonalAndroidRelease = Effect.fn("recordPersonalAndroidRele
   );
 });
 
+const ReceiptsFile = Schema.Struct({
+  plus: Receipt,
+  lite: Schema.optional(Receipt),
+  candidates: Schema.optional(
+    Schema.Struct({
+      plus: Schema.optional(CandidateProof),
+      lite: Schema.optional(CandidateProof),
+    }),
+  ),
+});
+const decodeReceipts = Schema.decodeEffect(Schema.fromJsonString(ReceiptsFile));
+const decodeSha = Schema.decodeEffect(Sha);
+
+const changedPaths = Effect.fn("changedPaths")(function* (from: string, to: string) {
+  const git = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const output = yield* git
+    .string(ChildProcess.make("git", ["diff", "--name-only", "--diff-filter=ACDMRTUXB", from, to]))
+    .pipe(
+      Effect.mapError(
+        (error) =>
+          new ReleasePlanError({
+            message: `git diff ${from} ${to} failed: ${error instanceof Error ? error.message : String(error)}`,
+          }),
+      ),
+    );
+  return output.split(/\r?\n/).filter((file) => file.length > 0);
+});
+
+const assertOnMain = Effect.fn("assertOnMain")(function* (sourceSha: string) {
+  const git = yield* ChildProcessSpawner.ChildProcessSpawner;
+  yield* Effect.scoped(
+    Effect.gen(function* () {
+      const child = yield* git.spawn(
+        ChildProcess.make("git", ["merge-base", "--is-ancestor", sourceSha, "refs/heads/main"]),
+      );
+      if ((yield* child.exitCode) !== 0) {
+        return yield* new ReleasePlanError({
+          message: "Source must be committed on local main.",
+        });
+      }
+    }),
+  );
+});
+
+const approvalFromGit = Effect.fn("approvalFromGit")(function* (
+  source: string,
+  receiptsPath: string,
+  base: string | undefined,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const sourceSha = yield* decodeSha(source);
+  const receipts = yield* decodeReceipts(yield* fs.readFileString(receiptsPath));
+  if (receipts.plus.variant !== "plus" || (receipts.lite && receipts.lite.variant !== "lite")) {
+    return yield* new ReleasePlanError({
+      message: "Receipt variant does not match its slot.",
+    });
+  }
+  const plusFrom = receipts.plus.installed ? (base ?? receipts.plus.sourceSha) : undefined;
+  const liteFrom = receipts.lite?.installed
+    ? (base ?? receipts.lite.sourceSha)
+    : receipts.lite
+      ? undefined
+      : plusFrom;
+  const plusPaths = plusFrom ? yield* changedPaths(plusFrom, sourceSha) : [];
+  const litePaths =
+    liteFrom === undefined
+      ? []
+      : liteFrom === plusFrom
+        ? plusPaths
+        : yield* changedPaths(liteFrom, sourceSha);
+  const plusCandidate = receipts.candidates?.plus;
+  const liteCandidate = receipts.candidates?.lite;
+  const collected = collectPersonalAndroidRelease({
+    plus: {
+      paths: plusPaths,
+      receipt: receipts.plus,
+      ...(plusCandidate ? { candidate: plusCandidate } : {}),
+    },
+    lite: {
+      paths: litePaths,
+      ...(receipts.lite ? { receipt: receipts.lite } : {}),
+      ...(liteCandidate ? { candidate: liteCandidate } : {}),
+    },
+  });
+  if (collected.kind === "none") return collected;
+  return {
+    ...collected,
+    approval: {
+      approvalId: `collected:${sourceSha}`,
+      sourceSha,
+      plus: collected.plus,
+      lite: collected.lite,
+    } satisfies Approval,
+  };
+});
+
 const command = Command.make(
   "personal-android-release",
   {
-    approval: Flag.String("approval"),
+    approval: Flag.String("approval").pipe(Flag.optional),
+    source: Flag.String("source").pipe(Flag.optional),
+    receipts: Flag.String("receipts").pipe(Flag.optional),
+    base: Flag.String("base").pipe(Flag.optional),
     ledger: Flag.String("ledger"),
     dryRun: Flag.Boolean("dry-run").pipe(Flag.withDefault(false)),
   },
-  ({ approval, ledger, dryRun }) =>
+  ({ approval, source, receipts, base, ledger, dryRun }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const input = yield* decodeApproval(yield* fs.readFileString(approval));
-      const git = yield* ChildProcessSpawner.ChildProcessSpawner;
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const child = yield* git.spawn(
-            ChildProcess.make("git", [
-              "merge-base",
-              "--is-ancestor",
-              input.sourceSha,
-              "refs/heads/main",
-            ]),
-          );
-          if ((yield* child.exitCode) !== 0) {
-            return yield* new ReleasePlanError({
-              message: "Source must be committed on local main.",
-            });
+      if (Option.isSome(approval) && (Option.isSome(source) || Option.isSome(receipts))) {
+        return yield* new ReleasePlanError({
+          message: "Pass either --approval or --source with --receipts.",
+        });
+      }
+      const prepared = Option.isSome(approval)
+        ? {
+            approval: yield* decodeApproval(yield* fs.readFileString(approval.value)),
+            surfaces: undefined,
           }
-        }),
-      );
+        : yield* Effect.gen(function* () {
+            if (Option.isNone(source) || Option.isNone(receipts)) {
+              return yield* new ReleasePlanError({
+                message: "Pass --approval, or --source and --receipts.",
+              });
+            }
+            const collected = yield* approvalFromGit(
+              source.value,
+              receipts.value,
+              Option.getOrUndefined(base),
+            );
+            if (collected.kind === "none") {
+              yield* Console.log(yield* encodeJson(collected));
+              return null;
+            }
+            return { approval: collected.approval, surfaces: collected.surfaces };
+          });
+      if (!prepared) return;
+      yield* assertOnMain(prepared.approval.sourceSha);
       const result = dryRun
-        ? { plan: planPersonalAndroidRelease(input) }
-        : yield* recordPersonalAndroidRelease(ledger, input);
+        ? { plan: planPersonalAndroidRelease(prepared.approval, prepared.surfaces) }
+        : yield* recordPersonalAndroidRelease(ledger, prepared.approval, prepared.surfaces);
       yield* Console.log(yield* encodeJson(result));
     }),
 );

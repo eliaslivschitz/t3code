@@ -41,13 +41,13 @@ Labeling a same-repo PR `relay:preview` deploys stage `pr-<number>` (cleaned up 
 
 ### Private Android Plus updates
 
-For an approved personal Plus release, the Android intake records one paired plan before queueing it to the central executor:
+For an approved personal Plus release, run the planner against the candidate commit and the installed receipts. It diffs each variant from the receipt's `sourceSha`, classifies paths, and records one paired plan. An agent does not decide APK versus OTA.
 
 ```sh
-node scripts/personal-android-release.ts --approval approved-plus.json --ledger <private-release-ledger>
+node scripts/personal-android-release.ts --source <full-sha-on-local-main> --receipts installed.json --ledger <private-release-ledger>
 ```
 
-The approval JSON identifies the intake message (`approvalId`), full local-main `sourceSha`, Plus compatibility evidence (`plus`), and Lite applicability (`lite`). Set Lite to `{"scope":"plus-only","reason":"…"}` for a recorded skip, or `{"scope":"shared","evidence":{...}}` for a Lite job. Each evidence object declares `nativeChanged`. To qualify for OTA it also includes `candidate` with `runtime` and `updateCertificate` (SHA-256) and `installed` with those same fields, `variant`, `package` and `privateRouteVerified`. Use independently verified evidence for each variant. Add `--dry-run` to see the paired decision without recording or dispatching anything.
+`installed.json` holds one receipt for Plus and, when one exists, Lite. Each receipt has `variant`, `package`, `sourceSha`, `runtime`, `updateCertificate`, `privateRouteVerified`, and `installed`. Set `installed` to true only after the device confirms that build is running. An installed receipt alone records an APK (`missing-compatibility-evidence`). OTA also needs `candidates.plus` or `candidates.lite`, a runtime and update certificate measured from the candidate commit, and those values must match the installed receipt. The planner never copies them from the receipt. A native path, or any path outside the known lists, records an APK. A diff that misses Lite records a skip. No Android files records nothing. A delivery receipt uses the same fields with `installed: false`. The planner does not diff from it, does not reuse its runtime or certificate, and does not skip that variant. It records an APK with reason `install-unverified`. Add `--dry-run` to print the plan without writing it. `--base <sha>` forces one diff, and only for a receipt with `installed: true`. `--approval approved-plus.json` still accepts a hand-written plan.
 
 Queue the resulting plan as one handoff to the existing executor using the plan's `clientRequestId` for `t3_thread_send`. Use the same ID on retry, including if the plan already exists and the first handoff was interrupted. The executor uses the recorded variant job IDs to resume incomplete jobs and reuse verified artifacts or receipts. It builds both variants from the plan's exact clean source and records version codes, signing identities, runtimes, artifact digests and delivery/activation evidence separately. Lite keeps its own conversation, assets and key. No personal release is triggered by a Git push.
 

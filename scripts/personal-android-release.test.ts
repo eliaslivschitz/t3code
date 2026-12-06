@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { expect, it } from "@effect/vitest";
 import {
+  collectPersonalAndroidRelease,
   planPersonalAndroidRelease,
   recordPersonalAndroidRelease,
 } from "./personal-android-release.ts";
@@ -58,6 +59,189 @@ it.each([
     },
   });
   expect(plan.jobs[1]).toMatchObject({ action: "apk", reason });
+});
+
+const receipt = {
+  plus: {
+    variant: "plus" as const,
+    package: "com.t3tools.t3code",
+    sourceSha,
+    runtime: "runtime-plus",
+    updateCertificate: "d".repeat(64),
+    privateRouteVerified: true,
+    installed: true,
+  },
+  lite: {
+    variant: "lite" as const,
+    package: "local.t3.lite",
+    sourceSha,
+    runtime: "runtime-lite",
+    updateCertificate: "e".repeat(64),
+    privateRouteVerified: true,
+    installed: true,
+  },
+};
+
+it("an installed receipt alone does not permit OTA", () => {
+  const collected = collectPersonalAndroidRelease({
+    plus: {
+      paths: ["apps/mobile/src/App.tsx", "docs/operations/03_release.md"],
+      receipt: receipt.plus,
+    },
+    lite: {
+      paths: ["apps/mobile/src/App.tsx", "docs/operations/03_release.md"],
+      receipt: receipt.lite,
+    },
+  });
+  expect(collected.kind).toBe("release");
+  if (collected.kind !== "release") return;
+  expect(
+    planPersonalAndroidRelease(
+      { approvalId: "collected", sourceSha, plus: collected.plus, lite: collected.lite },
+      collected.surfaces,
+    ).jobs,
+  ).toMatchObject([
+    { action: "apk", reason: "missing-compatibility-evidence" },
+    { action: "apk", reason: "missing-compatibility-evidence" },
+  ]);
+});
+
+it("permits OTA only when a separate candidate matches the installed receipt", () => {
+  const collected = collectPersonalAndroidRelease({
+    plus: {
+      paths: ["apps/mobile/src/App.tsx"],
+      receipt: receipt.plus,
+      candidate: {
+        runtime: receipt.plus.runtime,
+        updateCertificate: receipt.plus.updateCertificate,
+      },
+    },
+    lite: {
+      paths: ["apps/mobile/src/App.tsx"],
+      receipt: receipt.lite,
+      candidate: { runtime: "other-runtime", updateCertificate: receipt.lite.updateCertificate },
+    },
+  });
+  expect(collected.kind).toBe("release");
+  if (collected.kind !== "release") return;
+  expect(
+    planPersonalAndroidRelease({
+      approvalId: "collected",
+      sourceSha,
+      plus: collected.plus,
+      lite: collected.lite,
+    }).jobs,
+  ).toMatchObject([
+    { action: "ota", reason: null },
+    { action: "apk", reason: "runtime-mismatch" },
+  ]);
+});
+
+it("builds Plus and skips Lite when only the Plus bridge changed", () => {
+  const collected = collectPersonalAndroidRelease({
+    plus: {
+      paths: ["apps/mobile/native/t3plus-android-control/src/Main.kt"],
+      receipt: receipt.plus,
+    },
+    lite: {
+      paths: ["apps/mobile/native/t3plus-android-control/src/Main.kt"],
+      receipt: receipt.lite,
+    },
+  });
+  expect(collected.kind).toBe("release");
+  if (collected.kind !== "release") return;
+  expect(
+    planPersonalAndroidRelease({
+      approvalId: "collected",
+      sourceSha,
+      plus: collected.plus,
+      lite: collected.lite,
+    }).jobs,
+  ).toMatchObject([
+    { action: "apk", reason: "native-change" },
+    { action: "skip", reason: "No Lite files changed since the installed receipt." },
+  ]);
+});
+
+it("fails closed to an APK when a path is outside the known surfaces", () => {
+  const collected = collectPersonalAndroidRelease({
+    plus: { paths: ["pnpm-lock.yaml"], receipt: receipt.plus },
+    lite: { paths: ["pnpm-lock.yaml"], receipt: receipt.lite },
+  });
+  expect(collected.kind).toBe("release");
+  if (collected.kind !== "release") return;
+  expect(
+    planPersonalAndroidRelease({
+      approvalId: "collected",
+      sourceSha,
+      plus: collected.plus,
+      lite: collected.lite,
+    }).jobs,
+  ).toMatchObject([
+    { action: "apk", reason: "unclassified-path" },
+    { action: "apk", reason: "unclassified-path" },
+  ]);
+});
+
+it("does not reuse a delivered build that the device has not installed", () => {
+  const collected = collectPersonalAndroidRelease({
+    plus: {
+      paths: ["apps/mobile/src/App.tsx"],
+      receipt: { ...receipt.plus, installed: false },
+    },
+    lite: {
+      paths: ["apps/mobile/src/App.tsx"],
+      receipt: receipt.lite,
+    },
+  });
+  expect(collected.kind).toBe("release");
+  if (collected.kind !== "release") return;
+  expect(
+    planPersonalAndroidRelease({
+      approvalId: "collected",
+      sourceSha,
+      plus: collected.plus,
+      lite: collected.lite,
+    }).jobs,
+  ).toMatchObject([
+    { action: "apk", reason: "install-unverified" },
+    { action: "apk", reason: "missing-compatibility-evidence" },
+  ]);
+});
+
+it("plans an APK for a delivery-only variant instead of skipping it", () => {
+  const collected = collectPersonalAndroidRelease({
+    plus: { paths: [], receipt: { ...receipt.plus, installed: true } },
+    lite: { paths: [], receipt: { ...receipt.lite, installed: false } },
+  });
+  expect(collected.kind).toBe("release");
+  if (collected.kind !== "release") return;
+  expect(
+    planPersonalAndroidRelease({
+      approvalId: "collected",
+      sourceSha,
+      plus: collected.plus,
+      lite: collected.lite,
+    }).jobs,
+  ).toMatchObject([
+    { action: "skip", reason: "No Plus files changed since the installed receipt." },
+    { action: "apk", reason: "install-unverified" },
+  ]);
+});
+
+it("records no release when the diff does not touch Android", () => {
+  expect(
+    collectPersonalAndroidRelease({
+      plus: {
+        paths: ["apps/server/src/ws.ts", "apps/mobile/src/App.test.tsx"],
+        receipt: receipt.plus,
+      },
+      lite: {
+        paths: ["apps/server/src/ws.ts", "apps/mobile/src/App.test.tsx"],
+        receipt: receipt.lite,
+      },
+    }),
+  ).toEqual({ kind: "none", reason: "no-android-surface" });
 });
 
 it.effect("records concurrent retries once and rejects a different plan for the same source", () =>
