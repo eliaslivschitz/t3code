@@ -62,9 +62,11 @@ const codexMcpServersOff = (names: ReadonlyArray<string>): string | null =>
     : `mcp_servers={${names.map((name) => `${JSON.stringify(name)}={enabled=false}`).join(",")}}`;
 // Codex splits -c keys at the first "=" and on every dot, so only those names take a dotted flag.
 const codexMcpServerOffFlags = (names: ReadonlyArray<string>) =>
-  names
-    .filter((name) => !name.includes(".") && !name.includes("="))
-    .flatMap((name) => ["--config", `mcp_servers.${name}.enabled=false`]);
+  names.flatMap((name) =>
+    name.includes(".") || name.includes("=")
+      ? []
+      : ["--config", `mcp_servers.${name}.enabled=false`],
+  );
 const encodeJsonString = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 type CodexTextGenerationSnapshot = Pick<ServerProvider, "models" | "version" | "installedVersion">;
 // Codex's own snake_case feature names; Codex special-cases an ephemeral "thread_title".
@@ -75,6 +77,7 @@ const CODEX_THREAD_SOURCE = {
   generateBranchName: "branch_name",
   generateReviewGuide: "review_guide",
   generateTranscriptionPostProcessing: "transcription_post_processing",
+  generateDraftCorrection: "draft_correction",
 } as const satisfies Record<TextGenerationOperations.Operation, string>;
 // Without it `codex exec` tags these threads "user", like a user's own chat. Codex 0.150 added it.
 const codexThreadSourceArgs = (

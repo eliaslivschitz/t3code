@@ -402,6 +402,23 @@ export type EnvironmentSpeechPostProcessingRequest =
   typeof EnvironmentSpeechPostProcessingRequest.Type;
 export const EnvironmentSpeechPostProcessingResult = Schema.Struct({ text: Schema.String });
 
+export const EnvironmentDraftCorrectionRequest = Schema.Struct({
+  span: Schema.String.check(Schema.isMaxLength(4_000)),
+  before: Schema.String.check(Schema.isMaxLength(2_000)),
+  after: Schema.String.check(Schema.isMaxLength(2_000)),
+  terms: Schema.Array(Schema.String.check(Schema.isMaxLength(80))).check(Schema.isMaxLength(40)),
+});
+export type EnvironmentDraftCorrectionRequest = typeof EnvironmentDraftCorrectionRequest.Type;
+export const EnvironmentDraftCorrectionResult = Schema.Struct({
+  edits: Schema.Array(
+    Schema.Struct({
+      old: Schema.String.check(Schema.isMaxLength(80)),
+      new: Schema.String.check(Schema.isMaxLength(80)),
+    }),
+  ).check(Schema.isMaxLength(3)),
+});
+export type EnvironmentDraftCorrectionResult = typeof EnvironmentDraftCorrectionResult.Type;
+
 export const DEFAULT_SPEECH_POST_PROCESSING_PROMPT = `Clean this speech-to-text transcript. Fix punctuation, capitalization, and obvious spelling errors. Convert spoken numbers and punctuation where appropriate. Remove hesitation sounds and filler words, except when they contribute to the speaker's meaning. For example, keep words such as "like" when they serve a purpose in the sentence, and keep repetition used for emphasis.
 
 Resolve clear spoken corrections. "Make it 42, sorry, 24" becomes "Make it 24". Keep contrasts such as "42, not 24".

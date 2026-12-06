@@ -28,6 +28,7 @@ export interface TextGeneratorDriver {
     connection: TextGeneratorConnection,
     model: string,
     prompt: string,
+    options?: { readonly effort?: "low" | undefined },
   ) => Effect.Effect<string, TextGeneratorRequestError, HttpClient.HttpClient>;
   readonly listModels: (
     connection: TextGeneratorConnection,
@@ -205,13 +206,14 @@ const anthropicRequest = (request: HttpClientRequest.HttpClientRequest, apiKey: 
 
 const anthropic: TextGeneratorDriver = {
   kind: "anthropic",
-  generate: (connection, model, prompt) => {
+  generate: (connection, model, prompt, options) => {
     const { label } = connection;
     const request = anthropicRequest(
       HttpClientRequest.post(endpoint(connection, "/messages")).pipe(
         HttpClientRequest.bodyJsonUnsafe({
           model,
-          max_tokens: 8192,
+          max_tokens: options?.effort ? 1024 : 8192,
+          ...(options?.effort ? { output_config: { effort: options.effort } } : {}),
           messages: [{ role: "user", content: prompt }],
         }),
       ),

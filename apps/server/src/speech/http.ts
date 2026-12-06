@@ -30,6 +30,7 @@ import {
   requireEnvironmentScope,
 } from "../auth/http.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as SpeechDraftCorrection from "./draftCorrection.ts";
 import * as SpeechPostProcessing from "./postProcessing.ts";
 import { mintGeminiLiveToken, listGeminiLiveVoices } from "./geminiLive.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
@@ -96,6 +97,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
     const speech = yield* SpeechService.SpeechService;
     const cloud = yield* CloudSpeech.CloudSpeech;
     const postProcessing = yield* SpeechPostProcessing.SpeechPostProcessing;
+    const draftCorrection = yield* SpeechDraftCorrection.SpeechDraftCorrection;
     const hexOption = yield* Effect.serviceOption(HexService.HexService);
     const serverSettingsOption = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
     const readSpeechEngine = () =>
@@ -359,6 +361,23 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         }),
       )
       .handle(
+        "correctDraft",
+        Effect.fn("environment.voice.correctDraft")(function* (args) {
+          yield* guard(args.endpoint.name);
+          return yield* draftCorrection
+            .correct(args.payload)
+            .pipe(
+              Effect.catch((error) =>
+                failEnvironmentInternal(
+                  "internal_error",
+                  error,
+                  isTextGenerationError(error.cause) ? error.cause.detail : undefined,
+                ),
+              ),
+            );
+        }),
+      )
+      .handle(
         "postProcess",
         Effect.fn("environment.voice.postProcess")(function* (args) {
           yield* guard(args.endpoint.name);
@@ -376,4 +395,8 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         }),
       );
   }),
-).pipe(Layer.provide(bodyLimit), Layer.provide(SpeechPostProcessing.layer));
+).pipe(
+  Layer.provide(bodyLimit),
+  Layer.provide(SpeechPostProcessing.layer),
+  Layer.provide(SpeechDraftCorrection.layer),
+);
