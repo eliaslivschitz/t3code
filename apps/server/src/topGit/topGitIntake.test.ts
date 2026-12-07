@@ -32,6 +32,7 @@ import {
   publishTopGitIntakePreview,
   releasePendingTopGitSplit,
   subscribeTopGitIntakePreviews,
+  unmarkTopGitIntakePreviewCancelled,
 } from "./topGitPreviewHub.ts";
 import { loadAllTopGitTasks } from "./topGitTasks.ts";
 
@@ -958,7 +959,12 @@ describe("topGitIntake", () => {
           seededQueue[`evt-newer-${i}`] = {
             status: "done",
             outcome: { action: "chat-only", confidence: 0.99 },
-            updatedAt: `2026-12-08T10:00:${String(i % 60).padStart(2, "0")}.${String(i).padStart(3, "0")}Z`,
+            updatedAt:
+              i === 504
+                ? "2026-12-08T10:00:00.500Z"
+                : i === 503
+                  ? "2026-12-08T10:00:00Z"
+                  : `2026-12-08T09:00:${String(i % 60).padStart(2, "0")}.${String(i).padStart(3, "0")}Z`,
           };
         }
         NodeFS.writeFileSync(queueFilePath, `${JSON.stringify(seededQueue, null, 2)}\n`);
@@ -1023,13 +1029,75 @@ describe("topGitIntake", () => {
         // Verify the recovered outcome survived queue compaction despite 505 newer entries.
         const persistedQueue = JSON.parse(NodeFS.readFileSync(queueFilePath, "utf8")) as Record<
           string,
-          { readonly status?: string; readonly outcome?: { readonly action?: string } }
+          {
+            readonly status?: string;
+            readonly updatedAt?: string;
+            readonly outcome?: { readonly action?: string };
+          }
         >;
         assert.strictEqual(persistedQueue["evt-retry-after-routing-fail"]?.status, "done");
         assert.strictEqual(
           persistedQueue["evt-retry-after-routing-fail"]?.outcome?.action,
           "split",
         );
+        assert.strictEqual(
+          persistedQueue["evt-retry-after-routing-fail"]?.updatedAt,
+          "2026-12-08T10:00:00.500Z",
+        );
+
+        // Rolled-back pre-routing dismissal (mark + unmark during triaging) must NOT suppress routing.
+        const rollbackPreviewId = makeTopGitPreviewId(temp.root, "evt-rollback-triage-dismiss");
+        const rolledBackSplit = await triageTopGitEvent({
+          root: temp.root,
+          event: {
+            sourceEventId: "evt-rollback-triage-dismiss",
+            origin: "thread-message",
+            text: multiPrompt,
+            projectLabel: "t3code",
+            owner: "elias",
+            sourceMessageLink: "t3-thread://v1/t-rollback",
+            sourceThreadId: "t-rollback",
+            now: "2026-12-08T10:05:00Z",
+          },
+          ask: async () => {
+            markTopGitIntakePreviewCancelled(rollbackPreviewId);
+            unmarkTopGitIntakePreviewCancelled(rollbackPreviewId);
+            return {
+              engine: "jev",
+              model: "jev-latest",
+              ms: 5,
+              answers: {
+                routing: {
+                  type: "choice",
+                  choice: "new_task",
+                  probabilities: { new_task: 0.95, chat_only: 0.05 },
+                  confidence: 0.95,
+                },
+                kind: {
+                  type: "choice",
+                  choice: "technical",
+                  probabilities: { technical: 0.9, "product-decision": 0.1 },
+                  confidence: 0.9,
+                },
+                split: {
+                  type: "choice",
+                  choice: "multi_topic_split",
+                  probabilities: { multi_topic_split: 0.94, single_topic: 0.06 },
+                  confidence: 0.94,
+                },
+              },
+            };
+          },
+          onAutoSplit: async ({ isCancelled }) => {
+            assert.strictEqual(isCancelled(), false);
+            return {
+              createdThreadIds: ["child-rollback-ok"],
+              createdTaskIds: ["T-rollback-ok"],
+              createdEdgeIds: [],
+            };
+          },
+        });
+        assert.strictEqual(rolledBackSplit.action, "split");
       } finally {
         otherTemp.dispose();
       }

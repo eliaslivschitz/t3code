@@ -14,6 +14,7 @@ import { gitOptional } from "./git.ts";
 import type { TopGitApprovalKind } from "./records.ts";
 import type { DecisionAskFn, DecisionQuestion } from "./topGitDecisionClient.ts";
 import {
+  hasActiveTopGitIntakePreview,
   isTopGitIntakePreviewCancelled,
   publishTopGitIntakePreview,
   registerPendingTopGitSplit,
@@ -144,14 +145,24 @@ function inFlightKey(root: string, sourceEventId: string): string {
   return `${normalizeRepoRootKey(root)}\0${sourceEventId}`;
 }
 
+function compareIsoTimestamps(a: string, b: string): number {
+  const msA = Date.parse(a);
+  const msB = Date.parse(b);
+  if (!Number.isNaN(msA) && !Number.isNaN(msB) && msA !== msB) {
+    return msA - msB;
+  }
+  return a.localeCompare(b);
+}
+
 function latestQueueTimestamp(queue: Record<string, StoredIntakeEntry>, fallback: string): string {
   let latest = fallback;
   for (const entry of Object.values(queue)) {
-    if (entry.updatedAt > latest) {
+    if (compareIsoTimestamps(entry.updatedAt, latest) > 0) {
       latest = entry.updatedAt;
     }
   }
-  return latest;
+  const latestMs = Date.parse(latest);
+  return Number.isNaN(latestMs) ? latest : new Date(latestMs).toISOString();
 }
 
 function pruneCompletedEntries(
@@ -175,7 +186,7 @@ function pruneCompletedEntries(
   if (doneEntries.length <= MAX_DONE_QUEUE_ENTRIES) {
     return next;
   }
-  doneEntries.sort((a, b) => a[1].localeCompare(b[1]));
+  doneEntries.sort((a, b) => compareIsoTimestamps(a[1], b[1]));
   let toDrop = doneEntries.length - MAX_DONE_QUEUE_ENTRIES;
   for (let i = 0; i < doneEntries.length && toDrop > 0; i += 1) {
     const id = doneEntries[i]?.[0];
@@ -560,8 +571,8 @@ export async function triageTopGitEvent(input: {
   const savedPlan = interruptedRoutingPlans.get(previewId);
   let observedDismissed =
     (savedPlan?.dismissed ?? false) || isTopGitIntakePreviewCancelled(previewId);
-  const unwatchCancel = watchTopGitIntakePreviewCancel(previewId, () => {
-    observedDismissed = true;
+  const unwatchCancel = watchTopGitIntakePreviewCancel(previewId, (cancelled) => {
+    observedDismissed = cancelled ? true : (savedPlan?.dismissed ?? false);
   });
 
   try {
@@ -739,7 +750,6 @@ export async function triageTopGitEvent(input: {
     let outcome: TopGitIntakeOutcome;
     let storedPreviewEvent: TopGitIntakePreviewEvent | undefined;
     let routingEntered = false;
-    let emittedRoutingPreview = false;
     const priorAttemptedTopicIds = new Set<string>(savedPlan?.attemptedTopicIds);
     const attemptedTopics = new Set<string>(savedPlan?.attemptedTopicIds);
     const isCancelled = () => {
@@ -763,7 +773,6 @@ export async function triageTopGitEvent(input: {
       ) {
         routingEntered = true;
         if (!isCancelled()) {
-          emittedRoutingPreview = true;
           emitThreadPreview(root, event, {
             previewId,
             decisionId,
@@ -1012,7 +1021,7 @@ export async function triageTopGitEvent(input: {
           dismissed: isCancelled(),
         });
       }
-      if (emittedRoutingPreview || savedPlan === undefined) {
+      if (hasActiveTopGitIntakePreview(previewId)) {
         emitThreadPreview(root, event, {
           previewId,
           decisionId,

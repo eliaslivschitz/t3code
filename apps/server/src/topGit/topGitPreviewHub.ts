@@ -37,12 +37,12 @@ const activePreviews = new Map<string, TopGitIntakePreviewEvent>();
 const activePreviewRoots = new Map<string, string>();
 const pendingSplits = new Map<string, TrackedPendingSplit>();
 const cancelledPreviews = new Set<string>();
-const cancelWatchers = new Map<string, Set<() => void>>();
+const cancelWatchers = new Map<string, Set<(cancelled: boolean) => void>>();
 const listeners = new Set<(event: TopGitIntakePreviewEvent) => void>();
 
 export function watchTopGitIntakePreviewCancel(
   previewId: string,
-  listener: () => void,
+  listener: (cancelled: boolean) => void,
 ): () => void {
   let set = cancelWatchers.get(previewId);
   if (set === undefined) {
@@ -58,30 +58,38 @@ export function watchTopGitIntakePreviewCancel(
   };
 }
 
+function notifyCancelWatchers(previewId: string, cancelled: boolean): void {
+  const watchers = cancelWatchers.get(previewId);
+  if (watchers === undefined) return;
+  for (const watcher of watchers) {
+    try {
+      watcher(cancelled);
+    } catch {
+      // Never let a single watcher failure block cancellation tracking.
+    }
+  }
+}
+
 export function markTopGitIntakePreviewCancelled(previewId: string): void {
   cancelledPreviews.add(previewId);
   if (cancelledPreviews.size > MAX_CANCELLED_PREVIEW_IDS) {
     const oldest = cancelledPreviews.values().next().value;
     if (oldest !== undefined) cancelledPreviews.delete(oldest);
   }
-  const watchers = cancelWatchers.get(previewId);
-  if (watchers !== undefined) {
-    for (const watcher of watchers) {
-      try {
-        watcher();
-      } catch {
-        // Never let a single watcher failure block cancellation tracking.
-      }
-    }
-  }
+  notifyCancelWatchers(previewId, true);
 }
 
 export function unmarkTopGitIntakePreviewCancelled(previewId: string): void {
   cancelledPreviews.delete(previewId);
+  notifyCancelWatchers(previewId, false);
 }
 
 export function isTopGitIntakePreviewCancelled(previewId: string): boolean {
   return cancelledPreviews.has(previewId);
+}
+
+export function hasActiveTopGitIntakePreview(previewId: string): boolean {
+  return activePreviews.has(previewId);
 }
 
 export function publishTopGitIntakePreview(event: TopGitIntakePreviewEvent, root?: string): void {
