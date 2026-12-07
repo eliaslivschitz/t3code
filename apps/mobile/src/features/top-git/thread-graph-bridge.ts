@@ -40,6 +40,14 @@ const VALID_EDGE_KINDS = new Set<string>([
   "supersedes",
 ]);
 
+export function isSafeHttpsUrl(raw: string): boolean {
+  try {
+    return new URL(raw).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 export function parseThreadGraphBridgeAction(raw: string): ThreadGraphBridgeAction | null {
   let message: unknown;
   try {
@@ -59,7 +67,7 @@ export function parseThreadGraphBridgeAction(raw: string): ThreadGraphBridgeActi
         ? { kind: "open-thread", threadId: record.threadId }
         : null;
     case "open-pr-url":
-      return typeof record.url === "string" && record.url.length > 0
+      return typeof record.url === "string" && isSafeHttpsUrl(record.url)
         ? { kind: "open-pr-url", url: record.url }
         : null;
     case "link-threads":

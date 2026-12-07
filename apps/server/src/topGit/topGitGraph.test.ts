@@ -3,8 +3,13 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { ThreadId } from "@t3tools/contracts";
+import { afterEach, describe, expect, it } from "@effect/vitest";
 
+import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import {
   buildTopGitThreadGraph,
   linkTopGitThreads,
@@ -12,6 +17,12 @@ import {
   unlinkTopGitThreads,
   type TopGitGraphThreadInput,
 } from "./topGitGraph.ts";
+import { confirmTopGitIntakeSplit } from "./topGitGraphService.ts";
+import {
+  clearTopGitPreviewHubForTests,
+  registerPendingTopGitSplit,
+  subscribeTopGitIntakePreviews,
+} from "./topGitPreviewHub.ts";
 import { createTopGitTask, deriveConciseTopGitTitle } from "./topGitTasks.ts";
 
 const tempDirs: string[] = [];
@@ -210,4 +221,95 @@ describe("topGitGraph", () => {
     );
     expect(deriveConciseTopGitTitle("Short title")).toBeUndefined();
   });
+
+  it.effect(
+    "enforces atomic CAS claim, thread ownership, empty selection guard, and no fake dismiss on confirmSplit",
+    () =>
+      Effect.gen(function* () {
+        clearTopGitPreviewHubForTests();
+        const root = makeTempDir("t3-topgit-confirm-");
+        const mockLayer = Layer.mergeAll(
+          Layer.mock(ThreadManagement.ThreadManagementService)({}),
+          Layer.mock(ThreadLaunch.ThreadLaunchService)({}),
+        );
+        const seen: string[] = [];
+        const unsubscribe = subscribeTopGitIntakePreviews((ev) => {
+          seen.push(`${ev.previewId}:${ev.phase}`);
+        });
+        return yield* Effect.gen(function* () {
+          // Missing preview returns empty result without emitting a fake dismissed event.
+          const missingRes = yield* confirmTopGitIntakeSplit({
+            previewId: "preview-nonexistent",
+            threadId: ThreadId.make("thread-1"),
+            action: "dismiss",
+          }).pipe(Effect.provide(mockLayer));
+          expect(missingRes.createdTaskIds).toEqual([]);
+          expect(seen).toEqual([]);
+
+          registerPendingTopGitSplit({
+            previewId: "preview-1",
+            threadId: "thread-owner",
+            sourceEventId: "evt-1",
+            root,
+            projectLabel: "t3code",
+            owner: "elias",
+            sourceMessageLink: "t3-thread://thread-owner#1",
+            decisionId: "dec-1",
+            originalText: "Topic A and Topic B",
+            topics: [
+              {
+                id: "topic-1",
+                title: "Topic A",
+                excerpt: "Topic A details",
+                kind: "technical",
+                targetAction: "stay",
+                confidence: 0.78,
+              },
+              {
+                id: "topic-2",
+                title: "Topic B",
+                excerpt: "Topic B details",
+                kind: "technical",
+                targetAction: "new-thread",
+                confidence: 0.78,
+              },
+            ],
+            createdAt: "2026-12-07T10:00:00.000Z",
+          });
+
+          // Empty selectedTopicIds is rejected cleanly.
+          const emptySelected = yield* confirmTopGitIntakeSplit({
+            previewId: "preview-1",
+            threadId: ThreadId.make("thread-owner"),
+            action: "confirm",
+            selectedTopicIds: [],
+          }).pipe(Effect.provide(mockLayer), Effect.result);
+          expect(emptySelected._tag).toBe("Failure");
+
+          // Wrong threadId is rejected cleanly.
+          const wrongThread = yield* confirmTopGitIntakeSplit({
+            previewId: "preview-1",
+            threadId: ThreadId.make("thread-other"),
+            action: "dismiss",
+          }).pipe(Effect.provide(mockLayer), Effect.result);
+          expect(wrongThread._tag).toBe("Failure");
+
+          // Owner dismiss succeeds and emits exactly one dismissed event.
+          const dismissed = yield* confirmTopGitIntakeSplit({
+            previewId: "preview-1",
+            threadId: ThreadId.make("thread-owner"),
+            action: "dismiss",
+          }).pipe(Effect.provide(mockLayer));
+          expect(dismissed.action).toBe("dismiss");
+          expect(seen).toEqual(["preview-1:dismissed"]);
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              unsubscribe();
+              clearTopGitPreviewHubForTests();
+            }),
+          ),
+        );
+      }),
+  );
 });

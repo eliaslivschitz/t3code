@@ -14,15 +14,17 @@ import {
 import {
   extractCandidateSplitTopics,
   listPendingTopGitIntake,
+  markTopGitIntakeEventDone,
   replayPendingTopGitIntake,
   triageTopGitEvent,
 } from "./topGitIntake.ts";
-import { readTopGitThreadEdges } from "./topGitGraph.ts";
+import { linkTopGitThreads, readTopGitThreadEdges } from "./topGitGraph.ts";
 import {
+  claimPendingTopGitSplit,
   clearTopGitPreviewHubForTests,
   listActiveTopGitIntakePreviews,
+  releasePendingTopGitSplit,
   subscribeTopGitIntakePreviews,
-  takePendingTopGitSplit,
 } from "./topGitPreviewHub.ts";
 import { loadAllTopGitTasks } from "./topGitTasks.ts";
 
@@ -411,7 +413,57 @@ describe("topGitIntake", () => {
       assert.strictEqual(extracted.length, 2);
       assert.ok(extracted[0]?.title.includes("WebGL"));
 
-      // A. High confidence (>= 0.85): silent auto-split, emits triaging -> routing -> done, clears preview.
+      // A1. High confidence (>= 0.85) without launcher: creates 2 tasks, 0 phantom edges, clears preview.
+      const autoSplitNoLauncher = await triageTopGitEvent({
+        root: temp.root,
+        event: {
+          sourceEventId: "evt-split-high-nolaunch",
+          origin: "thread-message",
+          text: multiPrompt,
+          projectLabel: "t3code",
+          owner: "elias",
+          sourceMessageLink: "t3-thread://t-split-0#m1",
+          sourceThreadId: "t-split-0",
+          now: "2026-12-07T10:09:00Z",
+        },
+        ask: async (req) => ({
+          engine: "jev",
+          model: "jev-latest",
+          ms: 8,
+          answers: {
+            routing: {
+              type: "choice",
+              choice: "new_task",
+              probabilities: { new_task: 0.96, chat_only: 0.04 },
+              confidence: 0.96,
+            },
+            kind: {
+              type: "choice",
+              choice: "product-decision",
+              probabilities: { "product-decision": 0.9, technical: 0.1 },
+              confidence: 0.9,
+            },
+            ...(req.questions.split
+              ? {
+                  split: {
+                    type: "choice" as const,
+                    choice: "multi_topic_split",
+                    probabilities: { multi_topic_split: 0.92, single_topic: 0.08 },
+                    confidence: 0.92,
+                  },
+                }
+              : {}),
+          },
+        }),
+      });
+      assert.strictEqual(autoSplitNoLauncher.action, "split");
+      if (autoSplitNoLauncher.action !== "split") throw new Error("expected split");
+      assert.strictEqual(autoSplitNoLauncher.createdTaskIds.length, 2);
+      assert.strictEqual(autoSplitNoLauncher.createdEdgeIds.length, 0);
+      assert.strictEqual(readTopGitThreadEdges(temp.root).length, 0);
+      assert.strictEqual(listActiveTopGitIntakePreviews("t-split-0").length, 0);
+
+      // A2. High confidence (>= 0.85) with onAutoSplit launcher: creates real child thread & real split_from edge.
       const autoSplit = await triageTopGitEvent({
         root: temp.root,
         event: {
@@ -453,18 +505,92 @@ describe("topGitIntake", () => {
               : {}),
           },
         }),
+        onAutoSplit: async ({ root, event, decisionId, topics }) => {
+          const edge = linkTopGitThreads({
+            root,
+            sourceThreadId: "t-split-child-1",
+            targetThreadId: event.sourceThreadId!,
+            kind: "split_from",
+            decisionId,
+            now: event.now,
+          });
+          return {
+            createdThreadIds: ["t-split-child-1"],
+            createdTaskIds: topics.map((t) => `task-${t.id}`),
+            createdEdgeIds: [edge.id],
+          };
+        },
       });
       assert.strictEqual(autoSplit.action, "split");
       if (autoSplit.action !== "split") throw new Error("expected split");
+      assert.strictEqual(autoSplit.createdThreadIds.length, 1);
       assert.strictEqual(autoSplit.createdTaskIds.length, 2);
       assert.strictEqual(autoSplit.createdEdgeIds.length, 1);
       assert.strictEqual(listActiveTopGitIntakePreviews("t-split-1").length, 0);
-      assert.ok(readTopGitThreadEdges(temp.root).some((e) => e.kind === "split_from"));
+      assert.ok(
+        readTopGitThreadEdges(temp.root).some(
+          (e) =>
+            e.kind === "split_from" &&
+            e.sourceThreadId === "t-split-child-1" &&
+            e.targetThreadId === "t-split-1",
+        ),
+      );
       assert.ok(seenPhases.includes("evt-split-high:triaging:false"));
       assert.ok(seenPhases.includes("evt-split-high:routing:false"));
       assert.ok(seenPhases.includes("evt-split-high:done:false"));
 
-      // B. Mid confidence (0.70 - 0.84): holds ephemeral quick-confirm preview until user acts.
+      // A3. Throwing onAutoSplit clears the active preview so UI is never stranded in routing.
+      let threwOnSplit = false;
+      try {
+        await triageTopGitEvent({
+          root: temp.root,
+          event: {
+            sourceEventId: "evt-split-fail",
+            origin: "thread-message",
+            text: multiPrompt,
+            projectLabel: "t3code",
+            owner: "elias",
+            sourceMessageLink: "t3-thread://t-split-err#m1",
+            sourceThreadId: "t-split-err",
+            now: "2026-12-07T10:10:30Z",
+          },
+          ask: async () => ({
+            engine: "jev",
+            model: "jev-latest",
+            ms: 5,
+            answers: {
+              routing: {
+                type: "choice",
+                choice: "new_task",
+                probabilities: { new_task: 0.95, chat_only: 0.05 },
+                confidence: 0.95,
+              },
+              kind: {
+                type: "choice",
+                choice: "technical",
+                probabilities: { technical: 0.95, "product-decision": 0.05 },
+                confidence: 0.95,
+              },
+              split: {
+                type: "choice",
+                choice: "multi_topic_split",
+                probabilities: { multi_topic_split: 0.95, single_topic: 0.05 },
+                confidence: 0.95,
+              },
+            },
+          }),
+          onAutoSplit: async () => {
+            throw new Error("simulated launcher failure");
+          },
+        });
+      } catch {
+        threwOnSplit = true;
+      }
+      assert.strictEqual(threwOnSplit, true);
+      assert.strictEqual(listActiveTopGitIntakePreviews("t-split-err").length, 0);
+      assert.ok(seenPhases.includes("evt-split-fail:dismissed:false"));
+
+      // B. Mid confidence (0.70 - 0.84): holds ephemeral quick-confirm preview, stays pending-retry until acted on, enforces CAS & threadId ownership.
       const quickConfirm = await triageTopGitEvent({
         root: temp.root,
         event: {
@@ -509,7 +635,38 @@ describe("topGitIntake", () => {
       assert.strictEqual(active.length, 1);
       assert.strictEqual(active[0]?.requiresConfirm, true);
       assert.strictEqual(active[0]?.questions.length, 3);
-      assert.ok(takePendingTopGitSplit(quickConfirm.previewId) !== undefined);
+      // Stays pending-retry across restart until confirmed/dismissed.
+      assert.ok(
+        listPendingTopGitIntake(temp.root).some((e) => e.sourceEventId === "evt-split-mid"),
+      );
+      // Cross-thread claim is refused; first matching claim succeeds; concurrent second claim gets busy.
+      assert.strictEqual(
+        claimPendingTopGitSplit(quickConfirm.previewId, "wrong-thread").status,
+        "thread-mismatch",
+      );
+      assert.strictEqual(
+        claimPendingTopGitSplit(quickConfirm.previewId, "t-split-2").status,
+        "claimed",
+      );
+      assert.strictEqual(
+        claimPendingTopGitSplit(quickConfirm.previewId, "t-split-2").status,
+        "busy",
+      );
+      releasePendingTopGitSplit(quickConfirm.previewId);
+      assert.strictEqual(
+        claimPendingTopGitSplit(quickConfirm.previewId, "t-split-2").status,
+        "missing",
+      );
+      await markTopGitIntakeEventDone({
+        root: temp.root,
+        sourceEventId: "evt-split-mid",
+        outcome: { action: "chat-only", confidence: 0 },
+        now: "2026-12-07T10:11:30Z",
+      });
+      assert.strictEqual(
+        listPendingTopGitIntake(temp.root).some((e) => e.sourceEventId === "evt-split-mid"),
+        false,
+      );
 
       // C. Low confidence (< 0.70): fails closed without splitting and cleans up preview.
       const lowSplit = await triageTopGitEvent({

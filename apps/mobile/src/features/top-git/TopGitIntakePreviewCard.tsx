@@ -12,7 +12,7 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react-native";
 import { use, useState } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Chip } from "../../components/ui/Chip";
@@ -32,14 +32,37 @@ export function TopGitIntakePreviewCard(props: {
     }),
   );
   const [busy, setBusy] = useState(false);
+  const [deselectedByPreview, setDeselectedByPreview] = useState<{
+    readonly previewId: string;
+    readonly ids: ReadonlySet<string>;
+  } | null>(null);
 
   const event = AsyncResult.getOrElse(subscription, () => null);
   if (!isActiveTopGitIntakePreview(event)) {
     return null;
   }
 
+  const deselected =
+    deselectedByPreview?.previewId === event.previewId
+      ? deselectedByPreview.ids
+      : new Set<string>();
+  const selectedTopicIds = event.topics
+    .filter((topic) => !deselected.has(topic.id))
+    .map((topic) => topic.id);
+
+  const toggleTopic = (topicId: string) => {
+    const next = new Set(deselected);
+    if (next.has(topicId)) {
+      next.delete(topicId);
+    } else {
+      next.add(topicId);
+    }
+    setDeselectedByPreview({ previewId: event.previewId, ids: next });
+  };
+
   const runAction = async (action: TopGitConfirmSplitAction) => {
     if (busy) return;
+    if (action === "confirm" && selectedTopicIds.length === 0) return;
     setBusy(true);
     try {
       await runAtomCommand(registry, topGitEnvironment.confirmSplit, {
@@ -48,9 +71,7 @@ export function TopGitIntakePreviewCard(props: {
           previewId: event.previewId,
           threadId: props.threadId,
           action,
-          ...(action === "confirm"
-            ? { selectedTopicIds: event.topics.map((topic) => topic.id) }
-            : {}),
+          ...(action === "confirm" ? { selectedTopicIds } : {}),
         },
       });
     } finally {
@@ -101,23 +122,60 @@ export function TopGitIntakePreviewCard(props: {
 
       {event.topics.length >= 2 ? (
         <View className="gap-1 border-t border-border-subtle pt-1.5">
-          {event.topics.map((topic) => (
-            <View key={topic.id} className="flex-row items-center justify-between gap-2">
-              <Text
-                className="min-w-0 flex-1 text-xs font-t3-medium text-foreground"
-                numberOfLines={1}
+          {event.topics.map((topic) => {
+            const selected = !deselected.has(topic.id);
+            const title = resolveTopGitTitle(topic, titleMode);
+            const targetLabel =
+              topic.targetAction === "new-thread"
+                ? gt`New thread`
+                : topic.targetAction === "attach-task"
+                  ? gt`Attach task`
+                  : gt`This thread`;
+            if (!event.requiresConfirm) {
+              return (
+                <View key={topic.id} className="flex-row items-center justify-between gap-2">
+                  <Text
+                    className="min-w-0 flex-1 text-xs font-t3-medium text-foreground"
+                    numberOfLines={1}
+                  >
+                    {title}
+                  </Text>
+                  <Text className="text-2xs text-foreground-muted">{targetLabel}</Text>
+                </View>
+              );
+            }
+            return (
+              <Pressable
+                key={topic.id}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: selected, disabled: busy }}
+                disabled={busy}
+                onPress={() => toggleTopic(topic.id)}
+                className="flex-row items-center justify-between gap-2 py-1"
               >
-                {resolveTopGitTitle(topic, titleMode)}
-              </Text>
-              <Text className="text-2xs text-foreground-muted">
-                {topic.targetAction === "new-thread"
-                  ? gt`New thread`
-                  : topic.targetAction === "attach-task"
-                    ? gt`Attach task`
-                    : gt`This thread`}
-              </Text>
-            </View>
-          ))}
+                <View className="min-w-0 flex-1 flex-row items-center gap-2">
+                  <View
+                    className={
+                      selected
+                        ? "h-4 w-4 items-center justify-center rounded border border-primary bg-primary"
+                        : "h-4 w-4 items-center justify-center rounded border border-border-subtle"
+                    }
+                  >
+                    {selected ? (
+                      <Text className="text-2xs font-t3-bold text-primary-foreground">✓</Text>
+                    ) : null}
+                  </View>
+                  <Text
+                    className="min-w-0 flex-1 text-xs font-t3-medium text-foreground"
+                    numberOfLines={1}
+                  >
+                    {title}
+                  </Text>
+                </View>
+                <Text className="text-2xs text-foreground-muted">{targetLabel}</Text>
+              </Pressable>
+            );
+          })}
         </View>
       ) : null}
 
@@ -127,7 +185,7 @@ export function TopGitIntakePreviewCard(props: {
             size="small"
             selected
             label={gt`Split topics`}
-            disabled={busy}
+            disabled={busy || selectedTopicIds.length === 0}
             onPress={() => void runAction("confirm")}
           />
           <Chip

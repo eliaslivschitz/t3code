@@ -45,6 +45,9 @@ export function TopGitIntakePreviewCard({
     deselectedByPreview?.previewId === event.previewId
       ? deselectedByPreview.ids
       : new Set<string>();
+  const selectedTopicIds = event.topics
+    .filter((topic) => !deselected.has(topic.id))
+    .map((topic) => topic.id);
 
   const toggleTopic = (topicId: string) => {
     const next = new Set(deselected);
@@ -58,11 +61,9 @@ export function TopGitIntakePreviewCard({
 
   const runAction = async (action: TopGitConfirmSplitAction) => {
     if (busy) return;
+    if (action === "confirm" && selectedTopicIds.length === 0) return;
     setBusy(true);
     try {
-      const selectedTopicIds = event.topics
-        .filter((topic) => !deselected.has(topic.id))
-        .map((topic) => topic.id);
       await confirmSplit({
         environmentId,
         input: {
@@ -168,7 +169,11 @@ export function TopGitIntakePreviewCard({
 
       {event.requiresConfirm ? (
         <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-2">
-          <Button size="xs" disabled={busy} onClick={() => void runAction("confirm")}>
+          <Button
+            size="xs"
+            disabled={busy || selectedTopicIds.length === 0}
+            onClick={() => void runAction("confirm")}
+          >
             <T>Split topics</T>
           </Button>
           <Button

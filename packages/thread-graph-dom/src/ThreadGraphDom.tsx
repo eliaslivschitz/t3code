@@ -9,8 +9,10 @@ import Sigma from "sigma";
 import {
   buildNodeInspectorData,
   buildThreadGraphModel,
+  computeMatchedNodeIds,
   EDGE_COLORS,
   EDGE_KIND_LABELS,
+  resolveGraphNodeLabel,
 } from "./graphModel.ts";
 
 export interface ThreadGraphDomProps {
@@ -85,22 +87,39 @@ export function ThreadGraphDom({
   const [linkReason, setLinkReason] = useState("");
   const [linkingBusy, setLinkingBusy] = useState(false);
 
+  // Topology & ForceAtlas2 depend ONLY on snapshot + enabledLayers so typing in Search or toggling
+  // titleMode never tears down the WebGL context or resets the camera.
   const built = useMemo(() => {
     if (!snapshot || snapshot.nodes.length === 0) return null;
     return buildThreadGraphModel({
       snapshot,
       enabledLayers,
-      searchQuery,
     });
-  }, [snapshot, enabledLayers, searchQuery]);
+  }, [snapshot, enabledLayers]);
 
-  // Keep hover/search/cluster reducers in refs updated inside the effect so React Compiler stays happy.
+  const matchedNodeIds = useMemo(
+    () => computeMatchedNodeIds(snapshot, searchQuery),
+    [snapshot, searchQuery],
+  );
+
+  const labelByNodeId = useMemo(() => {
+    const labels = new Map<string, string>();
+    if (!snapshot) return labels;
+    const tasksById = new Map(snapshot.tasks.map((task) => [task.id, task]));
+    for (const node of snapshot.nodes) {
+      labels.set(node.id, resolveGraphNodeLabel(node, tasksById, titleMode));
+    }
+    return labels;
+  }, [snapshot, titleMode]);
+
+  // Keep hover/search/cluster/label reducers in refs updated inside the effect so React Compiler stays happy.
   const filterStateRef = useRef({
     hoveredNodeId,
     focusedNodeId,
     activeCluster,
     searchQuery,
-    matchedNodeIds: built?.matchedNodeIds ?? new Set<string>(),
+    matchedNodeIds,
+    labelByNodeId,
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts and tears down the WebGL Sigma renderer when the graph topology changes
@@ -125,7 +144,10 @@ export function ThreadGraphDom({
         nodeReducer: (node, data) => {
           const state = filterStateRef.current;
           const highlightAnchor = state.hoveredNodeId ?? state.focusedNodeId;
-          const next = { ...data };
+          const next: Record<string, unknown> = {
+            ...data,
+            label: state.labelByNodeId.get(node) ?? data.label,
+          };
           const hasQuery = state.searchQuery.trim().length > 0;
           const matchesQuery = !hasQuery || state.matchedNodeIds.has(node);
           const matchesCluster =
@@ -205,17 +227,18 @@ export function ThreadGraphDom({
     };
   }, [built]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs filter ref and notifies the live Sigma WebGL instance to redraw
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs filter/label ref and notifies the live Sigma WebGL instance to redraw
   useEffect(() => {
     filterStateRef.current = {
       hoveredNodeId,
       focusedNodeId,
       activeCluster,
       searchQuery,
-      matchedNodeIds: built?.matchedNodeIds ?? new Set<string>(),
+      matchedNodeIds,
+      labelByNodeId,
     };
     sigmaRef.current?.refresh({ skipIndexation: true });
-  }, [built, hoveredNodeId, focusedNodeId, activeCluster, searchQuery]);
+  }, [hoveredNodeId, focusedNodeId, activeCluster, searchQuery, matchedNodeIds, labelByNodeId]);
 
   const toggleLayer = (layer: ThreadGraphEdgeLayer) => {
     setEnabledLayers((prev) => {
@@ -407,7 +430,9 @@ export function ThreadGraphDom({
           <aside className="tg-drawer" aria-label="Thread inspector">
             <div className="tg-drawer-header">
               <div>
-                <h2 className="tg-drawer-title">{inspector.node.title}</h2>
+                <h2 className="tg-drawer-title">
+                  {labelByNodeId.get(inspector.node.id) ?? inspector.node.title}
+                </h2>
                 <div className="tg-drawer-sub">
                   {inspector.node.projectTitle} · {inspector.node.status}
                   {inspector.node.model ? ` · ${inspector.node.model}` : ""}

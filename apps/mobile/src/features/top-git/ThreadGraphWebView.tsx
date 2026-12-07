@@ -11,11 +11,12 @@ import { WebView } from "react-native-webview";
 import { Chip } from "../../components/ui/Chip";
 import { AppText as Text } from "../../components/ui/AppText";
 import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
-import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
+import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { useEnvironmentQuery } from "../../state/query";
 import { topGitEnvironment, useTopGitTitleMode } from "../../state/topGit";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import {
+  isSafeHttpsUrl,
   isThreadGraphUrl,
   parseThreadGraphBridgeAction,
   threadGraphOrigin,
@@ -96,7 +97,9 @@ export function ThreadGraphWebView(props: {
         }
         return;
       case "open-pr-url":
-        await tryOpenExternalUrl(action.url);
+        if (isSafeHttpsUrl(action.url)) {
+          await tryOpenWebLink(action.url, "pull-request");
+        }
         return;
       case "link-threads":
         if (props.environmentId !== null) {

@@ -1,7 +1,12 @@
 import { ProjectId, ThreadId, type TopGitGraphSnapshot } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildNodeInspectorData, buildThreadGraphModel } from "./graphModel.ts";
+import {
+  buildNodeInspectorData,
+  buildThreadGraphModel,
+  computeMatchedNodeIds,
+  resolveGraphNodeLabel,
+} from "./graphModel.ts";
 
 const sampleSnapshot: TopGitGraphSnapshot = {
   nodes: [
@@ -122,19 +127,26 @@ const sampleSnapshot: TopGitGraphSnapshot = {
 };
 
 describe("thread-graph-dom graphModel", () => {
-  it("builds a bounded ForceAtlas2 layout with Louvain communities and layer filtering", () => {
+  it("builds a bounded ForceAtlas2 layout with Louvain communities, decoupled search, and wording labels", () => {
     const built = buildThreadGraphModel({
       snapshot: sampleSnapshot,
       enabledLayers: new Set(["semantic", "subagents", "git"]),
-      searchQuery: "אובסידיאן",
       iterations: 60,
     });
+    const matchedNodeIds = computeMatchedNodeIds(sampleSnapshot, "אובסידיאן");
+    const tasksById = new Map(sampleSnapshot.tasks.map((task) => [task.id, task]));
 
     expect(built.graph.order).toBe(3);
     expect(built.graph.size).toBe(2);
     expect(built.clusters.length).toBeGreaterThanOrEqual(1);
-    expect(built.matchedNodeIds.has("aeb8d054-24d1-4db0-82df-09e9bf084c89")).toBe(true);
-    expect(built.matchedNodeIds.has("subagent-1")).toBe(false);
+    expect(matchedNodeIds.has("aeb8d054-24d1-4db0-82df-09e9bf084c89")).toBe(true);
+    expect(matchedNodeIds.has("subagent-1")).toBe(false);
+    expect(resolveGraphNodeLabel(sampleSnapshot.nodes[0]!, tasksById, "original")).toBe(
+      "Automatic Thread Splitting",
+    );
+    expect(resolveGraphNodeLabel(sampleSnapshot.nodes[0]!, tasksById, "concise")).toBe(
+      "WebGL thread graph view",
+    );
 
     built.graph.forEachNode((_id, attrs) => {
       expect(Number.isFinite(attrs.x)).toBe(true);

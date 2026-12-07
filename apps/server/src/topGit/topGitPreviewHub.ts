@@ -14,8 +14,19 @@ export interface PendingTopGitSplitEntry {
   readonly createdAt: string;
 }
 
+interface TrackedPendingSplit {
+  readonly entry: PendingTopGitSplitEntry;
+  status: "pending" | "running";
+}
+
+export type ClaimPendingSplitResult =
+  | { readonly status: "claimed"; readonly entry: PendingTopGitSplitEntry }
+  | { readonly status: "missing" }
+  | { readonly status: "busy" }
+  | { readonly status: "thread-mismatch" };
+
 const activePreviews = new Map<string, TopGitIntakePreviewEvent>();
-const pendingSplits = new Map<string, PendingTopGitSplitEntry>();
+const pendingSplits = new Map<string, TrackedPendingSplit>();
 const listeners = new Set<(event: TopGitIntakePreviewEvent) => void>();
 
 export function publishTopGitIntakePreview(event: TopGitIntakePreviewEvent): void {
@@ -56,15 +67,33 @@ export function listActiveTopGitIntakePreviews(
 }
 
 export function registerPendingTopGitSplit(entry: PendingTopGitSplitEntry): void {
-  pendingSplits.set(entry.previewId, entry);
+  pendingSplits.set(entry.previewId, { entry, status: "pending" });
 }
 
-export function takePendingTopGitSplit(previewId: string): PendingTopGitSplitEntry | undefined {
-  const entry = pendingSplits.get(previewId);
-  if (entry !== undefined) {
-    pendingSplits.delete(previewId);
+/**
+ * Atomically claims a pending split (CAS `pending` -> `running`) and verifies `threadId` ownership
+ * so concurrent confirm/dismiss calls or cross-thread callers cannot interfere.
+ */
+export function claimPendingTopGitSplit(
+  previewId: string,
+  threadId: string,
+): ClaimPendingSplitResult {
+  const tracked = pendingSplits.get(previewId);
+  if (tracked === undefined) {
+    return { status: "missing" };
   }
-  return entry;
+  if (tracked.entry.threadId !== threadId) {
+    return { status: "thread-mismatch" };
+  }
+  if (tracked.status === "running") {
+    return { status: "busy" };
+  }
+  tracked.status = "running";
+  return { status: "claimed", entry: tracked.entry };
+}
+
+export function releasePendingTopGitSplit(previewId: string): void {
+  pendingSplits.delete(previewId);
 }
 
 export function clearTopGitPreviewHubForTests(): void {

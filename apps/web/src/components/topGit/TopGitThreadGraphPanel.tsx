@@ -110,7 +110,14 @@ export function TopGitThreadGraphPanel({
             });
           }}
           onOpenPrUrl={(url) => {
-            window.open(url, "_blank", "noopener,noreferrer");
+            try {
+              const parsed = new URL(url);
+              if (parsed.protocol === "https:") {
+                window.open(parsed.href, "_blank", "noopener,noreferrer");
+              }
+            } catch {
+              // Ignore malformed or non-HTTPS URLs.
+            }
           }}
         />
       </div>

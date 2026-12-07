@@ -71,7 +71,37 @@ export interface BuiltGraphCluster {
 export interface BuiltThreadGraph {
   readonly graph: UndirectedGraph;
   readonly clusters: readonly BuiltGraphCluster[];
-  readonly matchedNodeIds: ReadonlySet<string>;
+}
+
+export function resolveGraphNodeLabel(
+  node: TopGitThreadNode,
+  tasksById: ReadonlyMap<string, TopGitGraphTaskNode>,
+  titleMode: "original" | "concise",
+): string {
+  if (titleMode === "concise") {
+    for (const taskId of node.taskIds) {
+      const concise = tasksById.get(taskId)?.conciseTitle?.trim();
+      if (concise && concise.length > 0) {
+        return concise;
+      }
+    }
+  }
+  return node.title;
+}
+
+export function computeMatchedNodeIds(
+  snapshot: TopGitGraphSnapshot | null,
+  query: string,
+): ReadonlySet<string> {
+  if (!snapshot) return new Set<string>();
+  const tasksById = new Map(snapshot.tasks.map((task) => [task.id, task]));
+  const matched = new Set<string>();
+  for (const node of snapshot.nodes) {
+    if (nodeMatchesQuery(node, tasksById, query)) {
+      matched.add(node.id);
+    }
+  }
+  return matched;
 }
 
 export interface NodeInspectorData {
@@ -124,13 +154,9 @@ export function nodeMatchesQuery(
 export function buildThreadGraphModel(input: {
   readonly snapshot: TopGitGraphSnapshot;
   readonly enabledLayers: ReadonlySet<ThreadGraphEdgeLayer>;
-  readonly searchQuery?: string;
   readonly iterations?: number;
 }): BuiltThreadGraph {
   const graph = new UndirectedGraph();
-  const tasksById = new Map(input.snapshot.tasks.map((task) => [task.id, task]));
-  const query = input.searchQuery ?? "";
-  const matchedNodeIds = new Set<string>();
 
   const projectBucket = new Map<string, number>();
   let nextBucket = 0;
@@ -147,10 +173,6 @@ export function buildThreadGraphModel(input: {
     const angle = index * goldenAngle;
     const x = Math.cos(angle) * radius;
     const y = Math.sin(angle) * radius;
-
-    if (nodeMatchesQuery(node, tasksById, query)) {
-      matchedNodeIds.add(node.id);
-    }
 
     graph.addNode(node.id, {
       label: node.title,
@@ -258,7 +280,7 @@ export function buildThreadGraphModel(input: {
     })
     .toSorted((a, b) => b.count - a.count);
 
-  return { graph, clusters, matchedNodeIds };
+  return { graph, clusters };
 }
 
 export function buildNodeInspectorData(
