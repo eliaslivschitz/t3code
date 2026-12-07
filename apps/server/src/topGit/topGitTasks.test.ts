@@ -448,7 +448,31 @@ describe("topGitTasks branch engine", () => {
       });
       assert.strictEqual(approved.checksState, "passing");
 
-      // Even on a technical task, a non-owner review cannot overwrite an existing owner approval.
+      // Even on a technical task, a non-owner review cannot overwrite an existing owner verdict (success OR failure veto).
+      recordTopGitVerdict({
+        root: temp.root,
+        taskId: projA.task.id,
+        reviewedHeadSha: projA.headSha,
+        status: "failure",
+        verifierThreadId: null,
+        verifierActor: "Owner",
+        isOwner: true,
+        summary: "Owner requested changes",
+        now: "2026-12-07T10:04:15Z",
+      });
+      assert.throws(() =>
+        recordTopGitVerdict({
+          root: temp.root,
+          taskId: projA.task.id,
+          reviewedHeadSha: projA.headSha,
+          status: "success",
+          verifierThreadId: "neutral-agent",
+          verifierActor: "Agent",
+          isOwner: false,
+          summary: "Try overwrite veto",
+          now: "2026-12-07T10:04:20Z",
+        }),
+      );
       recordTopGitVerdict({
         root: temp.root,
         taskId: projA.task.id,
@@ -469,8 +493,23 @@ describe("topGitTasks branch engine", () => {
           verifierThreadId: "neutral-agent",
           verifierActor: "Agent",
           isOwner: false,
-          summary: "Try overwrite",
+          summary: "Try overwrite approval",
           now: "2026-12-07T10:04:45Z",
+        }),
+      );
+      // Non-owner comment review cannot advance an owner-approved revision.
+      assert.throws(() =>
+        submitTopGitReview({
+          settings,
+          ref: projBRef,
+          verdict: "comment",
+          body: "Trying to stale owner approval",
+          hasInlineComments: false,
+          expectedHeadSha: projB.headSha,
+          callerThreadId: "neutral-agent",
+          authorName: "Agent",
+          isOwner: false,
+          now: "2026-12-07T10:04:50Z",
         }),
       );
 

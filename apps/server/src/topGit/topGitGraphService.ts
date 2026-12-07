@@ -37,11 +37,13 @@ import {
   cancelActiveTopGitIntakePreview,
   claimPendingTopGitSplit,
   listActiveTopGitIntakePreviews,
+  markTopGitIntakePreviewCancelled,
   peekActiveTopGitIntakePreview,
   publishTopGitIntakePreview,
   releasePendingTopGitSplit,
   restorePendingTopGitSplit,
   subscribeTopGitIntakePreviews,
+  unmarkTopGitIntakePreviewCancelled,
 } from "./topGitPreviewHub.ts";
 import { markTopGitIntakeEventDone, restorePendingTopGitConfirmations } from "./topGitIntake.ts";
 import { appendTopGitOutcome, createTopGitTask } from "./topGitTasks.ts";
@@ -129,9 +131,9 @@ export const getTopGitGraph = Effect.fn("TopGitGraphService.getGraph")(function*
   const seenShellIds = new Set<string>();
 
   for (const shell of [
-    ...activeSnapshot.threads,
     ...archiveSnapshot.archivedThreads,
     ...archiveSnapshot.threads,
+    ...activeSnapshot.threads,
   ]) {
     if (seenShellIds.has(shell.id)) continue;
     seenShellIds.add(shell.id);
@@ -255,24 +257,36 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
         });
       }
       if (peeked.status === "active") {
-        const settingsOpt = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
-        if (Option.isSome(settingsOpt)) {
-          const settings = yield* settingsOpt.value.getSettings.pipe(
-            Effect.mapError((cause) => toGraphError(cause, "Failed to read Top Git settings.")),
-          );
-          const topGitRoot = settings.topGit.path.trim();
-          if (topGitRoot.length > 0) {
-            yield* Effect.tryPromise({
-              try: () =>
-                markTopGitIntakeEventDone({
-                  root: topGitRoot,
-                  sourceEventId: peeked.sourceEventId,
-                  outcome: { action: "chat-only", confidence: 0 },
-                  now,
-                }),
-              catch: (cause) => toGraphError(cause, "Failed to persist routing cancellation."),
-            });
+        // Set the lock-free cancellation flag immediately so in-flight routing observes it right away.
+        markTopGitIntakePreviewCancelled(input.previewId);
+        let topGitRoot = peeked.root?.trim() ?? "";
+        if (topGitRoot.length === 0) {
+          const settingsOpt = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+          if (Option.isSome(settingsOpt)) {
+            const settings = yield* settingsOpt.value.getSettings.pipe(
+              Effect.tapError(() =>
+                Effect.sync(() => unmarkTopGitIntakePreviewCancelled(input.previewId)),
+              ),
+              Effect.mapError((cause) => toGraphError(cause, "Failed to read Top Git settings.")),
+            );
+            topGitRoot = settings.topGit.path.trim();
           }
+        }
+        if (topGitRoot.length > 0) {
+          yield* Effect.tryPromise({
+            try: () =>
+              markTopGitIntakeEventDone({
+                root: topGitRoot,
+                sourceEventId: peeked.sourceEventId,
+                outcome: { action: "chat-only", confidence: 0 },
+                now,
+              }),
+            catch: (cause) => toGraphError(cause, "Failed to persist routing cancellation."),
+          }).pipe(
+            Effect.tapError(() =>
+              Effect.sync(() => unmarkTopGitIntakePreviewCancelled(input.previewId)),
+            ),
+          );
         }
         cancelActiveTopGitIntakePreview(input.previewId, input.threadId, now);
         return {
@@ -349,7 +363,7 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
     }
 
     if (input.action === "keep-in-thread") {
-      const normalizedOriginal = pending.originalText.trim().replace(/\s+/g, " ").slice(0, 400);
+      const normalizedOriginal = pending.originalText.trim().replace(/\s+/g, " ");
       const createdTask = yield* Effect.try({
         try: () =>
           createTopGitTask({
@@ -438,19 +452,25 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
     let detachedBaseRef: string | null = null;
     if (Option.isSome(sourceShellOption)) {
       const sourceShell = sourceShellOption.value;
-      if (sourceShell.branch !== null && sourceShell.branch.trim().length > 0) {
+      let cwd = sourceShell.worktreePath;
+      if (cwd === null && Option.isSome(projectStoreOpt)) {
+        const shells = yield* projectStoreOpt.value
+          .listShells()
+          .pipe(Effect.orElseSucceed(() => []));
+        cwd = shells.find((p) => p.id === sourceShell.projectId)?.workspaceRoot ?? null;
+      }
+      if (cwd !== null && cwd.trim().length > 0) {
+        detachedBaseRef =
+          gitOptional(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"])?.trim() ||
+          gitOptional(cwd, ["rev-parse", "--verify", "HEAD"])?.trim() ||
+          null;
+      }
+      if (
+        detachedBaseRef === null &&
+        sourceShell.branch !== null &&
+        sourceShell.branch.trim().length > 0
+      ) {
         detachedBaseRef = sourceShell.branch.trim();
-      } else {
-        let cwd = sourceShell.worktreePath;
-        if (cwd === null && Option.isSome(projectStoreOpt)) {
-          const shells = yield* projectStoreOpt.value
-            .listShells()
-            .pipe(Effect.orElseSucceed(() => []));
-          cwd = shells.find((p) => p.id === sourceShell.projectId)?.workspaceRoot ?? null;
-        }
-        if (cwd !== null && cwd.trim().length > 0) {
-          detachedBaseRef = gitOptional(cwd, ["rev-parse", "--verify", "HEAD"])?.trim() || null;
-        }
       }
     }
 
@@ -582,8 +602,12 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
       }
     }
 
-    // Deliver the scope update with mode "auto" so it steers a running turn or queues on an idle thread.
-    if (splitOutSummaries.length > 0 && Option.isSome(sourceShellOption)) {
+    // Deliver the scope update with mode "auto" when the source thread is still active.
+    if (
+      splitOutSummaries.length > 0 &&
+      Option.isSome(sourceShellOption) &&
+      sourceShellOption.value.archivedAt === null
+    ) {
       const sourceShell = sourceShellOption.value;
       const steerCommandId = CommandId.make(`topgit-split-steer:${pending.previewId}`);
       const locationNote = usedIsolatedWorktrees ? " in their own worktrees" : "";
@@ -607,6 +631,7 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
           creationSource: "server",
         })
         .pipe(
+          Effect.catchTags({ ThreadManagementThreadArchivedError: () => Effect.void }),
           Effect.mapError((cause) =>
             toGraphError(cause, "Failed to deliver split scope update to source thread."),
           ),

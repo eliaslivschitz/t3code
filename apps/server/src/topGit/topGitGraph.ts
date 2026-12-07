@@ -460,12 +460,13 @@ export function buildTopGitThreadGraph(input: {
     for (let j = i + 1; j < scanNodes.length; j += 1) {
       const b = scanNodes[j]!;
       const pKey = pairKey(a.id, b.id);
+      const sameProject = a.projectId === b.projectId;
       const sharedTask = b.taskIds.find((taskId) => aTasks.has(taskId));
-      const sharedPaths = b.touchedPaths.filter((p) =>
-        aPaths.has(p.replaceAll("\\", "/").toLowerCase()),
-      );
+      const sharedPaths = sameProject
+        ? b.touchedPaths.filter((p) => aPaths.has(p.replaceAll("\\", "/").toLowerCase()))
+        : [];
       const bBranch = b.branch?.trim().toLowerCase() ?? "";
-      const sharedBranch = aNonDefaultBranch && bBranch === aBranch;
+      const sharedBranch = sameProject && aNonDefaultBranch && bBranch === aBranch;
 
       if (sharedTask !== undefined) {
         addGitEdge(a, b, `Shared Top Git task ${sharedTask}`);
@@ -505,7 +506,6 @@ export function buildTopGitThreadGraph(input: {
       }
 
       const sim = jaccard(tokenCache.get(a.id) ?? new Set(), tokenCache.get(b.id) ?? new Set());
-      const sameProject = a.projectId === b.projectId;
       const weighted = sameProject ? sim + 0.12 : sim;
       if (sim >= 0.22 && weighted >= 0.34) {
         suggestions.push({

@@ -748,7 +748,7 @@ export function ThreadGraphDom({
                     </div>
                     {edge.reason ? (
                       <div className="tg-muted" style={{ fontSize: 11 }}>
-                        {edge.reason}
+                        {formatSuggestionReason(edge.reason, s)}
                       </div>
                     ) : null}
                     <div className="tg-row">

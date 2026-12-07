@@ -33,11 +33,12 @@ export type CancelActivePreviewResult =
 
 const MAX_CANCELLED_PREVIEW_IDS = 500;
 const activePreviews = new Map<string, TopGitIntakePreviewEvent>();
+const activePreviewRoots = new Map<string, string>();
 const pendingSplits = new Map<string, TrackedPendingSplit>();
 const cancelledPreviews = new Set<string>();
 const listeners = new Set<(event: TopGitIntakePreviewEvent) => void>();
 
-function markPreviewCancelled(previewId: string): void {
+export function markTopGitIntakePreviewCancelled(previewId: string): void {
   cancelledPreviews.add(previewId);
   if (cancelledPreviews.size > MAX_CANCELLED_PREVIEW_IDS) {
     const oldest = cancelledPreviews.values().next().value;
@@ -45,20 +46,28 @@ function markPreviewCancelled(previewId: string): void {
   }
 }
 
+export function unmarkTopGitIntakePreviewCancelled(previewId: string): void {
+  cancelledPreviews.delete(previewId);
+}
+
 export function isTopGitIntakePreviewCancelled(previewId: string): boolean {
   return cancelledPreviews.has(previewId);
 }
 
-export function publishTopGitIntakePreview(event: TopGitIntakePreviewEvent): void {
+export function publishTopGitIntakePreview(event: TopGitIntakePreviewEvent, root?: string): void {
   // Never let an in-flight triage resurrect a preview the user already dismissed.
   if (cancelledPreviews.has(event.previewId) && event.phase !== "dismissed") {
     return;
   }
   if (event.phase === "done" || event.phase === "dismissed") {
     activePreviews.delete(event.previewId);
+    activePreviewRoots.delete(event.previewId);
     pendingSplits.delete(event.previewId);
   } else {
     activePreviews.set(event.previewId, event);
+    if (root !== undefined && root.trim().length > 0) {
+      activePreviewRoots.set(event.previewId, root);
+    }
   }
   for (const listener of listeners) {
     try {
@@ -146,7 +155,7 @@ export function peekActiveTopGitIntakePreview(
   previewId: string,
   threadId: string,
 ):
-  | { readonly status: "active"; readonly sourceEventId: string }
+  | { readonly status: "active"; readonly sourceEventId: string; readonly root: string | null }
   | { readonly status: "missing" }
   | { readonly status: "thread-mismatch" } {
   const active = activePreviews.get(previewId);
@@ -156,7 +165,11 @@ export function peekActiveTopGitIntakePreview(
   if (active.threadId !== threadId) {
     return { status: "thread-mismatch" };
   }
-  return { status: "active", sourceEventId: active.sourceEventId };
+  return {
+    status: "active",
+    sourceEventId: active.sourceEventId,
+    root: activePreviewRoots.get(previewId) ?? null,
+  };
 }
 
 /**
@@ -175,7 +188,7 @@ export function cancelActiveTopGitIntakePreview(
   if (active.threadId !== threadId) {
     return { status: "thread-mismatch" };
   }
-  markPreviewCancelled(previewId);
+  markTopGitIntakePreviewCancelled(previewId);
   publishTopGitIntakePreview({
     previewId: active.previewId,
     threadId: active.threadId,
@@ -193,6 +206,7 @@ export function cancelActiveTopGitIntakePreview(
 
 export function clearTopGitPreviewHubForTests(): void {
   activePreviews.clear();
+  activePreviewRoots.clear();
   pendingSplits.clear();
   cancelledPreviews.clear();
   listeners.clear();

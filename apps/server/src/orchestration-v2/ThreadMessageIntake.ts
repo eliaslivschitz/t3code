@@ -146,20 +146,25 @@ const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGi
                 : null;
             let splitBaseRef: string | null = null;
             if (sourceShell !== null) {
-              if (sourceShell.branch !== null && sourceShell.branch.trim().length > 0) {
+              let cwd = sourceShell.worktreePath;
+              if (cwd === null && Option.isSome(projectStoreOpt)) {
+                const shells = await runWithServices(
+                  projectStoreOpt.value.listShells().pipe(Effect.orElseSucceed(() => [])),
+                );
+                cwd = shells.find((p) => p.id === sourceShell.projectId)?.workspaceRoot ?? null;
+              }
+              if (cwd !== null && cwd.trim().length > 0) {
+                splitBaseRef =
+                  gitOptional(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"])?.trim() ||
+                  gitOptional(cwd, ["rev-parse", "--verify", "HEAD"])?.trim() ||
+                  null;
+              }
+              if (
+                splitBaseRef === null &&
+                sourceShell.branch !== null &&
+                sourceShell.branch.trim().length > 0
+              ) {
                 splitBaseRef = sourceShell.branch.trim();
-              } else {
-                let cwd = sourceShell.worktreePath;
-                if (cwd === null && Option.isSome(projectStoreOpt)) {
-                  const shells = await runWithServices(
-                    projectStoreOpt.value.listShells().pipe(Effect.orElseSucceed(() => [])),
-                  );
-                  cwd = shells.find((p) => p.id === sourceShell.projectId)?.workspaceRoot ?? null;
-                }
-                if (cwd !== null && cwd.trim().length > 0) {
-                  splitBaseRef =
-                    gitOptional(cwd, ["rev-parse", "--verify", "HEAD"])?.trim() || null;
-                }
               }
             }
             let usedIsolatedWorktrees = false;
@@ -197,7 +202,8 @@ const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGi
                     },
                   }),
                 );
-                if (isCancelled()) break;
+                // Record the already-launched thread so Top Git never loses track of a live child,
+                // then stop before launching any further topics if cancelled.
                 topicThreadId = launched.threadId;
                 createdThreadIds.push(launched.threadId);
                 splitOutSummaries.push(`- ${topic.title} (thread ${launched.threadId})`);
@@ -217,7 +223,6 @@ const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGi
               } else {
                 retainedSummaries.push(topic.title);
               }
-              if (isCancelled()) break;
               const createdTask = createTopGitTask({
                 root,
                 title: topic.title,
@@ -234,24 +239,27 @@ const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGi
                 now: event.now,
               });
               createdTaskIds.push(createdTask.task.id);
+              if (isCancelled()) break;
             }
-            if (!isCancelled()) {
-              for (let i = 0; i < createdThreadIds.length; i += 1) {
-                for (let j = i + 1; j < createdThreadIds.length; j += 1) {
-                  const siblingEdge = linkTopGitThreads({
-                    root,
-                    sourceThreadId: createdThreadIds[i]!,
-                    targetThreadId: createdThreadIds[j]!,
-                    kind: "related_to",
-                    reason: "Co-split from the same prompt",
-                    decisionId,
-                    now: event.now,
-                  });
-                  createdEdgeIds.push(siblingEdge.id);
-                }
+            for (let i = 0; i < createdThreadIds.length; i += 1) {
+              for (let j = i + 1; j < createdThreadIds.length; j += 1) {
+                const siblingEdge = linkTopGitThreads({
+                  root,
+                  sourceThreadId: createdThreadIds[i]!,
+                  targetThreadId: createdThreadIds[j]!,
+                  kind: "related_to",
+                  reason: "Co-split from the same prompt",
+                  decisionId,
+                  now: event.now,
+                });
+                createdEdgeIds.push(siblingEdge.id);
               }
             }
-            if (!isCancelled() && splitOutSummaries.length > 0 && sourceShell !== null) {
+            if (
+              splitOutSummaries.length > 0 &&
+              sourceShell !== null &&
+              sourceShell.archivedAt === null
+            ) {
               const steerCommandId = CommandId.make(`topgit-split-steer:${event.sourceEventId}`);
               const locationNote = usedIsolatedWorktrees ? " in their own worktrees" : "";
               const steerText = [
@@ -262,17 +270,21 @@ const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGi
                   : []),
               ].join("\n");
               await runWithServices(
-                tm.sendToThread({
-                  projectId: sourceShell.projectId,
-                  commandId: steerCommandId,
-                  threadId: sourceShell.id,
-                  messageId: MessageId.make(steerCommandId),
-                  text: steerText,
-                  attachments: [],
-                  mode: "auto",
-                  createdBy: "system",
-                  creationSource: "server",
-                }),
+                tm
+                  .sendToThread({
+                    projectId: sourceShell.projectId,
+                    commandId: steerCommandId,
+                    threadId: sourceShell.id,
+                    messageId: MessageId.make(steerCommandId),
+                    text: steerText,
+                    attachments: [],
+                    mode: "auto",
+                    createdBy: "system",
+                    creationSource: "server",
+                  })
+                  .pipe(
+                    Effect.catchTags({ ThreadManagementThreadArchivedError: () => Effect.void }),
+                  ),
               );
             }
             return { createdThreadIds, createdTaskIds, createdEdgeIds };
@@ -633,6 +645,9 @@ export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(functi
     }
     const requestedMessageId = input.initialMessage?.messageId;
     const requestedText = input.initialMessage?.text?.trim() ?? "";
+    if (input.initialMessage === undefined || requestedText.length === 0) {
+      return;
+    }
     const userMessages = result.projection.messages.filter(
       (message) =>
         message.role === "user" &&
@@ -641,12 +656,8 @@ export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(functi
     const acceptedUserMessage =
       (requestedMessageId !== undefined
         ? userMessages.find((message) => message.id === requestedMessageId)
-        : undefined) ??
-      (requestedText.length > 0
-        ? userMessages.findLast((message) => message.text.trim() === requestedText)
-        : undefined) ??
-      userMessages.at(-1);
-    const acceptedText = (acceptedUserMessage?.text ?? requestedText).trim();
+        : undefined) ?? userMessages.findLast((message) => message.text.trim() === requestedText);
+    const acceptedText = (acceptedUserMessage?.text ?? "").trim();
     if (acceptedText.length === 0 || acceptedUserMessage === undefined) return;
     yield* scheduleTopGitMessageIntake({
       threadId: result.threadId,

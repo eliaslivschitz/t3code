@@ -173,6 +173,7 @@ export function computeOverlappingTasks(input: {
   readonly excludeTaskId?: string;
 }): readonly TopGitRelatedTask[] {
   const normalizedProject = input.projectLabel.trim().toLowerCase();
+  if (normalizedProject.length === 0) return [];
   const normalizedPaths = new Set(
     input.touchedPaths.map((p) => p.replaceAll("\\", "/").toLowerCase()),
   );
@@ -181,11 +182,7 @@ export function computeOverlappingTasks(input: {
   for (const snap of input.existingOpen) {
     if (snap.task.state !== "open" || snap.task.id === input.excludeTaskId) continue;
     const otherProject = snap.task.projectLabel.trim().toLowerCase();
-    if (
-      normalizedProject.length > 0 &&
-      otherProject.length > 0 &&
-      otherProject !== normalizedProject
-    ) {
+    if (otherProject.length === 0 || otherProject !== normalizedProject) {
       continue;
     }
     const otherPaths = snap.task.touchedPaths.map((p) => p.replaceAll("\\", "/").toLowerCase());
@@ -376,6 +373,7 @@ export function createTopGitTask(input: {
 
   const executingThreadIds = dedupeStrings(input.executingThreadIds ?? []);
   const touchedPaths = dedupeStrings(input.touchedPaths ?? []);
+  const normalizedProjectLabel = input.projectLabel.trim() || "Top Git";
   const conciseTitle = deriveConciseTopGitTitle(input.title, input.conciseTitle);
 
   for (let attempt = 0; attempt < 5; attempt += 1) {
@@ -395,7 +393,7 @@ export function createTopGitTask(input: {
     const ref = `refs/heads/${branch}`;
     const openBranches = readTopGitTaskBranches(input.root);
     const autoLinks = computeOverlappingTasks({
-      projectLabel: input.projectLabel,
+      projectLabel: normalizedProjectLabel,
       touchedPaths,
       existingOpen: openBranches,
       excludeTaskId: id,
@@ -411,7 +409,7 @@ export function createTopGitTask(input: {
     const requestMd = renderRequestMarkdown({
       id,
       title: input.title,
-      projectLabel: input.projectLabel,
+      projectLabel: normalizedProjectLabel,
       kind: input.kind,
       owner: input.owner,
       sourceMessageLink: input.sourceMessageLink,
@@ -428,7 +426,7 @@ export function createTopGitTask(input: {
       number,
       title: input.title,
       ...(conciseTitle ? { conciseTitle } : {}),
-      projectLabel: input.projectLabel.trim() || "Top Git",
+      projectLabel: normalizedProjectLabel,
       kind: input.kind,
       state: "open",
       owner: input.owner.trim() || "elias",
@@ -626,6 +624,10 @@ function isParticipatingThread(task: TopGitTaskRecord, threadId: string): boolea
   return task.executingThreadIds.includes(threadId) || task.sourceThreadId === threadId;
 }
 
+export function isValidVerifierThreadId(threadId: string | null): threadId is string {
+  return threadId !== null && threadId.trim().length > 0 && !threadId.startsWith("session:");
+}
+
 export function recordTopGitVerdict(input: {
   readonly root: string;
   readonly taskId: string;
@@ -656,7 +658,7 @@ export function recordTopGitVerdict(input: {
     (input.verifierThreadId === null || input.verifierThreadId.trim().length === 0)
       ? "owner"
       : input.verifierThreadId;
-  if (effectiveVerifierThreadId === null || effectiveVerifierThreadId.trim().length === 0) {
+  if (!isValidVerifierThreadId(effectiveVerifierThreadId)) {
     throw new TopGitBlockedError({
       message: "Neutral verification requires a concrete verifier thread id.",
     });
@@ -675,11 +677,10 @@ export function recordTopGitVerdict(input: {
     input.isOwner !== true &&
     loaded.verdict !== null &&
     loaded.verdict.reviewedHeadSha === loaded.headSha &&
-    loaded.verdict.verifierThreadId === "owner" &&
-    loaded.verdict.status === "success"
+    loaded.verdict.verifierThreadId === "owner"
   ) {
     throw new TopGitBlockedError({
-      message: "A non-owner review cannot overwrite an existing owner approval for this revision.",
+      message: "A non-owner review cannot overwrite an existing owner verdict for this revision.",
     });
   }
   const verdict: TopGitTaskVerdict = {
@@ -717,10 +718,7 @@ export function mergeTopGitTask(input: {
   if (input.expectedHeadSha !== loaded.headSha) {
     throw new TopGitBlockedError({ message: "The Top Git record changed." });
   }
-  if (
-    !input.isOwner &&
-    (input.callerThreadId === null || input.callerThreadId.trim().length === 0)
-  ) {
+  if (!input.isOwner && !isValidVerifierThreadId(input.callerThreadId)) {
     throw new TopGitBlockedError({
       message: "Non-owner merges require a concrete caller thread id.",
     });
@@ -752,8 +750,7 @@ export function mergeTopGitTask(input: {
       });
     }
     if (
-      verdict.verifierThreadId === null ||
-      verdict.verifierThreadId.trim().length === 0 ||
+      !isValidVerifierThreadId(verdict.verifierThreadId) ||
       (verdict.verifierThreadId !== "owner" &&
         isParticipatingThread(loaded.task, verdict.verifierThreadId))
     ) {

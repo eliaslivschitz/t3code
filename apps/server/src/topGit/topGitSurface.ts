@@ -51,6 +51,7 @@ import {
 import {
   appendTopGitOutcome,
   deriveConciseTopGitTitle,
+  isValidVerifierThreadId,
   loadAllTopGitTasks,
   mergeTopGitTask,
   recordTopGitVerdict,
@@ -667,7 +668,11 @@ function taskChecks(
         },
       ];
     }
-    if (verdict !== null && verdict.reviewedHeadSha === headSha) {
+    if (
+      verdict !== null &&
+      verdict.reviewedHeadSha === headSha &&
+      isValidVerifierThreadId(verdict.verifierThreadId)
+    ) {
       return [
         {
           name: "Neutral verification",
@@ -1239,6 +1244,17 @@ export function submitTopGitReview(input: {
   }
   const targetHead = input.expectedHeadSha ?? resolved.loaded.headSha;
   if (input.verdict === "comment") {
+    const isOwnerOnlyKind =
+      resolved.loaded.task.kind === "product-decision" || resolved.loaded.task.kind === "release";
+    const hasOwnerVerdictOnHead =
+      resolved.loaded.verdict !== null &&
+      resolved.loaded.verdict.reviewedHeadSha === resolved.loaded.headSha &&
+      resolved.loaded.verdict.verifierThreadId === "owner";
+    if ((isOwnerOnlyKind || hasOwnerVerdictOnHead) && input.isOwner !== true) {
+      throw new TopGitBlockedError({
+        message: "Non-owner review comments cannot advance a revision gated by owner review.",
+      });
+    }
     const summaryText = input.body.trim();
     if (summaryText.length === 0) {
       throw new TopGitBlockedError({ message: "Outcome summary cannot be empty." });

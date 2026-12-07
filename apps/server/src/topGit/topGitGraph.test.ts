@@ -344,7 +344,9 @@ describe("topGitGraph", () => {
           expect(listActiveTopGitIntakePreviews("thread-triaging")).toHaveLength(0);
           expect(seen.at(-1)).toBe("preview-triaging:dismissed");
 
-          // Keep-in-thread preserves full combined original wording instead of truncating to topic[0].
+          // Keep-in-thread preserves full combined original wording even beyond 400 characters.
+          const longFirst = `1. Fix dock layout ${"details ".repeat(60).trim()}`;
+          const longCombined = `${longFirst}\n2. Add Gemini Live settings`;
           registerPendingTopGitSplit({
             previewId: "preview-keep-full",
             threadId: "thread-keep",
@@ -354,7 +356,7 @@ describe("topGitGraph", () => {
             owner: "elias",
             sourceMessageLink: "t3-thread://v1/thread-keep",
             decisionId: "dec-keep-full",
-            originalText: "1. Fix dock layout\n2. Add Gemini Live settings",
+            originalText: longCombined,
             topics: [
               {
                 id: "topic-1",

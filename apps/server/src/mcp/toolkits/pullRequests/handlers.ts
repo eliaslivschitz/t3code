@@ -657,7 +657,12 @@ const make = Effect.gen(function* () {
       repository: target.repository,
       number: target.number,
     };
-    if (input.number === undefined && opened !== undefined && opened.snapshot === null) {
+    if (
+      input.url === undefined &&
+      input.number === undefined &&
+      opened !== undefined &&
+      opened.snapshot === null
+    ) {
       // Not synced yet, so only the host knows which branch it was opened from.
       const summary = yield* pullRequests.summary(ref).pipe(Effect.mapError(forgeFailure));
       if (summary.headBranch !== thread.branch) return yield* new PullRequestBranchHasNoneError();
