@@ -2,6 +2,7 @@
 import type {
   ProjectDashboardDom,
   ProjectDirectoryDom,
+  ProjectDirectoryBoard,
   ProjectDashboardTarget,
 } from "@t3tools/project-dashboard-dom";
 import type { HtmlRenderTheme } from "@t3tools/shared/htmlRender";
@@ -19,6 +20,11 @@ export type ProjectPage =
   | {
       readonly kind: "directory";
       readonly content: Pick<Directory, "groups" | "labels" | "emptyMessage" | "query" | "sort">;
+    }
+  | {
+      readonly kind: "picker";
+      readonly content: Pick<ComponentProps<typeof ProjectDirectoryBoard>, "rows" | "labels">;
+      readonly disabled: boolean;
     }
   | {
       readonly kind: "dashboard";

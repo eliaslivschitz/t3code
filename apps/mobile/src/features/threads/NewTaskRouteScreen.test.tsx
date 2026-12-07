@@ -89,7 +89,24 @@ vi.mock("../../components/ui/ScreenScrollView", () => ({
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
 }));
-vi.mock("../../components/ProjectFavicon", () => ({ ProjectFavicon: () => null }));
+vi.mock("../../components/ui/useBarInset", () => ({ useBarOverlap: () => 0 }));
+vi.mock("../projects/ProjectDashboardScreen", () => ({
+  ProjectPickerDirectory: ({
+    rows,
+    disabled,
+    onSelect,
+  }: React.ComponentProps<
+    typeof import("../projects/ProjectDashboardScreen").ProjectPickerDirectory
+  >) =>
+    rows.map(({ project, title }) => (
+      <button
+        key={project.id}
+        aria-label={title}
+        disabled={disabled}
+        onClick={() => onSelect(project)}
+      />
+    )),
+}));
 vi.mock("../connection/environmentStatusText", () => ({ runtimeConnectionErrorText: () => null }));
 vi.mock("../../state/entities", () => ({
   useProjects: () => [regular, scratch],
@@ -136,6 +153,7 @@ it("keeps the project picked while No project was still opening", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const opening = Promise.withResolvers<unknown>();
   harness.openScratch.mockReturnValue(opening.promise);
+  harness.selectDetail.mockClear();
 
   const container = document.createElement("div");
   const root = createRoot(container);
@@ -149,6 +167,7 @@ it("keeps the project picked while No project was still opening", async () => {
 
   expect(harness.setProject.mock.calls).toEqual([[regular]]);
   expect(harness.navigation.goBack).toHaveBeenCalledTimes(1);
+  expect(harness.selectDetail).not.toHaveBeenCalled();
 });
 
 function renderWithSavedDraft() {
@@ -191,6 +210,7 @@ it("keeps the picked project after backing out and reopening while No project is
 
   act(() => screen.row("No project").click());
   act(() => screen.root.render(null));
+  expect(retargetSavedNewTaskDraft).not.toHaveBeenCalled();
   act(() => screen.root.render(<NewTaskRouteScreen key="second" route={screen.route} />));
   await act(async () => screen.row("app").click());
   await act(async () => {
@@ -198,6 +218,9 @@ it("keeps the picked project after backing out and reopening while No project is
     screen.retargeting.resolve(true);
   });
 
+  expect(vi.mocked(retargetSavedNewTaskDraft).mock.calls).toEqual([
+    ["existing-draft", { environmentId, projectId: regular.id }, undefined],
+  ]);
   expect(harness.selectDetail.mock.calls).toEqual(appDraftSelection);
 });
 

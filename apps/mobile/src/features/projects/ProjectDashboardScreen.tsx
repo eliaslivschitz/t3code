@@ -27,6 +27,7 @@ import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { SearchField } from "../../components/ui/SearchField";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { projectDirectoryActivity } from "@t3tools/client-runtime/state/thread-inbox";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { useProjects, useQuietThreadShells } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
@@ -68,6 +69,70 @@ function Notice({ children }: { readonly children: ReactNode }) {
     <AppText textRole="body" className="px-4 py-3 text-foreground-muted">
       {children}
     </AppText>
+  );
+}
+
+function ProjectDirectoryRow({
+  project,
+  title,
+  description,
+  onPress,
+  disabled = false,
+}: {
+  readonly project: EnvironmentProject;
+  readonly title: string;
+  readonly description: string;
+  readonly onPress: () => void;
+  readonly disabled?: boolean;
+}) {
+  return (
+    <ListActionRow
+      label={title}
+      description={description}
+      disabled={disabled}
+      leading={
+        <ProjectFavicon
+          environmentId={project.environmentId}
+          projectTitle={project.title}
+          workspaceRoot={project.workspaceRoot}
+          faviconPath={project.faviconPath}
+          projectIcon={project.projectIcon}
+          size={22}
+        />
+      }
+      onPress={onPress}
+    />
+  );
+}
+
+export function ProjectPickerDirectory({
+  rows,
+  onSelect,
+  disabled,
+}: {
+  readonly rows: ReadonlyArray<{
+    readonly project: EnvironmentProject;
+    readonly title: string;
+    readonly environmentLabel: string;
+  }>;
+  readonly onSelect: (project: EnvironmentProject) => void;
+  readonly disabled: boolean;
+}) {
+  return (
+    <Content>
+      <ListSection>
+        {rows.map(({ project, title, environmentLabel }) => (
+          <ProjectDirectoryRow
+            key={scopedProjectKey(scopeProjectRef(project.environmentId, project.id))}
+            project={project}
+            title={title}
+            description={`${environmentLabel} · ${project.workspaceRoot}`}
+            disabled={disabled}
+            onPress={() => onSelect(project)}
+          />
+        ))}
+      </ListSection>
+    </Content>
   );
 }
 
@@ -152,20 +217,11 @@ export function ProjectDirectoryScreen() {
             }
           >
             {members.map((project) => (
-              <ListActionRow
+              <ProjectDirectoryRow
                 key={project.id}
-                label={project.title}
+                project={project}
+                title={project.title}
                 description={`T3 · ${labels.threads} · ${activity.get(scopedProjectKey(scopeProjectRef(environmentId, project.id)))?.threadCount ?? 0}`}
-                leading={
-                  <ProjectFavicon
-                    environmentId={environmentId}
-                    projectTitle={project.title}
-                    workspaceRoot={project.workspaceRoot}
-                    faviconPath={project.faviconPath}
-                    projectIcon={project.projectIcon}
-                    size={22}
-                  />
-                }
                 onPress={() =>
                   navigation.navigate("ProjectDashboard", { environmentId, projectId: project.id })
                 }

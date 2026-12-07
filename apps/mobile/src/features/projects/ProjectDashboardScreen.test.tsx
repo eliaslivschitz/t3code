@@ -1,8 +1,13 @@
 ﻿import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import type { AppBarProps } from "../../components/ui/AppBar.types";
-import { ProjectDirectoryScreen, ProjectDashboardScreen } from "./ProjectDashboardScreen";
+import {
+  ProjectDirectoryScreen,
+  ProjectDashboardScreen,
+  ProjectPickerDirectory,
+} from "./ProjectDashboardScreen";
 
 const { dispatch, readPreview } = vi.hoisted(() => ({
   dispatch: vi.fn(),
@@ -29,8 +34,20 @@ vi.mock("../../components/ui/AppText", () => ({
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../components/ui/RefreshControl", () => ({ RefreshControl: () => null }));
 vi.mock("../../components/ui/ListActionRow", () => ({
-  ListActionRow: ({ label, onPress }: { label: string; onPress: () => void }) => (
-    <button onClick={onPress}>{label}</button>
+  ListActionRow: ({
+    label,
+    description,
+    disabled,
+    onPress,
+  }: {
+    label: string;
+    description?: string;
+    disabled?: boolean;
+    onPress: () => void;
+  }) => (
+    <button title={description} disabled={disabled} onClick={onPress}>
+      {label}
+    </button>
   ),
 }));
 vi.mock("../../components/ui/ListRowLayout", () => ({
@@ -171,6 +188,46 @@ it("reveals missing usage and mixed prices before opening a thread on its own en
       name: "Thread",
       params: { environmentId: "remote", threadId: "thread" },
     });
+  } finally {
+    await act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("preserves picker order and selects the displayed project's environment", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const onSelect = vi.fn();
+  const rows = ["Zulu", "Alpha"].map((environmentLabel) => ({
+    title: "Shared repository",
+    environmentLabel,
+    project: {
+      id: ProjectId.make("same-id"),
+      environmentId: EnvironmentId.make(environmentLabel),
+      title: "Repository",
+      workspaceRoot: "/work/repo",
+      repositoryIdentity: null,
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    },
+  }));
+  const render = (disabled: boolean) =>
+    act(() =>
+      root.render(<ProjectPickerDirectory rows={rows} onSelect={onSelect} disabled={disabled} />),
+    );
+  try {
+    await render(true);
+    const [first, second] = container.querySelectorAll("button");
+    expect([first?.title, second?.title]).toEqual(["Zulu · /work/repo", "Alpha · /work/repo"]);
+    expect(first?.disabled).toBe(true);
+    await act(() => first!.click());
+    expect(onSelect).not.toHaveBeenCalled();
+    await render(false);
+    await act(() => second!.click());
+    expect(onSelect).toHaveBeenCalledWith(rows[1]?.project);
   } finally {
     await act(() => root.unmount());
     vi.unstubAllGlobals();
