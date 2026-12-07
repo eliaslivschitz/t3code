@@ -37,7 +37,6 @@ import {
   type TopGitApprovalKind,
   type TopGitDiffCounts,
   type TopGitGateResult,
-  type TopGitTaskRecord,
   type TopGitUpdateRecord,
 } from "./records.ts";
 import {
@@ -1164,19 +1163,6 @@ export function diffFileContentsTopGit(
       ? (gitOptional(root, ["show", `${range.head}:${input.newPath}`]) ?? "")
       : "";
   return { oldContents, newContents };
-}
-
-export function listTopGitTasksForThread(
-  settings: TopGitSettings,
-  threadId: string,
-): readonly TopGitTaskRecord[] {
-  const root = boundRoot(settings);
-  return loadAllTopGitTasks(root)
-    .filter(
-      (item) =>
-        item.task.sourceThreadId === threadId || item.task.executingThreadIds.includes(threadId),
-    )
-    .map((item) => item.task);
 }
 
 export function presentTopGitByThread(settings: TopGitSettings, threadId: string): PresentedUpdate {

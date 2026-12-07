@@ -47,8 +47,8 @@ export type DecisionAskFn = (
 
 export const JEV_DECISION_URL = "https://api.typesafe.ai/v1/systemone";
 export const GEMINI_DECISION_URL = "https://generativelanguage.googleapis.com/v1beta/decisions";
-export const JEV_DECISION_MODEL = "jev-latest";
-export const GEMINI_DECISION_MODEL = "gemini-decision-1";
+const JEV_DECISION_MODEL = "jev-latest";
+const GEMINI_DECISION_MODEL = "gemini-decision-1";
 
 export class TopGitDecisionError extends Schema.TaggedError<TopGitDecisionError>()(
   "TopGitDecisionError",

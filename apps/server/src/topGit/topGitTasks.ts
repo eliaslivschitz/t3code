@@ -166,7 +166,7 @@ function nextPullRequestNumber(root: string): number {
   return maxNumber + 1;
 }
 
-export function computeOverlappingTasks(input: {
+function computeOverlappingTasks(input: {
   readonly projectLabel: string;
   readonly touchedPaths: readonly string[];
   readonly existingOpen: readonly TopGitBranchTaskSnapshot[];

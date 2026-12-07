@@ -10,7 +10,7 @@ const { withLiteEntry } = require("./metro.lite-entry.cjs");
 const config = getDefaultConfig(__dirname);
 // The Expo embedded-manifest pass crashes in parallel Metro workers on Windows Plus builds.
 if (
-  process.platform === "win32" &&
+  path.sep === "\\" &&
   (process.env.APP_VARIANT === "plus" || process.env.APP_VARIANT === "lite") &&
   process.env.CI
 ) {

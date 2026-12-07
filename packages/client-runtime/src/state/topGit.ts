@@ -21,14 +21,6 @@ export function resolveTopGitTitle(
   return item.title;
 }
 
-export function isActiveTopGitIntakePreview(
-  event: TopGitIntakePreviewEvent | null | undefined,
-): event is TopGitIntakePreviewEvent {
-  return (
-    event !== null && event !== undefined && event.phase !== "done" && event.phase !== "dismissed"
-  );
-}
-
 /** Tracks active routing previews per `previewId` so one message's `done` never hides another's confirmation. */
 export function reduceTopGitIntakePreviews(
   current: readonly TopGitIntakePreviewEvent[],

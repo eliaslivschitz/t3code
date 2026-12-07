@@ -20,7 +20,7 @@ function readInitialTitleMode(): TopGitTitleMode {
 
 export const topGitEnvironment = createTopGitEnvironmentAtoms(connectionAtomRuntime);
 
-export const topGitTitleModeAtom = Atom.make<TopGitTitleMode>(readInitialTitleMode());
+const topGitTitleModeAtom = Atom.make<TopGitTitleMode>(readInitialTitleMode());
 
 export function useTopGitTitleMode(): {
   readonly mode: TopGitTitleMode;

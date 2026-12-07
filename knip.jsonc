@@ -129,6 +129,7 @@
         "src/features/devices/device-stream.browser.ts!",
         "src/features/browser/preview-stream.browser.ts!",
         "src/features/projects/project-dashboard.browser.tsx!",
+        "src/features/top-git/thread-graph.browser.tsx!",
       ],
       // Fonts are configured as asset paths; Expo autolinks the native packages.
       "ignoreDependencies": [

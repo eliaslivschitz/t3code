@@ -46,19 +46,28 @@ function SingleMobileTopGitIntakePreview(props: {
     if (busy) return;
     if (action === "confirm" && selectedTopicIds.length === 0) return;
     setBusy(true);
+    const input =
+      action === "confirm"
+        ? {
+            previewId: event.previewId,
+            threadId: props.threadId,
+            action,
+            selectedTopicIds,
+          }
+        : {
+            previewId: event.previewId,
+            threadId: props.threadId,
+            action,
+          };
     try {
       await runAtomCommand(registry, topGitEnvironment.confirmSplit, {
         environmentId: props.environmentId,
-        input: {
-          previewId: event.previewId,
-          threadId: props.threadId,
-          action,
-          ...(action === "confirm" ? { selectedTopicIds } : {}),
-        },
+        input,
       });
-    } finally {
-      setBusy(false);
+    } catch {
+      // Command errors are surfaced by the client runtime.
     }
+    setBusy(false);
   };
 
   const phaseLabel =

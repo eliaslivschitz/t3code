@@ -80,7 +80,7 @@ export interface TopGitGraphThreadInput {
   readonly updatedAt: string;
 }
 
-export function deterministicEdgeId(
+function deterministicEdgeId(
   sourceThreadId: string,
   targetThreadId: string,
   kind: ThreadGraphEdgeKind,

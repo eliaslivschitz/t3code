@@ -33,14 +33,14 @@ import {
  * Minimum confidence required to auto-classify as `chat_only`, `attach:<id>`, `technical`,
  * or to propose a quick-confirm multi-topic split. Below this threshold, intake fails closed.
  */
-export const MIN_TRIAGE_CONFIDENCE = 0.7;
+const MIN_TRIAGE_CONFIDENCE = 0.7;
 
 /**
  * High-confidence threshold for silent automatic multi-topic splitting without waiting for confirmation.
  * Between `MIN_TRIAGE_CONFIDENCE` (0.70) and `AUTO_SPLIT_CONFIDENCE` (0.85), intake shows a
  * temporary quick-confirm preview inside the thread.
  */
-export const AUTO_SPLIT_CONFIDENCE = 0.85;
+const AUTO_SPLIT_CONFIDENCE = 0.85;
 
 export type TopGitIntakeOrigin = "thread-message" | "external-task" | "user-feedback";
 
