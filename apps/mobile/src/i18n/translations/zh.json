@@ -12192,5 +12192,9 @@
   "729aee320c60dae6": "全部隐藏",
   "85e05be6a9ae3c23": "专注模式",
   "9ef3a733ac26bb62": "聊天中的工具调用",
-  "8d545d54c0a9e950": "隐藏智能体执行的命令、编辑和搜索。“隐藏成功的调用”仍保留失败项；“专注模式”仅显示最终回答。审批、提问和错误始终显示。"
+  "8d545d54c0a9e950": "隐藏智能体执行的命令、编辑和搜索。“隐藏成功的调用”仍保留失败项；“专注模式”仅显示最终回答。审批、提问和错误始终显示。",
+  "b4bf29246e2908d4": "Undo correction",
+  "0ebba90105826ed0": "Fixes",
+  "8d29af5e985a7ed9": "Fix dictated phrases",
+  "ea580e7d8256dde4": "After a phrase settles, a direct model API can replace a mistaken word. Off until you turn it on."
 }

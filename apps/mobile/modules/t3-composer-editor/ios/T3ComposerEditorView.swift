@@ -903,6 +903,73 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     cancelFocusingTapRestoreIfSelectionMoved(from: previousSelection)
   }
 
+  func replaceRange(
+    expectedEventCount: Int,
+    start: Int,
+    end: Int,
+    expected: String,
+    replacement: String
+  ) -> [String: Any] {
+    if textView.isReadOnly {
+      return ["accepted": false, "reason": "range"]
+    }
+    if textView.markedTextRange != nil {
+      return ["accepted": false, "reason": "composing"]
+    }
+    if expectedEventCount != nativeEventCount {
+      return ["accepted": false, "reason": "stale"]
+    }
+    let source = value as NSString
+    if start < 0 || end < start || end > source.length || source.substring(with: NSRange(location: start, length: end - start)) != expected {
+      return ["accepted": false, "reason": "mismatch"]
+    }
+    let display = displayRange(for: ComposerSelectionPayload(start: start, end: end))
+    guard NSMaxRange(display) <= textView.attributedText.length,
+          textView.serializedText(in: display) == expected else {
+      return ["accepted": false, "reason": "mismatch"]
+    }
+    let delta = (replacement as NSString).length - (end - start)
+    let previous = sourceSelection()
+    func mapOffset(_ position: Int) -> Int {
+      if position <= start { return position }
+      if position >= end { return position + delta }
+      return start + (replacement as NSString).length
+    }
+    let storage = textView.textStorage
+    isApplyingControlledValue = true
+    storage.beginEditing()
+    storage.replaceCharacters(
+      in: display,
+      with: NSAttributedString(string: replacement, attributes: baseAttributes())
+    )
+    let flashLength = (replacement as NSString).length
+    if flashLength > 0 {
+      storage.addAttribute(
+        .backgroundColor,
+        value: UIColor.systemYellow.withAlphaComponent(0.35),
+        range: NSRange(location: display.location, length: flashLength)
+      )
+    }
+    storage.endEditing()
+    textView.selectedRange = displayRange(
+      for: ComposerSelectionPayload(start: mapOffset(previous.start), end: mapOffset(previous.end))
+    )
+    isApplyingControlledValue = false
+    emitTextChange()
+    let flashStart = display.location
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
+      guard let self else { return }
+      let current = self.textView.attributedText.length
+      let flash = NSRange(location: flashStart, length: flashLength)
+      guard flashLength > 0, NSMaxRange(flash) <= current,
+            self.textView.serializedText(in: flash) == replacement else { return }
+      self.isApplyingControlledValue = true
+      self.textView.textStorage.removeAttribute(.backgroundColor, range: flash)
+      self.isApplyingControlledValue = false
+    }
+    return ["accepted": true, "value": value, "eventCount": nativeEventCount]
+  }
+
   public func textViewDidChange(_ textView: UITextView) {
     emitTextChange()
   }

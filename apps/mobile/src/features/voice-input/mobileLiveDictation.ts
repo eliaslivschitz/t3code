@@ -302,7 +302,12 @@ export function finishMobileLiveDictation(
   finalAdd: string,
   currentText: string,
   currentSelection: TextSpan,
-): { readonly nextText: string; readonly nextSelection: TextSpan; readonly changed: boolean } {
+): {
+  readonly nextText: string;
+  readonly nextSelection: TextSpan;
+  readonly changed: boolean;
+  readonly ownedSpans: readonly TextSpan[];
+} {
   const applied = applyMobileLiveUpdate(
     rawState,
     { add: finalAdd, tentative: "" },
@@ -313,6 +318,7 @@ export function finishMobileLiveDictation(
     nextText: applied.nextText,
     nextSelection: applied.nextSelection,
     changed: applied.changed,
+    ownedSpans: applied.nextState.committedSpans,
   };
 }
 

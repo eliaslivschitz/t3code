@@ -282,6 +282,7 @@ describe("resolveTranscriptCommit", () => {
       kind: "commit",
       text: "Fix 🧪 then use the mobile skill please",
       selection: { start: tokenStart + "use the mobile skill".length, end: tokenStart + 20 },
+      range: { start: tokenStart, end: tokenStart + "use the mobile skill".length },
     });
   });
 

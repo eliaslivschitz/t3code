@@ -74,6 +74,13 @@ interface NativeComposerEditorRef {
   focus: () => Promise<void>;
   blur: () => Promise<void>;
   setSelection: (start: number, end: number) => Promise<void>;
+  replaceRange: (
+    expectedEventCount: number,
+    start: number,
+    end: number,
+    expected: string,
+    replacement: string,
+  ) => Promise<{ accepted?: boolean; reason?: string; value?: string; eventCount?: number }>;
 }
 
 interface NativeComposerEditorProps extends ViewProps {
@@ -179,6 +186,30 @@ export function ComposerEditor({
       setSelection: (nextSelection) =>
         settleViewCommand(nativeRef.current?.setSelection(nextSelection.start, nextSelection.end)),
       flushPendingInput: async () => {},
+      replaceRange: async (input) => {
+        const result = await nativeRef.current?.replaceRange(
+          mostRecentEventCountRef.current,
+          input.start,
+          input.end,
+          input.expected,
+          input.replacement,
+        );
+        if (result?.accepted !== true) {
+          const reason = result?.reason;
+          return {
+            accepted: false,
+            reason:
+              reason === "composing" || reason === "stale" || reason === "mismatch"
+                ? reason
+                : "range",
+          };
+        }
+        return {
+          accepted: true,
+          value: result.value ?? input.replacement,
+          eventCount: result.eventCount ?? mostRecentEventCountRef.current,
+        };
+      },
     }),
     [],
   );

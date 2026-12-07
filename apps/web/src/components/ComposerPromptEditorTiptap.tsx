@@ -125,6 +125,11 @@ import {
   markAsCompositionReplace,
 } from "~/composer-undo-grouping";
 import {
+  applyDraftCorrection,
+  armDraftCorrection,
+  ComposerDraftCorrectionExtension,
+} from "~/composer-draft-correction";
+import {
   applyLiveDictationUpdate,
   cancelLiveDictation,
   ComposerLiveDictationExtension,
@@ -984,6 +989,7 @@ function createComposerExtensions(richText: boolean) {
     Paragraph.extend({ selectable: false }),
     ComposerUndoGroupingExtension,
     ComposerLiveDictationExtension,
+    ComposerDraftCorrectionExtension,
     ComposerTextDirectionExtension,
     ComposerMentionExtension,
     ComposerSkillExtension,
@@ -2199,9 +2205,21 @@ function ComposerPromptEditorTiptapInner(
         },
         finish: () => {
           if (!editor || editor.isDestroyed)
-            return { committed: false, text: snapshotRef.current.value, deferred: false };
+            return {
+              committed: false,
+              text: snapshotRef.current.value,
+              deferred: false,
+              ranges: [],
+              correctionId: null,
+            };
           if (editor.view.composing) {
-            return { committed: false, text: snapshotRef.current.value, deferred: true };
+            return {
+              committed: false,
+              text: snapshotRef.current.value,
+              deferred: true,
+              ranges: [],
+              correctionId: null,
+            };
           }
           if (pendingImeDictationRef.current) {
             const pending = pendingImeDictationRef.current;
@@ -2209,8 +2227,24 @@ function ComposerPromptEditorTiptapInner(
             applyLiveDictationUpdate(editor.view, pending);
           }
           const result = finishLiveDictation(editor.view);
+          const ranges = result.ranges.map((range) => ({
+            ...range,
+            text: editor.state.doc.textBetween(range.from, range.to, "\n"),
+          }));
+          const correctionId =
+            ranges.length === 1 ? armDraftCorrection(editor.view, ranges[0]!) : null;
           const next = readSnapshot();
-          return { committed: result.committed, text: next.value, deferred: false };
+          return {
+            committed: result.committed,
+            text: next.value,
+            deferred: false,
+            ranges,
+            correctionId,
+          };
+        },
+        applyCorrection: (id, replacement) => {
+          if (!editor || editor.isDestroyed || editor.view.composing) return false;
+          return applyDraftCorrection(editor.view, id, replacement);
         },
         cancel: () => {
           pendingImeDictationRef.current = null;

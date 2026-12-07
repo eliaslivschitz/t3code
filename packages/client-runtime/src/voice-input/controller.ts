@@ -128,6 +128,8 @@ type TranscriptCommitResult =
       readonly kind: "commit";
       readonly text: string;
       readonly selection: { readonly start: number; readonly end: number };
+      /** The inserted transcript in `text`. Other draft text stays outside it. */
+      readonly range: { readonly start: number; readonly end: number };
     }
   | { readonly kind: "stale" }
   | { readonly kind: "empty" };
@@ -213,6 +215,7 @@ export function resolveTranscriptCommit(
     kind: "commit",
     text: result.text,
     selection: { start: result.cursor, end: result.cursor },
+    range: { start, end: start + insertion.length },
   };
 }
 

@@ -13,6 +13,7 @@ import {
 // Separate keys: a stale window saving ordinary preferences must not restore either grant.
 const AUDIO_KEY = "t3code:voice-audio-grant:v1";
 const CLEANUP_KEY = "t3code:voice-cleanup-grant:v1";
+const CORRECTION_KEY = "t3code:voice-draft-correction:v1";
 // "device" is Apple Speech in the macOS desktop app. Audio stays on this device, so it stays out of the shared contract.
 const AudioDestination = Schema.Union([
   VoiceTranscriptionDestination,
@@ -124,4 +125,14 @@ export function readCleanupGrant() {
 }
 export function chooseTranscriptCleanup(enabled: boolean) {
   writeLocalStorageValue(CLEANUP_KEY, enabled ? randomUUID() : null, null, CleanupGrant);
+}
+
+export function useDraftCorrectionGrant() {
+  return useLocalStorage(CORRECTION_KEY, null, CleanupGrant)[0];
+}
+export function readDraftCorrectionGrant() {
+  return readLocalStorageValue(CORRECTION_KEY, null, CleanupGrant);
+}
+export function chooseDraftCorrection(enabled: boolean) {
+  writeLocalStorageValue(CORRECTION_KEY, enabled ? randomUUID() : null, null, CleanupGrant);
 }

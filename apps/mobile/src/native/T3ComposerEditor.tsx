@@ -37,6 +37,20 @@ export function ComposerEditor({
       setSelection: (nextSelection) =>
         inputRef.current?.setSelection(nextSelection.start, nextSelection.end),
       flushPendingInput: async () => {},
+      replaceRange: async (input) => {
+        const current = props.value;
+        if (
+          input.start < 0 ||
+          input.end < input.start ||
+          input.end > current.length ||
+          current.slice(input.start, input.end) !== input.expected
+        ) {
+          return { accepted: false, reason: "mismatch" };
+        }
+        const next = `${current.slice(0, input.start)}${input.replacement}${current.slice(input.end)}`;
+        props.onChangeText(next);
+        return { accepted: true, value: next, eventCount: 0 };
+      },
     }),
     [],
   );

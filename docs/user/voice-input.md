@@ -38,6 +38,7 @@ When transcribing on a connected environment, you can switch **Settings → Voic
 - **Personal & project dictionaries**: Add custom terms and common misspelling aliases in **Settings → Voice** (device-level) or scoped to a project/environment (up to 100 combined entries; project entries take priority).
 - **Silence filtering & filler removal**: Skip silence (on by default) and strip hesitation words.
 - **Transcript cleanup** (off by default): Sends the finished transcript and surrounding draft text (never audio) to your [text generation model](./text-generation.md) (or a dedicated **Cleanup model**) to fix punctuation, numbers, and spoken self-corrections (optionally using a custom **Correction cue** like "scratch that"). Press **Skip** during cleanup to insert raw text.
+- **Fix dictated phrases** (off by default, chat composer): After a live dictation phrase settles, a direct model API may replace one mistaken word in place. The unsent phrase and a little of the draft around it are sent. It does nothing when the cleanup model is a coding agent, when you edited that phrase, or when the phrase is split around something you typed. A short highlight marks the change, and Undo removes it.
 
 ## Microphones and testing
 

@@ -1,9 +1,12 @@
 import {
+  acceptDraftEdits,
   cancelEnvironmentSpeechModelDownload,
+  correctEnvironmentDraft,
   downloadEnvironmentSpeechModel,
   getEnvironmentSpeechModels,
   getEnvironmentSpeechStatus,
   getSpeechModelDownloadOutcome,
+  replacementForRange,
   selectEnvironmentSpeechModel,
   voiceInputBlocksSubmission,
 } from "@t3tools/client-runtime/voice-input";
@@ -29,6 +32,7 @@ import * as Option from "effect/Option";
 import { msg, useGT } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { getComposerDraftGeneration } from "~/composerDraftStore";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { toastManager } from "../components/ui/toast";
 import { m } from "../i18n/messages";
@@ -42,7 +46,7 @@ import { useEnvironmentScope, usePreparedConnection } from "../state/session";
 import { useAppleSpeechLocales } from "./appleSpeech";
 import { preferredSpeechLanguages } from "./preferredSpeechLanguages";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
-import { useAudioChoice } from "./voiceConsent";
+import { readDraftCorrectionGrant, useAudioChoice } from "./voiceConsent";
 import {
   clearUnrecoveredHexDictation,
   readUnrecoveredHexDictation,
@@ -399,6 +403,39 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         isEditorLive()
           ? latestRef.current.input.readDraft().text
           : (persistent?.readStoredText() ?? null),
+      correctCommittedSpan: ({ span, draft, generation, apply }) => {
+        const prepared = latestRef.current.cleanupPrepared;
+        if (!prepared || readDraftCorrectionGrant() === null || span.trim().length === 0) return;
+        const at = draft.indexOf(span);
+        const unique = at >= 0 && draft.indexOf(span, at + span.length) === -1;
+        const before = unique ? draft.slice(Math.max(0, at - 600), at) : "";
+        const after = unique ? draft.slice(at + span.length, at + span.length + 600) : "";
+        const terms = latestRef.current.clientSettings.speechCustomWords
+          .flatMap((entry) => [entry.term, ...entry.aliases])
+          .map((term) => term.trim())
+          .filter((term) => term.length > 0 && term.length <= 80)
+          .slice(0, 40);
+        const owner = latestRef.current.input.ownerKey;
+        void runEnvironmentSpeech(
+          correctEnvironmentDraft(
+            prepared,
+            { span: span.slice(0, 4_000), before, after, terms },
+            () =>
+              readDraftCorrectionGrant() !== null && getComposerDraftGeneration(owner) === generation,
+          ),
+        )
+          .then((result) => {
+            if (getComposerDraftGeneration(owner) !== generation) return;
+            const range = { start: 0, end: span.length };
+            const replacement = replacementForRange(
+              span,
+              range,
+              acceptDraftEdits({ text: span, range, edits: result.edits, terms }),
+            );
+            if (replacement) apply(replacement);
+          })
+          .catch(() => undefined);
+      },
       appendStoredTail: (tail: string, expectedTentative?: string) => {
         if (persistent?.appendStoredTail)
           return persistent.appendStoredTail(tail, expectedTentative);

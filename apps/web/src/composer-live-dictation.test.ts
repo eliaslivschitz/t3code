@@ -102,6 +102,9 @@ describe("composer-live-dictation (M0 Undo & range spike)", () => {
 
     const finished = finishLiveDictation(view);
     expect(finished.committed).toBe(true);
+    expect(finished.ranges).toHaveLength(1);
+    const dictated = finished.ranges[0]!;
+    expect(view.state.doc.textBetween(dictated.from, dictated.to, "\n")).toBe("שלום עולם בדיקה");
     expect(getLiveDictationState(view).active).toBe(false);
     expect(serializeDoc(view)).toBe("Check שלום עולם בדיקה please");
 

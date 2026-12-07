@@ -636,9 +636,12 @@ export function prepareLiveDictationForUserTransaction(
  * ProseMirror undo step while preserving any manual edits as separate undo steps and
  * restoring any replaced selection (including mentions) on undo.
  */
-export function finishLiveDictation(view: LiveDictationTarget): { readonly committed: boolean } {
+export function finishLiveDictation(view: LiveDictationTarget): {
+  readonly committed: boolean;
+  readonly ranges: readonly DictationSpan[];
+} {
   const pluginState = getLiveDictationState(view);
-  if (!pluginState.active) return { committed: false };
+  if (!pluginState.active) return { committed: false, ranges: [] };
 
   const ownedSpans = normalizeSpans([
     ...pluginState.committedSpans,
@@ -654,7 +657,7 @@ export function finishLiveDictation(view: LiveDictationTarget): { readonly commi
         .setMeta("addToHistory", false)
         .setMeta(LIVE_DICTATION_META, { kind: "clear" } satisfies LiveDictationMeta),
     );
-    return { committed: false };
+    return { committed: false, ranges: [] };
   }
 
   const captured = ownedSpans.map((span) => ({
@@ -706,16 +709,20 @@ export function finishLiveDictation(view: LiveDictationTarget): { readonly commi
   } satisfies LiveDictationMeta);
 
   let cumulativeOffset = 0;
+  const ranges: DictationSpan[] = [];
   for (let index = 0; index < insertionPoints.length; index += 1) {
     const point = insertionPoints[index]!;
+    const capturedEntry = captured[index]!;
+    const length = capturedEntry.to - capturedEntry.from;
     const beforeSize = commitTr.doc.content.size;
+    const from = index === 0 && restoredRange ? restoredRange.from : point.pos + cumulativeOffset;
     if (index === 0 && restoredRange) {
       commitTr.replace(restoredRange.from, restoredRange.to, point.slice);
     } else {
-      const pos = point.pos + cumulativeOffset;
-      commitTr.replace(pos, pos, point.slice);
+      commitTr.replace(from, from, point.slice);
     }
     cumulativeOffset += commitTr.doc.content.size - beforeSize;
+    ranges.push({ from, to: from + length });
   }
 
   const maxPos = commitTr.doc.content.size;
@@ -734,7 +741,7 @@ export function finishLiveDictation(view: LiveDictationTarget): { readonly commi
     } satisfies LiveDictationMeta),
   );
 
-  return { committed: true };
+  return { committed: true, ranges };
 }
 
 /**

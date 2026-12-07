@@ -28,6 +28,7 @@ export {
   getSpeechModelDownloadOutcome,
   installEnvironmentSpeechModel,
   linkEnvironmentSpeechModels,
+  correctEnvironmentDraft,
   postProcessEnvironmentTranscript,
   removeEnvironmentSpeechModel,
   selectEnvironmentSpeechModel,
@@ -35,6 +36,7 @@ export {
   updateEnvironmentSpeechAcceleration,
   updateEnvironmentSpeechModelUnloadTimeout,
 } from "./environment.ts";
+export { acceptDraftEdits, replacementForRange, singleOwnedRange } from "./draftCorrection.ts";
 export { openHexLiveStream, type HexLiveFinishResult, type HexLiveUpdate } from "./hexStream.ts";
 export {
   buildGeminiLiveContext,

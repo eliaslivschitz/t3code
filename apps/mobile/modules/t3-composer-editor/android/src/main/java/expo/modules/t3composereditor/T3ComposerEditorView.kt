@@ -17,6 +17,7 @@ import android.text.Spanned
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.text.method.Touch
+import android.text.style.BackgroundColorSpan
 import android.text.style.ReplacementSpan
 import android.util.TypedValue
 import android.view.DragEvent
@@ -387,6 +388,71 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
 
   fun setSelection(start: Int, end: Int) {
     applySelection(start, end)
+  }
+
+  fun replaceRange(
+    expectedEventCount: Int,
+    start: Int,
+    end: Int,
+    expected: String,
+    replacement: String,
+  ): Map<String, Any> {
+    val editable = editor.text
+    if (editor.readOnly || editable == null) return mapOf("accepted" to false, "reason" to "range")
+    if (BaseInputConnection.getComposingSpanStart(editable) >= 0) {
+      return mapOf("accepted" to false, "reason" to "composing")
+    }
+    if (expectedEventCount != nativeEventCount) return mapOf("accepted" to false, "reason" to "stale")
+    if (start < 0 || end < start || end > editable.length) {
+      return mapOf("accepted" to false, "reason" to "range")
+    }
+    if (editable.subSequence(start, end).toString() != expected) {
+      return mapOf("accepted" to false, "reason" to "mismatch")
+    }
+    val delta = replacement.length - (end - start)
+    fun mapOffset(position: Int): Int = when {
+      position <= start -> position
+      position >= end -> position + delta
+      else -> start + replacement.length
+    }
+    val nextSelectionStart = mapOffset(editor.selectionStart.coerceAtLeast(0))
+    val nextSelectionEnd = mapOffset(editor.selectionEnd.coerceAtLeast(0))
+    applyingNativeValue = true
+    try {
+      editable.replace(start, end, replacement)
+      if (replacement.isNotEmpty()) {
+        editable.setSpan(
+          BackgroundColorSpan(Color.argb(48, 255, 196, 0)),
+          start,
+          start + replacement.length,
+          Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+        )
+      }
+      applySelection(nextSelectionStart, nextSelectionEnd)
+    } finally {
+      applyingNativeValue = false
+    }
+    val flashEnd = start + replacement.length
+    editor.postDelayed({
+      val current = editor.text ?: return@postDelayed
+      if (flashEnd > current.length || current.subSequence(start, flashEnd).toString() != replacement) return@postDelayed
+      applyingNativeValue = true
+      try {
+        current.getSpans(start, flashEnd, BackgroundColorSpan::class.java).forEach(current::removeSpan)
+      } finally {
+        applyingNativeValue = false
+      }
+    }, 700)
+    nativeEventCount += 1
+    val value = editor.text?.toString() ?: replacement
+    onComposerChange(
+      mapOf(
+        "value" to value,
+        "selection" to currentSelectionPayload(),
+        "eventCount" to nativeEventCount,
+      ),
+    )
+    return mapOf("accepted" to true, "value" to value, "eventCount" to nativeEventCount)
   }
 
   private fun applySelection(start: Int, end: Int) {

@@ -11,6 +11,7 @@ import type {
   SpeechAcceleration,
   SpeechModelUnloadTimeout,
   SpeechTranscriptionOptions,
+  EnvironmentDraftCorrectionRequest,
   SpeechPostProcessingOptions,
 } from "@t3tools/contracts";
 
@@ -323,6 +324,21 @@ export const postProcessEnvironmentTranscript = (
     timeoutMs: INFERENCE_OR_DOWNLOAD_TIMEOUT_MS,
     run: ({ client, headers }) =>
       client.postProcess({ headers, payload: { transcript, draft, options } }),
+  });
+
+export const correctEnvironmentDraft = (
+  prepared: PreparedConnection,
+  payload: EnvironmentDraftCorrectionRequest,
+  canSend: () => boolean,
+) =>
+  request({
+    group: "voice",
+    prepared,
+    method: "POST",
+    path: (urls) => urls.correctDraft(),
+    canSend,
+    timeoutMs: 8_000,
+    run: ({ client, headers }) => client.correctDraft({ headers, payload }),
   });
 
 export const updateEnvironmentSpeechAcceleration = (

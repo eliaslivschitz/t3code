@@ -30,7 +30,14 @@ export type HexLiveEditorBridge = {
     readonly committed: boolean;
     readonly text: string;
     readonly deferred?: boolean;
+    readonly ranges?: ReadonlyArray<{
+      readonly from: number;
+      readonly to: number;
+      readonly text: string;
+    }>;
+    readonly correctionId?: number | null;
   };
+  readonly applyCorrection: (id: number, replacement: string) => boolean;
   readonly cancel: () => void;
   readonly isActive: () => boolean;
 };
@@ -42,6 +49,12 @@ export type HexLiveTarget = {
   readonly readDraftText: () => string | null;
   /** Reconciles late tail text into the stored draft (replacing any previously published tentative text). */
   readonly appendStoredTail: (tail: string, expectedTentative?: string) => boolean;
+  readonly correctCommittedSpan?: (input: {
+    readonly span: string;
+    readonly draft: string;
+    readonly generation: number;
+    readonly apply: (replacement: string) => boolean;
+  }) => void;
 };
 
 export type HexLiveSessionSnapshot = {
@@ -580,6 +593,19 @@ export class HexLiveSession {
               confirmedDraftText = finalized.text;
               writeConfirmed = true;
               writeJournal(run.target.ownerKey, null);
+              const span = finalized.ranges?.length === 1 ? finalized.ranges[0] : null;
+              if (span && finalized.correctionId != null && run.sendState !== "draining") {
+                const correctionId = finalized.correctionId;
+                run.target.correctCommittedSpan?.({
+                  span: span.text,
+                  draft: finalized.text,
+                  generation: run.generation,
+                  apply: (replacement) => {
+                    const live = run.target.isEditorLive() ? run.target.getEditorBridge() : null;
+                    return live?.applyCorrection(correctionId, replacement) ?? false;
+                  },
+                });
+              }
             } else {
               // Keep journal intact when IME composition prevented committing the tail.
               writeJournal(run.target.ownerKey, {

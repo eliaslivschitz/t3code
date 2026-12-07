@@ -78,6 +78,13 @@ interface NativeComposerEditorRef {
   focus: () => Promise<void>;
   blur: () => Promise<void>;
   setSelection: (start: number, end: number) => Promise<void>;
+  replaceRange: (
+    expectedEventCount: number,
+    start: number,
+    end: number,
+    expected: string,
+    replacement: string,
+  ) => Promise<{ accepted?: boolean; reason?: string; value?: string; eventCount?: number }>;
   readState: () => Promise<{
     readonly value: string;
     readonly selection: ComposerEditorSelection;
@@ -340,6 +347,30 @@ export function ComposerEditor({
     blur: () => settleViewCommand(nativeRef.current?.blur()),
     setSelection: (nextSelection) =>
       settleViewCommand(nativeRef.current?.setSelection(nextSelection.start, nextSelection.end)),
+    replaceRange: async (input) => {
+      const result = await nativeRef.current?.replaceRange(
+        mostRecentEventCountRef.current,
+        input.start,
+        input.end,
+        input.expected,
+        input.replacement,
+      );
+      if (result?.accepted !== true) {
+        const reason = result?.reason;
+        return {
+          accepted: false,
+          reason:
+            reason === "composing" || reason === "stale" || reason === "mismatch"
+              ? reason
+              : "range",
+        };
+      }
+      return {
+        accepted: true,
+        value: result.value ?? input.replacement,
+        eventCount: result.eventCount ?? mostRecentEventCountRef.current,
+      };
+    },
     // Tapping outside the editor makes iOS accept a pending autocorrection, and that edit's
     // event can reach JS after the tap's handler has already read the draft.
     flushPendingInput: async () => {

@@ -26,6 +26,9 @@ describe("mobileLiveDictation", () => {
 
     const done = finishMobileLiveDictation(state, "hello world", text, sel);
     expect(done.nextText).toBe("Check שלום עולם hello world please");
+    expect(done.ownedSpans).toHaveLength(1);
+    const owned = done.ownedSpans[0]!;
+    expect(done.nextText.slice(owned.start, owned.end)).toBe("שלום עולם hello world");
   });
 
   it("reconciles user typing before and inside tentative phrases without clobbering edits", () => {

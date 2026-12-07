@@ -78,8 +78,10 @@ import {
 import { preferredSpeechLanguages } from "../../speech/preferredSpeechLanguages";
 import {
   chooseAudioDestination,
+  chooseDraftCorrection,
   chooseTranscriptCleanup,
   useCleanupGrant,
+  useDraftCorrectionGrant,
 } from "../../speech/voiceConsent";
 import {
   updateClientSettings,
@@ -1346,6 +1348,7 @@ export function VoiceSettingsPanel() {
   const setting = useSearchableSetting();
   const gt = useGT();
   const cleanupEnabled = useCleanupGrant() !== null;
+  const draftCorrectionEnabled = useDraftCorrectionGrant() !== null;
   const settings = useClientSettings();
   const settingsScope = useOptionalSettingsScope();
   const destination = useVoiceTranscriptionDestination();
@@ -1949,6 +1952,20 @@ export function VoiceSettingsPanel() {
             }
           />
         ) : null}
+      </SettingsSection>
+
+      <SettingsSection title={gt`Dictation fixes`}>
+        <SettingsRow
+          title={gt`Fix dictated phrases`}
+          description={gt`Off by default. After a phrase settles, a direct model API can replace a mistaken word in the composer. The unsent draft around that phrase is sent. Code, paths, and mentions stay put.`}
+          control={
+            <Switch
+              aria-label={gt`Fix dictated phrases`}
+              checked={draftCorrectionEnabled}
+              onCheckedChange={chooseDraftCorrection}
+            />
+          }
+        />
       </SettingsSection>
     </SettingsPageContainer>
   );

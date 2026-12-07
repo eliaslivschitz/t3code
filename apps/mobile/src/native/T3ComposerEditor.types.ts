@@ -19,12 +19,25 @@ export type ComposerTextPaste = {
   readonly selection: ComposerEditorSelection;
 };
 
+export type ComposerRangeReplaceResult =
+  | { readonly accepted: true; readonly value: string; readonly eventCount: number }
+  | {
+      readonly accepted: false;
+      readonly reason: "composing" | "stale" | "mismatch" | "range";
+    };
+
 export interface ComposerEditorHandle {
   focus: () => void;
   blur: () => void;
   setSelection: (selection: ComposerEditorSelection) => void;
   /** iOS: resolves once a native edit still in flight has reached `onChangeText`. */
   flushPendingInput: () => Promise<void>;
+  replaceRange: (input: {
+    readonly start: number;
+    readonly end: number;
+    readonly expected: string;
+    readonly replacement: string;
+  }) => Promise<ComposerRangeReplaceResult>;
 }
 
 export interface ComposerEditorProps {

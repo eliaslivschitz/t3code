@@ -236,6 +236,16 @@ class T3ComposerEditorModule : Module() {
       AsyncFunction("setSelection") { view: T3ComposerEditorView, start: Int, end: Int ->
         view.setSelection(start, end)
       }
+      AsyncFunction("replaceRange") {
+          view: T3ComposerEditorView,
+          expectedEventCount: Int,
+          start: Int,
+          end: Int,
+          expected: String,
+          replacement: String,
+        ->
+        view.replaceRange(expectedEventCount, start, end, expected, replacement)
+      }
     }
   }
 }

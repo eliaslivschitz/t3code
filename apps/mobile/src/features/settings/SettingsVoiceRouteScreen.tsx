@@ -3,7 +3,7 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from "expo-audio";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Linking, Platform, useWindowDimensions, View } from "react-native";
 import Reanimated, { ReduceMotion, useAnimatedStyle, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -42,6 +42,12 @@ import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActi
 import { SettingsDragHandle } from "./components/SettingsDragHandle";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
+import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
+import {
+  chooseDraftCorrection,
+  draftCorrectionEnabled,
+  loadDraftCorrectionEnabled,
+} from "../voice-input/draftCorrectionPreference";
 import {
   deviceMicrophoneOrder,
   localVoiceTranscriberAtom,
@@ -232,6 +238,11 @@ function EnvironmentMethodSection({
 export function SettingsVoiceRouteScreen() {
   const gt = useGT();
   const m = useMessages();
+  const [draftCorrection, setDraftCorrection] = useState(draftCorrectionEnabled);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the dictation-fix preference from SecureStore into the settings switch
+  useEffect(() => {
+    void loadDraftCorrectionEnabled().then(setDraftCorrection);
+  }, []);
   const transcriber = useAtomValue(localVoiceTranscriberAtom);
   const grant = useAtomValue(voiceGrantAtom);
   const { environments, isReady } = useEnvironments();
@@ -306,6 +317,17 @@ export function SettingsVoiceRouteScreen() {
         contentContainerClassName="gap-3 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
+        <SettingsSection title={gt`Fixes`}>
+          <SettingsSwitchRow
+            label={gt`Fix dictated phrases`}
+            subtitle={gt`After a phrase settles, a direct model API can replace a mistaken word. Off until you turn it on.`}
+            value={draftCorrection}
+            onValueChange={(enabled) => {
+              chooseDraftCorrection(enabled);
+              setDraftCorrection(enabled);
+            }}
+          />
+        </SettingsSection>
         <SettingsSection title={gt`Transcribe on`}>
           <ListChoiceRow
             label={gt`This device`}

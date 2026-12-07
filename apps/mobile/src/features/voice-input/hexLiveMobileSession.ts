@@ -22,6 +22,7 @@ import {
   type TextSpan,
 } from "./mobileLiveDictation";
 import { normalizeVoiceInputDecibels, VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
+import { scheduleDraftCorrection } from "./scheduleDraftCorrection";
 import { runSpeech } from "./voiceDestination";
 
 const VOICE_METERING_INTERVAL_MS = 80;
@@ -460,6 +461,7 @@ export class HexLiveMobileSession {
       if (this.run !== run || isCancelled()) return false;
 
       let writeConfirmed = false;
+      let finishedDictation: ReturnType<typeof finishMobileLiveDictation> | null = null;
       if (run.target.readResetGeneration() === run.initialResetGen) {
         const currentText = run.target.readText();
         if (currentText !== null) {
@@ -469,6 +471,7 @@ export class HexLiveMobileSession {
             currentText,
             run.target.readSelection(),
           );
+          finishedDictation = finished;
           if (finished.changed) {
             run.target.commitDraft(finished.nextText, finished.nextSelection);
           }
@@ -488,6 +491,16 @@ export class HexLiveMobileSession {
       this.run = null;
       this.publish({ state: IDLE_STATE, ownerKey: null, label: null, elapsedSeconds: 0 });
 
+      if (!shouldSubmit && finishedDictation && writeConfirmed) {
+        scheduleDraftCorrection({
+          prepared: run.route.prepared,
+          canSend: run.route.canSend,
+          ownerKey: run.target.ownerKey,
+          text: finishedDictation.nextText,
+          spans: finishedDictation.ownedSpans,
+          readText: () => run.target.readText(),
+        });
+      }
       if (shouldSubmit && submit) submit();
       return writeConfirmed;
     })();

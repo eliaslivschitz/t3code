@@ -22779,5 +22779,9 @@
   "8a7fde7c3ead39fc": "Review-Leitfaden bereit",
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",
-  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden"
+  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
+  "8d29af5e985a7ed9": "Fix dictated phrases",
+  "7576c21c59f409e2": "speech voice dictation spelling correction composer",
+  "b0a8b88a3bbbaa76": "Dictation fixes",
+  "69e1e3f0ccb90774": "Off by default. After a phrase settles, a direct model API can replace a mistaken word in the composer. The unsent draft around that phrase is sent. Code, paths, and mentions stay put."
 }

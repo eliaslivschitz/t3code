@@ -684,6 +684,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "speech-draft-correction",
+    title: msg("Fix dictated phrases"),
+    to: "/settings/voice",
+    searchTerms: [msg("speech voice dictation spelling correction composer")],
+  },
+  {
     id: "speech-post-processing-model",
     title: msg("Cleanup model"),
     to: "/settings/voice",

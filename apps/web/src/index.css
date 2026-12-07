@@ -2586,6 +2586,27 @@ code {
   position: relative;
 }
 
+@keyframes composer-correction-flash {
+  from {
+    background-color: color-mix(in oklab, var(--primary) 28%, transparent);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+
+.composer-correction-flash {
+  animation: composer-correction-flash 700ms ease-out 1;
+  border-radius: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-correction-flash {
+    animation: none;
+    background-color: color-mix(in oklab, var(--primary) 18%, transparent);
+  }
+}
+
 /* Tiptap's injected base CSS disables ligatures; match sent messages.
    Chromium reshapes edited text from a reused prefix that assumes two
    characters of context, so long contextual runs (Fira Code's dots) vanish.
