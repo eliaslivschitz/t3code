@@ -17,6 +17,7 @@ import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { projectFaviconUrlAtom } from "../../state/assets";
 import { environmentProjects } from "../../state/projects";
 import { resolveProjectIconGlyph } from "../../lib/projectIcon";
@@ -80,6 +81,22 @@ function ProjectWebView({
   toolbar?: Pick<AppBarProps, "menus" | "search"> | undefined;
   onAction: (action: ProjectPageAction) => void;
 }) {
+  return (
+    <SettingsScreen title={title} {...toolbar}>
+      <ProjectPageBody page={page} title={title} onAction={onAction} />
+    </SettingsScreen>
+  );
+}
+
+function ProjectPageBody({
+  page,
+  title,
+  onAction,
+}: {
+  page: ProjectPage;
+  title: string;
+  onAction: (action: ProjectPageAction) => void;
+}) {
   const locale = useLocale();
   const { themeId, themeAppearance, themeVariables, systemColorsActive, appearance } =
     useAppearancePreferences();
@@ -115,38 +132,96 @@ function ProjectWebView({
     if (documentReady.current) update();
   }, [update]);
   return (
-    <SettingsScreen title={title} {...toolbar}>
-      <WebView<object>
-        key={generation}
-        ref={ref}
-        source={source}
-        accessibilityLabel={title}
-        textZoom={Math.round(fontScale * 100)}
-        style={{ flex: 1, backgroundColor: theme.variables["--background"] }}
-        originWhitelist={["*"]}
-        allowFileAccess={false}
-        mixedContentMode="never"
-        javaScriptCanOpenWindowsAutomatically={false}
-        setSupportMultipleWindows={false}
-        onShouldStartLoadWithRequest={(request) => isProjectPageUrl(request.url)}
-        onLoadStart={() => {
-          documentReady.current = false;
-        }}
-        onRenderProcessGone={() => {
-          documentReady.current = false;
-          setGeneration(generation + 1);
-        }}
-        onMessage={(event) => {
-          if (!isProjectPageUrl(event.nativeEvent.url)) return;
-          const action = parseProjectPageAction(event.nativeEvent.data);
-          if (action?.kind === "ready") {
-            documentReady.current = true;
-            lastData.current = undefined;
-            update();
-          } else if (action && documentReady.current) onAction(action);
-        }}
-      />
-    </SettingsScreen>
+    <WebView<object>
+      key={generation}
+      ref={ref}
+      source={source}
+      accessibilityLabel={title}
+      textZoom={Math.round(fontScale * 100)}
+      style={{ flex: 1, backgroundColor: theme.variables["--background"] }}
+      originWhitelist={["*"]}
+      allowFileAccess={false}
+      mixedContentMode="never"
+      javaScriptCanOpenWindowsAutomatically={false}
+      setSupportMultipleWindows={false}
+      onShouldStartLoadWithRequest={(request) => isProjectPageUrl(request.url)}
+      onLoadStart={() => {
+        documentReady.current = false;
+      }}
+      onRenderProcessGone={() => {
+        documentReady.current = false;
+        setGeneration(generation + 1);
+      }}
+      onMessage={(event) => {
+        if (!isProjectPageUrl(event.nativeEvent.url)) return;
+        const action = parseProjectPageAction(event.nativeEvent.data);
+        if (action?.kind === "ready") {
+          documentReady.current = true;
+          lastData.current = undefined;
+          update();
+        } else if (action && documentReady.current) onAction(action);
+      }}
+    />
+  );
+}
+
+function useDirectoryCard() {
+  const icons = useAtomValue(projectDirectoryIcons);
+  const activity = projectDirectoryActivity(useQuietThreadShells());
+  return (project: EnvironmentProject) => {
+    const key = scopedProjectKey(scopeProjectRef(project.environmentId, project.id));
+    return {
+      ...(activity.get(key) ?? { threadCount: 0, activeCount: 0, lastActiveAt: null }),
+      ...icons.get(key),
+      id: project.id,
+      title: project.title,
+      workspaceRoot: project.workspaceRoot,
+      createdAt: project.createdAt,
+      archivedAt: project.archivedAt ?? null,
+    };
+  };
+}
+
+export function ProjectPickerDirectory({
+  rows,
+  onSelect,
+  disabled,
+}: {
+  readonly rows: ReadonlyArray<{
+    readonly project: EnvironmentProject;
+    readonly title: string;
+    readonly environmentLabel: string;
+  }>;
+  readonly onSelect: (project: EnvironmentProject) => void;
+  readonly disabled: boolean;
+}) {
+  const gt = useGT();
+  const labels = projectDashboardLabels(useMessages());
+  const card = useDirectoryCard();
+  return (
+    <ProjectPageBody
+      title={gt`Choose project`}
+      page={{
+        kind: "picker",
+        disabled,
+        content: {
+          labels,
+          rows: rows.map(({ project, title, environmentLabel }) => ({
+            project: { ...card(project), title },
+            environmentId: project.environmentId,
+            description: `${environmentLabel} · ${project.workspaceRoot}`,
+          })),
+        },
+      }}
+      onAction={(action) => {
+        if (disabled || action.kind !== "project") return;
+        const target = rows.find(
+          ({ project }) =>
+            project.environmentId === action.environmentId && project.id === action.projectId,
+        );
+        if (target) onSelect(target.project);
+      }}
+    />
   );
 }
 
@@ -157,25 +232,13 @@ export function ProjectDirectoryScreen() {
   const navigation = useNavigation();
   const projects = useProjects();
   const { environments, state } = useWorkspaceState();
-  const icons = useAtomValue(projectDirectoryIcons);
-  const activity = projectDirectoryActivity(useQuietThreadShells());
+  const card = useDirectoryCard();
   const groups = new Map<
     string,
     {
       environmentId: string;
       label: string;
-      projects: {
-        threadCount: number;
-        lastActiveAt: string | null;
-        activeCount: number;
-        iconDataUrl?: string | null;
-        iconText?: string | null;
-        id: string;
-        title: string;
-        workspaceRoot: string;
-        createdAt: string;
-        archivedAt: string | null;
-      }[];
+      projects: ReturnType<typeof card>[];
     }
   >();
   for (const project of projects) {
@@ -190,16 +253,7 @@ export function ProjectDirectoryScreen() {
       };
       groups.set(project.environmentId, group);
     }
-    const key = scopedProjectKey(scopeProjectRef(project.environmentId, project.id));
-    group.projects.push({
-      ...(activity.get(key) ?? { threadCount: 0, activeCount: 0, lastActiveAt: null }),
-      ...icons.get(key),
-      id: project.id,
-      title: project.title,
-      workspaceRoot: project.workspaceRoot,
-      createdAt: project.createdAt,
-      archivedAt: project.archivedAt ?? null,
-    });
+    group.projects.push(card(project));
   }
   const page: ProjectPage = {
     kind: "directory",

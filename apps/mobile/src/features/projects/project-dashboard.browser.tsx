@@ -2,6 +2,7 @@ import { createRoot } from "react-dom/client";
 import {
   ProjectDashboardDom,
   ProjectDirectoryDom,
+  ProjectDirectoryBoard,
   type DomLink,
 } from "@t3tools/project-dashboard-dom";
 import "@t3tools/project-dashboard-dom/style.css";
@@ -40,6 +41,27 @@ window.updateProjectPage = ({ page, theme, fontSize, locale, bottomInset }, data
     element.style.setProperty(name, value);
   if (page.kind === "directory") {
     root.render(<ProjectDirectoryDom {...page.content} renderLink={link} />);
+    return;
+  }
+  if (page.kind === "picker") {
+    root.render(
+      <div className="t3-projects pd-directory">
+        <ProjectDirectoryBoard
+          {...page.content}
+          locale={locale}
+          renderLink={(target, children, className) => (
+            <button
+              type="button"
+              className={className}
+              disabled={page.disabled}
+              onClick={() => send(target)}
+            >
+              {children}
+            </button>
+          )}
+        />
+      </div>,
+    );
     return;
   }
   const preview = page.preview;

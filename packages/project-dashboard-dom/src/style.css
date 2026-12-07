@@ -785,6 +785,14 @@
   color: inherit;
   background: transparent;
 }
+.pd-destination {
+  color: var(--pd-muted);
+  overflow-wrap: anywhere;
+}
+.pd-board .pd-project-link:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
 .pd-tile-title {
   font-size: 1.1rem;
   font-weight: 620;
