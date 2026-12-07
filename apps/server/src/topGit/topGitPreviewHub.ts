@@ -155,7 +155,12 @@ export function peekActiveTopGitIntakePreview(
   previewId: string,
   threadId: string,
 ):
-  | { readonly status: "active"; readonly sourceEventId: string; readonly root: string | null }
+  | {
+      readonly status: "active";
+      readonly sourceEventId: string;
+      readonly root: string | null;
+      readonly phase: TopGitIntakePreviewEvent["phase"];
+    }
   | { readonly status: "missing" }
   | { readonly status: "thread-mismatch" } {
   const active = activePreviews.get(previewId);
@@ -169,6 +174,7 @@ export function peekActiveTopGitIntakePreview(
     status: "active",
     sourceEventId: active.sourceEventId,
     root: activePreviewRoots.get(previewId) ?? null,
+    phase: active.phase,
   };
 }
 

@@ -259,34 +259,38 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
       if (peeked.status === "active") {
         // Set the lock-free cancellation flag immediately so in-flight routing observes it right away.
         markTopGitIntakePreviewCancelled(input.previewId);
-        let topGitRoot = peeked.root?.trim() ?? "";
-        if (topGitRoot.length === 0) {
-          const settingsOpt = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
-          if (Option.isSome(settingsOpt)) {
-            const settings = yield* settingsOpt.value.getSettings.pipe(
+        // Only mark terminal chat-only immediately during pre-routing triage; during active
+        // routing a child launch may already be committed, so let triage finish or replay reconcile it.
+        if (peeked.phase !== "routing") {
+          let topGitRoot = peeked.root?.trim() ?? "";
+          if (topGitRoot.length === 0) {
+            const settingsOpt = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+            if (Option.isSome(settingsOpt)) {
+              const settings = yield* settingsOpt.value.getSettings.pipe(
+                Effect.tapError(() =>
+                  Effect.sync(() => unmarkTopGitIntakePreviewCancelled(input.previewId)),
+                ),
+                Effect.mapError((cause) => toGraphError(cause, "Failed to read Top Git settings.")),
+              );
+              topGitRoot = settings.topGit.path.trim();
+            }
+          }
+          if (topGitRoot.length > 0) {
+            yield* Effect.tryPromise({
+              try: () =>
+                markTopGitIntakeEventDone({
+                  root: topGitRoot,
+                  sourceEventId: peeked.sourceEventId,
+                  outcome: { action: "chat-only", confidence: 0 },
+                  now,
+                }),
+              catch: (cause) => toGraphError(cause, "Failed to persist routing cancellation."),
+            }).pipe(
               Effect.tapError(() =>
                 Effect.sync(() => unmarkTopGitIntakePreviewCancelled(input.previewId)),
               ),
-              Effect.mapError((cause) => toGraphError(cause, "Failed to read Top Git settings.")),
             );
-            topGitRoot = settings.topGit.path.trim();
           }
-        }
-        if (topGitRoot.length > 0) {
-          yield* Effect.tryPromise({
-            try: () =>
-              markTopGitIntakeEventDone({
-                root: topGitRoot,
-                sourceEventId: peeked.sourceEventId,
-                outcome: { action: "chat-only", confidence: 0 },
-                now,
-              }),
-            catch: (cause) => toGraphError(cause, "Failed to persist routing cancellation."),
-          }).pipe(
-            Effect.tapError(() =>
-              Effect.sync(() => unmarkTopGitIntakePreviewCancelled(input.previewId)),
-            ),
-          );
         }
         cancelActiveTopGitIntakePreview(input.previewId, input.threadId, now);
         return {

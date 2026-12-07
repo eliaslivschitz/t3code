@@ -241,9 +241,16 @@ function formatSuggestionReason(reason: string, s: ThreadGraphDomStrings): strin
   if (reason.startsWith("Both touch ")) {
     return `${s.suggestionBothTouchPrefix} ${reason.slice("Both touch ".length)}`;
   }
-  const branchMatch = /^Active on the same branch \((.+)\)$/.exec(reason);
+  if (reason.startsWith("Touches ")) {
+    return `${s.suggestionBothTouchPrefix} ${reason.slice("Touches ".length)}`;
+  }
+  const branchMatch =
+    /^Active on the same branch \((.+)\)$/.exec(reason) ?? /^Same branch \((.+)\)$/.exec(reason);
   if (branchMatch?.[1]) {
     return `${s.suggestionSameBranchPrefix} ${branchMatch[1]}`;
+  }
+  if (reason.startsWith("Shared Top Git task ")) {
+    return `${s.layerGit}: ${reason.slice("Shared Top Git task ".length)}`;
   }
   if (reason === "Sharing the same worktree") {
     return s.suggestionSameWorktree;
@@ -253,6 +260,12 @@ function formatSuggestionReason(reason: string, s: ThreadGraphDomStrings): strin
   }
   if (reason === "Overlapping topic keywords") {
     return s.suggestionOverlappingKeywords;
+  }
+  if (reason === "Forked from parent thread") {
+    return s.edgeSplitFromOut;
+  }
+  if (reason === "Delegated subagent thread") {
+    return s.layerSubagents;
   }
   return reason;
 }

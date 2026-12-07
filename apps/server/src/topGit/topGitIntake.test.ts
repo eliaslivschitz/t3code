@@ -15,6 +15,7 @@ import {
 import {
   extractCandidateSplitTopics,
   listPendingTopGitIntake,
+  makeTopGitPreviewId,
   markTopGitIntakeEventDone,
   replayPendingTopGitIntake,
   restorePendingTopGitConfirmations,
@@ -734,7 +735,7 @@ describe("topGitIntake", () => {
         },
         ask: async () => {
           const cancelled = cancelActiveTopGitIntakePreview(
-            "preview-evt-dismiss-triaging",
+            makeTopGitPreviewId(temp.root, "evt-dismiss-triaging"),
             "t-dismiss",
             "2026-12-07T10:11:46Z",
           );
@@ -856,7 +857,7 @@ describe("topGitIntake", () => {
             if (isCancelled()) break;
             cancelledCalls.push(topic.id);
             cancelActiveTopGitIntakePreview(
-              "preview-evt-cancel-mid-routing",
+              makeTopGitPreviewId(temp.root, "evt-cancel-mid-routing"),
               "t-cancel-mid",
               "2026-12-07T10:13:01Z",
             );
@@ -868,6 +869,16 @@ describe("topGitIntake", () => {
       });
       assert.deepStrictEqual(cancelledCalls, ["topic-1"]);
       assert.strictEqual(cancelledAutoSplit.action, "chat-only");
+
+      // E. Two repositories produce distinct previewIds for the same sourceEventId so cancellation never leaks across roots.
+      const otherTemp = makeTempRoot();
+      try {
+        const previewA = makeTopGitPreviewId(temp.root, "evt-shared-id");
+        const previewB = makeTopGitPreviewId(otherTemp.root, "evt-shared-id");
+        assert.notStrictEqual(previewA, previewB);
+      } finally {
+        otherTemp.dispose();
+      }
     } finally {
       unsubscribe();
       clearTopGitPreviewHubForTests();

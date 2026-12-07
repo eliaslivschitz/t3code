@@ -20,11 +20,13 @@ import {
 import { confirmTopGitIntakeSplit } from "./topGitGraphService.ts";
 import {
   clearTopGitPreviewHubForTests,
+  isTopGitIntakePreviewCancelled,
   listActiveTopGitIntakePreviews,
   publishTopGitIntakePreview,
   registerPendingTopGitSplit,
   subscribeTopGitIntakePreviews,
 } from "./topGitPreviewHub.ts";
+import { markTopGitIntakeEventDone } from "./topGitIntake.ts";
 import { createTopGitTask, deriveConciseTopGitTitle } from "./topGitTasks.ts";
 
 const tempDirs: string[] = [];
@@ -533,6 +535,55 @@ describe("topGitGraph", () => {
           expect(sentSteers).toHaveLength(1);
           expect(sentSteers[0]?.mode).toBe("auto");
           expect(sentSteers[0]?.text).toContain("Child task");
+
+          // Dismissing an active routing preview cancels in-memory without writing terminal chat-only to the queue.
+          publishTopGitIntakePreview(
+            {
+              previewId: "preview-routing-cancel",
+              threadId: ThreadId.make("thread-routing"),
+              sourceEventId: "evt-routing-cancel",
+              phase: "routing",
+              requiresConfirm: false,
+              questions: [],
+              topics: [],
+              summary: "Routing...",
+              updatedAt: "2026-12-07T10:08:00.000Z",
+            },
+            root,
+          );
+          const dismissedRouting = yield* confirmTopGitIntakeSplit({
+            previewId: "preview-routing-cancel",
+            threadId: ThreadId.make("thread-routing"),
+            action: "dismiss",
+          }).pipe(Effect.provide(mockLayer));
+          expect(dismissedRouting.action).toBe("dismiss");
+          expect(isTopGitIntakePreviewCancelled("preview-routing-cancel")).toBe(true);
+          const queuePath = NodePath.join(root, ".git", "top-git-intake-queue.json");
+          const queueAfterRoutingDismiss = NodeFS.existsSync(queuePath)
+            ? (JSON.parse(NodeFS.readFileSync(queuePath, "utf8")) as Record<string, unknown>)
+            : {};
+          expect(queueAfterRoutingDismiss["evt-routing-cancel"]).toBeUndefined();
+          // Ensure markTopGitIntakeEventDone still works when triage reconciles later.
+          yield* Effect.promise(() =>
+            markTopGitIntakeEventDone({
+              root,
+              sourceEventId: "evt-routing-cancel",
+              outcome: {
+                action: "split",
+                decisionId: "dec-routing-cancel",
+                confidence: 0.92,
+                createdThreadIds: ["child-1"],
+                createdTaskIds: ["T-99"],
+                createdEdgeIds: [],
+              },
+              now: "2026-12-07T10:08:05.000Z",
+            }),
+          );
+          const queueAfterReconcile = JSON.parse(NodeFS.readFileSync(queuePath, "utf8")) as Record<
+            string,
+            { readonly outcome?: { readonly action?: string } }
+          >;
+          expect(queueAfterReconcile["evt-routing-cancel"]?.outcome?.action).toBe("split");
         }).pipe(
           Effect.ensuring(
             Effect.sync(() => {

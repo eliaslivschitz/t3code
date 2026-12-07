@@ -134,7 +134,7 @@ const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGi
             const createdTaskIds: string[] = [];
             const createdEdgeIds: string[] = [];
             const splitOutSummaries: string[] = [];
-            const retainedSummaries: string[] = [];
+            const splitOutTopicIds = new Set<string>();
             const sourceShell =
               event.sourceThreadId !== null
                 ? await runWithServices(
@@ -206,6 +206,7 @@ const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGi
                 // then stop before launching any further topics if cancelled.
                 topicThreadId = launched.threadId;
                 createdThreadIds.push(launched.threadId);
+                splitOutTopicIds.add(topic.id);
                 splitOutSummaries.push(`- ${topic.title} (thread ${launched.threadId})`);
                 if (event.sourceThreadId !== null) {
                   const edge = linkTopGitThreads({
@@ -220,8 +221,6 @@ const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGi
                   });
                   createdEdgeIds.push(edge.id);
                 }
-              } else {
-                retainedSummaries.push(topic.title);
               }
               const createdTask = createTopGitTask({
                 root,
@@ -255,6 +254,10 @@ const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGi
                 createdEdgeIds.push(siblingEdge.id);
               }
             }
+            // Retain every topic that was never handed to a child (including topics skipped on cancel).
+            const retainedSummaries = topics
+              .filter((topic) => !splitOutTopicIds.has(topic.id))
+              .map((topic) => topic.title);
             if (
               splitOutSummaries.length > 0 &&
               sourceShell !== null &&
@@ -654,9 +657,11 @@ export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(functi
         (message.createdBy === undefined || message.createdBy === "user"),
     );
     const acceptedUserMessage =
-      (requestedMessageId !== undefined
+      requestedMessageId !== undefined
         ? userMessages.find((message) => message.id === requestedMessageId)
-        : undefined) ?? userMessages.findLast((message) => message.text.trim() === requestedText);
+        : userMessages[0]?.text.trim() === requestedText
+          ? userMessages[0]
+          : undefined;
     const acceptedText = (acceptedUserMessage?.text ?? "").trim();
     if (acceptedText.length === 0 || acceptedUserMessage === undefined) return;
     yield* scheduleTopGitMessageIntake({

@@ -381,6 +381,14 @@ function makeDecisionId(sourceEventId: string): string {
   return `dec-${digest}`;
 }
 
+export function makeTopGitPreviewId(root: string, sourceEventId: string): string {
+  const repoTag = NodeCrypto.createHash("sha256")
+    .update(NodePath.resolve(root).toLowerCase())
+    .digest("hex")
+    .slice(0, 8);
+  return `preview-${repoTag}-${sourceEventId}`;
+}
+
 function emitThreadPreview(
   root: string,
   event: TopGitIntakeEvent,
@@ -497,7 +505,7 @@ export async function triageTopGitEvent(input: {
     const candidateTopics = extractCandidateSplitTopics(event.text);
     const request = buildTriagePrompt(event, openTasks, candidateTopics);
     const signal = input.signal ?? new AbortController().signal;
-    const previewId = `preview-${event.sourceEventId}`;
+    const previewId = makeTopGitPreviewId(root, event.sourceEventId);
     const decisionId = makeDecisionId(event.sourceEventId);
 
     emitThreadPreview(root, event, {
