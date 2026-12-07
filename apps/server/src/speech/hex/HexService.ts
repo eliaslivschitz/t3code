@@ -30,6 +30,7 @@ const TRANSCRIBE_TIMEOUT_MS = 60_000;
 const RETRY_AFTER_MS = 15_000;
 const STATUS_WAIT_MS = 1_000;
 const RESTART_WAIT_MS = 1_500;
+const GPU_STOP_GRACE_MS = 6_000;
 const MAX_STARTS = 8;
 const MAX_LIVE_SESSIONS = 4;
 const LIVE_IDLE_MS = 95_000;
@@ -60,13 +61,14 @@ type RunningService = {
   readonly generation: number;
   readonly program: ResolvedHexProgram;
   readonly abort: AbortController;
+  readonly prepareAbort: AbortController;
   readonly children: NodeChildProcess.ChildProcessWithoutNullStreams[];
   readonly up: Promise<Route>;
   phase: Exclude<HexPhase, "idle" | "unavailable">;
   message: string;
   failedAt: number | null;
   catalog: ReadonlyArray<HexModelEntry>;
-  preparingGpu: boolean;
+  preparingGpu: Promise<void> | null;
 };
 
 type LiveEntry = {
@@ -116,7 +118,11 @@ const makeDefaultDeps = (platform: NodeJS.Platform): HexRuntimeDeps => ({
     }),
   fetch: globalThis.fetch,
   now: () => Date.now(),
-  wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  wait: (ms) =>
+    new Promise((resolve) => {
+      const timer = setTimeout(resolve, ms);
+      timer.unref?.();
+    }),
 });
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -473,19 +479,20 @@ export const makeHexService = Effect.fn("HexService.make")(function* (customDeps
     });
   };
 
-  const stopCurrentService = (waitForGpuLoad = false, bumpGeneration = true): Promise<void> => {
+  const stopCurrentService = (waitForGpuLoad = true, bumpGeneration = true): Promise<void> => {
     if (bumpGeneration) configGen += 1;
     const current = service;
     service = null;
     if (!current) return stoppingPrev;
     current.abort.abort(new Error("Hex was stopped."));
     const stopAll = async () => {
-      const children = [...current.children];
-      if (waitForGpuLoad && current.preparingGpu) {
-        // Let an in-progress GPU startup finish briefly so we do not leave an external GPU marker behind.
-        await Promise.race([current.up.catch(() => undefined), deps.wait(6_000)]);
+      const inFlightPrepare = current.preparingGpu;
+      if (waitForGpuLoad && inFlightPrepare && current.phase !== "downloading") {
+        // Wait briefly for in-flight GPU init to finish so Hex removes its gpu-start.pending marker.
+        await Promise.race([inFlightPrepare, deps.wait(GPU_STOP_GRACE_MS)]);
       }
-      await Promise.all(children.map(endChild));
+      current.prepareAbort.abort(new Error("Hex was stopped."));
+      await Promise.all([...current.children].map(endChild));
     };
     const nextStop = stoppingPrev.catch(() => undefined).then(stopAll);
     stoppingPrev = nextStop;
@@ -514,18 +521,20 @@ export const makeHexService = Effect.fn("HexService.make")(function* (customDeps
     waitPrev: Promise<void>,
   ): RunningService => {
     const abort = new AbortController();
+    const prepareAbort = new AbortController();
     const started: RunningService = {
       key,
       generation,
       program,
       abort,
+      prepareAbort,
       children: [],
       up: undefined as unknown as Promise<Route>,
       phase: "starting",
       message: "Starting Hex…",
       failedAt: null,
       catalog: [],
-      preparingGpu: false,
+      preparingGpu: null,
     };
     let stderr = "";
     const serviceSignal = AbortSignal.any([abort.signal, lifetime.signal]);
@@ -570,17 +579,23 @@ export const makeHexService = Effect.fn("HexService.make")(function* (customDeps
         const hex = up?.hex ?? launch();
         const api = up?.api ?? (await handshake(hex.child));
         up = undefined;
-        started.preparingGpu = true;
-        const preparing = prepare(api, model, language, serviceSignal, (phase, text) => {
+        const preparing = prepare(api, model, language, prepareAbort.signal, (phase, text) => {
           started.phase = phase;
           started.message = text;
         });
-        preparing.catch(() => {});
+        const preparingDone = preparing.catch(() => undefined);
+        started.preparingGpu = preparingDone;
         try {
           await Promise.race([preparing, hex.onCpu]);
         } catch (error) {
-          started.preparingGpu = false;
-          if ((error as { code?: unknown }).code !== "download-failed" || starts >= MAX_STARTS) {
+          if (started.preparingGpu === preparingDone) started.preparingGpu = null;
+          if (
+            service !== started ||
+            closing ||
+            serviceSignal.aborted ||
+            (error as { code?: unknown }).code !== "download-failed" ||
+            starts >= MAX_STARTS
+          ) {
             throw error;
           }
           await deps.wait(RESTART_WAIT_MS * (0.5 + Math.random()));
@@ -590,7 +605,10 @@ export const makeHexService = Effect.fn("HexService.make")(function* (customDeps
           up = { hex, api };
           continue;
         }
-        started.preparingGpu = false;
+        if (started.preparingGpu === preparingDone) started.preparingGpu = null;
+        if (service !== started || closing || serviceSignal.aborted) {
+          throw new Error("Hex was stopped.");
+        }
         const mark = hex.mark();
         if (mark === undefined) return { ...api, model, language };
 
@@ -642,9 +660,11 @@ export const makeHexService = Effect.fn("HexService.make")(function* (customDeps
         started.message = gone
           ? `Hex stopped while starting (exit ${gone.exitCode})${lastLine(stderr)}`
           : errorMessage(error);
-        started.children.forEach((child) => {
-          void endChild(child);
-        });
+        if (service === started) {
+          started.children.forEach((child) => {
+            void endChild(child);
+          });
+        }
         throw new Error(started.message);
       },
     );
@@ -673,7 +693,7 @@ export const makeHexService = Effect.fn("HexService.make")(function* (customDeps
       for (const entry of lives.values()) entry.closed = true;
       lives.clear();
     }
-    const prevStop = stopCurrentService(false, false);
+    const prevStop = stopCurrentService(true, false);
     service = startService(key, configGen, program, selection, prevStop);
     return service;
   };
@@ -762,7 +782,7 @@ export const makeHexService = Effect.fn("HexService.make")(function* (customDeps
         if (next.speechEngine !== "hex") {
           for (const entry of lives.values()) entry.closed = true;
           lives.clear();
-          void stopCurrentService(false);
+          void stopCurrentService(true);
           return;
         }
         if (!service) {
@@ -775,7 +795,7 @@ export const makeHexService = Effect.fn("HexService.make")(function* (customDeps
         if (nextKey !== service.key) {
           for (const entry of lives.values()) entry.closed = true;
           lives.clear();
-          void stopCurrentService(false, true);
+          void stopCurrentService(true, true);
         }
       }),
     ),

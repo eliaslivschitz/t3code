@@ -6,7 +6,10 @@ import { it as effectIt } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { describe, expect, it } from "vite-plus/test";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Scope from "effect/Scope";
 
 import * as ServerSettings from "../../serverSettings.ts";
 import { chooseHexModels, HexService, makeHexService, parseHexHandshake } from "./HexService.ts";
@@ -44,24 +47,24 @@ function fakeChild(options: {
   let signalCode: NodeJS.Signals | null = null;
   let killed = false;
 
-  const child = Object.assign(emitter, {
-    stdout,
-    stderr,
-    stdin,
-    get exitCode() {
-      return exitCode;
+  const child = Object.defineProperties(
+    Object.assign(emitter, {
+      stdout,
+      stderr,
+      stdin,
+      kill: () => {
+        killed = true;
+        signalCode = "SIGTERM";
+        emitter.emit("exit", null, "SIGTERM");
+        return true;
+      },
+      killed: () => killed,
+    }),
+    {
+      exitCode: { get: () => exitCode, enumerable: true },
+      signalCode: { get: () => signalCode, enumerable: true },
     },
-    get signalCode() {
-      return signalCode;
-    },
-    kill: () => {
-      killed = true;
-      signalCode = "SIGTERM";
-      emitter.emit("exit", null, "SIGTERM");
-      return true;
-    },
-    killed: () => killed,
-  }) as unknown as NodeChildProcess.ChildProcessWithoutNullStreams & {
+  ) as unknown as NodeChildProcess.ChildProcessWithoutNullStreams & {
     readonly killed: () => boolean;
   };
 
@@ -383,5 +386,120 @@ describe("HexService (Effect integration with mocked Hex processes)", () => {
         }),
       );
     },
+  );
+
+  effectIt.effect(
+    "waits for in-flight GPU model preparation to finish before closing Hex on shutdown",
+    () =>
+      Effect.gen(function* () {
+        const encoder = new TextEncoder();
+        const state: {
+          spawnCount: number;
+          child: ReturnType<typeof fakeChild> | null;
+          prepareController: ReadableStreamDefaultController<Uint8Array> | null;
+          prepareSignal: AbortSignal | null;
+        } = {
+          spawnCount: 0,
+          child: null,
+          prepareController: null,
+          prepareSignal: null,
+        };
+        let prepareStartedResolve!: () => void;
+        const prepareStarted = new Promise<void>((resolve) => {
+          prepareStartedResolve = resolve;
+        });
+        let graceWaitStartedResolve!: () => void;
+        const graceWaitStarted = new Promise<void>((resolve) => {
+          graceWaitStartedResolve = resolve;
+        });
+
+        const scope = yield* Scope.make();
+        const hex = yield* makeHexService({
+          resolveProgram: () => ({ path: "C:\\fake\\hex.exe", version: "3.4.0" }),
+          spawn: () => {
+            state.spawnCount += 1;
+            state.child = fakeChild({ port: 43000 + state.spawnCount });
+            return state.child;
+          },
+          fetch: async (input, init) => {
+            const url = new URL(String(input));
+            if (url.pathname === "/models") {
+              return new Response(
+                JSON.stringify([
+                  { id: "ivrit_whisper_large_v3_turbo", languages: ["he"] },
+                  { id: "whisper_large_v3_turbo", languages: ["auto", "en", "he"] },
+                ]),
+                { status: 200, headers: { "content-type": "application/json" } },
+              );
+            }
+            if (url.pathname.endsWith("/prepare")) {
+              state.prepareSignal = init?.signal ?? null;
+              const body = new ReadableStream<Uint8Array>({
+                start(controller) {
+                  state.prepareController = controller;
+                  controller.enqueue(encoder.encode('data: {"type":"loading"}\n\n'));
+                  prepareStartedResolve();
+                },
+              });
+              return new Response(body, {
+                status: 200,
+                headers: { "content-type": "text/event-stream" },
+              });
+            }
+            return new Response("not found", { status: 404 });
+          },
+          now: () => FIXED_NOW,
+          wait: async (ms) => {
+            if (ms >= 6_000) {
+              graceWaitStartedResolve();
+              await new Promise<void>(() => {});
+            }
+          },
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(HostProcess.Platform, "win32"),
+              ServerSettings.layerTest({
+                speechEngine: "hex",
+                hexOtherModelEnabled: true,
+              }),
+            ),
+          ),
+          Scope.provide(scope),
+        );
+
+        // Kick off service startup via status and wait until Hex is mid-GPU-load.
+        yield* hex.status;
+        yield* Effect.promise(() => prepareStarted);
+        expect(state.spawnCount).toBe(1);
+        expect(state.child?.exitCode).toBeNull();
+
+        // Begin shutdown while GPU init is in-flight.
+        let closed = false;
+        const closeFiber = yield* Effect.forkChild(
+          Scope.close(scope, Exit.void).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                closed = true;
+              }),
+            ),
+          ),
+        );
+
+        // Wait until shutdown enters the GPU grace wait: Hex must NOT be aborted or closed mid-GPU-init.
+        yield* Effect.promise(() => graceWaitStarted);
+        expect(closed).toBe(false);
+        expect(state.prepareSignal?.aborted).toBe(false);
+        expect(state.child?.exitCode).toBeNull();
+
+        // Finish GPU init: Hex removes its marker, then T3 Code closes the child cleanly without spawning a detector.
+        state.prepareController!.enqueue(encoder.encode('data: {"type":"ok"}\n\n'));
+        state.prepareController!.close();
+        yield* Fiber.join(closeFiber);
+
+        expect(closed).toBe(true);
+        expect(state.spawnCount).toBe(1);
+        expect(state.child?.exitCode).toBe(0);
+      }),
   );
 });
