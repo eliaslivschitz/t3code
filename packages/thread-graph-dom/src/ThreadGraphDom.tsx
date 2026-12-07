@@ -75,10 +75,12 @@ export interface ThreadGraphDomStrings {
   readonly taskStateClosed: string;
   readonly taskStateMerged: string;
   readonly suggestionBothTouchPrefix: string;
+  readonly suggestionActiveSameBranchPrefix: string;
   readonly suggestionSameBranchPrefix: string;
   readonly suggestionSameWorktree: string;
   readonly suggestionSimilarTopicPrefix: string;
   readonly suggestionOverlappingKeywords: string;
+  readonly reasonTouchesPrefix: string;
   readonly reasonSharedTaskPrefix: string;
   readonly reasonForkedFromParent: string;
   readonly reasonDelegatedSubagent: string;
@@ -149,10 +151,12 @@ export const DEFAULT_THREAD_GRAPH_STRINGS: ThreadGraphDomStrings = {
   taskStateClosed: "Closed",
   taskStateMerged: "Merged",
   suggestionBothTouchPrefix: "Both touch",
+  suggestionActiveSameBranchPrefix: "Active on the same branch:",
   suggestionSameBranchPrefix: "Same branch:",
   suggestionSameWorktree: "Sharing the same worktree",
   suggestionSimilarTopicPrefix: "Similar topic in",
   suggestionOverlappingKeywords: "Overlapping topic keywords",
+  reasonTouchesPrefix: "Touches",
   reasonSharedTaskPrefix: "Shared Top Git task",
   reasonForkedFromParent: "Forked from parent thread",
   reasonDelegatedSubagent: "Delegated subagent thread",
@@ -254,12 +258,15 @@ function formatSuggestionReason(reason: string, s: ThreadGraphDomStrings): strin
     return `${s.suggestionBothTouchPrefix} ${reason.slice("Both touch ".length)}`;
   }
   if (reason.startsWith("Touches ")) {
-    return `${s.suggestionBothTouchPrefix} ${reason.slice("Touches ".length)}`;
+    return `${s.reasonTouchesPrefix} ${reason.slice("Touches ".length)}`;
   }
-  const branchMatch =
-    /^Active on the same branch \((.+)\)$/.exec(reason) ?? /^Same branch \((.+)\)$/.exec(reason);
-  if (branchMatch?.[1]) {
-    return `${s.suggestionSameBranchPrefix} ${branchMatch[1]}`;
+  const activeBranchMatch = /^Active on the same branch \((.+)\)$/.exec(reason);
+  if (activeBranchMatch?.[1]) {
+    return `${s.suggestionActiveSameBranchPrefix} ${activeBranchMatch[1]}`;
+  }
+  const sameBranchMatch = /^Same branch \((.+)\)$/.exec(reason);
+  if (sameBranchMatch?.[1]) {
+    return `${s.suggestionSameBranchPrefix} ${sameBranchMatch[1]}`;
   }
   if (reason.startsWith("Shared Top Git task ")) {
     return `${s.reasonSharedTaskPrefix} ${reason.slice("Shared Top Git task ".length)}`;

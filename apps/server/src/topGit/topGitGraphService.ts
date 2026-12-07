@@ -482,6 +482,7 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
       }
     }
 
+    const commandKey = pending.commandKey ?? pending.previewId;
     const createdThreadIds: ThreadId[] = [];
     const createdTaskIds: string[] = [];
     const createdEdgeIds: string[] = [];
@@ -531,7 +532,7 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
         }
         const launched = yield* launcher
           .launch({
-            commandId: CommandId.make(`topgit-split:${pending.previewId}:${topic.id}`),
+            commandId: CommandId.make(`topgit-split:${commandKey}:${topic.id}`),
             projectId: sourceShell.projectId,
             title: topic.title,
             titleRenamed: true,
@@ -617,7 +618,7 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
       sourceShellOption.value.archivedAt === null
     ) {
       const sourceShell = sourceShellOption.value;
-      const steerCommandId = CommandId.make(`topgit-split-steer:${pending.previewId}`);
+      const steerCommandId = CommandId.make(`topgit-split-steer:${commandKey}`);
       const locationNote = usedIsolatedWorktrees ? " in their own worktrees" : "";
       const steerText = [
         `[Top Git scope update] The following topic(s) were split into dedicated threads${locationNote}. Do NOT work on them in this thread:`,

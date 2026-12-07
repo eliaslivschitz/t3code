@@ -2,6 +2,7 @@ import type { TopGitIntakePreviewEvent, TopGitIntakeSplitTopic } from "@t3tools/
 
 export interface PendingTopGitSplitEntry {
   readonly previewId: string;
+  readonly commandKey?: string;
   readonly threadId: string;
   readonly sourceEventId: string;
   readonly root: string;

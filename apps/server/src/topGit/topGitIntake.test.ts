@@ -882,8 +882,13 @@ describe("topGitIntake", () => {
           makeTopGitPreviewId("C:/repos/repo-118076", "evt-1"),
         );
         assert.strictEqual(extractSourceEventIdFromPreviewId(previewA), "evt-shared-id");
+        assert.strictEqual(
+          extractSourceEventIdFromPreviewId("preview-12345678-1234-4123-8123-123456789abc"),
+          "12345678-1234-4123-8123-123456789abc",
+        );
 
-        // Mid-routing dismissal followed by failure clears the in-memory cancel flag so same-process retry can reconcile.
+        // Mid-routing dismissal followed by failure remembers only attempted topics so same-process
+        // retry reconciles committed work without launching dismissed topics.
         const retryPreviewId = makeTopGitPreviewId(temp.root, "evt-retry-after-routing-fail");
         let failedOnce = false;
         try {
@@ -924,7 +929,8 @@ describe("topGitIntake", () => {
                 },
               },
             }),
-            onAutoSplit: async () => {
+            onAutoSplit: async ({ topics, markTopicAttempted }) => {
+              markTopicAttempted(topics[0]!.id);
               cancelActiveTopGitIntakePreview(
                 retryPreviewId,
                 "t-retry-routing",
@@ -937,6 +943,7 @@ describe("topGitIntake", () => {
           failedOnce = true;
         }
         assert.strictEqual(failedOnce, true);
+        let seenReconcileIds: readonly string[] = [];
         const reconciled = await triageTopGitEvent({
           root: temp.root,
           event: {
@@ -974,13 +981,17 @@ describe("topGitIntake", () => {
               },
             },
           }),
-          onAutoSplit: async () => ({
-            createdThreadIds: ["child-reconciled"],
-            createdTaskIds: ["T-reconciled"],
-            createdEdgeIds: [],
-          }),
+          onAutoSplit: async ({ reconcileTopicIds }) => {
+            seenReconcileIds = reconcileTopicIds ? [...reconcileTopicIds] : [];
+            return {
+              createdThreadIds: ["child-reconciled"],
+              createdTaskIds: ["T-reconciled"],
+              createdEdgeIds: [],
+            };
+          },
         });
         assert.strictEqual(reconciled.action, "split");
+        assert.deepStrictEqual(seenReconcileIds, ["topic-1"]);
       } finally {
         otherTemp.dispose();
       }

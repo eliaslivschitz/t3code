@@ -127,7 +127,15 @@ const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGi
     const runWithServices = Effect.runPromiseWith(services);
     const onAutoSplit: TopGitAutoSplitHandler | undefined =
       Option.isSome(threadManagementOpt) && Option.isSome(threadLaunchOpt)
-        ? async ({ root, event, decisionId, topics, isCancelled }) => {
+        ? async ({
+            root,
+            event,
+            decisionId,
+            topics,
+            isCancelled,
+            markTopicAttempted,
+            reconcileTopicIds,
+          }) => {
             const tm = threadManagementOpt.value;
             const launcher = threadLaunchOpt.value;
             const createdThreadIds: string[] = [];
@@ -169,7 +177,11 @@ const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGi
             }
             let usedIsolatedWorktrees = false;
             for (const topic of topics) {
-              if (isCancelled()) break;
+              if (reconcileTopicIds !== undefined) {
+                if (!reconcileTopicIds.has(topic.id)) continue;
+              } else if (isCancelled()) {
+                break;
+              }
               let topicThreadId = event.sourceThreadId;
               if (topic.targetAction === "new-thread") {
                 if (sourceShell === null) {
@@ -184,6 +196,7 @@ const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGi
                 if (workspaceStrategy.type === "worktree") {
                   usedIsolatedWorktrees = true;
                 }
+                markTopicAttempted(topic.id);
                 const launched = await runWithServices(
                   launcher.launch({
                     commandId: CommandId.make(`topgit-split:${event.sourceEventId}:${topic.id}`),
@@ -238,7 +251,7 @@ const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGi
                 now: event.now,
               });
               createdTaskIds.push(createdTask.task.id);
-              if (isCancelled()) break;
+              if (reconcileTopicIds === undefined && isCancelled()) break;
             }
             for (let i = 0; i < createdThreadIds.length; i += 1) {
               for (let j = i + 1; j < createdThreadIds.length; j += 1) {

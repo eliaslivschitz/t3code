@@ -17,7 +17,6 @@ import {
   isTopGitIntakePreviewCancelled,
   publishTopGitIntakePreview,
   registerPendingTopGitSplit,
-  unmarkTopGitIntakePreviewCancelled,
 } from "./topGitPreviewHub.ts";
 import { ensureTopGitRepository, readTopGitTaskBranches } from "./topGitRepository.ts";
 import {
@@ -63,6 +62,8 @@ export interface TopGitAutoSplitInput {
   readonly decisionId: string;
   readonly topics: readonly TopGitIntakeSplitTopic[];
   readonly isCancelled: () => boolean;
+  readonly markTopicAttempted: (topicId: string) => void;
+  readonly reconcileTopicIds?: ReadonlySet<string> | undefined;
 }
 
 export interface TopGitAutoSplitResult {
@@ -119,6 +120,16 @@ interface StoredIntakeEntry {
 
 const MAX_DONE_QUEUE_ENTRIES = 500;
 const inFlightEventKeys = new Set<string>();
+const interruptedRoutingAttempts = new Map<string, Set<string>>();
+const pendingRoutingOutcomes = new Map<string, TopGitIntakeOutcome>();
+
+function recordBoundedMap<K, V>(map: Map<K, V>, key: K, value: V): void {
+  map.set(key, value);
+  if (map.size > MAX_DONE_QUEUE_ENTRIES) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+}
 
 function normalizeRepoRootKey(root: string): string {
   const resolved = NodePath.resolve(root);
@@ -181,7 +192,7 @@ function readQueue(root: string): Record<string, StoredIntakeEntry> {
 const queueLocks = new Map<string, Promise<unknown>>();
 
 function withIntakeLock<A>(root: string, fn: () => Promise<A>): Promise<A> {
-  const key = NodePath.resolve(root).toLowerCase();
+  const key = normalizeRepoRootKey(root);
   const prev = queueLocks.get(key) ?? Promise.resolve();
   const next = prev.then(fn, fn);
   // Swallow rejection on the internal queue chain so a single failure never becomes an unhandledRejection.
@@ -395,8 +406,6 @@ export function makeTopGitPreviewId(root: string, sourceEventId: string): string
 export function extractSourceEventIdFromPreviewId(previewId: string): string {
   const scopedMatch = /^preview-[0-9a-f]{64}-(.+)$/.exec(previewId);
   if (scopedMatch?.[1]) return scopedMatch[1];
-  const legacyShortMatch = /^preview-[0-9a-f]{8}-(.+)$/.exec(previewId);
-  if (legacyShortMatch?.[1]) return legacyShortMatch[1];
   return previewId.replace(/^preview-/, "");
 }
 
@@ -476,6 +485,7 @@ export async function triageTopGitEvent(input: {
           : undefined;
       const registered = registerPendingTopGitSplit({
         previewId: scopedPreviewId,
+        commandKey: storedOutcome.previewId,
         threadId: existing.event.sourceThreadId,
         sourceEventId: existing.event.sourceEventId,
         root,
@@ -492,6 +502,20 @@ export async function triageTopGitEvent(input: {
         publishTopGitIntakePreview(scopedPreviewEvent, root);
       }
       return { ...storedOutcome, previewId: scopedPreviewId };
+    }
+    const existingPendingOutcome = pendingRoutingOutcomes.get(
+      makeTopGitPreviewId(root, event.sourceEventId),
+    );
+    if (existingPendingOutcome !== undefined) {
+      queue[event.sourceEventId] = {
+        status: "done",
+        outcome: existingPendingOutcome,
+        updatedAt: event.now,
+      };
+      writeQueue(root, queue);
+      pendingRoutingOutcomes.delete(makeTopGitPreviewId(root, event.sourceEventId));
+      interruptedRoutingAttempts.delete(makeTopGitPreviewId(root, event.sourceEventId));
+      return existingPendingOutcome;
     }
     if (inFlightEventKeys.has(flightKey)) {
       return {
@@ -596,7 +620,11 @@ export async function triageTopGitEvent(input: {
       ) {
         return already.outcome;
       }
-      if (isTopGitIntakePreviewCancelled(previewId)) {
+      if (
+        isTopGitIntakePreviewCancelled(previewId) &&
+        !interruptedRoutingAttempts.has(previewId) &&
+        !pendingRoutingOutcomes.has(previewId)
+      ) {
         const cancelledOutcome: TopGitIntakeOutcome = { action: "chat-only", confidence: 0 };
         latestQueue[event.sourceEventId] = {
           status: "done",
@@ -665,7 +693,12 @@ export async function triageTopGitEvent(input: {
     let outcome: TopGitIntakeOutcome;
     let storedPreviewEvent: TopGitIntakePreviewEvent | undefined;
     let routingEntered = false;
+    const priorAttemptedTopics = interruptedRoutingAttempts.get(previewId);
+    const attemptedTopics = new Set<string>(priorAttemptedTopics);
     const isCancelled = () => isTopGitIntakePreviewCancelled(previewId);
+    const markTopicAttempted = (topicId: string) => {
+      attemptedTopics.add(topicId);
+    };
 
     // Run routing outside withIntakeLock so user dismissal can acquire the lock immediately.
     try {
@@ -676,6 +709,10 @@ export async function triageTopGitEvent(input: {
         splitConfidence >= AUTO_SPLIT_CONFIDENCE
       ) {
         routingEntered = true;
+        const reconcileTopicIds =
+          isCancelled() && priorAttemptedTopics !== undefined
+            ? new Set<string>(priorAttemptedTopics)
+            : undefined;
         emitThreadPreview(root, event, {
           previewId,
           decisionId,
@@ -695,11 +732,18 @@ export async function triageTopGitEvent(input: {
             decisionId,
             topics: resolvedTopics,
             isCancelled,
+            markTopicAttempted,
+            reconcileTopicIds,
           });
         } else {
           const createdTaskIds: string[] = [];
           for (const topic of resolvedTopics) {
-            if (isCancelled()) break;
+            if (reconcileTopicIds !== undefined) {
+              if (!reconcileTopicIds.has(topic.id)) continue;
+            } else if (isCancelled()) {
+              break;
+            }
+            markTopicAttempted(topic.id);
             const created = createTopGitTask({
               root,
               title: topic.title,
@@ -904,9 +948,10 @@ export async function triageTopGitEvent(input: {
         };
       }
     } catch (error) {
-      if (routingEntered) {
-        // Clear any in-memory mid-routing cancel flag so a same-process retry can reconcile already-launched children.
-        unmarkTopGitIntakePreviewCancelled(previewId);
+      if (routingEntered && isCancelled() && attemptedTopics.size > 0) {
+        // Keep the user's cancellation flag while remembering which topics already began launching
+        // so same-process replay reconciles only those topics and never launches dismissed ones.
+        recordBoundedMap(interruptedRoutingAttempts, previewId, new Set(attemptedTopics));
       }
       emitThreadPreview(root, event, {
         previewId,
@@ -920,30 +965,42 @@ export async function triageTopGitEvent(input: {
       throw error;
     }
 
-    return await withIntakeLock(root, async () => {
-      const latestQueue = readQueue(root);
-      if (outcome.action === "awaiting-confirm") {
-        const existingNow = latestQueue[event.sourceEventId];
-        if (existingNow?.status === "done" && existingNow.outcome !== undefined) {
-          return existingNow.outcome;
+    try {
+      const persisted = await withIntakeLock(root, async () => {
+        const latestQueue = readQueue(root);
+        if (outcome.action === "awaiting-confirm") {
+          const existingNow = latestQueue[event.sourceEventId];
+          if (existingNow?.status === "done" && existingNow.outcome !== undefined) {
+            return existingNow.outcome;
+          }
+          latestQueue[event.sourceEventId] = {
+            event,
+            status: "awaiting-confirm",
+            outcome,
+            ...(storedPreviewEvent ? { previewEvent: storedPreviewEvent } : {}),
+            updatedAt: event.now,
+          };
+        } else {
+          latestQueue[event.sourceEventId] = {
+            status: "done",
+            outcome,
+            updatedAt: event.now,
+          };
         }
-        latestQueue[event.sourceEventId] = {
-          event,
-          status: "awaiting-confirm",
-          outcome,
-          ...(storedPreviewEvent ? { previewEvent: storedPreviewEvent } : {}),
-          updatedAt: event.now,
-        };
-      } else {
-        latestQueue[event.sourceEventId] = {
-          status: "done",
-          outcome,
-          updatedAt: event.now,
-        };
+        writeQueue(root, latestQueue);
+        return outcome;
+      });
+      interruptedRoutingAttempts.delete(previewId);
+      pendingRoutingOutcomes.delete(previewId);
+      return persisted;
+    } catch (error) {
+      if (routingEntered && outcome.action === "split") {
+        // Preserve the completed split outcome in memory if queue persistence fails so same-process
+        // replay writes the real split outcome instead of falling back to chat-only.
+        recordBoundedMap(pendingRoutingOutcomes, previewId, outcome);
       }
-      writeQueue(root, latestQueue);
-      return outcome;
-    });
+      throw error;
+    }
   } finally {
     inFlightEventKeys.delete(flightKey);
   }
@@ -969,6 +1026,7 @@ export function restorePendingTopGitConfirmations(root: string): number {
         : undefined;
     const registered = registerPendingTopGitSplit({
       previewId: scopedPreviewId,
+      commandKey: entry.outcome.previewId,
       threadId: entry.event.sourceThreadId,
       sourceEventId: entry.event.sourceEventId,
       root,
