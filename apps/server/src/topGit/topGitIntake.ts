@@ -17,6 +17,7 @@ import {
   isTopGitIntakePreviewCancelled,
   publishTopGitIntakePreview,
   registerPendingTopGitSplit,
+  watchTopGitIntakePreviewCancel,
 } from "./topGitPreviewHub.ts";
 import { ensureTopGitRepository, readTopGitTaskBranches } from "./topGitRepository.ts";
 import {
@@ -63,7 +64,7 @@ export interface TopGitAutoSplitInput {
   readonly topics: readonly TopGitIntakeSplitTopic[];
   readonly isCancelled: () => boolean;
   readonly markTopicAttempted: (topicId: string) => void;
-  readonly reconcileTopicIds?: ReadonlySet<string> | undefined;
+  readonly priorAttemptedTopicIds: ReadonlySet<string>;
 }
 
 export interface TopGitAutoSplitResult {
@@ -143,8 +144,19 @@ function inFlightKey(root: string, sourceEventId: string): string {
   return `${normalizeRepoRootKey(root)}\0${sourceEventId}`;
 }
 
+function latestQueueTimestamp(queue: Record<string, StoredIntakeEntry>, fallback: string): string {
+  let latest = fallback;
+  for (const entry of Object.values(queue)) {
+    if (entry.updatedAt > latest) {
+      latest = entry.updatedAt;
+    }
+  }
+  return latest;
+}
+
 function pruneCompletedEntries(
   queue: Record<string, StoredIntakeEntry>,
+  preserveIds?: ReadonlySet<string>,
 ): Record<string, StoredIntakeEntry> {
   const next: Record<string, StoredIntakeEntry> = {};
   const doneEntries: Array<readonly [string, string]> = [];
@@ -164,11 +176,12 @@ function pruneCompletedEntries(
     return next;
   }
   doneEntries.sort((a, b) => a[1].localeCompare(b[1]));
-  const toDrop = doneEntries.length - MAX_DONE_QUEUE_ENTRIES;
-  for (let i = 0; i < toDrop; i += 1) {
+  let toDrop = doneEntries.length - MAX_DONE_QUEUE_ENTRIES;
+  for (let i = 0; i < doneEntries.length && toDrop > 0; i += 1) {
     const id = doneEntries[i]?.[0];
-    if (id !== undefined) {
+    if (id !== undefined && !(preserveIds?.has(id) ?? false)) {
       delete next[id];
+      toDrop -= 1;
     }
   }
   return next;
@@ -218,9 +231,13 @@ function isAutomatedVerifierThread(threadId: string | null): boolean {
   return threadId.startsWith("thread:delegated-task:");
 }
 
-function writeQueue(root: string, queue: Record<string, StoredIntakeEntry>): void {
+function writeQueue(
+  root: string,
+  queue: Record<string, StoredIntakeEntry>,
+  preserveIds?: ReadonlySet<string>,
+): void {
   ensureTopGitRepository(root);
-  const compacted = pruneCompletedEntries(queue);
+  const compacted = pruneCompletedEntries(queue, preserveIds);
   const filePath = intakeQueuePath(root);
   const tempPath = `${filePath}.${process.pid}.${NodeCrypto.randomBytes(4).toString("hex")}.tmp`;
   NodeFS.writeFileSync(tempPath, `${JSON.stringify(compacted, null, 2)}\n`);
@@ -512,9 +529,9 @@ export async function triageTopGitEvent(input: {
       queue[event.sourceEventId] = {
         status: "done",
         outcome: existingPendingOutcome,
-        updatedAt: event.now,
+        updatedAt: latestQueueTimestamp(queue, event.now),
       };
-      writeQueue(root, queue);
+      writeQueue(root, queue, new Set([event.sourceEventId]));
       pendingRoutingOutcomes.delete(scopedPreviewKey);
       interruptedRoutingPlans.delete(scopedPreviewKey);
       return existingPendingOutcome;
@@ -539,10 +556,15 @@ export async function triageTopGitEvent(input: {
     return cached;
   }
 
-  try {
-    const previewId = makeTopGitPreviewId(root, event.sourceEventId);
-    const savedPlan = interruptedRoutingPlans.get(previewId);
+  const previewId = makeTopGitPreviewId(root, event.sourceEventId);
+  const savedPlan = interruptedRoutingPlans.get(previewId);
+  let observedDismissed =
+    (savedPlan?.dismissed ?? false) || isTopGitIntakePreviewCancelled(previewId);
+  const unwatchCancel = watchTopGitIntakePreviewCancel(previewId, () => {
+    observedDismissed = true;
+  });
 
+  try {
     let decisionId: string;
     let routingChoice: string;
     let routingConfidence: number;
@@ -717,9 +739,15 @@ export async function triageTopGitEvent(input: {
     let outcome: TopGitIntakeOutcome;
     let storedPreviewEvent: TopGitIntakePreviewEvent | undefined;
     let routingEntered = false;
+    let emittedRoutingPreview = false;
+    const priorAttemptedTopicIds = new Set<string>(savedPlan?.attemptedTopicIds);
     const attemptedTopics = new Set<string>(savedPlan?.attemptedTopicIds);
-    const isCancelled = () =>
-      (savedPlan?.dismissed ?? false) || isTopGitIntakePreviewCancelled(previewId);
+    const isCancelled = () => {
+      if (isTopGitIntakePreviewCancelled(previewId)) {
+        observedDismissed = true;
+      }
+      return observedDismissed;
+    };
     const markTopicAttempted = (topicId: string) => {
       attemptedTopics.add(topicId);
     };
@@ -734,18 +762,19 @@ export async function triageTopGitEvent(input: {
           splitConfidence >= AUTO_SPLIT_CONFIDENCE)
       ) {
         routingEntered = true;
-        const reconcileTopicIds =
-          savedPlan?.dismissed === true ? new Set<string>(savedPlan.attemptedTopicIds) : undefined;
-        emitThreadPreview(root, event, {
-          previewId,
-          decisionId,
-          phase: "routing",
-          requiresConfirm: false,
-          confidence: splitConfidence,
-          questions: answeredQuestions,
-          topics: resolvedTopics,
-          summary: "High-confidence split detected. Routing topics now...",
-        });
+        if (!isCancelled()) {
+          emittedRoutingPreview = true;
+          emitThreadPreview(root, event, {
+            previewId,
+            decisionId,
+            phase: "routing",
+            requiresConfirm: false,
+            confidence: splitConfidence,
+            questions: answeredQuestions,
+            topics: resolvedTopics,
+            summary: "High-confidence split detected. Routing topics now...",
+          });
+        }
 
         let splitResult: TopGitAutoSplitResult;
         if (input.onAutoSplit !== undefined) {
@@ -756,15 +785,13 @@ export async function triageTopGitEvent(input: {
             topics: resolvedTopics,
             isCancelled,
             markTopicAttempted,
-            reconcileTopicIds,
+            priorAttemptedTopicIds,
           });
         } else {
           const createdTaskIds: string[] = [];
           for (const topic of resolvedTopics) {
-            if (reconcileTopicIds !== undefined) {
-              if (!reconcileTopicIds.has(topic.id)) continue;
-            } else if (isCancelled()) {
-              break;
+            if (isCancelled() && !priorAttemptedTopicIds.has(topic.id)) {
+              continue;
             }
             markTopicAttempted(topic.id);
             const created = createTopGitTask({
@@ -796,16 +823,18 @@ export async function triageTopGitEvent(input: {
         ) {
           outcome = { action: "chat-only", confidence: 0 };
         } else {
-          emitThreadPreview(root, event, {
-            previewId,
-            decisionId,
-            phase: "done",
-            requiresConfirm: false,
-            confidence: splitConfidence,
-            questions: answeredQuestions,
-            topics: resolvedTopics,
-            summary: null,
-          });
+          if (!isCancelled()) {
+            emitThreadPreview(root, event, {
+              previewId,
+              decisionId,
+              phase: "done",
+              requiresConfirm: false,
+              confidence: splitConfidence,
+              questions: answeredQuestions,
+              topics: resolvedTopics,
+              summary: null,
+            });
+          }
           outcome = {
             action: "split",
             decisionId,
@@ -983,15 +1012,17 @@ export async function triageTopGitEvent(input: {
           dismissed: isCancelled(),
         });
       }
-      emitThreadPreview(root, event, {
-        previewId,
-        decisionId,
-        phase: "dismissed",
-        requiresConfirm: false,
-        questions: [],
-        topics: [],
-        summary: null,
-      });
+      if (emittedRoutingPreview || savedPlan === undefined) {
+        emitThreadPreview(root, event, {
+          previewId,
+          decisionId,
+          phase: "dismissed",
+          requiresConfirm: false,
+          questions: [],
+          topics: [],
+          summary: null,
+        });
+      }
       throw error;
     }
 
@@ -1014,10 +1045,11 @@ export async function triageTopGitEvent(input: {
           latestQueue[event.sourceEventId] = {
             status: "done",
             outcome,
-            updatedAt: event.now,
+            updatedAt:
+              savedPlan !== undefined ? latestQueueTimestamp(latestQueue, event.now) : event.now,
           };
         }
-        writeQueue(root, latestQueue);
+        writeQueue(root, latestQueue, new Set([event.sourceEventId]));
         return outcome;
       });
       interruptedRoutingPlans.delete(previewId);
@@ -1032,6 +1064,7 @@ export async function triageTopGitEvent(input: {
       throw error;
     }
   } finally {
+    unwatchCancel();
     inFlightEventKeys.delete(flightKey);
   }
 }

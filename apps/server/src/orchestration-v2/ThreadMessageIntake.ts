@@ -134,7 +134,7 @@ const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGi
             topics,
             isCancelled,
             markTopicAttempted,
-            reconcileTopicIds,
+            priorAttemptedTopicIds,
           }) => {
             const tm = threadManagementOpt.value;
             const launcher = threadLaunchOpt.value;
@@ -177,10 +177,8 @@ const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGi
             }
             let usedIsolatedWorktrees = false;
             for (const topic of topics) {
-              if (reconcileTopicIds !== undefined) {
-                if (!reconcileTopicIds.has(topic.id)) continue;
-              } else if (isCancelled()) {
-                break;
+              if (isCancelled() && !priorAttemptedTopicIds.has(topic.id)) {
+                continue;
               }
               markTopicAttempted(topic.id);
               let topicThreadId = event.sourceThreadId;
@@ -251,7 +249,6 @@ const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGi
                 now: event.now,
               });
               createdTaskIds.push(createdTask.task.id);
-              if (reconcileTopicIds === undefined && isCancelled()) break;
             }
             for (let i = 0; i < createdThreadIds.length; i += 1) {
               for (let j = i + 1; j < createdThreadIds.length; j += 1) {

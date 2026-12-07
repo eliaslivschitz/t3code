@@ -37,13 +37,42 @@ const activePreviews = new Map<string, TopGitIntakePreviewEvent>();
 const activePreviewRoots = new Map<string, string>();
 const pendingSplits = new Map<string, TrackedPendingSplit>();
 const cancelledPreviews = new Set<string>();
+const cancelWatchers = new Map<string, Set<() => void>>();
 const listeners = new Set<(event: TopGitIntakePreviewEvent) => void>();
+
+export function watchTopGitIntakePreviewCancel(
+  previewId: string,
+  listener: () => void,
+): () => void {
+  let set = cancelWatchers.get(previewId);
+  if (set === undefined) {
+    set = new Set();
+    cancelWatchers.set(previewId, set);
+  }
+  set.add(listener);
+  return () => {
+    const current = cancelWatchers.get(previewId);
+    if (current === undefined) return;
+    current.delete(listener);
+    if (current.size === 0) cancelWatchers.delete(previewId);
+  };
+}
 
 export function markTopGitIntakePreviewCancelled(previewId: string): void {
   cancelledPreviews.add(previewId);
   if (cancelledPreviews.size > MAX_CANCELLED_PREVIEW_IDS) {
     const oldest = cancelledPreviews.values().next().value;
     if (oldest !== undefined) cancelledPreviews.delete(oldest);
+  }
+  const watchers = cancelWatchers.get(previewId);
+  if (watchers !== undefined) {
+    for (const watcher of watchers) {
+      try {
+        watcher();
+      } catch {
+        // Never let a single watcher failure block cancellation tracking.
+      }
+    }
   }
 }
 
@@ -216,5 +245,6 @@ export function clearTopGitPreviewHubForTests(): void {
   activePreviewRoots.clear();
   pendingSplits.clear();
   cancelledPreviews.clear();
+  cancelWatchers.clear();
   listeners.clear();
 }

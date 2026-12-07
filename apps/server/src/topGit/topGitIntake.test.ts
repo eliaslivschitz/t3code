@@ -937,6 +937,10 @@ describe("topGitIntake", () => {
                 "t-retry-routing",
                 "2026-12-07T10:14:01Z",
               );
+              // Evict the hub flag BEFORE the launch rejects to prove sticky in-flight latching.
+              for (let i = 0; i < 505; i += 1) {
+                markTopGitIntakePreviewCancelled(`preview-evict-in-flight-${i}`);
+              }
               throw new Error("simulated failure after child launch");
             },
           });
@@ -944,13 +948,28 @@ describe("topGitIntake", () => {
           failedOnce = true;
         }
         assert.strictEqual(failedOnce, true);
-        // Evict the original cancellation flag from the hub (>500 later dismissals) and prove
-        // replay still resumes the saved split plan without calling ask() and stays scoped to topic-1.
+        // Seed 505 newer completed entries so queue compaction would prune an un-freshened older timestamp.
+        const queueFilePath = NodePath.join(temp.root, ".git", "top-git-intake-queue.json");
+        const seededQueue = JSON.parse(NodeFS.readFileSync(queueFilePath, "utf8")) as Record<
+          string,
+          unknown
+        >;
         for (let i = 0; i < 505; i += 1) {
-          markTopGitIntakePreviewCancelled(`preview-evict-${i}`);
+          seededQueue[`evt-newer-${i}`] = {
+            status: "done",
+            outcome: { action: "chat-only", confidence: 0.99 },
+            updatedAt: `2026-12-08T10:00:${String(i % 60).padStart(2, "0")}.${String(i).padStart(3, "0")}Z`,
+          };
         }
+        NodeFS.writeFileSync(queueFilePath, `${JSON.stringify(seededQueue, null, 2)}\n`);
+
+        const replayPhases: string[] = [];
+        const unsubReplay = subscribeTopGitIntakePreviews((ev) => {
+          if (ev.previewId === retryPreviewId) replayPhases.push(ev.phase);
+        });
         let replayAskedEngine = false;
-        let seenReconcileIds: readonly string[] = [];
+        let seenPriorIds: readonly string[] = [];
+        let seenCancelledOnReplay = false;
         const reconciled = await triageTopGitEvent({
           root: temp.root,
           event: {
@@ -985,8 +1004,9 @@ describe("topGitIntake", () => {
               },
             };
           },
-          onAutoSplit: async ({ reconcileTopicIds }) => {
-            seenReconcileIds = reconcileTopicIds ? [...reconcileTopicIds] : [];
+          onAutoSplit: async ({ isCancelled, priorAttemptedTopicIds }) => {
+            seenCancelledOnReplay = isCancelled();
+            seenPriorIds = [...priorAttemptedTopicIds];
             return {
               createdThreadIds: ["child-reconciled"],
               createdTaskIds: ["T-reconciled"],
@@ -994,9 +1014,22 @@ describe("topGitIntake", () => {
             };
           },
         });
+        unsubReplay();
         assert.strictEqual(replayAskedEngine, false);
+        assert.strictEqual(seenCancelledOnReplay, true);
+        assert.deepStrictEqual(replayPhases, []);
         assert.strictEqual(reconciled.action, "split");
-        assert.deepStrictEqual(seenReconcileIds, ["topic-1"]);
+        assert.deepStrictEqual(seenPriorIds, ["topic-1"]);
+        // Verify the recovered outcome survived queue compaction despite 505 newer entries.
+        const persistedQueue = JSON.parse(NodeFS.readFileSync(queueFilePath, "utf8")) as Record<
+          string,
+          { readonly status?: string; readonly outcome?: { readonly action?: string } }
+        >;
+        assert.strictEqual(persistedQueue["evt-retry-after-routing-fail"]?.status, "done");
+        assert.strictEqual(
+          persistedQueue["evt-retry-after-routing-fail"]?.outcome?.action,
+          "split",
+        );
       } finally {
         otherTemp.dispose();
       }
