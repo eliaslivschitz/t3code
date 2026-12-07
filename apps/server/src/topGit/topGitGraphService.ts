@@ -4,11 +4,17 @@ import {
   ThreadId,
   TopGitGraphOperationError,
   type OrchestrationV2ThreadShell,
+  type TopGitClearIntakeHistoryResult,
   type TopGitConfirmSplitInput,
   type TopGitConfirmSplitResult,
+  type TopGitDryRunIntakeInput,
+  type TopGitDryRunIntakeResult,
   type TopGitGraphInput,
   type TopGitGraphSnapshot,
+  type TopGitIntakeHistoryInput,
+  type TopGitIntakeHistoryResult,
   type TopGitIntakePreviewEvent,
+  type TopGitIntakeSplitTopic,
   type TopGitLinkThreadsInput,
   type TopGitSubscribeIntakePreviewInput,
   type TopGitThreadEdge,
@@ -46,7 +52,14 @@ import {
   unmarkTopGitIntakePreviewCancelled,
 } from "./topGitPreviewHub.ts";
 import {
+  createTopGitDecisionClient,
+  readTopGitDecisionKeysFromEnv,
+} from "./topGitDecisionClient.ts";
+import {
+  clearTopGitIntakeHistory,
+  dryRunTopGitIntake,
   extractSourceEventIdFromPreviewId,
+  listTopGitIntakeHistory,
   markTopGitIntakeEventDone,
   restorePendingTopGitConfirmations,
 } from "./topGitIntake.ts";
@@ -286,6 +299,7 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
                   root: topGitRoot,
                   sourceEventId: peeked.sourceEventId,
                   outcome: { action: "chat-only", confidence: 0 },
+                  userAction: "dismissed",
                   now,
                 }),
               catch: (cause) => toGraphError(cause, "Failed to persist routing cancellation."),
@@ -343,6 +357,7 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
             root: pending.root,
             sourceEventId: pending.sourceEventId,
             outcome: { action: "chat-only", confidence: 0 },
+            userAction: "dismissed",
             now,
           }),
         catch: (cause) => toGraphError(cause, "Failed to update intake queue."),
@@ -403,6 +418,7 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
               kind: createdTask.task.kind,
               ...(pending.decisionId ? { decisionId: pending.decisionId } : {}),
             },
+            userAction: "kept-in-thread",
             now,
           }),
         catch: (cause) => toGraphError(cause, "Failed to mark intake event done."),
@@ -447,6 +463,13 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
     const threads = yield* ThreadManagement.ThreadManagementService;
     const launcher = yield* ThreadLaunch.ThreadLaunchService;
     const projectStoreOpt = yield* Effect.serviceOption(ProjectStore.ProjectStoreV2);
+    const settingsOpt = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+    const splitWorktrees = Option.isSome(settingsOpt)
+      ? yield* settingsOpt.value.getSettings.pipe(
+          Effect.map((settings) => settings.topGit.magicComposer.splitWorktrees),
+          Effect.orElseSucceed(() => true),
+        )
+      : true;
     const selectedSet =
       input.selectedTopicIds !== undefined ? new Set(input.selectedTopicIds) : null;
 
@@ -488,11 +511,17 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
     const createdEdgeIds: string[] = [];
     const splitOutSummaries: string[] = [];
     const retainedSummaries: string[] = [];
+    const resolvedTopicsForHistory: TopGitIntakeSplitTopic[] = [];
     let usedIsolatedWorktrees = false;
 
     for (const topic of pending.topics) {
       if (selectedSet !== null && !selectedSet.has(topic.id)) {
         retainedSummaries.push(topic.title);
+        resolvedTopicsForHistory.push({
+          ...topic,
+          targetAction: "stay",
+          targetThreadId: ThreadId.make(pending.threadId),
+        });
         continue;
       }
       if (topic.targetAction === "attach-task" && topic.targetTaskId) {
@@ -512,6 +541,10 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
           catch: (cause) => toGraphError(cause, "Failed to attach split topic to Top Git task."),
         });
         createdTaskIds.push(attached.task.id);
+        resolvedTopicsForHistory.push({
+          ...topic,
+          targetThreadId: ThreadId.make(pending.threadId),
+        });
         continue;
       }
 
@@ -524,7 +557,7 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
         }
         const sourceShell = sourceShellOption.value;
         const workspaceStrategy =
-          detachedBaseRef !== null
+          splitWorktrees && detachedBaseRef !== null
             ? ({ type: "worktree", baseRef: detachedBaseRef } as const)
             : ({ type: "root" } as const);
         if (workspaceStrategy.type === "worktree") {
@@ -569,6 +602,10 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
       } else {
         retainedSummaries.push(topic.title);
       }
+      resolvedTopicsForHistory.push({
+        ...topic,
+        targetThreadId: ThreadId.make(topicThreadId),
+      });
 
       const createdTask = yield* Effect.try({
         try: () =>
@@ -660,6 +697,8 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
             createdTaskIds,
             createdEdgeIds,
           },
+          userAction: "confirmed",
+          topics: resolvedTopicsForHistory,
           now,
         }),
       catch: (cause) => toGraphError(cause, "Failed to mark split intake event done."),
@@ -724,3 +763,98 @@ export function subscribeTopGitIntakePreviewStream(
     }),
   );
 }
+
+export const getTopGitIntakeHistory = Effect.fn("TopGitGraphService.getIntakeHistory")(function* (
+  input: TopGitIntakeHistoryInput,
+): Effect.fn.Return<
+  TopGitIntakeHistoryResult,
+  TopGitGraphOperationError,
+  ServerSettings.ServerSettingsService
+> {
+  const settingsService = yield* ServerSettings.ServerSettingsService;
+  const settings = yield* settingsService.getSettings.pipe(
+    Effect.mapError((cause) => toGraphError(cause, "Failed to read Top Git settings.")),
+  );
+  const root = settings.topGit.path.trim();
+  const { jevKey, geminiKey } = readTopGitDecisionKeysFromEnv();
+  const history = yield* Effect.try({
+    try: () =>
+      listTopGitIntakeHistory(root, {
+        ...(input.threadId !== undefined ? { threadId: input.threadId } : {}),
+        ...(input.action !== undefined ? { action: input.action } : {}),
+        ...(input.query !== undefined ? { query: input.query } : {}),
+        ...(input.limit !== undefined ? { limit: input.limit } : {}),
+      }),
+    catch: (cause) => toGraphError(cause, "Failed to read Magic Composer history."),
+  });
+  return {
+    status: {
+      topGitConfigured: root.length > 0,
+      enabled: settings.topGit.magicComposer.enabled,
+      hasJevKey: jevKey.length > 0,
+      hasGeminiKey: geminiKey.length > 0,
+      pendingRetryCount: history.pendingRetryCount,
+      awaitingConfirmCount: history.awaitingConfirmCount,
+      totalCount: history.totalCount,
+    },
+    entries: [...history.entries],
+  };
+});
+
+export const dryRunTopGitMagicComposer = Effect.fn("TopGitGraphService.dryRunIntake")(function* (
+  input: TopGitDryRunIntakeInput,
+): Effect.fn.Return<
+  TopGitDryRunIntakeResult,
+  TopGitGraphOperationError,
+  ServerSettings.ServerSettingsService
+> {
+  const settingsService = yield* ServerSettings.ServerSettingsService;
+  const settings = yield* settingsService.getSettings.pipe(
+    Effect.mapError((cause) => toGraphError(cause, "Failed to read Top Git settings.")),
+  );
+  const { jevKey, geminiKey } = readTopGitDecisionKeysFromEnv();
+  if (jevKey.length === 0 && geminiKey.length === 0) {
+    return yield* new TopGitGraphOperationError({
+      message:
+        "No Decision Engine API key is configured on this server (TOP_GIT_JEV_KEY or TOP_GIT_GEMINI_KEY).",
+    });
+  }
+  const ask = createTopGitDecisionClient({ jevKey, geminiKey });
+  const magicComposer = settings.topGit.magicComposer;
+  return yield* Effect.tryPromise({
+    try: (signal) =>
+      dryRunTopGitIntake({
+        root: settings.topGit.path.trim(),
+        text: input.text,
+        ...(input.projectLabel !== undefined ? { projectLabel: input.projectLabel } : {}),
+        options: {
+          splitMode: magicComposer.splitMode,
+          minConfidence: magicComposer.minConfidence,
+          autoSplitConfidence: magicComposer.autoSplitConfidence,
+          instructions: magicComposer.instructions,
+        },
+        ask,
+        signal,
+      }),
+    catch: (cause) => toGraphError(cause, "Magic Composer dry-run failed."),
+  });
+});
+
+export const clearTopGitIntakeHistoryService = Effect.fn("TopGitGraphService.clearIntakeHistory")(
+  function* (): Effect.fn.Return<
+    TopGitClearIntakeHistoryResult,
+    TopGitGraphOperationError,
+    ServerSettings.ServerSettingsService
+  > {
+    const settingsService = yield* ServerSettings.ServerSettingsService;
+    const settings = yield* settingsService.getSettings.pipe(
+      Effect.mapError((cause) => toGraphError(cause, "Failed to read Top Git settings.")),
+    );
+    const root = settings.topGit.path.trim();
+    const cleared = yield* Effect.tryPromise({
+      try: () => clearTopGitIntakeHistory(root),
+      catch: (cause) => toGraphError(cause, "Failed to clear Magic Composer history."),
+    });
+    return { cleared };
+  },
+);

@@ -556,6 +556,35 @@ export function applyServerSettingsPatch(
               topGitPatch.personalView !== undefined
                 ? topGitPatch.personalView
                 : current.topGit.personalView,
+            magicComposer:
+              topGitPatch.magicComposer === undefined
+                ? current.topGit.magicComposer
+                : {
+                    enabled:
+                      topGitPatch.magicComposer.enabled !== undefined
+                        ? topGitPatch.magicComposer.enabled
+                        : current.topGit.magicComposer.enabled,
+                    splitMode:
+                      topGitPatch.magicComposer.splitMode !== undefined
+                        ? topGitPatch.magicComposer.splitMode
+                        : current.topGit.magicComposer.splitMode,
+                    minConfidence:
+                      topGitPatch.magicComposer.minConfidence !== undefined
+                        ? topGitPatch.magicComposer.minConfidence
+                        : current.topGit.magicComposer.minConfidence,
+                    autoSplitConfidence:
+                      topGitPatch.magicComposer.autoSplitConfidence !== undefined
+                        ? topGitPatch.magicComposer.autoSplitConfidence
+                        : current.topGit.magicComposer.autoSplitConfidence,
+                    splitWorktrees:
+                      topGitPatch.magicComposer.splitWorktrees !== undefined
+                        ? topGitPatch.magicComposer.splitWorktrees
+                        : current.topGit.magicComposer.splitWorktrees,
+                    instructions:
+                      topGitPatch.magicComposer.instructions !== undefined
+                        ? topGitPatch.magicComposer.instructions
+                        : current.topGit.magicComposer.instructions,
+                  },
           },
     ...(patch.worktreesDirectory !== undefined &&
     patch.worktreesDirectory !== current.worktreesDirectory

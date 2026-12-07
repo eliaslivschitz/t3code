@@ -53,6 +53,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.topGitLinkThreads]: AuthSourceControlWriteScope,
   [WS_METHODS.topGitUnlinkThreads]: AuthSourceControlWriteScope,
   [WS_METHODS.topGitConfirmSplit]: AuthOrchestrationOperateScope,
+  [WS_METHODS.topGitDryRunIntake]: AuthSettingsWriteScope,
+  [WS_METHODS.topGitClearIntakeHistory]: AuthSettingsWriteScope,
   [WS_METHODS.issuesCreate]: AuthSourceControlWriteScope,
   [WS_METHODS.issuesComment]: AuthSourceControlWriteScope,
   [WS_METHODS.issuesUpdate]: AuthSourceControlWriteScope,

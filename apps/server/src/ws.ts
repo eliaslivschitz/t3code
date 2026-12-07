@@ -3298,6 +3298,18 @@ export const layerWsRpc = (
               ),
             ),
           ),
+        [WS_METHODS.topGitIntakeHistory]: (input) =>
+          TopGitGraphService.getTopGitIntakeHistory(input).pipe(
+            Effect.provideService(ServerSettings.ServerSettingsService, serverSettings),
+          ),
+        [WS_METHODS.topGitDryRunIntake]: (input) =>
+          TopGitGraphService.dryRunTopGitMagicComposer(input).pipe(
+            Effect.provideService(ServerSettings.ServerSettingsService, serverSettings),
+          ),
+        [WS_METHODS.topGitClearIntakeHistory]: () =>
+          TopGitGraphService.clearTopGitIntakeHistoryService().pipe(
+            Effect.provideService(ServerSettings.ServerSettingsService, serverSettings),
+          ),
         [WS_METHODS.sourceControlLookupRepository]: (input) =>
           sourceControlRepositories.lookupRepository(input),
         [WS_METHODS.sourceControlCloneRepository]: (input) =>
