@@ -197,6 +197,7 @@ export function pullRequestListRowsAreEqual(
     previous === next ||
     (previous.environmentId === next.environmentId &&
       previous.projectId === next.projectId &&
+      previous.projectTitle === next.projectTitle &&
       previous.host === next.host &&
       previous.repository === next.repository &&
       previous.number === next.number &&

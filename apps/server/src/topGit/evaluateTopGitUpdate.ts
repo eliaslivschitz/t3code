@@ -42,12 +42,14 @@ export function evaluateTopGitRequest(input: {
     return { status: "blocked", reason: "missing" };
   }
   const evidence = input.update.evidence.find((item) => item.requestId === input.requestId);
-  if (
-    evidence === undefined ||
-    evidence.sha !== input.update.testedSha ||
-    evidence.result !== "pass"
-  ) {
+  if (evidence === undefined) {
+    return { status: "blocked", reason: "unverified" };
+  }
+  if (evidence.sha !== input.update.testedSha) {
     return { status: "blocked", reason: "evidence-mismatch" };
+  }
+  if (evidence.result !== "pass") {
+    return { status: "blocked", reason: "evidence-failed" };
   }
   if (evidence.contentCheck !== undefined) {
     const actual = showBottomGitFile(
@@ -74,7 +76,11 @@ export function evaluateTopGitUpdate(input: {
   // Request state is loaded so a caller can see it is present, and then unused.
   void input.requests;
 
-  for (const requestId of topGitUpdateRequestIds(input.update)) {
+  const requestIds = topGitUpdateRequestIds(input.update);
+  if (requestIds.length === 0) {
+    return { status: "blocked", requestId: input.update.id, reason: "missing" };
+  }
+  for (const requestId of requestIds) {
     const evaluation = evaluateTopGitRequest({
       bottomGitRoot: input.bottomGitRoot,
       update: input.update,

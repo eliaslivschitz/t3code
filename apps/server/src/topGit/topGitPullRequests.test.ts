@@ -180,10 +180,22 @@ it.effect("lists one open Top Git entry and no GitHub rows", () =>
       const listed = yield* service.list({ state: "open" });
       assert.strictEqual(listed.entries.length, 1);
       assert.strictEqual(listed.entries[0]?.host, TOP_GIT_HOST);
-      assert.strictEqual(listed.entries[0]?.checksState, "failing");
+      assert.strictEqual(listed.entries[0]?.repository, "bottom");
+      assert.strictEqual(listed.entries[0]?.local?.repoId, repoId);
+      assert.strictEqual(listed.entries[0]?.checksState, "pending");
       assert.strictEqual(listed.entries[0]?.url, undefined);
       assert.strictEqual(githubLists, 0);
       assert.strictEqual(projectReads, 0);
+
+      // Detail lookup works both with `local` and when route navigation drops `local`.
+      const detailWithoutLocal = yield* service.detail({
+        projectId: ProjectId.make("top-git"),
+        host: TOP_GIT_HOST,
+        repository: "bottom",
+        number: 7,
+      });
+      assert.strictEqual(detailWithoutLocal.number, 7);
+      assert.strictEqual(detailWithoutLocal.repository, "bottom");
 
       const ref = {
         projectId: ProjectId.make("top-git"),
@@ -213,7 +225,7 @@ it.effect("lists one open Top Git entry and no GitHub rows", () =>
               evidenceFor(fixture, "REQ-2", fixture.c2),
             ],
           }),
-          checksState: "failing" as const,
+          checksState: "pending" as const,
         },
         {
           update: updateRecord(fixture, {
@@ -450,16 +462,16 @@ it("loads the same record by thread id and update id", () => {
     assert.strictEqual(byThread.entry.number, byUpdate.entry.number);
     assert.strictEqual(byOtherThread.entry.number, byUpdate.entry.number);
     assert.strictEqual(byThread.entry.state, byUpdate.entry.state);
-    assert.strictEqual(byThread.entry.checksState, "failing");
-    assert.strictEqual(byUpdate.entry.checksState, "failing");
+    assert.strictEqual(byThread.entry.checksState, "pending");
+    assert.strictEqual(byUpdate.entry.checksState, "pending");
     assert.equal(
       byUpdate.detail.checks.some(
-        (check) => check.name === "Request: REQ-2" && check.status === "failure",
+        (check) => check.name === "Request: REQ-2" && check.status === "pending",
       ),
       true,
     );
 
-    // Both requests failing simultaneously must both report failure (not short-circuit after the first).
+    // Mixed pending (stale SHA) + real failure (content-mismatch) must roll up to failing.
     publish(
       fixture,
       updateRecord(fixture, {
@@ -471,11 +483,12 @@ it("loads the same record by thread id and update id", () => {
         ],
       }),
     );
-    const bothFailing = presentTopGitByUpdateId(stored, "update-1");
+    const mixedStatus = presentTopGitByUpdateId(stored, "update-1");
+    assert.strictEqual(mixedStatus.entry.checksState, "failing");
     assert.deepStrictEqual(
-      bothFailing.detail.checks.map((check) => [check.name, check.status]),
+      mixedStatus.detail.checks.map((check) => [check.name, check.status]),
       [
-        ["Request: REQ-1", "failure"],
+        ["Request: REQ-1", "pending"],
         ["Request: REQ-2", "failure"],
       ],
     );
@@ -701,4 +714,91 @@ it.effect("personal view returns only Top Git while the agent resolver stays on 
       fixture.dispose();
     }
   }),
+);
+
+it.effect(
+  "scopes diff stats, patches, and commits per PR and supports close/reopen without expectedHeadSha",
+  () =>
+    Effect.gen(function* () {
+      const fixture = makeTopGitGateFixture();
+      try {
+        const repoId = topGitRepoId(fixture.top);
+        writeTopGitRecords({
+          root: fixture.top,
+          requests: [fixture.requests[0]!],
+          update: updateRecord(fixture, {
+            id: "update-1",
+            number: 1,
+            title: "First PR",
+            projectLabel: "t3code",
+            approvalKind: "product-decision",
+            testedSha: fixture.c2,
+            linkedRequestIds: ["REQ-1"],
+            requiredRequestIds: ["REQ-1"],
+            evidence: [],
+          }),
+          message: "Add update-1",
+        });
+        writeTopGitRecords({
+          root: fixture.top,
+          requests: [fixture.requests[1]!],
+          update: updateRecord(fixture, {
+            id: "update-2",
+            number: 2,
+            title: "Second PR",
+            projectLabel: "mobile-nav",
+            approvalKind: "technical",
+            testedSha: fixture.c2,
+            linkedRequestIds: ["REQ-2"],
+            requiredRequestIds: ["REQ-2"],
+            evidence: [{ requestId: "REQ-2", sha: fixture.c2, result: "fail" }],
+          }),
+          message: "Add update-2",
+        });
+        const service = yield* makeService({
+          settings: settings(fixture.top, true),
+          projects: [project(fixture.project)],
+          providers: [],
+        });
+        const listed = yield* service.list({ state: "open" });
+        assert.strictEqual(listed.entries.length, 2);
+        const first = listed.entries.find((e) => e.number === 1)!;
+        const second = listed.entries.find((e) => e.number === 2)!;
+        assert.strictEqual(first.repository, "t3code");
+        assert.strictEqual(second.repository, "mobile-nav");
+        assert.strictEqual(first.checksState, "pending");
+        assert.strictEqual(second.checksState, "failing");
+        assert.strictEqual(first.labels[0]?.name, "Product decision");
+        assert.strictEqual(second.labels[0]?.name, "Technical");
+        assert.notStrictEqual(first.additions, second.additions);
+
+        const firstRef = {
+          projectId: ProjectId.make("top-git"),
+          host: TOP_GIT_HOST,
+          repository: "t3code",
+          number: 1,
+        };
+        const firstDiff = yield* service.diff(firstRef);
+        assert.equal(firstDiff.patch.includes("updates/update-1.json"), true);
+        assert.equal(firstDiff.patch.includes("updates/update-2.json"), false);
+
+        const firstActivity = yield* service.activity(firstRef);
+        assert.equal(
+          firstActivity.commits.some((c) => c.messageHeadline === "Add update-1"),
+          true,
+        );
+        assert.equal(
+          firstActivity.commits.some((c) => c.messageHeadline === "Add update-2"),
+          false,
+        );
+
+        yield* service.runAction({ ...firstRef, action: "close" });
+        assert.strictEqual((yield* service.detail(firstRef)).state, "closed");
+        yield* service.runAction({ ...firstRef, action: "reopen" });
+        assert.strictEqual((yield* service.detail(firstRef)).state, "open");
+        assert.strictEqual(first.local?.repoId, repoId);
+      } finally {
+        fixture.dispose();
+      }
+    }),
 );

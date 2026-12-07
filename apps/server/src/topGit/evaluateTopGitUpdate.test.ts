@@ -168,6 +168,53 @@ describe("evaluateTopGitUpdate", () => {
         requestId: "REQ-2",
         reason: "empty-exclusion",
       });
+
+      const emptyRequests = evaluateTopGitUpdate({
+        bottomGitRoot: fixture.bottom,
+        update: updateRecord(fixture, {
+          testedSha: fixture.c2,
+          linkedRequestIds: [],
+          requiredRequestIds: [],
+          evidence: [],
+        }),
+        requests: fixture.requests,
+      });
+      assert.deepStrictEqual(emptyRequests, {
+        status: "blocked",
+        requestId: "update-1",
+        reason: "missing",
+      });
+
+      const unverified = evaluateTopGitUpdate({
+        bottomGitRoot: fixture.bottom,
+        update: updateRecord(fixture, {
+          testedSha: fixture.c2,
+          evidence: [],
+        }),
+        requests: fixture.requests,
+      });
+      assert.deepStrictEqual(unverified, {
+        status: "blocked",
+        requestId: "REQ-1",
+        reason: "unverified",
+      });
+
+      const observedFailure = evaluateTopGitUpdate({
+        bottomGitRoot: fixture.bottom,
+        update: updateRecord(fixture, {
+          testedSha: fixture.c2,
+          evidence: [
+            { requestId: "REQ-1", sha: fixture.c2, result: "fail" },
+            evidenceFor(fixture, "REQ-2", fixture.c2),
+          ],
+        }),
+        requests: fixture.requests,
+      });
+      assert.deepStrictEqual(observedFailure, {
+        status: "blocked",
+        requestId: "REQ-1",
+        reason: "evidence-failed",
+      });
     } finally {
       fixture.dispose();
     }

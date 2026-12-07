@@ -41,12 +41,23 @@ export interface TopGitApproval {
   readonly readyForReleasePlanner: true;
 }
 
+export type TopGitApprovalKind = "technical" | "product-decision" | "release";
+
+export interface TopGitDiffCounts {
+  readonly additions: number;
+  readonly deletions: number;
+  readonly changedFiles: number;
+}
+
 /** One update aggregates the linked requests. */
 export interface TopGitUpdateRecord {
   readonly id: string;
   /** Display only. The key is `id`, not this number. */
   readonly number: number;
   readonly title: string;
+  /** Human-readable project or topic label shown in PR rows. */
+  readonly projectLabel?: string;
+  readonly approvalKind?: TopGitApprovalKind;
   readonly linkedRequestIds: readonly string[];
   readonly requiredRequestIds: readonly string[];
   readonly exclusions: readonly TopGitExclusion[];
@@ -56,12 +67,17 @@ export interface TopGitUpdateRecord {
   readonly bottomGitRoot: string;
   readonly evidence: readonly TopGitEvidence[];
   readonly state: "open" | "closed" | "merged";
+  readonly createdAt?: string;
+  readonly updatedAt?: string;
+  readonly diffStats?: TopGitDiffCounts;
   readonly approval?: TopGitApproval;
 }
 
 export type TopGitGateReason =
   | "missing"
+  | "unverified"
   | "evidence-mismatch"
+  | "evidence-failed"
   | "content-mismatch"
   | "empty-exclusion";
 
