@@ -49,12 +49,17 @@ export function ensureTopGitRepository(root: string): void {
 }
 
 export function defaultBaseRef(root: string): string {
-  const sym = gitOptional(root, ["symbolic-ref", "-q", "HEAD"])?.trim();
-  if (sym !== undefined && sym.startsWith("refs/heads/")) {
-    return sym;
-  }
   if (resolveRef(root, "refs/heads/master") !== null) return "refs/heads/master";
   if (resolveRef(root, "refs/heads/main") !== null) return "refs/heads/main";
+  const sym = gitOptional(root, ["symbolic-ref", "-q", "HEAD"])?.trim();
+  if (
+    sym !== undefined &&
+    sym.startsWith("refs/heads/") &&
+    !sym.startsWith("refs/heads/task/") &&
+    !sym.startsWith("refs/heads/release/")
+  ) {
+    return sym;
+  }
   return "refs/heads/master";
 }
 

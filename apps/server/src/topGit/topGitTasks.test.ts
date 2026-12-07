@@ -82,6 +82,13 @@ describe("topGitTasks branch engine", () => {
       });
       assert.strictEqual(second.task.relatedTasks.length, 1);
       assert.strictEqual(second.task.relatedTasks[0]?.taskId, first.task.id);
+      // Reciprocal overlap link is written onto the earlier task branch as well.
+      const firstDetail = detailTopGit(settings, {
+        host: TOP_GIT_HOST,
+        repository: "mobile-nav",
+        number: first.task.number,
+      });
+      assert.equal(firstDetail.body.includes(second.task.id), true);
 
       // Append an agent final summary to T-1.
       const updatedFirst = appendTopGitOutcome({
@@ -97,8 +104,17 @@ describe("topGitTasks branch engine", () => {
         now: "2026-12-07T09:02:00Z",
       });
 
-      // Working tree stays completely clean (plumbing writes only).
+      // Working tree stays completely clean (plumbing writes only), and checking out a task branch
+      // does not redirect defaultBaseRef away from master.
       assert.strictEqual(git(temp.root, ["status", "--porcelain"]).trim(), "");
+      assert.strictEqual(
+        detailTopGit(settings, {
+          host: TOP_GIT_HOST,
+          repository: "mobile-nav",
+          number: first.task.number,
+        }).baseBranch,
+        first.task.baseBranch,
+      );
 
       const listed = listTopGitPullRequests(settings, "open");
       assert.strictEqual(listed.entries.length, 2);
@@ -119,8 +135,8 @@ describe("topGitTasks branch engine", () => {
       assert.equal(diff1.patch.includes(second.task.id), false);
 
       const activity1 = activityTopGit(settings, ref1);
-      assert.strictEqual(activity1.commits.length, 2);
-      assert.strictEqual(activity1.commits[0]?.authorName, "Gemini 4 Neon");
+      assert.strictEqual(activity1.commits.length, 3);
+      assert.strictEqual(activity1.commits[0]?.authors?.[0]?.name, "Gemini 4 Neon");
       assert.equal(
         activity1.commits.some((c) => c.messageHeadline.includes(second.task.title)),
         false,
@@ -158,7 +174,19 @@ describe("topGitTasks branch engine", () => {
         now: "2026-12-07T09:11:00Z",
       });
 
-      // Executing thread cannot verify or merge its own task.
+      // Executing thread and null verifier cannot verify or merge.
+      assert.throws(() =>
+        recordTopGitVerdict({
+          root: temp.root,
+          taskId: tech.task.id,
+          reviewedHeadSha: afterOutcome.headSha,
+          status: "success",
+          verifierThreadId: null,
+          verifierActor: "Anonymous",
+          summary: "No id",
+          now: "2026-12-07T09:11:30Z",
+        }),
+      );
       assert.throws(() =>
         recordTopGitVerdict({
           root: temp.root,
@@ -243,13 +271,7 @@ describe("topGitTasks branch engine", () => {
         now: "2026-12-07T09:15:30Z",
       });
       assert.strictEqual(merged.task.state, "merged");
-      const parents = git(temp.root, [
-        "rev-list",
-        "--parents",
-        "-n",
-        "1",
-        merged.task.approval!.mergeSha!,
-      ])
+      const parents = git(temp.root, ["rev-list", "--parents", "-n", "1", merged.mergeSha])
         .trim()
         .split(" ");
       assert.strictEqual(parents.length, 3); // mergeSha + 2 parents

@@ -88,6 +88,7 @@ import {
   listTopGitPullRequests,
   previewTopGit,
   runTopGitAction,
+  submitTopGitReview,
   summaryTopGit,
   topGitServiceError,
   type TopGitSettings,
@@ -319,7 +320,13 @@ export class PullRequestService extends Context.Service<
       input: PullRequestCommentUpdateInput,
     ) => Effect.Effect<void, PullRequestError>;
     readonly submitReview: (
-      input: PullRequestSubmitReviewInput,
+      input: PullRequestSubmitReviewInput & {
+        readonly topGitActor?: {
+          readonly callerThreadId: string | null;
+          readonly approver: string;
+          readonly isOwner: boolean;
+        };
+      },
     ) => Effect.Effect<void, PullRequestError>;
     readonly replyToThread: (
       input: PullRequestThreadReplyInput,
@@ -4204,9 +4211,9 @@ export const make = Effect.gen(function* () {
           ref: input,
           action: topGitAction,
           expectedHeadSha: input.expectedHeadSha,
-          approver: input.topGitActor?.approver ?? "elias",
+          approver: input.topGitActor?.approver ?? "unknown",
           callerThreadId: input.topGitActor?.callerThreadId ?? null,
-          isOwner: input.topGitActor?.isOwner ?? true,
+          isOwner: input.topGitActor?.isOwner ?? false,
           now,
         }),
       );
@@ -4496,7 +4503,28 @@ export const make = Effect.gen(function* () {
     update: invalidatedByMutation(update),
     comment: invalidatedByMutation(comment),
     updateComment: invalidatedByMutation(updateComment),
-    submitReview: invalidatedByMutation(submitReview),
+    submitReview: Effect.fn("PullRequestService.submitReview")(function* (input) {
+      if (isTopGitRef(input)) {
+        const now = DateTime.formatIso(yield* DateTime.now);
+        yield* runTopGit("submitReview", (topGit) =>
+          submitTopGitReview({
+            settings: topGit,
+            ref: input,
+            verdict: input.verdict,
+            body: input.body,
+            hasInlineComments: input.comments.length > 0,
+            expectedHeadSha: input.expectedHeadSha,
+            callerThreadId: input.topGitActor?.callerThreadId ?? null,
+            authorName: input.topGitActor?.approver ?? "unknown",
+            now,
+          }),
+        );
+        listingsEpoch = ++epochCounter;
+        yield* SubscriptionRef.set(pullRequestRefreshes, listingsEpoch);
+        return;
+      }
+      return yield* invalidatedByMutation(submitReview)(input);
+    }),
     replyToThread: invalidatedByMutation(replyToThread),
     setThreadResolution: invalidatedByMutation(setThreadResolution),
     setReaction: invalidatedByMutation(setReaction),

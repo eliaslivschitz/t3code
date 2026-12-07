@@ -5,12 +5,21 @@ import {
   type ChatAttachment,
   type OrchestrationV2Command,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import { rpcAuthorizationError } from "../auth/RpcAuthorization.ts";
 import * as ServerConfig from "../config.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import {
+  createTopGitDecisionClient,
+  readTopGitDecisionKeysFromEnv,
+  TopGitDecisionError,
+} from "../topGit/topGitDecisionClient.ts";
+import { triageTopGitEvent } from "../topGit/topGitIntake.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 
 import * as AttachmentClaims from "./AttachmentClaims.ts";
@@ -43,6 +52,59 @@ function dispatchWasNotAccepted(
 }
 const isOrchestratorError = Schema.is(Orchestrator.OrchestratorV2Error);
 const isThreadManagementError = Schema.is(ThreadManagement.ThreadManagementError);
+
+const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGitMessageIntake")(
+  function* (input: {
+    readonly threadId: string;
+    readonly messageId: string;
+    readonly text: string;
+  }) {
+    const text = input.text.trim();
+    if (text.length === 0) return;
+    const { jevKey, geminiKey } = readTopGitDecisionKeysFromEnv();
+    if (jevKey.length === 0 && geminiKey.length === 0) return;
+    const settingsService = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+    if (Option.isNone(settingsService)) return;
+    const settings = yield* settingsService.value.getSettings.pipe(Effect.option);
+    if (Option.isNone(settings)) return;
+    const topGitRoot = settings.value.topGit.path.trim();
+    if (topGitRoot.length === 0) return;
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const ask = createTopGitDecisionClient({ jevKey, geminiKey });
+    yield* Effect.forkDetach(
+      Effect.tryPromise({
+        try: (signal) =>
+          triageTopGitEvent({
+            root: topGitRoot,
+            event: {
+              sourceEventId: input.messageId,
+              origin: "thread-message",
+              text,
+              projectLabel: "t3code",
+              owner: "elias",
+              sourceMessageLink: `t3-thread://${input.threadId}#${input.messageId}`,
+              sourceThreadId: input.threadId,
+              now,
+            },
+            ask,
+            signal,
+          }),
+        catch: (cause) =>
+          new TopGitDecisionError({
+            message: cause instanceof Error ? cause.message : String(cause),
+          }),
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Top Git background intake failed", {
+            threadId: input.threadId,
+            messageId: input.messageId,
+            error,
+          }),
+        ),
+      ),
+    );
+  },
+);
 
 const releaseUnusedClaims = Effect.fn("ThreadMessageIntake.releaseUnusedClaims")(function* (
   claimedPaths: ReadonlyArray<string>,
@@ -265,12 +327,21 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
     })
     .pipe(
       Effect.tap((result) =>
-        releaseUnusedClaims(
-          claimed.claimedPaths,
-          result.storedEvents.flatMap(({ event }) =>
-            event.type === "message.updated" ? event.payload.attachments : [],
+        Effect.all([
+          releaseUnusedClaims(
+            claimed.claimedPaths,
+            result.storedEvents.flatMap(({ event }) =>
+              event.type === "message.updated" ? event.payload.attachments : [],
+            ),
           ),
-        ),
+          command.type === "message.dispatch"
+            ? scheduleTopGitMessageIntake({
+                threadId: command.threadId,
+                messageId: command.messageId,
+                text: command.text,
+              })
+            : Effect.void,
+        ]),
       ),
       Effect.tapError((error) =>
         dispatchWasNotAccepted(error)
@@ -286,7 +357,16 @@ export const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(functi
   const threads = yield* ThreadManagement.ThreadManagementService;
   const claimed = yield* AttachmentClaims.claimPendingAttachments(input);
   return yield* threads.sendToThread({ ...input, attachments: claimed.attachments }).pipe(
-    Effect.tap((result) => releaseUnusedClaims(claimed.claimedPaths, result.message.attachments)),
+    Effect.tap((result) =>
+      Effect.all([
+        releaseUnusedClaims(claimed.claimedPaths, result.message.attachments),
+        scheduleTopGitMessageIntake({
+          threadId: input.threadId,
+          messageId: result.message.id,
+          text: input.text,
+        }),
+      ]),
+    ),
     Effect.tapError((error) =>
       dispatchWasNotAccepted(error)
         ? AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths)

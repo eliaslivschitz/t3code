@@ -2789,7 +2789,8 @@ export const layerWsRpc = (
         [WS_METHODS.mcpAppsReadResource]: (input) => mcpAppRequests.readResource(input),
         [WS_METHODS.providerMcpSignInStart]: (input) => mcpSignIn.start(input),
         [WS_METHODS.providerMcpSignInComplete]: (input) => mcpSignIn.complete(input),
-        [WS_METHODS.memoryOverview]: ({ service }) => Effect.flatMap(OnDemandMcpServers, (servers) => servers.memoryOverview(service)),
+        [WS_METHODS.memoryOverview]: ({ service }) =>
+          Effect.flatMap(OnDemandMcpServers, (servers) => servers.memoryOverview(service)),
         [WS_METHODS.mcpOAuthStatus]: (input) =>
           requireMcpServerOAuth("mcp").pipe(
             Effect.flatMap((service) => service.listStatuses(input)),
@@ -3156,7 +3157,13 @@ export const layerWsRpc = (
         [WS_METHODS.pullRequestsSetFilesViewed]: (input) =>
           withPullRequestViewer(input, pullRequests.setFilesViewed(input)),
         [WS_METHODS.pullRequestsRunAction]: (input) =>
-          withPullRequestViewer(input, pullRequests.runAction(input)).pipe(
+          withPullRequestViewer(
+            input,
+            pullRequests.runAction({
+              ...input,
+              topGitActor: { callerThreadId: null, approver: "elias", isOwner: true },
+            }),
+          ).pipe(
             Effect.tap(() =>
               resolvePullRequestSyncKey(input).pipe(
                 Effect.flatMap((key) =>
@@ -3172,7 +3179,13 @@ export const layerWsRpc = (
         [WS_METHODS.pullRequestsUpdateComment]: (input) =>
           withPullRequestViewer(input, pullRequests.updateComment(input)),
         [WS_METHODS.pullRequestsSubmitReview]: (input) =>
-          withPullRequestViewer(input, pullRequests.submitReview(input)),
+          withPullRequestViewer(
+            input,
+            pullRequests.submitReview({
+              ...input,
+              topGitActor: { callerThreadId: null, approver: "elias", isOwner: true },
+            }),
+          ),
         [WS_METHODS.pullRequestsReplyToThread]: (input) =>
           withPullRequestViewer(input, pullRequests.replyToThread(input)),
         [WS_METHODS.pullRequestsSetThreadResolution]: (input) =>

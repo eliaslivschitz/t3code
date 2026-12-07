@@ -562,6 +562,7 @@ export const layer = Layer.effect(
               ...ref,
               action,
               ...(options?.mergeMethod === undefined ? {} : { mergeMethod: options.mergeMethod }),
+              topGitActor: { callerThreadId: null, approver: "workflow", isOwner: false },
             })
             .pipe(Effect.mapError(failed(`Could not ${action} the pull request`)));
           yield* pullRequestTouched(ref, seenOf(pullRequest));

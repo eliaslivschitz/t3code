@@ -22,9 +22,12 @@ import {
   writeTopGitVerdict,
   type TopGitBranchTaskSnapshot,
 } from "./topGitRepository.ts";
+import * as Schema from "effect/Schema";
+
 import { TopGitBlockedError, TopGitUnavailableError } from "./errors.ts";
 
 const EMPTY_TREE_SHA = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+const isTopGitRevisionError = Schema.is(TopGitRevisionError);
 
 function sanitizeSegment(raw: string): string {
   const cleaned = raw.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
@@ -97,6 +100,18 @@ export function loadAllTopGitTasks(root: string): readonly LoadedTopGitTask[] {
     });
   }
   for (const branchSnap of readTopGitTaskBranches(root)) {
+    const existing = byId.get(branchSnap.task.id);
+    if (existing !== undefined && existing.task.state === "merged" && head.revisionSha.length > 0) {
+      const ancestor = gitRaw(root, [
+        "merge-base",
+        "--is-ancestor",
+        branchSnap.headSha,
+        head.revisionSha,
+      ]);
+      if (ancestor.status === 0) {
+        continue;
+      }
+    }
     byId.set(branchSnap.task.id, {
       task: branchSnap.task,
       headSha: branchSnap.headSha,
@@ -129,6 +144,7 @@ export function computeOverlappingTasks(input: {
   readonly existingOpen: readonly TopGitBranchTaskSnapshot[];
   readonly excludeTaskId?: string;
 }): readonly TopGitRelatedTask[] {
+  const normalizedProject = input.projectLabel.trim().toLowerCase();
   const normalizedPaths = new Set(
     input.touchedPaths.map((p) => p.replaceAll("\\", "/").toLowerCase()),
   );
@@ -143,9 +159,53 @@ export function computeOverlappingTasks(input: {
         taskId: snap.task.id,
         reason: `Also touches ${sample}`,
       });
+      continue;
+    }
+    if (
+      normalizedProject.length > 0 &&
+      snap.task.kind !== "release" &&
+      snap.task.projectLabel.trim().toLowerCase() === normalizedProject
+    ) {
+      links.push({
+        taskId: snap.task.id,
+        reason: `Same project (${snap.task.projectLabel})`,
+      });
     }
   }
   return links;
+}
+
+function writeReciprocalRelatedLink(input: {
+  readonly root: string;
+  readonly targetSnap: TopGitBranchTaskSnapshot;
+  readonly related: TopGitRelatedTask;
+  readonly now: string;
+}): void {
+  if (input.targetSnap.task.relatedTasks.some((rel) => rel.taskId === input.related.taskId)) {
+    return;
+  }
+  const nextTask: TopGitTaskRecord = {
+    ...input.targetSnap.task,
+    relatedTasks: [...input.targetSnap.task.relatedTasks, input.related],
+    updatedAt: input.now,
+  };
+  try {
+    commitTopGitFiles({
+      root: input.root,
+      ref: input.targetSnap.ref,
+      expectedOldSha: input.targetSnap.headSha,
+      files: [
+        {
+          path: `tasks/${input.targetSnap.task.id}/task.json`,
+          content: `${JSON.stringify(nextTask, null, 2)}\n`,
+        },
+      ],
+      message: `Link related task ${input.related.taskId}`,
+      date: input.now,
+    });
+  } catch (error) {
+    if (!isTopGitRevisionError(error)) throw error;
+  }
 }
 
 function renderRequestMarkdown(input: {
@@ -382,6 +442,19 @@ export function createTopGitTask(input: {
     date: input.now,
   });
 
+  // Write reciprocal overlap links onto existing open tasks so both PRs show the relationship.
+  for (const rel of autoLinks) {
+    const targetSnap = openBranches.find((snap) => snap.task.id === rel.taskId);
+    if (targetSnap !== undefined) {
+      writeReciprocalRelatedLink({
+        root: input.root,
+        targetSnap,
+        related: { taskId: id, reason: rel.reason },
+        now: input.now,
+      });
+    }
+  }
+
   return {
     task,
     headSha: revisionSha,
@@ -509,7 +582,7 @@ export function appendTopGitOutcome(input: {
         verdict: readTopGitVerdicts(input.root)[input.taskId] ?? null,
       };
     } catch (error) {
-      if (error instanceof TopGitRevisionError && attempt === 0) {
+      if (isTopGitRevisionError(error) && attempt === 0) {
         continue;
       }
       throw error;
@@ -534,10 +607,12 @@ export function recordTopGitVerdict(input: {
   if (loaded === undefined || loaded.ref === null) {
     throw new TopGitUnavailableError({ message: `Open Top Git task ${input.taskId} not found.` });
   }
-  if (
-    input.verifierThreadId !== null &&
-    loaded.task.executingThreadIds.includes(input.verifierThreadId)
-  ) {
+  if (input.verifierThreadId === null || input.verifierThreadId.trim().length === 0) {
+    throw new TopGitBlockedError({
+      message: "Neutral verification requires a concrete verifier thread id.",
+    });
+  }
+  if (loaded.task.executingThreadIds.includes(input.verifierThreadId)) {
     throw new TopGitBlockedError({
       message: "The executing thread cannot verify its own task.",
     });
@@ -570,7 +645,7 @@ export function mergeTopGitTask(input: {
   readonly approver: string;
   readonly isOwner: boolean;
   readonly now: string;
-}): LoadedTopGitTask {
+}): LoadedTopGitTask & { readonly mergeSha: string } {
   const loaded = loadAllTopGitTasks(input.root).find((item) => item.task.id === input.taskId);
   if (loaded === undefined || loaded.ref === null) {
     throw new TopGitUnavailableError({ message: `Open Top Git task ${input.taskId} not found.` });
@@ -580,6 +655,14 @@ export function mergeTopGitTask(input: {
   }
   if (input.expectedHeadSha !== loaded.headSha) {
     throw new TopGitBlockedError({ message: "The Top Git record changed." });
+  }
+  if (
+    !input.isOwner &&
+    (input.callerThreadId === null || input.callerThreadId.trim().length === 0)
+  ) {
+    throw new TopGitBlockedError({
+      message: "Non-owner merges require a concrete caller thread id.",
+    });
   }
   if (
     input.callerThreadId !== null &&
@@ -607,7 +690,8 @@ export function mergeTopGitTask(input: {
       });
     }
     if (
-      verdict.verifierThreadId !== null &&
+      verdict.verifierThreadId === null ||
+      verdict.verifierThreadId.trim().length === 0 ||
       loaded.task.executingThreadIds.includes(verdict.verifierThreadId)
     ) {
       throw new TopGitBlockedError({
@@ -693,24 +777,19 @@ export function mergeTopGitTask(input: {
   }
 
   // Delete the open task branch ref now that all commits live under the two-parent merge commit.
-  gitRaw(input.root, ["update-ref", "-d", loaded.ref, loaded.headSha]);
-
-  const finalTask: TopGitTaskRecord = {
-    ...mergedTask,
-    approval: {
-      approver: input.approver,
-      approverThreadId: input.callerThreadId,
-      approvedAt: input.now,
-      mergeSha: merged.mergeSha,
-      ...(loaded.task.testedSha ? { testedSha: loaded.task.testedSha } : {}),
-    },
-  };
+  const deletedRef = gitRaw(input.root, ["update-ref", "-d", loaded.ref, loaded.headSha]);
+  if (deletedRef.status !== 0) {
+    throw new TopGitRevisionError({
+      message: `Merged ${loaded.task.id} (${merged.mergeSha}) but failed to remove branch ref ${loaded.ref}.`,
+    });
+  }
 
   return {
-    task: finalTask,
+    task: mergedTask,
     headSha: merged.headSha,
     ref: null,
     verdict: loaded.verdict,
+    mergeSha: merged.mergeSha,
   };
 }
 

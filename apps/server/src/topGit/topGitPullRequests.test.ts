@@ -546,7 +546,32 @@ it.effect("refuses a blocked merge and writes one approval when checks pass", ()
         }),
       );
       const ready = yield* service.detail(ref);
-      yield* service.runAction({ ...ref, action: "merge", expectedHeadSha: ready.headSha });
+      // Missing caller identity must fail closed (default isOwner: false).
+      const missingActor = yield* service
+        .runAction({ ...ref, action: "merge", expectedHeadSha: ready.headSha })
+        .pipe(Effect.flip);
+      assert.strictEqual(missingActor._tag, "PullRequestOperationError");
+      // Executing thread cannot merge its own update.
+      const selfMerge = yield* service
+        .runAction({
+          ...ref,
+          action: "merge",
+          expectedHeadSha: ready.headSha,
+          topGitActor: {
+            callerThreadId: "thread-req-1",
+            approver: "agent:thread-req-1",
+            isOwner: false,
+          },
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(selfMerge._tag, "PullRequestOperationError");
+
+      yield* service.runAction({
+        ...ref,
+        action: "merge",
+        expectedHeadSha: ready.headSha,
+        topGitActor: { callerThreadId: null, approver: "elias", isOwner: true },
+      });
       const merged = yield* service.detail(ref);
       assert.strictEqual(merged.state, "merged");
       assert.equal(
@@ -590,7 +615,12 @@ it.effect("stores the Bottom Git SHA and marks the update ready for the release 
         local: { kind: "top-git" as const, repoId, updateId: "update-1" },
       };
       const ready = yield* service.detail(ref);
-      yield* service.runAction({ ...ref, action: "merge", expectedHeadSha: ready.headSha });
+      yield* service.runAction({
+        ...ref,
+        action: "merge",
+        expectedHeadSha: ready.headSha,
+        topGitActor: { callerThreadId: null, approver: "elias", isOwner: true },
+      });
       const stored = presentTopGitByUpdateId(settings(fixture.top, true).topGit, "update-1");
       assert.strictEqual(stored.update.approval?.readyForReleasePlanner, true);
       assert.strictEqual(stored.update.approval?.testedSha, fixture.c2);

@@ -1,3 +1,5 @@
+import * as Schema from "effect/Schema";
+
 /**
  * Thin client for the BB Decision Engine (`decide` contract: Jev primary + 60s Gemini quota fallback).
  * Reuses the exact wire protocol from `bb-plugin-decision-engine` without copying its UI or KV store.
@@ -48,14 +50,15 @@ export const GEMINI_DECISION_URL = "https://generativelanguage.googleapis.com/v1
 export const JEV_DECISION_MODEL = "jev-latest";
 export const GEMINI_DECISION_MODEL = "gemini-decision-1";
 
-export class TopGitDecisionError extends Error {
-  readonly status: number | undefined;
-  constructor(message: string, status?: number) {
-    super(message);
-    this.name = "TopGitDecisionError";
-    this.status = status;
-  }
-}
+export class TopGitDecisionError extends Schema.TaggedError<TopGitDecisionError>()(
+  "TopGitDecisionError",
+  {
+    message: Schema.String,
+    status: Schema.optional(Schema.Number),
+  },
+) {}
+
+const isTopGitDecisionError = Schema.is(TopGitDecisionError);
 
 export type DecisionFetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -67,7 +70,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function unit(value: unknown, label: string): number {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1) {
-    throw new TopGitDecisionError(`${label} must be between 0 and 1`);
+    throw new TopGitDecisionError({ message: `${label} must be between 0 and 1` });
   }
   return value;
 }
@@ -78,19 +81,19 @@ function scrub(text: string, apiKey: string): string {
 
 function validateRequest(request: DecisionRequest): void {
   if (request.state.trim().length === 0) {
-    throw new TopGitDecisionError("missing state");
+    throw new TopGitDecisionError({ message: "missing state" });
   }
   const names = Object.keys(request.questions);
   if (names.length === 0) {
-    throw new TopGitDecisionError("missing questions");
+    throw new TopGitDecisionError({ message: "missing questions" });
   }
   for (const name of names) {
     const question = request.questions[name];
     if (!question || question.instructions.trim().length === 0) {
-      throw new TopGitDecisionError(`missing instructions for ${name}`);
+      throw new TopGitDecisionError({ message: `missing instructions for ${name}` });
     }
     if (question.type === "choice" && Object.keys(question.criteria).length < 2) {
-      throw new TopGitDecisionError(`choice ${name} needs at least two options`);
+      throw new TopGitDecisionError({ message: `choice ${name} needs at least two options` });
     }
   }
 }
@@ -100,22 +103,24 @@ function readAnswers(
   questions: Readonly<Record<string, DecisionQuestion>>,
 ): Record<string, DecisionAnswer> {
   if (!isRecord(json) || !isRecord(json.answers)) {
-    throw new TopGitDecisionError("decision engine response has no answers");
+    throw new TopGitDecisionError({ message: "decision engine response has no answers" });
   }
   const received = json.answers;
   for (const name of Object.keys(received)) {
     if (!Object.hasOwn(questions, name)) {
-      throw new TopGitDecisionError(`decision engine answered unasked question ${name}`);
+      throw new TopGitDecisionError({
+        message: `decision engine answered unasked question ${name}`,
+      });
     }
   }
   const answers: Record<string, DecisionAnswer> = {};
   for (const [name, question] of Object.entries(questions)) {
     if (!Object.hasOwn(received, name)) {
-      throw new TopGitDecisionError(`decision engine omitted answer ${name}`);
+      throw new TopGitDecisionError({ message: `decision engine omitted answer ${name}` });
     }
     const raw = received[name];
     if (!isRecord(raw) || raw.type !== question.type) {
-      throw new TopGitDecisionError(`unexpected answer type for ${name}`);
+      throw new TopGitDecisionError({ message: `unexpected answer type for ${name}` });
     }
     if (question.type === "noul") {
       const noul = unit(raw.noul, `${name}.noul`);
@@ -127,20 +132,24 @@ function readAnswers(
     } else {
       const options = Object.keys(question.criteria);
       if (typeof raw.choice !== "string" || !options.includes(raw.choice)) {
-        throw new TopGitDecisionError(`answer ${name} picked an unoffered option`);
+        throw new TopGitDecisionError({ message: `answer ${name} picked an unoffered option` });
       }
       if (!isRecord(raw.probabilities)) {
-        throw new TopGitDecisionError(`answer ${name} missing probabilities`);
+        throw new TopGitDecisionError({ message: `answer ${name} missing probabilities` });
       }
       const probabilities: Record<string, number> = {};
       for (const [key, value] of Object.entries(raw.probabilities)) {
         if (!options.includes(key)) {
-          throw new TopGitDecisionError(`answer ${name} rated unoffered option ${key}`);
+          throw new TopGitDecisionError({
+            message: `answer ${name} rated unoffered option ${key}`,
+          });
         }
         probabilities[key] = unit(value, `${name}.${key}`);
       }
       if (!Object.hasOwn(probabilities, raw.choice)) {
-        throw new TopGitDecisionError(`answer ${name} omitted its own choice probability`);
+        throw new TopGitDecisionError({
+          message: `answer ${name} omitted its own choice probability`,
+        });
       }
       answers[name] = {
         type: "choice",
@@ -194,16 +203,15 @@ async function postDecision(input: {
   readonly now: () => number;
 }): Promise<DecisionResult> {
   if (input.apiKey.trim().length === 0) {
-    throw new TopGitDecisionError(`missing ${input.engine} api key`);
+    throw new TopGitDecisionError({ message: `missing ${input.engine} api key` });
   }
   validateRequest(input.request);
   if (input.callerSignal.aborted) {
-    throw new TopGitDecisionError("decision engine request cancelled");
+    throw new TopGitDecisionError({ message: "decision engine request cancelled" });
   }
   const started = input.now();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), input.timeoutMs);
-  const signal = AbortSignal.any([controller.signal, input.callerSignal]);
+  const timeoutSignal = AbortSignal.timeout(input.timeoutMs);
+  const signal = AbortSignal.any([timeoutSignal, input.callerSignal]);
   try {
     const response = await input.fetchImpl(input.url, {
       method: "POST",
@@ -213,19 +221,19 @@ async function postDecision(input: {
     });
     const text = await response.text();
     if (!response.ok) {
-      throw new TopGitDecisionError(
-        `${new URL(input.url).host} returned ${response.status}: ${scrub(text, input.apiKey).slice(0, 180)}`,
-        response.status,
-      );
+      throw new TopGitDecisionError({
+        message: `${new URL(input.url).host} returned ${response.status}: ${scrub(text, input.apiKey).slice(0, 180)}`,
+        status: response.status,
+      });
     }
     let json: unknown;
     try {
       json = JSON.parse(text) as unknown;
     } catch {
-      throw new TopGitDecisionError(
-        `${new URL(input.url).host} returned unreadable JSON`,
-        response.status,
-      );
+      throw new TopGitDecisionError({
+        message: `${new URL(input.url).host} returned unreadable JSON`,
+        status: response.status,
+      });
     }
     return {
       engine: input.engine,
@@ -237,18 +245,30 @@ async function postDecision(input: {
       ms: Math.max(0, input.now() - started),
     };
   } catch (error) {
-    if (error instanceof TopGitDecisionError) throw error;
-    if (input.callerSignal.aborted)
-      throw new TopGitDecisionError("decision engine request cancelled");
-    if (controller.signal.aborted) throw new TopGitDecisionError("decision engine timed out");
-    throw new TopGitDecisionError(
-      error instanceof Error
-        ? scrub(error.message, input.apiKey)
-        : "decision engine request failed",
-    );
-  } finally {
-    clearTimeout(timer);
+    if (isTopGitDecisionError(error)) throw error;
+    if (input.callerSignal.aborted) {
+      throw new TopGitDecisionError({ message: "decision engine request cancelled" });
+    }
+    if (timeoutSignal.aborted) {
+      throw new TopGitDecisionError({ message: "decision engine timed out" });
+    }
+    throw new TopGitDecisionError({
+      message:
+        error instanceof Error
+          ? scrub(error.message, input.apiKey)
+          : "decision engine request failed",
+    });
   }
+}
+
+export function readTopGitDecisionKeysFromEnv(): {
+  readonly jevKey: string;
+  readonly geminiKey: string;
+} {
+  return {
+    jevKey: (process.env.TOP_GIT_JEV_KEY ?? process.env.JEV_API_KEY ?? "").trim(),
+    geminiKey: (process.env.TOP_GIT_GEMINI_KEY ?? process.env.GEMINI_API_KEY ?? "").trim(),
+  };
 }
 
 export function createTopGitDecisionClient(options: {
@@ -315,7 +335,7 @@ export function createTopGitDecisionClient(options: {
     try {
       return await callJev(request, signal);
     } catch (error) {
-      if (!(error instanceof TopGitDecisionError) || !hasGemini) throw error;
+      if (!isTopGitDecisionError(error) || !hasGemini) throw error;
       const quotaExhausted =
         error.status === 402 ||
         error.status === 429 ||

@@ -308,6 +308,30 @@ describe("topGitIntake", () => {
       assert.strictEqual(replayed.length, 1);
       assert.strictEqual(replayed[0]?.outcome.action, "created");
       assert.strictEqual(listPendingTopGitIntake(temp.root).length, 0);
+
+      // 7. Attach targeting a missing/closed task fails closed to a new product-decision task instead of throwing.
+      const staleAttach = await triageTopGitEvent({
+        root: temp.root,
+        event: {
+          sourceEventId: "evt-stale-attach",
+          origin: "thread-message",
+          text: "Follow up on already closed item",
+          projectLabel: "t3code",
+          owner: "elias",
+          sourceMessageLink: "t3-thread://t3#1",
+          sourceThreadId: "t3",
+          now: "2026-12-07T09:26:00Z",
+        },
+        ask: makeAsk(() => ({
+          routing: "attach:T-999",
+          routingConfidence: 0.95,
+          kind: "technical",
+          kindConfidence: 0.95,
+        })),
+      });
+      assert.strictEqual(staleAttach.action, "created");
+      if (staleAttach.action !== "created") throw new Error("expected created");
+      assert.strictEqual(staleAttach.kind, "product-decision");
     } finally {
       temp.dispose();
     }

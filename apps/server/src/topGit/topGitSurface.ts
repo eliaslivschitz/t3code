@@ -49,8 +49,10 @@ import {
   type TopGitHead,
 } from "./topGitRepository.ts";
 import {
+  appendTopGitOutcome,
   loadAllTopGitTasks,
   mergeTopGitTask,
+  recordTopGitVerdict,
   setTopGitTaskState,
   type LoadedTopGitTask,
 } from "./topGitTasks.ts";
@@ -742,7 +744,11 @@ function taskCommits(root: string, base: string, head: string): PullRequestCommi
         oid: oid ?? "",
         messageHeadline: messageHeadline ?? "",
         committedDate: committedDate ?? "",
-        ...(authorName ? { authorName } : {}),
+        ...(authorName
+          ? {
+              authors: [{ login: authorName, name: authorName, avatarUrl: null }],
+            }
+          : {}),
       };
     })
     .filter((commit) => commit.oid.length > 0);
@@ -1132,6 +1138,62 @@ export function presentTopGitByUpdateId(
   );
 }
 
+export function submitTopGitReview(input: {
+  readonly settings: TopGitSettings;
+  readonly ref: TopGitRefInput;
+  readonly verdict: "approve" | "request-changes" | "comment";
+  readonly body: string;
+  readonly hasInlineComments: boolean;
+  readonly expectedHeadSha?: string | undefined;
+  readonly callerThreadId: string | null;
+  readonly authorName: string;
+  readonly now: string;
+}): PullRequestSummary {
+  if (input.hasInlineComments) {
+    throw new TopGitBlockedError({
+      message: "Top Git does not support inline review comments yet.",
+    });
+  }
+  const root = boundRoot(input.settings);
+  assertRepo(root, input.ref);
+  const resolved = resolveTarget(root, input.ref);
+  if (resolved.kind !== "task") {
+    throw new TopGitBlockedError({
+      message: "Reviews and outcomes are supported on Top Git task branches.",
+    });
+  }
+  const targetHead = input.expectedHeadSha ?? resolved.loaded.headSha;
+  if (input.verdict === "comment") {
+    const summaryText = input.body.trim();
+    if (summaryText.length === 0) {
+      throw new TopGitBlockedError({ message: "Outcome summary cannot be empty." });
+    }
+    appendTopGitOutcome({
+      root,
+      taskId: resolved.loaded.task.id,
+      turnId: `review-${input.now.replace(/[^0-9]/g, "")}`,
+      authorName: input.authorName,
+      threadId: input.callerThreadId,
+      status: "done",
+      summary: summaryText,
+      now: input.now,
+    });
+  } else {
+    recordTopGitVerdict({
+      root,
+      taskId: resolved.loaded.task.id,
+      reviewedHeadSha: targetHead,
+      status: input.verdict === "approve" ? "success" : "failure",
+      verifierThreadId: input.callerThreadId,
+      verifierActor: input.authorName,
+      summary:
+        input.body.trim() || (input.verdict === "approve" ? "Verified" : "Changes requested"),
+      now: input.now,
+    });
+  }
+  return summaryTopGit(input.settings, input.ref);
+}
+
 export function runTopGitAction(input: {
   readonly settings: TopGitSettings;
   readonly ref: TopGitRefInput;
@@ -1145,6 +1207,8 @@ export function runTopGitAction(input: {
   const root = boundRoot(input.settings);
   assertRepo(root, input.ref);
   const resolved = resolveTarget(root, input.ref);
+  const isOwner = input.isOwner === true;
+  const callerThreadId = input.callerThreadId ?? null;
   if (resolved.kind === "task") {
     if (input.action === "merge") {
       if (input.expectedHeadSha === undefined) {
@@ -1154,9 +1218,9 @@ export function runTopGitAction(input: {
         root,
         taskId: resolved.loaded.task.id,
         expectedHeadSha: input.expectedHeadSha,
-        callerThreadId: input.callerThreadId ?? null,
+        callerThreadId,
         approver: input.approver,
-        isOwner: input.isOwner ?? true,
+        isOwner,
         now: input.now,
       });
     } else {
@@ -1174,6 +1238,31 @@ export function runTopGitAction(input: {
   if (input.action === "merge") {
     if (input.expectedHeadSha === undefined || input.expectedHeadSha !== head.revisionSha) {
       throw new TopGitBlockedError({ message: "The Top Git record changed." });
+    }
+    if (!isOwner && (callerThreadId === null || callerThreadId.trim().length === 0)) {
+      throw new TopGitBlockedError({
+        message: "Non-owner merges require a concrete caller thread id.",
+      });
+    }
+    if (callerThreadId !== null) {
+      const requestIds = new Set(topGitUpdateRequestIds(summary.update));
+      const isExecutor = head.requests.some(
+        (req) => requestIds.has(req.id) && req.executingThreadIds.includes(callerThreadId),
+      );
+      if (isExecutor) {
+        throw new TopGitBlockedError({
+          message: "The executing thread cannot merge its own update.",
+        });
+      }
+    }
+    if (
+      (summary.update.approvalKind === "product-decision" ||
+        summary.update.approvalKind === "release") &&
+      !isOwner
+    ) {
+      throw new TopGitBlockedError({
+        message: "Product decisions and releases require owner approval.",
+      });
     }
     const again = evaluateTopGitUpdate({
       bottomGitRoot: summary.update.bottomGitRoot,

@@ -1384,6 +1384,8 @@ const make = Effect.gen(function* () {
               "Approving needs expectedHeadSha: the headSha pull_request_read reported for the commits you reviewed.",
           });
         }
+        const scope = yield* McpInvocationContext.requireMcpCapability("pull-requests");
+        const callerThreadId = scope.thread?.threadId ?? null;
         const { target, ref } = yield* locate(input);
         const comments = yield* reviewComments(ref, input.comments ?? []);
         yield* pullRequests
@@ -1395,6 +1397,11 @@ const make = Effect.gen(function* () {
             ...(input.expectedHeadSha === undefined
               ? {}
               : { expectedHeadSha: input.expectedHeadSha }),
+            topGitActor: {
+              callerThreadId,
+              approver: callerThreadId !== null ? `agent:${callerThreadId}` : "agent",
+              isOwner: false,
+            },
           })
           .pipe(Effect.mapError(forgeFailure));
         return identityOf(target);

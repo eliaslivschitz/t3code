@@ -6,7 +6,11 @@ import * as NodePath from "node:path";
 import { gitOptional } from "./git.ts";
 import type { TopGitApprovalKind } from "./records.ts";
 import type { DecisionAskFn, DecisionQuestion } from "./topGitDecisionClient.ts";
-import { ensureTopGitRepository, readTopGitTaskBranches } from "./topGitRepository.ts";
+import {
+  ensureTopGitRepository,
+  readTopGitTaskBranches,
+  readTopGitVerdicts,
+} from "./topGitRepository.ts";
 import { appendTopGitOutcome, createTopGitTask, type LoadedTopGitTask } from "./topGitTasks.ts";
 
 /**
@@ -71,6 +75,27 @@ function readQueue(root: string): Record<string, StoredIntakeEntry> {
   }
 }
 
+const queueLocks = new Map<string, Promise<unknown>>();
+
+function withIntakeLock<A>(root: string, fn: () => Promise<A>): Promise<A> {
+  const key = NodePath.resolve(root).toLowerCase();
+  const prev = queueLocks.get(key) ?? Promise.resolve();
+  const next = prev.then(fn, fn);
+  const tracked = next.finally(() => {
+    if (queueLocks.get(key) === tracked) {
+      queueLocks.delete(key);
+    }
+  });
+  queueLocks.set(key, tracked);
+  return next;
+}
+
+function isKnownVerifierThread(root: string, threadId: string | null): boolean {
+  if (threadId === null || threadId.trim().length === 0) return false;
+  return Object.values(readTopGitVerdicts(root)).some(
+    (verdict) => verdict.verifierThreadId === threadId,
+  );
+}
 function writeQueue(root: string, queue: Readonly<Record<string, StoredIntakeEntry>>): void {
   ensureTopGitRepository(root);
   const filePath = intakeQueuePath(root);
@@ -164,27 +189,31 @@ export async function triageTopGitEvent(input: {
   readonly signal?: AbortSignal;
 }): Promise<TopGitIntakeOutcome> {
   const { root, event } = input;
-  if (event.isVerifierOrBookkeeping === true) {
+  if (event.isVerifierOrBookkeeping === true || isKnownVerifierThread(root, event.sourceThreadId)) {
     return { action: "ignored", reason: "verifier-or-bookkeeping" };
   }
   if (event.text.trim().length === 0) {
     return { action: "ignored", reason: "empty-text" };
   }
 
-  ensureTopGitRepository(root);
-  const queue = readQueue(root);
-  const existing = queue[event.sourceEventId];
-  if (existing !== undefined && existing.status === "done" && existing.outcome !== undefined) {
-    return existing.outcome;
+  const cached = await withIntakeLock(root, async () => {
+    ensureTopGitRepository(root);
+    const queue = readQueue(root);
+    const existing = queue[event.sourceEventId];
+    if (existing !== undefined && existing.status === "done" && existing.outcome !== undefined) {
+      return existing.outcome;
+    }
+    queue[event.sourceEventId] = {
+      event,
+      status: "pending-retry",
+      updatedAt: event.now,
+    };
+    writeQueue(root, queue);
+    return null;
+  });
+  if (cached !== null) {
+    return cached;
   }
-
-  // Persist durably BEFORE calling external Decision Engine so crashes/disconnects never lose intake.
-  queue[event.sourceEventId] = {
-    event,
-    status: "pending-retry",
-    updatedAt: event.now,
-  };
-  writeQueue(root, queue);
 
   const openTasks = readTopGitTaskBranches(root)
     .filter((snap) => snap.task.state === "open" && snap.task.kind !== "release")
@@ -198,85 +227,120 @@ export async function triageTopGitEvent(input: {
     decision = await input.ask(request, signal);
   } catch (error) {
     const message = error instanceof Error ? error.message : "decision engine failed";
-    const latestQueue = readQueue(root);
-    latestQueue[event.sourceEventId] = {
-      event,
-      status: "pending-retry",
-      lastError: message,
-      updatedAt: event.now,
-    };
-    writeQueue(root, latestQueue);
+    await withIntakeLock(root, async () => {
+      const latestQueue = readQueue(root);
+      latestQueue[event.sourceEventId] = {
+        event,
+        status: "pending-retry",
+        lastError: message,
+        updatedAt: event.now,
+      };
+      writeQueue(root, latestQueue);
+    });
     return { action: "deferred", sourceEventId: event.sourceEventId, error: message };
   }
 
-  const routingAnswer = decision.answers.routing;
-  const kindAnswer = decision.answers.kind;
-  const routingChoice = routingAnswer?.type === "choice" ? routingAnswer.choice : "new_task";
-  const routingConfidence = routingAnswer?.type === "choice" ? routingAnswer.confidence : 0;
-  const kindChoice = kindAnswer?.type === "choice" ? kindAnswer.choice : "product-decision";
-  const kindConfidence = kindAnswer?.type === "choice" ? kindAnswer.confidence : 0;
+  return withIntakeLock(root, async () => {
+    const latestQueue = readQueue(root);
+    const already = latestQueue[event.sourceEventId];
+    if (already !== undefined && already.status === "done" && already.outcome !== undefined) {
+      return already.outcome;
+    }
 
-  let outcome: TopGitIntakeOutcome;
-  if (routingChoice === "chat_only" && routingConfidence >= MIN_TRIAGE_CONFIDENCE) {
-    outcome = { action: "chat-only", confidence: routingConfidence };
-  } else if (routingChoice.startsWith("attach:") && routingConfidence >= MIN_TRIAGE_CONFIDENCE) {
-    const targetTaskId = routingChoice.slice("attach:".length);
-    const attached = appendTopGitOutcome({
-      root,
-      taskId: targetTaskId,
-      turnId: `intake-${event.sourceEventId}`,
-      authorName: event.owner,
-      threadId: event.sourceThreadId,
-      status: "partial",
-      summary: event.text,
-      sourceMessageLink: event.sourceMessageLink,
-      ...(event.touchedPaths ? { touchedPaths: event.touchedPaths } : {}),
-      ...(event.bottomGitRoot ? { bottomGitRoot: event.bottomGitRoot } : {}),
-      now: event.now,
-    });
-    outcome = {
-      action: "attached",
-      taskId: attached.task.id,
-      number: attached.task.number,
-    };
-  } else {
-    // Fail closed: technical auto-classification requires >= MIN_TRIAGE_CONFIDENCE.
-    const resolvedKind: TopGitApprovalKind =
-      kindChoice === "technical" && kindConfidence >= MIN_TRIAGE_CONFIDENCE
-        ? "technical"
-        : "product-decision";
-    const created: LoadedTopGitTask = createTopGitTask({
-      root,
-      title: deriveTitle(event),
-      requestText: event.text,
-      projectLabel: event.projectLabel,
-      kind: resolvedKind,
-      owner: event.owner,
-      sourceMessageLink: event.sourceMessageLink,
-      sourceThreadId: event.sourceThreadId,
-      sourceEventId: event.sourceEventId,
-      executingThreadIds: event.sourceThreadId ? [event.sourceThreadId] : [],
-      ...(event.touchedPaths ? { touchedPaths: event.touchedPaths } : {}),
-      ...(event.bottomGitRoot ? { bottomGitRoot: event.bottomGitRoot } : {}),
-      now: event.now,
-    });
-    outcome = {
-      action: "created",
-      taskId: created.task.id,
-      number: created.task.number,
-      kind: created.task.kind,
-    };
-  }
+    const routingAnswer = decision.answers.routing;
+    const kindAnswer = decision.answers.kind;
+    const routingChoice = routingAnswer?.type === "choice" ? routingAnswer.choice : "new_task";
+    const routingConfidence = routingAnswer?.type === "choice" ? routingAnswer.confidence : 0;
+    const kindChoice = kindAnswer?.type === "choice" ? kindAnswer.choice : "product-decision";
+    const kindConfidence = kindAnswer?.type === "choice" ? kindAnswer.confidence : 0;
 
-  const finalQueue = readQueue(root);
-  finalQueue[event.sourceEventId] = {
-    event,
-    status: "done",
-    outcome,
-    updatedAt: event.now,
-  };
-  writeQueue(root, finalQueue);
-  return outcome;
+    let outcome: TopGitIntakeOutcome;
+    if (routingChoice === "chat_only" && routingConfidence >= MIN_TRIAGE_CONFIDENCE) {
+      outcome = { action: "chat-only", confidence: routingConfidence };
+    } else if (routingChoice.startsWith("attach:") && routingConfidence >= MIN_TRIAGE_CONFIDENCE) {
+      const targetTaskId = routingChoice.slice("attach:".length);
+      try {
+        const attached = appendTopGitOutcome({
+          root,
+          taskId: targetTaskId,
+          turnId: `intake-${event.sourceEventId}`,
+          authorName: event.owner,
+          threadId: event.sourceThreadId,
+          status: "partial",
+          summary: event.text,
+          sourceMessageLink: event.sourceMessageLink,
+          ...(event.touchedPaths ? { touchedPaths: event.touchedPaths } : {}),
+          ...(event.bottomGitRoot ? { bottomGitRoot: event.bottomGitRoot } : {}),
+          now: event.now,
+        });
+        outcome = {
+          action: "attached",
+          taskId: attached.task.id,
+          number: attached.task.number,
+        };
+      } catch {
+        // Target task closed, merged, or disappeared: fail closed into a new owner-reviewed task.
+        const fallback = createTopGitTask({
+          root,
+          title: deriveTitle(event),
+          requestText: event.text,
+          projectLabel: event.projectLabel,
+          kind: "product-decision",
+          owner: event.owner,
+          sourceMessageLink: event.sourceMessageLink,
+          sourceThreadId: event.sourceThreadId,
+          sourceEventId: event.sourceEventId,
+          executingThreadIds: event.sourceThreadId ? [event.sourceThreadId] : [],
+          relatedTasks: [{ taskId: targetTaskId, reason: "Follow-up after task closed or merged" }],
+          ...(event.touchedPaths ? { touchedPaths: event.touchedPaths } : {}),
+          ...(event.bottomGitRoot ? { bottomGitRoot: event.bottomGitRoot } : {}),
+          now: event.now,
+        });
+        outcome = {
+          action: "created",
+          taskId: fallback.task.id,
+          number: fallback.task.number,
+          kind: fallback.task.kind,
+        };
+      }
+    } else {
+      // Fail closed: technical auto-classification requires >= MIN_TRIAGE_CONFIDENCE.
+      const resolvedKind: TopGitApprovalKind =
+        kindChoice === "technical" && kindConfidence >= MIN_TRIAGE_CONFIDENCE
+          ? "technical"
+          : "product-decision";
+      const created: LoadedTopGitTask = createTopGitTask({
+        root,
+        title: deriveTitle(event),
+        requestText: event.text,
+        projectLabel: event.projectLabel,
+        kind: resolvedKind,
+        owner: event.owner,
+        sourceMessageLink: event.sourceMessageLink,
+        sourceThreadId: event.sourceThreadId,
+        sourceEventId: event.sourceEventId,
+        executingThreadIds: event.sourceThreadId ? [event.sourceThreadId] : [],
+        ...(event.touchedPaths ? { touchedPaths: event.touchedPaths } : {}),
+        ...(event.bottomGitRoot ? { bottomGitRoot: event.bottomGitRoot } : {}),
+        now: event.now,
+      });
+      outcome = {
+        action: "created",
+        taskId: created.task.id,
+        number: created.task.number,
+        kind: created.task.kind,
+      };
+    }
+
+    latestQueue[event.sourceEventId] = {
+      event,
+      status: "done",
+      outcome,
+      updatedAt: event.now,
+    };
+    writeQueue(root, latestQueue);
+    return outcome;
+  });
 }
 
 export async function replayPendingTopGitIntake(input: {
