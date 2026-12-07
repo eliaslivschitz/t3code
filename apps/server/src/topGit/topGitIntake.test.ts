@@ -538,7 +538,13 @@ describe("topGitIntake", () => {
       assert.strictEqual(autoSplit.createdThreadIds.length, 1);
       assert.strictEqual(autoSplit.createdTaskIds.length, 2);
       assert.strictEqual(autoSplit.createdEdgeIds.length, 1);
-      assert.strictEqual(listActiveTopGitIntakePreviews("t-split-1").length, 0);
+      const activeSplitPreviews = listActiveTopGitIntakePreviews("t-split-1");
+      assert.strictEqual(activeSplitPreviews.length, 1);
+      assert.strictEqual(activeSplitPreviews[0]?.phase, "done");
+      assert.strictEqual(
+        activeSplitPreviews[0]?.topics.find((t) => t.targetAction === "new-thread")?.targetThreadId,
+        ThreadId.make("t-split-child-1"),
+      );
       assert.ok(
         readTopGitThreadEdges(temp.root).some(
           (e) =>
@@ -1102,6 +1108,92 @@ describe("topGitIntake", () => {
           },
         });
         assert.strictEqual(rolledBackSplit.action, "split");
+
+        // Auto-split completion populates targetThreadId on split-out topics and retains the done card for "Take me to thread".
+        const rollbackDoneCards = listActiveTopGitIntakePreviews("t-rollback");
+        assert.strictEqual(rollbackDoneCards.length, 1);
+        assert.strictEqual(rollbackDoneCards[0]?.phase, "done");
+        assert.strictEqual(
+          rollbackDoneCards[0]?.topics.find((t) => t.targetAction === "new-thread")?.targetThreadId,
+          ThreadId.make("child-rollback-ok"),
+        );
+
+        // Cross-thread attach:<taskId> emits and retains a done card pointing to the task's executing thread.
+        const seedTask = await triageTopGitEvent({
+          root: temp.root,
+          event: {
+            sourceEventId: "evt-seed-attach-target",
+            origin: "thread-message",
+            text: "Build dedicated audio waveform scrubber",
+            projectLabel: "t3code",
+            owner: "elias",
+            sourceMessageLink: "t3-thread://v1/t-target-thread",
+            sourceThreadId: "t-target-thread",
+            now: "2026-12-08T10:06:00Z",
+          },
+          ask: async () => ({
+            engine: "jev",
+            model: "jev-latest",
+            ms: 5,
+            answers: {
+              routing: {
+                type: "choice",
+                choice: "new_task",
+                probabilities: { new_task: 0.95, chat_only: 0.05 },
+                confidence: 0.95,
+              },
+              kind: {
+                type: "choice",
+                choice: "technical",
+                probabilities: { technical: 0.92, "product-decision": 0.08 },
+                confidence: 0.92,
+              },
+            },
+          }),
+        });
+        assert.strictEqual(seedTask.action, "created");
+        if (seedTask.action !== "created") throw new Error("expected created");
+
+        const crossAttach = await triageTopGitEvent({
+          root: temp.root,
+          event: {
+            sourceEventId: "evt-cross-attach",
+            origin: "thread-message",
+            text: "Also support pinch-to-zoom on that audio waveform scrubber",
+            projectLabel: "t3code",
+            owner: "elias",
+            sourceMessageLink: "t3-thread://v1/t-other-thread",
+            sourceThreadId: "t-other-thread",
+            now: "2026-12-08T10:07:00Z",
+          },
+          ask: async () => ({
+            engine: "jev",
+            model: "jev-latest",
+            ms: 5,
+            answers: {
+              routing: {
+                type: "choice",
+                choice: `attach:${seedTask.taskId}`,
+                probabilities: { [`attach:${seedTask.taskId}`]: 0.93, new_task: 0.07 },
+                confidence: 0.93,
+              },
+              kind: {
+                type: "choice",
+                choice: "technical",
+                probabilities: { technical: 0.9, "product-decision": 0.1 },
+                confidence: 0.9,
+              },
+            },
+          }),
+        });
+        assert.strictEqual(crossAttach.action, "attached");
+        const attachCards = listActiveTopGitIntakePreviews("t-other-thread");
+        assert.strictEqual(attachCards.length, 1);
+        assert.strictEqual(attachCards[0]?.phase, "done");
+        assert.strictEqual(
+          attachCards[0]?.topics[0]?.targetThreadId,
+          ThreadId.make("t-target-thread"),
+        );
       } finally {
         otherTemp.dispose();
       }

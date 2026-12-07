@@ -28,6 +28,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -274,6 +275,27 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
         });
       }
       if (peeked.status === "active") {
+        // Completed routing cards are informational only; dismissing clears the card without touching the queue.
+        if (peeked.phase === "done") {
+          publishTopGitIntakePreview({
+            previewId: input.previewId,
+            threadId: input.threadId,
+            sourceEventId: peeked.sourceEventId,
+            phase: "dismissed",
+            requiresConfirm: false,
+            questions: [],
+            topics: [],
+            summary: null,
+            updatedAt: now,
+          });
+          return {
+            previewId: input.previewId,
+            action: input.action,
+            createdThreadIds: [],
+            createdTaskIds: [],
+            createdEdgeIds: [],
+          };
+        }
         // Set the lock-free cancellation flag immediately so in-flight routing observes it right away.
         markTopGitIntakePreviewCancelled(input.previewId);
         // Only mark terminal chat-only immediately during pre-routing triage; during active
@@ -470,6 +492,10 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
           Effect.orElseSucceed(() => true),
         )
       : true;
+    const serverEnvOpt = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
+    const environmentId = Option.isSome(serverEnvOpt)
+      ? yield* serverEnvOpt.value.getEnvironmentId.pipe(Effect.orElseSucceed(() => null))
+      : null;
     const selectedSet =
       input.selectedTopicIds !== undefined ? new Set(input.selectedTopicIds) : null;
 
@@ -509,6 +535,7 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
     const createdThreadIds: ThreadId[] = [];
     const createdTaskIds: string[] = [];
     const createdEdgeIds: string[] = [];
+    const completedTopics: TopGitIntakeSplitTopic[] = [];
     const splitOutSummaries: string[] = [];
     const retainedSummaries: string[] = [];
     const resolvedTopicsForHistory: TopGitIntakeSplitTopic[] = [];
@@ -541,10 +568,17 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
           catch: (cause) => toGraphError(cause, "Failed to attach split topic to Top Git task."),
         });
         createdTaskIds.push(attached.task.id);
-        resolvedTopicsForHistory.push({
+        const attachedThreadId = [
+          ...attached.task.executingThreadIds,
+          ...(attached.task.sourceThreadId ? [attached.task.sourceThreadId] : []),
+        ].find((candidate) => candidate.trim().length > 0 && candidate !== pending.threadId);
+        const resolvedAttachedTopic: TopGitIntakeSplitTopic = {
           ...topic,
-          targetThreadId: ThreadId.make(pending.threadId),
-        });
+          targetTaskId: attached.task.id,
+          targetThreadId: ThreadId.make(attachedThreadId ?? pending.threadId),
+        };
+        resolvedTopicsForHistory.push(resolvedAttachedTopic);
+        completedTopics.push(resolvedAttachedTopic);
         continue;
       }
 
@@ -583,7 +617,11 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
           .pipe(Effect.mapError((cause) => toGraphError(cause, "Failed to launch split thread.")));
         topicThreadId = launched.threadId;
         createdThreadIds.push(launched.threadId);
-        splitOutSummaries.push(`- ${topic.title} (thread ${launched.threadId})`);
+        splitOutSummaries.push(
+          environmentId !== null
+            ? `- [${topic.title}](t3-thread://v2/${environmentId}/${launched.threadId})`
+            : `- ${topic.title} (thread ${launched.threadId})`,
+        );
         const edge = yield* Effect.try({
           try: () =>
             linkTopGitThreads({
@@ -627,6 +665,11 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
         catch: (cause) => toGraphError(cause, "Failed to create Top Git task for split topic."),
       });
       createdTaskIds.push(createdTask.task.id);
+      completedTopics.push({
+        ...topic,
+        targetTaskId: createdTask.task.id,
+        targetThreadId: ThreadId.make(topicThreadId),
+      });
     }
 
     for (let i = 0; i < createdThreadIds.length; i += 1) {
@@ -706,6 +749,9 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
 
     released = true;
     releasePendingTopGitSplit(pending.previewId);
+    const hasNavigableTarget = completedTopics.some(
+      (topic) => topic.targetThreadId !== undefined && topic.targetThreadId !== pending.threadId,
+    );
     publishTopGitIntakePreview({
       previewId: pending.previewId,
       threadId: ThreadId.make(pending.threadId),
@@ -714,8 +760,8 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
       ...(pending.decisionId ? { decisionId: pending.decisionId } : {}),
       requiresConfirm: false,
       questions: [],
-      topics: [],
-      summary: null,
+      topics: completedTopics,
+      summary: hasNavigableTarget ? "Topics routed into dedicated threads." : null,
       updatedAt: now,
     });
 

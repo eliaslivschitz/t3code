@@ -21,20 +21,52 @@ export function resolveTopGitTitle(
   return item.title;
 }
 
-/** Tracks active routing previews per `previewId` so one message's `done` never hides another's confirmation. */
+const MAX_RETAINED_DONE_PREVIEWS = 3;
+
+export function hasNavigableTopGitPreviewTarget(event: TopGitIntakePreviewEvent): boolean {
+  return event.topics.some(
+    (topic) => topic.targetThreadId !== undefined && topic.targetThreadId !== event.threadId,
+  );
+}
+
+/**
+ * Tracks active routing previews per `previewId` so one message's `done` never hides another's
+ * confirmation, while keeping completed previews that have a navigable target thread visible until dismissed.
+ */
 export function reduceTopGitIntakePreviews(
   current: readonly TopGitIntakePreviewEvent[],
   event: TopGitIntakePreviewEvent,
 ): readonly TopGitIntakePreviewEvent[] {
-  if (event.phase === "done" || event.phase === "dismissed") {
+  if (
+    event.phase === "dismissed" ||
+    (event.phase === "done" && !hasNavigableTopGitPreviewTarget(event))
+  ) {
     return current.filter((item) => item.previewId !== event.previewId);
   }
   const index = current.findIndex((item) => item.previewId === event.previewId);
+  let next: TopGitIntakePreviewEvent[];
   if (index === -1) {
-    return [...current, event];
+    next = [...current, event];
+  } else {
+    next = [...current];
+    next[index] = event;
   }
-  const next = [...current];
-  next[index] = event;
+  if (event.phase === "done") {
+    let doneCount = 0;
+    for (const item of next) {
+      if (item.phase === "done") doneCount += 1;
+    }
+    if (doneCount > MAX_RETAINED_DONE_PREVIEWS) {
+      let toDrop = doneCount - MAX_RETAINED_DONE_PREVIEWS;
+      next = next.filter((item) => {
+        if (item.phase === "done" && toDrop > 0) {
+          toDrop -= 1;
+          return false;
+        }
+        return true;
+      });
+    }
+  }
   return next;
 }
 

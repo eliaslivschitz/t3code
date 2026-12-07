@@ -13352,7 +13352,7 @@
   "cbd886a9eb4918dc": "URL MCP",
   "d5a3446bf933a52e": "Clé d’accès",
   "d8bac3c6898aed22": "Stored secret (leave blank to keep)",
-  "795f6b613f378165": "Remove",
+  "795f6b613f378165": "Supprimer",
   "a375dcd0b23c850d": "Aperçu",
   "090f28246616c1e5": "Masquer l’aperçu",
   "c308e920ea5b5be3": "Afficher l’aperçu",
@@ -22903,5 +22903,12 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
+  "393855fbe049a3d6": "Routé",
+  "5c4e9ba4725034d5": "Rattaché à une tâche existante dans un autre fil.",
+  "09fb35d77e5e3b0e": "Routé vers un fil dédié.",
+  "8fa7874007d684e1": "Sujets routés vers des fils dédiés.",
+  "651ab3039c83e703": "Ignorer l'avis de routage",
+  "4dfe9f88f9352d3b": "Routé",
+  "6e91d4fd0fb68e05": "Aller au fil"
 }

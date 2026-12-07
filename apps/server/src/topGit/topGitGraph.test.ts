@@ -536,6 +536,23 @@ describe("topGitGraph", () => {
           expect(sentSteers[0]?.mode).toBe("auto");
           expect(sentSteers[0]?.text).toContain("Child task");
 
+          // Completed confirmed split stays active with targetThreadId so clients can render "Take me to thread",
+          // and dismissing that informational done card clears it without cancelling or touching the durable queue.
+          const completedSplitCards = listActiveTopGitIntakePreviews("thread-split-src");
+          expect(completedSplitCards).toHaveLength(1);
+          expect(completedSplitCards[0]?.phase).toBe("done");
+          expect(
+            completedSplitCards[0]?.topics.find((t) => t.id === "topic-2")?.targetThreadId,
+          ).toBe(ThreadId.make("thread-split-child"));
+          const dismissedDoneCard = yield* confirmTopGitIntakeSplit({
+            previewId: "preview-split-ok",
+            threadId: ThreadId.make("thread-split-src"),
+            action: "dismiss",
+          }).pipe(Effect.provide(splitLayer));
+          expect(dismissedDoneCard.action).toBe("dismiss");
+          expect(listActiveTopGitIntakePreviews("thread-split-src")).toHaveLength(0);
+          expect(isTopGitIntakePreviewCancelled("preview-split-ok")).toBe(false);
+
           // Dismissing an active routing preview cancels in-memory without writing terminal chat-only to the queue.
           publishTopGitIntakePreview(
             {

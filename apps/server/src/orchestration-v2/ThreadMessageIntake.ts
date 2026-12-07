@@ -150,6 +150,7 @@ const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGi
             const createdTaskIds: string[] = [];
             const createdEdgeIds: string[] = [];
             const topicThreadIds: Record<string, string> = {};
+            const topicTaskIds: Record<string, string> = {};
             const splitOutSummaries: string[] = [];
             const splitOutTopicIds = new Set<string>();
             const sourceShell =
@@ -228,7 +229,11 @@ const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGi
                 createdThreadIds.push(launched.threadId);
                 topicThreadIds[topic.id] = launched.threadId;
                 splitOutTopicIds.add(topic.id);
-                splitOutSummaries.push(`- ${topic.title} (thread ${launched.threadId})`);
+                splitOutSummaries.push(
+                  environmentId !== null
+                    ? `- [${topic.title}](t3-thread://v2/${environmentId}/${launched.threadId})`
+                    : `- ${topic.title} (thread ${launched.threadId})`,
+                );
                 if (event.sourceThreadId !== null) {
                   const edge = linkTopGitThreads({
                     root,
@@ -262,6 +267,10 @@ const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGi
                 now: event.now,
               });
               createdTaskIds.push(createdTask.task.id);
+              topicTaskIds[topic.id] = createdTask.task.id;
+              if (topicThreadId !== null && topicThreadIds[topic.id] === undefined) {
+                topicThreadIds[topic.id] = topicThreadId;
+              }
             }
             for (let i = 0; i < createdThreadIds.length; i += 1) {
               for (let j = i + 1; j < createdThreadIds.length; j += 1) {
@@ -313,7 +322,13 @@ const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGi
                   ),
               );
             }
-            return { createdThreadIds, createdTaskIds, createdEdgeIds, topicThreadIds };
+            return {
+              createdThreadIds,
+              createdTaskIds,
+              createdEdgeIds,
+              topicThreadIds,
+              topicTaskIds,
+            };
           }
         : undefined;
     yield* Effect.forkDetach(

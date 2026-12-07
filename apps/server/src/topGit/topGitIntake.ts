@@ -123,6 +123,7 @@ export interface TopGitAutoSplitResult {
   readonly createdTaskIds: readonly string[];
   readonly createdEdgeIds: readonly string[];
   readonly topicThreadIds?: Readonly<Record<string, string>>;
+  readonly topicTaskIds?: Readonly<Record<string, string>>;
 }
 
 export type TopGitAutoSplitHandler = (
@@ -987,6 +988,30 @@ export async function triageTopGitEvent(input: {
           });
           historyConfidence = splitConfidence;
           if (!isCancelled()) {
+            let fallbackThreadIndex = 0;
+            const completedTopics: TopGitIntakeSplitTopic[] = resolvedTopics.map((topic) => {
+              let resolvedThreadId = splitResult.topicThreadIds?.[topic.id];
+              if (
+                resolvedThreadId === undefined &&
+                topic.targetAction === "new-thread" &&
+                fallbackThreadIndex < splitResult.createdThreadIds.length
+              ) {
+                resolvedThreadId = splitResult.createdThreadIds[fallbackThreadIndex];
+                fallbackThreadIndex += 1;
+              }
+              const resolvedTaskId = splitResult.topicTaskIds?.[topic.id];
+              return {
+                ...topic,
+                ...(resolvedThreadId !== undefined
+                  ? { targetThreadId: ThreadId.make(resolvedThreadId) }
+                  : {}),
+                ...(resolvedTaskId !== undefined ? { targetTaskId: resolvedTaskId } : {}),
+              };
+            });
+            const hasNavigableTarget = completedTopics.some(
+              (topic) =>
+                topic.targetThreadId !== undefined && topic.targetThreadId !== event.sourceThreadId,
+            );
             emitThreadPreview(root, event, {
               previewId,
               decisionId,
@@ -994,8 +1019,8 @@ export async function triageTopGitEvent(input: {
               requiresConfirm: false,
               confidence: splitConfidence,
               questions: answeredQuestions,
-              topics: resolvedTopics,
-              summary: null,
+              topics: completedTopics,
+              summary: hasNavigableTarget ? "Topics routed into dedicated threads." : null,
             });
           }
           outcome = {
@@ -1074,6 +1099,7 @@ export async function triageTopGitEvent(input: {
         routingConfidence >= resolvedOptions.minConfidence
       ) {
         const targetTaskId = routingChoice.slice("attach:".length);
+        let attachedDoneTopics: TopGitIntakeSplitTopic[] = [];
         try {
           const attached = appendTopGitOutcome({
             root,
@@ -1088,6 +1114,26 @@ export async function triageTopGitEvent(input: {
             ...(event.bottomGitRoot ? { bottomGitRoot: event.bottomGitRoot } : {}),
             now: event.now,
           });
+          const otherThreadId = [
+            ...attached.task.executingThreadIds,
+            ...(attached.task.sourceThreadId ? [attached.task.sourceThreadId] : []),
+          ].find((candidate) => candidate.trim().length > 0 && candidate !== event.sourceThreadId);
+          if (otherThreadId !== undefined) {
+            attachedDoneTopics = [
+              {
+                id: `attach-${attached.task.id}`,
+                title: attached.task.title,
+                ...(attached.task.conciseTitle ? { conciseTitle: attached.task.conciseTitle } : {}),
+                excerpt: event.text.trim(),
+                kind: attached.task.kind,
+                targetAction: "attach-task",
+                targetTaskId: attached.task.id,
+                targetThreadId: ThreadId.make(otherThreadId),
+                confidence: routingConfidence,
+              },
+            ];
+            historyTopics = attachedDoneTopics;
+          }
           outcome = {
             action: "attached",
             taskId: attached.task.id,
@@ -1129,8 +1175,11 @@ export async function triageTopGitEvent(input: {
           requiresConfirm: false,
           confidence: routingConfidence,
           questions: answeredQuestions,
-          topics: [],
-          summary: null,
+          topics: attachedDoneTopics,
+          summary:
+            attachedDoneTopics.length > 0
+              ? "Attached to an existing task in another thread."
+              : null,
         });
       } else {
         const created: LoadedTopGitTask = createTopGitTask({

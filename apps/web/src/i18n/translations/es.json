@@ -13280,7 +13280,7 @@
   "cbd886a9eb4918dc": "URL de MCP",
   "d5a3446bf933a52e": "Clave de acceso",
   "d8bac3c6898aed22": "Stored secret (leave blank to keep)",
-  "795f6b613f378165": "Remove",
+  "795f6b613f378165": "Eliminar",
   "a375dcd0b23c850d": "Vista previa",
   "090f28246616c1e5": "Ocultar vista previa",
   "c308e920ea5b5be3": "Mostrar vista previa",
@@ -22788,5 +22788,12 @@
   "8a7fde7c3ead39fc": "Guía de revisión lista",
   "6d7f7e9d1c304fbf": "Falló la guía de revisión",
   "3c0251c48f1b09b1": "Abrir guía",
-  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión"
+  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión",
+  "393855fbe049a3d6": "Enrutado",
+  "5c4e9ba4725034d5": "Adjuntado a una tarea existente en otro hilo.",
+  "09fb35d77e5e3b0e": "Enrutado a un hilo dedicado.",
+  "8fa7874007d684e1": "Temas enrutados a hilos dedicados.",
+  "651ab3039c83e703": "Descartar aviso de enrutamiento",
+  "4dfe9f88f9352d3b": "Enrutado",
+  "6e91d4fd0fb68e05": "Llévame al hilo"
 }

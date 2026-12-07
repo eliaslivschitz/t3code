@@ -13139,5 +13139,10 @@
   "729aee320c60dae6": "Hide all",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Tool calls in chat",
-  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show."
+  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
+  "393855fbe049a3d6": "Routed",
+  "5c4e9ba4725034d5": "Attached to an existing task in another thread.",
+  "09fb35d77e5e3b0e": "Routed to a dedicated thread.",
+  "8fa7874007d684e1": "Topics routed into dedicated threads.",
+  "8bf3383abd7d8604": "Take me to thread"
 }

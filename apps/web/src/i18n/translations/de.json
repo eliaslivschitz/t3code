@@ -13414,7 +13414,7 @@
   "cbd886a9eb4918dc": "MCP-URL",
   "d5a3446bf933a52e": "Zugriffsschlüssel",
   "d8bac3c6898aed22": "Stored secret (leave blank to keep)",
-  "795f6b613f378165": "Remove",
+  "795f6b613f378165": "Entfernen",
   "a375dcd0b23c850d": "Vorschau",
   "090f28246616c1e5": "Vorschau ausblenden",
   "c308e920ea5b5be3": "Vorschau anzeigen",
@@ -22862,5 +22862,12 @@
   "8a7fde7c3ead39fc": "Review-Leitfaden bereit",
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",
-  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden"
+  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
+  "393855fbe049a3d6": "Weitergeleitet",
+  "5c4e9ba4725034d5": "An eine bestehende Aufgabe in einem anderen Thread angehängt.",
+  "09fb35d77e5e3b0e": "In einen eigenen Thread weitergeleitet.",
+  "8fa7874007d684e1": "Themen wurden in eigene Threads weitergeleitet.",
+  "651ab3039c83e703": "Weiterleitungshinweis schließen",
+  "4dfe9f88f9352d3b": "Weitergeleitet",
+  "6e91d4fd0fb68e05": "Zum Thread wechseln"
 }

@@ -13220,7 +13220,7 @@
   "cbd886a9eb4918dc": "MCP-URL",
   "d5a3446bf933a52e": "Åtkomstnyckel",
   "d8bac3c6898aed22": "Stored secret (leave blank to keep)",
-  "795f6b613f378165": "Remove",
+  "795f6b613f378165": "Ta bort",
   "a375dcd0b23c850d": "Förhandsvisning",
   "090f28246616c1e5": "Dölj förhandsvisning",
   "c308e920ea5b5be3": "Visa förhandsvisning",
@@ -22658,5 +22658,12 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
+  "393855fbe049a3d6": "Dirigerad",
+  "5c4e9ba4725034d5": "Kopplad till en befintlig uppgift i en annan tråd.",
+  "09fb35d77e5e3b0e": "Dirigerad till en dedikerad tråd.",
+  "8fa7874007d684e1": "Ämnen dirigerades till dedikerade trådar.",
+  "651ab3039c83e703": "Stäng dirigeringsavisering",
+  "4dfe9f88f9352d3b": "Dirigerad",
+  "6e91d4fd0fb68e05": "Ta mig till tråden"
 }

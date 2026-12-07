@@ -6624,7 +6624,7 @@
     "."
   ],
   "25ea9413fd563724": "No se pudo emparejar con el entorno.",
-  "795f6b613f378165": "Quitar",
+  "795f6b613f378165": "Eliminar",
   "c90db88f9421b5ae": ["Abrir ", ["account"]],
   "744985ab3a0d1e4e": "Cancelar",
   "819a868b666b7c22": "¿Quitar de este dispositivo?",
@@ -13337,5 +13337,10 @@
   "729aee320c60dae6": "Ocultar todo",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Llamadas a herramientas en el chat",
-  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran."
+  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran.",
+  "393855fbe049a3d6": "Enrutado",
+  "5c4e9ba4725034d5": "Adjuntado a una tarea existente en otro hilo.",
+  "09fb35d77e5e3b0e": "Enrutado a un hilo dedicado.",
+  "8fa7874007d684e1": "Temas enrutados a hilos dedicados.",
+  "8bf3383abd7d8604": "Llévame al hilo"
 }

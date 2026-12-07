@@ -14368,5 +14368,10 @@
   "729aee320c60dae6": "Ukryj wszystko",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Wywołania narzędzi na czacie",
-  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne."
+  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne.",
+  "393855fbe049a3d6": "Przekierowano",
+  "5c4e9ba4725034d5": "Dołączono do istniejącego zadania w innym wątku.",
+  "09fb35d77e5e3b0e": "Przekierowano do dedykowanego wątku.",
+  "8fa7874007d684e1": "Tematy zostały przekierowane do dedykowanych wątków.",
+  "8bf3383abd7d8604": "Przejdź do wątku"
 }
