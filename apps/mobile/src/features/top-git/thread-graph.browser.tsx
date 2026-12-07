@@ -45,6 +45,7 @@ window.updateThreadGraph = (meta, nextSnapshot) => {
         loading={meta.loading}
         error={meta.error}
         titleMode={meta.titleMode}
+        {...(meta.strings ? { strings: meta.strings } : {})}
         onRefresh={() => send({ kind: "refresh" })}
         onOpenThread={(threadId) => send({ kind: "open-thread", threadId })}
         onOpenPrUrl={(url) => send({ kind: "open-pr-url", url })}

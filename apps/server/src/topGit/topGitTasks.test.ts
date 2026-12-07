@@ -136,7 +136,7 @@ describe("topGitTasks branch engine", () => {
       assert.equal(diff1.patch.includes(second.task.id), false);
 
       const activity1 = activityTopGit(settings, ref1);
-      assert.strictEqual(activity1.commits.length, 3);
+      assert.strictEqual(activity1.commits.length, 2);
       assert.strictEqual(activity1.commits[0]?.authors?.[0]?.name, "Gemini 4 Neon");
       assert.equal(
         activity1.commits.some((c) => c.messageHeadline.includes(second.task.title)),
@@ -316,7 +316,7 @@ describe("topGitTasks branch engine", () => {
         "approve",
         "request-changes",
       ]);
-      submitTopGitReview({
+      const reviewedSummary = submitTopGitReview({
         settings,
         ref: releaseRef,
         verdict: "approve",
@@ -328,6 +328,8 @@ describe("topGitTasks branch engine", () => {
         isOwner: true,
         now: "2026-12-07T09:16:45Z",
       });
+      // Owner approval turns Release approval passing so Web/Mobile UI enables Merge before merge.
+      assert.strictEqual(reviewedSummary.checksState, "passing");
       // Source thread with empty executingThreadIds cannot self-verify a technical task.
       const srcOnly = createTopGitTask({
         root: temp.root,
@@ -336,11 +338,13 @@ describe("topGitTasks branch engine", () => {
         projectLabel: "t3code",
         kind: "technical",
         owner: "elias",
-        sourceMessageLink: "t3-thread://src-only#m1",
+        sourceMessageLink: "t3-thread://v1/src-only",
         sourceThreadId: "src-only",
         executingThreadIds: [],
         now: "2026-12-07T09:16:50Z",
       });
+      // Opening an unrelated task never mutates existing open tasks or invalidates their verdicts.
+      assert.strictEqual(detailTopGit(settings, releaseRef).headSha, release.headSha);
       assert.throws(() =>
         recordTopGitVerdict({
           root: temp.root,

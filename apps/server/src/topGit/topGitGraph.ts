@@ -276,8 +276,12 @@ function dedupeStrings(values: readonly string[]): string[] {
 export function buildTopGitThreadGraph(input: {
   readonly root: string;
   readonly threads: readonly TopGitGraphThreadInput[];
+  readonly excludedThreadIds?: ReadonlySet<string>;
+  readonly projectFilterActive?: boolean;
   readonly now: string;
 }): TopGitGraphSnapshot {
+  const excludedThreadIds = input.excludedThreadIds ?? new Set<string>();
+  const projectFilterActive = input.projectFilterActive === true;
   const hasRoot = input.root.trim().length > 0 && NodeFS.existsSync(input.root.trim());
   const loadedTasks = hasRoot ? loadAllTopGitTasks(input.root) : [];
   const explicitRecords = hasRoot ? readTopGitThreadEdges(input.root) : [];
@@ -377,6 +381,18 @@ export function buildTopGitThreadGraph(input: {
 
   for (const record of explicitRecords) {
     if (record.sourceThreadId === record.targetThreadId) continue;
+    if (
+      excludedThreadIds.has(record.sourceThreadId) ||
+      excludedThreadIds.has(record.targetThreadId)
+    ) {
+      continue;
+    }
+    if (
+      projectFilterActive &&
+      (!nodeMap.has(record.sourceThreadId) || !nodeMap.has(record.targetThreadId))
+    ) {
+      continue;
+    }
     ensureStubNode(record.sourceThreadId);
     ensureStubNode(record.targetThreadId);
     edges.push(toContractEdge(record));
@@ -504,9 +520,23 @@ export function buildTopGitThreadGraph(input: {
 
   suggestions.sort((a, b) => b.score - a.score);
 
+  const filteredTasks = taskNodes.filter((task) => {
+    const linkedIds = dedupeStrings([
+      ...(task.sourceThreadId ? [task.sourceThreadId] : []),
+      ...task.executingThreadIds,
+    ]);
+    if (projectFilterActive) {
+      return linkedIds.some((threadId) => nodeMap.has(threadId));
+    }
+    if (linkedIds.length > 0 && linkedIds.every((threadId) => excludedThreadIds.has(threadId))) {
+      return false;
+    }
+    return true;
+  });
+
   return {
     nodes,
-    tasks: taskNodes,
+    tasks: filteredTasks,
     edges,
     suggestions: suggestions.slice(0, 25),
     generatedAt: input.now,

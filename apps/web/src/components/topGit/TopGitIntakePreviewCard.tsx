@@ -1,12 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  isActiveTopGitIntakePreview,
-  resolveTopGitTitle,
-} from "@t3tools/client-runtime/state/top-git";
+import { resolveTopGitTitle } from "@t3tools/client-runtime/state/top-git";
 import {
   type EnvironmentId,
   type ThreadId,
   type TopGitConfirmSplitAction,
+  type TopGitIntakePreviewEvent,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT } from "gt-react";
@@ -17,34 +15,21 @@ import { Button } from "../ui/button";
 import { topGitEnvironment, useTopGitTitleMode } from "~/state/topGit";
 import { useAtomCommand } from "~/state/use-atom-command";
 
-export function TopGitIntakePreviewCard({
+function SingleTopGitIntakePreview({
   environmentId,
   threadId,
+  event,
 }: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
+  readonly event: TopGitIntakePreviewEvent;
 }) {
   const gt = useGT();
   const { mode: titleMode } = useTopGitTitleMode();
-  const subscription = useAtomValue(
-    topGitEnvironment.intakePreview({ environmentId, input: { threadId } }),
-  );
   const confirmSplit = useAtomCommand(topGitEnvironment.confirmSplit);
   const [busy, setBusy] = useState(false);
-  const [deselectedByPreview, setDeselectedByPreview] = useState<{
-    readonly previewId: string;
-    readonly ids: ReadonlySet<string>;
-  } | null>(null);
+  const [deselected, setDeselected] = useState<ReadonlySet<string>>(() => new Set());
 
-  const event = AsyncResult.getOrElse(subscription, () => null);
-  if (!isActiveTopGitIntakePreview(event)) {
-    return null;
-  }
-
-  const deselected =
-    deselectedByPreview?.previewId === event.previewId
-      ? deselectedByPreview.ids
-      : new Set<string>();
   const selectedTopicIds = event.topics
     .filter((topic) => !deselected.has(topic.id))
     .map((topic) => topic.id);
@@ -56,7 +41,7 @@ export function TopGitIntakePreviewCard({
     } else {
       next.add(topicId);
     }
-    setDeselectedByPreview({ previewId: event.previewId, ids: next });
+    setDeselected(next);
   };
 
   const runAction = async (action: TopGitConfirmSplitAction) => {
@@ -85,6 +70,33 @@ export function TopGitIntakePreviewCard({
         ? gt`Quick confirm`
         : gt`Routing`;
 
+  const localizedSummary =
+    event.phase === "triaging"
+      ? gt`Evaluating routing and split plan...`
+      : event.phase === "awaiting-confirm"
+        ? gt`Multiple independent topics detected. Confirm split or keep together?`
+        : event.phase === "routing"
+          ? gt`Routing topics into dedicated threads...`
+          : event.summary;
+
+  const localizeQuestion = (id: string, fallback: string) => {
+    if (id === "routing") return gt`Route to new task, existing task, or chat only?`;
+    if (id === "kind") return gt`Technical auto-verify or owner decision?`;
+    if (id === "split") return gt`Split into independent threads and tasks?`;
+    return fallback;
+  };
+
+  const localizeAnswer = (answer: string | null) => {
+    if (answer === null) return "...";
+    if (answer === "new_task") return gt`New task`;
+    if (answer === "chat_only") return gt`Chat only`;
+    if (answer === "technical") return gt`Technical`;
+    if (answer === "product-decision") return gt`Owner decision`;
+    if (answer === "multi_topic_split") return gt`Split topics`;
+    if (answer === "single_topic") return gt`Single topic`;
+    return answer;
+  };
+
   return (
     <div
       data-topgit-intake-preview="true"
@@ -105,24 +117,30 @@ export function TopGitIntakePreviewCard({
           size="icon-xs"
           variant="ghost"
           disabled={busy}
-          aria-label={gt`Dismiss routing preview`}
+          aria-label={
+            event.requiresConfirm
+              ? gt`Skip Top Git tracking`
+              : gt`Cancel routing and skip Top Git tracking`
+          }
           onClick={() => void runAction("dismiss")}
         >
           <XIcon className="size-3.5" />
         </Button>
       </div>
 
-      {event.summary ? (
-        <p className="mt-1 text-2xs text-muted-foreground">{event.summary}</p>
+      {localizedSummary ? (
+        <p className="mt-1 text-2xs text-muted-foreground">{localizedSummary}</p>
       ) : null}
 
       {event.questions.length > 0 ? (
         <div className="mt-2 space-y-1 border-t border-border/60 pt-2">
           {event.questions.map((item) => (
             <div key={item.id} className="flex items-baseline justify-between gap-2 text-2xs">
-              <span className="min-w-0 truncate text-muted-foreground">{item.question}</span>
+              <span className="min-w-0 truncate text-muted-foreground">
+                {localizeQuestion(item.id, item.question)}
+              </span>
               <span className="shrink-0 font-mono text-3xs text-foreground">
-                {item.answer ?? "..."}
+                {localizeAnswer(item.answer)}
                 {item.confidence !== undefined ? ` (${Math.round(item.confidence * 100)}%)` : ""}
               </span>
             </div>
@@ -190,10 +208,42 @@ export function TopGitIntakePreviewCard({
             disabled={busy}
             onClick={() => void runAction("dismiss")}
           >
-            <T>Dismiss</T>
+            <T>Skip tracking</T>
           </Button>
         </div>
       ) : null}
     </div>
+  );
+}
+
+export function TopGitIntakePreviewCard({
+  environmentId,
+  threadId,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+}) {
+  const subscription = useAtomValue(
+    topGitEnvironment.intakePreview({ environmentId, input: { threadId } }),
+  );
+  const previews = AsyncResult.getOrElse(
+    subscription,
+    () => [] as readonly TopGitIntakePreviewEvent[],
+  );
+  if (previews.length === 0) {
+    return null;
+  }
+
+  return (
+    <>
+      {previews.map((event) => (
+        <SingleTopGitIntakePreview
+          key={event.previewId}
+          environmentId={environmentId}
+          threadId={threadId}
+          event={event}
+        />
+      ))}
+    </>
   );
 }

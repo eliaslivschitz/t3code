@@ -627,10 +627,20 @@ const make = Effect.gen(function* () {
         : (sourceControlDefinitions.repositorySelector(project.repositoryIdentity) ?? undefined);
     const named =
       input.number !== undefined
-        ? { number: input.number, repository: input.repository ?? branchRepository }
+        ? {
+            number: input.number,
+            repository: input.repository ?? branchRepository,
+            ...(input.host !== undefined ? { host: input.host } : {}),
+          }
         : branchPullRequest === null
           ? null
-          : { number: branchPullRequest.number, repository: branchPullRequest.repository };
+          : {
+              number: branchPullRequest.number,
+              repository: branchPullRequest.repository,
+              ...("host" in branchPullRequest && branchPullRequest.host !== undefined
+                ? { host: branchPullRequest.host }
+                : {}),
+            };
     if (named === null) return yield* new PullRequestBranchHasNoneError();
     const target = yield* resolveTarget(named, project);
     const ref: PullRequestRef = {

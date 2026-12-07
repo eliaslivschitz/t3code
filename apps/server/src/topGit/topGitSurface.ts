@@ -351,7 +351,7 @@ function buildUpdateChecks(
       status: "action-required",
       description: "waiting for owner approval",
       url: null,
-      required: true,
+      required: false,
     });
   }
   return checks;
@@ -384,7 +384,13 @@ function summarizeUpdate(
   const labels = approvalKindLabels(update.approvalKind);
   const scopePaths = updateScopePaths(update);
   const counts = scopedDiffCounts(root, head.revisionSha, update, scopePaths);
-  const { createdAt, updatedAt } = scopedTimestamps(root, update, scopePaths, fallbackStamp);
+  const { createdAt, updatedAt } = scopedTimestamps(
+    root,
+    head.revisionSha,
+    update,
+    scopePaths,
+    fallbackStamp,
+  );
   const local = { kind: "top-git" as const, repoId, updateId: update.id };
   const conciseTitle = deriveConciseTopGitTitle(update.title, update.conciseTitle);
   const entry: PullRequestListEntry = {
@@ -508,7 +514,7 @@ function hydrateUpdateDetail(
     commentCount: 0,
     commentsTruncated: false,
     reviewThreads: [],
-    commits: commitsForPaths(root, item.scopePaths),
+    commits: commitsForPaths(root, head.revisionSha, item.scopePaths),
   };
   const diff = scopedDiffPatch(root, head.revisionSha, item.scopePaths);
   return {
@@ -524,8 +530,12 @@ function hydrateUpdateDetail(
   };
 }
 
-function commitsForPaths(root: string, paths: readonly string[]): PullRequestCommit[] {
-  const raw = gitOptional(root, ["log", "--format=%H%x1f%s%x1f%cI", "--", ...paths]);
+function commitsForPaths(
+  root: string,
+  revision: string,
+  paths: readonly string[],
+): PullRequestCommit[] {
+  const raw = gitOptional(root, ["log", revision, "--format=%H%x1f%s%x1f%cI", "--", ...paths]);
   if (raw === null || raw.trim().length === 0) return [];
   return raw
     .split(/\r?\n/)
@@ -583,6 +593,7 @@ function scopedDiffCounts(
 
 function scopedTimestamps(
   root: string,
+  revision: string,
   update: TopGitUpdateRecord,
   paths: readonly string[],
   fallbackStamp: string,
@@ -590,7 +601,7 @@ function scopedTimestamps(
   if (update.createdAt !== undefined && update.updatedAt !== undefined) {
     return { createdAt: update.createdAt, updatedAt: update.updatedAt };
   }
-  const raw = gitOptional(root, ["log", "--format=%cI", "--", ...paths]);
+  const raw = gitOptional(root, ["log", revision, "--format=%cI", "--", ...paths]);
   const lines =
     raw === null
       ? []
@@ -608,7 +619,7 @@ function scopedCommitRange(
   headSha: string,
   paths: readonly string[],
 ): { readonly base: string; readonly head: string } {
-  const raw = gitOptional(root, ["log", "--format=%H", "--", ...paths]);
+  const raw = gitOptional(root, ["log", headSha, "--format=%H", "--", ...paths]);
   const commits =
     raw === null
       ? []
@@ -681,13 +692,25 @@ function taskChecks(
     ];
   }
   if (task.kind === "product-decision") {
+    const ownerApproved =
+      task.state === "merged" ||
+      (verdict !== null &&
+        verdict.status === "success" &&
+        verdict.reviewedHeadSha === headSha &&
+        verdict.verifierThreadId === "owner");
+    const ownerRejected =
+      task.state !== "merged" &&
+      verdict !== null &&
+      verdict.status === "failure" &&
+      verdict.reviewedHeadSha === headSha;
     return [
       {
         name: "Owner decision",
-        status: task.state === "merged" ? "success" : "action-required",
-        description:
-          task.state === "merged"
-            ? `approved by ${task.approval?.approver ?? task.owner}`
+        status: ownerApproved ? "success" : ownerRejected ? "failure" : "action-required",
+        description: ownerApproved
+          ? `approved by ${verdict?.verifierActor ?? task.approval?.approver ?? task.owner}`
+          : ownerRejected
+            ? `${verdict.verifierActor}: ${verdict.summary}`
             : "waiting for owner approval",
         url: null,
         required: true,
@@ -721,14 +744,28 @@ function taskChecks(
       required: true,
     });
   }
+  const hasTestedSha = Boolean(task.testedSha && task.testedSha.trim().length > 0);
+  const releaseApproved =
+    task.state === "merged" ||
+    (hasTestedSha &&
+      verdict !== null &&
+      verdict.status === "success" &&
+      verdict.reviewedHeadSha === headSha &&
+      verdict.verifierThreadId === "owner");
+  const releaseRejected =
+    task.state !== "merged" &&
+    verdict !== null &&
+    verdict.status === "failure" &&
+    verdict.reviewedHeadSha === headSha;
   checks.push({
     name: "Release approval",
-    status: task.state === "merged" ? "success" : "action-required",
-    description:
-      task.state === "merged"
-        ? `approved on ${sha7(task.testedSha ?? headSha)}`
-        : task.testedSha
-          ? `waiting for owner approval on ${sha7(task.testedSha)}`
+    status: releaseApproved ? "success" : releaseRejected ? "failure" : "action-required",
+    description: releaseApproved
+      ? `approved by ${verdict?.verifierActor ?? task.approval?.approver ?? task.owner} on ${sha7(task.testedSha ?? headSha)}`
+      : releaseRejected
+        ? `${verdict.verifierActor}: ${verdict.summary}`
+        : hasTestedSha
+          ? `waiting for owner approval on ${sha7(task.testedSha!)}`
           : "missing pinned Bottom Git testedSha",
     url: null,
     required: true,

@@ -287,6 +287,7 @@ export function PullRequestsPage() {
         return {
           involvement: next.involvement ?? previous.involvement,
           state: next.state ?? previous.state,
+          ...(next.view && next.view !== "list" ? { view: next.view } : {}),
           ...(next.sort && next.sort !== "ready" ? { sort: next.sort } : {}),
           ...(next.repository ? { repository: next.repository } : {}),
           ...(next.number ? { number: next.number } : {}),

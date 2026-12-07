@@ -203,6 +203,7 @@ export function mergeTopGitBranch(input: {
   readonly baseRef: string;
   readonly expectedBaseSha: string;
   readonly taskSha: string;
+  readonly deleteRef?: { readonly ref: string; readonly expectedSha: string };
   readonly author?: TopGitAuthor;
   readonly message: string;
   readonly extraFiles?: readonly TopGitFileWrite[];
@@ -238,9 +239,22 @@ export function mergeTopGitBranch(input: {
       env: commitEnv(input.author ?? DEFAULT_AUTHOR, input.date),
     },
   ).trim();
-  const update = gitRaw(input.root, ["update-ref", input.baseRef, mergeSha, input.expectedBaseSha]);
+  const txLines = [
+    "start",
+    `update ${input.baseRef} ${mergeSha} ${input.expectedBaseSha}`,
+    ...(input.deleteRef !== undefined
+      ? [`delete ${input.deleteRef.ref} ${input.deleteRef.expectedSha}`]
+      : []),
+    "commit",
+    "",
+  ];
+  const update = gitRaw(input.root, ["update-ref", "--stdin"], {
+    input: txLines.join("\n"),
+  });
   if (update.status !== 0) {
-    throw new TopGitRevisionError({ message: "The Top Git base branch moved during merge." });
+    throw new TopGitRevisionError({
+      message: "The Top Git branch or base moved during merge.",
+    });
   }
   return {
     status: "merged",

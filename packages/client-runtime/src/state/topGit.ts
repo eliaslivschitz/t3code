@@ -1,5 +1,6 @@
 import { WS_METHODS, type TopGitIntakePreviewEvent } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
+import * as Stream from "effect/Stream";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
@@ -28,6 +29,23 @@ export function isActiveTopGitIntakePreview(
   );
 }
 
+/** Tracks active routing previews per `previewId` so one message's `done` never hides another's confirmation. */
+export function reduceTopGitIntakePreviews(
+  current: readonly TopGitIntakePreviewEvent[],
+  event: TopGitIntakePreviewEvent,
+): readonly TopGitIntakePreviewEvent[] {
+  if (event.phase === "done" || event.phase === "dismissed") {
+    return current.filter((item) => item.previewId !== event.previewId);
+  }
+  const index = current.findIndex((item) => item.previewId === event.previewId);
+  if (index === -1) {
+    return [...current, event];
+  }
+  const next = [...current];
+  next[index] = event;
+  return next;
+}
+
 export function createTopGitEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
@@ -51,6 +69,12 @@ export function createTopGitEnvironmentAtoms<R, E>(
     intakePreview: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:top-git:intake-preview",
       tag: WS_METHODS.topGitSubscribeIntakePreview,
+      transform: (stream) =>
+        Stream.scan(
+          stream,
+          () => [] as readonly TopGitIntakePreviewEvent[],
+          reduceTopGitIntakePreviews,
+        ),
     }),
   };
 }

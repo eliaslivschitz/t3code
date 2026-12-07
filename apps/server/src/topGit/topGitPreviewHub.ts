@@ -27,7 +27,7 @@ export type ClaimPendingSplitResult =
   | { readonly status: "thread-mismatch" };
 
 export type CancelActivePreviewResult =
-  | { readonly status: "cancelled" }
+  | { readonly status: "cancelled"; readonly sourceEventId: string }
   | { readonly status: "missing" }
   | { readonly status: "thread-mismatch" };
 
@@ -171,7 +171,7 @@ export function cancelActiveTopGitIntakePreview(
     summary: null,
     updatedAt: now,
   });
-  return { status: "cancelled" };
+  return { status: "cancelled", sourceEventId: active.sourceEventId };
 }
 
 export function clearTopGitPreviewHubForTests(): void {

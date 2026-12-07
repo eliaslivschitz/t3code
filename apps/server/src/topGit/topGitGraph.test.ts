@@ -247,14 +247,15 @@ describe("topGitGraph", () => {
           seen.push(`${ev.previewId}:${ev.phase}`);
         });
         return yield* Effect.gen(function* () {
-          // Missing preview returns empty result without emitting a fake dismissed event.
+          // Missing preview (e.g. already handled on another device) clears the stale card cleanly.
           const missingRes = yield* confirmTopGitIntakeSplit({
             previewId: "preview-nonexistent",
             threadId: ThreadId.make("thread-1"),
             action: "dismiss",
           }).pipe(Effect.provide(mockLayer));
           expect(missingRes.createdTaskIds).toEqual([]);
-          expect(seen).toEqual([]);
+          expect(seen).toEqual(["preview-nonexistent:dismissed"]);
+          seen.length = 0;
 
           registerPendingTopGitSplit({
             previewId: "preview-1",

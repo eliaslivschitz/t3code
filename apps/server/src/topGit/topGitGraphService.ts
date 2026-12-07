@@ -1,5 +1,6 @@
 import {
   CommandId,
+  MessageId,
   ThreadId,
   TopGitGraphOperationError,
   type OrchestrationV2ThreadShell,
@@ -15,6 +16,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -115,27 +117,35 @@ export const getTopGitGraph = Effect.fn("TopGitGraphService.getGraph")(function*
   const activeSnapshot = yield* threads
     .getShellSnapshot({ location: "active" })
     .pipe(Effect.mapError((cause) => toGraphError(cause, "Failed to read active threads.")));
-  const archivedThreads =
-    input.includeArchived === true
-      ? (yield* threads
-          .getShellSnapshot({ location: "archive" })
-          .pipe(
-            Effect.mapError((cause) => toGraphError(cause, "Failed to read archived threads.")),
-          )).threads
-      : [];
+  const archiveSnapshot = yield* threads
+    .getShellSnapshot({ location: "archive" })
+    .pipe(Effect.mapError((cause) => toGraphError(cause, "Failed to read archived threads.")));
 
-  const allShells = [...activeSnapshot.threads, ...archivedThreads].filter(
-    (shell) =>
-      shell.deletedAt === null &&
-      (input.projectId === undefined || shell.projectId === input.projectId),
-  );
-  const graphThreads = allShells.map((shell) => shellToGraphThread(shell, projectTitles));
+  const includedShells: OrchestrationV2ThreadShell[] = [];
+  const excludedThreadIds = new Set<string>();
+  const includeArchived = input.includeArchived === true;
+
+  for (const shell of [...activeSnapshot.threads, ...archiveSnapshot.threads]) {
+    const isArchived = shell.archivedAt !== null;
+    const excluded =
+      shell.deletedAt !== null ||
+      (isArchived && !includeArchived) ||
+      (input.projectId !== undefined && shell.projectId !== input.projectId);
+    if (excluded) {
+      excludedThreadIds.add(shell.id);
+    } else {
+      includedShells.push(shell);
+    }
+  }
+  const graphThreads = includedShells.map((shell) => shellToGraphThread(shell, projectTitles));
   const now = DateTime.formatIso(yield* DateTime.now);
   return yield* Effect.try({
     try: () =>
       buildTopGitThreadGraph({
         root: settings.topGit.path,
         threads: graphThreads,
+        excludedThreadIds,
+        projectFilterActive: input.projectId !== undefined,
         now,
       }),
     catch: (cause) => toGraphError(cause, "Failed to build Top Git thread graph."),
@@ -234,7 +244,47 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
           message: "Routing preview does not belong to this thread.",
         });
       }
+      if (cancelled.status === "cancelled") {
+        const settingsOpt = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+        if (Option.isSome(settingsOpt)) {
+          const topGitRoot = yield* settingsOpt.value.getSettings.pipe(
+            Effect.map((s) => s.topGit.path.trim()),
+            Effect.orElseSucceed(() => ""),
+          );
+          if (topGitRoot.length > 0) {
+            yield* Effect.tryPromise({
+              try: () =>
+                markTopGitIntakeEventDone({
+                  root: topGitRoot,
+                  sourceEventId: cancelled.sourceEventId,
+                  outcome: { action: "chat-only", confidence: 0 },
+                  now,
+                }),
+              catch: (cause) => toGraphError(cause, "Failed to persist routing cancellation."),
+            }).pipe(Effect.orElseSucceed(() => undefined));
+          }
+        }
+        return {
+          previewId: input.previewId,
+          action: input.action,
+          createdThreadIds: [],
+          createdTaskIds: [],
+          createdEdgeIds: [],
+        };
+      }
     }
+    // Stale client card from another device or reconnect: publish dismissed so the card clears.
+    publishTopGitIntakePreview({
+      previewId: input.previewId,
+      threadId: input.threadId,
+      sourceEventId: input.previewId.replace(/^preview-/, ""),
+      phase: "dismissed",
+      requiresConfirm: false,
+      questions: [],
+      topics: [],
+      summary: null,
+      updatedAt: now,
+    });
     return {
       previewId: input.previewId,
       action: input.action,
@@ -245,137 +295,145 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
   }
 
   const pending = claim.entry;
-  const restoreOnFailure = () => {
-    restorePendingTopGitSplit(pending.previewId, now);
+  let released = false;
+  const restoreIfUnreleased = () => {
+    if (!released) {
+      restorePendingTopGitSplit(pending.previewId, now);
+    }
   };
 
-  if (input.action === "dismiss") {
-    yield* Effect.tryPromise({
-      try: () =>
-        markTopGitIntakeEventDone({
-          root: pending.root,
-          sourceEventId: pending.sourceEventId,
-          outcome: { action: "chat-only", confidence: 0 },
-          now,
-        }),
-      catch: (cause) => toGraphError(cause, "Failed to update intake queue."),
-    }).pipe(Effect.tapError(() => Effect.sync(restoreOnFailure)));
-    releasePendingTopGitSplit(pending.previewId);
-    publishTopGitIntakePreview({
-      previewId: pending.previewId,
-      threadId: ThreadId.make(pending.threadId),
-      sourceEventId: pending.sourceEventId,
-      phase: "dismissed",
-      ...(pending.decisionId ? { decisionId: pending.decisionId } : {}),
-      requiresConfirm: false,
-      questions: [],
-      topics: [],
-      summary: null,
-      updatedAt: now,
-    });
-    return {
-      previewId: pending.previewId,
-      action: "dismiss",
-      createdThreadIds: [],
-      createdTaskIds: [],
-      createdEdgeIds: [],
-    };
-  }
+  return yield* Effect.gen(function* () {
+    if (input.action === "dismiss") {
+      yield* Effect.tryPromise({
+        try: () =>
+          markTopGitIntakeEventDone({
+            root: pending.root,
+            sourceEventId: pending.sourceEventId,
+            outcome: { action: "chat-only", confidence: 0 },
+            now,
+          }),
+        catch: (cause) => toGraphError(cause, "Failed to update intake queue."),
+      });
+      released = true;
+      releasePendingTopGitSplit(pending.previewId);
+      publishTopGitIntakePreview({
+        previewId: pending.previewId,
+        threadId: ThreadId.make(pending.threadId),
+        sourceEventId: pending.sourceEventId,
+        phase: "dismissed",
+        ...(pending.decisionId ? { decisionId: pending.decisionId } : {}),
+        requiresConfirm: false,
+        questions: [],
+        topics: [],
+        summary: null,
+        updatedAt: now,
+      });
+      return {
+        previewId: pending.previewId,
+        action: "dismiss" as const,
+        createdThreadIds: [],
+        createdTaskIds: [],
+        createdEdgeIds: [],
+      };
+    }
 
-  if (input.action === "keep-in-thread") {
-    const createdTask = yield* Effect.try({
-      try: () =>
-        createTopGitTask({
-          root: pending.root,
-          title: pending.topics[0]?.title ?? pending.originalText.slice(0, 96),
-          ...(pending.topics[0]?.conciseTitle
-            ? { conciseTitle: pending.topics[0].conciseTitle }
-            : {}),
-          requestText: pending.originalText,
-          projectLabel: pending.projectLabel,
-          kind: "product-decision",
-          owner: pending.owner,
-          sourceMessageLink: pending.sourceMessageLink,
-          sourceThreadId: pending.threadId,
-          sourceEventId: pending.sourceEventId,
-          ...(pending.decisionId ? { decisionId: pending.decisionId } : {}),
-          executingThreadIds: [pending.threadId],
-          now,
-        }),
-      catch: (cause) => toGraphError(cause, "Failed to keep split item in current thread."),
-    }).pipe(Effect.tapError(() => Effect.sync(restoreOnFailure)));
-
-    yield* Effect.tryPromise({
-      try: () =>
-        markTopGitIntakeEventDone({
-          root: pending.root,
-          sourceEventId: pending.sourceEventId,
-          outcome: {
-            action: "created",
-            taskId: createdTask.task.id,
-            number: createdTask.task.number,
-            kind: createdTask.task.kind,
+    if (input.action === "keep-in-thread") {
+      const createdTask = yield* Effect.try({
+        try: () =>
+          createTopGitTask({
+            root: pending.root,
+            title: pending.topics[0]?.title ?? pending.originalText.trim().replace(/\s+/g, " "),
+            ...(pending.topics[0]?.conciseTitle
+              ? { conciseTitle: pending.topics[0].conciseTitle }
+              : {}),
+            requestText: pending.originalText,
+            projectLabel: pending.projectLabel,
+            kind: "product-decision",
+            owner: pending.owner,
+            sourceMessageLink: pending.sourceMessageLink,
+            sourceThreadId: pending.threadId,
+            sourceEventId: pending.sourceEventId,
             ...(pending.decisionId ? { decisionId: pending.decisionId } : {}),
-          },
-          now,
-        }),
-      catch: (cause) => toGraphError(cause, "Failed to mark intake event done."),
-    }).pipe(Effect.tapError(() => Effect.sync(restoreOnFailure)));
+            executingThreadIds: [pending.threadId],
+            now,
+          }),
+        catch: (cause) => toGraphError(cause, "Failed to keep split item in current thread."),
+      });
 
-    releasePendingTopGitSplit(pending.previewId);
+      yield* Effect.tryPromise({
+        try: () =>
+          markTopGitIntakeEventDone({
+            root: pending.root,
+            sourceEventId: pending.sourceEventId,
+            outcome: {
+              action: "created",
+              taskId: createdTask.task.id,
+              number: createdTask.task.number,
+              kind: createdTask.task.kind,
+              ...(pending.decisionId ? { decisionId: pending.decisionId } : {}),
+            },
+            now,
+          }),
+        catch: (cause) => toGraphError(cause, "Failed to mark intake event done."),
+      });
+
+      released = true;
+      releasePendingTopGitSplit(pending.previewId);
+      publishTopGitIntakePreview({
+        previewId: pending.previewId,
+        threadId: ThreadId.make(pending.threadId),
+        sourceEventId: pending.sourceEventId,
+        phase: "done",
+        ...(pending.decisionId ? { decisionId: pending.decisionId } : {}),
+        requiresConfirm: false,
+        questions: [],
+        topics: [],
+        summary: null,
+        updatedAt: now,
+      });
+      return {
+        previewId: pending.previewId,
+        action: "keep-in-thread" as const,
+        createdThreadIds: [],
+        createdTaskIds: [createdTask.task.id],
+        createdEdgeIds: [],
+      };
+    }
+
     publishTopGitIntakePreview({
       previewId: pending.previewId,
       threadId: ThreadId.make(pending.threadId),
       sourceEventId: pending.sourceEventId,
-      phase: "done",
+      phase: "routing",
       ...(pending.decisionId ? { decisionId: pending.decisionId } : {}),
       requiresConfirm: false,
       questions: [],
-      topics: [],
-      summary: null,
+      topics: [...pending.topics],
+      summary: "Splitting confirmed topics into dedicated threads...",
       updatedAt: now,
     });
-    return {
-      previewId: pending.previewId,
-      action: "keep-in-thread",
-      createdThreadIds: [],
-      createdTaskIds: [createdTask.task.id],
-      createdEdgeIds: [],
-    };
-  }
 
-  // Confirmed split: emit routing state, launch child threads & create/attach Top Git tasks + edges.
-  publishTopGitIntakePreview({
-    previewId: pending.previewId,
-    threadId: ThreadId.make(pending.threadId),
-    sourceEventId: pending.sourceEventId,
-    phase: "routing",
-    ...(pending.decisionId ? { decisionId: pending.decisionId } : {}),
-    requiresConfirm: false,
-    questions: [],
-    topics: [...pending.topics],
-    summary: "Splitting confirmed topics into dedicated threads...",
-    updatedAt: now,
-  });
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const launcher = yield* ThreadLaunch.ThreadLaunchService;
+    const selectedSet =
+      input.selectedTopicIds !== undefined ? new Set(input.selectedTopicIds) : null;
 
-  const threads = yield* ThreadManagement.ThreadManagementService;
-  const launcher = yield* ThreadLaunch.ThreadLaunchService;
-  const selectedSet = input.selectedTopicIds !== undefined ? new Set(input.selectedTopicIds) : null;
+    const sourceShellOption = yield* threads
+      .getShellSnapshot({ threadIds: [ThreadId.make(pending.threadId)] })
+      .pipe(
+        Effect.map((snap) => Option.fromUndefinedOr(snap.threads[0])),
+        Effect.orElseSucceed(() => Option.none<OrchestrationV2ThreadShell>()),
+      );
 
-  const sourceShellOption = yield* threads
-    .getShellSnapshot({ threadIds: [ThreadId.make(pending.threadId)] })
-    .pipe(
-      Effect.map((snap) => Option.fromUndefinedOr(snap.threads[0])),
-      Effect.orElseSucceed(() => Option.none<OrchestrationV2ThreadShell>()),
-    );
+    const createdThreadIds: ThreadId[] = [];
+    const createdTaskIds: string[] = [];
+    const createdEdgeIds: string[] = [];
+    const splitOutSummaries: string[] = [];
+    const retainedSummaries: string[] = [];
 
-  const createdThreadIds: ThreadId[] = [];
-  const createdTaskIds: string[] = [];
-  const createdEdgeIds: string[] = [];
-
-  yield* Effect.gen(function* () {
     for (const topic of pending.topics) {
       if (selectedSet !== null && !selectedSet.has(topic.id)) {
+        retainedSummaries.push(topic.title);
         continue;
       }
       if (topic.targetAction === "attach-task" && topic.targetTaskId) {
@@ -406,6 +464,10 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
           });
         }
         const sourceShell = sourceShellOption.value;
+        const workspaceStrategy =
+          sourceShell.branch !== null && sourceShell.branch.trim().length > 0
+            ? ({ type: "worktree", baseRef: sourceShell.branch } as const)
+            : ({ type: "root" } as const);
         const launched = yield* launcher
           .launch({
             commandId: CommandId.make(`topgit-split:${pending.previewId}:${topic.id}`),
@@ -417,17 +479,7 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
             modelSelection: sourceShell.modelSelection,
             runtimeMode: sourceShell.runtimeMode,
             interactionMode: sourceShell.interactionMode,
-            workspaceStrategy:
-              sourceShell.worktreePath !== null
-                ? {
-                    type: "existing_worktree",
-                    worktreePath: sourceShell.worktreePath,
-                    ...(sourceShell.branch ? { branch: sourceShell.branch } : {}),
-                  }
-                : {
-                    type: "root",
-                    ...(sourceShell.branch ? { branch: sourceShell.branch } : {}),
-                  },
+            workspaceStrategy,
             initialMessage: {
               text: topic.excerpt,
               attachments: [],
@@ -436,6 +488,7 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
           .pipe(Effect.mapError((cause) => toGraphError(cause, "Failed to launch split thread.")));
         topicThreadId = launched.threadId;
         createdThreadIds.push(launched.threadId);
+        splitOutSummaries.push(`- ${topic.title} (thread ${launched.threadId})`);
         const edge = yield* Effect.try({
           try: () =>
             linkTopGitThreads({
@@ -451,6 +504,8 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
           catch: (cause) => toGraphError(cause, "Failed to record split_from edge."),
         });
         createdEdgeIds.push(edge.id);
+      } else {
+        retainedSummaries.push(topic.title);
       }
 
       const createdTask = yield* Effect.try({
@@ -475,7 +530,6 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
       createdTaskIds.push(createdTask.task.id);
     }
 
-    // Link newly created sibling threads as related_to each other.
     for (let i = 0; i < createdThreadIds.length; i += 1) {
       for (let j = i + 1; j < createdThreadIds.length; j += 1) {
         const siblingEdge = yield* Effect.try({
@@ -494,47 +548,78 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
         createdEdgeIds.push(siblingEdge.id);
       }
     }
-  }).pipe(Effect.tapError(() => Effect.sync(restoreOnFailure)));
 
-  yield* Effect.tryPromise({
-    try: () =>
-      markTopGitIntakeEventDone({
-        root: pending.root,
-        sourceEventId: pending.sourceEventId,
-        outcome: {
-          action: "split",
-          decisionId: pending.decisionId ?? `dec-${pending.sourceEventId}`,
-          confidence: pending.topics[0]?.confidence ?? 0.75,
-          createdThreadIds,
-          createdTaskIds,
-          createdEdgeIds,
-        },
-        now,
-      }),
-    catch: (cause) => toGraphError(cause, "Failed to mark split intake event done."),
-  }).pipe(Effect.tapError(() => Effect.sync(restoreOnFailure)));
+    // Steer the source thread so it drops topics that were split into isolated worktree threads.
+    if (splitOutSummaries.length > 0 && Option.isSome(sourceShellOption)) {
+      const sourceShell = sourceShellOption.value;
+      const steerCommandId = CommandId.make(`topgit-split-steer:${pending.previewId}`);
+      const steerText = [
+        "[Top Git scope update] The following topic(s) were split into dedicated threads in their own worktrees. Do NOT work on them in this thread:",
+        ...splitOutSummaries,
+        ...(retainedSummaries.length > 0
+          ? ["", "Focus this thread only on:", ...retainedSummaries.map((t) => `- ${t}`)]
+          : []),
+      ].join("\n");
+      yield* threads
+        .sendToThread({
+          projectId: sourceShell.projectId,
+          commandId: steerCommandId,
+          threadId: sourceShell.id,
+          messageId: MessageId.make(steerCommandId),
+          text: steerText,
+          attachments: [],
+          mode: "steer",
+          createdBy: "system",
+          creationSource: "server",
+        })
+        .pipe(Effect.orElseSucceed(() => undefined));
+    }
 
-  releasePendingTopGitSplit(pending.previewId);
-  publishTopGitIntakePreview({
-    previewId: pending.previewId,
-    threadId: ThreadId.make(pending.threadId),
-    sourceEventId: pending.sourceEventId,
-    phase: "done",
-    ...(pending.decisionId ? { decisionId: pending.decisionId } : {}),
-    requiresConfirm: false,
-    questions: [],
-    topics: [],
-    summary: null,
-    updatedAt: now,
-  });
+    yield* Effect.tryPromise({
+      try: () =>
+        markTopGitIntakeEventDone({
+          root: pending.root,
+          sourceEventId: pending.sourceEventId,
+          outcome: {
+            action: "split",
+            decisionId: pending.decisionId ?? `dec-${pending.sourceEventId}`,
+            confidence: pending.topics[0]?.confidence ?? 0.75,
+            createdThreadIds,
+            createdTaskIds,
+            createdEdgeIds,
+          },
+          now,
+        }),
+      catch: (cause) => toGraphError(cause, "Failed to mark split intake event done."),
+    });
 
-  return {
-    previewId: pending.previewId,
-    action: "confirm",
-    createdThreadIds,
-    createdTaskIds,
-    createdEdgeIds,
-  };
+    released = true;
+    releasePendingTopGitSplit(pending.previewId);
+    publishTopGitIntakePreview({
+      previewId: pending.previewId,
+      threadId: ThreadId.make(pending.threadId),
+      sourceEventId: pending.sourceEventId,
+      phase: "done",
+      ...(pending.decisionId ? { decisionId: pending.decisionId } : {}),
+      requiresConfirm: false,
+      questions: [],
+      topics: [],
+      summary: null,
+      updatedAt: now,
+    });
+
+    return {
+      previewId: pending.previewId,
+      action: "confirm" as const,
+      createdThreadIds,
+      createdTaskIds,
+      createdEdgeIds,
+    };
+  }).pipe(
+    Effect.onExit((exit) =>
+      Exit.isSuccess(exit) ? Effect.void : Effect.sync(restoreIfUnreleased),
+    ),
+  );
 });
 
 export function subscribeTopGitIntakePreviewStream(

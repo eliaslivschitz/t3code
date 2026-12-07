@@ -1,13 +1,11 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import {
-  isActiveTopGitIntakePreview,
-  resolveTopGitTitle,
-} from "@t3tools/client-runtime/state/top-git";
+import { resolveTopGitTitle } from "@t3tools/client-runtime/state/top-git";
 import {
   type EnvironmentId,
   type ThreadId,
   type TopGitConfirmSplitAction,
+  type TopGitIntakePreviewEvent,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react-native";
@@ -18,34 +16,18 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Chip } from "../../components/ui/Chip";
 import { topGitEnvironment, useTopGitTitleMode } from "../../state/topGit";
 
-export function TopGitIntakePreviewCard(props: {
+function SingleMobileTopGitIntakePreview(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
+  readonly event: TopGitIntakePreviewEvent;
 }) {
+  const { event } = props;
   const gt = useGT();
   const registry = use(RegistryContext);
   const { mode: titleMode } = useTopGitTitleMode();
-  const subscription = useAtomValue(
-    topGitEnvironment.intakePreview({
-      environmentId: props.environmentId,
-      input: { threadId: props.threadId },
-    }),
-  );
   const [busy, setBusy] = useState(false);
-  const [deselectedByPreview, setDeselectedByPreview] = useState<{
-    readonly previewId: string;
-    readonly ids: ReadonlySet<string>;
-  } | null>(null);
+  const [deselected, setDeselected] = useState<ReadonlySet<string>>(() => new Set());
 
-  const event = AsyncResult.getOrElse(subscription, () => null);
-  if (!isActiveTopGitIntakePreview(event)) {
-    return null;
-  }
-
-  const deselected =
-    deselectedByPreview?.previewId === event.previewId
-      ? deselectedByPreview.ids
-      : new Set<string>();
   const selectedTopicIds = event.topics
     .filter((topic) => !deselected.has(topic.id))
     .map((topic) => topic.id);
@@ -57,7 +39,7 @@ export function TopGitIntakePreviewCard(props: {
     } else {
       next.add(topicId);
     }
-    setDeselectedByPreview({ previewId: event.previewId, ids: next });
+    setDeselected(next);
   };
 
   const runAction = async (action: TopGitConfirmSplitAction) => {
@@ -86,6 +68,33 @@ export function TopGitIntakePreviewCard(props: {
         ? gt`Quick confirm`
         : gt`Routing`;
 
+  const localizedSummary =
+    event.phase === "triaging"
+      ? gt`Evaluating routing and split plan...`
+      : event.phase === "awaiting-confirm"
+        ? gt`Multiple independent topics detected. Confirm split or keep together?`
+        : event.phase === "routing"
+          ? gt`Routing topics into dedicated threads...`
+          : event.summary;
+
+  const localizeQuestion = (id: string, fallback: string) => {
+    if (id === "routing") return gt`Route to new task, existing task, or chat only?`;
+    if (id === "kind") return gt`Technical auto-verify or owner decision?`;
+    if (id === "split") return gt`Split into independent threads and tasks?`;
+    return fallback;
+  };
+
+  const localizeAnswer = (answer: string | null) => {
+    if (answer === null) return "...";
+    if (answer === "new_task") return gt`New task`;
+    if (answer === "chat_only") return gt`Chat only`;
+    if (answer === "technical") return gt`Technical`;
+    if (answer === "product-decision") return gt`Owner decision`;
+    if (answer === "multi_topic_split") return gt`Split topics`;
+    if (answer === "single_topic") return gt`Single topic`;
+    return answer;
+  };
+
   return (
     <View className="mx-3 mb-2 gap-2 rounded-2xl border border-border-subtle bg-surface px-3.5 py-2.5">
       <View className="flex-row items-center justify-between gap-2">
@@ -95,14 +104,14 @@ export function TopGitIntakePreviewCard(props: {
         </Text>
         <Chip
           size="small"
-          label={gt`Dismiss`}
+          label={event.requiresConfirm ? gt`Skip tracking` : gt`Cancel routing`}
           disabled={busy}
           onPress={() => void runAction("dismiss")}
         />
       </View>
 
-      {event.summary ? (
-        <Text className="text-xs text-foreground-muted">{event.summary}</Text>
+      {localizedSummary ? (
+        <Text className="text-xs text-foreground-muted">{localizedSummary}</Text>
       ) : null}
 
       {event.questions.length > 0 ? (
@@ -110,10 +119,10 @@ export function TopGitIntakePreviewCard(props: {
           {event.questions.map((item) => (
             <View key={item.id} className="flex-row items-center justify-between gap-2">
               <Text className="min-w-0 flex-1 text-2xs text-foreground-muted" numberOfLines={1}>
-                {item.question}
+                {localizeQuestion(item.id, item.question)}
               </Text>
               <Text className="text-2xs font-t3-medium text-foreground">
-                {item.answer ?? "..."}
+                {localizeAnswer(item.answer)}
               </Text>
             </View>
           ))}
@@ -197,5 +206,37 @@ export function TopGitIntakePreviewCard(props: {
         </View>
       ) : null}
     </View>
+  );
+}
+
+export function TopGitIntakePreviewCard(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+}) {
+  const subscription = useAtomValue(
+    topGitEnvironment.intakePreview({
+      environmentId: props.environmentId,
+      input: { threadId: props.threadId },
+    }),
+  );
+  const previews = AsyncResult.getOrElse(
+    subscription,
+    () => [] as readonly TopGitIntakePreviewEvent[],
+  );
+  if (previews.length === 0) {
+    return null;
+  }
+
+  return (
+    <>
+      {previews.map((event) => (
+        <SingleMobileTopGitIntakePreview
+          key={event.previewId}
+          environmentId={props.environmentId}
+          threadId={props.threadId}
+          event={event}
+        />
+      ))}
+    </>
   );
 }

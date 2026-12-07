@@ -201,6 +201,7 @@ export interface Preferences {
   readonly workspaceSelections?: WorkspaceSelections;
   readonly pullRequestSavedViews?: ReadonlyArray<PullRequestSavedView>;
   readonly issueSavedViews?: ReadonlyArray<IssueSavedView>;
+  readonly topGitTitleMode?: "original" | "concise";
 }
 
 export class MobilePreferencesLoadError extends Schema.TaggedError<MobilePreferencesLoadError>()(
@@ -296,6 +297,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     workspaceSelections?: WorkspaceSelections;
     pullRequestSavedViews?: ReadonlyArray<PullRequestSavedView>;
     issueSavedViews?: ReadonlyArray<IssueSavedView>;
+    topGitTitleMode?: "original" | "concise";
   } = {};
 
   if (Array.isArray(parsed.hiddenNavigationTabs)) {
@@ -495,6 +497,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (Array.isArray(parsed.issueSavedViews)) {
     preferences.issueSavedViews = parsed.issueSavedViews.filter(isIssueSavedView);
+  }
+  if (parsed.topGitTitleMode === "original" || parsed.topGitTitleMode === "concise") {
+    preferences.topGitTitleMode = parsed.topGitTitleMode;
   }
   return preferences;
 }

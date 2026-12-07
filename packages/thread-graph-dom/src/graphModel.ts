@@ -7,7 +7,7 @@ import type {
   TopGitThreadEdge,
   TopGitThreadNode,
 } from "@t3tools/contracts";
-import { UndirectedGraph } from "graphology";
+import { DirectedGraph, UndirectedGraph } from "graphology";
 import louvainModule from "graphology-communities-louvain";
 import forceAtlas2Module from "graphology-layout-forceatlas2";
 
@@ -19,9 +19,9 @@ type LouvainApi = {
 };
 
 type ForceAtlas2Api = {
-  readonly inferSettings: (graph: UndirectedGraph) => Record<string, unknown>;
+  readonly inferSettings: (graph: DirectedGraph) => Record<string, unknown>;
   readonly assign: (
-    graph: UndirectedGraph,
+    graph: DirectedGraph,
     params: { readonly iterations: number; readonly settings?: Record<string, unknown> },
   ) => void;
 };
@@ -61,6 +61,10 @@ export const EDGE_KIND_LABELS: Record<ThreadGraphEdgeKind, string> = {
   supersedes: "Supersedes",
 };
 
+export function isDirectedEdgeKind(kind: ThreadGraphEdgeKind): boolean {
+  return kind !== "related_to";
+}
+
 export interface BuiltGraphCluster {
   readonly id: number;
   readonly color: string;
@@ -69,7 +73,7 @@ export interface BuiltGraphCluster {
 }
 
 export interface BuiltThreadGraph {
-  readonly graph: UndirectedGraph;
+  readonly graph: DirectedGraph;
   readonly clusters: readonly BuiltGraphCluster[];
 }
 
@@ -156,7 +160,8 @@ export function buildThreadGraphModel(input: {
   readonly enabledLayers: ReadonlySet<ThreadGraphEdgeLayer>;
   readonly iterations?: number;
 }): BuiltThreadGraph {
-  const graph = new UndirectedGraph();
+  const graph = new DirectedGraph();
+  const undirectedForLouvain = new UndirectedGraph();
 
   const projectBucket = new Map<string, number>();
   let nextBucket = 0;
@@ -186,14 +191,18 @@ export function buildThreadGraphModel(input: {
       branch: node.branch,
       taskCount: node.taskIds.length,
     });
+    undirectedForLouvain.addNode(node.id, { community: bucket });
   });
 
   for (const edge of input.snapshot.edges) {
     if (!input.enabledLayers.has(edge.layer)) continue;
     if (!graph.hasNode(edge.sourceThreadId) || !graph.hasNode(edge.targetThreadId)) continue;
     if (edge.sourceThreadId === edge.targetThreadId) continue;
-    if (graph.hasEdge(edge.sourceThreadId, edge.targetThreadId)) {
-      // Promote explicit semantic edges over derived ones on the same pair.
+    const edgeType = isDirectedEdgeKind(edge.kind) ? "arrow" : "line";
+    if (!undirectedForLouvain.hasEdge(edge.sourceThreadId, edge.targetThreadId)) {
+      undirectedForLouvain.addEdge(edge.sourceThreadId, edge.targetThreadId);
+    }
+    if (graph.hasDirectedEdge(edge.sourceThreadId, edge.targetThreadId)) {
       if (edge.explicit) {
         const existingKey = graph.edge(edge.sourceThreadId, edge.targetThreadId);
         if (existingKey !== undefined) {
@@ -201,15 +210,17 @@ export function buildThreadGraphModel(input: {
           graph.setEdgeAttribute(existingKey, "size", 2.2);
           graph.setEdgeAttribute(existingKey, "layer", "semantic");
           graph.setEdgeAttribute(existingKey, "kind", edge.kind);
+          graph.setEdgeAttribute(existingKey, "type", edgeType);
           graph.setEdgeAttribute(existingKey, "edgeId", edge.id);
         }
       }
       continue;
     }
-    graph.addEdge(edge.sourceThreadId, edge.targetThreadId, {
+    graph.addDirectedEdge(edge.sourceThreadId, edge.targetThreadId, {
       edgeId: edge.id,
       layer: edge.layer,
       kind: edge.kind,
+      type: edgeType,
       label: edge.explicit ? EDGE_KIND_LABELS[edge.kind] : "",
       color: EDGE_COLORS[edge.layer],
       size: edge.explicit ? 2.2 : edge.layer === "git" ? 1.5 : 1.2,
@@ -224,10 +235,15 @@ export function buildThreadGraphModel(input: {
     graph.setNodeAttribute(nodeId, "size", Number(size.toFixed(2)));
   });
 
-  // Run Louvain community detection when the graph has edges.
-  if (graph.order >= 2 && graph.size > 0) {
+  // Run Louvain community detection on the undirected projection so directed edges partition cleanly.
+  if (undirectedForLouvain.order >= 2 && undirectedForLouvain.size > 0) {
     try {
-      louvain.assign(graph, { nodeCommunityAttribute: "community" });
+      louvain.assign(undirectedForLouvain, { nodeCommunityAttribute: "community" });
+      undirectedForLouvain.forEachNode((nodeId, attrs) => {
+        if (typeof attrs.community === "number") {
+          graph.setNodeAttribute(nodeId, "community", attrs.community);
+        }
+      });
     } catch {
       // Keep project-bucket fallback when Louvain cannot partition.
     }

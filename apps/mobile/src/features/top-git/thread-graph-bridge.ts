@@ -1,5 +1,6 @@
 import type { ThreadGraphEdgeKind, TopGitGraphSnapshot } from "@t3tools/contracts";
 import type { HtmlRenderTheme } from "@t3tools/shared/htmlRender";
+import type { ThreadGraphDomStrings } from "@t3tools/thread-graph-dom";
 
 export const threadGraphOrigin = "https://thread-graph.invalid";
 
@@ -15,6 +16,7 @@ export interface ThreadGraphBridgeMeta {
   readonly fontSize: number;
   readonly locale: string;
   readonly bottomInset: number;
+  readonly strings?: Partial<ThreadGraphDomStrings>;
 }
 
 export interface ThreadGraphBridgeState extends ThreadGraphBridgeMeta {

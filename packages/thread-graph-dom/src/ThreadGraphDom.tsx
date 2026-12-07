@@ -11,9 +11,121 @@ import {
   buildThreadGraphModel,
   computeMatchedNodeIds,
   EDGE_COLORS,
-  EDGE_KIND_LABELS,
   resolveGraphNodeLabel,
 } from "./graphModel.ts";
+
+export interface ThreadGraphDomStrings {
+  readonly searchPlaceholder: string;
+  readonly searchAriaLabel: string;
+  readonly layerSemantic: string;
+  readonly layerSubagents: string;
+  readonly layerGit: string;
+  readonly suggestedLinks: string;
+  readonly refresh: string;
+  readonly refreshAriaLabel: string;
+  readonly loadErrorTitle: string;
+  readonly loading: string;
+  readonly emptyTitle: string;
+  readonly emptyDescription: string;
+  readonly webglUnavailable: string;
+  readonly zoomInAriaLabel: string;
+  readonly zoomOutAriaLabel: string;
+  readonly fitGraphAriaLabel: string;
+  readonly fit: string;
+  readonly inspectorAriaLabel: string;
+  readonly close: string;
+  readonly openThread: string;
+  readonly openPr: string;
+  readonly gitPointers: string;
+  readonly branch: string;
+  readonly baseRef: string;
+  readonly worktree: string;
+  readonly commit: string;
+  readonly none: string;
+  readonly root: string;
+  readonly connections: string;
+  readonly noLinksYet: string;
+  readonly explicitLabel: string;
+  readonly derivedLabel: string;
+  readonly unlink: string;
+  readonly addThreadLink: string;
+  readonly targetThreadAriaLabel: string;
+  readonly selectTargetThread: string;
+  readonly relationshipKindAriaLabel: string;
+  readonly optionalReasonPlaceholder: string;
+  readonly linkThreads: string;
+  readonly suggestedHiddenLinksAriaLabel: string;
+  readonly suggestedHiddenLinksTitle: string;
+  readonly suggestedHiddenLinksSubtitle: string;
+  readonly noSuggestions: string;
+  readonly linkAsPrefix: string;
+  readonly edgeRelatedTo: string;
+  readonly edgeSplitFromOut: string;
+  readonly edgeSplitFromIn: string;
+  readonly edgeFeedsSpecOut: string;
+  readonly edgeFeedsSpecIn: string;
+  readonly edgeBlocksOut: string;
+  readonly edgeBlocksIn: string;
+  readonly edgeSupersedesOut: string;
+  readonly edgeSupersedesIn: string;
+}
+
+export const DEFAULT_THREAD_GRAPH_STRINGS: ThreadGraphDomStrings = {
+  searchPlaceholder: "Search threads, branches, tasks...",
+  searchAriaLabel: "Search thread graph",
+  layerSemantic: "Semantic & Splits",
+  layerSubagents: "Subagents",
+  layerGit: "Git Links",
+  suggestedLinks: "Suggested Links",
+  refresh: "Refresh",
+  refreshAriaLabel: "Refresh graph",
+  loadErrorTitle: "Could not load thread graph",
+  loading: "Loading thread graph...",
+  emptyTitle: "No threads in graph yet",
+  emptyDescription: "Create threads or link work in Top Git to visualize connections.",
+  webglUnavailable: "WebGL unavailable",
+  zoomInAriaLabel: "Zoom in",
+  zoomOutAriaLabel: "Zoom out",
+  fitGraphAriaLabel: "Fit graph",
+  fit: "Fit",
+  inspectorAriaLabel: "Thread inspector",
+  close: "Close",
+  openThread: "Open Thread",
+  openPr: "Open PR",
+  gitPointers: "Git Pointers",
+  branch: "Branch",
+  baseRef: "Base Ref",
+  worktree: "Worktree",
+  commit: "Commit",
+  none: "none",
+  root: "root",
+  connections: "Connections",
+  noLinksYet: "No links yet.",
+  explicitLabel: "explicit",
+  derivedLabel: "derived",
+  unlink: "Unlink",
+  addThreadLink: "Add Thread Link",
+  targetThreadAriaLabel: "Target thread",
+  selectTargetThread: "Select target thread...",
+  relationshipKindAriaLabel: "Relationship kind",
+  optionalReasonPlaceholder: "Optional reason...",
+  linkThreads: "Link Threads",
+  suggestedHiddenLinksAriaLabel: "Suggested hidden links",
+  suggestedHiddenLinksTitle: "Suggested Hidden Links",
+  suggestedHiddenLinksSubtitle:
+    "Threads sharing files, branches, or topics without an explicit link yet",
+  noSuggestions: "No unlinked overlaps discovered right now.",
+  linkAsPrefix: "Link as",
+  edgeRelatedTo: "Related",
+  edgeSplitFromOut: "Split from",
+  edgeSplitFromIn: "Split into",
+  edgeFeedsSpecOut: "Feeds spec to",
+  edgeFeedsSpecIn: "Spec from",
+  edgeBlocksOut: "Blocks",
+  edgeBlocksIn: "Blocked by",
+  edgeSupersedesOut: "Supersedes",
+  edgeSupersedesIn: "Superseded by",
+};
 
 export interface ThreadGraphDomProps {
   readonly snapshot: TopGitGraphSnapshot | null;
@@ -21,6 +133,7 @@ export interface ThreadGraphDomProps {
   readonly error?: string | null;
   readonly selectedThreadId?: string | null;
   readonly titleMode?: "original" | "concise";
+  readonly strings?: Partial<ThreadGraphDomStrings>;
   readonly onOpenThread?: (threadId: string) => void;
   readonly onOpenPrUrl?: (url: string) => void;
   readonly onRefresh?: () => void;
@@ -33,15 +146,6 @@ export interface ThreadGraphDomProps {
   readonly onUnlinkThreads?: (edgeId: string) => void | Promise<void>;
 }
 
-const ALL_LAYERS: readonly {
-  readonly id: ThreadGraphEdgeLayer;
-  readonly label: string;
-}[] = [
-  { id: "semantic", label: "Semantic & Splits" },
-  { id: "subagents", label: "Subagents" },
-  { id: "git", label: "Git Links" },
-];
-
 const EDGE_KINDS: readonly ThreadGraphEdgeKind[] = [
   "related_to",
   "split_from",
@@ -49,6 +153,40 @@ const EDGE_KINDS: readonly ThreadGraphEdgeKind[] = [
   "blocks",
   "supersedes",
 ];
+
+function formatDirectionalEdgeLabel(
+  kind: ThreadGraphEdgeKind,
+  direction: "outgoing" | "incoming",
+  s: ThreadGraphDomStrings,
+): string {
+  switch (kind) {
+    case "related_to":
+      return `↔ ${s.edgeRelatedTo}`;
+    case "split_from":
+      return direction === "outgoing" ? `→ ${s.edgeSplitFromOut}` : `← ${s.edgeSplitFromIn}`;
+    case "feeds_spec":
+      return direction === "outgoing" ? `→ ${s.edgeFeedsSpecOut}` : `← ${s.edgeFeedsSpecIn}`;
+    case "blocks":
+      return direction === "outgoing" ? `→ ${s.edgeBlocksOut}` : `← ${s.edgeBlocksIn}`;
+    case "supersedes":
+      return direction === "outgoing" ? `→ ${s.edgeSupersedesOut}` : `← ${s.edgeSupersedesIn}`;
+  }
+}
+
+function formatEdgeKindOptionLabel(kind: ThreadGraphEdgeKind, s: ThreadGraphDomStrings): string {
+  switch (kind) {
+    case "related_to":
+      return s.edgeRelatedTo;
+    case "split_from":
+      return s.edgeSplitFromOut;
+    case "feeds_spec":
+      return s.edgeFeedsSpecOut;
+    case "blocks":
+      return s.edgeBlocksOut;
+    case "supersedes":
+      return s.edgeSupersedesOut;
+  }
+}
 
 function formatTaskTitle(
   task: { readonly title: string; readonly conciseTitle?: string | undefined },
@@ -63,12 +201,19 @@ export function ThreadGraphDom({
   error = null,
   selectedThreadId = null,
   titleMode = "original",
+  strings,
   onOpenThread,
   onOpenPrUrl,
   onRefresh,
   onLinkThreads,
   onUnlinkThreads,
 }: ThreadGraphDomProps) {
+  const s: ThreadGraphDomStrings = { ...DEFAULT_THREAD_GRAPH_STRINGS, ...strings };
+  const layers: readonly { readonly id: ThreadGraphEdgeLayer; readonly label: string }[] = [
+    { id: "semantic", label: s.layerSemantic },
+    { id: "subagents", label: s.layerSubagents },
+    { id: "git", label: s.layerGit },
+  ];
   const containerRef = useRef<HTMLDivElement | null>(null);
   const sigmaRef = useRef<Sigma | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
@@ -301,11 +446,11 @@ export function ThreadGraphDom({
           className="tg-search"
           value={searchQuery}
           onChange={(event) => setSearchQuery(event.target.value)}
-          placeholder="Search threads, branches, tasks..."
-          aria-label="Search thread graph"
+          placeholder={s.searchPlaceholder}
+          aria-label={s.searchAriaLabel}
         />
         <div className="tg-pill-group">
-          {ALL_LAYERS.map((layer) => (
+          {layers.map((layer) => (
             <button
               key={layer.id}
               type="button"
@@ -328,16 +473,16 @@ export function ThreadGraphDom({
             if (!showSuggestions) setFocusedNodeId(null);
           }}
         >
-          Suggested Links ({suggestionsCount})
+          {s.suggestedLinks} ({suggestionsCount})
         </button>
         {onRefresh ? (
           <button
             type="button"
             className="tg-icon-btn"
             onClick={onRefresh}
-            aria-label="Refresh graph"
+            aria-label={s.refreshAriaLabel}
           >
-            Refresh
+            {s.refresh}
           </button>
         ) : null}
       </div>
@@ -346,19 +491,21 @@ export function ThreadGraphDom({
         <div className="tg-canvas-host">
           {error ? (
             <div className="tg-empty">
-              <strong>Could not load thread graph</strong>
+              <strong>{s.loadErrorTitle}</strong>
               <span>{error}</span>
             </div>
           ) : loading && !snapshot ? (
-            <div className="tg-empty">Loading thread graph...</div>
+            <div className="tg-empty">{s.loading}</div>
           ) : !snapshot || snapshot.nodes.length === 0 ? (
             <div className="tg-empty">
-              <strong>No threads in graph yet</strong>
-              <span>Create threads or link work in Top Git to visualize connections.</span>
+              <strong>{s.emptyTitle}</strong>
+              <span>{s.emptyDescription}</span>
             </div>
           ) : webglError ? (
             <div className="tg-empty">
-              <strong>WebGL unavailable ({webglError})</strong>
+              <strong>
+                {s.webglUnavailable} ({webglError})
+              </strong>
               <div className="tg-pill-group" style={{ maxWidth: 520, justifyContent: "center" }}>
                 {snapshot.nodes.map((node) => (
                   <button
@@ -368,7 +515,7 @@ export function ThreadGraphDom({
                     data-active={focusedNodeId === node.id}
                     onClick={() => setFocusedNodeId(node.id)}
                   >
-                    {node.title}
+                    {labelByNodeId.get(node.id) ?? node.title}
                   </button>
                 ))}
               </div>
@@ -402,7 +549,7 @@ export function ThreadGraphDom({
                 type="button"
                 className="tg-icon-btn"
                 onClick={() => zoom(0.75)}
-                aria-label="Zoom in"
+                aria-label={s.zoomInAriaLabel}
               >
                 +
               </button>
@@ -410,7 +557,7 @@ export function ThreadGraphDom({
                 type="button"
                 className="tg-icon-btn"
                 onClick={() => zoom(1.33)}
-                aria-label="Zoom out"
+                aria-label={s.zoomOutAriaLabel}
               >
                 -
               </button>
@@ -418,16 +565,16 @@ export function ThreadGraphDom({
                 type="button"
                 className="tg-icon-btn"
                 onClick={resetCamera}
-                aria-label="Fit graph"
+                aria-label={s.fitGraphAriaLabel}
               >
-                Fit
+                {s.fit}
               </button>
             </div>
           ) : null}
         </div>
 
         {inspector ? (
-          <aside className="tg-drawer" aria-label="Thread inspector">
+          <aside className="tg-drawer" aria-label={s.inspectorAriaLabel}>
             <div className="tg-drawer-header">
               <div>
                 <h2 className="tg-drawer-title">
@@ -443,7 +590,7 @@ export function ThreadGraphDom({
                 className="tg-secondary-btn"
                 onClick={() => setFocusedNodeId(null)}
               >
-                Close
+                {s.close}
               </button>
             </div>
 
@@ -458,7 +605,7 @@ export function ThreadGraphDom({
                     className="tg-primary-btn"
                     onClick={() => onOpenThread(inspector.node.id)}
                   >
-                    Open Thread
+                    {s.openThread}
                   </button>
                 ) : null}
                 {inspector.node.prUrl && onOpenPrUrl ? (
@@ -467,24 +614,24 @@ export function ThreadGraphDom({
                     className="tg-secondary-btn"
                     onClick={() => onOpenPrUrl(inspector.node.prUrl!)}
                   >
-                    Open PR
+                    {s.openPr}
                   </button>
                 ) : null}
               </div>
             </div>
 
             <div className="tg-section">
-              <h3 className="tg-section-title">Git Pointers</h3>
+              <h3 className="tg-section-title">{s.gitPointers}</h3>
               <div className="tg-kv">
-                <span className="tg-kv-label">Branch</span>
-                <span className="tg-kv-val">{inspector.node.branch ?? "none"}</span>
-                <span className="tg-kv-label">Base Ref</span>
-                <span className="tg-kv-val">{inspector.node.baseRef ?? "none"}</span>
-                <span className="tg-kv-label">Worktree</span>
-                <span className="tg-kv-val">{inspector.node.worktreePath ?? "root"}</span>
+                <span className="tg-kv-label">{s.branch}</span>
+                <span className="tg-kv-val">{inspector.node.branch ?? s.none}</span>
+                <span className="tg-kv-label">{s.baseRef}</span>
+                <span className="tg-kv-val">{inspector.node.baseRef ?? s.none}</span>
+                <span className="tg-kv-label">{s.worktree}</span>
+                <span className="tg-kv-val">{inspector.node.worktreePath ?? s.root}</span>
                 {inspector.node.commitSha ? (
                   <>
-                    <span className="tg-kv-label">Commit</span>
+                    <span className="tg-kv-label">{s.commit}</span>
                     <span className="tg-kv-val">{inspector.node.commitSha.slice(0, 10)}</span>
                   </>
                 ) : null}
@@ -510,11 +657,13 @@ export function ThreadGraphDom({
             </div>
 
             <div className="tg-section">
-              <h3 className="tg-section-title">Connections ({inspector.edges.length})</h3>
+              <h3 className="tg-section-title">
+                {s.connections} ({inspector.edges.length})
+              </h3>
               {inspector.edges.length === 0 ? (
-                <div className="tg-muted">No links yet.</div>
+                <div className="tg-muted">{s.noLinksYet}</div>
               ) : (
-                inspector.edges.map(({ edge, otherNode }) => (
+                inspector.edges.map(({ edge, direction, otherNode }) => (
                   <div key={edge.id} className="tg-card">
                     <div className="tg-row">
                       <button
@@ -524,12 +673,15 @@ export function ThreadGraphDom({
                           if (otherNode) setFocusedNodeId(otherNode.id);
                         }}
                       >
-                        {otherNode?.title ??
-                          (edge.sourceThreadId === inspector.node.id
+                        {otherNode
+                          ? (labelByNodeId.get(otherNode.id) ?? otherNode.title)
+                          : edge.sourceThreadId === inspector.node.id
                             ? edge.targetThreadId
-                            : edge.sourceThreadId)}
+                            : edge.sourceThreadId}
                       </button>
-                      <span className="tg-badge">{EDGE_KIND_LABELS[edge.kind]}</span>
+                      <span className="tg-badge">
+                        {formatDirectionalEdgeLabel(edge.kind, direction, s)}
+                      </span>
                     </div>
                     {edge.reason ? (
                       <div className="tg-muted" style={{ fontSize: 11 }}>
@@ -538,8 +690,7 @@ export function ThreadGraphDom({
                     ) : null}
                     <div className="tg-row">
                       <span className="tg-muted" style={{ fontSize: 10 }}>
-                        {edge.layer}
-                        {edge.explicit ? " · explicit" : " · derived"}
+                        {edge.layer} · {edge.explicit ? s.explicitLabel : s.derivedLabel}
                       </span>
                       {edge.explicit && onUnlinkThreads ? (
                         <button
@@ -547,7 +698,7 @@ export function ThreadGraphDom({
                           className="tg-secondary-btn"
                           onClick={() => void onUnlinkThreads(edge.id)}
                         >
-                          Unlink
+                          {s.unlink}
                         </button>
                       ) : null}
                     </div>
@@ -558,17 +709,18 @@ export function ThreadGraphDom({
 
             {onLinkThreads && otherThreads.length > 0 ? (
               <div className="tg-section">
-                <h3 className="tg-section-title">Add Thread Link</h3>
+                <h3 className="tg-section-title">{s.addThreadLink}</h3>
                 <select
                   className="tg-select"
                   value={linkTargetId}
                   onChange={(event) => setLinkTargetId(event.target.value)}
-                  aria-label="Target thread"
+                  aria-label={s.targetThreadAriaLabel}
                 >
-                  <option value="">Select target thread...</option>
+                  <option value="">{s.selectTargetThread}</option>
                   {otherThreads.map((candidate) => (
                     <option key={candidate.id} value={candidate.id}>
-                      {candidate.title} ({candidate.projectTitle})
+                      {labelByNodeId.get(candidate.id) ?? candidate.title} ({candidate.projectTitle}
+                      )
                     </option>
                   ))}
                 </select>
@@ -576,11 +728,11 @@ export function ThreadGraphDom({
                   className="tg-select"
                   value={linkKind}
                   onChange={(event) => setLinkKind(event.target.value as ThreadGraphEdgeKind)}
-                  aria-label="Relationship kind"
+                  aria-label={s.relationshipKindAriaLabel}
                 >
                   {EDGE_KINDS.map((kind) => (
                     <option key={kind} value={kind}>
-                      {EDGE_KIND_LABELS[kind]} ({kind})
+                      {formatEdgeKindOptionLabel(kind, s)} ({kind})
                     </option>
                   ))}
                 </select>
@@ -589,7 +741,7 @@ export function ThreadGraphDom({
                   className="tg-input"
                   value={linkReason}
                   onChange={(event) => setLinkReason(event.target.value)}
-                  placeholder="Optional reason..."
+                  placeholder={s.optionalReasonPlaceholder}
                 />
                 <button
                   type="button"
@@ -604,31 +756,29 @@ export function ThreadGraphDom({
                     })
                   }
                 >
-                  Link Threads
+                  {s.linkThreads}
                 </button>
               </div>
             ) : null}
           </aside>
         ) : showSuggestions && snapshot ? (
-          <aside className="tg-drawer" aria-label="Suggested hidden links">
+          <aside className="tg-drawer" aria-label={s.suggestedHiddenLinksAriaLabel}>
             <div className="tg-drawer-header">
               <div>
-                <h2 className="tg-drawer-title">Suggested Hidden Links</h2>
-                <div className="tg-drawer-sub">
-                  Threads sharing files, branches, or topics without an explicit link yet
-                </div>
+                <h2 className="tg-drawer-title">{s.suggestedHiddenLinksTitle}</h2>
+                <div className="tg-drawer-sub">{s.suggestedHiddenLinksSubtitle}</div>
               </div>
               <button
                 type="button"
                 className="tg-secondary-btn"
                 onClick={() => setShowSuggestions(false)}
               >
-                Close
+                {s.close}
               </button>
             </div>
             <div className="tg-section">
               {snapshot.suggestions.length === 0 ? (
-                <div className="tg-muted">No unlinked overlaps discovered right now.</div>
+                <div className="tg-muted">{s.noSuggestions}</div>
               ) : (
                 snapshot.suggestions.map((suggestion) => {
                   const source = nodeMap.get(suggestion.sourceThreadId);
@@ -639,10 +789,14 @@ export function ThreadGraphDom({
                       className="tg-card"
                     >
                       <div style={{ fontSize: 12, fontWeight: 500 }}>
-                        {source?.title ?? suggestion.sourceThreadId}
+                        {source
+                          ? (labelByNodeId.get(source.id) ?? source.title)
+                          : suggestion.sourceThreadId}
                       </div>
                       <div style={{ fontSize: 12, fontWeight: 500 }}>
-                        {target?.title ?? suggestion.targetThreadId}
+                        {target
+                          ? (labelByNodeId.get(target.id) ?? target.title)
+                          : suggestion.targetThreadId}
                       </div>
                       <div className="tg-muted" style={{ fontSize: 11 }}>
                         {suggestion.reason} ({Math.round(suggestion.score * 100)}%)
@@ -662,7 +816,8 @@ export function ThreadGraphDom({
                               })
                             }
                           >
-                            Link as {suggestion.suggestedKind}
+                            {s.linkAsPrefix}{" "}
+                            {formatEdgeKindOptionLabel(suggestion.suggestedKind, s)}
                           </button>
                         </div>
                       ) : null}

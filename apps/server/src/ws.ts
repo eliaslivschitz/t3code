@@ -39,10 +39,12 @@ import {
   CommandId,
   authScopeResponse,
   AuthAccessStreamError,
+  AuthAccessWriteScope,
   type AuthAccessStreamEvent,
   AuthFilesystemReadScope,
   AuthDiagnosticsReadScope,
   AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
   AuthTerminalOperateScope,
   AuthProvidersManageScope,
   type AuthEnvironmentScope,
@@ -1510,6 +1512,8 @@ export const layerWsRpc = (
         | ServerConfig.ServerConfig
         | ServerSettings.ServerSettingsService
         | DocumentText.DocumentText
+        | ProjectStore.ProjectStoreV2
+        | ServerEnvironment.ServerEnvironment
       >();
       const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
       const projectStore = yield* ProjectStore.ProjectStoreV2;
@@ -3160,10 +3164,29 @@ export const layerWsRpc = (
         [WS_METHODS.pullRequestsRunAction]: (input) =>
           withPullRequestViewer(
             input,
-            pullRequests.runAction({
-              ...input,
-              topGitActor: { callerThreadId: null, approver: "elias", isOwner: true },
-            }),
+            serverAuth.listClientSessions(currentSessionId).pipe(
+              Effect.map((sessions) =>
+                EnvironmentAuth.clientSessionLabel(
+                  sessions.find((session) => session.current)?.client,
+                ),
+              ),
+              Effect.orElseSucceed(
+                () => currentSession.subject || EnvironmentAuth.clientSessionLabel(undefined),
+              ),
+              Effect.flatMap((approver) => {
+                const isOwner =
+                  currentSession.scopes.includes(AuthAccessWriteScope) &&
+                  currentSession.scopes.includes(AuthSettingsWriteScope);
+                return pullRequests.runAction({
+                  ...input,
+                  topGitActor: {
+                    callerThreadId: isOwner ? null : `session:${currentSessionId}`,
+                    approver,
+                    isOwner,
+                  },
+                });
+              }),
+            ),
           ).pipe(
             Effect.tap(() =>
               resolvePullRequestSyncKey(input).pipe(
@@ -3182,10 +3205,29 @@ export const layerWsRpc = (
         [WS_METHODS.pullRequestsSubmitReview]: (input) =>
           withPullRequestViewer(
             input,
-            pullRequests.submitReview({
-              ...input,
-              topGitActor: { callerThreadId: null, approver: "elias", isOwner: true },
-            }),
+            serverAuth.listClientSessions(currentSessionId).pipe(
+              Effect.map((sessions) =>
+                EnvironmentAuth.clientSessionLabel(
+                  sessions.find((session) => session.current)?.client,
+                ),
+              ),
+              Effect.orElseSucceed(
+                () => currentSession.subject || EnvironmentAuth.clientSessionLabel(undefined),
+              ),
+              Effect.flatMap((approver) => {
+                const isOwner =
+                  currentSession.scopes.includes(AuthAccessWriteScope) &&
+                  currentSession.scopes.includes(AuthSettingsWriteScope);
+                return pullRequests.submitReview({
+                  ...input,
+                  topGitActor: {
+                    callerThreadId: isOwner ? null : `session:${currentSessionId}`,
+                    approver,
+                    isOwner,
+                  },
+                });
+              }),
+            ),
           ),
         [WS_METHODS.pullRequestsReplyToThread]: (input) =>
           withPullRequestViewer(input, pullRequests.replyToThread(input)),
@@ -3238,6 +3280,7 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.topGitConfirmSplit]: (input) =>
           TopGitGraphService.confirmTopGitIntakeSplit(input).pipe(
+            Effect.provideService(ServerSettings.ServerSettingsService, serverSettings),
             Effect.provideService(
               ThreadManagementService.ThreadManagementService,
               threadManagement,

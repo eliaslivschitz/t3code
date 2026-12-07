@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { normalizeThreadPullRequestKey } from "../sourceControl/threadPullRequests.ts";
+import { TOP_GIT_HOST } from "../topGit/records.ts";
 import { pullRequestSyncKey } from "./pullRequestSyncKey.ts";
 
 export interface PullRequestTarget {
@@ -86,11 +87,35 @@ function projectHostAndProvider(project: OrchestrationProjectShell | undefined):
   };
 }
 
+function parseTopGitPullRequestUrl(rawUrl: string): ResolvedTarget | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.hostname.toLowerCase() !== TOP_GIT_HOST) return null;
+    const match = /^\/(.+?)\/pull\/(\d+)\/?$/.exec(parsed.pathname);
+    if (!match) return null;
+    const repository = decodeURIComponent(match[1] ?? "").trim();
+    const number = Number.parseInt(match[2] ?? "", 10);
+    if (repository.length === 0 || !Number.isInteger(number) || number <= 0) return null;
+    return {
+      host: TOP_GIT_HOST,
+      repository,
+      number,
+      url: `https://${TOP_GIT_HOST}/${encodeURIComponent(repository)}/pull/${number}`,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(function* (
   input: PullRequestTarget,
   project: OrchestrationProjectShell | undefined,
 ) {
   if (input.url !== undefined) {
+    const topGitTarget = parseTopGitPullRequestUrl(input.url);
+    if (topGitTarget !== null) {
+      return topGitTarget;
+    }
     const parsed = sourceControlDefinitions.parseChangeRequestUrl(input.url)?.link;
     if (parsed === undefined) {
       return yield* new PullRequestUrlInvalidError({});
@@ -98,6 +123,18 @@ export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(func
     return {
       ...normalizeThreadPullRequestKey(parsed),
       url: canonicalizeGitCafePullRequestUrl(input.url),
+    } satisfies ResolvedTarget;
+  }
+  if (input.host?.toLowerCase() === TOP_GIT_HOST) {
+    if (input.number === undefined) {
+      return yield* new PullRequestTargetIncompleteError({});
+    }
+    const repository = input.repository?.trim() || "top-git";
+    return {
+      host: TOP_GIT_HOST,
+      repository,
+      number: input.number,
+      url: `https://${TOP_GIT_HOST}/${encodeURIComponent(repository)}/pull/${input.number}`,
     } satisfies ResolvedTarget;
   }
   if (input.repository === undefined || input.number === undefined) {

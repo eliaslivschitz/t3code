@@ -4,7 +4,7 @@ import {
   ThreadId,
   type ThreadGraphEdgeKind,
 } from "@t3tools/contracts";
-import { ThreadGraphDom } from "@t3tools/thread-graph-dom";
+import { ThreadGraphDom, type ThreadGraphDomStrings } from "@t3tools/thread-graph-dom";
 import "@t3tools/thread-graph-dom/style.css";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
@@ -28,6 +28,62 @@ export function TopGitThreadGraphPanel({
   const resolve = useMessages();
   const navigate = useNavigate();
   const { mode: titleMode, toggle: toggleTitleMode } = useTopGitTitleMode();
+
+  const graphStrings: ThreadGraphDomStrings = {
+    searchPlaceholder: gt`Search threads, branches, tasks...`,
+    searchAriaLabel: gt`Search thread graph`,
+    layerSemantic: gt`Semantic & Splits`,
+    layerSubagents: gt`Subagents`,
+    layerGit: gt`Git Links`,
+    suggestedLinks: gt`Suggested Links`,
+    refresh: gt`Refresh`,
+    refreshAriaLabel: gt`Refresh graph`,
+    loadErrorTitle: gt`Could not load thread graph`,
+    loading: gt`Loading thread graph...`,
+    emptyTitle: gt`No threads in graph yet`,
+    emptyDescription: gt`Create threads or link work in Top Git to visualize connections.`,
+    webglUnavailable: gt`WebGL unavailable`,
+    zoomInAriaLabel: gt`Zoom in`,
+    zoomOutAriaLabel: gt`Zoom out`,
+    fitGraphAriaLabel: gt`Fit graph`,
+    fit: gt`Fit`,
+    inspectorAriaLabel: gt`Thread inspector`,
+    close: gt`Close`,
+    openThread: gt`Open Thread`,
+    openPr: gt`Open PR`,
+    gitPointers: gt`Git Pointers`,
+    branch: gt`Branch`,
+    baseRef: gt`Base Ref`,
+    worktree: gt`Worktree`,
+    commit: gt`Commit`,
+    none: gt`none`,
+    root: gt`root`,
+    connections: gt`Connections`,
+    noLinksYet: gt`No links yet.`,
+    explicitLabel: gt`explicit`,
+    derivedLabel: gt`derived`,
+    unlink: gt`Unlink`,
+    addThreadLink: gt`Add Thread Link`,
+    targetThreadAriaLabel: gt`Target thread`,
+    selectTargetThread: gt`Select target thread...`,
+    relationshipKindAriaLabel: gt`Relationship kind`,
+    optionalReasonPlaceholder: gt`Optional reason...`,
+    linkThreads: gt`Link Threads`,
+    suggestedHiddenLinksAriaLabel: gt`Suggested hidden links`,
+    suggestedHiddenLinksTitle: gt`Suggested Hidden Links`,
+    suggestedHiddenLinksSubtitle: gt`Threads sharing files, branches, or topics without an explicit link yet`,
+    noSuggestions: gt`No unlinked overlaps discovered right now.`,
+    linkAsPrefix: gt`Link as`,
+    edgeRelatedTo: gt`Related`,
+    edgeSplitFromOut: gt`Split from`,
+    edgeSplitFromIn: gt`Split into`,
+    edgeFeedsSpecOut: gt`Feeds spec to`,
+    edgeFeedsSpecIn: gt`Spec from`,
+    edgeBlocksOut: gt`Blocks`,
+    edgeBlocksIn: gt`Blocked by`,
+    edgeSupersedesOut: gt`Supersedes`,
+    edgeSupersedesIn: gt`Superseded by`,
+  };
 
   const graphAtom =
     environmentId === null
@@ -99,6 +155,7 @@ export function TopGitThreadGraphPanel({
           loading={query.isPending}
           error={query.error}
           titleMode={titleMode}
+          strings={graphStrings}
           onRefresh={query.refresh}
           onLinkThreads={handleLinkThreads}
           onUnlinkThreads={handleUnlinkThreads}

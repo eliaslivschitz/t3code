@@ -61,6 +61,7 @@ export interface TopGitAutoSplitInput {
   readonly event: TopGitIntakeEvent;
   readonly decisionId: string;
   readonly topics: readonly TopGitIntakeSplitTopic[];
+  readonly isCancelled: () => boolean;
 }
 
 export interface TopGitAutoSplitResult {
@@ -107,12 +108,43 @@ export type TopGitIntakeOutcome =
   | { readonly action: "deferred"; readonly sourceEventId: string; readonly error: string };
 
 interface StoredIntakeEntry {
-  readonly event: TopGitIntakeEvent;
+  readonly event?: TopGitIntakeEvent;
   readonly status: "pending-retry" | "awaiting-confirm" | "done";
   readonly outcome?: TopGitIntakeOutcome;
   readonly previewEvent?: TopGitIntakePreviewEvent;
   readonly lastError?: string;
   readonly updatedAt: string;
+}
+
+const MAX_DONE_QUEUE_ENTRIES = 500;
+const inFlightEventKeys = new Set<string>();
+
+function inFlightKey(root: string, sourceEventId: string): string {
+  return `${NodePath.resolve(root).toLowerCase()}\0${sourceEventId}`;
+}
+
+function pruneCompletedEntries(
+  queue: Record<string, StoredIntakeEntry>,
+): Record<string, StoredIntakeEntry> {
+  const doneEntries: Array<readonly [string, string]> = [];
+  for (const [id, entry] of Object.entries(queue)) {
+    if (entry.status === "done") {
+      doneEntries.push([id, entry.updatedAt]);
+    }
+  }
+  if (doneEntries.length <= MAX_DONE_QUEUE_ENTRIES) {
+    return queue;
+  }
+  doneEntries.sort((a, b) => a[1].localeCompare(b[1]));
+  const toDrop = doneEntries.length - MAX_DONE_QUEUE_ENTRIES;
+  const next: Record<string, StoredIntakeEntry> = { ...queue };
+  for (let i = 0; i < toDrop; i += 1) {
+    const id = doneEntries[i]?.[0];
+    if (id !== undefined) {
+      delete next[id];
+    }
+  }
+  return next;
 }
 
 function intakeQueuePath(root: string): string {
@@ -159,25 +191,34 @@ function isAutomatedVerifierThread(threadId: string | null): boolean {
   return threadId.startsWith("thread:delegated-task:");
 }
 
-function writeQueue(root: string, queue: Readonly<Record<string, StoredIntakeEntry>>): void {
+function writeQueue(root: string, queue: Record<string, StoredIntakeEntry>): void {
   ensureTopGitRepository(root);
+  const compacted = pruneCompletedEntries(queue);
   const filePath = intakeQueuePath(root);
   const tempPath = `${filePath}.${process.pid}.${NodeCrypto.randomBytes(4).toString("hex")}.tmp`;
-  NodeFS.writeFileSync(tempPath, `${JSON.stringify(queue, null, 2)}\n`);
+  NodeFS.writeFileSync(tempPath, `${JSON.stringify(compacted, null, 2)}\n`);
   NodeFS.renameSync(tempPath, filePath);
+}
+
+const MAX_ORIGINAL_TITLE_LENGTH = 400;
+
+function normalizeOriginalWording(raw: string): string {
+  const collapsed = raw.trim().replace(/\s+/g, " ");
+  if (collapsed.length === 0) return "Untitled task";
+  return collapsed.length > MAX_ORIGINAL_TITLE_LENGTH
+    ? collapsed.slice(0, MAX_ORIGINAL_TITLE_LENGTH)
+    : collapsed;
 }
 
 function deriveTitle(event: TopGitIntakeEvent): string {
   if (event.titleHint && event.titleHint.trim().length > 0) {
-    return event.titleHint.trim().slice(0, 120);
+    return normalizeOriginalWording(event.titleHint);
   }
-  const firstLine = event.text.trim().split(/\r?\n/)[0]?.trim() ?? "Untitled task";
-  return firstLine.length > 96 ? `${firstLine.slice(0, 93)}...` : firstLine;
+  return normalizeOriginalWording(event.text);
 }
 
 function trimTopicTitle(segment: string): string {
-  const firstLine = segment.trim().split(/\r?\n/)[0]?.trim() ?? segment.trim();
-  return firstLine.length > 96 ? `${firstLine.slice(0, 93)}...` : firstLine;
+  return normalizeOriginalWording(segment);
 }
 
 /**
@@ -387,6 +428,7 @@ export async function triageTopGitEvent(input: {
     return { action: "ignored", reason: "empty-text" };
   }
 
+  const flightKey = inFlightKey(root, event.sourceEventId);
   const cached = await withIntakeLock(root, async () => {
     ensureTopGitRepository(root);
     const queue = readQueue(root);
@@ -398,6 +440,7 @@ export async function triageTopGitEvent(input: {
       existing !== undefined &&
       existing.status === "awaiting-confirm" &&
       existing.outcome?.action === "awaiting-confirm" &&
+      existing.event !== undefined &&
       existing.event.sourceThreadId !== null
     ) {
       const storedOutcome = existing.outcome;
@@ -420,6 +463,14 @@ export async function triageTopGitEvent(input: {
       }
       return storedOutcome;
     }
+    if (inFlightEventKeys.has(flightKey)) {
+      return {
+        action: "deferred",
+        sourceEventId: event.sourceEventId,
+        error: "already-in-flight",
+      } satisfies TopGitIntakeOutcome;
+    }
+    inFlightEventKeys.add(flightKey);
     queue[event.sourceEventId] = {
       event,
       status: "pending-retry",
@@ -432,368 +483,64 @@ export async function triageTopGitEvent(input: {
     return cached;
   }
 
-  const openTasks = readTopGitTaskBranches(root)
-    .filter((snap) => snap.task.state === "open" && snap.task.kind !== "release")
-    .map((snap) => snap.task);
-
-  const candidateTopics = extractCandidateSplitTopics(event.text);
-  const request = buildTriagePrompt(event, openTasks, candidateTopics);
-  const signal = input.signal ?? new AbortController().signal;
-  const previewId = `preview-${event.sourceEventId}`;
-  const decisionId = makeDecisionId(event.sourceEventId);
-
-  emitThreadPreview(event, {
-    previewId,
-    decisionId,
-    phase: "triaging",
-    requiresConfirm: false,
-    questions: [
-      { id: "routing", question: "Route to new task, existing task, or chat only?", answer: null },
-      { id: "kind", question: "Technical auto-verify or owner decision?", answer: null },
-      ...(candidateTopics.length >= 2
-        ? [{ id: "split", question: "Split into independent threads and tasks?", answer: null }]
-        : []),
-    ],
-    topics: candidateTopics,
-    summary: "Evaluating routing and split plan...",
-  });
-
-  let decision;
   try {
-    decision = await input.ask(request, signal);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "decision engine failed";
+    const openTasks = readTopGitTaskBranches(root)
+      .filter((snap) => snap.task.state === "open" && snap.task.kind !== "release")
+      .map((snap) => snap.task);
+
+    const candidateTopics = extractCandidateSplitTopics(event.text);
+    const request = buildTriagePrompt(event, openTasks, candidateTopics);
+    const signal = input.signal ?? new AbortController().signal;
+    const previewId = `preview-${event.sourceEventId}`;
+    const decisionId = makeDecisionId(event.sourceEventId);
+
     emitThreadPreview(event, {
       previewId,
       decisionId,
-      phase: "dismissed",
+      phase: "triaging",
       requiresConfirm: false,
-      questions: [],
-      topics: [],
-      summary: null,
+      questions: [
+        {
+          id: "routing",
+          question: "Route to new task, existing task, or chat only?",
+          answer: null,
+        },
+        { id: "kind", question: "Technical auto-verify or owner decision?", answer: null },
+        ...(candidateTopics.length >= 2
+          ? [{ id: "split", question: "Split into independent threads and tasks?", answer: null }]
+          : []),
+      ],
+      topics: candidateTopics,
+      summary: "Evaluating routing and split plan...",
     });
-    await withIntakeLock(root, async () => {
-      const latestQueue = readQueue(root);
-      latestQueue[event.sourceEventId] = {
-        event,
-        status: "pending-retry",
-        lastError: message,
-        updatedAt: event.now,
-      };
-      writeQueue(root, latestQueue);
-    });
-    return { action: "deferred", sourceEventId: event.sourceEventId, error: message };
-  }
 
-  return withIntakeLock(root, async () => {
-    const latestQueue = readQueue(root);
-    const already = latestQueue[event.sourceEventId];
-    if (already !== undefined && already.status === "done" && already.outcome !== undefined) {
-      return already.outcome;
-    }
-    if (
-      already !== undefined &&
-      already.status === "awaiting-confirm" &&
-      already.outcome?.action === "awaiting-confirm"
-    ) {
-      return already.outcome;
-    }
-    // If the user dismissed the active preview while ask() was in flight, stop cleanly without
-    // registering a split or resurrecting the preview.
-    if (isTopGitIntakePreviewCancelled(previewId)) {
-      const cancelledOutcome: TopGitIntakeOutcome = { action: "chat-only", confidence: 0 };
-      latestQueue[event.sourceEventId] = {
-        event,
-        status: "done",
-        outcome: cancelledOutcome,
-        updatedAt: event.now,
-      };
-      writeQueue(root, latestQueue);
-      return cancelledOutcome;
-    }
-
-    const routingAnswer = decision.answers.routing;
-    const kindAnswer = decision.answers.kind;
-    const splitAnswer = decision.answers.split;
-
-    const routingChoice = routingAnswer?.type === "choice" ? routingAnswer.choice : "new_task";
-    const routingConfidence = routingAnswer?.type === "choice" ? routingAnswer.confidence : 0;
-    const kindChoice = kindAnswer?.type === "choice" ? kindAnswer.choice : "product-decision";
-    const kindConfidence = kindAnswer?.type === "choice" ? kindAnswer.confidence : 0;
-    const splitChoice = splitAnswer?.type === "choice" ? splitAnswer.choice : "single_topic";
-    const splitConfidence = splitAnswer?.type === "choice" ? splitAnswer.confidence : 0;
-
-    const resolvedKind: TopGitApprovalKind =
-      routingChoice === "new_task" &&
-      routingConfidence >= MIN_TRIAGE_CONFIDENCE &&
-      kindChoice === "technical" &&
-      kindConfidence >= MIN_TRIAGE_CONFIDENCE
-        ? "technical"
-        : "product-decision";
-
-    const answeredQuestions: TopGitIntakePreviewQuestion[] = [
-      {
-        id: "routing",
-        question: "Route to new task, existing task, or chat only?",
-        answer: routingChoice,
-        confidence: routingConfidence,
-      },
-      {
-        id: "kind",
-        question: "Technical auto-verify or owner decision?",
-        answer: resolvedKind,
-        confidence: kindConfidence,
-      },
-      ...(candidateTopics.length >= 2
-        ? [
-            {
-              id: "split",
-              question: "Split into independent threads and tasks?",
-              answer: splitChoice,
-              confidence: splitConfidence,
-            },
-          ]
-        : []),
-    ];
-
-    const resolvedTopics: TopGitIntakeSplitTopic[] = candidateTopics.map((topic) => ({
-      ...topic,
-      kind: resolvedKind,
-      confidence: splitConfidence,
-    }));
-
-    let outcome: TopGitIntakeOutcome;
-    let storedPreviewEvent: TopGitIntakePreviewEvent | undefined;
-
+    let decision;
     try {
-      if (
-        routingChoice !== "chat_only" &&
-        resolvedTopics.length >= 2 &&
-        splitChoice === "multi_topic_split" &&
-        splitConfidence >= AUTO_SPLIT_CONFIDENCE
-      ) {
-        // High-confidence silent automatic split (>= 0.85).
-        emitThreadPreview(event, {
-          previewId,
-          decisionId,
-          phase: "routing",
-          requiresConfirm: false,
-          confidence: splitConfidence,
-          questions: answeredQuestions,
-          topics: resolvedTopics,
-          summary: "High-confidence split detected. Routing topics now...",
-        });
-
-        let splitResult: TopGitAutoSplitResult;
-        if (input.onAutoSplit !== undefined) {
-          splitResult = await input.onAutoSplit({
-            root,
-            event,
-            decisionId,
-            topics: resolvedTopics,
-          });
-        } else {
-          const createdTaskIds: string[] = [];
-          for (const topic of resolvedTopics) {
-            const created = createTopGitTask({
-              root,
-              title: topic.title,
-              ...(topic.conciseTitle ? { conciseTitle: topic.conciseTitle } : {}),
-              requestText: topic.excerpt,
-              projectLabel: event.projectLabel,
-              kind: topic.kind,
-              owner: event.owner,
-              sourceMessageLink: event.sourceMessageLink,
-              sourceThreadId: event.sourceThreadId,
-              sourceEventId: `${event.sourceEventId}:${topic.id}`,
-              decisionId,
-              executingThreadIds: event.sourceThreadId ? [event.sourceThreadId] : [],
-              ...(event.touchedPaths ? { touchedPaths: event.touchedPaths } : {}),
-              ...(event.bottomGitRoot ? { bottomGitRoot: event.bottomGitRoot } : {}),
-              now: event.now,
-            });
-            createdTaskIds.push(created.task.id);
-          }
-          // Without a thread launcher no second thread was created, so do not emit phantom split_from edges.
-          splitResult = { createdThreadIds: [], createdTaskIds, createdEdgeIds: [] };
+      decision = await input.ask(request, signal);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "decision engine failed";
+      const alreadySettled = await withIntakeLock(root, async () => {
+        const latestQueue = readQueue(root);
+        const current = latestQueue[event.sourceEventId];
+        if (
+          current !== undefined &&
+          (current.status === "done" || current.status === "awaiting-confirm") &&
+          current.outcome !== undefined
+        ) {
+          return current.outcome;
         }
-
-        emitThreadPreview(event, {
-          previewId,
-          decisionId,
-          phase: "done",
-          requiresConfirm: false,
-          confidence: splitConfidence,
-          questions: answeredQuestions,
-          topics: resolvedTopics,
-          summary: null,
-        });
-
-        outcome = {
-          action: "split",
-          decisionId,
-          confidence: splitConfidence,
-          createdThreadIds: splitResult.createdThreadIds,
-          createdTaskIds: splitResult.createdTaskIds,
-          createdEdgeIds: splitResult.createdEdgeIds,
-        };
-      } else if (
-        routingChoice !== "chat_only" &&
-        resolvedTopics.length >= 2 &&
-        splitChoice === "multi_topic_split" &&
-        splitConfidence >= MIN_TRIAGE_CONFIDENCE &&
-        event.sourceThreadId !== null
-      ) {
-        // Mid-confidence quick-confirm band (0.70 - 0.84): hold ephemeral preview until user clicks.
-        const awaitingPreview: TopGitIntakePreviewEvent = {
-          previewId,
-          threadId: ThreadId.make(event.sourceThreadId),
-          sourceEventId: event.sourceEventId,
-          phase: "awaiting-confirm",
-          decisionId,
-          confidence: splitConfidence,
-          requiresConfirm: true,
-          questions: answeredQuestions,
-          topics: resolvedTopics,
-          summary: "Multiple independent topics detected. Confirm split or keep together?",
+        latestQueue[event.sourceEventId] = {
+          event,
+          status: "pending-retry",
+          lastError: message,
           updatedAt: event.now,
         };
-        storedPreviewEvent = awaitingPreview;
-        registerPendingTopGitSplit({
-          previewId,
-          threadId: event.sourceThreadId,
-          sourceEventId: event.sourceEventId,
-          root,
-          projectLabel: event.projectLabel,
-          owner: event.owner,
-          sourceMessageLink: event.sourceMessageLink,
-          decisionId,
-          originalText: event.text,
-          topics: resolvedTopics,
-          previewEvent: awaitingPreview,
-          createdAt: event.now,
-        });
-        publishTopGitIntakePreview(awaitingPreview);
-        outcome = {
-          action: "awaiting-confirm",
-          previewId,
-          decisionId,
-          confidence: splitConfidence,
-          topics: resolvedTopics,
-        };
-      } else if (routingChoice === "chat_only" && routingConfidence >= MIN_TRIAGE_CONFIDENCE) {
-        emitThreadPreview(event, {
-          previewId,
-          decisionId,
-          phase: "done",
-          requiresConfirm: false,
-          confidence: routingConfidence,
-          questions: answeredQuestions,
-          topics: [],
-          summary: null,
-        });
-        outcome = { action: "chat-only", confidence: routingConfidence };
-      } else if (
-        routingChoice.startsWith("attach:") &&
-        routingConfidence >= MIN_TRIAGE_CONFIDENCE
-      ) {
-        const targetTaskId = routingChoice.slice("attach:".length);
-        try {
-          const attached = appendTopGitOutcome({
-            root,
-            taskId: targetTaskId,
-            turnId: `intake-${event.sourceEventId}`,
-            authorName: event.owner,
-            threadId: event.sourceThreadId,
-            status: "partial",
-            summary: event.text,
-            sourceMessageLink: event.sourceMessageLink,
-            ...(event.touchedPaths ? { touchedPaths: event.touchedPaths } : {}),
-            ...(event.bottomGitRoot ? { bottomGitRoot: event.bottomGitRoot } : {}),
-            now: event.now,
-          });
-          outcome = {
-            action: "attached",
-            taskId: attached.task.id,
-            number: attached.task.number,
-            decisionId,
-          };
-        } catch {
-          // Target task closed, merged, or disappeared: fail closed into a new owner-reviewed task.
-          const fallback = createTopGitTask({
-            root,
-            title: deriveTitle(event),
-            requestText: event.text,
-            projectLabel: event.projectLabel,
-            kind: "product-decision",
-            owner: event.owner,
-            sourceMessageLink: event.sourceMessageLink,
-            sourceThreadId: event.sourceThreadId,
-            sourceEventId: event.sourceEventId,
-            decisionId,
-            executingThreadIds: event.sourceThreadId ? [event.sourceThreadId] : [],
-            relatedTasks: [
-              { taskId: targetTaskId, reason: "Follow-up after task closed or merged" },
-            ],
-            ...(event.touchedPaths ? { touchedPaths: event.touchedPaths } : {}),
-            ...(event.bottomGitRoot ? { bottomGitRoot: event.bottomGitRoot } : {}),
-            now: event.now,
-          });
-          outcome = {
-            action: "created",
-            taskId: fallback.task.id,
-            number: fallback.task.number,
-            kind: fallback.task.kind,
-            decisionId,
-          };
-        }
-        emitThreadPreview(event, {
-          previewId,
-          decisionId,
-          phase: "done",
-          requiresConfirm: false,
-          confidence: routingConfidence,
-          questions: answeredQuestions,
-          topics: [],
-          summary: null,
-        });
-      } else {
-        const created: LoadedTopGitTask = createTopGitTask({
-          root,
-          title: deriveTitle(event),
-          requestText: event.text,
-          projectLabel: event.projectLabel,
-          kind: resolvedKind,
-          owner: event.owner,
-          sourceMessageLink: event.sourceMessageLink,
-          sourceThreadId: event.sourceThreadId,
-          sourceEventId: event.sourceEventId,
-          decisionId,
-          executingThreadIds: event.sourceThreadId ? [event.sourceThreadId] : [],
-          ...(event.touchedPaths ? { touchedPaths: event.touchedPaths } : {}),
-          ...(event.bottomGitRoot ? { bottomGitRoot: event.bottomGitRoot } : {}),
-          now: event.now,
-        });
-        emitThreadPreview(event, {
-          previewId,
-          decisionId,
-          phase: "done",
-          requiresConfirm: false,
-          confidence: routingConfidence,
-          questions: answeredQuestions,
-          topics: [],
-          summary: null,
-        });
-        outcome = {
-          action: "created",
-          taskId: created.task.id,
-          number: created.task.number,
-          kind: created.task.kind,
-          decisionId,
-        };
+        writeQueue(root, latestQueue);
+        return null;
+      });
+      if (alreadySettled !== null) {
+        return alreadySettled;
       }
-    } catch (error) {
-      // Clear any active ephemeral preview so an error never strands the UI card in "routing".
       emitThreadPreview(event, {
         previewId,
         decisionId,
@@ -803,21 +550,355 @@ export async function triageTopGitEvent(input: {
         topics: [],
         summary: null,
       });
-      throw error;
+      return { action: "deferred", sourceEventId: event.sourceEventId, error: message };
     }
 
-    // Persist awaiting-confirm under its own status so post-message replay never re-asks the
-    // decision engine, while server restarts can still restore the pending confirmation card.
-    latestQueue[event.sourceEventId] = {
-      event,
-      status: outcome.action === "awaiting-confirm" ? "awaiting-confirm" : "done",
-      outcome,
-      ...(storedPreviewEvent ? { previewEvent: storedPreviewEvent } : {}),
-      updatedAt: event.now,
-    };
-    writeQueue(root, latestQueue);
-    return outcome;
-  });
+    return await withIntakeLock(root, async () => {
+      const latestQueue = readQueue(root);
+      const already = latestQueue[event.sourceEventId];
+      if (already !== undefined && already.status === "done" && already.outcome !== undefined) {
+        return already.outcome;
+      }
+      if (
+        already !== undefined &&
+        already.status === "awaiting-confirm" &&
+        already.outcome?.action === "awaiting-confirm"
+      ) {
+        return already.outcome;
+      }
+      if (isTopGitIntakePreviewCancelled(previewId)) {
+        const cancelledOutcome: TopGitIntakeOutcome = { action: "chat-only", confidence: 0 };
+        latestQueue[event.sourceEventId] = {
+          status: "done",
+          outcome: cancelledOutcome,
+          updatedAt: event.now,
+        };
+        writeQueue(root, latestQueue);
+        return cancelledOutcome;
+      }
+
+      const routingAnswer = decision.answers.routing;
+      const kindAnswer = decision.answers.kind;
+      const splitAnswer = decision.answers.split;
+
+      const routingChoice = routingAnswer?.type === "choice" ? routingAnswer.choice : "new_task";
+      const routingConfidence = routingAnswer?.type === "choice" ? routingAnswer.confidence : 0;
+      const kindChoice = kindAnswer?.type === "choice" ? kindAnswer.choice : "product-decision";
+      const kindConfidence = kindAnswer?.type === "choice" ? kindAnswer.confidence : 0;
+      const splitChoice = splitAnswer?.type === "choice" ? splitAnswer.choice : "single_topic";
+      const splitConfidence = splitAnswer?.type === "choice" ? splitAnswer.confidence : 0;
+
+      const resolvedKind: TopGitApprovalKind =
+        routingChoice === "new_task" &&
+        routingConfidence >= MIN_TRIAGE_CONFIDENCE &&
+        kindChoice === "technical" &&
+        kindConfidence >= MIN_TRIAGE_CONFIDENCE
+          ? "technical"
+          : "product-decision";
+
+      const answeredQuestions: TopGitIntakePreviewQuestion[] = [
+        {
+          id: "routing",
+          question: "Route to new task, existing task, or chat only?",
+          answer: routingChoice,
+          confidence: routingConfidence,
+        },
+        {
+          id: "kind",
+          question: "Technical auto-verify or owner decision?",
+          answer: resolvedKind,
+          confidence: kindConfidence,
+        },
+        ...(candidateTopics.length >= 2
+          ? [
+              {
+                id: "split",
+                question: "Split into independent threads and tasks?",
+                answer: splitChoice,
+                confidence: splitConfidence,
+              },
+            ]
+          : []),
+      ];
+
+      const resolvedTopics: TopGitIntakeSplitTopic[] = candidateTopics.map((topic) => ({
+        ...topic,
+        kind: resolvedKind,
+        confidence: splitConfidence,
+      }));
+
+      let outcome: TopGitIntakeOutcome;
+      let storedPreviewEvent: TopGitIntakePreviewEvent | undefined;
+      const isCancelled = () => isTopGitIntakePreviewCancelled(previewId);
+
+      try {
+        if (
+          routingChoice !== "chat_only" &&
+          resolvedTopics.length >= 2 &&
+          splitChoice === "multi_topic_split" &&
+          splitConfidence >= AUTO_SPLIT_CONFIDENCE
+        ) {
+          emitThreadPreview(event, {
+            previewId,
+            decisionId,
+            phase: "routing",
+            requiresConfirm: false,
+            confidence: splitConfidence,
+            questions: answeredQuestions,
+            topics: resolvedTopics,
+            summary: "High-confidence split detected. Routing topics now...",
+          });
+
+          let splitResult: TopGitAutoSplitResult;
+          if (input.onAutoSplit !== undefined) {
+            splitResult = await input.onAutoSplit({
+              root,
+              event,
+              decisionId,
+              topics: resolvedTopics,
+              isCancelled,
+            });
+          } else {
+            const createdTaskIds: string[] = [];
+            for (const topic of resolvedTopics) {
+              if (isCancelled()) break;
+              const created = createTopGitTask({
+                root,
+                title: topic.title,
+                ...(topic.conciseTitle ? { conciseTitle: topic.conciseTitle } : {}),
+                requestText: topic.excerpt,
+                projectLabel: event.projectLabel,
+                kind: topic.kind,
+                owner: event.owner,
+                sourceMessageLink: event.sourceMessageLink,
+                sourceThreadId: event.sourceThreadId,
+                sourceEventId: `${event.sourceEventId}:${topic.id}`,
+                decisionId,
+                executingThreadIds: event.sourceThreadId ? [event.sourceThreadId] : [],
+                ...(event.touchedPaths ? { touchedPaths: event.touchedPaths } : {}),
+                ...(event.bottomGitRoot ? { bottomGitRoot: event.bottomGitRoot } : {}),
+                now: event.now,
+              });
+              createdTaskIds.push(created.task.id);
+            }
+            splitResult = { createdThreadIds: [], createdTaskIds, createdEdgeIds: [] };
+          }
+
+          if (
+            isCancelled() &&
+            splitResult.createdThreadIds.length === 0 &&
+            splitResult.createdTaskIds.length === 0
+          ) {
+            outcome = { action: "chat-only", confidence: 0 };
+          } else {
+            emitThreadPreview(event, {
+              previewId,
+              decisionId,
+              phase: "done",
+              requiresConfirm: false,
+              confidence: splitConfidence,
+              questions: answeredQuestions,
+              topics: resolvedTopics,
+              summary: null,
+            });
+            outcome = {
+              action: "split",
+              decisionId,
+              confidence: splitConfidence,
+              createdThreadIds: splitResult.createdThreadIds,
+              createdTaskIds: splitResult.createdTaskIds,
+              createdEdgeIds: splitResult.createdEdgeIds,
+            };
+          }
+        } else if (
+          routingChoice !== "chat_only" &&
+          resolvedTopics.length >= 2 &&
+          splitChoice === "multi_topic_split" &&
+          splitConfidence >= MIN_TRIAGE_CONFIDENCE &&
+          event.sourceThreadId !== null
+        ) {
+          const awaitingPreview: TopGitIntakePreviewEvent = {
+            previewId,
+            threadId: ThreadId.make(event.sourceThreadId),
+            sourceEventId: event.sourceEventId,
+            phase: "awaiting-confirm",
+            decisionId,
+            confidence: splitConfidence,
+            requiresConfirm: true,
+            questions: answeredQuestions,
+            topics: resolvedTopics,
+            summary: "Multiple independent topics detected. Confirm split or keep together?",
+            updatedAt: event.now,
+          };
+          storedPreviewEvent = awaitingPreview;
+          const registered = registerPendingTopGitSplit({
+            previewId,
+            threadId: event.sourceThreadId,
+            sourceEventId: event.sourceEventId,
+            root,
+            projectLabel: event.projectLabel,
+            owner: event.owner,
+            sourceMessageLink: event.sourceMessageLink,
+            decisionId,
+            originalText: event.text,
+            topics: resolvedTopics,
+            previewEvent: awaitingPreview,
+            createdAt: event.now,
+          });
+          if (registered) {
+            publishTopGitIntakePreview(awaitingPreview);
+          }
+          outcome = {
+            action: "awaiting-confirm",
+            previewId,
+            decisionId,
+            confidence: splitConfidence,
+            topics: resolvedTopics,
+          };
+        } else if (routingChoice === "chat_only" && routingConfidence >= MIN_TRIAGE_CONFIDENCE) {
+          emitThreadPreview(event, {
+            previewId,
+            decisionId,
+            phase: "done",
+            requiresConfirm: false,
+            confidence: routingConfidence,
+            questions: answeredQuestions,
+            topics: [],
+            summary: null,
+          });
+          outcome = { action: "chat-only", confidence: routingConfidence };
+        } else if (
+          routingChoice.startsWith("attach:") &&
+          routingConfidence >= MIN_TRIAGE_CONFIDENCE
+        ) {
+          const targetTaskId = routingChoice.slice("attach:".length);
+          try {
+            const attached = appendTopGitOutcome({
+              root,
+              taskId: targetTaskId,
+              turnId: `intake-${event.sourceEventId}`,
+              authorName: event.owner,
+              threadId: event.sourceThreadId,
+              status: "partial",
+              summary: event.text,
+              sourceMessageLink: event.sourceMessageLink,
+              ...(event.touchedPaths ? { touchedPaths: event.touchedPaths } : {}),
+              ...(event.bottomGitRoot ? { bottomGitRoot: event.bottomGitRoot } : {}),
+              now: event.now,
+            });
+            outcome = {
+              action: "attached",
+              taskId: attached.task.id,
+              number: attached.task.number,
+              decisionId,
+            };
+          } catch {
+            const fallback = createTopGitTask({
+              root,
+              title: deriveTitle(event),
+              requestText: event.text,
+              projectLabel: event.projectLabel,
+              kind: "product-decision",
+              owner: event.owner,
+              sourceMessageLink: event.sourceMessageLink,
+              sourceThreadId: event.sourceThreadId,
+              sourceEventId: event.sourceEventId,
+              decisionId,
+              executingThreadIds: event.sourceThreadId ? [event.sourceThreadId] : [],
+              relatedTasks: [
+                { taskId: targetTaskId, reason: "Follow-up after task closed or merged" },
+              ],
+              ...(event.touchedPaths ? { touchedPaths: event.touchedPaths } : {}),
+              ...(event.bottomGitRoot ? { bottomGitRoot: event.bottomGitRoot } : {}),
+              now: event.now,
+            });
+            outcome = {
+              action: "created",
+              taskId: fallback.task.id,
+              number: fallback.task.number,
+              kind: fallback.task.kind,
+              decisionId,
+            };
+          }
+          emitThreadPreview(event, {
+            previewId,
+            decisionId,
+            phase: "done",
+            requiresConfirm: false,
+            confidence: routingConfidence,
+            questions: answeredQuestions,
+            topics: [],
+            summary: null,
+          });
+        } else {
+          const created: LoadedTopGitTask = createTopGitTask({
+            root,
+            title: deriveTitle(event),
+            requestText: event.text,
+            projectLabel: event.projectLabel,
+            kind: resolvedKind,
+            owner: event.owner,
+            sourceMessageLink: event.sourceMessageLink,
+            sourceThreadId: event.sourceThreadId,
+            sourceEventId: event.sourceEventId,
+            decisionId,
+            executingThreadIds: event.sourceThreadId ? [event.sourceThreadId] : [],
+            ...(event.touchedPaths ? { touchedPaths: event.touchedPaths } : {}),
+            ...(event.bottomGitRoot ? { bottomGitRoot: event.bottomGitRoot } : {}),
+            now: event.now,
+          });
+          emitThreadPreview(event, {
+            previewId,
+            decisionId,
+            phase: "done",
+            requiresConfirm: false,
+            confidence: routingConfidence,
+            questions: answeredQuestions,
+            topics: [],
+            summary: null,
+          });
+          outcome = {
+            action: "created",
+            taskId: created.task.id,
+            number: created.task.number,
+            kind: created.task.kind,
+            decisionId,
+          };
+        }
+      } catch (error) {
+        emitThreadPreview(event, {
+          previewId,
+          decisionId,
+          phase: "dismissed",
+          requiresConfirm: false,
+          questions: [],
+          topics: [],
+          summary: null,
+        });
+        throw error;
+      }
+
+      if (outcome.action === "awaiting-confirm") {
+        latestQueue[event.sourceEventId] = {
+          event,
+          status: "awaiting-confirm",
+          outcome,
+          ...(storedPreviewEvent ? { previewEvent: storedPreviewEvent } : {}),
+          updatedAt: event.now,
+        };
+      } else {
+        latestQueue[event.sourceEventId] = {
+          status: "done",
+          outcome,
+          updatedAt: event.now,
+        };
+      }
+      writeQueue(root, latestQueue);
+      return outcome;
+    });
+  } finally {
+    inFlightEventKeys.delete(flightKey);
+  }
 }
 
 /** Rehydrates any stored `awaiting-confirm` entries into the in-memory preview hub without re-calling `ask`. */
@@ -828,6 +909,7 @@ export function restorePendingTopGitConfirmations(root: string): number {
     if (
       entry.status !== "awaiting-confirm" ||
       entry.outcome?.action !== "awaiting-confirm" ||
+      entry.event === undefined ||
       entry.event.sourceThreadId === null
     ) {
       continue;
@@ -856,7 +938,7 @@ export function restorePendingTopGitConfirmations(root: string): number {
   return restored;
 }
 
-/** Marks a previously pending quick-confirm intake event as completed after the user acts on it. */
+/** Marks a previously pending intake event as completed (dropping its large event payload). */
 export async function markTopGitIntakeEventDone(input: {
   readonly root: string;
   readonly sourceEventId: string;
@@ -866,9 +948,8 @@ export async function markTopGitIntakeEventDone(input: {
   await withIntakeLock(input.root, async () => {
     const queue = readQueue(input.root);
     const existing = queue[input.sourceEventId];
-    if (existing === undefined) return;
+    if (existing !== undefined && existing.status === "done") return;
     queue[input.sourceEventId] = {
-      ...existing,
       status: "done",
       outcome: input.outcome,
       updatedAt: input.now,
@@ -884,7 +965,12 @@ export async function replayPendingTopGitIntake(input: {
   readonly signal?: AbortSignal;
 }): Promise<readonly { readonly sourceEventId: string; readonly outcome: TopGitIntakeOutcome }[]> {
   const queue = readQueue(input.root);
-  const pending = Object.values(queue).filter((entry) => entry.status === "pending-retry");
+  const pending = Object.values(queue).filter(
+    (entry): entry is StoredIntakeEntry & { readonly event: TopGitIntakeEvent } =>
+      entry.status === "pending-retry" &&
+      entry.event !== undefined &&
+      !inFlightEventKeys.has(inFlightKey(input.root, entry.event.sourceEventId)),
+  );
   const results: Array<{ readonly sourceEventId: string; readonly outcome: TopGitIntakeOutcome }> =
     [];
   for (const entry of pending) {
@@ -902,6 +988,11 @@ export async function replayPendingTopGitIntake(input: {
 
 export function listPendingTopGitIntake(root: string): readonly TopGitIntakeEvent[] {
   return Object.values(readQueue(root))
-    .filter((entry) => entry.status === "pending-retry")
+    .filter(
+      (entry): entry is StoredIntakeEntry & { readonly event: TopGitIntakeEvent } =>
+        entry.status === "pending-retry" &&
+        entry.event !== undefined &&
+        !inFlightEventKeys.has(inFlightKey(root, entry.event.sourceEventId)),
+    )
     .map((entry) => entry.event);
 }
