@@ -90,9 +90,11 @@ export function ComposerEditor({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this draft's native range editor so a dictation fix can land after the model replies
   useEffect(() => {
     if (!draftKey) return;
-    registerComposerRangeReplacer(draftKey, (input) =>
-      editorRef.current?.replaceRange(input) ??
-      Promise.resolve({ accepted: false, reason: "range" }),
+    registerComposerRangeReplacer(
+      draftKey,
+      (input) =>
+        editorRef.current?.replaceRange(input) ??
+        Promise.resolve({ accepted: false, reason: "range" }),
     );
     return () => registerComposerRangeReplacer(draftKey, null);
   }, [draftKey]);

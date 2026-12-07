@@ -66,7 +66,9 @@ function mapSpan(
 function mapState(state: CorrectionPluginState, tr: Transaction): CorrectionPluginState {
   const meta = readMeta(tr);
   if (meta?.kind === "arm") return { pending: meta.pending, flashes: state.flashes };
-  const liveDictation = tr.getMeta("composerLiveDictation") as { readonly kind?: string } | undefined;
+  const liveDictation = tr.getMeta("composerLiveDictation") as
+    | { readonly kind?: string }
+    | undefined;
   let pending = liveDictation?.kind === "start" ? null : state.pending;
   let flashes = state.flashes;
   if (meta?.kind === "clear") flashes = flashes.filter((flash) => flash.id !== meta.id);
@@ -81,7 +83,8 @@ function mapState(state: CorrectionPluginState, tr: Transaction): CorrectionPlug
         return mapped ? [{ ...flash, ...mapped }] : [];
       });
     }
-    if (pending && tr.doc.textBetween(pending.from, pending.to, "\n") !== pending.text) pending = null;
+    if (pending && tr.doc.textBetween(pending.from, pending.to, "\n") !== pending.text)
+      pending = null;
   }
   if (meta?.kind === "applied") {
     pending = pending?.id === meta.flash.id ? null : pending;
@@ -206,7 +209,9 @@ export function applyDraftCorrection(
   tr.setMeta(CORRECTION_META, { kind: "applied", flash } satisfies CorrectionMeta);
   view.dispatch(tr);
   view.dispatch(
-    closeHistory(view.state.tr).setMeta(CORRECTION_META, { kind: "close" } satisfies CorrectionMeta),
+    closeHistory(view.state.tr).setMeta(CORRECTION_META, {
+      kind: "close",
+    } satisfies CorrectionMeta),
   );
   return true;
 }

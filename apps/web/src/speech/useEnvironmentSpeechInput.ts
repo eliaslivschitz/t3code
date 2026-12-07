@@ -421,7 +421,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
             prepared,
             { span: span.slice(0, 4_000), before, after, terms },
             () =>
-              readDraftCorrectionGrant() !== null && getComposerDraftGeneration(owner) === generation,
+              readDraftCorrectionGrant() !== null &&
+              getComposerDraftGeneration(owner) === generation,
           ),
         )
           .then((result) => {
