@@ -263,31 +263,8 @@
     align-items: baseline;
   }
 }
-.pd-conversation {
-  display: grid;
-  gap: 0.75rem;
-}
-.pd-openwa {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 0.75rem;
-}
-.pd-openwa p {
-  margin: 0;
-  max-width: 65ch;
-}
-.pd-openwa button {
-  border: 1px solid var(--pd-border);
-  background: transparent;
-  color: inherit;
-  font-family: inherit;
-  cursor: pointer;
-  border-radius: 0.3rem;
-  padding: 0.375rem 0.75rem;
-}
 @media (pointer: coarse) {
-  .t3-projects :is(.pd-refresh, .pd-expand, .pd-more, .pd-project-link, .pd-task-link, .pd-openwa button) {
+  .t3-projects :is(.pd-refresh, .pd-expand, .pd-more, .pd-project-link, .pd-task-link) {
     min-height: 2.75rem;
   }
 }
@@ -904,15 +881,74 @@
   gap: 0.85rem;
   align-items: start;
 }
-.pd-client h2 {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.4rem 0.75rem;
-  margin-bottom: 0.35rem;
+.pd-heading-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex: none;
 }
-.pd-client p {
-  max-width: 65ch;
+.pd-whatsapp-button {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--pd-border);
+  border-radius: 0.75rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: none;
+  text-align: start;
+  cursor: pointer;
+}
+.pd-whatsapp-button:hover {
+  background: var(--pd-hover);
+}
+.pd-whatsapp-button:focus-visible {
+  outline: 2px solid var(--ring, Highlight);
+  outline-offset: 2px;
+}
+.pd-whatsapp-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2.1rem;
+  height: 2.1rem;
+  border-radius: 0.55rem;
+  background: color-mix(in srgb, #25d366 16%, transparent);
+  color: #25d366;
+}
+.pd-whatsapp-body {
+  display: grid;
+  gap: 0.1rem;
+  flex: 1;
+  min-width: 0;
+}
+.pd-whatsapp-body strong,
+.pd-whatsapp-body small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pd-whatsapp-body strong {
+  font-weight: 550;
+}
+.pd-whatsapp-badge {
+  flex: none;
+  min-width: 1.35rem;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  background: #25d366;
+  color: #081c0f;
+  font-size: 0.72rem;
+  font-weight: 650;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.pd-whatsapp-button .pd-chevron {
+  color: var(--pd-muted);
 }
 .pd-lanes {
   display: flex;

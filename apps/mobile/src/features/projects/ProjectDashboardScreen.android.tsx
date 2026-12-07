@@ -8,7 +8,7 @@ import projectDashboardHtml from "@t3tools/mobile-project-dashboard";
 import { projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import { useGT, useLocale, useMessages } from "gt-react-native";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Platform, useWindowDimensions } from "react-native";
+import { Platform, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 import type { AppBarProps } from "../../components/ui/AppBar.types";
@@ -32,7 +32,10 @@ import { useEnvironmentScope, useEnvironmentSessionState } from "../../state/ses
 import { serverEnvironment } from "../../state/server";
 import { useWorkspaceState } from "../../state/workspace";
 import { browserTabTitle, latestBrowserTab } from "../browser/browserTabs";
-import { ProjectOpenWaMcpSheet, useProjectOpenWa } from "./ProjectOpenWaMcpSection";
+import { useCompactWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
+import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
+import { useDeviceType } from "../../native/native-layout-metrics";
+import { ProjectSettingsSheet } from "./ProjectOpenWaMcpSection";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { startScheduledTaskEditor } from "../settings/scheduled-task-editor-state";
@@ -84,7 +87,9 @@ function ProjectWebView({
 }) {
   return (
     <SettingsScreen title={title} {...toolbar}>
-      <ProjectPageBody page={page} title={title} onAction={onAction} />
+      <View className="flex-1">
+        <ProjectPageBody page={page} title={title} onAction={onAction} />
+      </View>
     </SettingsScreen>
   );
 }
@@ -102,6 +107,8 @@ function ProjectPageBody({
   const { themeId, themeAppearance, themeVariables, systemColorsActive, appearance } =
     useAppearancePreferences();
   const insets = useSafeAreaInsets();
+  const deviceType = useDeviceType();
+  const compactTabs = useCompactWorkspaceTabs();
   const { fontScale } = useWindowDimensions();
   const theme = mobileHtmlRenderTheme({
     themeId,
@@ -116,7 +123,7 @@ function ProjectPageBody({
     locale,
     theme,
     fontSize: appearance.baseFontSize,
-    bottomInset: insets.bottom,
+    bottomInset: insets.bottom + (deviceType === "pad" || compactTabs ? 80 : 0),
   };
   const ref = useRef<WebView<object>>(null);
   const [generation, setGeneration] = useState(0);
@@ -317,6 +324,8 @@ function Dashboard({
   const m = useMessages();
   const locale = useLocale();
   const navigation = useNavigation();
+  const selectTab = useSelectWorkspaceTab();
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const project = useProjects().find(
     (p) => p.id === projectId && p.environmentId === environmentId,
   );
@@ -359,8 +368,6 @@ function Dashboard({
   );
   const tasks = taskList.data?.tasks.filter((t) => t.projectId === projectId) ?? [];
   const [expanded, setExpanded] = useState<ThreadId | null>(null);
-  const [openWaEditor, setOpenWaEditor] = useState(false);
-  const openWaAccess = useProjectOpenWa(environmentId, projectId);
   const presented = presentedProjectDashboard(
     shells,
     environmentId,
@@ -382,6 +389,7 @@ function Dashboard({
   );
   const title = project?.title ?? gt`Project dashboard`;
   const client = matchProjectWhatsAppChat(title, chats.data ?? []);
+  const showWhatsApp = Boolean(connected && canReadWhatsApp && account.data);
   const glyph = resolveProjectIconGlyph(project?.projectIcon, title);
   const iconUrl = useAtomValue(
     project && !glyph
@@ -408,14 +416,7 @@ function Dashboard({
       detailPending: connected && !dashboard.error && presented.detailPending,
       marks: presented.marks,
       client,
-      openWa:
-        openWaAccess.connection !== null || openWaAccess.canEdit
-          ? {
-              url: openWaAccess.connection?.url ?? null,
-              label: gt`OpenWA`,
-              editable: openWaAccess.canEdit,
-            }
-          : null,
+      showWhatsApp,
       locale,
       status: dashboard.error ? null : status,
       error: dashboard.error,
@@ -441,66 +442,73 @@ function Dashboard({
   };
   return (
     <>
-    <ProjectWebView
-      title={title}
-      page={page}
-      onAction={(action) => {
-        switch (action.kind) {
-          case "refresh":
-            if (connected) dashboard.refresh();
-            break;
-          case "openwa":
-            if (openWaAccess.canEdit) setOpenWaEditor(true);
-            break;
-          case "expand":
-            if (action.threadId === null) setExpanded(null);
-            else {
+      <ProjectWebView
+        title={title}
+        page={page}
+        onAction={(action) => {
+          switch (action.kind) {
+            case "refresh":
+              if (connected) dashboard.refresh();
+              break;
+            case "settings":
+              setSettingsOpen(true);
+              break;
+            case "whatsapp":
+              selectTab("whatsapp");
+              break;
+            case "expand":
+              if (action.threadId === null) setExpanded(null);
+              else {
+                const thread = presented.data.threads.find(
+                  (t) => t.source !== "bb" && t.threadId === action.threadId,
+                );
+                if (thread) setExpanded(thread.threadId);
+              }
+              break;
+            case "thread": {
               const thread = presented.data.threads.find(
                 (t) => t.source !== "bb" && t.threadId === action.threadId,
               );
-              if (thread) setExpanded(thread.threadId);
+              const id = thread?.threadId ?? liveThreads.find((t) => t.id === action.threadId)?.id;
+              if (id)
+                navigation.dispatch(StackActions.push("Thread", { environmentId, threadId: id }));
+              break;
             }
-            break;
-          case "thread": {
-            const thread = presented.data.threads.find(
-              (t) => t.source !== "bb" && t.threadId === action.threadId,
-            );
-            const id = thread?.threadId ?? liveThreads.find((t) => t.id === action.threadId)?.id;
-            if (id)
-              navigation.dispatch(StackActions.push("Thread", { environmentId, threadId: id }));
-            break;
-          }
-          case "preview":
-            if (connected && tab && previewThread?.threadId === action.threadId)
-              navigation.dispatch(
-                StackActions.push("ThreadBrowserPreview", {
+            case "preview":
+              if (connected && tab && previewThread?.threadId === action.threadId)
+                navigation.dispatch(
+                  StackActions.push("ThreadBrowserPreview", {
+                    environmentId,
+                    threadId: previewThread.threadId,
+                    tabId: tab.tabId,
+                  }),
+                );
+              break;
+            case "archive":
+              if (presented.data.threads.some((t) => t.archivedAt))
+                navigation.dispatch(StackActions.push("SettingsArchive"));
+              break;
+            case "task": {
+              const task = tasks.find((t) => t.id === action.taskId);
+              if (connected && task) {
+                startScheduledTaskEditor({
                   environmentId,
-                  threadId: previewThread.threadId,
-                  tabId: tab.tabId,
-                }),
-              );
-            break;
-          case "archive":
-            if (presented.data.threads.some((t) => t.archivedAt))
-              navigation.dispatch(StackActions.push("SettingsArchive"));
-            break;
-          case "task": {
-            const task = tasks.find((t) => t.id === action.taskId);
-            if (connected && task) {
-              startScheduledTaskEditor({ environmentId, environmentLabel, draft: editDraft(task) });
-              navigation.dispatch(StackActions.push("SettingsScheduledTaskEdit"));
+                  environmentLabel,
+                  draft: editDraft(task),
+                });
+                navigation.dispatch(StackActions.push("SettingsScheduledTaskEdit"));
+              }
+              break;
             }
-            break;
           }
-        }
-      }}
-    />
-    <ProjectOpenWaMcpSheet
-      environmentId={environmentId}
-      projectId={projectId}
-      open={openWaEditor}
-      onClose={() => setOpenWaEditor(false)}
-    />
+        }}
+      />
+      <ProjectSettingsSheet
+        environmentId={environmentId}
+        projectId={projectId}
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+      />
     </>
   );
 }

@@ -3,7 +3,6 @@ import {
   buildProjectMcpServerRemovePatch,
   buildProjectOpenWaSavePatch,
   PROJECT_OPENWA_MCP_SERVER_NAME,
-  projectOpenWaCanEdit,
   readProjectOpenWaConnection,
 } from "@t3tools/client-runtime/mcp-servers";
 import {
@@ -13,6 +12,7 @@ import {
 import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
+  isManagedSettingPath,
   type EnvironmentId,
   type ProjectId,
   type ServerSettingsPatch,
@@ -33,7 +33,7 @@ import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 
-export function useProjectOpenWa(environmentId: EnvironmentId, projectId: ProjectId) {
+function useProjectOpenWa(environmentId: EnvironmentId, projectId: ProjectId) {
   const { environments } = useEnvironments();
   const environment = environments.find((entry) => entry.environmentId === environmentId);
   const serverConfig = environment?.serverConfig ?? null;
@@ -46,12 +46,13 @@ export function useProjectOpenWa(environmentId: EnvironmentId, projectId: Projec
   return {
     settings,
     connection: readProjectOpenWaConnection(settings, projectId),
-    canEdit: projectOpenWaCanEdit({
-      connected: environment?.connection.phase === "connected" && serverConfig !== null,
-      canWriteSettings,
-      canManageProviders,
-      managedPolicy,
-    }),
+    canEdit:
+      environment?.connection.phase === "connected" &&
+      serverConfig !== null &&
+      canWriteSettings &&
+      canManageProviders &&
+      !isManagedSettingPath(managedPolicy, "mcpServers") &&
+      !isManagedSettingPath(managedPolicy, `mcpServers.${PROJECT_OPENWA_MCP_SERVER_NAME}`),
   };
 }
 
@@ -193,22 +194,7 @@ function ProjectOpenWaMcpForm({
   );
 }
 
-export function ProjectOpenWaMcpSection({
-  environmentId,
-  projectId,
-  embedded = false,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly projectId: ProjectId;
-  readonly embedded?: boolean;
-}) {
-  const gt = useGT();
-  const form = <ProjectOpenWaMcpForm environmentId={environmentId} projectId={projectId} />;
-  return embedded ? form : <ListSection title={gt`OpenWA`}>{form}</ListSection>;
-}
-
-/** Android opens this from the project conversation slot. The WebView stays on screen. */
-export function ProjectOpenWaMcpSheet({
+export function ProjectSettingsSheet({
   environmentId,
   projectId,
   open,
@@ -223,18 +209,20 @@ export function ProjectOpenWaMcpSheet({
   const [pending, setPending] = useState(false);
   if (!open) return null;
   return (
-    <Sheet title={gt`OpenWA`} dismissDisabled={pending} onClose={onClose}>
+    <Sheet title={gt`Project settings`} dismissDisabled={pending} onClose={onClose}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
-        contentContainerClassName="pt-2 pb-8"
+        contentContainerClassName="gap-4 px-4 pt-2 pb-8"
       >
-        <ProjectOpenWaMcpForm
-          environmentId={environmentId}
-          projectId={projectId}
-          onPendingChange={setPending}
-          onDone={onClose}
-        />
+        <ListSection title={gt`OpenWA`}>
+          <ProjectOpenWaMcpForm
+            environmentId={environmentId}
+            projectId={projectId}
+            onPendingChange={setPending}
+            onDone={onClose}
+          />
+        </ListSection>
       </ScrollView>
     </Sheet>
   );

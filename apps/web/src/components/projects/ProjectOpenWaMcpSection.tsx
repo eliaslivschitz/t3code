@@ -2,12 +2,12 @@ import {
   buildProjectMcpServerRemovePatch,
   buildProjectOpenWaSavePatch,
   PROJECT_OPENWA_MCP_SERVER_NAME,
-  projectOpenWaCanEdit,
   readProjectOpenWaConnection,
 } from "@t3tools/client-runtime/mcp-servers";
 import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
+  isManagedSettingPath,
   type EnvironmentId,
   type ProjectId,
   type ServerSettingsPatch,
@@ -40,12 +40,13 @@ export function ProjectOpenWaMcpSection({
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const managedPolicy = environment?.serverConfig?.managedPolicy ?? undefined;
-  const canEdit = projectOpenWaCanEdit({
-    connected: environment?.connection.phase === "connected" && environment.serverConfig !== null,
-    canWriteSettings,
-    canManageProviders,
-    managedPolicy,
-  });
+  const canEdit =
+    environment?.connection.phase === "connected" &&
+    environment.serverConfig !== null &&
+    canWriteSettings &&
+    canManageProviders &&
+    !isManagedSettingPath(managedPolicy, "mcpServers") &&
+    !isManagedSettingPath(managedPolicy, `mcpServers.${PROJECT_OPENWA_MCP_SERVER_NAME}`);
 
   const settings = { projectSettingsOverrides };
   const connection = readProjectOpenWaConnection(settings, projectId);
@@ -80,7 +81,7 @@ export function ProjectOpenWaMcpSection({
   const editable = canEdit && !saving;
 
   return (
-    <form className="mt-6 flex flex-col gap-3 rounded-lg border border-border p-4" onSubmit={save}>
+    <form className="flex flex-col gap-3 rounded-lg border border-border p-4" onSubmit={save}>
       <h2 className="text-sm font-medium text-foreground">{gt`OpenWA`}</h2>
       <label className="flex flex-col gap-1 text-sm text-foreground">
         {gt`MCP URL`}

@@ -1,4 +1,3 @@
-import type { BbHistoryStatus } from "@t3tools/contracts";
 import { msg, type M } from "gt-i18n";
 
 export function projectDashboardLabels(resolve: M) {
@@ -82,13 +81,13 @@ export function projectDashboardLabels(resolve: M) {
         "Sessions start after a gap of more than 30 minutes between prompts and include nearby replies.",
       ),
     ),
+    conversation: resolve(msg({ context: "project machine conversation" })`Conversation`),
     threads: resolve(msg("Threads")),
     other: resolve(msg("Other")),
     archived: resolve(msg("Archived")),
     settled: resolve(msg("Settled")),
     threadDetails: resolve(msg("Thread details")),
     noThreads: resolve(msg("No threads yet.")),
-    conversation: resolve(msg("Conversation")),
     more: resolve(msg("Show more")),
     needsYou: resolve(msg("Needs you")),
     allThreads: resolve(msg({ context: "thread lane" })`All`),
@@ -97,6 +96,8 @@ export function projectDashboardLabels(resolve: M) {
     threadLane: resolve(msg("Filter threads")),
     usagePending: resolve(msg("Usage loads in the background.")),
     whatsApp: resolve(msg("WhatsApp")),
+    whatsAppChats: resolve(msg("WhatsApp chats")),
+    projectSettings: resolve(msg("Project settings")),
     unread: resolve(msg("Unread")),
     planReady: resolve(msg("Plan ready")),
     guestWaiting: resolve(msg("Guest messages waiting")),
@@ -106,14 +107,3 @@ export function projectDashboardLabels(resolve: M) {
 }
 
 export type ProjectDashboardLabels = ReturnType<typeof projectDashboardLabels>;
-
-export function bbHistoryLabel(status: BbHistoryStatus, labels: ProjectDashboardLabels) {
-  return {
-    included: labels.bbIncluded,
-    notFound: labels.bbNotFound,
-    unmatched: labels.bbUnmatched,
-    unavailable: labels.bbUnavailable,
-    ambiguous: labels.bbAmbiguous,
-    restricted: labels.bbRestricted,
-  }[status];
-}

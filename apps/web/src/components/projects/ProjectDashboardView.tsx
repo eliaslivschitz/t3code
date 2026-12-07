@@ -10,11 +10,13 @@ import { AuthWhatsAppReadScope, ScheduledTaskId, ThreadId } from "@t3tools/contr
 import { ProjectDashboardDom } from "@t3tools/project-dashboard-dom";
 import { projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import { useGT, useLocale, useMessages } from "gt-react";
+import { useState } from "react";
 import { useEnvironment } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope, useEnvironmentSessionState } from "../../state/session";
 import { serverEnvironment } from "../../state/server";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { ProjectOpenWaMcpSection } from "./ProjectOpenWaMcpSection";
 import { ProjectPreview, ThreadPreviewLookup } from "./ProjectPreview";
 
@@ -26,6 +28,7 @@ export function ProjectDashboardView({
   environmentLabel: string;
 }) {
   const gt = useGT();
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const shells = useQuietThreadShells();
   const resolve = useMessages();
   const locale = useLocale();
@@ -73,73 +76,93 @@ export function ProjectDashboardView({
   );
   const presented = presentedProjectDashboard(shells, environmentId, project.id, result.data);
   const client = matchProjectWhatsAppChat(project.title, chats.data ?? []);
+  const showWhatsApp = Boolean(connected && canReadWhatsApp && account.data);
   const labels = projectDashboardLabels(resolve);
   const status = connected ? null : gt`Disconnected`;
   const tasks = scheduled.data?.tasks.filter((task) => task.projectId === project.id) ?? [];
   return (
-    <ProjectDashboardDom
-      title={project.title}
-      workspaceRoot={project.workspaceRoot}
-      environmentLabel={environmentLabel}
-      data={presented.data}
-      detailPending={connected && !result.error && presented.detailPending}
-      marks={presented.marks}
+    <>
+      <ProjectDashboardDom
+        title={project.title}
+        workspaceRoot={project.workspaceRoot}
+        environmentLabel={environmentLabel}
+        data={presented.data}
+        detailPending={connected && !result.error && presented.detailPending}
+        marks={presented.marks}
         client={client}
-        conversation={
-          <ProjectOpenWaMcpSection environmentId={environmentId} projectId={project.id} />
-        }
+        showWhatsApp={showWhatsApp}
         liveThreads={connected ? projectLiveThreads(shells, environmentId, project.id) : []}
-      tasks={tasks}
-      taskStatus={scheduled.error ?? (scheduled.data && tasks.length === 0 ? labels.noTasks : null)}
-      status={result.error ? null : status}
-      error={result.error}
-      locale={locale}
-      labels={labels}
-      refreshDisabled={!connected || result.isPending}
-      onRefresh={result.refresh}
-      icon={<ProjectFavicon project={project} className="mt-1 size-8" />}
-      preview={<ProjectPreview environmentId={environmentId} threads={presented.data.threads} />}
-      renderThreadPreview={(threadId) => (
-        <ThreadPreviewLookup threadRef={{ environmentId, threadId: ThreadId.make(threadId) }} />
-      )}
-      renderLink={(target, children, className) => {
-        switch (target.kind) {
-          case "thread":
-            return (
-              <Link
-                className={className}
-                to="/$environmentId/$threadId"
-                params={{ environmentId, threadId: target.threadId }}
-              >
-                {children}
-              </Link>
-            );
-          case "archive":
-            return (
-              <Link
-                className={className}
-                to="/settings/archived"
-                search={{ machine: environmentId }}
-              >
-                {children}
-              </Link>
-            );
-          case "task":
-            return (
-              <Link
-                className={className}
-                to="/settings/scheduled-tasks"
-                search={{
-                  environmentId,
-                  machine: environmentId,
-                  taskId: ScheduledTaskId.make(target.taskId),
-                }}
-              >
-                {children}
-              </Link>
-            );
+        tasks={tasks}
+        taskStatus={
+          scheduled.error ?? (scheduled.data && tasks.length === 0 ? labels.noTasks : null)
         }
-      }}
-    />
+        status={result.error ? null : status}
+        error={result.error}
+        locale={locale}
+        labels={labels}
+        refreshDisabled={!connected || result.isPending}
+        onRefresh={result.refresh}
+        onOpenSettings={() => setSettingsOpen(true)}
+        icon={<ProjectFavicon project={project} className="mt-1 size-8" />}
+        preview={<ProjectPreview environmentId={environmentId} threads={presented.data.threads} />}
+        renderThreadPreview={(threadId) => (
+          <ThreadPreviewLookup threadRef={{ environmentId, threadId: ThreadId.make(threadId) }} />
+        )}
+        renderLink={(target, children, className) => {
+          switch (target.kind) {
+            case "thread":
+              return (
+                <Link
+                  className={className}
+                  to="/$environmentId/$threadId"
+                  params={{ environmentId, threadId: target.threadId }}
+                >
+                  {children}
+                </Link>
+              );
+            case "whatsapp":
+              return (
+                <Link className={className} to="/whatsapp">
+                  {children}
+                </Link>
+              );
+            case "archive":
+              return (
+                <Link
+                  className={className}
+                  to="/settings/archived"
+                  search={{ machine: environmentId }}
+                >
+                  {children}
+                </Link>
+              );
+            case "task":
+              return (
+                <Link
+                  className={className}
+                  to="/settings/scheduled-tasks"
+                  search={{
+                    environmentId,
+                    machine: environmentId,
+                    taskId: ScheduledTaskId.make(target.taskId),
+                  }}
+                >
+                  {children}
+                </Link>
+              );
+          }
+        }}
+      />
+      <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
+        <DialogPopup>
+          <DialogHeader>
+            <DialogTitle>{labels.projectSettings}</DialogTitle>
+          </DialogHeader>
+          <DialogPanel>
+            <ProjectOpenWaMcpSection environmentId={environmentId} projectId={project.id} />
+          </DialogPanel>
+        </DialogPopup>
+      </Dialog>
+    </>
   );
 }

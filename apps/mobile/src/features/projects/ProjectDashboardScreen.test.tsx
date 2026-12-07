@@ -9,9 +9,10 @@ import {
   ProjectPickerDirectory,
 } from "./ProjectDashboardScreen";
 
-const { dispatch, readPreview } = vi.hoisted(() => ({
+const { dispatch, readPreview, selectTab } = vi.hoisted(() => ({
   dispatch: vi.fn(),
   readPreview: vi.fn(() => ({ data: { sessions: [] } })),
+  selectTab: vi.fn(),
 }));
 function body({ children }: { children?: ReactNode }) {
   return children;
@@ -28,7 +29,12 @@ vi.mock("react-native", () => ({
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 vi.mock("../../components/ProjectFavicon", () => ({ ProjectFavicon: () => null }));
-vi.mock("./ProjectOpenWaMcpSection", () => ({ ProjectOpenWaMcpSection: () => null }));
+vi.mock("../layout/workspace/useSelectWorkspaceTab", () => ({
+  useSelectWorkspaceTab: () => selectTab,
+}));
+vi.mock("./ProjectOpenWaMcpSection", () => ({
+  ProjectSettingsSheet: ({ open }: { open: boolean }) => (open ? <div>Settings sheet</div> : null),
+}));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
 }));
@@ -46,7 +52,7 @@ vi.mock("../../components/ui/ListActionRow", () => ({
     disabled?: boolean;
     onPress: () => void;
   }) => (
-    <button title={description} disabled={disabled} onClick={onPress}>
+    <button data-description={description} disabled={disabled} onClick={onPress}>
       {label}
     </button>
   ),
@@ -147,7 +153,7 @@ vi.mock("../../state/server", () => ({
   },
 }));
 
-it("reveals missing usage and mixed prices before opening a thread on its own environment", async () => {
+it("hides usage metrics, opens project settings behind the gear action, and opens threads on their own environment", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const container = document.createElement("div");
   const root = createRoot(container);
@@ -168,13 +174,10 @@ it("reveals missing usage and mixed prices before opening a thread on its own en
         />,
       ),
     );
-    expect(container.textContent).toContain("Approximately $3.00 (partial data)");
-    expect(container.textContent).not.toContain("Reasoning tokens");
-    await press("Token usage and cost");
-    expect(container.textContent).toContain("Reasoning tokensUnavailable");
-    expect(container.textContent).toContain("Cache creation0");
-    expect(container.textContent).toContain("Reported cost$1.00");
-    expect(container.textContent).toContain("Estimated cost$2.00");
+    expect(container.textContent).not.toContain("Token usage and cost");
+    expect(container.textContent).not.toContain("Settings sheet");
+    await act(() => directoryBar.actions?.[0]?.onPress());
+    expect(container.textContent).toContain("Settings sheet");
     expect(readPreview).not.toHaveBeenCalled();
     await press("BB archive");
     expect(readPreview).not.toHaveBeenCalled();
@@ -222,7 +225,10 @@ it("preserves picker order and selects the displayed project's environment", asy
   try {
     await render(true);
     const [first, second] = container.querySelectorAll("button");
-    expect([first?.title, second?.title]).toEqual(["Zulu · /work/repo", "Alpha · /work/repo"]);
+    expect([
+      first?.getAttribute("data-description"),
+      second?.getAttribute("data-description"),
+    ]).toEqual(["Zulu · /work/repo", "Alpha · /work/repo"]);
     expect(first?.disabled).toBe(true);
     await act(() => first!.click());
     expect(onSelect).not.toHaveBeenCalled();
