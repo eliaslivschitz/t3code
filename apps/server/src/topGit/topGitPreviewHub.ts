@@ -90,14 +90,15 @@ export function listActiveTopGitIntakePreviews(
   return results;
 }
 
-/** Registers a pending split without overwriting an already-running claim. */
-export function registerPendingTopGitSplit(entry: PendingTopGitSplitEntry): void {
-  if (cancelledPreviews.has(entry.previewId)) return;
+/** Registers a pending split without overwriting an already-running claim or cancelled preview. */
+export function registerPendingTopGitSplit(entry: PendingTopGitSplitEntry): boolean {
+  if (cancelledPreviews.has(entry.previewId)) return false;
   const existing = pendingSplits.get(entry.previewId);
   if (existing !== undefined && existing.status === "running") {
-    return;
+    return false;
   }
   pendingSplits.set(entry.previewId, { entry, status: "pending" });
+  return true;
 }
 
 /**

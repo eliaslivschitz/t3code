@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import { ThreadId } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 
 import {
@@ -25,6 +26,7 @@ import {
   claimPendingTopGitSplit,
   clearTopGitPreviewHubForTests,
   listActiveTopGitIntakePreviews,
+  publishTopGitIntakePreview,
   releasePendingTopGitSplit,
   subscribeTopGitIntakePreviews,
 } from "./topGitPreviewHub.ts";
@@ -684,12 +686,25 @@ describe("topGitIntake", () => {
         claimPendingTopGitSplit(quickConfirm.previewId, "t-split-2").status,
         "busy",
       );
-      // Rehydrating while claimed/running must NOT overwrite the running claim back to pending.
-      restorePendingTopGitConfirmations(temp.root);
+      // Rehydrating while claimed/running must NOT overwrite the running claim or roll back a live routing preview.
+      publishTopGitIntakePreview({
+        previewId: quickConfirm.previewId,
+        threadId: ThreadId.make("t-split-2"),
+        sourceEventId: "evt-split-mid",
+        phase: "routing",
+        decisionId: quickConfirm.decisionId,
+        requiresConfirm: false,
+        questions: [],
+        topics: quickConfirm.topics,
+        summary: "Splitting confirmed topics into dedicated threads...",
+        updatedAt: "2026-12-07T10:11:10Z",
+      });
+      assert.strictEqual(restorePendingTopGitConfirmations(temp.root), 0);
       assert.strictEqual(
         claimPendingTopGitSplit(quickConfirm.previewId, "t-split-2").status,
         "busy",
       );
+      assert.strictEqual(listActiveTopGitIntakePreviews("t-split-2")[0]?.phase, "routing");
       releasePendingTopGitSplit(quickConfirm.previewId);
       assert.strictEqual(
         claimPendingTopGitSplit(quickConfirm.previewId, "t-split-2").status,

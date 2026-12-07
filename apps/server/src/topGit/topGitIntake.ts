@@ -401,7 +401,7 @@ export async function triageTopGitEvent(input: {
       existing.event.sourceThreadId !== null
     ) {
       const storedOutcome = existing.outcome;
-      registerPendingTopGitSplit({
+      const registered = registerPendingTopGitSplit({
         previewId: storedOutcome.previewId,
         threadId: existing.event.sourceThreadId,
         sourceEventId: existing.event.sourceEventId,
@@ -415,7 +415,7 @@ export async function triageTopGitEvent(input: {
         ...(existing.previewEvent ? { previewEvent: existing.previewEvent } : {}),
         createdAt: existing.event.now,
       });
-      if (existing.previewEvent !== undefined) {
+      if (registered && existing.previewEvent !== undefined) {
         publishTopGitIntakePreview(existing.previewEvent);
       }
       return storedOutcome;
@@ -832,7 +832,7 @@ export function restorePendingTopGitConfirmations(root: string): number {
     ) {
       continue;
     }
-    registerPendingTopGitSplit({
+    const registered = registerPendingTopGitSplit({
       previewId: entry.outcome.previewId,
       threadId: entry.event.sourceThreadId,
       sourceEventId: entry.event.sourceEventId,
@@ -846,10 +846,12 @@ export function restorePendingTopGitConfirmations(root: string): number {
       ...(entry.previewEvent ? { previewEvent: entry.previewEvent } : {}),
       createdAt: entry.event.now,
     });
-    if (entry.previewEvent !== undefined) {
-      publishTopGitIntakePreview(entry.previewEvent);
+    if (registered) {
+      if (entry.previewEvent !== undefined) {
+        publishTopGitIntakePreview(entry.previewEvent);
+      }
+      restored += 1;
     }
-    restored += 1;
   }
   return restored;
 }
