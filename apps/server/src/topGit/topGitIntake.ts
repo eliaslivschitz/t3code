@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import * as DateTime from "effect/DateTime";
 import {
   ThreadId,
   type TopGitIntakePreviewEvent,
@@ -162,7 +163,7 @@ function latestQueueTimestamp(queue: Record<string, StoredIntakeEntry>, fallback
     }
   }
   const latestMs = Date.parse(latest);
-  return Number.isNaN(latestMs) ? latest : new Date(latestMs).toISOString();
+  return Number.isNaN(latestMs) ? latest : DateTime.formatIso(DateTime.makeUnsafe(latestMs));
 }
 
 function pruneCompletedEntries(
