@@ -20,6 +20,8 @@ import {
 import { confirmTopGitIntakeSplit } from "./topGitGraphService.ts";
 import {
   clearTopGitPreviewHubForTests,
+  listActiveTopGitIntakePreviews,
+  publishTopGitIntakePreview,
   registerPendingTopGitSplit,
   subscribeTopGitIntakePreviews,
 } from "./topGitPreviewHub.ts";
@@ -229,7 +231,15 @@ describe("topGitGraph", () => {
         clearTopGitPreviewHubForTests();
         const root = makeTempDir("t3-topgit-confirm-");
         const mockLayer = Layer.mergeAll(
-          Layer.mock(ThreadManagement.ThreadManagementService)({}),
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getShellSnapshot: () =>
+              Effect.succeed({
+                schemaVersion: 1,
+                snapshotSequence: 1,
+                threads: [],
+                archivedThreads: [],
+              }),
+          }),
           Layer.mock(ThreadLaunch.ThreadLaunchService)({}),
         );
         const seen: string[] = [];
@@ -294,14 +304,44 @@ describe("topGitGraph", () => {
           }).pipe(Effect.provide(mockLayer), Effect.result);
           expect(wrongThread._tag).toBe("Failure");
 
-          // Owner dismiss succeeds and emits exactly one dismissed event.
+          // Confirm when source thread / launch fails MUST fail and restore awaiting-confirm for retry.
+          const failedConfirm = yield* confirmTopGitIntakeSplit({
+            previewId: "preview-1",
+            threadId: ThreadId.make("thread-owner"),
+            action: "confirm",
+            selectedTopicIds: ["topic-2"],
+          }).pipe(Effect.provide(mockLayer), Effect.result);
+          expect(failedConfirm._tag).toBe("Failure");
+
+          // Owner dismiss still works after failed confirm restored the pending claim.
           const dismissed = yield* confirmTopGitIntakeSplit({
             previewId: "preview-1",
             threadId: ThreadId.make("thread-owner"),
             action: "dismiss",
           }).pipe(Effect.provide(mockLayer));
           expect(dismissed.action).toBe("dismiss");
-          expect(seen).toEqual(["preview-1:dismissed"]);
+          expect(seen.at(-1)).toBe("preview-1:dismissed");
+
+          // Dismissing an active triaging preview cancels it immediately (without a pending split).
+          publishTopGitIntakePreview({
+            previewId: "preview-triaging",
+            threadId: ThreadId.make("thread-triaging"),
+            sourceEventId: "evt-triaging",
+            phase: "triaging",
+            requiresConfirm: false,
+            questions: [],
+            topics: [],
+            summary: "Analyzing...",
+            updatedAt: "2026-12-07T10:00:00.000Z",
+          });
+          const dismissedTriaging = yield* confirmTopGitIntakeSplit({
+            previewId: "preview-triaging",
+            threadId: ThreadId.make("thread-triaging"),
+            action: "dismiss",
+          }).pipe(Effect.provide(mockLayer));
+          expect(dismissedTriaging.action).toBe("dismiss");
+          expect(listActiveTopGitIntakePreviews("thread-triaging")).toHaveLength(0);
+          expect(seen.at(-1)).toBe("preview-triaging:dismissed");
         }).pipe(
           Effect.ensuring(
             Effect.sync(() => {

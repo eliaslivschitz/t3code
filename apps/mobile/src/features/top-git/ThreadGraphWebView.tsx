@@ -20,7 +20,7 @@ import {
   isThreadGraphUrl,
   parseThreadGraphBridgeAction,
   threadGraphOrigin,
-  type ThreadGraphBridgeState,
+  type ThreadGraphBridgeMeta,
 } from "./thread-graph-bridge";
 
 const graphSource = { html: threadGraphHtml, baseUrl: `${threadGraphOrigin}/` };
@@ -56,8 +56,7 @@ export function ThreadGraphWebView(props: {
     platform: Platform.OS,
   });
 
-  const bridgeState: ThreadGraphBridgeState = {
-    snapshot: query.data,
+  const bridgeMeta: ThreadGraphBridgeMeta = {
     loading: query.isPending && !query.data,
     error: query.error,
     titleMode,
@@ -69,15 +68,25 @@ export function ThreadGraphWebView(props: {
 
   const webViewRef = useRef<WebView<object>>(null);
   const readyRef = useRef(false);
-  const serialized = JSON.stringify(bridgeState);
+  const lastSnapshotJsonRef = useRef<string | undefined>(undefined);
+  const serializedMeta = JSON.stringify(bridgeMeta);
+  const serializedSnapshot = JSON.stringify(query.data);
 
-  const pushState = useCallback(() => {
-    webViewRef.current?.injectJavaScript(`window.updateThreadGraph?.(${serialized}); true;`);
-  }, [serialized]);
+  const pushState = useCallback(
+    (forceSnapshot = false) => {
+      const includeSnapshot = forceSnapshot || serializedSnapshot !== lastSnapshotJsonRef.current;
+      const snapshotArg = includeSnapshot ? `,${serializedSnapshot}` : "";
+      webViewRef.current?.injectJavaScript(
+        `window.updateThreadGraph?.(${serializedMeta}${snapshotArg}); true;`,
+      );
+      lastSnapshotJsonRef.current = serializedSnapshot;
+    },
+    [serializedMeta, serializedSnapshot],
+  );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- push graph snapshot and theme updates into the mounted WebGL WebView without reloading it
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- push graph metadata and changed snapshots into the mounted WebGL WebView without reloading it
   useEffect(() => {
-    if (readyRef.current) pushState();
+    if (readyRef.current) pushState(false);
   }, [pushState]);
 
   const handleMessage = async (raw: string) => {
@@ -86,7 +95,7 @@ export function ThreadGraphWebView(props: {
     switch (action.kind) {
       case "ready":
         readyRef.current = true;
-        pushState();
+        pushState(true);
         return;
       case "refresh":
         query.refresh();

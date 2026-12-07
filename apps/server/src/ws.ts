@@ -3245,7 +3245,15 @@ export const layerWsRpc = (
             Effect.provideService(ThreadLaunchService.ThreadLaunchService, threadLaunch),
           ),
         [WS_METHODS.topGitSubscribeIntakePreview]: (input) =>
-          TopGitGraphService.subscribeTopGitIntakePreviewStream(input),
+          Stream.unwrap(
+            serverSettings.getSettings.pipe(
+              Effect.map((settings) => settings.topGit.path),
+              Effect.orElseSucceed(() => ""),
+              Effect.map((topGitRoot) =>
+                TopGitGraphService.subscribeTopGitIntakePreviewStream(input, topGitRoot),
+              ),
+            ),
+          ),
         [WS_METHODS.sourceControlLookupRepository]: (input) =>
           sourceControlRepositories.lookupRepository(input),
         [WS_METHODS.sourceControlCloneRepository]: (input) =>

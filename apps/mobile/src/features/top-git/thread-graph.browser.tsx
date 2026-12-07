@@ -1,12 +1,16 @@
+import type { TopGitGraphSnapshot } from "@t3tools/contracts";
 import { createRoot } from "react-dom/client";
 import { ThreadGraphDom } from "@t3tools/thread-graph-dom";
 import "@t3tools/thread-graph-dom/style.css";
 
-import type { ThreadGraphBridgeAction, ThreadGraphBridgeState } from "./thread-graph-bridge";
+import type { ThreadGraphBridgeAction, ThreadGraphBridgeMeta } from "./thread-graph-bridge";
 
 declare global {
   interface Window {
-    updateThreadGraph: (state: ThreadGraphBridgeState) => void;
+    updateThreadGraph: (
+      meta: ThreadGraphBridgeMeta,
+      nextSnapshot?: TopGitGraphSnapshot | null,
+    ) => void;
   }
 }
 
@@ -19,22 +23,28 @@ function send(action: ThreadGraphBridgeAction) {
 }
 
 const root = createRoot(document.getElementById("root")!);
+let cachedSnapshot: TopGitGraphSnapshot | null = null;
 
-window.updateThreadGraph = (state) => {
+window.updateThreadGraph = (meta, nextSnapshot) => {
+  // Preserve the previous snapshot reference when only titleMode/theme changes so ForceAtlas2
+  // and the WebGL Sigma instance stay mounted without resetting the camera.
+  if (nextSnapshot !== undefined) {
+    cachedSnapshot = nextSnapshot;
+  }
   const element = document.documentElement;
-  element.lang = state.locale;
-  element.style.colorScheme = state.theme.appearance;
-  element.style.fontSize = `${state.fontSize}px`;
-  for (const [name, value] of Object.entries(state.theme.variables)) {
+  element.lang = meta.locale;
+  element.style.colorScheme = meta.theme.appearance;
+  element.style.fontSize = `${meta.fontSize}px`;
+  for (const [name, value] of Object.entries(meta.theme.variables)) {
     element.style.setProperty(name, value);
   }
   root.render(
-    <div style={{ width: "100vw", height: "100vh", paddingBottom: state.bottomInset }}>
+    <div style={{ width: "100vw", height: "100vh", paddingBottom: meta.bottomInset }}>
       <ThreadGraphDom
-        snapshot={state.snapshot}
-        loading={state.loading}
-        error={state.error}
-        titleMode={state.titleMode}
+        snapshot={cachedSnapshot}
+        loading={meta.loading}
+        error={meta.error}
+        titleMode={meta.titleMode}
         onRefresh={() => send({ kind: "refresh" })}
         onOpenThread={(threadId) => send({ kind: "open-thread", threadId })}
         onOpenPrUrl={(url) => send({ kind: "open-pr-url", url })}

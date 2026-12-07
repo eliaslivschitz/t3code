@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 
 import {
   ThreadId,
+  type TopGitIntakePreviewEvent,
   type TopGitIntakePreviewQuestion,
   type TopGitIntakeSplitTopic,
 } from "@t3tools/contracts";
@@ -12,7 +13,11 @@ import {
 import { gitOptional } from "./git.ts";
 import type { TopGitApprovalKind } from "./records.ts";
 import type { DecisionAskFn, DecisionQuestion } from "./topGitDecisionClient.ts";
-import { publishTopGitIntakePreview, registerPendingTopGitSplit } from "./topGitPreviewHub.ts";
+import {
+  isTopGitIntakePreviewCancelled,
+  publishTopGitIntakePreview,
+  registerPendingTopGitSplit,
+} from "./topGitPreviewHub.ts";
 import { ensureTopGitRepository, readTopGitTaskBranches } from "./topGitRepository.ts";
 import {
   appendTopGitOutcome,
@@ -103,8 +108,9 @@ export type TopGitIntakeOutcome =
 
 interface StoredIntakeEntry {
   readonly event: TopGitIntakeEvent;
-  readonly status: "pending-retry" | "done";
+  readonly status: "pending-retry" | "awaiting-confirm" | "done";
   readonly outcome?: TopGitIntakeOutcome;
+  readonly previewEvent?: TopGitIntakePreviewEvent;
   readonly lastError?: string;
   readonly updatedAt: string;
 }
@@ -388,6 +394,32 @@ export async function triageTopGitEvent(input: {
     if (existing !== undefined && existing.status === "done" && existing.outcome !== undefined) {
       return existing.outcome;
     }
+    if (
+      existing !== undefined &&
+      existing.status === "awaiting-confirm" &&
+      existing.outcome?.action === "awaiting-confirm" &&
+      existing.event.sourceThreadId !== null
+    ) {
+      const storedOutcome = existing.outcome;
+      registerPendingTopGitSplit({
+        previewId: storedOutcome.previewId,
+        threadId: existing.event.sourceThreadId,
+        sourceEventId: existing.event.sourceEventId,
+        root,
+        projectLabel: existing.event.projectLabel,
+        owner: existing.event.owner,
+        sourceMessageLink: existing.event.sourceMessageLink,
+        decisionId: storedOutcome.decisionId,
+        originalText: existing.event.text,
+        topics: storedOutcome.topics,
+        ...(existing.previewEvent ? { previewEvent: existing.previewEvent } : {}),
+        createdAt: existing.event.now,
+      });
+      if (existing.previewEvent !== undefined) {
+        publishTopGitIntakePreview(existing.previewEvent);
+      }
+      return storedOutcome;
+    }
     queue[event.sourceEventId] = {
       event,
       status: "pending-retry",
@@ -459,6 +491,26 @@ export async function triageTopGitEvent(input: {
     if (already !== undefined && already.status === "done" && already.outcome !== undefined) {
       return already.outcome;
     }
+    if (
+      already !== undefined &&
+      already.status === "awaiting-confirm" &&
+      already.outcome?.action === "awaiting-confirm"
+    ) {
+      return already.outcome;
+    }
+    // If the user dismissed the active preview while ask() was in flight, stop cleanly without
+    // registering a split or resurrecting the preview.
+    if (isTopGitIntakePreviewCancelled(previewId)) {
+      const cancelledOutcome: TopGitIntakeOutcome = { action: "chat-only", confidence: 0 };
+      latestQueue[event.sourceEventId] = {
+        event,
+        status: "done",
+        outcome: cancelledOutcome,
+        updatedAt: event.now,
+      };
+      writeQueue(root, latestQueue);
+      return cancelledOutcome;
+    }
 
     const routingAnswer = decision.answers.routing;
     const kindAnswer = decision.answers.kind;
@@ -511,6 +563,7 @@ export async function triageTopGitEvent(input: {
     }));
 
     let outcome: TopGitIntakeOutcome;
+    let storedPreviewEvent: TopGitIntakePreviewEvent | undefined;
 
     try {
       if (
@@ -592,6 +645,20 @@ export async function triageTopGitEvent(input: {
         event.sourceThreadId !== null
       ) {
         // Mid-confidence quick-confirm band (0.70 - 0.84): hold ephemeral preview until user clicks.
+        const awaitingPreview: TopGitIntakePreviewEvent = {
+          previewId,
+          threadId: ThreadId.make(event.sourceThreadId),
+          sourceEventId: event.sourceEventId,
+          phase: "awaiting-confirm",
+          decisionId,
+          confidence: splitConfidence,
+          requiresConfirm: true,
+          questions: answeredQuestions,
+          topics: resolvedTopics,
+          summary: "Multiple independent topics detected. Confirm split or keep together?",
+          updatedAt: event.now,
+        };
+        storedPreviewEvent = awaitingPreview;
         registerPendingTopGitSplit({
           previewId,
           threadId: event.sourceThreadId,
@@ -603,18 +670,10 @@ export async function triageTopGitEvent(input: {
           decisionId,
           originalText: event.text,
           topics: resolvedTopics,
+          previewEvent: awaitingPreview,
           createdAt: event.now,
         });
-        emitThreadPreview(event, {
-          previewId,
-          decisionId,
-          phase: "awaiting-confirm",
-          requiresConfirm: true,
-          confidence: splitConfidence,
-          questions: answeredQuestions,
-          topics: resolvedTopics,
-          summary: "Multiple independent topics detected. Confirm split or keep together?",
-        });
+        publishTopGitIntakePreview(awaitingPreview);
         outcome = {
           action: "awaiting-confirm",
           previewId,
@@ -747,16 +806,52 @@ export async function triageTopGitEvent(input: {
       throw error;
     }
 
-    // Keep awaiting-confirm as pending-retry so a server restart replays the prompt instead of losing it.
+    // Persist awaiting-confirm under its own status so post-message replay never re-asks the
+    // decision engine, while server restarts can still restore the pending confirmation card.
     latestQueue[event.sourceEventId] = {
       event,
-      status: outcome.action === "awaiting-confirm" ? "pending-retry" : "done",
+      status: outcome.action === "awaiting-confirm" ? "awaiting-confirm" : "done",
       outcome,
+      ...(storedPreviewEvent ? { previewEvent: storedPreviewEvent } : {}),
       updatedAt: event.now,
     };
     writeQueue(root, latestQueue);
     return outcome;
   });
+}
+
+/** Rehydrates any stored `awaiting-confirm` entries into the in-memory preview hub without re-calling `ask`. */
+export function restorePendingTopGitConfirmations(root: string): number {
+  const queue = readQueue(root);
+  let restored = 0;
+  for (const entry of Object.values(queue)) {
+    if (
+      entry.status !== "awaiting-confirm" ||
+      entry.outcome?.action !== "awaiting-confirm" ||
+      entry.event.sourceThreadId === null
+    ) {
+      continue;
+    }
+    registerPendingTopGitSplit({
+      previewId: entry.outcome.previewId,
+      threadId: entry.event.sourceThreadId,
+      sourceEventId: entry.event.sourceEventId,
+      root,
+      projectLabel: entry.event.projectLabel,
+      owner: entry.event.owner,
+      sourceMessageLink: entry.event.sourceMessageLink,
+      decisionId: entry.outcome.decisionId,
+      originalText: entry.event.text,
+      topics: entry.outcome.topics,
+      ...(entry.previewEvent ? { previewEvent: entry.previewEvent } : {}),
+      createdAt: entry.event.now,
+    });
+    if (entry.previewEvent !== undefined) {
+      publishTopGitIntakePreview(entry.previewEvent);
+    }
+    restored += 1;
+  }
+  return restored;
 }
 
 /** Marks a previously pending quick-confirm intake event as completed after the user acts on it. */

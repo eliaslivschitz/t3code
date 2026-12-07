@@ -11,6 +11,7 @@ export interface PendingTopGitSplitEntry {
   readonly decisionId?: string;
   readonly originalText: string;
   readonly topics: readonly TopGitIntakeSplitTopic[];
+  readonly previewEvent?: TopGitIntakePreviewEvent;
   readonly createdAt: string;
 }
 
@@ -25,11 +26,34 @@ export type ClaimPendingSplitResult =
   | { readonly status: "busy" }
   | { readonly status: "thread-mismatch" };
 
+export type CancelActivePreviewResult =
+  | { readonly status: "cancelled" }
+  | { readonly status: "missing" }
+  | { readonly status: "thread-mismatch" };
+
+const MAX_CANCELLED_PREVIEW_IDS = 500;
 const activePreviews = new Map<string, TopGitIntakePreviewEvent>();
 const pendingSplits = new Map<string, TrackedPendingSplit>();
+const cancelledPreviews = new Set<string>();
 const listeners = new Set<(event: TopGitIntakePreviewEvent) => void>();
 
+function markPreviewCancelled(previewId: string): void {
+  cancelledPreviews.add(previewId);
+  if (cancelledPreviews.size > MAX_CANCELLED_PREVIEW_IDS) {
+    const oldest = cancelledPreviews.values().next().value;
+    if (oldest !== undefined) cancelledPreviews.delete(oldest);
+  }
+}
+
+export function isTopGitIntakePreviewCancelled(previewId: string): boolean {
+  return cancelledPreviews.has(previewId);
+}
+
 export function publishTopGitIntakePreview(event: TopGitIntakePreviewEvent): void {
+  // Never let an in-flight triage resurrect a preview the user already dismissed.
+  if (cancelledPreviews.has(event.previewId) && event.phase !== "dismissed") {
+    return;
+  }
   if (event.phase === "done" || event.phase === "dismissed") {
     activePreviews.delete(event.previewId);
     pendingSplits.delete(event.previewId);
@@ -66,7 +90,13 @@ export function listActiveTopGitIntakePreviews(
   return results;
 }
 
+/** Registers a pending split without overwriting an already-running claim. */
 export function registerPendingTopGitSplit(entry: PendingTopGitSplitEntry): void {
+  if (cancelledPreviews.has(entry.previewId)) return;
+  const existing = pendingSplits.get(entry.previewId);
+  if (existing !== undefined && existing.status === "running") {
+    return;
+  }
   pendingSplits.set(entry.previewId, { entry, status: "pending" });
 }
 
@@ -92,12 +122,60 @@ export function claimPendingTopGitSplit(
   return { status: "claimed", entry: tracked.entry };
 }
 
+/** Restores a running claim back to `pending` when confirm/keep fails so the user can retry. */
+export function restorePendingTopGitSplit(previewId: string, now: string): void {
+  const tracked = pendingSplits.get(previewId);
+  if (tracked === undefined) return;
+  tracked.status = "pending";
+  if (tracked.entry.previewEvent !== undefined) {
+    publishTopGitIntakePreview({
+      ...tracked.entry.previewEvent,
+      phase: "awaiting-confirm",
+      requiresConfirm: true,
+      updatedAt: now,
+    });
+  }
+}
+
 export function releasePendingTopGitSplit(previewId: string): void {
   pendingSplits.delete(previewId);
+}
+
+/**
+ * Cancels an active in-flight preview (`triaging` / `routing`) owned by `threadId` so Dismiss
+ * works immediately and prevents later triage phases from resurrecting the card.
+ */
+export function cancelActiveTopGitIntakePreview(
+  previewId: string,
+  threadId: string,
+  now: string,
+): CancelActivePreviewResult {
+  const active = activePreviews.get(previewId);
+  if (active === undefined) {
+    return { status: "missing" };
+  }
+  if (active.threadId !== threadId) {
+    return { status: "thread-mismatch" };
+  }
+  markPreviewCancelled(previewId);
+  publishTopGitIntakePreview({
+    previewId: active.previewId,
+    threadId: active.threadId,
+    sourceEventId: active.sourceEventId,
+    phase: "dismissed",
+    ...(active.decisionId ? { decisionId: active.decisionId } : {}),
+    requiresConfirm: false,
+    questions: [],
+    topics: [],
+    summary: null,
+    updatedAt: now,
+  });
+  return { status: "cancelled" };
 }
 
 export function clearTopGitPreviewHubForTests(): void {
   activePreviews.clear();
   pendingSplits.clear();
+  cancelledPreviews.clear();
   listeners.clear();
 }

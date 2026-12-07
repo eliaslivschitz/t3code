@@ -7,8 +7,7 @@ export function isThreadGraphUrl(url: string): boolean {
   return url === threadGraphOrigin || url === threadGraphOrigin + "/";
 }
 
-export interface ThreadGraphBridgeState {
-  readonly snapshot: TopGitGraphSnapshot | null;
+export interface ThreadGraphBridgeMeta {
   readonly loading: boolean;
   readonly error: string | null;
   readonly titleMode: "original" | "concise";
@@ -16,6 +15,10 @@ export interface ThreadGraphBridgeState {
   readonly fontSize: number;
   readonly locale: string;
   readonly bottomInset: number;
+}
+
+export interface ThreadGraphBridgeState extends ThreadGraphBridgeMeta {
+  readonly snapshot: TopGitGraphSnapshot | null;
 }
 
 export type ThreadGraphBridgeAction =

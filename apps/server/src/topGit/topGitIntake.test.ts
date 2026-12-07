@@ -16,10 +16,12 @@ import {
   listPendingTopGitIntake,
   markTopGitIntakeEventDone,
   replayPendingTopGitIntake,
+  restorePendingTopGitConfirmations,
   triageTopGitEvent,
 } from "./topGitIntake.ts";
 import { linkTopGitThreads, readTopGitThreadEdges } from "./topGitGraph.ts";
 import {
+  cancelActiveTopGitIntakePreview,
   claimPendingTopGitSplit,
   clearTopGitPreviewHubForTests,
   listActiveTopGitIntakePreviews,
@@ -590,20 +592,12 @@ describe("topGitIntake", () => {
       assert.strictEqual(listActiveTopGitIntakePreviews("t-split-err").length, 0);
       assert.ok(seenPhases.includes("evt-split-fail:dismissed:false"));
 
-      // B. Mid confidence (0.70 - 0.84): holds ephemeral quick-confirm preview, stays pending-retry until acted on, enforces CAS & threadId ownership.
-      const quickConfirm = await triageTopGitEvent({
-        root: temp.root,
-        event: {
-          sourceEventId: "evt-split-mid",
-          origin: "thread-message",
-          text: multiPrompt,
-          projectLabel: "t3code",
-          owner: "elias",
-          sourceMessageLink: "t3-thread://t-split-2#m1",
-          sourceThreadId: "t-split-2",
-          now: "2026-12-07T10:11:00Z",
-        },
-        ask: async () => ({
+      // B. Mid confidence (0.70 - 0.84): holds ephemeral quick-confirm preview, is NOT re-decided on
+      // post-message replay, survives restart via restorePendingTopGitConfirmations, and enforces CAS + ownership.
+      let midAskCalls = 0;
+      const midAsk: DecisionAskFn = async () => {
+        midAskCalls += 1;
+        return {
           engine: "jev",
           model: "jev-latest",
           ms: 9,
@@ -627,18 +621,56 @@ describe("topGitIntake", () => {
               confidence: 0.78,
             },
           },
-        }),
+        };
+      };
+      const quickConfirm = await triageTopGitEvent({
+        root: temp.root,
+        event: {
+          sourceEventId: "evt-split-mid",
+          origin: "thread-message",
+          text: multiPrompt,
+          projectLabel: "t3code",
+          owner: "elias",
+          sourceMessageLink: "t3-thread://t-split-2#m1",
+          sourceThreadId: "t-split-2",
+          now: "2026-12-07T10:11:00Z",
+        },
+        ask: midAsk,
       });
       assert.strictEqual(quickConfirm.action, "awaiting-confirm");
       if (quickConfirm.action !== "awaiting-confirm") throw new Error("expected awaiting-confirm");
+      assert.strictEqual(midAskCalls, 1);
       const active = listActiveTopGitIntakePreviews("t-split-2");
       assert.strictEqual(active.length, 1);
       assert.strictEqual(active[0]?.requiresConfirm, true);
       assert.strictEqual(active[0]?.questions.length, 3);
-      // Stays pending-retry across restart until confirmed/dismissed.
-      assert.ok(
+      // Not treated as pending-retry so post-message replay never re-asks the decision engine.
+      assert.strictEqual(
         listPendingTopGitIntake(temp.root).some((e) => e.sourceEventId === "evt-split-mid"),
+        false,
       );
+      // Re-running triage for the same event returns stored awaiting-confirm without calling ask.
+      const retried = await triageTopGitEvent({
+        root: temp.root,
+        event: {
+          sourceEventId: "evt-split-mid",
+          origin: "thread-message",
+          text: multiPrompt,
+          projectLabel: "t3code",
+          owner: "elias",
+          sourceMessageLink: "t3-thread://t-split-2#m1",
+          sourceThreadId: "t-split-2",
+          now: "2026-12-07T10:11:00Z",
+        },
+        ask: midAsk,
+      });
+      assert.strictEqual(retried.action, "awaiting-confirm");
+      assert.strictEqual(midAskCalls, 1);
+      // Simulating a server restart rehydrates the pending confirmation card without calling ask.
+      clearTopGitPreviewHubForTests();
+      assert.strictEqual(listActiveTopGitIntakePreviews("t-split-2").length, 0);
+      assert.strictEqual(restorePendingTopGitConfirmations(temp.root), 1);
+      assert.strictEqual(listActiveTopGitIntakePreviews("t-split-2").length, 1);
       // Cross-thread claim is refused; first matching claim succeeds; concurrent second claim gets busy.
       assert.strictEqual(
         claimPendingTopGitSplit(quickConfirm.previewId, "wrong-thread").status,
@@ -648,6 +680,12 @@ describe("topGitIntake", () => {
         claimPendingTopGitSplit(quickConfirm.previewId, "t-split-2").status,
         "claimed",
       );
+      assert.strictEqual(
+        claimPendingTopGitSplit(quickConfirm.previewId, "t-split-2").status,
+        "busy",
+      );
+      // Rehydrating while claimed/running must NOT overwrite the running claim back to pending.
+      restorePendingTopGitConfirmations(temp.root);
       assert.strictEqual(
         claimPendingTopGitSplit(quickConfirm.previewId, "t-split-2").status,
         "busy",
@@ -663,10 +701,58 @@ describe("topGitIntake", () => {
         outcome: { action: "chat-only", confidence: 0 },
         now: "2026-12-07T10:11:30Z",
       });
-      assert.strictEqual(
-        listPendingTopGitIntake(temp.root).some((e) => e.sourceEventId === "evt-split-mid"),
-        false,
-      );
+      clearTopGitPreviewHubForTests();
+      assert.strictEqual(restorePendingTopGitConfirmations(temp.root), 0);
+
+      // B2. Dismissing while triaging (ask in flight) clears immediately and prevents resurrection.
+      const dismissedInFlight = await triageTopGitEvent({
+        root: temp.root,
+        event: {
+          sourceEventId: "evt-dismiss-triaging",
+          origin: "thread-message",
+          text: multiPrompt,
+          projectLabel: "t3code",
+          owner: "elias",
+          sourceMessageLink: "t3-thread://t-dismiss#m1",
+          sourceThreadId: "t-dismiss",
+          now: "2026-12-07T10:11:45Z",
+        },
+        ask: async () => {
+          const cancelled = cancelActiveTopGitIntakePreview(
+            "preview-evt-dismiss-triaging",
+            "t-dismiss",
+            "2026-12-07T10:11:46Z",
+          );
+          assert.strictEqual(cancelled.status, "cancelled");
+          return {
+            engine: "jev",
+            model: "jev-latest",
+            ms: 5,
+            answers: {
+              routing: {
+                type: "choice",
+                choice: "new_task",
+                probabilities: { new_task: 0.9, chat_only: 0.1 },
+                confidence: 0.9,
+              },
+              kind: {
+                type: "choice",
+                choice: "technical",
+                probabilities: { technical: 0.9, "product-decision": 0.1 },
+                confidence: 0.9,
+              },
+              split: {
+                type: "choice",
+                choice: "multi_topic_split",
+                probabilities: { multi_topic_split: 0.78, single_topic: 0.22 },
+                confidence: 0.78,
+              },
+            },
+          };
+        },
+      });
+      assert.strictEqual(dismissedInFlight.action, "chat-only");
+      assert.strictEqual(listActiveTopGitIntakePreviews("t-dismiss").length, 0);
 
       // C. Low confidence (< 0.70): fails closed without splitting and cleans up preview.
       const lowSplit = await triageTopGitEvent({

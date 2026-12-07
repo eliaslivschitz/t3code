@@ -105,53 +105,54 @@ const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGi
                 : null;
             for (const topic of topics) {
               let topicThreadId = event.sourceThreadId;
-              if (topic.targetAction === "new-thread" && sourceShell !== null) {
+              if (topic.targetAction === "new-thread") {
+                if (sourceShell === null) {
+                  throw new TopGitDecisionError({
+                    message: "Source thread could not be loaded for auto-split.",
+                  });
+                }
                 const launched = await runWithServices(
-                  launcher
-                    .launch({
-                      commandId: CommandId.make(`topgit-split:${event.sourceEventId}:${topic.id}`),
-                      projectId: sourceShell.projectId,
-                      title: topic.title,
-                      titleRenamed: true,
-                      createdBy: "user",
-                      creationSource: "server",
-                      modelSelection: sourceShell.modelSelection,
-                      runtimeMode: sourceShell.runtimeMode,
-                      interactionMode: sourceShell.interactionMode,
-                      workspaceStrategy:
-                        sourceShell.worktreePath !== null
-                          ? {
-                              type: "existing_worktree",
-                              worktreePath: sourceShell.worktreePath,
-                              ...(sourceShell.branch ? { branch: sourceShell.branch } : {}),
-                            }
-                          : {
-                              type: "root",
-                              ...(sourceShell.branch ? { branch: sourceShell.branch } : {}),
-                            },
-                      initialMessage: {
-                        text: topic.excerpt,
-                        attachments: [],
-                      },
-                    })
-                    .pipe(Effect.option),
+                  launcher.launch({
+                    commandId: CommandId.make(`topgit-split:${event.sourceEventId}:${topic.id}`),
+                    projectId: sourceShell.projectId,
+                    title: topic.title,
+                    titleRenamed: true,
+                    createdBy: "user",
+                    creationSource: "server",
+                    modelSelection: sourceShell.modelSelection,
+                    runtimeMode: sourceShell.runtimeMode,
+                    interactionMode: sourceShell.interactionMode,
+                    workspaceStrategy:
+                      sourceShell.worktreePath !== null
+                        ? {
+                            type: "existing_worktree",
+                            worktreePath: sourceShell.worktreePath,
+                            ...(sourceShell.branch ? { branch: sourceShell.branch } : {}),
+                          }
+                        : {
+                            type: "root",
+                            ...(sourceShell.branch ? { branch: sourceShell.branch } : {}),
+                          },
+                    initialMessage: {
+                      text: topic.excerpt,
+                      attachments: [],
+                    },
+                  }),
                 );
-                if (Option.isSome(launched)) {
-                  topicThreadId = launched.value.threadId;
-                  createdThreadIds.push(launched.value.threadId);
-                  if (event.sourceThreadId !== null) {
-                    const edge = linkTopGitThreads({
-                      root,
-                      sourceThreadId: launched.value.threadId,
-                      targetThreadId: event.sourceThreadId,
-                      kind: "split_from",
-                      reason: `Auto-split topic (${topic.conciseTitle ?? topic.title})`,
-                      decisionId,
-                      confidence: topic.confidence,
-                      now: event.now,
-                    });
-                    createdEdgeIds.push(edge.id);
-                  }
+                topicThreadId = launched.threadId;
+                createdThreadIds.push(launched.threadId);
+                if (event.sourceThreadId !== null) {
+                  const edge = linkTopGitThreads({
+                    root,
+                    sourceThreadId: launched.threadId,
+                    targetThreadId: event.sourceThreadId,
+                    kind: "split_from",
+                    reason: `Auto-split topic (${topic.conciseTitle ?? topic.title})`,
+                    decisionId,
+                    confidence: topic.confidence,
+                    now: event.now,
+                  });
+                  createdEdgeIds.push(edge.id);
                 }
               }
               const createdTask = createTopGitTask({
