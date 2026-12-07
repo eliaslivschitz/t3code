@@ -1,6 +1,9 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { resolveTopGitTitle } from "@t3tools/client-runtime/state/top-git";
+import {
+  hasNavigableTopGitPreviewTarget,
+  resolveTopGitTitle,
+} from "@t3tools/client-runtime/state/top-git";
 import {
   type EnvironmentId,
   type ThreadId,
@@ -15,6 +18,7 @@ import { Pressable, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Chip } from "../../components/ui/Chip";
 import { topGitEnvironment, useTopGitTitleMode } from "../../state/topGit";
+import { useOpenLinkedThread } from "../threads/useOpenLinkedThread";
 
 function SingleMobileTopGitIntakePreview(props: {
   readonly environmentId: EnvironmentId;
@@ -24,9 +28,21 @@ function SingleMobileTopGitIntakePreview(props: {
   const { event } = props;
   const gt = useGT();
   const registry = use(RegistryContext);
+  const openLinkedThread = useOpenLinkedThread();
   const { mode: titleMode } = useTopGitTitleMode();
   const [busy, setBusy] = useState(false);
   const [deselected, setDeselected] = useState<ReadonlySet<string>>(() => new Set());
+  const isDone = event.phase === "done";
+  const hasNavigableTarget = hasNavigableTopGitPreviewTarget(event);
+  const navigableTopics = event.topics.filter(
+    (topic) => topic.targetThreadId !== undefined && topic.targetThreadId !== props.threadId,
+  );
+  const openTargetThread = (targetThreadId: ThreadId) => {
+    openLinkedThread?.({
+      environmentId: String(props.environmentId),
+      threadId: String(targetThreadId),
+    });
+  };
 
   const selectedTopicIds = event.topics
     .filter((topic) => !deselected.has(topic.id))
@@ -75,7 +91,9 @@ function SingleMobileTopGitIntakePreview(props: {
       ? gt`Analyzing`
       : event.phase === "awaiting-confirm"
         ? gt`Quick confirm`
-        : gt`Routing`;
+        : event.phase === "done"
+          ? gt`Routed`
+          : gt`Routing`;
 
   const localizedSummary =
     event.phase === "triaging"
@@ -84,7 +102,13 @@ function SingleMobileTopGitIntakePreview(props: {
         ? gt`Multiple independent topics detected. Confirm split or keep together?`
         : event.phase === "routing"
           ? gt`Routing topics into dedicated threads...`
-          : event.summary;
+          : event.phase === "done"
+            ? navigableTopics.length === 1 && navigableTopics[0]?.targetAction === "attach-task"
+              ? gt`Attached to an existing task in another thread.`
+              : navigableTopics.length === 1
+                ? gt`Routed to a dedicated thread.`
+                : gt`Topics routed into dedicated threads.`
+            : event.summary;
 
   const localizeQuestion = (id: string, fallback: string) => {
     if (id === "routing") return gt`Route to new task, existing task, or chat only?`;
@@ -111,12 +135,17 @@ function SingleMobileTopGitIntakePreview(props: {
     <View className="mx-3 mb-2 gap-2 rounded-2xl border border-border-subtle bg-surface px-3.5 py-2.5">
       <View className="flex-row items-center justify-between gap-2">
         <Text className="min-w-0 flex-1 text-xs font-t3-semibold text-foreground" numberOfLines={1}>
-          {gt`Temporary routing preview`} · {phaseLabel}
-          {event.confidence !== undefined ? ` (${Math.round(event.confidence * 100)}%)` : ""}
+          {isDone
+            ? gt`Routed`
+            : `${gt`Temporary routing preview`} · ${phaseLabel}${
+                event.confidence !== undefined ? ` (${Math.round(event.confidence * 100)}%)` : ""
+              }`}
         </Text>
         <Chip
           size="small"
-          label={event.requiresConfirm ? gt`Skip tracking` : gt`Cancel routing`}
+          label={
+            isDone ? gt`Dismiss` : event.requiresConfirm ? gt`Skip tracking` : gt`Cancel routing`
+          }
           disabled={busy}
           onPress={() => void runAction("dismiss")}
         />
@@ -126,7 +155,7 @@ function SingleMobileTopGitIntakePreview(props: {
         <Text className="text-xs text-foreground-muted">{localizedSummary}</Text>
       ) : null}
 
-      {event.questions.length > 0 ? (
+      {!isDone && event.questions.length > 0 ? (
         <View className="gap-1 border-t border-border-subtle pt-1.5">
           {event.questions.map((item) => (
             <View key={item.id} className="flex-row items-center justify-between gap-2">
@@ -141,11 +170,15 @@ function SingleMobileTopGitIntakePreview(props: {
         </View>
       ) : null}
 
-      {event.topics.length >= 2 ? (
-        <View className="gap-1 border-t border-border-subtle pt-1.5">
+      {event.topics.length >= 2 || hasNavigableTarget ? (
+        <View className="gap-1.5 border-t border-border-subtle pt-1.5">
           {event.topics.map((topic) => {
             const selected = !deselected.has(topic.id);
             const title = resolveTopGitTitle(topic, titleMode);
+            const targetThreadId =
+              topic.targetThreadId !== undefined && topic.targetThreadId !== props.threadId
+                ? topic.targetThreadId
+                : null;
             const targetLabel =
               topic.targetAction === "new-thread"
                 ? gt`New thread`
@@ -161,20 +194,28 @@ function SingleMobileTopGitIntakePreview(props: {
                   >
                     {title}
                   </Text>
-                  <Text className="text-2xs text-foreground-muted">{targetLabel}</Text>
+                  {targetThreadId !== null ? (
+                    <Chip
+                      size="small"
+                      selected={isDone}
+                      label={gt`Take me to thread`}
+                      onPress={() => openTargetThread(targetThreadId)}
+                    />
+                  ) : (
+                    <Text className="text-2xs text-foreground-muted">{targetLabel}</Text>
+                  )}
                 </View>
               );
             }
             return (
-              <Pressable
-                key={topic.id}
-                accessibilityRole="checkbox"
-                accessibilityState={{ checked: selected, disabled: busy }}
-                disabled={busy}
-                onPress={() => toggleTopic(topic.id)}
-                className="flex-row items-center justify-between gap-2 py-1"
-              >
-                <View className="min-w-0 flex-1 flex-row items-center gap-2">
+              <View key={topic.id} className="flex-row items-center justify-between gap-2 py-1">
+                <Pressable
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: selected, disabled: busy }}
+                  disabled={busy}
+                  onPress={() => toggleTopic(topic.id)}
+                  className="min-w-0 flex-1 flex-row items-center gap-2"
+                >
                   <View
                     className={
                       selected
@@ -192,9 +233,17 @@ function SingleMobileTopGitIntakePreview(props: {
                   >
                     {title}
                   </Text>
-                </View>
-                <Text className="text-2xs text-foreground-muted">{targetLabel}</Text>
-              </Pressable>
+                </Pressable>
+                {targetThreadId !== null ? (
+                  <Chip
+                    size="small"
+                    label={gt`Take me to thread`}
+                    onPress={() => openTargetThread(targetThreadId)}
+                  />
+                ) : (
+                  <Text className="text-2xs text-foreground-muted">{targetLabel}</Text>
+                )}
+              </View>
             );
           })}
         </View>

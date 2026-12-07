@@ -33,6 +33,8 @@ export type CancelActivePreviewResult =
   | { readonly status: "thread-mismatch" };
 
 const MAX_CANCELLED_PREVIEW_IDS = 500;
+const MAX_COMPLETED_PREVIEWS_PER_THREAD = 3;
+const MAX_COMPLETED_PREVIEWS_TOTAL = 40;
 const activePreviews = new Map<string, TopGitIntakePreviewEvent>();
 const activePreviewRoots = new Map<string, string>();
 const pendingSplits = new Map<string, TrackedPendingSplit>();
@@ -92,15 +94,52 @@ export function hasActiveTopGitIntakePreview(previewId: string): boolean {
   return activePreviews.has(previewId);
 }
 
+function hasNavigableTopGitPreviewTarget(event: TopGitIntakePreviewEvent): boolean {
+  return event.topics.some(
+    (topic) => topic.targetThreadId !== undefined && topic.targetThreadId !== event.threadId,
+  );
+}
+
+function pruneCompletedPreviews(threadId: string): void {
+  const threadDoneIds: string[] = [];
+  const allDoneIds: string[] = [];
+  for (const [id, item] of activePreviews.entries()) {
+    if (item.phase !== "done") continue;
+    allDoneIds.push(id);
+    if (item.threadId === threadId) {
+      threadDoneIds.push(id);
+    }
+  }
+  while (threadDoneIds.length > MAX_COMPLETED_PREVIEWS_PER_THREAD) {
+    const oldest = threadDoneIds.shift();
+    if (oldest !== undefined) activePreviews.delete(oldest);
+  }
+  while (allDoneIds.length > MAX_COMPLETED_PREVIEWS_TOTAL) {
+    const oldest = allDoneIds.shift();
+    if (oldest !== undefined) activePreviews.delete(oldest);
+  }
+}
+
 export function publishTopGitIntakePreview(event: TopGitIntakePreviewEvent, root?: string): void {
   // Never let an in-flight triage resurrect a preview the user already dismissed.
   if (cancelledPreviews.has(event.previewId) && event.phase !== "dismissed") {
     return;
   }
-  if (event.phase === "done" || event.phase === "dismissed") {
+  if (event.phase === "dismissed") {
     activePreviews.delete(event.previewId);
     activePreviewRoots.delete(event.previewId);
     pendingSplits.delete(event.previewId);
+  } else if (event.phase === "done") {
+    activePreviewRoots.delete(event.previewId);
+    pendingSplits.delete(event.previewId);
+    if (hasNavigableTopGitPreviewTarget(event)) {
+      // Re-insert so Map iteration order tracks most-recently completed previews.
+      activePreviews.delete(event.previewId);
+      activePreviews.set(event.previewId, event);
+      pruneCompletedPreviews(event.threadId);
+    } else {
+      activePreviews.delete(event.previewId);
+    }
   } else {
     activePreviews.set(event.previewId, event);
     if (root !== undefined && root.trim().length > 0) {

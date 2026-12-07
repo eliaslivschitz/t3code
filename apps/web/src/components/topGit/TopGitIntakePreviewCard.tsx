@@ -1,14 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
-import { resolveTopGitTitle } from "@t3tools/client-runtime/state/top-git";
+import {
+  hasNavigableTopGitPreviewTarget,
+  resolveTopGitTitle,
+} from "@t3tools/client-runtime/state/top-git";
 import {
   type EnvironmentId,
   type ThreadId,
   type TopGitConfirmSplitAction,
   type TopGitIntakePreviewEvent,
 } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT } from "gt-react";
-import { GitBranchIcon, SplitIcon, XIcon } from "lucide-react";
+import { ArrowUpRightIcon, GitBranchIcon, SplitIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "../ui/button";
@@ -25,10 +29,22 @@ function SingleTopGitIntakePreview({
   readonly event: TopGitIntakePreviewEvent;
 }) {
   const gt = useGT();
+  const navigate = useNavigate();
   const { mode: titleMode } = useTopGitTitleMode();
   const confirmSplit = useAtomCommand(topGitEnvironment.confirmSplit);
   const [busy, setBusy] = useState(false);
   const [deselected, setDeselected] = useState<ReadonlySet<string>>(() => new Set());
+  const isDone = event.phase === "done";
+  const hasNavigableTarget = hasNavigableTopGitPreviewTarget(event);
+  const navigableTopics = event.topics.filter(
+    (topic) => topic.targetThreadId !== undefined && topic.targetThreadId !== threadId,
+  );
+  const openTargetThread = (targetThreadId: ThreadId) => {
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId, threadId: targetThreadId },
+    });
+  };
 
   const selectedTopicIds = event.topics
     .filter((topic) => !deselected.has(topic.id))
@@ -68,7 +84,9 @@ function SingleTopGitIntakePreview({
       ? gt`Analyzing`
       : event.phase === "awaiting-confirm"
         ? gt`Quick confirm`
-        : gt`Routing`;
+        : event.phase === "done"
+          ? gt`Routed`
+          : gt`Routing`;
 
   const localizedSummary =
     event.phase === "triaging"
@@ -77,7 +95,13 @@ function SingleTopGitIntakePreview({
         ? gt`Multiple independent topics detected. Confirm split or keep together?`
         : event.phase === "routing"
           ? gt`Routing topics into dedicated threads...`
-          : event.summary;
+          : event.phase === "done"
+            ? navigableTopics.length === 1 && navigableTopics[0]?.targetAction === "attach-task"
+              ? gt`Attached to an existing task in another thread.`
+              : navigableTopics.length === 1
+                ? gt`Routed to a dedicated thread.`
+                : gt`Topics routed into dedicated threads.`
+            : event.summary;
 
   const localizeQuestion = (id: string, fallback: string) => {
     if (id === "routing") return gt`Route to new task, existing task, or chat only?`;
@@ -109,21 +133,25 @@ function SingleTopGitIntakePreview({
         <div className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
           <SplitIcon className="size-3.5 shrink-0 text-primary" />
           <span className="truncate">
-            <T>Temporary routing preview</T>
+            {isDone ? <T>Routed</T> : <T>Temporary routing preview</T>}
           </span>
-          <span className="rounded-full border border-border px-1.5 py-0.5 text-3xs font-normal text-muted-foreground">
-            {phaseLabel}
-            {event.confidence !== undefined ? ` · ${Math.round(event.confidence * 100)}%` : ""}
-          </span>
+          {!isDone ? (
+            <span className="rounded-full border border-border px-1.5 py-0.5 text-3xs font-normal text-muted-foreground">
+              {phaseLabel}
+              {event.confidence !== undefined ? ` · ${Math.round(event.confidence * 100)}%` : ""}
+            </span>
+          ) : null}
         </div>
         <Button
           size="icon-xs"
           variant="ghost"
           disabled={busy}
           aria-label={
-            event.requiresConfirm
-              ? gt`Skip Top Git tracking`
-              : gt`Cancel routing and skip Top Git tracking`
+            isDone
+              ? gt`Dismiss routing notice`
+              : event.requiresConfirm
+                ? gt`Skip Top Git tracking`
+                : gt`Cancel routing and skip Top Git tracking`
           }
           onClick={() => void runAction("dismiss")}
         >
@@ -135,7 +163,7 @@ function SingleTopGitIntakePreview({
         <p className="mt-1 text-2xs text-muted-foreground">{localizedSummary}</p>
       ) : null}
 
-      {event.questions.length > 0 ? (
+      {!isDone && event.questions.length > 0 ? (
         <div className="mt-2 space-y-1 border-t border-border/60 pt-2">
           {event.questions.map((item) => (
             <div key={item.id} className="flex items-baseline justify-between gap-2 text-2xs">
@@ -151,38 +179,58 @@ function SingleTopGitIntakePreview({
         </div>
       ) : null}
 
-      {event.topics.length >= 2 ? (
+      {event.topics.length >= 2 || hasNavigableTarget ? (
         <div className="mt-2 space-y-1 border-t border-border/60 pt-2">
           {event.topics.map((topic) => {
             const checked = !deselected.has(topic.id);
+            const targetThreadId =
+              topic.targetThreadId !== undefined && topic.targetThreadId !== threadId
+                ? topic.targetThreadId
+                : null;
             return (
-              <label
+              <div
                 key={topic.id}
-                className="flex cursor-pointer items-center justify-between gap-2 rounded-md px-1.5 py-1 hover:bg-accent/40"
+                className="flex items-center justify-between gap-2 rounded-md px-1.5 py-1 hover:bg-accent/40"
               >
-                <span className="flex min-w-0 items-center gap-2">
-                  {event.requiresConfirm ? (
+                {event.requiresConfirm ? (
+                  <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
                     <input
                       type="checkbox"
                       checked={checked}
                       disabled={busy}
                       onChange={() => toggleTopic(topic.id)}
                     />
-                  ) : (
+                    <span className="truncate font-medium text-foreground">
+                      {resolveTopGitTitle(topic, titleMode)}
+                    </span>
+                  </label>
+                ) : (
+                  <span className="flex min-w-0 flex-1 items-center gap-2">
                     <GitBranchIcon className="size-3 shrink-0 text-muted-foreground" />
-                  )}
-                  <span className="truncate font-medium text-foreground">
-                    {resolveTopGitTitle(topic, titleMode)}
+                    <span className="truncate font-medium text-foreground">
+                      {resolveTopGitTitle(topic, titleMode)}
+                    </span>
                   </span>
-                </span>
-                <span className="shrink-0 text-3xs text-muted-foreground">
-                  {topic.targetAction === "new-thread"
-                    ? gt`New thread`
-                    : topic.targetAction === "attach-task"
-                      ? gt`Attach task`
-                      : gt`This thread`}
-                </span>
-              </label>
+                )}
+                {targetThreadId !== null ? (
+                  <Button
+                    size="xs"
+                    variant={isDone ? "default" : "outline"}
+                    onClick={() => openTargetThread(targetThreadId)}
+                  >
+                    <T>Take me to thread</T>
+                    <ArrowUpRightIcon className="size-3" />
+                  </Button>
+                ) : (
+                  <span className="shrink-0 text-3xs text-muted-foreground">
+                    {topic.targetAction === "new-thread"
+                      ? gt`New thread`
+                      : topic.targetAction === "attach-task"
+                        ? gt`Attach task`
+                        : gt`This thread`}
+                  </span>
+                )}
+              </div>
             );
           })}
         </div>
