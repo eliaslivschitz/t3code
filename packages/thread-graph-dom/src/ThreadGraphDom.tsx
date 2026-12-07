@@ -68,6 +68,17 @@ export interface ThreadGraphDomStrings {
   readonly edgeBlocksIn: string;
   readonly edgeSupersedesOut: string;
   readonly edgeSupersedesIn: string;
+  readonly taskKindTechnical: string;
+  readonly taskKindProductDecision: string;
+  readonly taskKindRelease: string;
+  readonly taskStateOpen: string;
+  readonly taskStateClosed: string;
+  readonly taskStateMerged: string;
+  readonly suggestionBothTouchPrefix: string;
+  readonly suggestionSameBranchPrefix: string;
+  readonly suggestionSameWorktree: string;
+  readonly suggestionSimilarTopicPrefix: string;
+  readonly suggestionOverlappingKeywords: string;
 }
 
 export const DEFAULT_THREAD_GRAPH_STRINGS: ThreadGraphDomStrings = {
@@ -125,6 +136,17 @@ export const DEFAULT_THREAD_GRAPH_STRINGS: ThreadGraphDomStrings = {
   edgeBlocksIn: "Blocked by",
   edgeSupersedesOut: "Supersedes",
   edgeSupersedesIn: "Superseded by",
+  taskKindTechnical: "Technical",
+  taskKindProductDecision: "Owner decision",
+  taskKindRelease: "Release",
+  taskStateOpen: "Open",
+  taskStateClosed: "Closed",
+  taskStateMerged: "Merged",
+  suggestionBothTouchPrefix: "Both touch",
+  suggestionSameBranchPrefix: "Same branch:",
+  suggestionSameWorktree: "Sharing the same worktree",
+  suggestionSimilarTopicPrefix: "Similar topic in",
+  suggestionOverlappingKeywords: "Overlapping topic keywords",
 };
 
 export interface ThreadGraphDomProps {
@@ -193,6 +215,46 @@ function formatTaskTitle(
   mode: "original" | "concise",
 ): string {
   return mode === "concise" && task.conciseTitle ? task.conciseTitle : task.title;
+}
+
+function formatTaskKind(kind: string, s: ThreadGraphDomStrings): string {
+  if (kind === "technical") return s.taskKindTechnical;
+  if (kind === "product-decision") return s.taskKindProductDecision;
+  if (kind === "release") return s.taskKindRelease;
+  return kind;
+}
+
+function formatTaskState(state: string, s: ThreadGraphDomStrings): string {
+  if (state === "open") return s.taskStateOpen;
+  if (state === "closed") return s.taskStateClosed;
+  if (state === "merged") return s.taskStateMerged;
+  return state;
+}
+
+function formatEdgeLayer(layer: ThreadGraphEdgeLayer, s: ThreadGraphDomStrings): string {
+  if (layer === "semantic") return s.layerSemantic;
+  if (layer === "subagents") return s.layerSubagents;
+  return s.layerGit;
+}
+
+function formatSuggestionReason(reason: string, s: ThreadGraphDomStrings): string {
+  if (reason.startsWith("Both touch ")) {
+    return `${s.suggestionBothTouchPrefix} ${reason.slice("Both touch ".length)}`;
+  }
+  const branchMatch = /^Active on the same branch \((.+)\)$/.exec(reason);
+  if (branchMatch?.[1]) {
+    return `${s.suggestionSameBranchPrefix} ${branchMatch[1]}`;
+  }
+  if (reason === "Sharing the same worktree") {
+    return s.suggestionSameWorktree;
+  }
+  if (reason.startsWith("Similar topic in ")) {
+    return `${s.suggestionSimilarTopicPrefix} ${reason.slice("Similar topic in ".length)}`;
+  }
+  if (reason === "Overlapping topic keywords") {
+    return s.suggestionOverlappingKeywords;
+  }
+  return reason;
 }
 
 export function ThreadGraphDom({
@@ -644,11 +706,12 @@ export function ThreadGraphDom({
                         <strong style={{ fontSize: 12 }}>
                           #{task.number} {task.id}
                         </strong>
-                        <span className="tg-badge">{task.kind}</span>
+                        <span className="tg-badge">{formatTaskKind(task.kind, s)}</span>
                       </div>
                       <div style={{ fontSize: 12 }}>{formatTaskTitle(task, titleMode)}</div>
                       <div className="tg-muted" style={{ fontSize: 11 }}>
-                        {task.branch} ({task.state}){task.decisionId ? ` · ${task.decisionId}` : ""}
+                        {task.branch} ({formatTaskState(task.state, s)})
+                        {task.decisionId ? ` · ${task.decisionId}` : ""}
                       </div>
                     </div>
                   ))}
@@ -690,7 +753,8 @@ export function ThreadGraphDom({
                     ) : null}
                     <div className="tg-row">
                       <span className="tg-muted" style={{ fontSize: 10 }}>
-                        {edge.layer} · {edge.explicit ? s.explicitLabel : s.derivedLabel}
+                        {formatEdgeLayer(edge.layer, s)} ·{" "}
+                        {edge.explicit ? s.explicitLabel : s.derivedLabel}
                       </span>
                       {edge.explicit && onUnlinkThreads ? (
                         <button
@@ -799,7 +863,8 @@ export function ThreadGraphDom({
                           : suggestion.targetThreadId}
                       </div>
                       <div className="tg-muted" style={{ fontSize: 11 }}>
-                        {suggestion.reason} ({Math.round(suggestion.score * 100)}%)
+                        {formatSuggestionReason(suggestion.reason, s)} (
+                        {Math.round(suggestion.score * 100)}%)
                       </div>
                       {onLinkThreads ? (
                         <div className="tg-row" style={{ marginTop: 4 }}>

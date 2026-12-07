@@ -372,4 +372,127 @@ describe("topGitTasks branch engine", () => {
       temp.dispose();
     }
   });
+
+  it("scopes path overlaps per project, guards owner approvals, rejects non-owner null callers, and retries number collisions", () => {
+    const temp = makeTempTopGit();
+    try {
+      const settings = { path: temp.root, personalView: true };
+      const projA = createTopGitTask({
+        root: temp.root,
+        title: "Bump deps in project A",
+        requestText: "Update package.json in project A.",
+        projectLabel: "project-a",
+        kind: "technical",
+        owner: "elias",
+        sourceMessageLink: "t3-thread://v1/t-a",
+        sourceThreadId: "t-a",
+        touchedPaths: ["package.json"],
+        now: "2026-12-07T10:00:00Z",
+      });
+      const projB = createTopGitTask({
+        root: temp.root,
+        title: "Bump deps in project B",
+        requestText: "Update package.json in project B.",
+        projectLabel: "project-b",
+        kind: "product-decision",
+        owner: "elias",
+        sourceMessageLink: "t3-thread://v1/t-b",
+        sourceThreadId: "t-b",
+        touchedPaths: ["package.json"],
+        now: "2026-12-07T10:01:00Z",
+      });
+      // Different projects editing relative package.json do not produce false overlap links.
+      assert.deepStrictEqual(projB.task.relatedTasks, []);
+
+      // Non-owner WS session (callerThreadId: null, isOwner: false) cannot verify or merge technical task.
+      assert.throws(() =>
+        recordTopGitVerdict({
+          root: temp.root,
+          taskId: projA.task.id,
+          reviewedHeadSha: projA.headSha,
+          status: "success",
+          verifierThreadId: null,
+          verifierActor: "Paired Phone",
+          isOwner: false,
+          summary: "Approve",
+          now: "2026-12-07T10:02:00Z",
+        }),
+      );
+
+      // Non-owner cannot review or overwrite owner approval on product-decision.
+      assert.throws(() =>
+        recordTopGitVerdict({
+          root: temp.root,
+          taskId: projB.task.id,
+          reviewedHeadSha: projB.headSha,
+          status: "failure",
+          verifierThreadId: "neutral-agent",
+          verifierActor: "Agent",
+          isOwner: false,
+          summary: "Request changes",
+          now: "2026-12-07T10:03:00Z",
+        }),
+      );
+      const projBRef = { host: TOP_GIT_HOST, repository: "project-b", number: projB.task.number };
+      const approved = submitTopGitReview({
+        settings,
+        ref: projBRef,
+        verdict: "approve",
+        body: "Owner approved",
+        hasInlineComments: false,
+        expectedHeadSha: projB.headSha,
+        callerThreadId: null,
+        authorName: "Owner",
+        isOwner: true,
+        now: "2026-12-07T10:04:00Z",
+      });
+      assert.strictEqual(approved.checksState, "passing");
+
+      // Even on a technical task, a non-owner review cannot overwrite an existing owner approval.
+      recordTopGitVerdict({
+        root: temp.root,
+        taskId: projA.task.id,
+        reviewedHeadSha: projA.headSha,
+        status: "success",
+        verifierThreadId: null,
+        verifierActor: "Owner",
+        isOwner: true,
+        summary: "Owner approved tech task",
+        now: "2026-12-07T10:04:30Z",
+      });
+      assert.throws(() =>
+        recordTopGitVerdict({
+          root: temp.root,
+          taskId: projA.task.id,
+          reviewedHeadSha: projA.headSha,
+          status: "failure",
+          verifierThreadId: "neutral-agent",
+          verifierActor: "Agent",
+          isOwner: false,
+          summary: "Try overwrite",
+          now: "2026-12-07T10:04:45Z",
+        }),
+      );
+
+      // Simulate a colliding branch ref at the next number so createTopGitTask must retry or avoid collision.
+      const baseSha = git(temp.root, ["rev-parse", `refs/heads/${projA.task.baseBranch}`]).trim();
+      git(temp.root, ["update-ref", "refs/heads/task/T-3", baseSha]);
+      const retried = createTopGitTask({
+        root: temp.root,
+        title: "After ref collision",
+        requestText: "Allocate cleanly past occupied ref.",
+        projectLabel: "project-a",
+        kind: "technical",
+        owner: "elias",
+        sourceMessageLink: "t3-thread://v1/t-c",
+        sourceThreadId: "t-c",
+        now: "2026-12-07T10:05:00Z",
+      });
+      assert.strictEqual(retried.task.number, 4);
+      assert.strictEqual(retried.task.state, "open");
+      assert.equal(retried.headSha.length >= 40, true);
+    } finally {
+      temp.dispose();
+    }
+  });
 });

@@ -206,12 +206,22 @@ export function buildThreadGraphModel(input: {
       if (edge.explicit) {
         const existingKey = graph.edge(edge.sourceThreadId, edge.targetThreadId);
         if (existingKey !== undefined) {
+          const existingKind = graph.getEdgeAttribute(existingKey, "kind") as
+            | ThreadGraphEdgeKind
+            | undefined;
+          const keepDirected =
+            existingKind !== undefined &&
+            isDirectedEdgeKind(existingKind) &&
+            !isDirectedEdgeKind(edge.kind);
           graph.setEdgeAttribute(existingKey, "color", EDGE_COLORS.semantic);
           graph.setEdgeAttribute(existingKey, "size", 2.2);
           graph.setEdgeAttribute(existingKey, "layer", "semantic");
-          graph.setEdgeAttribute(existingKey, "kind", edge.kind);
-          graph.setEdgeAttribute(existingKey, "type", edgeType);
-          graph.setEdgeAttribute(existingKey, "edgeId", edge.id);
+          if (!keepDirected) {
+            graph.setEdgeAttribute(existingKey, "kind", edge.kind);
+            graph.setEdgeAttribute(existingKey, "type", edgeType);
+            graph.setEdgeAttribute(existingKey, "label", EDGE_KIND_LABELS[edge.kind]);
+            graph.setEdgeAttribute(existingKey, "edgeId", edge.id);
+          }
         }
       }
       continue;

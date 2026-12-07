@@ -126,18 +126,25 @@ function inFlightKey(root: string, sourceEventId: string): string {
 function pruneCompletedEntries(
   queue: Record<string, StoredIntakeEntry>,
 ): Record<string, StoredIntakeEntry> {
+  const next: Record<string, StoredIntakeEntry> = {};
   const doneEntries: Array<readonly [string, string]> = [];
   for (const [id, entry] of Object.entries(queue)) {
     if (entry.status === "done") {
+      next[id] = {
+        status: "done",
+        ...(entry.outcome !== undefined ? { outcome: entry.outcome } : {}),
+        updatedAt: entry.updatedAt,
+      };
       doneEntries.push([id, entry.updatedAt]);
+    } else {
+      next[id] = entry;
     }
   }
   if (doneEntries.length <= MAX_DONE_QUEUE_ENTRIES) {
-    return queue;
+    return next;
   }
   doneEntries.sort((a, b) => a[1].localeCompare(b[1]));
   const toDrop = doneEntries.length - MAX_DONE_QUEUE_ENTRIES;
-  const next: Record<string, StoredIntakeEntry> = { ...queue };
   for (let i = 0; i < toDrop; i += 1) {
     const id = doneEntries[i]?.[0];
     if (id !== undefined) {
@@ -470,13 +477,13 @@ export async function triageTopGitEvent(input: {
         error: "already-in-flight",
       } satisfies TopGitIntakeOutcome;
     }
-    inFlightEventKeys.add(flightKey);
     queue[event.sourceEventId] = {
       event,
       status: "pending-retry",
       updatedAt: event.now,
     };
     writeQueue(root, queue);
+    inFlightEventKeys.add(flightKey);
     return null;
   });
   if (cached !== null) {

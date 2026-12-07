@@ -172,6 +172,7 @@ export function computeOverlappingTasks(input: {
   readonly existingOpen: readonly TopGitBranchTaskSnapshot[];
   readonly excludeTaskId?: string;
 }): readonly TopGitRelatedTask[] {
+  const normalizedProject = input.projectLabel.trim().toLowerCase();
   const normalizedPaths = new Set(
     input.touchedPaths.map((p) => p.replaceAll("\\", "/").toLowerCase()),
   );
@@ -179,6 +180,14 @@ export function computeOverlappingTasks(input: {
   const links: TopGitRelatedTask[] = [];
   for (const snap of input.existingOpen) {
     if (snap.task.state !== "open" || snap.task.id === input.excludeTaskId) continue;
+    const otherProject = snap.task.projectLabel.trim().toLowerCase();
+    if (
+      normalizedProject.length > 0 &&
+      otherProject.length > 0 &&
+      otherProject !== normalizedProject
+    ) {
+      continue;
+    }
     const otherPaths = snap.task.touchedPaths.map((p) => p.replaceAll("\\", "/").toLowerCase());
     const shared = otherPaths.filter((p) => normalizedPaths.has(p));
     if (shared.length > 0) {
@@ -379,7 +388,7 @@ export function createTopGitTask(input: {
       }
     }
 
-    const number = nextPullRequestNumber(input.root);
+    const number = nextPullRequestNumber(input.root) + attempt;
     const prefix = input.kind === "release" ? "R" : "T";
     const id = `${prefix}-${number}`;
     const branch = input.kind === "release" ? `release/${id}` : `task/${id}`;
@@ -634,6 +643,14 @@ export function recordTopGitVerdict(input: {
   if (loaded === undefined || loaded.ref === null) {
     throw new TopGitUnavailableError({ message: `Open Top Git task ${input.taskId} not found.` });
   }
+  if (
+    (loaded.task.kind === "product-decision" || loaded.task.kind === "release") &&
+    input.isOwner !== true
+  ) {
+    throw new TopGitBlockedError({
+      message: "Product decisions and releases require owner review.",
+    });
+  }
   const effectiveVerifierThreadId =
     input.isOwner === true &&
     (input.verifierThreadId === null || input.verifierThreadId.trim().length === 0)
@@ -652,6 +669,17 @@ export function recordTopGitVerdict(input: {
   if (input.reviewedHeadSha !== loaded.headSha) {
     throw new TopGitBlockedError({
       message: "The Top Git task changed before the verdict was recorded.",
+    });
+  }
+  if (
+    input.isOwner !== true &&
+    loaded.verdict !== null &&
+    loaded.verdict.reviewedHeadSha === loaded.headSha &&
+    loaded.verdict.verifierThreadId === "owner" &&
+    loaded.verdict.status === "success"
+  ) {
+    throw new TopGitBlockedError({
+      message: "A non-owner review cannot overwrite an existing owner approval for this revision.",
     });
   }
   const verdict: TopGitTaskVerdict = {

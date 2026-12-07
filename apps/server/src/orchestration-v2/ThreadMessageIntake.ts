@@ -18,6 +18,7 @@ import { rpcAuthorizationError } from "../auth/RpcAuthorization.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { gitOptional } from "../topGit/git.ts";
 import {
   createTopGitDecisionClient,
   readTopGitDecisionKeysFromEnv,
@@ -143,6 +144,25 @@ const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGi
                     ),
                   )
                 : null;
+            let splitBaseRef: string | null = null;
+            if (sourceShell !== null) {
+              if (sourceShell.branch !== null && sourceShell.branch.trim().length > 0) {
+                splitBaseRef = sourceShell.branch.trim();
+              } else {
+                let cwd = sourceShell.worktreePath;
+                if (cwd === null && Option.isSome(projectStoreOpt)) {
+                  const shells = await runWithServices(
+                    projectStoreOpt.value.listShells().pipe(Effect.orElseSucceed(() => [])),
+                  );
+                  cwd = shells.find((p) => p.id === sourceShell.projectId)?.workspaceRoot ?? null;
+                }
+                if (cwd !== null && cwd.trim().length > 0) {
+                  splitBaseRef =
+                    gitOptional(cwd, ["rev-parse", "--verify", "HEAD"])?.trim() || null;
+                }
+              }
+            }
+            let usedIsolatedWorktrees = false;
             for (const topic of topics) {
               if (isCancelled()) break;
               let topicThreadId = event.sourceThreadId;
@@ -153,9 +173,12 @@ const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGi
                   });
                 }
                 const workspaceStrategy =
-                  sourceShell.branch !== null && sourceShell.branch.trim().length > 0
-                    ? ({ type: "worktree", baseRef: sourceShell.branch } as const)
+                  splitBaseRef !== null
+                    ? ({ type: "worktree", baseRef: splitBaseRef } as const)
                     : ({ type: "root" } as const);
+                if (workspaceStrategy.type === "worktree") {
+                  usedIsolatedWorktrees = true;
+                }
                 const launched = await runWithServices(
                   launcher.launch({
                     commandId: CommandId.make(`topgit-split:${event.sourceEventId}:${topic.id}`),
@@ -174,6 +197,7 @@ const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGi
                     },
                   }),
                 );
+                if (isCancelled()) break;
                 topicThreadId = launched.threadId;
                 createdThreadIds.push(launched.threadId);
                 splitOutSummaries.push(`- ${topic.title} (thread ${launched.threadId})`);
@@ -227,29 +251,28 @@ const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGi
                 }
               }
             }
-            if (splitOutSummaries.length > 0 && sourceShell !== null) {
+            if (!isCancelled() && splitOutSummaries.length > 0 && sourceShell !== null) {
               const steerCommandId = CommandId.make(`topgit-split-steer:${event.sourceEventId}`);
+              const locationNote = usedIsolatedWorktrees ? " in their own worktrees" : "";
               const steerText = [
-                "[Top Git scope update] The following topic(s) were automatically split into dedicated threads in their own worktrees. Do NOT work on them in this thread:",
+                `[Top Git scope update] The following topic(s) were automatically split into dedicated threads${locationNote}. Do NOT work on them in this thread:`,
                 ...splitOutSummaries,
                 ...(retainedSummaries.length > 0
                   ? ["", "Focus this thread only on:", ...retainedSummaries.map((t) => `- ${t}`)]
                   : []),
               ].join("\n");
               await runWithServices(
-                tm
-                  .sendToThread({
-                    projectId: sourceShell.projectId,
-                    commandId: steerCommandId,
-                    threadId: sourceShell.id,
-                    messageId: MessageId.make(steerCommandId),
-                    text: steerText,
-                    attachments: [],
-                    mode: "steer",
-                    createdBy: "system",
-                    creationSource: "server",
-                  })
-                  .pipe(Effect.orElseSucceed(() => undefined)),
+                tm.sendToThread({
+                  projectId: sourceShell.projectId,
+                  commandId: steerCommandId,
+                  threadId: sourceShell.id,
+                  messageId: MessageId.make(steerCommandId),
+                  text: steerText,
+                  attachments: [],
+                  mode: "auto",
+                  createdBy: "system",
+                  creationSource: "server",
+                }),
               );
             }
             return { createdThreadIds, createdTaskIds, createdEdgeIds };
@@ -609,13 +632,21 @@ export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(functi
       return;
     }
     const requestedMessageId = input.initialMessage?.messageId;
+    const requestedText = input.initialMessage?.text?.trim() ?? "";
+    const userMessages = result.projection.messages.filter(
+      (message) =>
+        message.role === "user" &&
+        (message.createdBy === undefined || message.createdBy === "user"),
+    );
     const acceptedUserMessage =
       (requestedMessageId !== undefined
-        ? result.projection.messages.find(
-            (message) => message.role === "user" && message.id === requestedMessageId,
-          )
-        : undefined) ?? result.projection.messages.findLast((message) => message.role === "user");
-    const acceptedText = (acceptedUserMessage?.text ?? input.initialMessage?.text ?? "").trim();
+        ? userMessages.find((message) => message.id === requestedMessageId)
+        : undefined) ??
+      (requestedText.length > 0
+        ? userMessages.findLast((message) => message.text.trim() === requestedText)
+        : undefined) ??
+      userMessages.at(-1);
+    const acceptedText = (acceptedUserMessage?.text ?? requestedText).trim();
     if (acceptedText.length === 0 || acceptedUserMessage === undefined) return;
     yield* scheduleTopGitMessageIntake({
       threadId: result.threadId,

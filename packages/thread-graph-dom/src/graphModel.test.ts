@@ -173,4 +173,44 @@ describe("thread-graph-dom graphModel", () => {
     expect(inspector?.tasks[0]?.title).toContain("אובסידיאן");
     expect(inspector?.edges).toHaveLength(2);
   });
+
+  it("preserves directed arrow edges even when a symmetric related_to edge follows on the same pair", () => {
+    const withBothEdges: TopGitGraphSnapshot = {
+      ...sampleSnapshot,
+      edges: [
+        {
+          id: "edge-blocks",
+          sourceThreadId: ThreadId.make("aeb8d054-24d1-4db0-82df-09e9bf084c89"),
+          targetThreadId: ThreadId.make("061e3f5d-b287-433b-8358-b21a55234576"),
+          kind: "blocks",
+          layer: "semantic",
+          reason: "Blocks follow-up",
+          explicit: true,
+          createdAt: "2026-12-07T10:00:00.000Z",
+        },
+        {
+          id: "edge-related",
+          sourceThreadId: ThreadId.make("aeb8d054-24d1-4db0-82df-09e9bf084c89"),
+          targetThreadId: ThreadId.make("061e3f5d-b287-433b-8358-b21a55234576"),
+          kind: "related_to",
+          layer: "semantic",
+          reason: "Also related",
+          explicit: true,
+          createdAt: "2026-12-07T10:01:00.000Z",
+        },
+      ],
+    };
+    const built = buildThreadGraphModel({
+      snapshot: withBothEdges,
+      enabledLayers: new Set(["semantic"]),
+      iterations: 10,
+    });
+    const edgeKey = built.graph.edge(
+      "aeb8d054-24d1-4db0-82df-09e9bf084c89",
+      "061e3f5d-b287-433b-8358-b21a55234576",
+    );
+    expect(edgeKey).toBeDefined();
+    expect(built.graph.getEdgeAttribute(edgeKey!, "kind")).toBe("blocks");
+    expect(built.graph.getEdgeAttribute(edgeKey!, "type")).toBe("arrow");
+  });
 });

@@ -3180,7 +3180,7 @@ export const layerWsRpc = (
                 return pullRequests.runAction({
                   ...input,
                   topGitActor: {
-                    callerThreadId: isOwner ? null : `session:${currentSessionId}`,
+                    callerThreadId: null,
                     approver,
                     isOwner,
                   },
@@ -3221,7 +3221,7 @@ export const layerWsRpc = (
                 return pullRequests.submitReview({
                   ...input,
                   topGitActor: {
-                    callerThreadId: isOwner ? null : `session:${currentSessionId}`,
+                    callerThreadId: null,
                     approver,
                     isOwner,
                   },
@@ -3281,6 +3281,7 @@ export const layerWsRpc = (
         [WS_METHODS.topGitConfirmSplit]: (input) =>
           TopGitGraphService.confirmTopGitIntakeSplit(input).pipe(
             Effect.provideService(ServerSettings.ServerSettingsService, serverSettings),
+            Effect.provideService(ProjectStore.ProjectStoreV2, projectStore),
             Effect.provideService(
               ThreadManagementService.ThreadManagementService,
               threadManagement,

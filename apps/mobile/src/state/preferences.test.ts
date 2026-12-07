@@ -233,4 +233,29 @@ describe("mobile preferences state", () => {
       registry.dispose();
     }),
   );
+
+  it.effect("persists topGitTitleMode preference through savePreferences", () =>
+    Effect.gen(function* () {
+      let persisted: MobilePreferences.Preferences = {};
+      const state = makePreferencesState({
+        load: Effect.sync(() => persisted),
+        savePatch: (patch) =>
+          Effect.sync(() => {
+            persisted = { ...persisted, ...patch };
+            return persisted;
+          }),
+      });
+      const registry = AtomRegistry.make();
+      const unmount = registry.mount(state.preferencesAtom);
+
+      yield* state.savePreferences.run(registry, { topGitTitleMode: "concise" });
+      expect(persisted.topGitTitleMode).toBe("concise");
+      expect(AsyncResult.getOrElse(registry.get(state.preferencesAtom), () => ({}))).toEqual({
+        topGitTitleMode: "concise",
+      });
+
+      unmount();
+      registry.dispose();
+    }),
+  );
 });

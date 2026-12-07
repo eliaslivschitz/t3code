@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { ThreadId } from "@t3tools/contracts";
+import { ProjectId, ThreadId, type OrchestrationV2ThreadShell } from "@t3tools/contracts";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
@@ -343,6 +343,194 @@ describe("topGitGraph", () => {
           expect(dismissedTriaging.action).toBe("dismiss");
           expect(listActiveTopGitIntakePreviews("thread-triaging")).toHaveLength(0);
           expect(seen.at(-1)).toBe("preview-triaging:dismissed");
+
+          // Keep-in-thread preserves full combined original wording instead of truncating to topic[0].
+          registerPendingTopGitSplit({
+            previewId: "preview-keep-full",
+            threadId: "thread-keep",
+            sourceEventId: "evt-keep-full",
+            root,
+            projectLabel: "t3code",
+            owner: "elias",
+            sourceMessageLink: "t3-thread://v1/thread-keep",
+            decisionId: "dec-keep-full",
+            originalText: "1. Fix dock layout\n2. Add Gemini Live settings",
+            topics: [
+              {
+                id: "topic-1",
+                title: "Fix dock layout",
+                excerpt: "Fix dock layout",
+                kind: "product-decision",
+                targetAction: "stay",
+                confidence: 0.78,
+              },
+              {
+                id: "topic-2",
+                title: "Add Gemini Live settings",
+                excerpt: "Add Gemini Live settings",
+                kind: "product-decision",
+                targetAction: "new-thread",
+                confidence: 0.78,
+              },
+            ],
+            createdAt: "2026-12-07T10:05:00.000Z",
+          });
+          const kept = yield* confirmTopGitIntakeSplit({
+            previewId: "preview-keep-full",
+            threadId: ThreadId.make("thread-keep"),
+            action: "keep-in-thread",
+          }).pipe(Effect.provide(mockLayer));
+          expect(kept.createdTaskIds).toHaveLength(1);
+          const graphAfterKeep = buildTopGitThreadGraph({
+            root,
+            threads: [
+              {
+                id: "thread-keep",
+                projectId: "proj-a",
+                projectTitle: "Proj A",
+                title: "Keep thread",
+                summary: null,
+                status: "idle",
+                model: null,
+                tags: [],
+                archived: false,
+                parentThreadId: null,
+                forkedFromThreadId: null,
+                branch: "main",
+                worktreePath: null,
+                prUrl: null,
+                updatedAt: "2026-12-07T10:06:00.000Z",
+              },
+            ],
+            excludedThreadIds: new Set(["thread-archived"]),
+            projectFilterActive: true,
+            knownOnly: true,
+            now: "2026-12-07T10:06:00.000Z",
+          });
+          const keptTask = graphAfterKeep.tasks.find((t) => t.id === kept.createdTaskIds[0]);
+          expect(keptTask?.title).toContain("Fix dock layout");
+          expect(keptTask?.title).toContain("Add Gemini Live settings");
+
+          // Project & archive filters never resurrect excluded or deleted endpoints as active stubs.
+          linkTopGitThreads({
+            root,
+            sourceThreadId: "thread-keep",
+            targetThreadId: "thread-archived",
+            kind: "related_to",
+            now: "2026-12-07T10:06:05.000Z",
+          });
+          const filteredGraph = buildTopGitThreadGraph({
+            root,
+            threads: [
+              {
+                id: "thread-keep",
+                projectId: "proj-a",
+                projectTitle: "Proj A",
+                title: "Keep thread",
+                summary: null,
+                status: "idle",
+                model: null,
+                tags: [],
+                archived: false,
+                parentThreadId: null,
+                forkedFromThreadId: null,
+                branch: "main",
+                worktreePath: null,
+                prUrl: null,
+                updatedAt: "2026-12-07T10:06:00.000Z",
+              },
+            ],
+            excludedThreadIds: new Set(["thread-archived"]),
+            projectFilterActive: true,
+            knownOnly: true,
+            now: "2026-12-07T10:06:10.000Z",
+          });
+          expect(filteredGraph.nodes.map((n) => n.id)).toEqual([ThreadId.make("thread-keep")]);
+          expect(filteredGraph.edges).toHaveLength(0);
+
+          // Confirmed split launches child in isolated worktree and delivers scope update with mode "auto".
+          const launchedInputs: Array<{ readonly workspaceStrategy: unknown }> = [];
+          const sentSteers: Array<{ readonly mode: string; readonly text: string }> = [];
+          const splitLayer = Layer.mergeAll(
+            Layer.mock(ThreadManagement.ThreadManagementService)({
+              getShellSnapshot: () =>
+                Effect.succeed({
+                  schemaVersion: 1,
+                  snapshotSequence: 1,
+                  threads: [
+                    {
+                      id: ThreadId.make("thread-split-src"),
+                      projectId: ProjectId.make("proj-a"),
+                      title: "Parent thread",
+                      status: "idle",
+                      modelSelection: { provider: "codex", model: "gpt-6" },
+                      runtimeMode: "full-access",
+                      interactionMode: "default",
+                      branch: "main",
+                      worktreePath: null,
+                      archivedAt: null,
+                      deletedAt: null,
+                    } as unknown as OrchestrationV2ThreadShell,
+                  ],
+                  archivedThreads: [],
+                }),
+              sendToThread: (sendInput) => {
+                sentSteers.push({ mode: sendInput.mode, text: sendInput.text });
+                return Effect.succeed({} as never);
+              },
+            }),
+            Layer.mock(ThreadLaunch.ThreadLaunchService)({
+              launch: (launchInput) => {
+                launchedInputs.push({ workspaceStrategy: launchInput.workspaceStrategy });
+                return Effect.succeed({
+                  threadId: ThreadId.make("thread-split-child"),
+                } as never);
+              },
+            }),
+          );
+          registerPendingTopGitSplit({
+            previewId: "preview-split-ok",
+            threadId: "thread-split-src",
+            sourceEventId: "evt-split-ok",
+            root,
+            projectLabel: "Proj A",
+            owner: "elias",
+            sourceMessageLink: "t3-thread://v1/thread-split-src",
+            decisionId: "dec-split-ok",
+            originalText: "1. Stay task\n2. Child task",
+            topics: [
+              {
+                id: "topic-1",
+                title: "Stay task",
+                excerpt: "Stay task",
+                kind: "technical",
+                targetAction: "stay",
+                confidence: 0.78,
+              },
+              {
+                id: "topic-2",
+                title: "Child task",
+                excerpt: "Child task",
+                kind: "technical",
+                targetAction: "new-thread",
+                confidence: 0.78,
+              },
+            ],
+            createdAt: "2026-12-07T10:07:00.000Z",
+          });
+          const splitOk = yield* confirmTopGitIntakeSplit({
+            previewId: "preview-split-ok",
+            threadId: ThreadId.make("thread-split-src"),
+            action: "confirm",
+            selectedTopicIds: ["topic-1", "topic-2"],
+          }).pipe(Effect.provide(splitLayer));
+          expect(splitOk.createdThreadIds).toEqual([ThreadId.make("thread-split-child")]);
+          expect(launchedInputs).toEqual([
+            { workspaceStrategy: { type: "worktree", baseRef: "main" } },
+          ]);
+          expect(sentSteers).toHaveLength(1);
+          expect(sentSteers[0]?.mode).toBe("auto");
+          expect(sentSteers[0]?.text).toContain("Child task");
         }).pipe(
           Effect.ensuring(
             Effect.sync(() => {

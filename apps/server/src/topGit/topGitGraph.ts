@@ -278,10 +278,12 @@ export function buildTopGitThreadGraph(input: {
   readonly threads: readonly TopGitGraphThreadInput[];
   readonly excludedThreadIds?: ReadonlySet<string>;
   readonly projectFilterActive?: boolean;
+  readonly knownOnly?: boolean;
   readonly now: string;
 }): TopGitGraphSnapshot {
   const excludedThreadIds = input.excludedThreadIds ?? new Set<string>();
   const projectFilterActive = input.projectFilterActive === true;
+  const knownOnly = input.knownOnly === true;
   const hasRoot = input.root.trim().length > 0 && NodeFS.existsSync(input.root.trim());
   const loadedTasks = hasRoot ? loadAllTopGitTasks(input.root) : [];
   const explicitRecords = hasRoot ? readTopGitThreadEdges(input.root) : [];
@@ -388,7 +390,7 @@ export function buildTopGitThreadGraph(input: {
       continue;
     }
     if (
-      projectFilterActive &&
+      (projectFilterActive || knownOnly) &&
       (!nodeMap.has(record.sourceThreadId) || !nodeMap.has(record.targetThreadId))
     ) {
       continue;
@@ -527,6 +529,9 @@ export function buildTopGitThreadGraph(input: {
     ]);
     if (projectFilterActive) {
       return linkedIds.some((threadId) => nodeMap.has(threadId));
+    }
+    if (knownOnly && linkedIds.length > 0 && !linkedIds.some((threadId) => nodeMap.has(threadId))) {
+      return false;
     }
     if (linkedIds.length > 0 && linkedIds.every((threadId) => excludedThreadIds.has(threadId))) {
       return false;

@@ -702,7 +702,8 @@ function taskChecks(
       task.state !== "merged" &&
       verdict !== null &&
       verdict.status === "failure" &&
-      verdict.reviewedHeadSha === headSha;
+      verdict.reviewedHeadSha === headSha &&
+      verdict.verifierThreadId === "owner";
     return [
       {
         name: "Owner decision",
@@ -756,7 +757,8 @@ function taskChecks(
     task.state !== "merged" &&
     verdict !== null &&
     verdict.status === "failure" &&
-    verdict.reviewedHeadSha === headSha;
+    verdict.reviewedHeadSha === headSha &&
+    verdict.verifierThreadId === "owner";
   checks.push({
     name: "Release approval",
     status: releaseApproved ? "success" : releaseRejected ? "failure" : "action-required",

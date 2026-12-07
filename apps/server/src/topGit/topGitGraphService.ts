@@ -26,6 +26,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { gitOptional } from "./git.ts";
 import {
   buildTopGitThreadGraph,
   linkTopGitThreads,
@@ -36,6 +37,7 @@ import {
   cancelActiveTopGitIntakePreview,
   claimPendingTopGitSplit,
   listActiveTopGitIntakePreviews,
+  peekActiveTopGitIntakePreview,
   publishTopGitIntakePreview,
   releasePendingTopGitSplit,
   restorePendingTopGitSplit,
@@ -124,8 +126,15 @@ export const getTopGitGraph = Effect.fn("TopGitGraphService.getGraph")(function*
   const includedShells: OrchestrationV2ThreadShell[] = [];
   const excludedThreadIds = new Set<string>();
   const includeArchived = input.includeArchived === true;
+  const seenShellIds = new Set<string>();
 
-  for (const shell of [...activeSnapshot.threads, ...archiveSnapshot.threads]) {
+  for (const shell of [
+    ...activeSnapshot.threads,
+    ...archiveSnapshot.archivedThreads,
+    ...archiveSnapshot.threads,
+  ]) {
+    if (seenShellIds.has(shell.id)) continue;
+    seenShellIds.add(shell.id);
     const isArchived = shell.archivedAt !== null;
     const excluded =
       shell.deletedAt !== null ||
@@ -146,6 +155,7 @@ export const getTopGitGraph = Effect.fn("TopGitGraphService.getGraph")(function*
         threads: graphThreads,
         excludedThreadIds,
         projectFilterActive: input.projectId !== undefined,
+        knownOnly: true,
         now,
       }),
     catch: (cause) => toGraphError(cause, "Failed to build Top Git thread graph."),
@@ -238,32 +248,33 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
   }
   if (claim.status === "missing") {
     if (input.action === "dismiss") {
-      const cancelled = cancelActiveTopGitIntakePreview(input.previewId, input.threadId, now);
-      if (cancelled.status === "thread-mismatch") {
+      const peeked = peekActiveTopGitIntakePreview(input.previewId, input.threadId);
+      if (peeked.status === "thread-mismatch") {
         return yield* new TopGitGraphOperationError({
           message: "Routing preview does not belong to this thread.",
         });
       }
-      if (cancelled.status === "cancelled") {
+      if (peeked.status === "active") {
         const settingsOpt = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
         if (Option.isSome(settingsOpt)) {
-          const topGitRoot = yield* settingsOpt.value.getSettings.pipe(
-            Effect.map((s) => s.topGit.path.trim()),
-            Effect.orElseSucceed(() => ""),
+          const settings = yield* settingsOpt.value.getSettings.pipe(
+            Effect.mapError((cause) => toGraphError(cause, "Failed to read Top Git settings.")),
           );
+          const topGitRoot = settings.topGit.path.trim();
           if (topGitRoot.length > 0) {
             yield* Effect.tryPromise({
               try: () =>
                 markTopGitIntakeEventDone({
                   root: topGitRoot,
-                  sourceEventId: cancelled.sourceEventId,
+                  sourceEventId: peeked.sourceEventId,
                   outcome: { action: "chat-only", confidence: 0 },
                   now,
                 }),
               catch: (cause) => toGraphError(cause, "Failed to persist routing cancellation."),
-            }).pipe(Effect.orElseSucceed(() => undefined));
+            });
           }
         }
+        cancelActiveTopGitIntakePreview(input.previewId, input.threadId, now);
         return {
           previewId: input.previewId,
           action: input.action,
@@ -338,14 +349,12 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
     }
 
     if (input.action === "keep-in-thread") {
+      const normalizedOriginal = pending.originalText.trim().replace(/\s+/g, " ").slice(0, 400);
       const createdTask = yield* Effect.try({
         try: () =>
           createTopGitTask({
             root: pending.root,
-            title: pending.topics[0]?.title ?? pending.originalText.trim().replace(/\s+/g, " "),
-            ...(pending.topics[0]?.conciseTitle
-              ? { conciseTitle: pending.topics[0].conciseTitle }
-              : {}),
+            title: normalizedOriginal || pending.topics[0]?.title || "Untitled task",
             requestText: pending.originalText,
             projectLabel: pending.projectLabel,
             kind: "product-decision",
@@ -415,6 +424,7 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
 
     const threads = yield* ThreadManagement.ThreadManagementService;
     const launcher = yield* ThreadLaunch.ThreadLaunchService;
+    const projectStoreOpt = yield* Effect.serviceOption(ProjectStore.ProjectStoreV2);
     const selectedSet =
       input.selectedTopicIds !== undefined ? new Set(input.selectedTopicIds) : null;
 
@@ -425,11 +435,31 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
         Effect.orElseSucceed(() => Option.none<OrchestrationV2ThreadShell>()),
       );
 
+    let detachedBaseRef: string | null = null;
+    if (Option.isSome(sourceShellOption)) {
+      const sourceShell = sourceShellOption.value;
+      if (sourceShell.branch !== null && sourceShell.branch.trim().length > 0) {
+        detachedBaseRef = sourceShell.branch.trim();
+      } else {
+        let cwd = sourceShell.worktreePath;
+        if (cwd === null && Option.isSome(projectStoreOpt)) {
+          const shells = yield* projectStoreOpt.value
+            .listShells()
+            .pipe(Effect.orElseSucceed(() => []));
+          cwd = shells.find((p) => p.id === sourceShell.projectId)?.workspaceRoot ?? null;
+        }
+        if (cwd !== null && cwd.trim().length > 0) {
+          detachedBaseRef = gitOptional(cwd, ["rev-parse", "--verify", "HEAD"])?.trim() || null;
+        }
+      }
+    }
+
     const createdThreadIds: ThreadId[] = [];
     const createdTaskIds: string[] = [];
     const createdEdgeIds: string[] = [];
     const splitOutSummaries: string[] = [];
     const retainedSummaries: string[] = [];
+    let usedIsolatedWorktrees = false;
 
     for (const topic of pending.topics) {
       if (selectedSet !== null && !selectedSet.has(topic.id)) {
@@ -465,9 +495,12 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
         }
         const sourceShell = sourceShellOption.value;
         const workspaceStrategy =
-          sourceShell.branch !== null && sourceShell.branch.trim().length > 0
-            ? ({ type: "worktree", baseRef: sourceShell.branch } as const)
+          detachedBaseRef !== null
+            ? ({ type: "worktree", baseRef: detachedBaseRef } as const)
             : ({ type: "root" } as const);
+        if (workspaceStrategy.type === "worktree") {
+          usedIsolatedWorktrees = true;
+        }
         const launched = yield* launcher
           .launch({
             commandId: CommandId.make(`topgit-split:${pending.previewId}:${topic.id}`),
@@ -549,12 +582,13 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
       }
     }
 
-    // Steer the source thread so it drops topics that were split into isolated worktree threads.
+    // Deliver the scope update with mode "auto" so it steers a running turn or queues on an idle thread.
     if (splitOutSummaries.length > 0 && Option.isSome(sourceShellOption)) {
       const sourceShell = sourceShellOption.value;
       const steerCommandId = CommandId.make(`topgit-split-steer:${pending.previewId}`);
+      const locationNote = usedIsolatedWorktrees ? " in their own worktrees" : "";
       const steerText = [
-        "[Top Git scope update] The following topic(s) were split into dedicated threads in their own worktrees. Do NOT work on them in this thread:",
+        `[Top Git scope update] The following topic(s) were split into dedicated threads${locationNote}. Do NOT work on them in this thread:`,
         ...splitOutSummaries,
         ...(retainedSummaries.length > 0
           ? ["", "Focus this thread only on:", ...retainedSummaries.map((t) => `- ${t}`)]
@@ -568,11 +602,15 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
           messageId: MessageId.make(steerCommandId),
           text: steerText,
           attachments: [],
-          mode: "steer",
+          mode: "auto",
           createdBy: "system",
           creationSource: "server",
         })
-        .pipe(Effect.orElseSucceed(() => undefined));
+        .pipe(
+          Effect.mapError((cause) =>
+            toGraphError(cause, "Failed to deliver split scope update to source thread."),
+          ),
+        );
     }
 
     yield* Effect.tryPromise({

@@ -142,6 +142,23 @@ export function releasePendingTopGitSplit(previewId: string): void {
   pendingSplits.delete(previewId);
 }
 
+export function peekActiveTopGitIntakePreview(
+  previewId: string,
+  threadId: string,
+):
+  | { readonly status: "active"; readonly sourceEventId: string }
+  | { readonly status: "missing" }
+  | { readonly status: "thread-mismatch" } {
+  const active = activePreviews.get(previewId);
+  if (active === undefined) {
+    return { status: "missing" };
+  }
+  if (active.threadId !== threadId) {
+    return { status: "thread-mismatch" };
+  }
+  return { status: "active", sourceEventId: active.sourceEventId };
+}
+
 /**
  * Cancels an active in-flight preview (`triaging` / `routing`) owned by `threadId` so Dismiss
  * works immediately and prevents later triage phases from resurrecting the card.

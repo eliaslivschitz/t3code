@@ -810,6 +810,64 @@ describe("topGitIntake", () => {
       });
       assert.strictEqual(lowSplit.action, "created");
       assert.strictEqual(listActiveTopGitIntakePreviews("t-split-3").length, 0);
+
+      // D. Cancellation mid-auto-split stops before launching remaining topics or creating tasks.
+      const cancelledCalls: string[] = [];
+      const cancelledAutoSplit = await triageTopGitEvent({
+        root: temp.root,
+        event: {
+          sourceEventId: "evt-cancel-mid-routing",
+          origin: "thread-message",
+          text: multiPrompt,
+          projectLabel: "t3code",
+          owner: "elias",
+          sourceMessageLink: "t3-thread://v1/t-cancel-mid",
+          sourceThreadId: "t-cancel-mid",
+          now: "2026-12-07T10:13:00Z",
+        },
+        ask: async () => ({
+          engine: "jev",
+          model: "jev-latest",
+          ms: 5,
+          answers: {
+            routing: {
+              type: "choice",
+              choice: "new_task",
+              probabilities: { new_task: 0.95, chat_only: 0.05 },
+              confidence: 0.95,
+            },
+            kind: {
+              type: "choice",
+              choice: "technical",
+              probabilities: { technical: 0.9, "product-decision": 0.1 },
+              confidence: 0.9,
+            },
+            split: {
+              type: "choice",
+              choice: "multi_topic_split",
+              probabilities: { multi_topic_split: 0.93, single_topic: 0.07 },
+              confidence: 0.93,
+            },
+          },
+        }),
+        onAutoSplit: async ({ topics, isCancelled }) => {
+          const createdTaskIds: string[] = [];
+          for (const topic of topics) {
+            if (isCancelled()) break;
+            cancelledCalls.push(topic.id);
+            cancelActiveTopGitIntakePreview(
+              "preview-evt-cancel-mid-routing",
+              "t-cancel-mid",
+              "2026-12-07T10:13:01Z",
+            );
+            if (isCancelled()) break;
+            createdTaskIds.push(topic.id);
+          }
+          return { createdThreadIds: [], createdTaskIds, createdEdgeIds: [] };
+        },
+      });
+      assert.deepStrictEqual(cancelledCalls, ["topic-1"]);
+      assert.strictEqual(cancelledAutoSplit.action, "chat-only");
     } finally {
       unsubscribe();
       clearTopGitPreviewHubForTests();

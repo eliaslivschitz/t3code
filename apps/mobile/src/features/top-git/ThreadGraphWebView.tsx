@@ -118,6 +118,17 @@ export function ThreadGraphWebView(props: {
       edgeBlocksIn: gt`Blocked by`,
       edgeSupersedesOut: gt`Supersedes`,
       edgeSupersedesIn: gt`Superseded by`,
+      taskKindTechnical: gt`Technical`,
+      taskKindProductDecision: gt`Owner decision`,
+      taskKindRelease: gt`Release`,
+      taskStateOpen: gt`Open`,
+      taskStateClosed: gt`Closed`,
+      taskStateMerged: gt`Merged`,
+      suggestionBothTouchPrefix: gt`Both touch`,
+      suggestionSameBranchPrefix: gt`Same branch:`,
+      suggestionSameWorktree: gt`Sharing the same worktree`,
+      suggestionSimilarTopicPrefix: gt`Similar topic in`,
+      suggestionOverlappingKeywords: gt`Overlapping topic keywords`,
     },
   };
 

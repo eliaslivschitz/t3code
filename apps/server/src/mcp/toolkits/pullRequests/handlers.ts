@@ -46,6 +46,7 @@ import {
 } from "../../../sourceControl/threadPullRequests.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as TaskFolders from "../../../workspace/TaskFolders.ts";
+import { TOP_GIT_HOST } from "../../../topGit/records.ts";
 import * as McpClientInput from "../../McpClientInput.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -626,21 +627,28 @@ const make = Effect.gen(function* () {
         ? undefined
         : (sourceControlDefinitions.repositorySelector(project.repositoryIdentity) ?? undefined);
     const named =
-      input.number !== undefined
-        ? {
-            number: input.number,
-            repository: input.repository ?? branchRepository,
-            ...(input.host !== undefined ? { host: input.host } : {}),
-          }
-        : branchPullRequest === null
-          ? null
-          : {
-              number: branchPullRequest.number,
-              repository: branchPullRequest.repository,
-              ...("host" in branchPullRequest && branchPullRequest.host !== undefined
-                ? { host: branchPullRequest.host }
-                : {}),
-            };
+      input.url !== undefined
+        ? { url: input.url }
+        : input.number !== undefined
+          ? {
+              number: input.number,
+              repository: input.repository ?? branchRepository,
+              ...(input.host !== undefined ? { host: input.host } : {}),
+            }
+          : branchPullRequest === null
+            ? null
+            : input.host !== undefined
+              ? {
+                  number: branchPullRequest.number,
+                  repository: input.repository ?? branchPullRequest.repository,
+                  host: input.host,
+                }
+              : branchPullRequest.url
+                ? { url: branchPullRequest.url }
+                : {
+                    number: branchPullRequest.number,
+                    repository: branchPullRequest.repository,
+                  };
     if (named === null) return yield* new PullRequestBranchHasNoneError();
     const target = yield* resolveTarget(named, project);
     const ref: PullRequestRef = {
@@ -1137,9 +1145,15 @@ const make = Effect.gen(function* () {
         }
         return {
           pullRequests: listed.entries.map((entry) => ({
+            ...(entry.host !== undefined ? { host: entry.host } : {}),
+            repository: entry.repository,
             number: entry.number,
             title: entry.title,
-            url: entry.url ?? "",
+            url:
+              entry.url ??
+              (entry.host?.toLowerCase() === TOP_GIT_HOST
+                ? `https://${TOP_GIT_HOST}/${encodeURIComponent(entry.repository)}/pull/${entry.number}`
+                : ""),
             author: entry.author?.login ?? null,
             headBranch: entry.headBranch,
             baseBranch: entry.baseBranch,

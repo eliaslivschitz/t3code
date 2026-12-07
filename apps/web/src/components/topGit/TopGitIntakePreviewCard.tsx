@@ -94,6 +94,9 @@ function SingleTopGitIntakePreview({
     if (answer === "product-decision") return gt`Owner decision`;
     if (answer === "multi_topic_split") return gt`Split topics`;
     if (answer === "single_topic") return gt`Single topic`;
+    if (answer.startsWith("attach:")) {
+      return `${gt`Attach task`} ${answer.slice("attach:".length)}`;
+    }
     return answer;
   };
 
