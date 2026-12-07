@@ -134,7 +134,10 @@ function makeService(input: {
 }
 
 function settings(path: string, personalView: boolean): ServerSettings {
-  return { ...DEFAULT_SERVER_SETTINGS, topGit: { path, personalView } };
+  return {
+    ...DEFAULT_SERVER_SETTINGS,
+    topGit: { ...DEFAULT_SERVER_SETTINGS.topGit, path, personalView },
+  };
 }
 
 function publish(fixture: TopGitGateFixture, update: ReturnType<typeof updateRecord>) {

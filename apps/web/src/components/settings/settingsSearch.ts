@@ -25,6 +25,7 @@ export type SettingsPath =
   | "/settings/voice"
   | "/settings/appearance"
   | "/settings/chat"
+  | "/settings/magic-composer"
   | "/settings/diffs"
   | "/settings/keybindings"
   | "/settings/snap-shot"
@@ -104,6 +105,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/general": msg("General"),
   "/settings/appearance": msg("Appearance"),
   "/settings/chat": msg("Chat"),
+  "/settings/magic-composer": msg("Magic Composer"),
   "/settings/diffs": msg("Diffs & pull requests"),
   "/settings/keybindings": msg("Keybindings"),
   "/settings/snap-shot": msg("SnapShots"),
@@ -148,6 +150,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/general",
       "/settings/appearance",
       "/settings/chat",
+      "/settings/magic-composer",
       "/settings/diffs",
       "/settings/keybindings",
       "/settings/voice",
@@ -635,6 +638,62 @@ export const SETTINGS_SEARCH_ITEMS = [
       msg("Call history on this device"),
       msg("Thinking level"),
     ],
+  },
+  {
+    id: "magic-composer-enabled",
+    title: msg("Enable Magic Composer"),
+    to: "/settings/magic-composer",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: [msg("magic composer top git triage decision engine auto routing split")],
+  },
+  {
+    id: "magic-composer-split-mode",
+    title: msg("Multi-topic splitting"),
+    to: "/settings/magic-composer",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: [msg("magic composer split threads auto confirm off multi topic")],
+  },
+  {
+    id: "magic-composer-min-confidence",
+    title: msg("Minimum confidence"),
+    to: "/settings/magic-composer",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: [msg("magic composer threshold confidence triage decision engine")],
+  },
+  {
+    id: "magic-composer-auto-split-confidence",
+    title: msg("Auto-split confidence"),
+    to: "/settings/magic-composer",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: [msg("magic composer auto split threshold confidence")],
+  },
+  {
+    id: "magic-composer-worktrees",
+    title: msg("Isolate split threads in worktrees"),
+    to: "/settings/magic-composer",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: [msg("magic composer split worktree branch isolation")],
+  },
+  {
+    id: "magic-composer-personal-view",
+    title: msg("Top Git personal view"),
+    to: "/settings/magic-composer",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: [msg("top git personal view pull requests local first")],
+  },
+  {
+    id: "magic-composer-instructions",
+    title: msg("Routing instructions"),
+    to: "/settings/magic-composer",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: [msg("magic composer routing instructions prompt jev gemini history")],
   },
   {
     id: "voice-transcription-destination",
@@ -1653,6 +1712,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/voice": null,
   "/settings/appearance": null,
   "/settings/chat": null,
+  "/settings/magic-composer": "environment",
   "/settings/diffs": null,
   "/settings/snap-shot": null,
   "/settings/keybindings": null,

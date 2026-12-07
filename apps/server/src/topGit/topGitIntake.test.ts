@@ -13,9 +13,12 @@ import {
   type DecisionAskFn,
 } from "./topGitDecisionClient.ts";
 import {
+  clearTopGitIntakeHistory,
+  dryRunTopGitIntake,
   extractCandidateSplitTopics,
   extractSourceEventIdFromPreviewId,
   listPendingTopGitIntake,
+  listTopGitIntakeHistory,
   makeTopGitPreviewId,
   markTopGitIntakeEventDone,
   replayPendingTopGitIntake,
@@ -34,6 +37,7 @@ import {
   subscribeTopGitIntakePreviews,
   unmarkTopGitIntakePreviewCancelled,
 } from "./topGitPreviewHub.ts";
+import { ensureTopGitRepository, readTopGitTaskBranches } from "./topGitRepository.ts";
 import { loadAllTopGitTasks } from "./topGitTasks.ts";
 
 function makeTempRoot() {
@@ -1103,6 +1107,222 @@ describe("topGitIntake", () => {
       }
     } finally {
       unsubscribe();
+      clearTopGitPreviewHubForTests();
+      temp.dispose();
+    }
+  });
+
+  it("records durable Magic Composer history, applies settings options, supports dry-run, and clears history without breaking deduplication", async () => {
+    const temp = makeTempRoot();
+    try {
+      ensureTopGitRepository(temp.root);
+      const multiPrompt =
+        "1. Add Magic Composer settings screen across web and mobile\n2. Record durable routing history with clickable thread links";
+
+      // 1. Custom instructions & splitMode="confirm" force awaiting-confirm even at 0.96 confidence.
+      let seenState = "";
+      const confirmOutcome = await triageTopGitEvent({
+        root: temp.root,
+        event: {
+          sourceEventId: "evt-hist-confirm",
+          origin: "thread-message",
+          text: multiPrompt,
+          projectLabel: "t3code",
+          owner: "elias",
+          sourceMessageLink: "t3-thread://v1/t-src-1",
+          sourceThreadId: "t-src-1",
+          now: "2026-12-07T15:00:00Z",
+        },
+        options: {
+          splitMode: "confirm",
+          minConfidence: 0.7,
+          autoSplitConfidence: 0.85,
+          instructions: "Prefer asking before splitting UI changes.",
+        },
+        ask: async (request) => {
+          seenState = request.state;
+          return {
+            engine: "jev",
+            model: "jev-latest",
+            ms: 42,
+            answers: {
+              routing: {
+                type: "choice",
+                choice: "new_task",
+                probabilities: { new_task: 0.96, chat_only: 0.04 },
+                confidence: 0.96,
+              },
+              kind: {
+                type: "choice",
+                choice: "product-decision",
+                probabilities: { technical: 0.2, "product-decision": 0.8 },
+                confidence: 0.8,
+              },
+              split: {
+                type: "choice",
+                choice: "multi_topic_split",
+                probabilities: { multi_topic_split: 0.96, single_topic: 0.04 },
+                confidence: 0.96,
+              },
+            },
+          };
+        },
+      });
+      if (confirmOutcome.action !== "awaiting-confirm") {
+        throw new Error(`Expected awaiting-confirm, got ${confirmOutcome.action}`);
+      }
+      assert.ok(
+        seenState.includes("Routing instructions:\nPrefer asking before splitting UI changes."),
+      );
+
+      // Confirming via markTopGitIntakeEventDone preserves history metadata and records userAction + topic threads.
+      await markTopGitIntakeEventDone({
+        root: temp.root,
+        sourceEventId: "evt-hist-confirm",
+        outcome: {
+          action: "split",
+          decisionId: confirmOutcome.decisionId,
+          confidence: 0.96,
+          createdThreadIds: ["t-child-1"],
+          createdTaskIds: ["T-1", "T-2"],
+          createdEdgeIds: ["edge-1"],
+        },
+        userAction: "confirmed",
+        topics: confirmOutcome.topics.map((topic, idx) => ({
+          ...topic,
+          targetThreadId: ThreadId.make(idx === 0 ? "t-src-1" : "t-child-1"),
+        })),
+        now: "2026-12-07T15:00:10Z",
+      });
+
+      // 2. splitMode="off" skips split question and creates a single task.
+      let sawSplitQuestion = true;
+      const singleOutcome = await triageTopGitEvent({
+        root: temp.root,
+        event: {
+          sourceEventId: "evt-hist-no-split",
+          origin: "thread-message",
+          text: multiPrompt,
+          projectLabel: "t3code",
+          owner: "elias",
+          sourceMessageLink: "t3-thread://v1/t-src-2",
+          sourceThreadId: "t-src-2",
+          now: "2026-12-07T15:01:00Z",
+        },
+        options: { splitMode: "off" },
+        ask: async (request) => {
+          sawSplitQuestion = Object.hasOwn(request.questions, "split");
+          return {
+            engine: "gemini",
+            model: "gemini-decision-1",
+            ms: 88,
+            answers: {
+              routing: {
+                type: "choice",
+                choice: "new_task",
+                probabilities: { new_task: 0.91, chat_only: 0.09 },
+                confidence: 0.91,
+              },
+              kind: {
+                type: "choice",
+                choice: "technical",
+                probabilities: { technical: 0.9, "product-decision": 0.1 },
+                confidence: 0.9,
+              },
+            },
+          };
+        },
+      });
+      assert.strictEqual(sawSplitQuestion, false);
+      assert.strictEqual(singleOutcome.action, "created");
+
+      // 3. Dry-run evaluates rules without mutating queue or creating tasks.
+      const beforeTasks = readTopGitTaskBranches(temp.root).length;
+      const dryRun = await dryRunTopGitIntake({
+        root: temp.root,
+        text: multiPrompt,
+        projectLabel: "t3code",
+        options: { splitMode: "auto", minConfidence: 0.7, autoSplitConfidence: 0.85 },
+        ask: async () => ({
+          engine: "jev",
+          model: "jev-latest",
+          ms: 19,
+          answers: {
+            routing: {
+              type: "choice",
+              choice: "new_task",
+              probabilities: { new_task: 0.92, chat_only: 0.08 },
+              confidence: 0.92,
+            },
+            kind: {
+              type: "choice",
+              choice: "technical",
+              probabilities: { technical: 0.91, "product-decision": 0.09 },
+              confidence: 0.91,
+            },
+            split: {
+              type: "choice",
+              choice: "multi_topic_split",
+              probabilities: { multi_topic_split: 0.9, single_topic: 0.1 },
+              confidence: 0.9,
+            },
+          },
+        }),
+      });
+      assert.strictEqual(dryRun.predictedAction, "split");
+      assert.strictEqual(dryRun.engine, "jev");
+      assert.strictEqual(dryRun.latencyMs, 19);
+      assert.strictEqual(dryRun.topics.length, 2);
+      assert.strictEqual(readTopGitTaskBranches(temp.root).length, beforeTasks);
+
+      // 4. History queries return newest-first entries with rich metadata and filtering.
+      const allHistory = listTopGitIntakeHistory(temp.root);
+      assert.strictEqual(allHistory.totalCount, 2);
+      assert.strictEqual(allHistory.entries[0]?.sourceEventId, "evt-hist-no-split");
+      assert.strictEqual(allHistory.entries[0]?.engine, "gemini");
+      assert.strictEqual(allHistory.entries[0]?.latencyMs, 88);
+
+      const childThreadHistory = listTopGitIntakeHistory(temp.root, { threadId: "t-child-1" });
+      assert.strictEqual(childThreadHistory.entries.length, 1);
+      assert.strictEqual(childThreadHistory.entries[0]?.sourceEventId, "evt-hist-confirm");
+      assert.strictEqual(childThreadHistory.entries[0]?.action, "split");
+      assert.deepStrictEqual(childThreadHistory.entries[0]?.createdThreadIds, [
+        ThreadId.make("t-child-1"),
+      ]);
+      assert.strictEqual(
+        childThreadHistory.entries[0]?.topics[1]?.targetThreadId,
+        ThreadId.make("t-child-1"),
+      );
+
+      const splitFilter = listTopGitIntakeHistory(temp.root, { action: "split", query: "durable" });
+      assert.strictEqual(splitFilter.entries.length, 1);
+
+      // 5. Clearing history hides completed rows while keeping idempotency deduplication intact.
+      const cleared = await clearTopGitIntakeHistory(temp.root);
+      assert.strictEqual(cleared, 2);
+      assert.strictEqual(listTopGitIntakeHistory(temp.root).totalCount, 0);
+
+      let askCalledOnReplay = false;
+      const replayed = await triageTopGitEvent({
+        root: temp.root,
+        event: {
+          sourceEventId: "evt-hist-no-split",
+          origin: "thread-message",
+          text: multiPrompt,
+          projectLabel: "t3code",
+          owner: "elias",
+          sourceMessageLink: "t3-thread://v1/t-src-2",
+          sourceThreadId: "t-src-2",
+          now: "2026-12-07T15:02:00Z",
+        },
+        ask: async () => {
+          askCalledOnReplay = true;
+          throw new Error("should not be called");
+        },
+      });
+      assert.strictEqual(askCalledOnReplay, false);
+      assert.strictEqual(replayed.action, "created");
+    } finally {
       clearTopGitPreviewHubForTests();
       temp.dispose();
     }

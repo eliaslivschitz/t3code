@@ -126,6 +126,7 @@ import {
 } from "./features/settings/SettingsSourceControlDetailRouteScreens";
 import { SettingsEnvironmentsRouteScreen } from "./features/settings/SettingsEnvironmentsRouteScreen";
 import { SettingsFollowUpRouteScreen } from "./features/settings/SettingsFollowUpRouteScreen";
+import { SettingsMagicComposerRouteScreen } from "./features/settings/SettingsMagicComposerRouteScreen";
 import { SettingsLanguageRouteScreen } from "./features/settings/SettingsLanguageRouteScreen";
 import {
   SettingsEnvironmentMaintenanceRouteScreen,
@@ -218,6 +219,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsVoice: msg("Dictation"),
   SettingsAndroid: msg("Android integration"),
   SettingsFollowUp: msg({ context: "noun, settings page title" })`Chat`,
+  SettingsMagicComposer: msg("Magic Composer"),
   SettingsScheduledTasks: msg("Scheduled tasks"),
   SettingsScheduledTaskNew: msg("New scheduled task"),
   SettingsScheduledTaskEdit: msg("Edit scheduled task"),
@@ -422,6 +424,11 @@ const SETTINGS_SCREENS = {
   SettingsFollowUp: createNativeStackScreen({
     screen: SettingsFollowUpRouteScreen,
     linking: "settings/follow-ups",
+    options: settingsPage(),
+  }),
+  SettingsMagicComposer: createNativeStackScreen({
+    screen: SettingsMagicComposerRouteScreen,
+    linking: "settings/magic-composer",
     options: settingsPage(),
   }),
   SettingsScheduledTasks: createNativeStackScreen({

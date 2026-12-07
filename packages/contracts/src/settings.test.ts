@@ -591,3 +591,50 @@ describe("Hex dictation server settings", () => {
     ]);
   });
 });
+
+describe("Top Git Magic Composer server settings", () => {
+  it("defaults Magic Composer settings and lets clients patch magicComposer without path", () => {
+    const defaults = decodeServerSettings({});
+    expect(defaults.topGit).toEqual({
+      path: "",
+      personalView: false,
+      magicComposer: {
+        enabled: true,
+        splitMode: "auto",
+        minConfidence: 0.7,
+        autoSplitConfidence: 0.85,
+        splitWorktrees: true,
+        instructions: "",
+      },
+    });
+
+    expect(
+      decodeClientServerSettingsPatch({
+        topGit: {
+          path: "/tmp/should-be-dropped",
+          personalView: true,
+          magicComposer: {
+            splitMode: "confirm",
+            minConfidence: 0.75,
+            instructions: "Ask before splitting UI work.",
+          },
+        },
+      }),
+    ).toEqual({
+      topGit: {
+        personalView: true,
+        magicComposer: {
+          splitMode: "confirm",
+          minConfidence: 0.75,
+          instructions: "Ask before splitting UI work.",
+        },
+      },
+    });
+
+    expect(
+      requiredScopesForServerSettingsPatch({
+        topGit: { magicComposer: { enabled: false } },
+      }),
+    ).toEqual([AuthSettingsWriteScope]);
+  });
+});

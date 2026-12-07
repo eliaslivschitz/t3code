@@ -253,11 +253,17 @@ import {
   GuestShareCreateResult,
 } from "./guestShare.ts";
 import {
+  TopGitClearIntakeHistoryInput,
+  TopGitClearIntakeHistoryResult,
   TopGitConfirmSplitInput,
   TopGitConfirmSplitResult,
+  TopGitDryRunIntakeInput,
+  TopGitDryRunIntakeResult,
   TopGitGraphInput,
   TopGitGraphOperationError,
   TopGitGraphSnapshot,
+  TopGitIntakeHistoryInput,
+  TopGitIntakeHistoryResult,
   TopGitIntakePreviewEvent,
   TopGitLinkThreadsInput,
   TopGitSubscribeIntakePreviewInput,
@@ -788,6 +794,9 @@ export const WS_METHODS = {
   topGitUnlinkThreads: "topGit.unlinkThreads",
   topGitConfirmSplit: "topGit.confirmSplit",
   topGitSubscribeIntakePreview: "topGit.subscribeIntakePreview",
+  topGitIntakeHistory: "topGit.intakeHistory",
+  topGitDryRunIntake: "topGit.dryRunIntake",
+  topGitClearIntakeHistory: "topGit.clearIntakeHistory",
 
   // Issue tracking methods
   issuesList: "issues.list",
@@ -2810,6 +2819,24 @@ const WsTopGitSubscribeIntakePreviewRpc = Rpc.make(WS_METHODS.topGitSubscribeInt
   stream: true,
 });
 
+const WsTopGitIntakeHistoryRpc = Rpc.make(WS_METHODS.topGitIntakeHistory, {
+  payload: TopGitIntakeHistoryInput,
+  success: TopGitIntakeHistoryResult,
+  error: Schema.Union([TopGitGraphOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsTopGitDryRunIntakeRpc = Rpc.make(WS_METHODS.topGitDryRunIntake, {
+  payload: TopGitDryRunIntakeInput,
+  success: TopGitDryRunIntakeResult,
+  error: Schema.Union([TopGitGraphOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsTopGitClearIntakeHistoryRpc = Rpc.make(WS_METHODS.topGitClearIntakeHistory, {
+  payload: TopGitClearIntakeHistoryInput,
+  success: TopGitClearIntakeHistoryResult,
+  error: Schema.Union([TopGitGraphOperationError, EnvironmentAuthorizationError]),
+});
+
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
   "t3/contracts/RpcScopeAuthorization",
   { error: EnvironmentAuthorizationError },
@@ -2974,6 +3001,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsTopGitUnlinkThreadsRpc,
   WsTopGitConfirmSplitRpc,
   WsTopGitSubscribeIntakePreviewRpc,
+  WsTopGitIntakeHistoryRpc,
+  WsTopGitDryRunIntakeRpc,
+  WsTopGitClearIntakeHistoryRpc,
   WsSourceControlLookupRepositoryRpc,
   WsSourceControlCloneRepositoryRpc,
   WsSourceControlPublishRepositoryRpc,

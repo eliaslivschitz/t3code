@@ -83,6 +83,14 @@ const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGi
     if (Option.isNone(settings)) return;
     const topGitRoot = settings.value.topGit.path.trim();
     if (topGitRoot.length === 0) return;
+    const magicComposer = settings.value.topGit.magicComposer;
+    if (!magicComposer.enabled) return;
+    const intakeOptions = {
+      splitMode: magicComposer.splitMode,
+      minConfidence: magicComposer.minConfidence,
+      autoSplitConfidence: magicComposer.autoSplitConfidence,
+      instructions: magicComposer.instructions,
+    };
     const now = DateTime.formatIso(yield* DateTime.now);
     const ask = createTopGitDecisionClient({ jevKey, geminiKey });
     const threadManagementOpt = yield* Effect.serviceOption(
@@ -141,6 +149,7 @@ const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGi
             const createdThreadIds: string[] = [];
             const createdTaskIds: string[] = [];
             const createdEdgeIds: string[] = [];
+            const topicThreadIds: Record<string, string> = {};
             const splitOutSummaries: string[] = [];
             const splitOutTopicIds = new Set<string>();
             const sourceShell =
@@ -189,7 +198,7 @@ const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGi
                   });
                 }
                 const workspaceStrategy =
-                  splitBaseRef !== null
+                  magicComposer.splitWorktrees && splitBaseRef !== null
                     ? ({ type: "worktree", baseRef: splitBaseRef } as const)
                     : ({ type: "root" } as const);
                 if (workspaceStrategy.type === "worktree") {
@@ -217,6 +226,7 @@ const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGi
                 // then stop before launching any further topics if cancelled.
                 topicThreadId = launched.threadId;
                 createdThreadIds.push(launched.threadId);
+                topicThreadIds[topic.id] = launched.threadId;
                 splitOutTopicIds.add(topic.id);
                 splitOutSummaries.push(`- ${topic.title} (thread ${launched.threadId})`);
                 if (event.sourceThreadId !== null) {
@@ -232,6 +242,9 @@ const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGi
                   });
                   createdEdgeIds.push(edge.id);
                 }
+              }
+              if (topicThreadId !== null && topicThreadIds[topic.id] === undefined) {
+                topicThreadIds[topic.id] = topicThreadId;
               }
               const createdTask = createTopGitTask({
                 root,
@@ -300,7 +313,7 @@ const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGi
                   ),
               );
             }
-            return { createdThreadIds, createdTaskIds, createdEdgeIds };
+            return { createdThreadIds, createdTaskIds, createdEdgeIds, topicThreadIds };
           }
         : undefined;
     yield* Effect.forkDetach(
@@ -319,6 +332,7 @@ const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGi
               now,
             },
             ask,
+            options: intakeOptions,
             ...(onAutoSplit ? { onAutoSplit } : {}),
             signal,
           });
@@ -326,6 +340,7 @@ const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGi
             await replayPendingTopGitIntake({
               root: topGitRoot,
               ask,
+              options: intakeOptions,
               ...(onAutoSplit ? { onAutoSplit } : {}),
               signal,
             });
