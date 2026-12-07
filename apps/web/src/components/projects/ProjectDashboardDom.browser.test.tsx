@@ -162,6 +162,10 @@ it("opens every local thread before usage arrives", async () => {
     />,
   );
   await expect.element(screen.getByRole("heading", { level: 1, name: "Beingyou" })).toBeVisible();
+  const conversation = document.querySelector(".pd-conversation");
+  expect(conversation?.getAttribute("data-conversation-scope")).toBe("project");
+  expect(conversation?.querySelector("button, textarea, iframe")).toBeNull();
+  await expect.element(screen.getByRole("heading", { level: 2, name: "Conversation" })).toBeVisible();
   await expect.element(screen.getByText("The footer is still wrong.")).toBeVisible();
   await expect.element(screen.getByRole("link", { name: "Homepage" })).toBeVisible();
   await expect.element(screen.getByRole("link", { name: "Footer" })).toBeVisible();
@@ -171,6 +175,60 @@ it("opens every local thread before usage arrives", async () => {
   await screen.getByRole("button", { name: /Needs you/ }).click();
   await expect.element(screen.getByRole("link", { name: "Homepage" })).toBeVisible();
   await expect.element(screen.getByRole("link", { name: "Footer" })).not.toBeInTheDocument();
+});
+
+it("shows one project's OpenWA address in the conversation and edits only when allowed", async () => {
+  const hours = { dailySpanMs: 0, threadUnionMs: 0, sessionMs: 0, messageCount: 0 };
+  const usage = {
+    totalTokens: 0,
+    inputTokens: null,
+    outputTokens: null,
+    cachedInputTokens: null,
+    cacheCreationTokens: null,
+    reasoningTokens: null,
+    totalTurns: 0,
+    measuredTurns: 0,
+    completeTurns: 0,
+    pricedTurns: 0,
+    costUsd: null,
+    reportedCostUsd: null,
+    estimatedCostUsd: null,
+  };
+  const labels = projectDashboardLabels(mFallback);
+  function slot(editable: boolean) {
+    return (
+      <ProjectDashboardDom
+        title="Safety"
+        workspaceRoot="/safety"
+        environmentLabel="Local"
+        data={{ usage, hours, threads: [] }}
+        tasks={[]}
+        taskStatus={null}
+        status={null}
+        error={null}
+        locale="en"
+        labels={labels}
+        refreshDisabled={false}
+        onRefresh={() => {}}
+        renderLink={(_target, children) => <span>{children}</span>}
+        openWa={{ url: "http://127.0.0.1:2785/mcp", label: "OpenWA", editable }}
+      />
+    );
+  }
+  {
+    await using readOnly = await render(slot(false));
+    const locked = document.querySelector(".pd-conversation");
+    expect(locked?.textContent).toContain("http://127.0.0.1:2785/mcp");
+    expect(locked?.querySelector("button")).toBeNull();
+    void readOnly;
+  }
+  {
+    await using editable = await render(slot(true));
+    const open = document.querySelector(".pd-conversation");
+    expect(open?.querySelector("button")?.textContent).toBe("OpenWA");
+    expect(open?.querySelector("iframe, textarea")).toBeNull();
+    void editable;
+  }
 });
 
 it("opens projects by recent activity and searches folder names without exposing paths in cards", async () => {

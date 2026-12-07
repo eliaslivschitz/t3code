@@ -9,6 +9,8 @@ import {
   type McpServerVariable,
   type ProjectId,
   type ProjectSettingsOverrides,
+  isManagedSettingPath,
+  type ManagedPolicySummary,
   resolveMcpServerAvailability,
   type ServerSettings,
   type ServerSettingsPatch,
@@ -618,4 +620,108 @@ export function buildProjectMcpServerRemovePatch(
   };
   delete current[name];
   return buildProjectMcpOverridesPatch(settings, projectId, current);
+}
+
+/** This project's OpenWA access, stored as a project MCP override. Never an environment server. */
+export const PROJECT_OPENWA_MCP_SERVER_NAME = McpServerName.make("openwa");
+const AUTHORIZATION_HEADER = "Authorization";
+
+export interface ProjectOpenWaConnection {
+  readonly url: string;
+  readonly keyStored: boolean;
+}
+
+export interface ProjectOpenWaIssues {
+  readonly url?: string;
+  readonly key?: string;
+}
+
+function storedProjectOpenWa(
+  settings: Pick<ServerSettings, "projectSettingsOverrides">,
+  projectId: ProjectId,
+): { readonly url: string; readonly storedKey: McpServerVariable | undefined } | null {
+  const transport =
+    settings.projectSettingsOverrides[projectId]?.mcpServers?.[PROJECT_OPENWA_MCP_SERVER_NAME]
+      ?.transport;
+  if (transport?.type !== "http") return null;
+  const header = transport.headers.find(
+    (entry) => entry.name.toLowerCase() === AUTHORIZATION_HEADER.toLowerCase(),
+  );
+  return {
+    url: transport.url,
+    storedKey: header?.sensitive === true && header.valueRedacted === true ? header : undefined,
+  };
+}
+
+export function readProjectOpenWaConnection(
+  settings: Pick<ServerSettings, "projectSettingsOverrides">,
+  projectId: ProjectId,
+): ProjectOpenWaConnection | null {
+  const stored = storedProjectOpenWa(settings, projectId);
+  return stored === null ? null : { url: stored.url, keyStored: stored.storedKey !== undefined };
+}
+
+/** Saving the key needs both existing scopes and an unlocked project MCP path. */
+export function projectOpenWaCanEdit(input: {
+  readonly connected: boolean;
+  readonly canWriteSettings: boolean;
+  readonly canManageProviders: boolean;
+  readonly managedPolicy: Pick<ManagedPolicySummary, "lockedSettings"> | undefined;
+}): boolean {
+  return (
+    input.connected &&
+    input.canWriteSettings &&
+    input.canManageProviders &&
+    !isManagedSettingPath(input.managedPolicy, "mcpServers") &&
+    !isManagedSettingPath(input.managedPolicy, `mcpServers.${PROJECT_OPENWA_MCP_SERVER_NAME}`)
+  );
+}
+
+/** An empty key keeps the stored secret; a new connection needs one. */
+export function buildProjectOpenWaSavePatch(
+  settings: Pick<ServerSettings, "projectSettingsOverrides">,
+  projectId: ProjectId,
+  input: { readonly url: string; readonly key: string },
+  resolve: M = mFallback,
+): Result.Result<ServerSettingsPatch, ProjectOpenWaIssues> {
+  const url = parseHttpUrl(input.url);
+  const urlIssue =
+    url !== null
+      ? undefined
+      : input.url.trim().length === 0
+        ? resolve(msg("Enter the server URL."))
+        : resolve(msg("Enter a valid http:// or https:// URL."));
+
+  const storedKey = storedProjectOpenWa(settings, projectId)?.storedKey;
+  const key = input.key.trim();
+  const token = key.replace(/^bearer(?:\s+|$)/i, "").trim();
+  let header: McpServerVariable | null = null;
+  if (key.length === 0 && storedKey !== undefined) {
+    header = {
+      name: AUTHORIZATION_HEADER,
+      value: "",
+      sensitive: true,
+      valueRedacted: true,
+      // The secret store keys a header by name; a renamed header must point at the old one.
+      ...(storedKey.name === AUTHORIZATION_HEADER
+        ? {}
+        : { storedAs: { server: PROJECT_OPENWA_MCP_SERVER_NAME, variable: storedKey.name } }),
+    };
+  } else if (token.length > 0) {
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- HTTP Authorization Bearer scheme
+    header = { name: AUTHORIZATION_HEADER, value: `Bearer ${token}`, sensitive: true };
+  }
+
+  if (url === null || header === null) {
+    return Result.fail({
+      ...(urlIssue === undefined ? {} : { url: urlIssue }),
+      ...(header === null ? { key: resolve(msg("Enter the OpenWA access key.")) } : {}),
+    });
+  }
+  return Result.succeed(
+    buildProjectMcpServerSavePatch(settings, projectId, {
+      name: PROJECT_OPENWA_MCP_SERVER_NAME,
+      config: { enabled: true, transport: { type: "http", url, headers: [header] } },
+    }),
+  );
 }

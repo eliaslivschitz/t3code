@@ -88,6 +88,7 @@ export function projectDashboardLabels(resolve: M) {
     settled: resolve(msg("Settled")),
     threadDetails: resolve(msg("Thread details")),
     noThreads: resolve(msg("No threads yet.")),
+    conversation: resolve(msg("Conversation")),
     more: resolve(msg("Show more")),
     needsYou: resolve(msg("Needs you")),
     allThreads: resolve(msg({ context: "thread lane" })`All`),

@@ -47,6 +47,7 @@ export type ProjectPage =
         | "detailPending"
         | "marks"
         | "client"
+        | "openWa"
       >;
       readonly preview: {
         readonly threadId: string;
@@ -65,7 +66,7 @@ export type ProjectPageState = {
 
 export type ProjectPageAction =
   | ProjectDashboardTarget
-  | { readonly kind: "ready" | "refresh" }
+  | { readonly kind: "ready" | "refresh" | "openwa" }
   | { readonly kind: "expand"; readonly threadId: string | null }
   | { readonly kind: "preview"; readonly threadId: string };
 
@@ -81,6 +82,7 @@ export function parseProjectPageAction(raw: string): ProjectPageAction | null {
     case "ready":
     case "refresh":
     case "archive":
+    case "openwa":
       return { kind: message.kind };
     case "project":
       return "environmentId" in message &&

@@ -38,6 +38,7 @@ import { serverEnvironment } from "../../state/server";
 import { browserTabTitle, latestBrowserTab } from "../browser/browserTabs";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 
+import { ProjectOpenWaMcpSection } from "./ProjectOpenWaMcpSection";
 import { useProjectDirectoryToolbar } from "./useProjectDirectoryToolbar";
 
 function Content({
@@ -466,6 +467,13 @@ function Dashboard({
             />
           </ListSection>
         ) : null}
+        <ListSection title={labels.conversation}>
+          <ProjectOpenWaMcpSection
+            embedded
+            environmentId={environmentId}
+            projectId={projectId}
+          />
+        </ListSection>
         {data ? (
           <>
             {data.history && (

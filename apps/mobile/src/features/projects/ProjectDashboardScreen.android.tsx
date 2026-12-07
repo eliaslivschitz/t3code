@@ -32,6 +32,7 @@ import { useEnvironmentScope, useEnvironmentSessionState } from "../../state/ses
 import { serverEnvironment } from "../../state/server";
 import { useWorkspaceState } from "../../state/workspace";
 import { browserTabTitle, latestBrowserTab } from "../browser/browserTabs";
+import { ProjectOpenWaMcpSheet, useProjectOpenWa } from "./ProjectOpenWaMcpSection";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { startScheduledTaskEditor } from "../settings/scheduled-task-editor-state";
@@ -358,6 +359,8 @@ function Dashboard({
   );
   const tasks = taskList.data?.tasks.filter((t) => t.projectId === projectId) ?? [];
   const [expanded, setExpanded] = useState<ThreadId | null>(null);
+  const [openWaEditor, setOpenWaEditor] = useState(false);
+  const openWaAccess = useProjectOpenWa(environmentId, projectId);
   const presented = presentedProjectDashboard(
     shells,
     environmentId,
@@ -405,6 +408,14 @@ function Dashboard({
       detailPending: connected && !dashboard.error && presented.detailPending,
       marks: presented.marks,
       client,
+      openWa:
+        openWaAccess.connection !== null || openWaAccess.canEdit
+          ? {
+              url: openWaAccess.connection?.url ?? null,
+              label: gt`OpenWA`,
+              editable: openWaAccess.canEdit,
+            }
+          : null,
       locale,
       status: dashboard.error ? null : status,
       error: dashboard.error,
@@ -429,6 +440,7 @@ function Dashboard({
       : null,
   };
   return (
+    <>
     <ProjectWebView
       title={title}
       page={page}
@@ -436,6 +448,9 @@ function Dashboard({
         switch (action.kind) {
           case "refresh":
             if (connected) dashboard.refresh();
+            break;
+          case "openwa":
+            if (openWaAccess.canEdit) setOpenWaEditor(true);
             break;
           case "expand":
             if (action.threadId === null) setExpanded(null);
@@ -480,5 +495,12 @@ function Dashboard({
         }
       }}
     />
+    <ProjectOpenWaMcpSheet
+      environmentId={environmentId}
+      projectId={projectId}
+      open={openWaEditor}
+      onClose={() => setOpenWaEditor(false)}
+    />
+    </>
   );
 }

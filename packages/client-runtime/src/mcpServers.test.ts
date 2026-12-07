@@ -17,6 +17,10 @@ import {
   emptyMcpServerDraft,
   listScopedMcpServers,
   mcpServerFromDraft,
+  PROJECT_OPENWA_MCP_SERVER_NAME,
+  projectOpenWaCanEdit,
+  readProjectOpenWaConnection,
+  buildProjectOpenWaSavePatch,
   resolveMcpServerSettingsLink,
 } from "./mcpServers.ts";
 
@@ -411,5 +415,106 @@ describe("mcpServers", () => {
         headers: [],
       });
     }
+  });
+});
+
+describe("project OpenWA", () => {
+  const projectId = ProjectId.make("proj-openwa");
+  const otherId = ProjectId.make("proj-other");
+  const docs = McpServerName.make("docs");
+  const docsServer = {
+    enabled: true,
+    transport: { type: "http" as const, url: "https://docs.example/mcp", headers: [] },
+  };
+  const openWa = (url: string, keyStored: boolean) => ({
+    enabled: true,
+    transport: {
+      type: "http" as const,
+      url,
+      headers: keyStored
+        ? [{ name: "Authorization", value: "", sensitive: true, valueRedacted: true }]
+        : [],
+    },
+  });
+  const settings = {
+    projectSettingsOverrides: {
+      [projectId]: {
+        defaultAutoPull: true,
+        mcpServers: { [docs]: docsServer, [PROJECT_OPENWA_MCP_SERVER_NAME]: openWa("https://a.example/mcp", false) },
+      },
+      [otherId]: {
+        mcpServers: { [PROJECT_OPENWA_MCP_SERVER_NAME]: openWa("https://b.example/mcp", true) },
+      },
+    },
+  };
+
+  it("reads only the requested project's connection", () => {
+    expect(readProjectOpenWaConnection(settings, projectId)).toEqual({
+      url: "https://a.example/mcp",
+      keyStored: false,
+    });
+    expect(readProjectOpenWaConnection(settings, otherId)).toEqual({
+      url: "https://b.example/mcp",
+      keyStored: true,
+    });
+    expect(readProjectOpenWaConnection(settings, ProjectId.make("proj-none"))).toBeNull();
+  });
+
+  it("saves a Bearer key on this project and leaves the other project out of the patch", () => {
+    const patch = buildProjectOpenWaSavePatch(settings, projectId, {
+      url: " https://a.example/mcp ",
+      key: " ow_secret ",
+    });
+    expect(Result.isSuccess(patch)).toBe(true);
+    if (!Result.isSuccess(patch)) return;
+    expect(Object.keys(patch.success.projectSettingsOverrides ?? {})).toEqual([projectId]);
+    expect(
+      patch.success.projectSettingsOverrides?.[projectId]?.mcpServers?.[PROJECT_OPENWA_MCP_SERVER_NAME],
+    ).toMatchObject({
+      transport: {
+        url: "https://a.example/mcp",
+        headers: [{ name: "Authorization", value: "Bearer ow_secret", sensitive: true }],
+      },
+    });
+    expect(
+      patch.success.projectSettingsOverrides?.[projectId]?.mcpServers?.[docs],
+    ).toEqual(docsServer);
+  });
+
+  it("refuses a new connection without a URL or a real key", () => {
+    const fresh = { projectSettingsOverrides: {} };
+    expect(buildProjectOpenWaSavePatch(fresh, projectId, { url: "", key: "  " })).toEqual(
+      Result.fail({ url: "Enter the server URL.", key: "Enter the OpenWA access key." }),
+    );
+    for (const key of ["Bearer", "Bearer   ", "bearer "]) {
+      expect(
+        buildProjectOpenWaSavePatch(fresh, projectId, { url: "https://openwa.example", key }),
+      ).toEqual(Result.fail({ key: "Enter the OpenWA access key." }));
+    }
+  });
+
+  it("keeps editing behind the existing settings and provider scopes", () => {
+    const allowed = {
+      connected: true,
+      canWriteSettings: true,
+      canManageProviders: true,
+      managedPolicy: undefined,
+    };
+    expect(projectOpenWaCanEdit(allowed)).toBe(true);
+    expect(projectOpenWaCanEdit({ ...allowed, connected: false })).toBe(false);
+    expect(projectOpenWaCanEdit({ ...allowed, canWriteSettings: false })).toBe(false);
+    expect(projectOpenWaCanEdit({ ...allowed, canManageProviders: false })).toBe(false);
+    expect(
+      projectOpenWaCanEdit({ ...allowed, managedPolicy: { lockedSettings: ["mcpServers"] } }),
+    ).toBe(false);
+    expect(
+      projectOpenWaCanEdit({
+        ...allowed,
+        managedPolicy: { lockedSettings: ["mcpServers.openwa"] },
+      }),
+    ).toBe(false);
+    expect(
+      projectOpenWaCanEdit({ ...allowed, managedPolicy: { lockedSettings: ["providers"] } }),
+    ).toBe(true);
   });
 });
