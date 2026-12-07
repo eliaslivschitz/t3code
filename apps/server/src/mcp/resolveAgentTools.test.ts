@@ -113,4 +113,45 @@ describe("listAgentTools", () => {
     expect(listed("/work")).toEqual(["lint"]);
     expect(listed("/elsewhere")).toEqual(["machine-only"]);
   });
+
+  it("gives an agent the OpenWA server stored on its project", () => {
+    const projectB = ProjectId.make("project-b");
+    const openWa = (token: string) => ({
+      enabled: true,
+      transport: {
+        type: "http" as const,
+        url: "http://127.0.0.1:2785/mcp",
+        headers: [{ name: "Authorization", value: `Bearer ${token}`, sensitive: true as const }],
+      },
+    });
+    const configured = {
+      ...settings,
+      projectSettingsOverrides: {
+        [projectId]: {
+          mcpServers: {
+            ...settings.projectSettingsOverrides[projectId]!.mcpServers,
+            openwa: openWa("fixture-a"),
+          },
+        },
+        [projectB]: { mcpServers: { openwa: openWa("fixture-b") } },
+      },
+    } satisfies ServerSettings;
+    const openWaFor = (id: ProjectId | null) =>
+      resolveAgentTools(configured, id).servers.find((server) => server.name === "openwa");
+
+    expect(openWaFor(projectId)?.transport).toEqual(openWa("fixture-a").transport);
+    expect(openWaFor(projectB)?.transport).toEqual(openWa("fixture-b").transport);
+    expect(openWaFor(null)).toBeUndefined();
+    expect(
+      resolveAgentTools(configured, projectB).servers.map((server) => server.name),
+    ).not.toContain("tracker");
+    expect(
+      listAgentTools({
+        settings: configured,
+        projectId,
+        overrides: undefined,
+        providers: [],
+      }).mcpServers.find((server) => server.name === "openwa"),
+    ).toMatchObject({ definedBy: "project", enabled: true, availability: "always" });
+  });
 });

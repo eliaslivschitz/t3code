@@ -15,6 +15,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope, useEnvironmentSessionState } from "../../state/session";
 import { serverEnvironment } from "../../state/server";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { ProjectOpenWaMcpSection } from "./ProjectOpenWaMcpSection";
 import { ProjectPreview, ThreadPreviewLookup } from "./ProjectPreview";
 
 export function ProjectDashboardView({
@@ -83,8 +84,11 @@ export function ProjectDashboardView({
       data={presented.data}
       detailPending={connected && !result.error && presented.detailPending}
       marks={presented.marks}
-      client={client}
-      liveThreads={connected ? projectLiveThreads(shells, environmentId, project.id) : []}
+        client={client}
+        conversation={
+          <ProjectOpenWaMcpSection environmentId={environmentId} projectId={project.id} />
+        }
+        liveThreads={connected ? projectLiveThreads(shells, environmentId, project.id) : []}
       tasks={tasks}
       taskStatus={scheduled.error ?? (scheduled.data && tasks.length === 0 ? labels.noTasks : null)}
       status={result.error ? null : status}

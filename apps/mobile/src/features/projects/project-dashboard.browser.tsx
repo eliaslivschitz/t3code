@@ -79,6 +79,7 @@ window.updateProjectPage = ({ page, theme, fontSize, locale, bottomInset }, data
       }
       data={snapshot}
       renderLink={link}
+      onOpenWa={() => send({ kind: "openwa" })}
       onRefresh={() => send({ kind: "refresh" })}
       onExpandThread={(threadId) => send({ kind: "expand", threadId })}
       renderThreadPreview={(threadId) =>

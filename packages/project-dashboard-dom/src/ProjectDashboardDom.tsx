@@ -413,6 +413,13 @@ export interface ProjectDashboardDomProps {
     readonly unread: number;
     readonly lastMessage: string | null;
   } | null;
+  readonly conversation?: ReactNode;
+  readonly openWa?: {
+    readonly url: string | null;
+    readonly label: string;
+    readonly editable: boolean;
+  } | null;
+  readonly onOpenWa?: () => void;
 }
 
 export function ProjectDashboardDom({
@@ -436,6 +443,9 @@ export function ProjectDashboardDom({
   detailPending = false,
   marks,
   client = null,
+  conversation = null,
+  openWa = null,
+  onOpenWa,
 }: ProjectDashboardDomProps) {
   const [limit, setLimit] = useState(40);
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -542,6 +552,24 @@ export function ProjectDashboardDom({
           {client.lastMessage && <p dir="auto">{client.lastMessage}</p>}
         </section>
       )}
+      <section
+        className="pd-conversation"
+        data-conversation-scope="project"
+        aria-label={labels.conversation}
+      >
+        <h2>{labels.conversation}</h2>
+        {openWa && (openWa.url !== null || openWa.editable) ? (
+          <div className="pd-openwa">
+            {openWa.url !== null ? <p dir="auto">{openWa.url}</p> : null}
+            {openWa.editable ? (
+              <button type="button" onClick={onOpenWa}>
+                {openWa.label}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+        {conversation}
+      </section>
       {liveThreads && liveThreads.length > 0 && (
         <section className="pd-live">
           <h2>
