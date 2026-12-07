@@ -28,6 +28,7 @@ import {
   claimPendingTopGitSplit,
   clearTopGitPreviewHubForTests,
   listActiveTopGitIntakePreviews,
+  markTopGitIntakePreviewCancelled,
   publishTopGitIntakePreview,
   releasePendingTopGitSplit,
   subscribeTopGitIntakePreviews,
@@ -943,6 +944,12 @@ describe("topGitIntake", () => {
           failedOnce = true;
         }
         assert.strictEqual(failedOnce, true);
+        // Evict the original cancellation flag from the hub (>500 later dismissals) and prove
+        // replay still resumes the saved split plan without calling ask() and stays scoped to topic-1.
+        for (let i = 0; i < 505; i += 1) {
+          markTopGitIntakePreviewCancelled(`preview-evict-${i}`);
+        }
+        let replayAskedEngine = false;
         let seenReconcileIds: readonly string[] = [];
         const reconciled = await triageTopGitEvent({
           root: temp.root,
@@ -956,31 +963,28 @@ describe("topGitIntake", () => {
             sourceThreadId: "t-retry-routing",
             now: "2026-12-07T10:14:05Z",
           },
-          ask: async () => ({
-            engine: "jev",
-            model: "jev-latest",
-            ms: 5,
-            answers: {
-              routing: {
-                type: "choice",
-                choice: "new_task",
-                probabilities: { new_task: 0.95, chat_only: 0.05 },
-                confidence: 0.95,
+          ask: async () => {
+            replayAskedEngine = true;
+            return {
+              engine: "jev",
+              model: "jev-latest",
+              ms: 5,
+              answers: {
+                routing: {
+                  type: "choice",
+                  choice: "chat_only",
+                  probabilities: { chat_only: 0.99, new_task: 0.01 },
+                  confidence: 0.99,
+                },
+                kind: {
+                  type: "choice",
+                  choice: "technical",
+                  probabilities: { technical: 0.9, "product-decision": 0.1 },
+                  confidence: 0.9,
+                },
               },
-              kind: {
-                type: "choice",
-                choice: "technical",
-                probabilities: { technical: 0.9, "product-decision": 0.1 },
-                confidence: 0.9,
-              },
-              split: {
-                type: "choice",
-                choice: "multi_topic_split",
-                probabilities: { multi_topic_split: 0.93, single_topic: 0.07 },
-                confidence: 0.93,
-              },
-            },
-          }),
+            };
+          },
           onAutoSplit: async ({ reconcileTopicIds }) => {
             seenReconcileIds = reconcileTopicIds ? [...reconcileTopicIds] : [];
             return {
@@ -990,6 +994,7 @@ describe("topGitIntake", () => {
             };
           },
         });
+        assert.strictEqual(replayAskedEngine, false);
         assert.strictEqual(reconciled.action, "split");
         assert.deepStrictEqual(seenReconcileIds, ["topic-1"]);
       } finally {

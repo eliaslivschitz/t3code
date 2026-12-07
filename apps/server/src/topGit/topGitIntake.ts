@@ -120,16 +120,19 @@ interface StoredIntakeEntry {
 
 const MAX_DONE_QUEUE_ENTRIES = 500;
 const inFlightEventKeys = new Set<string>();
-const interruptedRoutingAttempts = new Map<string, Set<string>>();
-const pendingRoutingOutcomes = new Map<string, TopGitIntakeOutcome>();
 
-function recordBoundedMap<K, V>(map: Map<K, V>, key: K, value: V): void {
-  map.set(key, value);
-  if (map.size > MAX_DONE_QUEUE_ENTRIES) {
-    const oldest = map.keys().next().value;
-    if (oldest !== undefined) map.delete(oldest);
-  }
+interface InterruptedRoutingPlan {
+  readonly decisionId: string;
+  readonly splitConfidence: number;
+  readonly answeredQuestions: readonly TopGitIntakePreviewQuestion[];
+  readonly resolvedTopics: readonly TopGitIntakeSplitTopic[];
+  readonly attemptedTopicIds: ReadonlySet<string>;
+  readonly dismissed: boolean;
 }
+
+// Recovery state is intentionally unbounded and removed immediately once queue persistence succeeds.
+const interruptedRoutingPlans = new Map<string, InterruptedRoutingPlan>();
+const pendingRoutingOutcomes = new Map<string, TopGitIntakeOutcome>();
 
 function normalizeRepoRootKey(root: string): string {
   const resolved = NodePath.resolve(root);
@@ -503,9 +506,8 @@ export async function triageTopGitEvent(input: {
       }
       return { ...storedOutcome, previewId: scopedPreviewId };
     }
-    const existingPendingOutcome = pendingRoutingOutcomes.get(
-      makeTopGitPreviewId(root, event.sourceEventId),
-    );
+    const scopedPreviewKey = makeTopGitPreviewId(root, event.sourceEventId);
+    const existingPendingOutcome = pendingRoutingOutcomes.get(scopedPreviewKey);
     if (existingPendingOutcome !== undefined) {
       queue[event.sourceEventId] = {
         status: "done",
@@ -513,8 +515,8 @@ export async function triageTopGitEvent(input: {
         updatedAt: event.now,
       };
       writeQueue(root, queue);
-      pendingRoutingOutcomes.delete(makeTopGitPreviewId(root, event.sourceEventId));
-      interruptedRoutingAttempts.delete(makeTopGitPreviewId(root, event.sourceEventId));
+      pendingRoutingOutcomes.delete(scopedPreviewKey);
+      interruptedRoutingPlans.delete(scopedPreviewKey);
       return existingPendingOutcome;
     }
     if (inFlightEventKeys.has(flightKey)) {
@@ -538,164 +540,186 @@ export async function triageTopGitEvent(input: {
   }
 
   try {
-    const openTasks = readTopGitTaskBranches(root)
-      .filter((snap) => snap.task.state === "open" && snap.task.kind !== "release")
-      .map((snap) => snap.task);
-
-    const candidateTopics = extractCandidateSplitTopics(event.text);
-    const request = buildTriagePrompt(event, openTasks, candidateTopics);
-    const signal = input.signal ?? new AbortController().signal;
     const previewId = makeTopGitPreviewId(root, event.sourceEventId);
-    const decisionId = makeDecisionId(event.sourceEventId);
+    const savedPlan = interruptedRoutingPlans.get(previewId);
 
-    emitThreadPreview(root, event, {
-      previewId,
-      decisionId,
-      phase: "triaging",
-      requiresConfirm: false,
-      questions: [
-        {
-          id: "routing",
-          question: "Route to new task, existing task, or chat only?",
-          answer: null,
-        },
-        { id: "kind", question: "Technical auto-verify or owner decision?", answer: null },
-        ...(candidateTopics.length >= 2
-          ? [{ id: "split", question: "Split into independent threads and tasks?", answer: null }]
-          : []),
-      ],
-      topics: candidateTopics,
-      summary: "Evaluating routing and split plan...",
-    });
+    let decisionId: string;
+    let routingChoice: string;
+    let routingConfidence: number;
+    let splitChoice: string;
+    let splitConfidence: number;
+    let resolvedKind: TopGitApprovalKind;
+    let answeredQuestions: TopGitIntakePreviewQuestion[];
+    let resolvedTopics: TopGitIntakeSplitTopic[];
 
-    let decision;
-    try {
-      decision = await input.ask(request, signal);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "decision engine failed";
-      const alreadySettled = await withIntakeLock(root, async () => {
-        const latestQueue = readQueue(root);
-        const current = latestQueue[event.sourceEventId];
-        if (
-          current !== undefined &&
-          (current.status === "done" || current.status === "awaiting-confirm") &&
-          current.outcome !== undefined
-        ) {
-          return current.outcome;
-        }
-        latestQueue[event.sourceEventId] = {
-          event,
-          status: "pending-retry",
-          lastError: message,
-          updatedAt: event.now,
-        };
-        writeQueue(root, latestQueue);
-        return null;
-      });
-      if (alreadySettled !== null) {
-        return alreadySettled;
-      }
+    if (savedPlan !== undefined) {
+      decisionId = savedPlan.decisionId;
+      routingChoice = "new_task";
+      routingConfidence = savedPlan.splitConfidence;
+      splitChoice = "multi_topic_split";
+      splitConfidence = savedPlan.splitConfidence;
+      resolvedKind = savedPlan.resolvedTopics[0]?.kind ?? "product-decision";
+      answeredQuestions = [...savedPlan.answeredQuestions];
+      resolvedTopics = [...savedPlan.resolvedTopics];
+    } else {
+      const openTasks = readTopGitTaskBranches(root)
+        .filter((snap) => snap.task.state === "open" && snap.task.kind !== "release")
+        .map((snap) => snap.task);
+
+      const candidateTopics = extractCandidateSplitTopics(event.text);
+      const request = buildTriagePrompt(event, openTasks, candidateTopics);
+      const signal = input.signal ?? new AbortController().signal;
+      decisionId = makeDecisionId(event.sourceEventId);
+
       emitThreadPreview(root, event, {
         previewId,
         decisionId,
-        phase: "dismissed",
+        phase: "triaging",
         requiresConfirm: false,
-        questions: [],
-        topics: [],
-        summary: null,
+        questions: [
+          {
+            id: "routing",
+            question: "Route to new task, existing task, or chat only?",
+            answer: null,
+          },
+          { id: "kind", question: "Technical auto-verify or owner decision?", answer: null },
+          ...(candidateTopics.length >= 2
+            ? [{ id: "split", question: "Split into independent threads and tasks?", answer: null }]
+            : []),
+        ],
+        topics: candidateTopics,
+        summary: "Evaluating routing and split plan...",
       });
-      return { action: "deferred", sourceEventId: event.sourceEventId, error: message };
+
+      let decision;
+      try {
+        decision = await input.ask(request, signal);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "decision engine failed";
+        const alreadySettled = await withIntakeLock(root, async () => {
+          const latestQueue = readQueue(root);
+          const current = latestQueue[event.sourceEventId];
+          if (
+            current !== undefined &&
+            (current.status === "done" || current.status === "awaiting-confirm") &&
+            current.outcome !== undefined
+          ) {
+            return current.outcome;
+          }
+          latestQueue[event.sourceEventId] = {
+            event,
+            status: "pending-retry",
+            lastError: message,
+            updatedAt: event.now,
+          };
+          writeQueue(root, latestQueue);
+          return null;
+        });
+        if (alreadySettled !== null) {
+          return alreadySettled;
+        }
+        emitThreadPreview(root, event, {
+          previewId,
+          decisionId,
+          phase: "dismissed",
+          requiresConfirm: false,
+          questions: [],
+          topics: [],
+          summary: null,
+        });
+        return { action: "deferred", sourceEventId: event.sourceEventId, error: message };
+      }
+
+      const preCheck = await withIntakeLock(root, async () => {
+        const latestQueue = readQueue(root);
+        const already = latestQueue[event.sourceEventId];
+        if (already !== undefined && already.status === "done" && already.outcome !== undefined) {
+          return already.outcome;
+        }
+        if (
+          already !== undefined &&
+          already.status === "awaiting-confirm" &&
+          already.outcome?.action === "awaiting-confirm"
+        ) {
+          return already.outcome;
+        }
+        if (
+          isTopGitIntakePreviewCancelled(previewId) &&
+          !interruptedRoutingPlans.has(previewId) &&
+          !pendingRoutingOutcomes.has(previewId)
+        ) {
+          const cancelledOutcome: TopGitIntakeOutcome = { action: "chat-only", confidence: 0 };
+          latestQueue[event.sourceEventId] = {
+            status: "done",
+            outcome: cancelledOutcome,
+            updatedAt: event.now,
+          };
+          writeQueue(root, latestQueue);
+          return cancelledOutcome;
+        }
+        return null;
+      });
+      if (preCheck !== null) {
+        return preCheck;
+      }
+
+      const routingAnswer = decision.answers.routing;
+      const kindAnswer = decision.answers.kind;
+      const splitAnswer = decision.answers.split;
+
+      routingChoice = routingAnswer?.type === "choice" ? routingAnswer.choice : "new_task";
+      routingConfidence = routingAnswer?.type === "choice" ? routingAnswer.confidence : 0;
+      const kindChoice = kindAnswer?.type === "choice" ? kindAnswer.choice : "product-decision";
+      const kindConfidence = kindAnswer?.type === "choice" ? kindAnswer.confidence : 0;
+      splitChoice = splitAnswer?.type === "choice" ? splitAnswer.choice : "single_topic";
+      splitConfidence = splitAnswer?.type === "choice" ? splitAnswer.confidence : 0;
+
+      resolvedKind =
+        routingChoice === "new_task" &&
+        routingConfidence >= MIN_TRIAGE_CONFIDENCE &&
+        kindChoice === "technical" &&
+        kindConfidence >= MIN_TRIAGE_CONFIDENCE
+          ? "technical"
+          : "product-decision";
+
+      answeredQuestions = [
+        {
+          id: "routing",
+          question: "Route to new task, existing task, or chat only?",
+          answer: routingChoice,
+          confidence: routingConfidence,
+        },
+        {
+          id: "kind",
+          question: "Technical auto-verify or owner decision?",
+          answer: resolvedKind,
+          confidence: kindConfidence,
+        },
+        ...(candidateTopics.length >= 2
+          ? [
+              {
+                id: "split",
+                question: "Split into independent threads and tasks?",
+                answer: splitChoice,
+                confidence: splitConfidence,
+              },
+            ]
+          : []),
+      ];
+
+      resolvedTopics = candidateTopics.map((topic) => ({
+        ...topic,
+        kind: resolvedKind,
+        confidence: splitConfidence,
+      }));
     }
-
-    const preCheck = await withIntakeLock(root, async () => {
-      const latestQueue = readQueue(root);
-      const already = latestQueue[event.sourceEventId];
-      if (already !== undefined && already.status === "done" && already.outcome !== undefined) {
-        return already.outcome;
-      }
-      if (
-        already !== undefined &&
-        already.status === "awaiting-confirm" &&
-        already.outcome?.action === "awaiting-confirm"
-      ) {
-        return already.outcome;
-      }
-      if (
-        isTopGitIntakePreviewCancelled(previewId) &&
-        !interruptedRoutingAttempts.has(previewId) &&
-        !pendingRoutingOutcomes.has(previewId)
-      ) {
-        const cancelledOutcome: TopGitIntakeOutcome = { action: "chat-only", confidence: 0 };
-        latestQueue[event.sourceEventId] = {
-          status: "done",
-          outcome: cancelledOutcome,
-          updatedAt: event.now,
-        };
-        writeQueue(root, latestQueue);
-        return cancelledOutcome;
-      }
-      return null;
-    });
-    if (preCheck !== null) {
-      return preCheck;
-    }
-
-    const routingAnswer = decision.answers.routing;
-    const kindAnswer = decision.answers.kind;
-    const splitAnswer = decision.answers.split;
-
-    const routingChoice = routingAnswer?.type === "choice" ? routingAnswer.choice : "new_task";
-    const routingConfidence = routingAnswer?.type === "choice" ? routingAnswer.confidence : 0;
-    const kindChoice = kindAnswer?.type === "choice" ? kindAnswer.choice : "product-decision";
-    const kindConfidence = kindAnswer?.type === "choice" ? kindAnswer.confidence : 0;
-    const splitChoice = splitAnswer?.type === "choice" ? splitAnswer.choice : "single_topic";
-    const splitConfidence = splitAnswer?.type === "choice" ? splitAnswer.confidence : 0;
-
-    const resolvedKind: TopGitApprovalKind =
-      routingChoice === "new_task" &&
-      routingConfidence >= MIN_TRIAGE_CONFIDENCE &&
-      kindChoice === "technical" &&
-      kindConfidence >= MIN_TRIAGE_CONFIDENCE
-        ? "technical"
-        : "product-decision";
-
-    const answeredQuestions: TopGitIntakePreviewQuestion[] = [
-      {
-        id: "routing",
-        question: "Route to new task, existing task, or chat only?",
-        answer: routingChoice,
-        confidence: routingConfidence,
-      },
-      {
-        id: "kind",
-        question: "Technical auto-verify or owner decision?",
-        answer: resolvedKind,
-        confidence: kindConfidence,
-      },
-      ...(candidateTopics.length >= 2
-        ? [
-            {
-              id: "split",
-              question: "Split into independent threads and tasks?",
-              answer: splitChoice,
-              confidence: splitConfidence,
-            },
-          ]
-        : []),
-    ];
-
-    const resolvedTopics: TopGitIntakeSplitTopic[] = candidateTopics.map((topic) => ({
-      ...topic,
-      kind: resolvedKind,
-      confidence: splitConfidence,
-    }));
 
     let outcome: TopGitIntakeOutcome;
     let storedPreviewEvent: TopGitIntakePreviewEvent | undefined;
     let routingEntered = false;
-    const priorAttemptedTopics = interruptedRoutingAttempts.get(previewId);
-    const attemptedTopics = new Set<string>(priorAttemptedTopics);
-    const isCancelled = () => isTopGitIntakePreviewCancelled(previewId);
+    const attemptedTopics = new Set<string>(savedPlan?.attemptedTopicIds);
+    const isCancelled = () =>
+      (savedPlan?.dismissed ?? false) || isTopGitIntakePreviewCancelled(previewId);
     const markTopicAttempted = (topicId: string) => {
       attemptedTopics.add(topicId);
     };
@@ -703,16 +727,15 @@ export async function triageTopGitEvent(input: {
     // Run routing outside withIntakeLock so user dismissal can acquire the lock immediately.
     try {
       if (
-        routingChoice !== "chat_only" &&
-        resolvedTopics.length >= 2 &&
-        splitChoice === "multi_topic_split" &&
-        splitConfidence >= AUTO_SPLIT_CONFIDENCE
+        savedPlan !== undefined ||
+        (routingChoice !== "chat_only" &&
+          resolvedTopics.length >= 2 &&
+          splitChoice === "multi_topic_split" &&
+          splitConfidence >= AUTO_SPLIT_CONFIDENCE)
       ) {
         routingEntered = true;
         const reconcileTopicIds =
-          isCancelled() && priorAttemptedTopics !== undefined
-            ? new Set<string>(priorAttemptedTopics)
-            : undefined;
+          savedPlan?.dismissed === true ? new Set<string>(savedPlan.attemptedTopicIds) : undefined;
         emitThreadPreview(root, event, {
           previewId,
           decisionId,
@@ -948,10 +971,17 @@ export async function triageTopGitEvent(input: {
         };
       }
     } catch (error) {
-      if (routingEntered && isCancelled() && attemptedTopics.size > 0) {
-        // Keep the user's cancellation flag while remembering which topics already began launching
-        // so same-process replay reconciles only those topics and never launches dismissed ones.
-        recordBoundedMap(interruptedRoutingAttempts, previewId, new Set(attemptedTopics));
+      if (routingEntered && attemptedTopics.size > 0) {
+        // Persist the original split plan and dismissal boundary in memory so same-process replay
+        // resumes reconciliation without re-asking the decision engine or launching dismissed topics.
+        interruptedRoutingPlans.set(previewId, {
+          decisionId,
+          splitConfidence,
+          answeredQuestions: [...answeredQuestions],
+          resolvedTopics: [...resolvedTopics],
+          attemptedTopicIds: new Set(attemptedTopics),
+          dismissed: isCancelled(),
+        });
       }
       emitThreadPreview(root, event, {
         previewId,
@@ -990,14 +1020,14 @@ export async function triageTopGitEvent(input: {
         writeQueue(root, latestQueue);
         return outcome;
       });
-      interruptedRoutingAttempts.delete(previewId);
+      interruptedRoutingPlans.delete(previewId);
       pendingRoutingOutcomes.delete(previewId);
       return persisted;
     } catch (error) {
       if (routingEntered && outcome.action === "split") {
         // Preserve the completed split outcome in memory if queue persistence fails so same-process
         // replay writes the real split outcome instead of falling back to chat-only.
-        recordBoundedMap(pendingRoutingOutcomes, previewId, outcome);
+        pendingRoutingOutcomes.set(previewId, outcome);
       }
       throw error;
     }

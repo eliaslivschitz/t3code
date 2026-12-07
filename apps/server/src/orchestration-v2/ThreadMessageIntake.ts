@@ -182,6 +182,7 @@ const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGi
               } else if (isCancelled()) {
                 break;
               }
+              markTopicAttempted(topic.id);
               let topicThreadId = event.sourceThreadId;
               if (topic.targetAction === "new-thread") {
                 if (sourceShell === null) {
@@ -196,7 +197,6 @@ const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGi
                 if (workspaceStrategy.type === "worktree") {
                   usedIsolatedWorktrees = true;
                 }
-                markTopicAttempted(topic.id);
                 const launched = await runWithServices(
                   launcher.launch({
                     commandId: CommandId.make(`topgit-split:${event.sourceEventId}:${topic.id}`),
