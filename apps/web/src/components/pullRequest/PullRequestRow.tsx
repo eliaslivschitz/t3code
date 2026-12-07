@@ -1,5 +1,6 @@
 import type { PullRequestAction } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "../../contextMenuSource";
+import { resolveTopGitTitle } from "@t3tools/client-runtime/state/top-git";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { T } from "gt-react";
 import { SearchIcon } from "lucide-react";
@@ -12,6 +13,7 @@ import {
 import { memo, type RefCallback } from "react";
 
 import { cn } from "~/lib/utils";
+import { useTopGitTitleMode } from "~/state/topGit";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
 
 import { PullRequestChecksPopover } from "./PullRequestChecksPopover";
@@ -107,6 +109,8 @@ function PullRequestRowImpl({
   onCloseSweepStart?: (entry: EnvironmentPullRequestEntry, event: PointerEvent) => void;
 }) {
   const { Icon, providerName, terminology } = getSourceControlPresentationForKind(entry.provider);
+  const { mode: topGitTitleMode } = useTopGitTitleMode();
+  const displayTitle = resolveTopGitTitle(entry, topGitTitleMode);
   return (
     <div
       ref={statsRef}
@@ -157,7 +161,7 @@ function PullRequestRowImpl({
               #{entry.number}
             </span>
           }
-          title={entry.title}
+          title={displayTitle}
           signals={
             <>
               {entry.visibility === "private" ? (

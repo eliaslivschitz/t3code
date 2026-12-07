@@ -10,6 +10,7 @@ async function generateWebViewScript(
   name: string,
   stem = `${name.toLowerCase()}-stream`,
   document = false,
+  fullBleed = false,
 ) {
   const result = await build({
     configFile: false,
@@ -43,7 +44,10 @@ async function generateWebViewScript(
   if (document) {
     const css = outputs.find((out) => out.type === "asset" && out.fileName.endsWith(".css"));
     if (css?.type !== "asset") throw new Error("Project dashboard did not emit its styles.");
-    generated = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"><style>html,body{margin:0;background:var(--background);color:var(--foreground);font-family:system-ui,sans-serif}#root{box-sizing:border-box;max-width:64rem;margin:0 auto;padding:1rem}button{font:inherit}${css.source}</style></head><body><div id="root"></div><script>${chunk.code.replace(/<\/script/gi, "<\\/script")}</script></body></html>`;
+    const rootStyle = fullBleed
+      ? "html,body,#root{margin:0;padding:0;width:100%;height:100%;overflow:hidden}"
+      : "#root{box-sizing:border-box;max-width:64rem;margin:0 auto;padding:1rem}";
+    generated = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"><style>html,body{margin:0;background:var(--background);color:var(--foreground);font-family:system-ui,sans-serif}${rootStyle}button{font:inherit}${css.source}</style></head><body><div id="root"></div><script>${chunk.code.replace(/<\/script/gi, "<\\/script")}</script></body></html>`;
   }
   await NodeFSP.mkdir(root, { recursive: true });
   for (const [file, contents] of [
@@ -60,3 +64,5 @@ export const generateDeviceStreamScript = () => generateWebViewScript("devices",
 export const generatePreviewStreamScript = () => generateWebViewScript("browser", "Preview");
 export const generateProjectDashboard = () =>
   generateWebViewScript("projects", "Projects", "project-dashboard", true);
+export const generateThreadGraph = () =>
+  generateWebViewScript("top-git", "ThreadGraph", "thread-graph", true, true);

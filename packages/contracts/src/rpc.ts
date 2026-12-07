@@ -252,6 +252,18 @@ import {
   GuestShareCreateInput,
   GuestShareCreateResult,
 } from "./guestShare.ts";
+import {
+  TopGitConfirmSplitInput,
+  TopGitConfirmSplitResult,
+  TopGitGraphInput,
+  TopGitGraphOperationError,
+  TopGitGraphSnapshot,
+  TopGitIntakePreviewEvent,
+  TopGitLinkThreadsInput,
+  TopGitSubscribeIntakePreviewInput,
+  TopGitThreadEdge,
+  TopGitUnlinkThreadsInput,
+} from "./topGitGraph.ts";
 import { PullRequestReviewGuideResult } from "./pullRequestReviewGuide.ts";
 import {
   PullRequestActionInput,
@@ -770,6 +782,12 @@ export const WS_METHODS = {
   pullRequestsRequestReviewers: "pullRequests.requestReviewers",
   pullRequestsLabelCandidates: "pullRequests.labelCandidates",
   pullRequestsSetLabels: "pullRequests.setLabels",
+
+  topGitGraph: "topGit.graph",
+  topGitLinkThreads: "topGit.linkThreads",
+  topGitUnlinkThreads: "topGit.unlinkThreads",
+  topGitConfirmSplit: "topGit.confirmSplit",
+  topGitSubscribeIntakePreview: "topGit.subscribeIntakePreview",
 
   // Issue tracking methods
   issuesList: "issues.list",
@@ -2044,7 +2062,13 @@ const WsProviderMcpSignInCompleteRpc = Rpc.make(WS_METHODS.providerMcpSignInComp
 export const MemoryOverview = Schema.Struct({
   total: Schema.Number,
   peers: Schema.NullOr(Schema.Number),
-  recent: Schema.Array(Schema.Struct({ title: Schema.String, detail: Schema.String, date: Schema.NullOr(Schema.String) })),
+  recent: Schema.Array(
+    Schema.Struct({
+      title: Schema.String,
+      detail: Schema.String,
+      date: Schema.NullOr(Schema.String),
+    }),
+  ),
 });
 const WsMemoryOverviewRpc = Rpc.make(WS_METHODS.memoryOverview, {
   payload: Schema.Struct({ service: Schema.Literals(["lobu", "honcho"]) }),
@@ -2755,6 +2779,37 @@ const WsSubscribeResourceTelemetryRpc = Rpc.make(WS_METHODS.subscribeResourceTel
   stream: true,
 });
 
+const WsTopGitGraphRpc = Rpc.make(WS_METHODS.topGitGraph, {
+  payload: TopGitGraphInput,
+  success: TopGitGraphSnapshot,
+  error: Schema.Union([TopGitGraphOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsTopGitLinkThreadsRpc = Rpc.make(WS_METHODS.topGitLinkThreads, {
+  payload: TopGitLinkThreadsInput,
+  success: TopGitThreadEdge,
+  error: Schema.Union([TopGitGraphOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsTopGitUnlinkThreadsRpc = Rpc.make(WS_METHODS.topGitUnlinkThreads, {
+  payload: TopGitUnlinkThreadsInput,
+  success: Schema.Struct({ removed: Schema.Boolean }),
+  error: Schema.Union([TopGitGraphOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsTopGitConfirmSplitRpc = Rpc.make(WS_METHODS.topGitConfirmSplit, {
+  payload: TopGitConfirmSplitInput,
+  success: TopGitConfirmSplitResult,
+  error: Schema.Union([TopGitGraphOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsTopGitSubscribeIntakePreviewRpc = Rpc.make(WS_METHODS.topGitSubscribeIntakePreview, {
+  payload: TopGitSubscribeIntakePreviewInput,
+  success: TopGitIntakePreviewEvent,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
   "t3/contracts/RpcScopeAuthorization",
   { error: EnvironmentAuthorizationError },
@@ -2914,6 +2969,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsPullRequestsRequestReviewersRpc,
   WsPullRequestsLabelCandidatesRpc,
   WsPullRequestsSetLabelsRpc,
+  WsTopGitGraphRpc,
+  WsTopGitLinkThreadsRpc,
+  WsTopGitUnlinkThreadsRpc,
+  WsTopGitConfirmSplitRpc,
+  WsTopGitSubscribeIntakePreviewRpc,
   WsSourceControlLookupRepositoryRpc,
   WsSourceControlCloneRepositoryRpc,
   WsSourceControlPublishRepositoryRpc,

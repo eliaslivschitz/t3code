@@ -46,6 +46,7 @@ export const Route = createFileRoute("/_chat/pull-requests")({
   // Include every optional key as explicit undefined when invalid so raw parent search values do
   // not survive the router's search merge.
   validateSearch: (raw: Record<string, unknown>): PullRequestsSearch => ({
+    view: raw.view === "graph" ? "graph" : undefined,
     selectedUrl: searchString(raw.selectedUrl, 4096),
     involvement:
       raw.involvement === "reviewing" || raw.involvement === "authored" ? raw.involvement : "all",

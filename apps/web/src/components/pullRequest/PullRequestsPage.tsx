@@ -26,7 +26,7 @@ import type {
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { ArrowDownUpIcon, LayersIcon, Plug2Icon } from "lucide-react";
+import { ArrowDownUpIcon, LayersIcon, NetworkIcon, Plug2Icon } from "lucide-react";
 import { msg, T, useGT, useMessages, select } from "gt-react";
 
 import { m } from "~/i18n/messages";
@@ -131,6 +131,8 @@ import {
   type EnvironmentQueryTarget,
 } from "~/state/pullRequests";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { useTopGitTitleMode } from "~/state/topGit";
+import { TopGitThreadGraphPanel } from "../topGit/TopGitThreadGraphPanel";
 import { cn } from "~/lib/utils";
 import { primaryServerKeybindingsAtom, primaryServerSettingsAtom } from "~/state/server";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
@@ -1440,6 +1442,41 @@ export function PullRequestsPage() {
       }
     />
   );
+  const { mode: topGitTitleMode, toggle: toggleTopGitTitleMode } = useTopGitTitleMode();
+  const hasTopGitWordingToggle = displayGroups.some((group) =>
+    group.entries.some(
+      (entry) => entry.conciseTitle !== undefined || entry.local?.kind === "top-git",
+    ),
+  );
+  const graphEnvironmentId = scopedEnvironmentId ?? capableEnvironments[0]?.environmentId ?? null;
+  const topGitControls = (
+    <>
+      {hasTopGitWordingToggle ? (
+        <Button
+          size="sm"
+          variant="outline"
+          aria-pressed={topGitTitleMode === "concise"}
+          aria-label={
+            topGitTitleMode === "original"
+              ? gt`Showing original request wording. Click to switch to concise intent.`
+              : gt`Showing concise intent. Click to restore original request wording.`
+          }
+          onClick={toggleTopGitTitleMode}
+        >
+          {topGitTitleMode === "original" ? <T>Original wording</T> : <T>Concise intent</T>}
+        </Button>
+      ) : null}
+      <Button
+        size="sm"
+        variant="outline"
+        aria-label={gt`Open interactive WebGL thread graph`}
+        onClick={() => updateSearch({ view: "graph" })}
+      >
+        <NetworkIcon className="size-3.5" />
+        <T>Thread Graph</T>
+      </Button>
+    </>
+  );
   const columnProps = {
     refreshing,
     onRefresh: () => void refreshFromHost(),
@@ -1461,6 +1498,7 @@ export function PullRequestsPage() {
         onApply={(preferences) => updateListScope(pullRequestSavedViewPatch(preferences))}
       />
     ),
+    topGitControls,
     rightPanelControl: !pullRequestsSupported ? null : (
       <span
         aria-hidden
@@ -1616,6 +1654,18 @@ export function PullRequestsPage() {
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [keybindings]);
+
+  if (search.view === "graph") {
+    return (
+      <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
+        <TopGitThreadGraphPanel
+          environmentId={graphEnvironmentId}
+          projectId={scopedProjectId}
+          onBackToList={() => updateSearch({ view: undefined })}
+        />
+      </SidebarInset>
+    );
+  }
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">

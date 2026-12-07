@@ -1,3 +1,4 @@
+import { resolveTopGitTitle } from "@t3tools/client-runtime/state/top-git";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, PullRequestDetail, PullRequestRef } from "@t3tools/contracts";
 import { msg, T, useGT, select } from "gt-react";
@@ -7,6 +8,7 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 
 import { m } from "~/i18n/messages";
 import { pullRequestEnvironment } from "~/state/pullRequests";
+import { useTopGitTitleMode } from "~/state/topGit";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -34,6 +36,8 @@ export function PullRequestTitleEditor({
   canWriteSourceControl: boolean;
 }) {
   const update = useAtomCommand(pullRequestEnvironment.update, { reportFailure: false });
+  const { mode: topGitTitleMode, toggle: toggleTopGitTitleMode } = useTopGitTitleMode();
+  const displayTitle = resolveTopGitTitle(detail, topGitTitleMode);
   const [titleScope, setTitleScope] = useState<{
     readonly pullRequestKey: string;
     readonly text: string;
@@ -78,11 +82,21 @@ export function PullRequestTitleEditor({
         <SharedTooltipTrigger
           render={
             <h1 className="min-w-0 flex-1 truncate text-base font-semibold leading-snug">
-              {detail.title}
+              {displayTitle}
             </h1>
           }
-          label={detail.title}
+          label={displayTitle}
         />
+        {detail.conciseTitle ? (
+          <Button
+            size="xs"
+            variant="ghost"
+            aria-pressed={topGitTitleMode === "concise"}
+            onClick={toggleTopGitTitleMode}
+          >
+            {topGitTitleMode === "original" ? <T>Concise</T> : <T>Original</T>}
+          </Button>
+        ) : null}
         {canEditPullRequestChangeRequest(detail) ? (
           <PullRequestEditButton
             ref={editButtonRef}

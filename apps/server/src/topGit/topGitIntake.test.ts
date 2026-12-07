@@ -12,10 +12,18 @@ import {
   type DecisionAskFn,
 } from "./topGitDecisionClient.ts";
 import {
+  extractCandidateSplitTopics,
   listPendingTopGitIntake,
   replayPendingTopGitIntake,
   triageTopGitEvent,
 } from "./topGitIntake.ts";
+import { readTopGitThreadEdges } from "./topGitGraph.ts";
+import {
+  clearTopGitPreviewHubForTests,
+  listActiveTopGitIntakePreviews,
+  subscribeTopGitIntakePreviews,
+  takePendingTopGitSplit,
+} from "./topGitPreviewHub.ts";
 import { loadAllTopGitTasks } from "./topGitTasks.ts";
 
 function makeTempRoot() {
@@ -382,6 +390,171 @@ describe("topGitIntake", () => {
         reason: "verifier-or-bookkeeping",
       });
     } finally {
+      temp.dispose();
+    }
+  });
+
+  it("handles 4C multi-topic splits: silent auto-split >=0.85, quick-confirm 0.70-0.84, fail-closed <0.70, and ephemeral preview cleanup", async () => {
+    clearTopGitPreviewHubForTests();
+    const temp = makeTempRoot();
+    const seenPhases: string[] = [];
+    const unsubscribe = subscribeTopGitIntakePreviews((event) => {
+      seenPhases.push(`${event.sourceEventId}:${event.phase}:${event.requiresConfirm}`);
+    });
+    try {
+      const multiPrompt = [
+        "1. לבנות גרף ת'רדים ב-WebGL עם אובסידיאן וקלסטרים של Louvain",
+        "2. להוסיף פיצול אוטומטי בקומפוזר עם תצוגה מקדימה זמנית שנעלמת בסיום",
+      ].join("\n");
+
+      const extracted = extractCandidateSplitTopics(multiPrompt);
+      assert.strictEqual(extracted.length, 2);
+      assert.ok(extracted[0]?.title.includes("WebGL"));
+
+      // A. High confidence (>= 0.85): silent auto-split, emits triaging -> routing -> done, clears preview.
+      const autoSplit = await triageTopGitEvent({
+        root: temp.root,
+        event: {
+          sourceEventId: "evt-split-high",
+          origin: "thread-message",
+          text: multiPrompt,
+          projectLabel: "t3code",
+          owner: "elias",
+          sourceMessageLink: "t3-thread://t-split-1#m1",
+          sourceThreadId: "t-split-1",
+          now: "2026-12-07T10:10:00Z",
+        },
+        ask: async (req) => ({
+          engine: "jev",
+          model: "jev-latest",
+          ms: 8,
+          answers: {
+            routing: {
+              type: "choice",
+              choice: "new_task",
+              probabilities: { new_task: 0.96, chat_only: 0.04 },
+              confidence: 0.96,
+            },
+            kind: {
+              type: "choice",
+              choice: "product-decision",
+              probabilities: { "product-decision": 0.9, technical: 0.1 },
+              confidence: 0.9,
+            },
+            ...(req.questions.split
+              ? {
+                  split: {
+                    type: "choice" as const,
+                    choice: "multi_topic_split",
+                    probabilities: { multi_topic_split: 0.92, single_topic: 0.08 },
+                    confidence: 0.92,
+                  },
+                }
+              : {}),
+          },
+        }),
+      });
+      assert.strictEqual(autoSplit.action, "split");
+      if (autoSplit.action !== "split") throw new Error("expected split");
+      assert.strictEqual(autoSplit.createdTaskIds.length, 2);
+      assert.strictEqual(autoSplit.createdEdgeIds.length, 1);
+      assert.strictEqual(listActiveTopGitIntakePreviews("t-split-1").length, 0);
+      assert.ok(readTopGitThreadEdges(temp.root).some((e) => e.kind === "split_from"));
+      assert.ok(seenPhases.includes("evt-split-high:triaging:false"));
+      assert.ok(seenPhases.includes("evt-split-high:routing:false"));
+      assert.ok(seenPhases.includes("evt-split-high:done:false"));
+
+      // B. Mid confidence (0.70 - 0.84): holds ephemeral quick-confirm preview until user acts.
+      const quickConfirm = await triageTopGitEvent({
+        root: temp.root,
+        event: {
+          sourceEventId: "evt-split-mid",
+          origin: "thread-message",
+          text: multiPrompt,
+          projectLabel: "t3code",
+          owner: "elias",
+          sourceMessageLink: "t3-thread://t-split-2#m1",
+          sourceThreadId: "t-split-2",
+          now: "2026-12-07T10:11:00Z",
+        },
+        ask: async () => ({
+          engine: "jev",
+          model: "jev-latest",
+          ms: 9,
+          answers: {
+            routing: {
+              type: "choice",
+              choice: "new_task",
+              probabilities: { new_task: 0.9, chat_only: 0.1 },
+              confidence: 0.9,
+            },
+            kind: {
+              type: "choice",
+              choice: "technical",
+              probabilities: { technical: 0.88, "product-decision": 0.12 },
+              confidence: 0.88,
+            },
+            split: {
+              type: "choice",
+              choice: "multi_topic_split",
+              probabilities: { multi_topic_split: 0.78, single_topic: 0.22 },
+              confidence: 0.78,
+            },
+          },
+        }),
+      });
+      assert.strictEqual(quickConfirm.action, "awaiting-confirm");
+      if (quickConfirm.action !== "awaiting-confirm") throw new Error("expected awaiting-confirm");
+      const active = listActiveTopGitIntakePreviews("t-split-2");
+      assert.strictEqual(active.length, 1);
+      assert.strictEqual(active[0]?.requiresConfirm, true);
+      assert.strictEqual(active[0]?.questions.length, 3);
+      assert.ok(takePendingTopGitSplit(quickConfirm.previewId) !== undefined);
+
+      // C. Low confidence (< 0.70): fails closed without splitting and cleans up preview.
+      const lowSplit = await triageTopGitEvent({
+        root: temp.root,
+        event: {
+          sourceEventId: "evt-split-low",
+          origin: "thread-message",
+          text: multiPrompt,
+          projectLabel: "t3code",
+          owner: "elias",
+          sourceMessageLink: "t3-thread://t-split-3#m1",
+          sourceThreadId: "t-split-3",
+          now: "2026-12-07T10:12:00Z",
+        },
+        ask: async () => ({
+          engine: "jev",
+          model: "jev-latest",
+          ms: 7,
+          answers: {
+            routing: {
+              type: "choice",
+              choice: "new_task",
+              probabilities: { new_task: 0.9, chat_only: 0.1 },
+              confidence: 0.9,
+            },
+            kind: {
+              type: "choice",
+              choice: "technical",
+              probabilities: { technical: 0.9, "product-decision": 0.1 },
+              confidence: 0.9,
+            },
+            split: {
+              type: "choice",
+              choice: "multi_topic_split",
+              probabilities: { multi_topic_split: 0.55, single_topic: 0.45 },
+              confidence: 0.55,
+            },
+          },
+        }),
+      });
+      assert.strictEqual(lowSplit.action, "created");
+      assert.strictEqual(listActiveTopGitIntakePreviews("t-split-3").length, 0);
+    } finally {
+      unsubscribe();
+      clearTopGitPreviewHubForTests();
       temp.dispose();
     }
   });

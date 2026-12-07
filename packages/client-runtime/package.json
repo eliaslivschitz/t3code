@@ -702,6 +702,10 @@
     "./pull-request-references": {
       "types": "./src/pullRequestReferences.ts",
       "default": "./src/pullRequestReferences.ts"
+    },
+    "./state/top-git": {
+      "types": "./src/state/topGit.ts",
+      "default": "./src/state/topGit.ts"
     }
   },
   "scripts": {

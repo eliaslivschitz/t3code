@@ -1,3 +1,4 @@
+import { resolveTopGitTitle } from "@t3tools/client-runtime/state/top-git";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { useGT, useMessages, select } from "gt-react-native";
@@ -32,6 +33,7 @@ import {
   pullRequestStatus,
 } from "./pullRequestStatus";
 import { PullRequestGlyph } from "./pullRequestGlyphs";
+import { useTopGitTitleMode } from "../../state/topGit";
 
 /** A label as list rows show it: small, tinted by its color, truncating. */
 export function ListRowLabel(props: {
@@ -65,6 +67,8 @@ export const PullRequestListRow = memo(
     readonly onAction: (item: EnvironmentPullRequestListEntry, action: string) => void;
   }) {
     const { item } = props;
+    const { mode: topGitTitleMode } = useTopGitTitleMode();
+    const displayTitle = resolveTopGitTitle(item, topGitTitleMode);
     const foreground = props.selected
       ? selectedThreadRowColors.foregroundClassName
       : props.sidebar
@@ -124,7 +128,7 @@ export const PullRequestListRow = memo(
                   other: "Pull request",
                 },
               )} ${{ number: item.number }}`,
-              item.title,
+              displayTitle,
               status.label,
               item.visibility === "private" ? gt`Private` : null,
               conflict ? conflict.label.toLowerCase() : null,
@@ -215,7 +219,7 @@ export const PullRequestListRow = memo(
                 numberOfLines={2}
                 ellipsizeMode="tail"
               >
-                {item.title}
+                {displayTitle}
               </Text>
               <View className="flex-row items-center gap-1.5">
                 <View className="min-w-0 flex-1 flex-row items-center gap-1">

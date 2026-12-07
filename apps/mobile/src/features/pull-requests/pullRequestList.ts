@@ -202,6 +202,7 @@ export function pullRequestListRowsAreEqual(
       previous.repository === next.repository &&
       previous.number === next.number &&
       previous.title === next.title &&
+      previous.conciseTitle === next.conciseTitle &&
       previous.url === next.url &&
       previous.state === next.state &&
       previous.visibility === next.visibility &&

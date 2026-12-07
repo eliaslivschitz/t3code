@@ -214,6 +214,7 @@ import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as ManagedProviders from "./policy/managedProviders.ts";
 import * as ServerSettings from "./serverSettings.ts";
+import * as TopGitGraphService from "./topGit/topGitGraphService.ts";
 import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecrets.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
@@ -3218,6 +3219,33 @@ export const layerWsRpc = (
           withPullRequestViewer(input, pullRequests.labelCandidates(input)),
         [WS_METHODS.pullRequestsSetLabels]: (input) =>
           withPullRequestViewer(input, pullRequests.setLabels(input)),
+        [WS_METHODS.topGitGraph]: (input) =>
+          TopGitGraphService.getTopGitGraph(input).pipe(
+            Effect.provideService(ServerSettings.ServerSettingsService, serverSettings),
+            Effect.provideService(ProjectStore.ProjectStoreV2, projectStore),
+            Effect.provideService(
+              ThreadManagementService.ThreadManagementService,
+              threadManagement,
+            ),
+          ),
+        [WS_METHODS.topGitLinkThreads]: (input) =>
+          TopGitGraphService.linkTopGitGraphThreads(input).pipe(
+            Effect.provideService(ServerSettings.ServerSettingsService, serverSettings),
+          ),
+        [WS_METHODS.topGitUnlinkThreads]: (input) =>
+          TopGitGraphService.unlinkTopGitGraphThreads(input).pipe(
+            Effect.provideService(ServerSettings.ServerSettingsService, serverSettings),
+          ),
+        [WS_METHODS.topGitConfirmSplit]: (input) =>
+          TopGitGraphService.confirmTopGitIntakeSplit(input).pipe(
+            Effect.provideService(
+              ThreadManagementService.ThreadManagementService,
+              threadManagement,
+            ),
+            Effect.provideService(ThreadLaunchService.ThreadLaunchService, threadLaunch),
+          ),
+        [WS_METHODS.topGitSubscribeIntakePreview]: (input) =>
+          TopGitGraphService.subscribeTopGitIntakePreviewStream(input),
         [WS_METHODS.sourceControlLookupRepository]: (input) =>
           sourceControlRepositories.lookupRepository(input),
         [WS_METHODS.sourceControlCloneRepository]: (input) =>

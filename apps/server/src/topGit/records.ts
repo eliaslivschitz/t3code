@@ -55,6 +55,8 @@ export interface TopGitUpdateRecord {
   /** Display only. The key is `id`, not this number. */
   readonly number: number;
   readonly title: string;
+  /** Optional concise distillation of the user's original wording. */
+  readonly conciseTitle?: string;
   /** Human-readable project or topic label shown in PR rows. */
   readonly projectLabel?: string;
   readonly approvalKind?: TopGitApprovalKind;
@@ -126,7 +128,10 @@ export interface TopGitTaskVerdict {
 export interface TopGitTaskRecord {
   readonly id: string;
   readonly number: number;
+  /** Preserved verbatim wording in the user's own language (default display). */
   readonly title: string;
+  /** Optional concise intent summary shown when the user toggles Concise mode. */
+  readonly conciseTitle?: string;
   readonly projectLabel: string;
   readonly kind: TopGitApprovalKind;
   readonly state: "open" | "closed" | "merged";
@@ -136,6 +141,9 @@ export interface TopGitTaskRecord {
   readonly sourceMessageLink: string;
   readonly sourceThreadId: string | null;
   readonly sourceEventId?: string;
+  readonly decisionId?: string;
+  readonly worktreePath?: string;
+  readonly baseRef?: string;
   readonly executingThreadIds: readonly string[];
   readonly touchedPaths: readonly string[];
   readonly relatedTasks: readonly TopGitRelatedTask[];
@@ -148,4 +156,23 @@ export interface TopGitTaskRecord {
   readonly diffStats: TopGitDiffCounts;
   readonly approval?: TopGitTaskApproval;
   readonly frozenComparison?: TopGitFrozenComparison;
+}
+
+export type TopGitThreadEdgeKind =
+  | "related_to"
+  | "split_from"
+  | "feeds_spec"
+  | "blocks"
+  | "supersedes";
+
+/** Explicit typed relationship between two T3 threads, persisted at `graph/edges/<id>.json`. */
+export interface TopGitThreadEdgeRecord {
+  readonly id: string;
+  readonly sourceThreadId: string;
+  readonly targetThreadId: string;
+  readonly kind: TopGitThreadEdgeKind;
+  readonly reason?: string;
+  readonly decisionId?: string;
+  readonly confidence?: number;
+  readonly createdAt: string;
 }

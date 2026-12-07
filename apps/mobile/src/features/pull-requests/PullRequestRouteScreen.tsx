@@ -13,7 +13,9 @@ import {
 } from "@t3tools/shared/pullRequestAnchor";
 import { T, useGT, useMessages, Var, plural, part, select } from "gt-react-native";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { resolveTopGitTitle } from "@t3tools/client-runtime/state/top-git";
 import { Chip } from "../../components/ui/Chip";
+import { useTopGitTitleMode } from "../../state/topGit";
 import { pullRequestTabOffset } from "./pullRequestTabScroll";
 import { guideFocusedRows, type GuideDiffFocus } from "./guide/guideDiffFocus";
 import { PullRequestGuideContent } from "./guide/PullRequestGuideScreen";
@@ -214,6 +216,31 @@ function usePullRequestActivityRows(params: PullRequestParams, filter: ActivityF
   };
 }
 
+function PullRequestOverviewTitle(props: {
+  readonly pr: PullRequestDetail | PullRequestListEntry | PullRequestSummary;
+}) {
+  const gt = useGT();
+  const { mode, toggle } = useTopGitTitleMode();
+  const displayTitle = resolveTopGitTitle(props.pr, mode);
+  return (
+    <View className="gap-1.5">
+      <Text selectable className="text-xl font-t3-bold leading-7">
+        {displayTitle}
+      </Text>
+      {props.pr.conciseTitle ? (
+        <View className="flex-row items-center">
+          <Chip
+            size="small"
+            selected={mode === "concise"}
+            label={mode === "original" ? gt`Original wording` : gt`Concise intent`}
+            onPress={toggle}
+          />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 function PullRequestIdentity(props: {
   readonly pr: PullRequestDetail | PullRequestListEntry | PullRequestSummary;
   readonly params: PullRequestParams;
@@ -258,9 +285,7 @@ function PullRequestIdentity(props: {
           <View className="h-3 w-12 rounded bg-subtle-strong" />
         )}
       </View>
-      <Text selectable className="text-xl font-t3-bold leading-7">
-        {pr.title}
-      </Text>
+      <PullRequestOverviewTitle pr={pr} />
       <View className="flex-row items-center gap-2">
         <PullRequestAvatar actor={pr.author ?? null} size={20} />
         <Text className="min-w-0 flex-1 text-xs font-t3-medium" numberOfLines={1}>

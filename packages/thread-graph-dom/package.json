@@ -1,0 +1,26 @@
+{
+  "name": "@t3tools/thread-graph-dom",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/ThreadGraphDom.tsx",
+    "./model": "./src/graphModel.ts",
+    "./style.css": "./src/style.css"
+  },
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "test": "vp test run"
+  },
+  "dependencies": {
+    "@t3tools/contracts": "workspace:*",
+    "graphology": "^0.26.0",
+    "graphology-communities-louvain": "^2.0.2",
+    "graphology-layout-forceatlas2": "^0.10.1",
+    "react": "catalog:",
+    "sigma": "^3.0.2"
+  },
+  "devDependencies": {
+    "@types/react": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

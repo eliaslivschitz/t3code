@@ -50,6 +50,7 @@ import {
 } from "./topGitRepository.ts";
 import {
   appendTopGitOutcome,
+  deriveConciseTopGitTitle,
   loadAllTopGitTasks,
   mergeTopGitTask,
   recordTopGitVerdict,
@@ -385,6 +386,7 @@ function summarizeUpdate(
   const counts = scopedDiffCounts(root, head.revisionSha, update, scopePaths);
   const { createdAt, updatedAt } = scopedTimestamps(root, update, scopePaths, fallbackStamp);
   const local = { kind: "top-git" as const, repoId, updateId: update.id };
+  const conciseTitle = deriveConciseTopGitTitle(update.title, update.conciseTitle);
   const entry: PullRequestListEntry = {
     provider: providerKind,
     host: TOP_GIT_HOST,
@@ -393,6 +395,7 @@ function summarizeUpdate(
     repository: repositoryLabel,
     number: update.number,
     title: update.title,
+    ...(conciseTitle ? { conciseTitle } : {}),
     author,
     headBranch: branch,
     baseBranch: branch,
@@ -415,6 +418,7 @@ function summarizeUpdate(
     repository: repositoryLabel,
     number: update.number,
     title: update.title,
+    ...(conciseTitle ? { conciseTitle } : {}),
     state: update.state,
     isDraft: false,
     headBranch: branch,
@@ -431,6 +435,7 @@ function summarizeUpdate(
     repository: repositoryLabel,
     number: update.number,
     title: update.title,
+    ...(conciseTitle ? { conciseTitle } : {}),
     author,
     state: update.state,
     isDraft: false,
@@ -474,6 +479,7 @@ function hydrateUpdateDetail(
     repository: repositoryLabel,
     number: update.number,
     title: update.title,
+    ...(item.entry.conciseTitle ? { conciseTitle: item.entry.conciseTitle } : {}),
     body: `Linked ${update.linkedRequestIds.join(", ")}`,
     author,
     state: update.state,
@@ -794,6 +800,7 @@ function presentTaskEntry(
   const author = { login: task.owner || "top-git", name: null, avatarUrl: null };
   const labels = approvalKindLabels(task.kind);
   const local = { kind: "top-git" as const, repoId, updateId: task.id };
+  const conciseTitle = deriveConciseTopGitTitle(task.title, task.conciseTitle);
   const entry: PullRequestListEntry = {
     provider: providerKind,
     host: TOP_GIT_HOST,
@@ -802,6 +809,7 @@ function presentTaskEntry(
     repository: task.projectLabel,
     number: task.number,
     title: task.title,
+    ...(conciseTitle ? { conciseTitle } : {}),
     author,
     headBranch: task.branch,
     baseBranch: task.baseBranch,
@@ -823,6 +831,7 @@ function presentTaskEntry(
     repository: task.projectLabel,
     number: task.number,
     title: task.title,
+    ...(conciseTitle ? { conciseTitle } : {}),
     state: task.state,
     isDraft: false,
     headBranch: task.branch,
@@ -839,6 +848,7 @@ function presentTaskEntry(
     repository: task.projectLabel,
     number: task.number,
     title: task.title,
+    ...(conciseTitle ? { conciseTitle } : {}),
     author,
     state: task.state,
     isDraft: false,
@@ -893,6 +903,7 @@ function hydrateTaskDetail(
     repository: task.projectLabel,
     number: task.number,
     title: task.title,
+    ...(basePresented.entry.conciseTitle ? { conciseTitle: basePresented.entry.conciseTitle } : {}),
     body: presentTaskBody(root, loaded),
     author,
     state: task.state,

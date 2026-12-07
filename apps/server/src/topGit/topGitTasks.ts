@@ -325,9 +325,41 @@ function computeHumanDiffStats(
   return { additions, deletions, changedFiles };
 }
 
+export function deriveConciseTopGitTitle(
+  originalTitle: string,
+  explicit?: string,
+): string | undefined {
+  const cleanedExplicit = explicit?.trim();
+  const normalizedOriginal = originalTitle.trim().replace(/\s+/g, " ");
+  if (cleanedExplicit !== undefined && cleanedExplicit.length > 0) {
+    return cleanedExplicit;
+  }
+  if (normalizedOriginal.length === 0) {
+    return undefined;
+  }
+  // Strip common conversational lead-ins in English and Hebrew without losing the core intent.
+  const stripped = normalizedOriginal
+    .replace(
+      /^(?:please\s+|can you\s+|could you\s+|i want(?: to)?\s+|we need(?: to)?\s+|let's\s+|תוכל\s+|אפשר\s+|אני רוצה\s+|צריך\s+|בוא\s+|תעשה\s+|תבנה\s+)/i,
+      "",
+    )
+    .trim();
+  const candidate = stripped.length >= 6 ? stripped : normalizedOriginal;
+  if (candidate.length <= 52) {
+    return candidate !== normalizedOriginal ? candidate : undefined;
+  }
+  const firstClause = candidate.split(/[.!?;:\n]/)[0]?.trim() ?? candidate;
+  const shortened =
+    firstClause.length >= 10 && firstClause.length <= 56
+      ? firstClause
+      : `${candidate.slice(0, 52).trimEnd()}...`;
+  return shortened !== normalizedOriginal ? shortened : undefined;
+}
+
 export function createTopGitTask(input: {
   readonly root: string;
   readonly title: string;
+  readonly conciseTitle?: string;
   readonly requestText: string;
   readonly projectLabel: string;
   readonly kind: TopGitApprovalKind;
@@ -335,6 +367,9 @@ export function createTopGitTask(input: {
   readonly sourceMessageLink: string;
   readonly sourceThreadId: string | null;
   readonly sourceEventId?: string;
+  readonly decisionId?: string;
+  readonly worktreePath?: string;
+  readonly baseRef?: string;
   readonly executingThreadIds?: readonly string[];
   readonly touchedPaths?: readonly string[];
   readonly relatedTasks?: readonly TopGitRelatedTask[];
@@ -392,10 +427,13 @@ export function createTopGitTask(input: {
     ...(input.testedSha ? { testedSha: input.testedSha } : {}),
   });
 
+  const conciseTitle = deriveConciseTopGitTitle(input.title, input.conciseTitle);
+
   const task: TopGitTaskRecord = {
     id,
     number,
     title: input.title,
+    ...(conciseTitle ? { conciseTitle } : {}),
     projectLabel: input.projectLabel.trim() || "Top Git",
     kind: input.kind,
     state: "open",
@@ -405,6 +443,9 @@ export function createTopGitTask(input: {
     sourceMessageLink: input.sourceMessageLink,
     sourceThreadId: input.sourceThreadId,
     ...(input.sourceEventId ? { sourceEventId: input.sourceEventId } : {}),
+    ...(input.decisionId ? { decisionId: input.decisionId } : {}),
+    ...(input.worktreePath ? { worktreePath: input.worktreePath } : {}),
+    ...(input.baseRef ? { baseRef: input.baseRef } : {}),
     executingThreadIds,
     touchedPaths,
     relatedTasks,
@@ -424,6 +465,7 @@ export function createTopGitTask(input: {
   const trailers = [
     `Task-Id: ${id}`,
     ...(input.sourceThreadId ? [`Thread-Id: ${input.sourceThreadId}`] : []),
+    ...(input.decisionId ? [`Decision-Id: ${input.decisionId}`] : []),
     ...(input.sourceMessageLink ? [`Source-Message: ${input.sourceMessageLink}`] : []),
   ];
   const message = `${input.title}\n\n${trailers.join("\n")}`;

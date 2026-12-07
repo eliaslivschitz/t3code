@@ -1,0 +1,339 @@
+.tg-root {
+  --tg-bg: var(--background, #0d0f14);
+  --tg-surface: var(--card, #141821);
+  --tg-surface-muted: var(--muted, #1b2130);
+  --tg-border: var(--border, rgba(255, 255, 255, 0.1));
+  --tg-fg: var(--foreground, #eef1f7);
+  --tg-fg-muted: var(--muted-foreground, #98a2b3);
+  --tg-accent: var(--primary, #6366f1);
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 420px;
+  background: var(--tg-bg);
+  color: var(--tg-fg);
+  font-family: inherit;
+  position: relative;
+  overflow: hidden;
+}
+
+.tg-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--tg-border);
+  background: var(--tg-surface);
+  z-index: 3;
+}
+
+.tg-search {
+  flex: 1 1 180px;
+  min-width: 140px;
+  max-width: 300px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--tg-border);
+  background: var(--tg-bg);
+  color: var(--tg-fg);
+  font-size: 12px;
+  outline: none;
+}
+
+.tg-search:focus {
+  border-color: var(--tg-accent);
+}
+
+.tg-pill-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.tg-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--tg-border);
+  background: transparent;
+  color: var(--tg-fg-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.tg-pill:hover {
+  color: var(--tg-fg);
+  background: var(--tg-surface-muted);
+}
+
+.tg-pill[data-active="true"] {
+  color: var(--tg-fg);
+  background: var(--tg-surface-muted);
+  border-color: var(--tg-accent);
+}
+
+.tg-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.tg-spacer {
+  flex: 1 1 auto;
+}
+
+.tg-stage-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.tg-canvas-host {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.tg-sigma-container {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.tg-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--tg-fg-muted);
+  font-size: 13px;
+  padding: 24px;
+  text-align: center;
+}
+
+.tg-clusters-bar {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: calc(100% - 140px);
+  z-index: 2;
+  pointer-events: none;
+}
+
+.tg-clusters-bar > button {
+  pointer-events: auto;
+  background: color-mix(in srgb, var(--tg-surface) 90%, transparent);
+  backdrop-filter: blur(8px);
+}
+
+.tg-zoom-controls {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  gap: 4px;
+  z-index: 2;
+}
+
+.tg-icon-btn {
+  height: 28px;
+  min-width: 28px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--tg-border);
+  background: color-mix(in srgb, var(--tg-surface) 92%, transparent);
+  color: var(--tg-fg);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.tg-icon-btn:hover {
+  background: var(--tg-surface-muted);
+}
+
+.tg-drawer {
+  width: 340px;
+  max-width: 88vw;
+  border-left: 1px solid var(--tg-border);
+  background: var(--tg-surface);
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  z-index: 4;
+}
+
+@media (max-width: 720px) {
+  .tg-drawer {
+    position: absolute;
+    inset-inline-end: 0;
+    inset-block: 0;
+    box-shadow: -8px 0 24px rgba(0, 0, 0, 0.35);
+  }
+}
+
+.tg-drawer-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--tg-border);
+}
+
+.tg-drawer-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.tg-drawer-sub {
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--tg-fg-muted);
+}
+
+.tg-section {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--tg-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tg-section-title {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--tg-fg-muted);
+}
+
+.tg-kv {
+  display: grid;
+  grid-template-columns: 78px minmax(0, 1fr);
+  gap: 4px 8px;
+  font-size: 12px;
+}
+
+.tg-kv-label {
+  color: var(--tg-fg-muted);
+}
+
+.tg-kv-val {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.tg-card {
+  border: 1px solid var(--tg-border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--tg-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tg-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tg-link-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--tg-fg);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: start;
+  cursor: pointer;
+}
+
+.tg-link-btn:hover {
+  text-decoration: underline;
+}
+
+.tg-primary-btn {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 7px;
+  border: 1px solid var(--tg-accent);
+  background: var(--tg-accent);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.tg-primary-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.tg-secondary-btn {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--tg-border);
+  background: transparent;
+  color: var(--tg-fg);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.tg-secondary-btn:hover {
+  background: var(--tg-surface-muted);
+}
+
+.tg-select,
+.tg-input {
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--tg-border);
+  background: var(--tg-bg);
+  color: var(--tg-fg);
+  font-size: 12px;
+}
+
+.tg-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--tg-border);
+  font-size: 10px;
+  color: var(--tg-fg-muted);
+}
+
+.tg-muted {
+  font-size: 12px;
+  color: var(--tg-fg-muted);
+  line-height: 1.4;
+}

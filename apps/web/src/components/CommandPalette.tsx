@@ -1829,6 +1829,19 @@ function OpenCommandPaletteDialog(props: {
         await navigate({ to: "/pull-requests", search: readPullRequestListPreferences() });
       },
     });
+    actionItems.push({
+      kind: "action",
+      value: "action:top-git-thread-graph",
+      searchTerms: ["graph", "thread graph", "obsidian", "topgit", "connections", "links"],
+      title: gt`Open thread graph`,
+      icon: <PullRequestGlyph.link className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({
+          to: "/pull-requests",
+          search: { ...readPullRequestListPreferences(), view: "graph" },
+        });
+      },
+    });
   }
 
   if (

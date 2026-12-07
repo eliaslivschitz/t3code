@@ -3,18 +3,37 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import {
+  ThreadId,
+  type TopGitIntakePreviewQuestion,
+  type TopGitIntakeSplitTopic,
+} from "@t3tools/contracts";
+
 import { gitOptional } from "./git.ts";
 import type { TopGitApprovalKind } from "./records.ts";
 import type { DecisionAskFn, DecisionQuestion } from "./topGitDecisionClient.ts";
+import { linkTopGitThreads } from "./topGitGraph.ts";
+import { publishTopGitIntakePreview, registerPendingTopGitSplit } from "./topGitPreviewHub.ts";
 import { ensureTopGitRepository, readTopGitTaskBranches } from "./topGitRepository.ts";
-import { appendTopGitOutcome, createTopGitTask, type LoadedTopGitTask } from "./topGitTasks.ts";
+import {
+  appendTopGitOutcome,
+  createTopGitTask,
+  deriveConciseTopGitTitle,
+  type LoadedTopGitTask,
+} from "./topGitTasks.ts";
 
 /**
- * Minimum confidence required to auto-classify as `chat_only`, `attach:<id>`, or `technical`.
- * Below this threshold, intake fails closed: actionable text opens a task held as `product-decision`
- * (waiting for owner approval, never auto-merged).
+ * Minimum confidence required to auto-classify as `chat_only`, `attach:<id>`, `technical`,
+ * or to propose a quick-confirm multi-topic split. Below this threshold, intake fails closed.
  */
 export const MIN_TRIAGE_CONFIDENCE = 0.7;
+
+/**
+ * High-confidence threshold for silent automatic multi-topic splitting without waiting for confirmation.
+ * Between `MIN_TRIAGE_CONFIDENCE` (0.70) and `AUTO_SPLIT_CONFIDENCE` (0.85), intake shows a
+ * temporary quick-confirm preview inside the thread.
+ */
+export const AUTO_SPLIT_CONFIDENCE = 0.85;
 
 export type TopGitIntakeOrigin = "thread-message" | "external-task" | "user-feedback";
 
@@ -33,6 +52,23 @@ export interface TopGitIntakeEvent {
   readonly now: string;
 }
 
+export interface TopGitAutoSplitInput {
+  readonly root: string;
+  readonly event: TopGitIntakeEvent;
+  readonly decisionId: string;
+  readonly topics: readonly TopGitIntakeSplitTopic[];
+}
+
+export interface TopGitAutoSplitResult {
+  readonly createdThreadIds: readonly string[];
+  readonly createdTaskIds: readonly string[];
+  readonly createdEdgeIds: readonly string[];
+}
+
+export type TopGitAutoSplitHandler = (
+  input: TopGitAutoSplitInput,
+) => Promise<TopGitAutoSplitResult>;
+
 export type TopGitIntakeOutcome =
   | { readonly action: "ignored"; readonly reason: "verifier-or-bookkeeping" | "empty-text" }
   | { readonly action: "chat-only"; readonly confidence: number }
@@ -41,8 +77,29 @@ export type TopGitIntakeOutcome =
       readonly taskId: string;
       readonly number: number;
       readonly kind: TopGitApprovalKind;
+      readonly decisionId?: string;
     }
-  | { readonly action: "attached"; readonly taskId: string; readonly number: number }
+  | {
+      readonly action: "attached";
+      readonly taskId: string;
+      readonly number: number;
+      readonly decisionId?: string;
+    }
+  | {
+      readonly action: "split";
+      readonly decisionId: string;
+      readonly confidence: number;
+      readonly createdThreadIds: readonly string[];
+      readonly createdTaskIds: readonly string[];
+      readonly createdEdgeIds: readonly string[];
+    }
+  | {
+      readonly action: "awaiting-confirm";
+      readonly previewId: string;
+      readonly decisionId: string;
+      readonly confidence: number;
+      readonly topics: readonly TopGitIntakeSplitTopic[];
+    }
   | { readonly action: "deferred"; readonly sourceEventId: string; readonly error: string };
 
 interface StoredIntakeEntry {
@@ -96,6 +153,7 @@ function isAutomatedVerifierThread(threadId: string | null): boolean {
   if (threadId === null || threadId.trim().length === 0) return false;
   return threadId.startsWith("thread:delegated-task:");
 }
+
 function writeQueue(root: string, queue: Readonly<Record<string, StoredIntakeEntry>>): void {
   ensureTopGitRepository(root);
   const filePath = intakeQueuePath(root);
@@ -112,6 +170,75 @@ function deriveTitle(event: TopGitIntakeEvent): string {
   return firstLine.length > 96 ? `${firstLine.slice(0, 93)}...` : firstLine;
 }
 
+function trimTopicTitle(segment: string): string {
+  const firstLine = segment.trim().split(/\r?\n/)[0]?.trim() ?? segment.trim();
+  return firstLine.length > 96 ? `${firstLine.slice(0, 93)}...` : firstLine;
+}
+
+/**
+ * Extracts candidate independent sub-topics from a multi-item user message while preserving
+ * each item's original wording in the user's language. Returns empty when the prompt is a single topic.
+ */
+export function extractCandidateSplitTopics(
+  text: string,
+  defaultKind: TopGitApprovalKind = "product-decision",
+): readonly TopGitIntakeSplitTopic[] {
+  const trimmed = text.trim();
+  if (trimmed.length < 32) return [];
+
+  let segments: string[] = [];
+
+  // 1. Numbered or bulleted list lines (`1. ...`, `- ...`, `* ...`).
+  const lines = trimmed.split(/\r?\n/).map((line) => line.trim());
+  const bulletLines = lines
+    .filter((line) => /^(?:\d+[.)]|[-*•])\s+\S/.test(line))
+    .map((line) => line.replace(/^(?:\d+[.)]|[-*•])\s+/, "").trim())
+    .filter((line) => line.length >= 12);
+  if (bulletLines.length >= 2) {
+    segments = bulletLines;
+  }
+
+  // 2. Multi-paragraph requests separated by blank lines.
+  if (segments.length < 2) {
+    const paragraphs = trimmed
+      .split(/\r?\n\s*\r?\n/)
+      .map((part) => part.trim())
+      .filter((part) => part.length >= 18);
+    if (paragraphs.length >= 2) {
+      segments = paragraphs;
+    }
+  }
+
+  // 3. Explicit multi-topic transitions in Hebrew or English.
+  if (segments.length < 2) {
+    const splitByMarker = trimmed
+      .split(
+        /(?:^|\n|[.!?;]\s+)(?:בנוסף[,:\s]+|וגם\s+בנפרד[,:\s]+|also[,:\s]+|separately[,:\s]+|on another note[,:\s]+)/i,
+      )
+      .map((part) => part.trim())
+      .filter((part) => part.length >= 18);
+    if (splitByMarker.length >= 2) {
+      segments = splitByMarker;
+    }
+  }
+
+  if (segments.length < 2) return [];
+
+  return segments.slice(0, 4).map((excerpt, index) => {
+    const title = trimTopicTitle(excerpt);
+    const conciseTitle = deriveConciseTopGitTitle(title);
+    return {
+      id: `topic-${index + 1}`,
+      title,
+      ...(conciseTitle ? { conciseTitle } : {}),
+      excerpt,
+      kind: defaultKind,
+      targetAction: index === 0 ? "stay" : "new-thread",
+      confidence: 0,
+    };
+  });
+}
+
 function buildTriagePrompt(
   event: TopGitIntakeEvent,
   openTasks: readonly {
@@ -121,6 +248,7 @@ function buildTriagePrompt(
     readonly executingThreadIds: readonly string[];
     readonly touchedPaths: readonly string[];
   }[],
+  candidateTopics: readonly TopGitIntakeSplitTopic[],
 ): { readonly state: string; readonly questions: Readonly<Record<string, DecisionQuestion>> } {
   const openLines =
     openTasks.length === 0
@@ -140,6 +268,13 @@ function buildTriagePrompt(
     "",
     "Incoming message:",
     event.text.trim(),
+    ...(candidateTopics.length >= 2
+      ? [
+          "",
+          "Detected candidate sub-topics:",
+          ...candidateTopics.map((topic, idx) => `${idx + 1}. ${topic.title}`),
+        ]
+      : []),
     "",
     "Currently open Top Git tasks:",
     ...openLines,
@@ -174,18 +309,69 @@ function buildTriagePrompt(
           "UI/UX behavior, product design decision, visual preference, or ambiguous requirement that requires owner approval.",
       },
     },
+    ...(candidateTopics.length >= 2
+      ? {
+          split: {
+            type: "choice" as const,
+            instructions:
+              "Decide whether this message contains genuinely independent workstreams that should be split into separate threads and Top Git tasks.",
+            criteria: {
+              single_topic:
+                "All items belong to one cohesive task or sequential steps of the same workstream.",
+              multi_topic_split:
+                "Contains two or more independent tasks or workstreams that should run in parallel threads.",
+            },
+          },
+        }
+      : {}),
   };
   return { state, questions };
 }
 
+function makeDecisionId(sourceEventId: string): string {
+  const digest = NodeCrypto.createHash("sha256").update(sourceEventId).digest("hex").slice(0, 12);
+  return `dec-${digest}`;
+}
+
+function emitThreadPreview(
+  event: TopGitIntakeEvent,
+  payload: {
+    readonly previewId: string;
+    readonly decisionId: string;
+    readonly phase: "triaging" | "awaiting-confirm" | "routing" | "done" | "dismissed";
+    readonly requiresConfirm: boolean;
+    readonly confidence?: number;
+    readonly questions: readonly TopGitIntakePreviewQuestion[];
+    readonly topics: readonly TopGitIntakeSplitTopic[];
+    readonly summary: string | null;
+  },
+): void {
+  if (event.sourceThreadId === null || event.sourceThreadId.trim().length === 0) return;
+  publishTopGitIntakePreview({
+    previewId: payload.previewId,
+    threadId: ThreadId.make(event.sourceThreadId),
+    sourceEventId: event.sourceEventId,
+    phase: payload.phase,
+    decisionId: payload.decisionId,
+    ...(payload.confidence !== undefined ? { confidence: payload.confidence } : {}),
+    requiresConfirm: payload.requiresConfirm,
+    questions: [...payload.questions],
+    topics: [...payload.topics],
+    summary: payload.summary,
+    updatedAt: event.now,
+  });
+}
+
 /**
  * Durably persists an incoming event, triages it via the BB Decision Engine `decide` contract,
- * and creates or attaches a Top Git task branch. Safe against retries, offline failures, and verifier loops.
+ * emits live ephemeral routing previews (never persisted in thread transcripts), and creates,
+ * attaches, or splits Top Git task branches.
  */
 export async function triageTopGitEvent(input: {
   readonly root: string;
   readonly event: TopGitIntakeEvent;
   readonly ask: DecisionAskFn;
+  readonly onAutoSplit?: TopGitAutoSplitHandler;
   readonly signal?: AbortSignal;
 }): Promise<TopGitIntakeOutcome> {
   const { root, event } = input;
@@ -219,14 +405,42 @@ export async function triageTopGitEvent(input: {
     .filter((snap) => snap.task.state === "open" && snap.task.kind !== "release")
     .map((snap) => snap.task);
 
-  const request = buildTriagePrompt(event, openTasks);
+  const candidateTopics = extractCandidateSplitTopics(event.text);
+  const request = buildTriagePrompt(event, openTasks, candidateTopics);
   const signal = input.signal ?? new AbortController().signal;
+  const previewId = `preview-${event.sourceEventId}`;
+  const decisionId = makeDecisionId(event.sourceEventId);
+
+  emitThreadPreview(event, {
+    previewId,
+    decisionId,
+    phase: "triaging",
+    requiresConfirm: false,
+    questions: [
+      { id: "routing", question: "Route to new task, existing task, or chat only?", answer: null },
+      { id: "kind", question: "Technical auto-verify or owner decision?", answer: null },
+      ...(candidateTopics.length >= 2
+        ? [{ id: "split", question: "Split into independent threads and tasks?", answer: null }]
+        : []),
+    ],
+    topics: candidateTopics,
+    summary: "Evaluating routing and split plan...",
+  });
 
   let decision;
   try {
     decision = await input.ask(request, signal);
   } catch (error) {
     const message = error instanceof Error ? error.message : "decision engine failed";
+    emitThreadPreview(event, {
+      previewId,
+      decisionId,
+      phase: "dismissed",
+      requiresConfirm: false,
+      questions: [],
+      topics: [],
+      summary: null,
+    });
     await withIntakeLock(root, async () => {
       const latestQueue = readQueue(root);
       latestQueue[event.sourceEventId] = {
@@ -249,13 +463,190 @@ export async function triageTopGitEvent(input: {
 
     const routingAnswer = decision.answers.routing;
     const kindAnswer = decision.answers.kind;
+    const splitAnswer = decision.answers.split;
+
     const routingChoice = routingAnswer?.type === "choice" ? routingAnswer.choice : "new_task";
     const routingConfidence = routingAnswer?.type === "choice" ? routingAnswer.confidence : 0;
     const kindChoice = kindAnswer?.type === "choice" ? kindAnswer.choice : "product-decision";
     const kindConfidence = kindAnswer?.type === "choice" ? kindAnswer.confidence : 0;
+    const splitChoice = splitAnswer?.type === "choice" ? splitAnswer.choice : "single_topic";
+    const splitConfidence = splitAnswer?.type === "choice" ? splitAnswer.confidence : 0;
+
+    const resolvedKind: TopGitApprovalKind =
+      routingChoice === "new_task" &&
+      routingConfidence >= MIN_TRIAGE_CONFIDENCE &&
+      kindChoice === "technical" &&
+      kindConfidence >= MIN_TRIAGE_CONFIDENCE
+        ? "technical"
+        : "product-decision";
+
+    const answeredQuestions: TopGitIntakePreviewQuestion[] = [
+      {
+        id: "routing",
+        question: "Route to new task, existing task, or chat only?",
+        answer: routingChoice,
+        confidence: routingConfidence,
+      },
+      {
+        id: "kind",
+        question: "Technical auto-verify or owner decision?",
+        answer: resolvedKind,
+        confidence: kindConfidence,
+      },
+      ...(candidateTopics.length >= 2
+        ? [
+            {
+              id: "split",
+              question: "Split into independent threads and tasks?",
+              answer: splitChoice,
+              confidence: splitConfidence,
+            },
+          ]
+        : []),
+    ];
+
+    const resolvedTopics: TopGitIntakeSplitTopic[] = candidateTopics.map((topic) => ({
+      ...topic,
+      kind: resolvedKind,
+      confidence: splitConfidence,
+    }));
 
     let outcome: TopGitIntakeOutcome;
-    if (routingChoice === "chat_only" && routingConfidence >= MIN_TRIAGE_CONFIDENCE) {
+
+    if (
+      routingChoice !== "chat_only" &&
+      resolvedTopics.length >= 2 &&
+      splitChoice === "multi_topic_split" &&
+      splitConfidence >= AUTO_SPLIT_CONFIDENCE
+    ) {
+      // High-confidence silent automatic split (>= 0.85).
+      emitThreadPreview(event, {
+        previewId,
+        decisionId,
+        phase: "routing",
+        requiresConfirm: false,
+        confidence: splitConfidence,
+        questions: answeredQuestions,
+        topics: resolvedTopics,
+        summary: "High-confidence split detected. Routing topics now...",
+      });
+
+      let splitResult: TopGitAutoSplitResult;
+      if (input.onAutoSplit !== undefined) {
+        splitResult = await input.onAutoSplit({
+          root,
+          event,
+          decisionId,
+          topics: resolvedTopics,
+        });
+      } else {
+        const createdTaskIds: string[] = [];
+        const createdThreadIds: string[] = [];
+        const createdEdgeIds: string[] = [];
+        for (const topic of resolvedTopics) {
+          const created = createTopGitTask({
+            root,
+            title: topic.title,
+            ...(topic.conciseTitle ? { conciseTitle: topic.conciseTitle } : {}),
+            requestText: topic.excerpt,
+            projectLabel: event.projectLabel,
+            kind: topic.kind,
+            owner: event.owner,
+            sourceMessageLink: event.sourceMessageLink,
+            sourceThreadId: event.sourceThreadId,
+            sourceEventId: `${event.sourceEventId}:${topic.id}`,
+            decisionId,
+            executingThreadIds: event.sourceThreadId ? [event.sourceThreadId] : [],
+            ...(event.touchedPaths ? { touchedPaths: event.touchedPaths } : {}),
+            ...(event.bottomGitRoot ? { bottomGitRoot: event.bottomGitRoot } : {}),
+            now: event.now,
+          });
+          createdTaskIds.push(created.task.id);
+        }
+        if (event.sourceThreadId && createdTaskIds.length >= 2) {
+          const edge = linkTopGitThreads({
+            root,
+            sourceThreadId: `${event.sourceThreadId}:${resolvedTopics[1]!.id}`,
+            targetThreadId: event.sourceThreadId,
+            kind: "split_from",
+            reason: `Auto-split (${Math.round(splitConfidence * 100)}% confidence)`,
+            decisionId,
+            confidence: splitConfidence,
+            now: event.now,
+          });
+          createdEdgeIds.push(edge.id);
+        }
+        splitResult = { createdThreadIds, createdTaskIds, createdEdgeIds };
+      }
+
+      emitThreadPreview(event, {
+        previewId,
+        decisionId,
+        phase: "done",
+        requiresConfirm: false,
+        confidence: splitConfidence,
+        questions: answeredQuestions,
+        topics: resolvedTopics,
+        summary: null,
+      });
+
+      outcome = {
+        action: "split",
+        decisionId,
+        confidence: splitConfidence,
+        createdThreadIds: splitResult.createdThreadIds,
+        createdTaskIds: splitResult.createdTaskIds,
+        createdEdgeIds: splitResult.createdEdgeIds,
+      };
+    } else if (
+      routingChoice !== "chat_only" &&
+      resolvedTopics.length >= 2 &&
+      splitChoice === "multi_topic_split" &&
+      splitConfidence >= MIN_TRIAGE_CONFIDENCE &&
+      event.sourceThreadId !== null
+    ) {
+      // Mid-confidence quick-confirm band (0.70 - 0.84): hold ephemeral preview until user clicks.
+      registerPendingTopGitSplit({
+        previewId,
+        threadId: event.sourceThreadId,
+        sourceEventId: event.sourceEventId,
+        root,
+        projectLabel: event.projectLabel,
+        owner: event.owner,
+        sourceMessageLink: event.sourceMessageLink,
+        decisionId,
+        originalText: event.text,
+        topics: resolvedTopics,
+        createdAt: event.now,
+      });
+      emitThreadPreview(event, {
+        previewId,
+        decisionId,
+        phase: "awaiting-confirm",
+        requiresConfirm: true,
+        confidence: splitConfidence,
+        questions: answeredQuestions,
+        topics: resolvedTopics,
+        summary: "Multiple independent topics detected. Confirm split or keep together?",
+      });
+      outcome = {
+        action: "awaiting-confirm",
+        previewId,
+        decisionId,
+        confidence: splitConfidence,
+        topics: resolvedTopics,
+      };
+    } else if (routingChoice === "chat_only" && routingConfidence >= MIN_TRIAGE_CONFIDENCE) {
+      emitThreadPreview(event, {
+        previewId,
+        decisionId,
+        phase: "done",
+        requiresConfirm: false,
+        confidence: routingConfidence,
+        questions: answeredQuestions,
+        topics: [],
+        summary: null,
+      });
       outcome = { action: "chat-only", confidence: routingConfidence };
     } else if (routingChoice.startsWith("attach:") && routingConfidence >= MIN_TRIAGE_CONFIDENCE) {
       const targetTaskId = routingChoice.slice("attach:".length);
@@ -277,6 +668,7 @@ export async function triageTopGitEvent(input: {
           action: "attached",
           taskId: attached.task.id,
           number: attached.task.number,
+          decisionId,
         };
       } catch {
         // Target task closed, merged, or disappeared: fail closed into a new owner-reviewed task.
@@ -290,6 +682,7 @@ export async function triageTopGitEvent(input: {
           sourceMessageLink: event.sourceMessageLink,
           sourceThreadId: event.sourceThreadId,
           sourceEventId: event.sourceEventId,
+          decisionId,
           executingThreadIds: event.sourceThreadId ? [event.sourceThreadId] : [],
           relatedTasks: [{ taskId: targetTaskId, reason: "Follow-up after task closed or merged" }],
           ...(event.touchedPaths ? { touchedPaths: event.touchedPaths } : {}),
@@ -301,17 +694,20 @@ export async function triageTopGitEvent(input: {
           taskId: fallback.task.id,
           number: fallback.task.number,
           kind: fallback.task.kind,
+          decisionId,
         };
       }
+      emitThreadPreview(event, {
+        previewId,
+        decisionId,
+        phase: "done",
+        requiresConfirm: false,
+        confidence: routingConfidence,
+        questions: answeredQuestions,
+        topics: [],
+        summary: null,
+      });
     } else {
-      // Fail closed: technical auto-classification requires BOTH routing and kind confidence >= MIN_TRIAGE_CONFIDENCE.
-      const resolvedKind: TopGitApprovalKind =
-        routingChoice === "new_task" &&
-        routingConfidence >= MIN_TRIAGE_CONFIDENCE &&
-        kindChoice === "technical" &&
-        kindConfidence >= MIN_TRIAGE_CONFIDENCE
-          ? "technical"
-          : "product-decision";
       const created: LoadedTopGitTask = createTopGitTask({
         root,
         title: deriveTitle(event),
@@ -322,16 +718,28 @@ export async function triageTopGitEvent(input: {
         sourceMessageLink: event.sourceMessageLink,
         sourceThreadId: event.sourceThreadId,
         sourceEventId: event.sourceEventId,
+        decisionId,
         executingThreadIds: event.sourceThreadId ? [event.sourceThreadId] : [],
         ...(event.touchedPaths ? { touchedPaths: event.touchedPaths } : {}),
         ...(event.bottomGitRoot ? { bottomGitRoot: event.bottomGitRoot } : {}),
         now: event.now,
+      });
+      emitThreadPreview(event, {
+        previewId,
+        decisionId,
+        phase: "done",
+        requiresConfirm: false,
+        confidence: routingConfidence,
+        questions: answeredQuestions,
+        topics: [],
+        summary: null,
       });
       outcome = {
         action: "created",
         taskId: created.task.id,
         number: created.task.number,
         kind: created.task.kind,
+        decisionId,
       };
     }
 
@@ -349,6 +757,7 @@ export async function triageTopGitEvent(input: {
 export async function replayPendingTopGitIntake(input: {
   readonly root: string;
   readonly ask: DecisionAskFn;
+  readonly onAutoSplit?: TopGitAutoSplitHandler;
   readonly signal?: AbortSignal;
 }): Promise<readonly { readonly sourceEventId: string; readonly outcome: TopGitIntakeOutcome }[]> {
   const queue = readQueue(input.root);
@@ -360,6 +769,7 @@ export async function replayPendingTopGitIntake(input: {
       root: input.root,
       event: entry.event,
       ask: input.ask,
+      ...(input.onAutoSplit ? { onAutoSplit: input.onAutoSplit } : {}),
       ...(input.signal ? { signal: input.signal } : {}),
     });
     results.push({ sourceEventId: entry.event.sourceEventId, outcome });

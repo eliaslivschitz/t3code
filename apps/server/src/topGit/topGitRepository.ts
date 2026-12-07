@@ -11,6 +11,7 @@ import type {
   TopGitRequestRecord,
   TopGitTaskRecord,
   TopGitTaskVerdict,
+  TopGitThreadEdgeRecord,
   TopGitUpdateRecord,
 } from "./records.ts";
 
@@ -96,10 +97,15 @@ function buildTreeWithFiles(input: {
   readonly root: string;
   readonly baseTreeOrCommit: string | null;
   readonly files: readonly TopGitFileWrite[];
+  readonly deletedPaths?: readonly string[];
 }): string {
   return withTempIndex((env) => {
     if (input.baseTreeOrCommit !== null) {
       git(input.root, ["read-tree", input.baseTreeOrCommit], { env });
+    }
+    for (const deletedPath of input.deletedPaths ?? []) {
+      const normalizedPath = deletedPath.replaceAll("\\", "/").replace(/^\/+/, "");
+      gitRaw(input.root, ["update-index", "--force-remove", "--", normalizedPath], { env });
     }
     for (const file of input.files) {
       const normalizedPath = file.path.replaceAll("\\", "/").replace(/^\/+/, "");
@@ -143,6 +149,7 @@ export function commitTopGitFiles(input: {
   readonly expectedOldSha: string | null;
   readonly baseSha?: string | null;
   readonly files: readonly TopGitFileWrite[];
+  readonly deletedPaths?: readonly string[];
   readonly author?: TopGitAuthor;
   readonly message: string;
   readonly extraParents?: readonly string[];
@@ -154,6 +161,7 @@ export function commitTopGitFiles(input: {
     root: input.root,
     baseTreeOrCommit: parentSha,
     files: input.files,
+    ...(input.deletedPaths ? { deletedPaths: input.deletedPaths } : {}),
   });
   const parents = [...(parentSha !== null ? [parentSha] : []), ...(input.extraParents ?? [])];
   const commitArgs = ["commit-tree", treeOid, ...parents.flatMap((parent) => ["-p", parent])];
@@ -286,6 +294,7 @@ export interface TopGitHead {
   readonly requests: readonly TopGitRequestRecord[];
   readonly updates: readonly TopGitUpdateRecord[];
   readonly mergedTasks: readonly TopGitTaskRecord[];
+  readonly graphEdges: readonly TopGitThreadEdgeRecord[];
 }
 
 export function readTopGitHead(root: string): TopGitHead {
@@ -305,6 +314,7 @@ export function readTopGitHead(root: string): TopGitHead {
       requests: [],
       updates: [],
       mergedTasks: [],
+      graphEdges: [],
     };
   }
   const files = git(root, ["ls-tree", "-r", "--name-only", revisionSha])
@@ -319,7 +329,16 @@ export function readTopGitHead(root: string): TopGitHead {
   const mergedTasks = files
     .filter((name) => /^tasks\/[^/]+\/task\.json$/.test(name))
     .map((name) => parseJson<TopGitTaskRecord>(root, name, revisionSha));
-  return { revisionSha, baseRef, baseBranch, requests, updates, mergedTasks };
+  const graphEdges = files
+    .filter((name) => name.startsWith("graph/edges/") && name.endsWith(".json"))
+    .flatMap((name) => {
+      try {
+        return [parseJson<TopGitThreadEdgeRecord>(root, name, revisionSha)];
+      } catch {
+        return [];
+      }
+    });
+  return { revisionSha, baseRef, baseBranch, requests, updates, mergedTasks, graphEdges };
 }
 
 export interface TopGitBranchTaskSnapshot {
