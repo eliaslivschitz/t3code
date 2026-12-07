@@ -24,7 +24,8 @@ import {
 import { pipe } from "effect/Function";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { liteEnvironmentId, liteThreadId } from "./features/connection/lite";
-import { isPlusFold, isPlusFoldCoverDisplay, usePlusFoldCover } from "./features/layout/plus-fold";
+import { PlusFoldCoverObserver } from "./native/PlusFoldCoverObserver";
+import { isPlusFold } from "./features/layout/plus-fold";
 import { ThreadRouteScreen } from "./features/threads/ThreadRouteScreen";
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 
@@ -217,7 +218,7 @@ const CoverNavigation = createStaticNavigation(
   }),
 );
 
-function handleNavigationStateChange(state: NavigationState | undefined): void {
+function handleNavigationStateChange(state: NavigationState | undefined, cover: boolean): void {
   recordWorkspaceSelections(state);
   presentPendingIncomingShare();
   resolvePendingNewTaskPromptLink(state);
@@ -225,16 +226,15 @@ function handleNavigationStateChange(state: NavigationState | undefined): void {
   if (!state) return;
   // A launch that opens another route has no Home rows for the splash to wait for.
   if (state.routes[state.index]?.name !== "Home") settleLaunchSplashHomeRows();
-  if (!isPlusFoldCoverDisplay())
-    setAgentNotificationPathname(workspaceLocationFromState(state).pathname);
+  if (!cover) setAgentNotificationPathname(workspaceLocationFromState(state).pathname);
   recordAppShortcutNavigationState(state);
   pruneNewTaskFlowStates(state);
   pruneNewTaskBranchCheckouts(state);
   pruneIncomingShareImports(state);
 }
 
-function handleNavigationReady(): void {
-  handleNavigationStateChange(rootNavigationRef.getRootState());
+function handleNavigationReady(cover: boolean): void {
+  handleNavigationStateChange(rootNavigationRef.getRootState(), cover);
   flushRootNavigationQueue();
 }
 
@@ -332,9 +332,7 @@ export default function App() {
 function AppContent() {
   const { themeAppearance } = useAppearancePreferences();
   const navigationTheme = useMobileNavigationTheme();
-  const cover = usePlusFoldCover();
-  const [openedWorkspace, setOpenedWorkspace] = useState(!cover);
-  if (!cover && !openedWorkspace) setOpenedWorkspace(true);
+  const [cover, setCover] = useState(false);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resume queued notification navigation when Activity reconnects the workspace ref
   useEffect(() => {
@@ -360,6 +358,7 @@ function AppContent() {
 
   return (
     <>
+      <PlusFoldCoverObserver onChange={setCover} />
       <SplashScreenCoordinator />
       <QuickActionsLanguage />
       <SubscriptionUsageCoordinator />
@@ -376,17 +375,15 @@ function AppContent() {
             {/* native-stack needs the theme's dark flag to select dark native headers. */}
             <GlobalVoiceInputControl>
               <NativeLayoutMetricsProvider>
-                {openedWorkspace && (
-                  <Activity mode={cover ? "hidden" : "visible"}>
-                    <Navigation
-                      ref={attachRootNavigation}
-                      linking={appLinking}
-                      onReady={handleNavigationReady}
-                      theme={navigationTheme}
-                      onStateChange={handleNavigationStateChange}
-                    />
-                  </Activity>
-                )}
+                <Activity mode={cover ? "hidden" : "visible"}>
+                  <Navigation
+                    ref={attachRootNavigation}
+                    linking={appLinking}
+                    onReady={() => handleNavigationReady(cover)}
+                    theme={navigationTheme}
+                    onStateChange={(state) => handleNavigationStateChange(state, cover)}
+                  />
+                </Activity>
                 {cover && <CoverNavigation theme={navigationTheme} />}
                 <Dialog.Host />
                 <ThreadArrangementHost />
