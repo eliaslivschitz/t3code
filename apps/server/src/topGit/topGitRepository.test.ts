@@ -23,6 +23,7 @@ describe("topGitRepository", () => {
         requests: fixture.requests,
         update,
       });
+      NodeFS.mkdirSync(NodePath.join(fixture.top, "requests"), { recursive: true });
       NodeFS.writeFileSync(NodePath.join(fixture.top, "requests", "REQ-1.json"), "dirty\n");
       const head = readTopGitHead(fixture.top);
       assert.strictEqual(head.revisionSha, written.revisionSha);

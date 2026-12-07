@@ -1,0 +1,755 @@
+// @effect-diagnostics nodeBuiltinImport:off - local Top Git task branch engine.
+import { gitOptional, gitRaw } from "./git.ts";
+import type {
+  TopGitApprovalKind,
+  TopGitDiffCounts,
+  TopGitOutcomeStatus,
+  TopGitRelatedTask,
+  TopGitTaskRecord,
+  TopGitTaskVerdict,
+} from "./records.ts";
+import {
+  commitTopGitFiles,
+  defaultBaseBranch,
+  defaultBaseRef,
+  ensureTopGitRepository,
+  mergeTopGitBranch,
+  readTopGitHead,
+  readTopGitTaskBranches,
+  readTopGitVerdicts,
+  resolveRef,
+  TopGitRevisionError,
+  writeTopGitVerdict,
+  type TopGitBranchTaskSnapshot,
+} from "./topGitRepository.ts";
+import { TopGitBlockedError, TopGitUnavailableError } from "./errors.ts";
+
+const EMPTY_TREE_SHA = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+function sanitizeSegment(raw: string): string {
+  const cleaned = raw.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+  return cleaned.length > 0 ? cleaned.slice(0, 64) : "turn";
+}
+
+function dedupeStrings(values: readonly string[]): readonly string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of values) {
+    const trimmed = raw.trim();
+    if (trimmed.length === 0 || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+  }
+  return out;
+}
+
+function countLines(text: string): number {
+  if (text.length === 0) return 0;
+  return text
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .filter((line, idx, arr) => idx < arr.length - 1 || line.length > 0).length;
+}
+
+function ensureBaseBranchExists(
+  root: string,
+  now: string,
+): {
+  readonly baseRef: string;
+  readonly baseBranch: string;
+  readonly baseSha: string;
+} {
+  ensureTopGitRepository(root);
+  const baseRef = defaultBaseRef(root);
+  const baseBranch = defaultBaseBranch(root);
+  const existing = resolveRef(root, baseRef);
+  if (existing !== null) {
+    return { baseRef, baseBranch, baseSha: existing };
+  }
+  const init = commitTopGitFiles({
+    root,
+    ref: baseRef,
+    expectedOldSha: null,
+    files: [],
+    message: "Initialize Top Git repository",
+    date: now,
+  });
+  return { baseRef, baseBranch, baseSha: init.revisionSha };
+}
+
+export interface LoadedTopGitTask {
+  readonly task: TopGitTaskRecord;
+  readonly headSha: string;
+  readonly ref: string | null;
+  readonly verdict: TopGitTaskVerdict | null;
+}
+
+export function loadAllTopGitTasks(root: string): readonly LoadedTopGitTask[] {
+  const head = readTopGitHead(root);
+  const verdicts = readTopGitVerdicts(root);
+  const byId = new Map<string, LoadedTopGitTask>();
+  for (const merged of head.mergedTasks) {
+    byId.set(merged.id, {
+      task: merged,
+      headSha: merged.frozenComparison?.headSha ?? merged.approval?.mergeSha ?? head.revisionSha,
+      ref: null,
+      verdict: verdicts[merged.id] ?? null,
+    });
+  }
+  for (const branchSnap of readTopGitTaskBranches(root)) {
+    byId.set(branchSnap.task.id, {
+      task: branchSnap.task,
+      headSha: branchSnap.headSha,
+      ref: branchSnap.ref,
+      verdict: verdicts[branchSnap.task.id] ?? null,
+    });
+  }
+  return [...byId.values()].toSorted((a, b) => a.task.number - b.task.number);
+}
+
+function nextPullRequestNumber(root: string): number {
+  const head = readTopGitHead(root);
+  const branches = readTopGitTaskBranches(root);
+  let maxNumber = 0;
+  for (const update of head.updates) {
+    if (update.number > maxNumber) maxNumber = update.number;
+  }
+  for (const task of head.mergedTasks) {
+    if (task.number > maxNumber) maxNumber = task.number;
+  }
+  for (const snap of branches) {
+    if (snap.task.number > maxNumber) maxNumber = snap.task.number;
+  }
+  return maxNumber + 1;
+}
+
+export function computeOverlappingTasks(input: {
+  readonly projectLabel: string;
+  readonly touchedPaths: readonly string[];
+  readonly existingOpen: readonly TopGitBranchTaskSnapshot[];
+  readonly excludeTaskId?: string;
+}): readonly TopGitRelatedTask[] {
+  const normalizedPaths = new Set(
+    input.touchedPaths.map((p) => p.replaceAll("\\", "/").toLowerCase()),
+  );
+  const links: TopGitRelatedTask[] = [];
+  for (const snap of input.existingOpen) {
+    if (snap.task.state !== "open" || snap.task.id === input.excludeTaskId) continue;
+    const otherPaths = snap.task.touchedPaths.map((p) => p.replaceAll("\\", "/").toLowerCase());
+    const shared = otherPaths.filter((p) => normalizedPaths.has(p));
+    if (shared.length > 0) {
+      const sample = shared.slice(0, 3).join(", ");
+      links.push({
+        taskId: snap.task.id,
+        reason: `Also touches ${sample}`,
+      });
+    }
+  }
+  return links;
+}
+
+function renderRequestMarkdown(input: {
+  readonly id: string;
+  readonly title: string;
+  readonly projectLabel: string;
+  readonly kind: TopGitApprovalKind;
+  readonly owner: string;
+  readonly sourceMessageLink: string;
+  readonly executingThreadIds: readonly string[];
+  readonly relatedTasks: readonly TopGitRelatedTask[];
+  readonly requestText: string;
+  readonly includedTaskIds?: readonly string[];
+  readonly excludedTaskReasons?: readonly { readonly taskId: string; readonly reason: string }[];
+  readonly testedSha?: string;
+}): string {
+  const lines: string[] = [
+    `# ${input.title}`,
+    "",
+    `- **Task:** ${input.id}`,
+    `- **Project:** ${input.projectLabel}`,
+    `- **Type:** ${input.kind}`,
+    `- **Owner:** ${input.owner}`,
+    ...(input.sourceMessageLink.trim().length > 0
+      ? [`- **Source:** ${input.sourceMessageLink.trim()}`]
+      : []),
+    ...(input.executingThreadIds.length > 0
+      ? [`- **Working threads:** ${input.executingThreadIds.join(", ")}`]
+      : []),
+    ...(input.testedSha ? [`- **Candidate commit:** ${input.testedSha.slice(0, 12)}`] : []),
+    "",
+    "## Request",
+    "",
+    input.requestText.trim(),
+  ];
+  if (input.includedTaskIds && input.includedTaskIds.length > 0) {
+    lines.push("", "## Included Tasks", "");
+    for (const taskId of input.includedTaskIds) {
+      lines.push(`- ${taskId}`);
+    }
+  }
+  if (input.excludedTaskReasons && input.excludedTaskReasons.length > 0) {
+    lines.push("", "## Excluded Tasks", "");
+    for (const item of input.excludedTaskReasons) {
+      lines.push(`- ${item.taskId}: ${item.reason}`);
+    }
+  }
+  if (input.relatedTasks.length > 0) {
+    lines.push("", "## Related Tasks", "");
+    for (const rel of input.relatedTasks) {
+      lines.push(`- **${rel.taskId}:** ${rel.reason}`);
+    }
+  }
+  lines.push("");
+  return lines.join("\n");
+}
+
+function renderOutcomeMarkdown(input: {
+  readonly authorName: string;
+  readonly threadId: string | null;
+  readonly turnId: string;
+  readonly status: TopGitOutcomeStatus;
+  readonly summary: string;
+  readonly sourceMessageLink?: string;
+  readonly testedSha?: string;
+  readonly touchedPaths?: readonly string[];
+}): string {
+  const lines: string[] = [
+    `# Outcome (${input.status}): ${input.authorName}`,
+    "",
+    `- **Status:** ${input.status}`,
+    ...(input.threadId ? [`- **Thread:** ${input.threadId}`] : []),
+    `- **Turn:** ${input.turnId}`,
+    ...(input.sourceMessageLink ? [`- **Source:** ${input.sourceMessageLink}`] : []),
+    ...(input.testedSha ? [`- **Bottom Git SHA:** ${input.testedSha.slice(0, 12)}`] : []),
+    ...(input.touchedPaths && input.touchedPaths.length > 0
+      ? [`- **Touched areas:** ${input.touchedPaths.join(", ")}`]
+      : []),
+    "",
+    "## Summary",
+    "",
+    input.summary.trim(),
+    "",
+  ];
+  return lines.join("\n");
+}
+
+function computeHumanDiffStats(
+  root: string,
+  baseSha: string,
+  headSha: string,
+  taskId: string,
+): TopGitDiffCounts {
+  const numstat =
+    gitOptional(root, [
+      "diff",
+      "--numstat",
+      "--no-ext-diff",
+      baseSha,
+      headSha,
+      "--",
+      `tasks/${taskId}/request.md`,
+      `tasks/${taskId}/outcomes`,
+    ]) ?? "";
+  let additions = 0;
+  let deletions = 0;
+  let changedFiles = 0;
+  for (const line of numstat.split(/\r?\n/)) {
+    if (line.length === 0) continue;
+    const [addedRaw, deletedRaw] = line.split("\t");
+    const added = Number.parseInt(addedRaw ?? "0", 10);
+    const deleted = Number.parseInt(deletedRaw ?? "0", 10);
+    if (!Number.isNaN(added)) additions += added;
+    if (!Number.isNaN(deleted)) deletions += deleted;
+    changedFiles += 1;
+  }
+  return { additions, deletions, changedFiles };
+}
+
+export function createTopGitTask(input: {
+  readonly root: string;
+  readonly title: string;
+  readonly requestText: string;
+  readonly projectLabel: string;
+  readonly kind: TopGitApprovalKind;
+  readonly owner: string;
+  readonly sourceMessageLink: string;
+  readonly sourceThreadId: string | null;
+  readonly sourceEventId?: string;
+  readonly executingThreadIds?: readonly string[];
+  readonly touchedPaths?: readonly string[];
+  readonly relatedTasks?: readonly TopGitRelatedTask[];
+  readonly bottomGitRoot?: string;
+  readonly testedSha?: string;
+  readonly includedTaskIds?: readonly string[];
+  readonly excludedTaskReasons?: readonly { readonly taskId: string; readonly reason: string }[];
+  readonly now: string;
+}): LoadedTopGitTask {
+  const { baseBranch, baseSha } = ensureBaseBranchExists(input.root, input.now);
+
+  if (input.sourceEventId !== undefined && input.sourceEventId.trim().length > 0) {
+    const existing = loadAllTopGitTasks(input.root).find(
+      (item) => item.task.sourceEventId === input.sourceEventId,
+    );
+    if (existing !== undefined) {
+      return existing;
+    }
+  }
+
+  const number = nextPullRequestNumber(input.root);
+  const prefix = input.kind === "release" ? "R" : "T";
+  const id = `${prefix}-${number}`;
+  const branch = input.kind === "release" ? `release/${id}` : `task/${id}`;
+  const ref = `refs/heads/${branch}`;
+  const executingThreadIds = dedupeStrings(input.executingThreadIds ?? []);
+  const touchedPaths = dedupeStrings(input.touchedPaths ?? []);
+  const openBranches = readTopGitTaskBranches(input.root);
+  const autoLinks = computeOverlappingTasks({
+    projectLabel: input.projectLabel,
+    touchedPaths,
+    existingOpen: openBranches,
+    excludeTaskId: id,
+  });
+  const relatedMap = new Map<string, TopGitRelatedTask>();
+  for (const link of [...(input.relatedTasks ?? []), ...autoLinks]) {
+    if (link.taskId !== id && !relatedMap.has(link.taskId)) {
+      relatedMap.set(link.taskId, link);
+    }
+  }
+  const relatedTasks = [...relatedMap.values()];
+
+  const requestMd = renderRequestMarkdown({
+    id,
+    title: input.title,
+    projectLabel: input.projectLabel,
+    kind: input.kind,
+    owner: input.owner,
+    sourceMessageLink: input.sourceMessageLink,
+    executingThreadIds,
+    relatedTasks,
+    requestText: input.requestText,
+    ...(input.includedTaskIds ? { includedTaskIds: input.includedTaskIds } : {}),
+    ...(input.excludedTaskReasons ? { excludedTaskReasons: input.excludedTaskReasons } : {}),
+    ...(input.testedSha ? { testedSha: input.testedSha } : {}),
+  });
+
+  const task: TopGitTaskRecord = {
+    id,
+    number,
+    title: input.title,
+    projectLabel: input.projectLabel.trim() || "Top Git",
+    kind: input.kind,
+    state: "open",
+    owner: input.owner.trim() || "elias",
+    branch,
+    baseBranch,
+    sourceMessageLink: input.sourceMessageLink,
+    sourceThreadId: input.sourceThreadId,
+    ...(input.sourceEventId ? { sourceEventId: input.sourceEventId } : {}),
+    executingThreadIds,
+    touchedPaths,
+    relatedTasks,
+    ...(input.bottomGitRoot ? { bottomGitRoot: input.bottomGitRoot } : {}),
+    ...(input.testedSha ? { testedSha: input.testedSha } : {}),
+    ...(input.includedTaskIds ? { includedTaskIds: input.includedTaskIds } : {}),
+    ...(input.excludedTaskReasons ? { excludedTaskReasons: input.excludedTaskReasons } : {}),
+    createdAt: input.now,
+    updatedAt: input.now,
+    diffStats: {
+      additions: countLines(requestMd),
+      deletions: 0,
+      changedFiles: 1,
+    },
+  };
+
+  const trailers = [
+    `Task-Id: ${id}`,
+    ...(input.sourceThreadId ? [`Thread-Id: ${input.sourceThreadId}`] : []),
+    ...(input.sourceMessageLink ? [`Source-Message: ${input.sourceMessageLink}`] : []),
+  ];
+  const message = `${input.title}\n\n${trailers.join("\n")}`;
+
+  const { revisionSha } = commitTopGitFiles({
+    root: input.root,
+    ref,
+    expectedOldSha: null,
+    baseSha,
+    files: [
+      { path: `tasks/${id}/request.md`, content: requestMd },
+      { path: `tasks/${id}/task.json`, content: `${JSON.stringify(task, null, 2)}\n` },
+    ],
+    author: { name: task.owner, email: `${sanitizeSegment(task.owner)}@top-git.local` },
+    message,
+    date: input.now,
+  });
+
+  return {
+    task,
+    headSha: revisionSha,
+    ref,
+    verdict: null,
+  };
+}
+
+export function appendTopGitOutcome(input: {
+  readonly root: string;
+  readonly taskId: string;
+  readonly turnId: string;
+  readonly authorName: string;
+  readonly threadId: string | null;
+  readonly status: TopGitOutcomeStatus;
+  readonly summary: string;
+  readonly sourceMessageLink?: string;
+  readonly touchedPaths?: readonly string[];
+  readonly testedSha?: string;
+  readonly bottomGitRoot?: string;
+  readonly now: string;
+}): LoadedTopGitTask {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const loaded = loadAllTopGitTasks(input.root).find((item) => item.task.id === input.taskId);
+    if (loaded === undefined || loaded.ref === null) {
+      throw new TopGitUnavailableError({ message: `Open Top Git task ${input.taskId} not found.` });
+    }
+    if (loaded.task.state !== "open") {
+      throw new TopGitBlockedError({
+        message: `Task ${input.taskId} is ${loaded.task.state} and cannot accept outcomes.`,
+      });
+    }
+    const baseSha =
+      resolveRef(input.root, `refs/heads/${loaded.task.baseBranch}`) ??
+      resolveRef(input.root, defaultBaseRef(input.root)) ??
+      EMPTY_TREE_SHA;
+    const mergeBase =
+      gitOptional(input.root, ["merge-base", baseSha, loaded.headSha])?.trim() || EMPTY_TREE_SHA;
+
+    const safeTurn = sanitizeSegment(input.turnId);
+    const outcomePath = `tasks/${input.taskId}/outcomes/${safeTurn}.md`;
+    const outcomeMd = renderOutcomeMarkdown({
+      authorName: input.authorName,
+      threadId: input.threadId,
+      turnId: input.turnId,
+      status: input.status,
+      summary: input.summary,
+      ...(input.sourceMessageLink ? { sourceMessageLink: input.sourceMessageLink } : {}),
+      ...(input.testedSha ? { testedSha: input.testedSha } : {}),
+      ...(input.touchedPaths ? { touchedPaths: input.touchedPaths } : {}),
+    });
+
+    const executingThreadIds = dedupeStrings([
+      ...loaded.task.executingThreadIds,
+      ...(input.threadId ? [input.threadId] : []),
+    ]);
+    const touchedPaths = dedupeStrings([
+      ...loaded.task.touchedPaths,
+      ...(input.touchedPaths ?? []),
+    ]);
+    const autoLinks = computeOverlappingTasks({
+      projectLabel: loaded.task.projectLabel,
+      touchedPaths,
+      existingOpen: readTopGitTaskBranches(input.root),
+      excludeTaskId: input.taskId,
+    });
+    const relatedMap = new Map(loaded.task.relatedTasks.map((rel) => [rel.taskId, rel] as const));
+    for (const rel of autoLinks) {
+      if (!relatedMap.has(rel.taskId)) relatedMap.set(rel.taskId, rel);
+    }
+
+    const priorStats = computeHumanDiffStats(input.root, mergeBase, loaded.headSha, input.taskId);
+    const existingOutcome = gitOptional(input.root, ["show", `${loaded.headSha}:${outcomePath}`]);
+    const nextStats: TopGitDiffCounts = {
+      additions:
+        priorStats.additions +
+        countLines(outcomeMd) -
+        (existingOutcome ? countLines(existingOutcome) : 0),
+      deletions: priorStats.deletions,
+      changedFiles: priorStats.changedFiles + (existingOutcome === null ? 1 : 0),
+    };
+
+    const nextTask: TopGitTaskRecord = {
+      ...loaded.task,
+      executingThreadIds,
+      touchedPaths,
+      relatedTasks: [...relatedMap.values()],
+      ...(input.testedSha ? { testedSha: input.testedSha } : {}),
+      ...(input.bottomGitRoot ? { bottomGitRoot: input.bottomGitRoot } : {}),
+      updatedAt: input.now,
+      diffStats: nextStats,
+    };
+
+    const trailers = [
+      `Task-Id: ${input.taskId}`,
+      ...(input.threadId ? [`Thread-Id: ${input.threadId}`] : []),
+      `Turn-Id: ${input.turnId}`,
+      `Outcome-Status: ${input.status}`,
+      ...(input.sourceMessageLink ? [`Source-Message: ${input.sourceMessageLink}`] : []),
+    ];
+    const headline = `${input.authorName}: ${input.status} (${input.turnId})`;
+    try {
+      const { revisionSha } = commitTopGitFiles({
+        root: input.root,
+        ref: loaded.ref,
+        expectedOldSha: loaded.headSha,
+        files: [
+          { path: outcomePath, content: outcomeMd },
+          {
+            path: `tasks/${input.taskId}/task.json`,
+            content: `${JSON.stringify(nextTask, null, 2)}\n`,
+          },
+        ],
+        author: {
+          name: input.authorName,
+          email: `${sanitizeSegment(input.authorName)}@top-git.local`,
+        },
+        message: `${headline}\n\n${trailers.join("\n")}`,
+        date: input.now,
+      });
+      return {
+        task: nextTask,
+        headSha: revisionSha,
+        ref: loaded.ref,
+        verdict: readTopGitVerdicts(input.root)[input.taskId] ?? null,
+      };
+    } catch (error) {
+      if (error instanceof TopGitRevisionError && attempt === 0) {
+        continue;
+      }
+      throw error;
+    }
+  }
+  throw new TopGitRevisionError({ message: "The Top Git task changed concurrently." });
+}
+
+export function recordTopGitVerdict(input: {
+  readonly root: string;
+  readonly taskId: string;
+  readonly reviewedHeadSha: string;
+  readonly status: TopGitTaskVerdict["status"];
+  readonly verifierThreadId: string | null;
+  readonly verifierActor: string;
+  readonly summary: string;
+  readonly bottomGitRoot?: string;
+  readonly bottomGitSha?: string;
+  readonly now: string;
+}): TopGitTaskVerdict {
+  const loaded = loadAllTopGitTasks(input.root).find((item) => item.task.id === input.taskId);
+  if (loaded === undefined || loaded.ref === null) {
+    throw new TopGitUnavailableError({ message: `Open Top Git task ${input.taskId} not found.` });
+  }
+  if (
+    input.verifierThreadId !== null &&
+    loaded.task.executingThreadIds.includes(input.verifierThreadId)
+  ) {
+    throw new TopGitBlockedError({
+      message: "The executing thread cannot verify its own task.",
+    });
+  }
+  if (input.reviewedHeadSha !== loaded.headSha) {
+    throw new TopGitBlockedError({
+      message: "The Top Git task changed before the verdict was recorded.",
+    });
+  }
+  const verdict: TopGitTaskVerdict = {
+    taskId: input.taskId,
+    reviewedHeadSha: input.reviewedHeadSha,
+    status: input.status,
+    verifierThreadId: input.verifierThreadId,
+    verifierActor: input.verifierActor.trim() || "neutral-judge",
+    summary: input.summary.trim() || input.status,
+    ...(input.bottomGitRoot ? { bottomGitRoot: input.bottomGitRoot } : {}),
+    ...(input.bottomGitSha ? { bottomGitSha: input.bottomGitSha } : {}),
+    recordedAt: input.now,
+  };
+  writeTopGitVerdict(input.root, verdict);
+  return verdict;
+}
+
+export function mergeTopGitTask(input: {
+  readonly root: string;
+  readonly taskId: string;
+  readonly expectedHeadSha: string;
+  readonly callerThreadId: string | null;
+  readonly approver: string;
+  readonly isOwner: boolean;
+  readonly now: string;
+}): LoadedTopGitTask {
+  const loaded = loadAllTopGitTasks(input.root).find((item) => item.task.id === input.taskId);
+  if (loaded === undefined || loaded.ref === null) {
+    throw new TopGitUnavailableError({ message: `Open Top Git task ${input.taskId} not found.` });
+  }
+  if (loaded.task.state !== "open") {
+    throw new TopGitBlockedError({ message: `Task ${input.taskId} is not open.` });
+  }
+  if (input.expectedHeadSha !== loaded.headSha) {
+    throw new TopGitBlockedError({ message: "The Top Git record changed." });
+  }
+  if (
+    input.callerThreadId !== null &&
+    loaded.task.executingThreadIds.includes(input.callerThreadId)
+  ) {
+    throw new TopGitBlockedError({
+      message: "The executing thread cannot merge its own task.",
+    });
+  }
+  const requiresOwner = loaded.task.kind === "product-decision" || loaded.task.kind === "release";
+  if (requiresOwner && !input.isOwner) {
+    throw new TopGitBlockedError({
+      message: "Product decisions and releases require owner approval.",
+    });
+  }
+  if (loaded.task.kind === "technical") {
+    const verdict = loaded.verdict;
+    if (
+      verdict === null ||
+      verdict.status !== "success" ||
+      verdict.reviewedHeadSha !== loaded.headSha
+    ) {
+      throw new TopGitBlockedError({
+        message: "Required neutral verification has not passed for the current revision.",
+      });
+    }
+    if (
+      verdict.verifierThreadId !== null &&
+      loaded.task.executingThreadIds.includes(verdict.verifierThreadId)
+    ) {
+      throw new TopGitBlockedError({
+        message: "Verification must come from a neutral thread.",
+      });
+    }
+  }
+  if (loaded.task.kind === "release") {
+    if (!loaded.task.testedSha || loaded.task.testedSha.trim().length === 0) {
+      throw new TopGitBlockedError({
+        message: "Release PR requires a pinned Bottom Git testedSha.",
+      });
+    }
+    const allTasks = loadAllTopGitTasks(input.root);
+    const excludedIds = new Set(
+      (loaded.task.excludedTaskReasons ?? [])
+        .filter((item) => item.reason.trim().length > 0)
+        .map((item) => item.taskId),
+    );
+    for (const includedId of loaded.task.includedTaskIds ?? []) {
+      if (excludedIds.has(includedId)) continue;
+      const dep = allTasks.find((item) => item.task.id === includedId);
+      if (dep === undefined || dep.task.state !== "merged") {
+        throw new TopGitBlockedError({
+          message: `Included task ${includedId} is not merged yet.`,
+        });
+      }
+    }
+  }
+
+  const baseRef = `refs/heads/${loaded.task.baseBranch}`;
+  const expectedBaseSha = resolveRef(input.root, baseRef);
+  if (expectedBaseSha === null) {
+    throw new TopGitUnavailableError({
+      message: `Base branch ${loaded.task.baseBranch} not found.`,
+    });
+  }
+  const mergeBase =
+    gitOptional(input.root, ["merge-base", expectedBaseSha, loaded.headSha])?.trim() ||
+    expectedBaseSha;
+  const diffStats = computeHumanDiffStats(input.root, mergeBase, loaded.headSha, input.taskId);
+
+  const mergedTask: TopGitTaskRecord = {
+    ...loaded.task,
+    state: "merged",
+    updatedAt: input.now,
+    diffStats,
+    frozenComparison: {
+      baseSha: mergeBase,
+      headSha: loaded.headSha,
+    },
+    approval: {
+      approver: input.approver,
+      approverThreadId: input.callerThreadId,
+      approvedAt: input.now,
+      ...(loaded.task.testedSha ? { testedSha: loaded.task.testedSha } : {}),
+    },
+  };
+
+  const merged = mergeTopGitBranch({
+    root: input.root,
+    baseRef,
+    expectedBaseSha,
+    taskSha: loaded.headSha,
+    author: {
+      name: input.approver,
+      email: `${sanitizeSegment(input.approver)}@top-git.local`,
+    },
+    message: `Merge ${loaded.task.branch}: ${loaded.task.title}\n\nTask-Id: ${loaded.task.id}\nApprover: ${input.approver}${
+      input.callerThreadId ? `\nApprover-Thread: ${input.callerThreadId}` : ""
+    }${loaded.task.testedSha ? `\nTested-Sha: ${loaded.task.testedSha}` : ""}`,
+    extraFiles: [
+      {
+        path: `tasks/${loaded.task.id}/task.json`,
+        content: `${JSON.stringify(mergedTask, null, 2)}\n`,
+      },
+    ],
+    date: input.now,
+  });
+
+  if (merged.status === "conflict") {
+    throw new TopGitBlockedError({ message: `Top Git merge conflict: ${merged.detail}` });
+  }
+
+  // Delete the open task branch ref now that all commits live under the two-parent merge commit.
+  gitRaw(input.root, ["update-ref", "-d", loaded.ref, loaded.headSha]);
+
+  const finalTask: TopGitTaskRecord = {
+    ...mergedTask,
+    approval: {
+      approver: input.approver,
+      approverThreadId: input.callerThreadId,
+      approvedAt: input.now,
+      mergeSha: merged.mergeSha,
+      ...(loaded.task.testedSha ? { testedSha: loaded.task.testedSha } : {}),
+    },
+  };
+
+  return {
+    task: finalTask,
+    headSha: merged.headSha,
+    ref: null,
+    verdict: loaded.verdict,
+  };
+}
+
+export function setTopGitTaskState(input: {
+  readonly root: string;
+  readonly taskId: string;
+  readonly state: "open" | "closed";
+  readonly expectedHeadSha?: string;
+  readonly now: string;
+}): LoadedTopGitTask {
+  const loaded = loadAllTopGitTasks(input.root).find((item) => item.task.id === input.taskId);
+  if (loaded === undefined || loaded.ref === null) {
+    throw new TopGitUnavailableError({ message: `Top Git task ${input.taskId} not found.` });
+  }
+  if (input.expectedHeadSha !== undefined && input.expectedHeadSha !== loaded.headSha) {
+    throw new TopGitBlockedError({ message: "The Top Git record changed." });
+  }
+  const nextTask: TopGitTaskRecord = {
+    ...loaded.task,
+    state: input.state,
+    updatedAt: input.now,
+  };
+  const { revisionSha } = commitTopGitFiles({
+    root: input.root,
+    ref: loaded.ref,
+    expectedOldSha: loaded.headSha,
+    files: [
+      {
+        path: `tasks/${loaded.task.id}/task.json`,
+        content: `${JSON.stringify(nextTask, null, 2)}\n`,
+      },
+    ],
+    message: `${input.state === "closed" ? "Close" : "Reopen"} ${loaded.task.id}`,
+    date: input.now,
+  });
+  return {
+    task: nextTask,
+    headSha: revisionSha,
+    ref: loaded.ref,
+    verdict: loaded.verdict,
+  };
+}

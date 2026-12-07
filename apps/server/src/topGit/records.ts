@@ -88,3 +88,64 @@ export type TopGitGateResult =
       readonly requestId: string;
       readonly reason: TopGitGateReason;
     };
+
+export type TopGitOutcomeStatus = "done" | "partial" | "failed" | "blocked";
+
+export interface TopGitRelatedTask {
+  readonly taskId: string;
+  readonly reason: string;
+}
+
+export interface TopGitTaskApproval {
+  readonly approver: string;
+  readonly approverThreadId: string | null;
+  readonly approvedAt: string;
+  readonly mergeSha?: string;
+  readonly testedSha?: string;
+}
+
+export interface TopGitFrozenComparison {
+  readonly baseSha: string;
+  readonly headSha: string;
+}
+
+/** In-flight verification verdict stored outside the reviewed branch so checking never mutates HEAD. */
+export interface TopGitTaskVerdict {
+  readonly taskId: string;
+  readonly reviewedHeadSha: string;
+  readonly status: "pending" | "success" | "failure" | "action-required";
+  readonly verifierThreadId: string | null;
+  readonly verifierActor: string;
+  readonly summary: string;
+  readonly bottomGitRoot?: string;
+  readonly bottomGitSha?: string;
+  readonly recordedAt: string;
+}
+
+/** One task PR backed by a real Top Git branch (`task/<id>`) with human-language Markdown files. */
+export interface TopGitTaskRecord {
+  readonly id: string;
+  readonly number: number;
+  readonly title: string;
+  readonly projectLabel: string;
+  readonly kind: TopGitApprovalKind;
+  readonly state: "open" | "closed" | "merged";
+  readonly owner: string;
+  readonly branch: string;
+  readonly baseBranch: string;
+  readonly sourceMessageLink: string;
+  readonly sourceThreadId: string | null;
+  readonly sourceEventId?: string;
+  readonly executingThreadIds: readonly string[];
+  readonly touchedPaths: readonly string[];
+  readonly relatedTasks: readonly TopGitRelatedTask[];
+  readonly bottomGitRoot?: string;
+  readonly testedSha?: string;
+  readonly includedTaskIds?: readonly string[];
+  readonly excludedTaskReasons?: readonly { readonly taskId: string; readonly reason: string }[];
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly diffStats: TopGitDiffCounts;
+  readonly approval?: TopGitTaskApproval;
+  readonly frozenComparison?: TopGitFrozenComparison;
+}

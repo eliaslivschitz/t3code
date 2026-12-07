@@ -1402,6 +1402,8 @@ const make = Effect.gen(function* () {
     ),
     pull_request_merge: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.requireMcpCapability("pull-requests");
+        const callerThreadId = scope.thread?.threadId ?? null;
         const { target, ref } = yield* locate(input);
         const stack = input.stack === true ? yield* stackMergeScope(ref, input) : {};
         yield* pullRequests
@@ -1411,6 +1413,11 @@ const make = Effect.gen(function* () {
             expectedHeadSha: input.expectedHeadSha,
             ...(input.method === undefined ? {} : { mergeMethod: input.method }),
             ...stack,
+            topGitActor: {
+              callerThreadId,
+              approver: callerThreadId !== null ? `agent:${callerThreadId}` : "neutral-agent",
+              isOwner: false,
+            },
           })
           .pipe(Effect.mapError(forgeFailure));
         const after = yield* pullRequests

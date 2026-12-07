@@ -297,7 +297,13 @@ export class PullRequestService extends Context.Service<
       input: PullRequestRef,
     ) => Effect.Effect<PullRequestChangeBreakdown, PullRequestError>;
     readonly runAction: (
-      input: PullRequestActionInput,
+      input: PullRequestActionInput & {
+        readonly topGitActor?: {
+          readonly callerThreadId: string | null;
+          readonly approver: string;
+          readonly isOwner: boolean;
+        };
+      },
     ) => Effect.Effect<PullRequestSummary | undefined, PullRequestError>;
     /** Tails of the failing checks' logs, or only the named check's. */
     readonly checkLogs: (
@@ -4198,7 +4204,9 @@ export const make = Effect.gen(function* () {
           ref: input,
           action: topGitAction,
           expectedHeadSha: input.expectedHeadSha,
-          approver: "top-git",
+          approver: input.topGitActor?.approver ?? "elias",
+          callerThreadId: input.topGitActor?.callerThreadId ?? null,
+          isOwner: input.topGitActor?.isOwner ?? true,
           now,
         }),
       );

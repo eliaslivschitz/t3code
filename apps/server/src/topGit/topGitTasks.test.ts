@@ -1,0 +1,304 @@
+// @effect-diagnostics nodeBuiltinImport:off - test exercises Top Git task branches in temp repos.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import { assert, describe, it } from "@effect/vitest";
+
+import { git } from "./git.ts";
+import { TOP_GIT_HOST } from "./records.ts";
+import {
+  activityTopGit,
+  checksTopGit,
+  detailTopGit,
+  diffTopGit,
+  listTopGitPullRequests,
+  runTopGitAction,
+} from "./topGitSurface.ts";
+import {
+  appendTopGitOutcome,
+  createTopGitTask,
+  mergeTopGitTask,
+  recordTopGitVerdict,
+} from "./topGitTasks.ts";
+
+function makeTempTopGit(): { readonly root: string; readonly dispose: () => void } {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-topgit-tasks-"));
+  return {
+    root,
+    dispose: () => NodeFS.rmSync(root, { recursive: true, force: true }),
+  };
+}
+
+describe("topGitTasks branch engine", () => {
+  it("isolates task branches, diffs, and commits with zero working-tree pollution", () => {
+    const temp = makeTempTopGit();
+    try {
+      const settings = { path: temp.root, personalView: true };
+      const first = createTopGitTask({
+        root: temp.root,
+        title: "Return to dock on Back",
+        requestText: "Pressing Back from a conversation returns to the bottom dock.",
+        projectLabel: "mobile-nav",
+        kind: "technical",
+        owner: "elias",
+        sourceMessageLink: "t3-thread://thread-a#msg-1",
+        sourceThreadId: "thread-a",
+        sourceEventId: "evt-1",
+        executingThreadIds: ["thread-a"],
+        touchedPaths: ["apps/mobile/src/features/layout/AdaptiveWorkspaceLayout.tsx"],
+        now: "2026-12-07T09:00:00Z",
+      });
+      // Idempotent retry returns the exact same task.
+      const retry = createTopGitTask({
+        root: temp.root,
+        title: "Return to dock on Back",
+        requestText: "Pressing Back from a conversation returns to the bottom dock.",
+        projectLabel: "mobile-nav",
+        kind: "technical",
+        owner: "elias",
+        sourceMessageLink: "t3-thread://thread-a#msg-1",
+        sourceThreadId: "thread-a",
+        sourceEventId: "evt-1",
+        now: "2026-12-07T09:00:05Z",
+      });
+      assert.strictEqual(retry.task.id, first.task.id);
+      assert.strictEqual(retry.headSha, first.headSha);
+
+      // Second independent task touching the same file gets automatic overlap link.
+      const second = createTopGitTask({
+        root: temp.root,
+        title: "Preserve draft on Back",
+        requestText: "Unsent draft survives leaving a conversation.",
+        projectLabel: "mobile-nav",
+        kind: "product-decision",
+        owner: "elias",
+        sourceMessageLink: "t3-thread://thread-b#msg-1",
+        sourceThreadId: "thread-b",
+        sourceEventId: "evt-2",
+        executingThreadIds: ["thread-b"],
+        touchedPaths: ["apps/mobile/src/features/layout/AdaptiveWorkspaceLayout.tsx"],
+        now: "2026-12-07T09:01:00Z",
+      });
+      assert.strictEqual(second.task.relatedTasks.length, 1);
+      assert.strictEqual(second.task.relatedTasks[0]?.taskId, first.task.id);
+
+      // Append an agent final summary to T-1.
+      const updatedFirst = appendTopGitOutcome({
+        root: temp.root,
+        taskId: first.task.id,
+        turnId: "turn-1",
+        authorName: "Gemini 4 Neon",
+        threadId: "thread-a",
+        status: "done",
+        summary: "Updated Back handler to return directly to the dock. Mobile unit tests pass.",
+        sourceMessageLink: "t3-thread://thread-a#msg-2",
+        testedSha: "1111111111111111111111111111111111111111",
+        now: "2026-12-07T09:02:00Z",
+      });
+
+      // Working tree stays completely clean (plumbing writes only).
+      assert.strictEqual(git(temp.root, ["status", "--porcelain"]).trim(), "");
+
+      const listed = listTopGitPullRequests(settings, "open");
+      assert.strictEqual(listed.entries.length, 2);
+      const row1 = listed.entries.find((e) => e.number === first.task.number)!;
+      const row2 = listed.entries.find((e) => e.number === second.task.number)!;
+      assert.strictEqual(row1.repository, "mobile-nav");
+      assert.strictEqual(row1.headBranch, first.task.branch);
+      assert.strictEqual(row1.checksState, "pending");
+      assert.strictEqual(row2.checksState, "pending");
+      assert.strictEqual(row1.labels[0]?.name, "Technical");
+      assert.strictEqual(row2.labels[0]?.name, "Product decision");
+
+      const ref1 = { host: TOP_GIT_HOST, repository: "mobile-nav", number: first.task.number };
+      const diff1 = diffTopGit(settings, ref1);
+      assert.equal(diff1.patch.includes(`tasks/${first.task.id}/request.md`), true);
+      assert.equal(diff1.patch.includes(`tasks/${first.task.id}/outcomes/turn-1.md`), true);
+      assert.equal(diff1.patch.includes("task.json"), false);
+      assert.equal(diff1.patch.includes(second.task.id), false);
+
+      const activity1 = activityTopGit(settings, ref1);
+      assert.strictEqual(activity1.commits.length, 2);
+      assert.strictEqual(activity1.commits[0]?.authorName, "Gemini 4 Neon");
+      assert.equal(
+        activity1.commits.some((c) => c.messageHeadline.includes(second.task.title)),
+        false,
+      );
+      assert.strictEqual(detailTopGit(settings, ref1).headSha, updatedFirst.headSha);
+    } finally {
+      temp.dispose();
+    }
+  });
+
+  it("enforces neutral verification, invalidates stale verdicts, preserves frozen merge diff, and gates owner approvals", () => {
+    const temp = makeTempTopGit();
+    try {
+      const settings = { path: temp.root, personalView: true };
+      const tech = createTopGitTask({
+        root: temp.root,
+        title: "Fix queue retry",
+        requestText: "Retry transient intake failures with idempotency.",
+        projectLabel: "t3code",
+        kind: "technical",
+        owner: "elias",
+        sourceMessageLink: "t3-thread://exec-1#m1",
+        sourceThreadId: "exec-1",
+        executingThreadIds: ["exec-1"],
+        now: "2026-12-07T09:10:00Z",
+      });
+      const afterOutcome = appendTopGitOutcome({
+        root: temp.root,
+        taskId: tech.task.id,
+        turnId: "turn-1",
+        authorName: "Neon",
+        threadId: "exec-1",
+        status: "done",
+        summary: "Added retry loop and regression tests.",
+        now: "2026-12-07T09:11:00Z",
+      });
+
+      // Executing thread cannot verify or merge its own task.
+      assert.throws(() =>
+        recordTopGitVerdict({
+          root: temp.root,
+          taskId: tech.task.id,
+          reviewedHeadSha: afterOutcome.headSha,
+          status: "success",
+          verifierThreadId: "exec-1",
+          verifierActor: "Neon",
+          summary: "Self check",
+          now: "2026-12-07T09:12:00Z",
+        }),
+      );
+      assert.throws(() =>
+        mergeTopGitTask({
+          root: temp.root,
+          taskId: tech.task.id,
+          expectedHeadSha: afterOutcome.headSha,
+          callerThreadId: "exec-1",
+          approver: "Neon",
+          isOwner: false,
+          now: "2026-12-07T09:12:00Z",
+        }),
+      );
+
+      // Neutral verifier passes at headSha without mutating headSha.
+      recordTopGitVerdict({
+        root: temp.root,
+        taskId: tech.task.id,
+        reviewedHeadSha: afterOutcome.headSha,
+        status: "success",
+        verifierThreadId: "judge-grok",
+        verifierActor: "Grok 4.7",
+        summary: "Verified tests pass",
+        now: "2026-12-07T09:13:00Z",
+      });
+      const techRef = { host: TOP_GIT_HOST, repository: "t3code", number: tech.task.number };
+      assert.strictEqual(detailTopGit(settings, techRef).headSha, afterOutcome.headSha);
+      assert.strictEqual(checksTopGit(settings, techRef).checks[0]?.status, "success");
+
+      // A new commit on the branch invalidates the prior verdict automatically.
+      const afterFollowup = appendTopGitOutcome({
+        root: temp.root,
+        taskId: tech.task.id,
+        turnId: "turn-2",
+        authorName: "Neon",
+        threadId: "exec-1",
+        status: "done",
+        summary: "Handled edge case on empty queue.",
+        now: "2026-12-07T09:14:00Z",
+      });
+      assert.strictEqual(checksTopGit(settings, techRef).checks[0]?.status, "pending");
+      assert.throws(() =>
+        mergeTopGitTask({
+          root: temp.root,
+          taskId: tech.task.id,
+          expectedHeadSha: afterFollowup.headSha,
+          callerThreadId: "judge-grok",
+          approver: "Grok 4.7",
+          isOwner: false,
+          now: "2026-12-07T09:14:30Z",
+        }),
+      );
+
+      // Neutral verifier re-verifies new headSha and merges with two-parent commit.
+      recordTopGitVerdict({
+        root: temp.root,
+        taskId: tech.task.id,
+        reviewedHeadSha: afterFollowup.headSha,
+        status: "success",
+        verifierThreadId: "judge-grok",
+        verifierActor: "Grok 4.7",
+        summary: "Verified updated revision",
+        now: "2026-12-07T09:15:00Z",
+      });
+      const merged = mergeTopGitTask({
+        root: temp.root,
+        taskId: tech.task.id,
+        expectedHeadSha: afterFollowup.headSha,
+        callerThreadId: "judge-grok",
+        approver: "Grok 4.7",
+        isOwner: false,
+        now: "2026-12-07T09:15:30Z",
+      });
+      assert.strictEqual(merged.task.state, "merged");
+      const parents = git(temp.root, [
+        "rev-list",
+        "--parents",
+        "-n",
+        "1",
+        merged.task.approval!.mergeSha!,
+      ])
+        .trim()
+        .split(" ");
+      assert.strictEqual(parents.length, 3); // mergeSha + 2 parents
+
+      // Frozen diff and commits remain readable after merge.
+      const mergedDetail = detailTopGit(settings, techRef);
+      assert.strictEqual(mergedDetail.state, "merged");
+      assert.equal(diffTopGit(settings, techRef).patch.includes("outcomes/turn-2.md"), true);
+      assert.strictEqual(activityTopGit(settings, techRef).commits.length, 3);
+
+      // Product decision and Release PRs refuse neutral non-owner merges and allow owner merge.
+      const release = createTopGitTask({
+        root: temp.root,
+        title: "Android Plus 36 candidate",
+        requestText: "Release candidate bundling accepted technical fixes.",
+        projectLabel: "t3code",
+        kind: "release",
+        owner: "elias",
+        sourceMessageLink: "t3-thread://rel-1#m1",
+        sourceThreadId: "rel-1",
+        includedTaskIds: [tech.task.id],
+        testedSha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        now: "2026-12-07T09:16:00Z",
+      });
+      assert.throws(() =>
+        mergeTopGitTask({
+          root: temp.root,
+          taskId: release.task.id,
+          expectedHeadSha: release.headSha,
+          callerThreadId: "judge-grok",
+          approver: "Grok 4.7",
+          isOwner: false,
+          now: "2026-12-07T09:16:30Z",
+        }),
+      );
+      const releaseRef = { host: TOP_GIT_HOST, repository: "t3code", number: release.task.number };
+      const ownerMerged = runTopGitAction({
+        settings,
+        ref: releaseRef,
+        action: "merge",
+        expectedHeadSha: release.headSha,
+        approver: "elias",
+        callerThreadId: null,
+        isOwner: true,
+        now: "2026-12-07T09:17:00Z",
+      });
+      assert.strictEqual(ownerMerged.state, "merged");
+    } finally {
+      temp.dispose();
+    }
+  });
+});

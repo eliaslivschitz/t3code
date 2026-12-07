@@ -24,6 +24,7 @@ import {
   type PullRequestSummary,
 } from "@t3tools/contracts";
 
+import { TopGitBlockedError, TopGitUnavailableError } from "./errors.ts";
 import {
   evaluateTopGitRequest,
   evaluateTopGitUpdate,
@@ -36,28 +37,25 @@ import {
   type TopGitApprovalKind,
   type TopGitDiffCounts,
   type TopGitGateResult,
+  type TopGitTaskRecord,
   type TopGitUpdateRecord,
 } from "./records.ts";
 import {
+  defaultBaseRef,
   readTopGitHead,
+  resolveRef,
   topGitRepoId,
   writeTopGitUpdate,
   type TopGitHead,
 } from "./topGitRepository.ts";
+import {
+  loadAllTopGitTasks,
+  mergeTopGitTask,
+  setTopGitTaskState,
+  type LoadedTopGitTask,
+} from "./topGitTasks.ts";
 
-export class TopGitUnavailableError extends Schema.TaggedError<TopGitUnavailableError>()(
-  "TopGitUnavailableError",
-  {
-    message: Schema.String,
-  },
-) {}
-
-export class TopGitBlockedError extends Schema.TaggedError<TopGitBlockedError>()(
-  "TopGitBlockedError",
-  {
-    message: Schema.String,
-  },
-) {}
+export { TopGitBlockedError, TopGitUnavailableError };
 
 const isTopGitUnavailableError = Schema.is(TopGitUnavailableError);
 
@@ -223,11 +221,6 @@ function readHeadOrThrow(root: string): TopGitHead {
     throw new TopGitUnavailableError({ message: "Top Git is not available." });
   }
   return head;
-}
-
-function currentBranch(root: string): string {
-  const name = gitOptional(root, ["rev-parse", "--abbrev-ref", "HEAD"])?.trim();
-  return name && name !== "HEAD" ? name : "master";
 }
 
 function updateScopePaths(update: TopGitUpdateRecord): readonly string[] {
@@ -613,13 +606,323 @@ function scopedDiffPatch(
   };
 }
 
-function findUpdateSummary(
+function taskChecks(
+  loaded: LoadedTopGitTask,
+  allTasks: readonly LoadedTopGitTask[],
+): readonly PullRequestCheck[] {
+  const { task, headSha, verdict } = loaded;
+  if (task.kind === "technical") {
+    if (task.state === "merged") {
+      return [
+        {
+          name: "Neutral verification",
+          status: "success",
+          description:
+            verdict?.summary ?? `merged by ${task.approval?.approver ?? "neutral judge"}`,
+          url: null,
+          required: true,
+        },
+      ];
+    }
+    if (verdict !== null && verdict.reviewedHeadSha === headSha) {
+      return [
+        {
+          name: "Neutral verification",
+          status: verdict.status,
+          description: `${verdict.verifierActor}: ${verdict.summary}`,
+          url: null,
+          required: true,
+        },
+      ];
+    }
+    return [
+      {
+        name: "Neutral verification",
+        status: "pending",
+        description:
+          verdict !== null
+            ? "task updated since last check, awaiting re-verification"
+            : "awaiting neutral verification",
+        url: null,
+        required: true,
+      },
+    ];
+  }
+  if (task.kind === "product-decision") {
+    return [
+      {
+        name: "Owner decision",
+        status: task.state === "merged" ? "success" : "action-required",
+        description:
+          task.state === "merged"
+            ? `approved by ${task.approval?.approver ?? task.owner}`
+            : "waiting for owner approval",
+        url: null,
+        required: true,
+      },
+    ];
+  }
+  // Release PR: verify candidate SHA + included tasks + owner release approval.
+  const checks: PullRequestCheck[] = [];
+  const excludedMap = new Map(
+    (task.excludedTaskReasons ?? []).map((item) => [item.taskId, item.reason] as const),
+  );
+  for (const includedId of task.includedTaskIds ?? []) {
+    const excludedReason = excludedMap.get(includedId);
+    if (excludedReason !== undefined && excludedReason.trim().length > 0) {
+      checks.push({
+        name: `Task ${includedId}`,
+        status: "skipped",
+        description: excludedReason,
+        url: null,
+        required: false,
+      });
+      continue;
+    }
+    const dep = allTasks.find((item) => item.task.id === includedId);
+    const merged = dep?.task.state === "merged";
+    checks.push({
+      name: `Task ${includedId}`,
+      status: merged ? "success" : "pending",
+      description: merged ? `accepted (${dep.task.title})` : "awaiting task merge",
+      url: null,
+      required: true,
+    });
+  }
+  checks.push({
+    name: "Release approval",
+    status: task.state === "merged" ? "success" : "action-required",
+    description:
+      task.state === "merged"
+        ? `approved on ${sha7(task.testedSha ?? headSha)}`
+        : task.testedSha
+          ? `waiting for owner approval on ${sha7(task.testedSha)}`
+          : "missing pinned Bottom Git testedSha",
+    url: null,
+    required: true,
+  });
+  return checks;
+}
+
+function taskComparisonRange(
   root: string,
-  ref: TopGitRefInput,
+  loaded: LoadedTopGitTask,
+): { readonly base: string; readonly head: string } {
+  if (loaded.task.frozenComparison !== undefined) {
+    return {
+      base: loaded.task.frozenComparison.baseSha,
+      head: loaded.task.frozenComparison.headSha,
+    };
+  }
+  const baseSha =
+    resolveRef(root, `refs/heads/${loaded.task.baseBranch}`) ??
+    resolveRef(root, defaultBaseRef(root)) ??
+    EMPTY_TREE_SHA;
+  const mergeBase =
+    baseSha !== EMPTY_TREE_SHA
+      ? (gitOptional(root, ["merge-base", baseSha, loaded.headSha])?.trim() ?? EMPTY_TREE_SHA)
+      : EMPTY_TREE_SHA;
+  return { base: mergeBase, head: loaded.headSha };
+}
+
+function taskHumanPaths(taskId: string): readonly string[] {
+  return [`tasks/${taskId}/request.md`, `tasks/${taskId}/outcomes`];
+}
+
+function taskCommits(root: string, base: string, head: string): PullRequestCommit[] {
+  const range = base !== EMPTY_TREE_SHA ? `${base}..${head}` : head;
+  const raw = gitOptional(root, ["log", "--format=%H%x1f%s%x1f%cI%x1f%an", range]);
+  if (raw === null || raw.trim().length === 0) return [];
+  return raw
+    .split(/\r?\n/)
+    .filter((line) => line.length > 0)
+    .map((line) => {
+      const [oid, messageHeadline, committedDate, authorName] = line.split("\x1f");
+      return {
+        oid: oid ?? "",
+        messageHeadline: messageHeadline ?? "",
+        committedDate: committedDate ?? "",
+        ...(authorName ? { authorName } : {}),
+      };
+    })
+    .filter((commit) => commit.oid.length > 0);
+}
+
+function presentTaskEntry(
+  loaded: LoadedTopGitTask,
+  allTasks: readonly LoadedTopGitTask[],
+  repoId: string,
 ): {
-  readonly head: TopGitHead;
-  readonly summary: PresentedUpdateSummary;
+  readonly entry: PullRequestListEntry;
+  readonly checks: PullRequestChecks;
+  readonly summary: PullRequestSummary;
+  readonly preview: PullRequestPreview;
 } {
+  const { task, headSha } = loaded;
+  const checks = taskChecks(loaded, allTasks);
+  const checksState = topGitChecksState(checks);
+  const author = { login: task.owner || "top-git", name: null, avatarUrl: null };
+  const labels = approvalKindLabels(task.kind);
+  const local = { kind: "top-git" as const, repoId, updateId: task.id };
+  const entry: PullRequestListEntry = {
+    provider: providerKind,
+    host: TOP_GIT_HOST,
+    projectId,
+    projectTitle: task.projectLabel,
+    repository: task.projectLabel,
+    number: task.number,
+    title: task.title,
+    author,
+    headBranch: task.branch,
+    baseBranch: task.baseBranch,
+    state: task.state,
+    isDraft: false,
+    mergeability: "mergeable",
+    additions: task.diffStats.additions,
+    deletions: task.diffStats.deletions,
+    createdAt: task.createdAt,
+    updatedAt: task.updatedAt,
+    viewerReviewRequested: task.kind === "product-decision" || task.kind === "release",
+    labels,
+    checksState,
+    local,
+  };
+  const summary: PullRequestSummary = {
+    provider: providerKind,
+    projectId,
+    repository: task.projectLabel,
+    number: task.number,
+    title: task.title,
+    state: task.state,
+    isDraft: false,
+    headBranch: task.branch,
+    baseBranch: task.baseBranch,
+    updatedAt: task.updatedAt,
+    author,
+    checksState,
+    mergeability: "mergeable",
+    headSha,
+    local,
+  };
+  const preview: PullRequestPreview = {
+    projectId,
+    repository: task.projectLabel,
+    number: task.number,
+    title: task.title,
+    author,
+    state: task.state,
+    isDraft: false,
+    createdAt: task.createdAt,
+    local,
+  };
+  return { entry, checks: { state: task.state, checks }, summary, preview };
+}
+
+function presentTaskBody(root: string, loaded: LoadedTopGitTask): string {
+  const { task, headSha } = loaded;
+  const requestMd = gitOptional(root, ["show", `${headSha}:tasks/${task.id}/request.md`]);
+  const sections: string[] = [];
+  if (requestMd !== null && requestMd.trim().length > 0) {
+    sections.push(requestMd.trim());
+  } else {
+    sections.push(`# ${task.title}`);
+  }
+  if (task.relatedTasks.length > 0) {
+    const lines = task.relatedTasks.map((rel) => `- **${rel.taskId}**: ${rel.reason}`);
+    sections.push(`### Related / Overlapping Tasks\n${lines.join("\n")}`);
+  }
+  return sections.join("\n\n");
+}
+
+function hydrateTaskDetail(
+  root: string,
+  loaded: LoadedTopGitTask,
+  allTasks: readonly LoadedTopGitTask[],
+  repoId: string,
+): {
+  readonly detail: PullRequestDetail;
+  readonly activity: PullRequestActivity;
+  readonly diff: PullRequestDiffResult;
+} {
+  const { task, headSha } = loaded;
+  const basePresented = presentTaskEntry(loaded, allTasks, repoId);
+  const author = basePresented.entry.author;
+  const labels = basePresented.entry.labels;
+  const local = { kind: "top-git" as const, repoId, updateId: task.id };
+  const range = taskComparisonRange(root, loaded);
+  const humanPaths = taskHumanPaths(task.id);
+  const patch =
+    gitOptional(root, ["diff", "--no-ext-diff", range.base, range.head, "--", ...humanPaths]) ?? "";
+  const detail: PullRequestDetail = {
+    provider: providerKind,
+    capabilities,
+    viewerPermissions,
+    projectId,
+    projectTitle: task.projectLabel,
+    workspaceRoot: NodePath.resolve(root),
+    repository: task.projectLabel,
+    number: task.number,
+    title: task.title,
+    body: presentTaskBody(root, loaded),
+    author,
+    state: task.state,
+    isDraft: false,
+    mergeability: "mergeable",
+    additions: task.diffStats.additions,
+    deletions: task.diffStats.deletions,
+    changedFiles: task.diffStats.changedFiles,
+    headBranch: task.branch,
+    headSha,
+    baseBranch: task.baseBranch,
+    createdAt: task.createdAt,
+    updatedAt: task.updatedAt,
+    mergedAt: task.state === "merged" ? (task.approval?.approvedAt ?? task.updatedAt) : null,
+    closedAt: task.state === "closed" ? task.updatedAt : null,
+    reviewers: [],
+    labels,
+    checks: basePresented.checks.checks,
+    mergeCapabilities: { merge: true, squash: false, rebase: false },
+    local,
+  };
+  const activity: PullRequestActivity = {
+    author,
+    reviewers: [],
+    comments: [],
+    commentCount: 0,
+    commentsTruncated: false,
+    reviewThreads: [],
+    commits: taskCommits(root, range.base, range.head),
+  };
+  return {
+    detail,
+    activity,
+    diff: { patch, truncated: false, nextCursor: null },
+  };
+}
+
+type ResolvedTopGitTarget =
+  | {
+      readonly kind: "task";
+      readonly loaded: LoadedTopGitTask;
+      readonly allTasks: readonly LoadedTopGitTask[];
+      readonly repoId: string;
+    }
+  | {
+      readonly kind: "update";
+      readonly head: TopGitHead;
+      readonly summary: PresentedUpdateSummary;
+    };
+
+function resolveTarget(root: string, ref: TopGitRefInput): ResolvedTopGitTarget {
+  const repoId = topGitRepoId(root);
+  const allTasks = loadAllTopGitTasks(root);
+  const matchedTask =
+    ref.local?.updateId !== undefined
+      ? allTasks.find((item) => item.task.id === ref.local?.updateId)
+      : allTasks.find((item) => item.task.number === ref.number);
+  if (matchedTask !== undefined) {
+    return { kind: "task", loaded: matchedTask, allTasks, repoId };
+  }
   const head = readHeadOrThrow(root);
   const match =
     ref.local?.updateId !== undefined
@@ -628,12 +931,11 @@ function findUpdateSummary(
   if (match === undefined) {
     throw new TopGitUnavailableError({ message: "Top Git is not available." });
   }
-  const repoId = topGitRepoId(root);
-  const fallbackStamp = git(root, ["log", "-1", "--format=%cI"]).trim();
-  const branch = currentBranch(root);
+  const fallbackStamp = git(root, ["log", "-1", "--format=%cI", head.revisionSha]).trim();
   return {
+    kind: "update",
     head,
-    summary: summarizeUpdate(root, head, match, repoId, fallbackStamp, branch),
+    summary: summarizeUpdate(root, head, match, repoId, fallbackStamp, head.baseBranch),
   };
 }
 
@@ -642,13 +944,30 @@ export function listTopGitPullRequests(
   state: PullRequestListState,
 ): PullRequestListResult {
   const root = boundRoot(settings);
-  const head = readHeadOrThrow(root);
+  const head = readTopGitHead(root);
+  const allTasks = loadAllTopGitTasks(root);
+  if (head.revisionSha.length === 0 && allTasks.length === 0) {
+    throw new TopGitUnavailableError({ message: "Top Git is not available." });
+  }
   const repoId = topGitRepoId(root);
-  const fallbackStamp = git(root, ["log", "-1", "--format=%cI"]).trim();
-  const branch = currentBranch(root);
-  const entries = head.updates
-    .filter((update) => state === "all" || update.state === state)
-    .map((update) => summarizeUpdate(root, head, update, repoId, fallbackStamp, branch).entry);
+  const taskEntries = allTasks
+    .filter((item) => state === "all" || item.task.state === state)
+    .map((item) => presentTaskEntry(item, allTasks, repoId).entry);
+
+  const updateEntries =
+    head.updates.length === 0
+      ? []
+      : (() => {
+          const fallbackStamp = git(root, ["log", "-1", "--format=%cI", head.revisionSha]).trim();
+          return head.updates
+            .filter((update) => state === "all" || update.state === state)
+            .map(
+              (update) =>
+                summarizeUpdate(root, head, update, repoId, fallbackStamp, head.baseBranch).entry,
+            );
+        })();
+
+  const entries = [...taskEntries, ...updateEntries].toSorted((a, b) => a.number - b.number);
   return {
     viewers: {},
     providers: [
@@ -672,40 +991,61 @@ export function listTopGitPullRequests(
 export function detailTopGit(settings: TopGitSettings, ref: TopGitRefInput): PullRequestDetail {
   const root = boundRoot(settings);
   assertRepo(root, ref);
-  const { head, summary } = findUpdateSummary(root, ref);
-  return hydrateUpdateDetail(root, head, summary).detail;
+  const resolved = resolveTarget(root, ref);
+  if (resolved.kind === "task") {
+    return hydrateTaskDetail(root, resolved.loaded, resolved.allTasks, resolved.repoId).detail;
+  }
+  return hydrateUpdateDetail(root, resolved.head, resolved.summary).detail;
 }
 
 export function checksTopGit(settings: TopGitSettings, ref: TopGitRefInput): PullRequestChecks {
   const root = boundRoot(settings);
   assertRepo(root, ref);
-  return findUpdateSummary(root, ref).summary.checks;
+  const resolved = resolveTarget(root, ref);
+  if (resolved.kind === "task") {
+    return presentTaskEntry(resolved.loaded, resolved.allTasks, resolved.repoId).checks;
+  }
+  return resolved.summary.checks;
 }
 
 export function activityTopGit(settings: TopGitSettings, ref: TopGitRefInput): PullRequestActivity {
   const root = boundRoot(settings);
   assertRepo(root, ref);
-  const { head, summary } = findUpdateSummary(root, ref);
-  return hydrateUpdateDetail(root, head, summary).activity;
+  const resolved = resolveTarget(root, ref);
+  if (resolved.kind === "task") {
+    return hydrateTaskDetail(root, resolved.loaded, resolved.allTasks, resolved.repoId).activity;
+  }
+  return hydrateUpdateDetail(root, resolved.head, resolved.summary).activity;
 }
 
 export function summaryTopGit(settings: TopGitSettings, ref: TopGitRefInput): PullRequestSummary {
   const root = boundRoot(settings);
   assertRepo(root, ref);
-  return findUpdateSummary(root, ref).summary.summary;
+  const resolved = resolveTarget(root, ref);
+  if (resolved.kind === "task") {
+    return presentTaskEntry(resolved.loaded, resolved.allTasks, resolved.repoId).summary;
+  }
+  return resolved.summary.summary;
 }
 
 export function previewTopGit(settings: TopGitSettings, ref: TopGitRefInput): PullRequestPreview {
   const root = boundRoot(settings);
   assertRepo(root, ref);
-  return findUpdateSummary(root, ref).summary.preview;
+  const resolved = resolveTarget(root, ref);
+  if (resolved.kind === "task") {
+    return presentTaskEntry(resolved.loaded, resolved.allTasks, resolved.repoId).preview;
+  }
+  return resolved.summary.preview;
 }
 
 export function diffTopGit(settings: TopGitSettings, ref: TopGitRefInput): PullRequestDiffResult {
   const root = boundRoot(settings);
   assertRepo(root, ref);
-  const { head, summary } = findUpdateSummary(root, ref);
-  return hydrateUpdateDetail(root, head, summary).diff;
+  const resolved = resolveTarget(root, ref);
+  if (resolved.kind === "task") {
+    return hydrateTaskDetail(root, resolved.loaded, resolved.allTasks, resolved.repoId).diff;
+  }
+  return hydrateUpdateDetail(root, resolved.head, resolved.summary).diff;
 }
 
 export function diffFileContentsTopGit(
@@ -718,7 +1058,7 @@ export function diffFileContentsTopGit(
 ): PullRequestDiffFileContentsResult {
   const root = boundRoot(settings);
   assertRepo(root, input);
-  const { head: repoHead, summary } = findUpdateSummary(root, input);
+  const resolved = resolveTarget(root, input);
   const range =
     input.commit !== undefined && /^[0-9a-f]{7,64}$/i.test(input.commit)
       ? {
@@ -727,7 +1067,9 @@ export function diffFileContentsTopGit(
             EMPTY_TREE_SHA,
           head: input.commit,
         }
-      : scopedCommitRange(root, repoHead.revisionSha, summary.scopePaths);
+      : resolved.kind === "task"
+        ? taskComparisonRange(root, resolved.loaded)
+        : scopedCommitRange(root, resolved.head.revisionSha, resolved.summary.scopePaths);
   const oldContents =
     range.base !== EMPTY_TREE_SHA && input.oldPath.length > 0
       ? (gitOptional(root, ["show", `${range.base}:${input.oldPath}`]) ?? "")
@@ -737,6 +1079,19 @@ export function diffFileContentsTopGit(
       ? (gitOptional(root, ["show", `${range.head}:${input.newPath}`]) ?? "")
       : "";
   return { oldContents, newContents };
+}
+
+export function listTopGitTasksForThread(
+  settings: TopGitSettings,
+  threadId: string,
+): readonly TopGitTaskRecord[] {
+  const root = boundRoot(settings);
+  return loadAllTopGitTasks(root)
+    .filter(
+      (item) =>
+        item.task.sourceThreadId === threadId || item.task.executingThreadIds.includes(threadId),
+    )
+    .map((item) => item.task);
 }
 
 export function presentTopGitByThread(settings: TopGitSettings, threadId: string): PresentedUpdate {
@@ -751,12 +1106,11 @@ export function presentTopGitByThread(settings: TopGitSettings, threadId: string
   if (match === undefined)
     throw new TopGitUnavailableError({ message: "Top Git is not available." });
   const repoId = topGitRepoId(root);
-  const fallbackStamp = git(root, ["log", "-1", "--format=%cI"]).trim();
-  const branch = currentBranch(root);
+  const fallbackStamp = git(root, ["log", "-1", "--format=%cI", head.revisionSha]).trim();
   return hydrateUpdateDetail(
     root,
     head,
-    summarizeUpdate(root, head, match, repoId, fallbackStamp, branch),
+    summarizeUpdate(root, head, match, repoId, fallbackStamp, head.baseBranch),
   );
 }
 
@@ -770,12 +1124,11 @@ export function presentTopGitByUpdateId(
   if (match === undefined)
     throw new TopGitUnavailableError({ message: "Top Git is not available." });
   const repoId = topGitRepoId(root);
-  const fallbackStamp = git(root, ["log", "-1", "--format=%cI"]).trim();
-  const branch = currentBranch(root);
+  const fallbackStamp = git(root, ["log", "-1", "--format=%cI", head.revisionSha]).trim();
   return hydrateUpdateDetail(
     root,
     head,
-    summarizeUpdate(root, head, match, repoId, fallbackStamp, branch),
+    summarizeUpdate(root, head, match, repoId, fallbackStamp, head.baseBranch),
   );
 }
 
@@ -785,11 +1138,39 @@ export function runTopGitAction(input: {
   readonly action: "merge" | "close" | "reopen";
   readonly expectedHeadSha?: string | undefined;
   readonly approver: string;
+  readonly callerThreadId?: string | null;
+  readonly isOwner?: boolean;
   readonly now: string;
 }): PullRequestSummary {
   const root = boundRoot(input.settings);
   assertRepo(root, input.ref);
-  const { head, summary } = findUpdateSummary(root, input.ref);
+  const resolved = resolveTarget(root, input.ref);
+  if (resolved.kind === "task") {
+    if (input.action === "merge") {
+      if (input.expectedHeadSha === undefined) {
+        throw new TopGitBlockedError({ message: "The Top Git record changed." });
+      }
+      mergeTopGitTask({
+        root,
+        taskId: resolved.loaded.task.id,
+        expectedHeadSha: input.expectedHeadSha,
+        callerThreadId: input.callerThreadId ?? null,
+        approver: input.approver,
+        isOwner: input.isOwner ?? true,
+        now: input.now,
+      });
+    } else {
+      setTopGitTaskState({
+        root,
+        taskId: resolved.loaded.task.id,
+        state: input.action === "close" ? "closed" : "open",
+        ...(input.expectedHeadSha !== undefined ? { expectedHeadSha: input.expectedHeadSha } : {}),
+        now: input.now,
+      });
+    }
+    return summaryTopGit(input.settings, input.ref);
+  }
+  const { head, summary } = resolved;
   if (input.action === "merge") {
     if (input.expectedHeadSha === undefined || input.expectedHeadSha !== head.revisionSha) {
       throw new TopGitBlockedError({ message: "The Top Git record changed." });
