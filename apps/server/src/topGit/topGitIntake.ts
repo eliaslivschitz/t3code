@@ -6,11 +6,7 @@ import * as NodePath from "node:path";
 import { gitOptional } from "./git.ts";
 import type { TopGitApprovalKind } from "./records.ts";
 import type { DecisionAskFn, DecisionQuestion } from "./topGitDecisionClient.ts";
-import {
-  ensureTopGitRepository,
-  readTopGitTaskBranches,
-  readTopGitVerdicts,
-} from "./topGitRepository.ts";
+import { ensureTopGitRepository, readTopGitTaskBranches } from "./topGitRepository.ts";
 import { appendTopGitOutcome, createTopGitTask, type LoadedTopGitTask } from "./topGitTasks.ts";
 
 /**
@@ -81,20 +77,24 @@ function withIntakeLock<A>(root: string, fn: () => Promise<A>): Promise<A> {
   const key = NodePath.resolve(root).toLowerCase();
   const prev = queueLocks.get(key) ?? Promise.resolve();
   const next = prev.then(fn, fn);
-  const tracked = next.finally(() => {
-    if (queueLocks.get(key) === tracked) {
-      queueLocks.delete(key);
-    }
-  });
+  // Swallow rejection on the internal queue chain so a single failure never becomes an unhandledRejection.
+  const tracked = next
+    .then(
+      () => undefined,
+      () => undefined,
+    )
+    .finally(() => {
+      if (queueLocks.get(key) === tracked) {
+        queueLocks.delete(key);
+      }
+    });
   queueLocks.set(key, tracked);
   return next;
 }
 
-function isKnownVerifierThread(root: string, threadId: string | null): boolean {
+function isAutomatedVerifierThread(threadId: string | null): boolean {
   if (threadId === null || threadId.trim().length === 0) return false;
-  return Object.values(readTopGitVerdicts(root)).some(
-    (verdict) => verdict.verifierThreadId === threadId,
-  );
+  return threadId.startsWith("thread:delegated-task:");
 }
 function writeQueue(root: string, queue: Readonly<Record<string, StoredIntakeEntry>>): void {
   ensureTopGitRepository(root);
@@ -189,7 +189,7 @@ export async function triageTopGitEvent(input: {
   readonly signal?: AbortSignal;
 }): Promise<TopGitIntakeOutcome> {
   const { root, event } = input;
-  if (event.isVerifierOrBookkeeping === true || isKnownVerifierThread(root, event.sourceThreadId)) {
+  if (event.isVerifierOrBookkeeping === true || isAutomatedVerifierThread(event.sourceThreadId)) {
     return { action: "ignored", reason: "verifier-or-bookkeeping" };
   }
   if (event.text.trim().length === 0) {
@@ -304,9 +304,12 @@ export async function triageTopGitEvent(input: {
         };
       }
     } else {
-      // Fail closed: technical auto-classification requires >= MIN_TRIAGE_CONFIDENCE.
+      // Fail closed: technical auto-classification requires BOTH routing and kind confidence >= MIN_TRIAGE_CONFIDENCE.
       const resolvedKind: TopGitApprovalKind =
-        kindChoice === "technical" && kindConfidence >= MIN_TRIAGE_CONFIDENCE
+        routingChoice === "new_task" &&
+        routingConfidence >= MIN_TRIAGE_CONFIDENCE &&
+        kindChoice === "technical" &&
+        kindConfidence >= MIN_TRIAGE_CONFIDENCE
           ? "technical"
           : "product-decision";
       const created: LoadedTopGitTask = createTopGitTask({

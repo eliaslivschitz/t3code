@@ -332,6 +332,55 @@ describe("topGitIntake", () => {
       assert.strictEqual(staleAttach.action, "created");
       if (staleAttach.action !== "created") throw new Error("expected created");
       assert.strictEqual(staleAttach.kind, "product-decision");
+
+      // 8. Low routing confidence fails closed to product-decision even if kind confidence is high.
+      const lowRouting = await triageTopGitEvent({
+        root: temp.root,
+        event: {
+          sourceEventId: "evt-low-routing",
+          origin: "thread-message",
+          text: "Maybe tweak the parser",
+          projectLabel: "t3code",
+          owner: "elias",
+          sourceMessageLink: "t3-thread://t4#1",
+          sourceThreadId: "t4",
+          now: "2026-12-07T09:27:00Z",
+        },
+        ask: makeAsk(() => ({
+          routing: "new_task",
+          routingConfidence: 0.4,
+          kind: "technical",
+          kindConfidence: 0.99,
+        })),
+      });
+      assert.strictEqual(lowRouting.action, "created");
+      if (lowRouting.action !== "created") throw new Error("expected created");
+      assert.strictEqual(lowRouting.kind, "product-decision");
+
+      // 9. Automated delegated-task thread is ignored without banning interactive user threads.
+      const delegatedIgnored = await triageTopGitEvent({
+        root: temp.root,
+        event: {
+          sourceEventId: "evt-delegated",
+          origin: "thread-message",
+          text: "Judge pass",
+          projectLabel: "t3code",
+          owner: "elias",
+          sourceMessageLink: "t3-thread://delegated#1",
+          sourceThreadId: "thread:delegated-task:judge-1",
+          now: "2026-12-07T09:28:00Z",
+        },
+        ask: makeAsk(() => ({
+          routing: "new_task",
+          routingConfidence: 0.99,
+          kind: "technical",
+          kindConfidence: 0.99,
+        })),
+      });
+      assert.deepStrictEqual(delegatedIgnored, {
+        action: "ignored",
+        reason: "verifier-or-bookkeeping",
+      });
     } finally {
       temp.dispose();
     }

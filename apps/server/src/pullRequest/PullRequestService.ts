@@ -4516,6 +4516,7 @@ export const make = Effect.gen(function* () {
             expectedHeadSha: input.expectedHeadSha,
             callerThreadId: input.topGitActor?.callerThreadId ?? null,
             authorName: input.topGitActor?.approver ?? "unknown",
+            isOwner: input.topGitActor?.isOwner ?? false,
             now,
           }),
         );

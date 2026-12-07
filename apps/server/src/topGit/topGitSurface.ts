@@ -112,6 +112,30 @@ const viewerPermissions = {
   requestReviewers: false,
 };
 
+const taskCapabilities = {
+  diff: true,
+  comment: false,
+  actions: ["merge", "close", "reopen"] as const,
+  mergeMethods: ["merge"] as const,
+  search: false,
+  review: {
+    inlineComment: false,
+    reply: false,
+    resolve: false,
+    verdicts: ["comment", "approve", "request-changes"] as const,
+  },
+  reviewers: { request: false, listCandidates: false },
+  mergeRequiresPassingChecks: true,
+};
+
+const taskViewerPermissions = {
+  actions: ["merge", "close", "reopen"] as const,
+  comment: false,
+  resolve: false,
+  verdicts: ["comment", "approve", "request-changes"] as const,
+  requestReviewers: false,
+};
+
 const sha7 = (sha: string) => sha.slice(0, 7);
 
 function topGitChecksState(checks: readonly PullRequestCheck[]): PullRequestChecksState {
@@ -861,8 +885,8 @@ function hydrateTaskDetail(
     gitOptional(root, ["diff", "--no-ext-diff", range.base, range.head, "--", ...humanPaths]) ?? "";
   const detail: PullRequestDetail = {
     provider: providerKind,
-    capabilities,
-    viewerPermissions,
+    capabilities: taskCapabilities,
+    viewerPermissions: taskViewerPermissions,
     projectId,
     projectTitle: task.projectLabel,
     workspaceRoot: NodePath.resolve(root),
@@ -1147,6 +1171,7 @@ export function submitTopGitReview(input: {
   readonly expectedHeadSha?: string | undefined;
   readonly callerThreadId: string | null;
   readonly authorName: string;
+  readonly isOwner?: boolean;
   readonly now: string;
 }): PullRequestSummary {
   if (input.hasInlineComments) {
@@ -1186,6 +1211,7 @@ export function submitTopGitReview(input: {
       status: input.verdict === "approve" ? "success" : "failure",
       verifierThreadId: input.callerThreadId,
       verifierActor: input.authorName,
+      isOwner: input.isOwner === true,
       summary:
         input.body.trim() || (input.verdict === "approve" ? "Verified" : "Changes requested"),
       now: input.now,

@@ -291,7 +291,12 @@ export interface TopGitHead {
 export function readTopGitHead(root: string): TopGitHead {
   const baseRef = defaultBaseRef(root);
   const baseBranch = baseRef.replace(/^refs\/heads\//, "");
-  const revisionSha = resolveRef(root, baseRef) ?? resolveRef(root, "HEAD") ?? "";
+  const sym = gitOptional(root, ["symbolic-ref", "-q", "HEAD"])?.trim();
+  const headIsTaskOrRelease =
+    sym !== undefined &&
+    (sym.startsWith("refs/heads/task/") || sym.startsWith("refs/heads/release/"));
+  const revisionSha =
+    resolveRef(root, baseRef) ?? (headIsTaskOrRelease ? null : resolveRef(root, "HEAD")) ?? "";
   if (revisionSha.length === 0) {
     return {
       revisionSha: "",

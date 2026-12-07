@@ -14,6 +14,7 @@ import {
   diffTopGit,
   listTopGitPullRequests,
   runTopGitAction,
+  submitTopGitReview,
 } from "./topGitSurface.ts";
 import {
   appendTopGitOutcome,
@@ -308,6 +309,50 @@ describe("topGitTasks branch engine", () => {
         }),
       );
       const releaseRef = { host: TOP_GIT_HOST, repository: "t3code", number: release.task.number };
+      // Task detail advertises review verdicts and allows owner approval with null callerThreadId.
+      const releaseDetail = detailTopGit(settings, releaseRef);
+      assert.deepStrictEqual(releaseDetail.capabilities.review.verdicts, [
+        "comment",
+        "approve",
+        "request-changes",
+      ]);
+      submitTopGitReview({
+        settings,
+        ref: releaseRef,
+        verdict: "approve",
+        body: "Owner verified release candidate",
+        hasInlineComments: false,
+        expectedHeadSha: release.headSha,
+        callerThreadId: null,
+        authorName: "elias",
+        isOwner: true,
+        now: "2026-12-07T09:16:45Z",
+      });
+      // Source thread with empty executingThreadIds cannot self-verify a technical task.
+      const srcOnly = createTopGitTask({
+        root: temp.root,
+        title: "Source-only technical task",
+        requestText: "Test neutrality of sourceThreadId.",
+        projectLabel: "t3code",
+        kind: "technical",
+        owner: "elias",
+        sourceMessageLink: "t3-thread://src-only#m1",
+        sourceThreadId: "src-only",
+        executingThreadIds: [],
+        now: "2026-12-07T09:16:50Z",
+      });
+      assert.throws(() =>
+        recordTopGitVerdict({
+          root: temp.root,
+          taskId: srcOnly.task.id,
+          reviewedHeadSha: srcOnly.headSha,
+          status: "success",
+          verifierThreadId: "src-only",
+          verifierActor: "Source",
+          summary: "Self check",
+          now: "2026-12-07T09:16:55Z",
+        }),
+      );
       const ownerMerged = runTopGitAction({
         settings,
         ref: releaseRef,

@@ -19,7 +19,11 @@ import {
   readTopGitDecisionKeysFromEnv,
   TopGitDecisionError,
 } from "../topGit/topGitDecisionClient.ts";
-import { triageTopGitEvent } from "../topGit/topGitIntake.ts";
+import {
+  listPendingTopGitIntake,
+  replayPendingTopGitIntake,
+  triageTopGitEvent,
+} from "../topGit/topGitIntake.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 
 import * as AttachmentClaims from "./AttachmentClaims.ts";
@@ -73,8 +77,8 @@ const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGi
     const ask = createTopGitDecisionClient({ jevKey, geminiKey });
     yield* Effect.forkDetach(
       Effect.tryPromise({
-        try: (signal) =>
-          triageTopGitEvent({
+        try: async (signal) => {
+          await triageTopGitEvent({
             root: topGitRoot,
             event: {
               sourceEventId: input.messageId,
@@ -88,7 +92,11 @@ const scheduleTopGitMessageIntake = Effect.fn("ThreadMessageIntake.scheduleTopGi
             },
             ask,
             signal,
-          }),
+          });
+          if (listPendingTopGitIntake(topGitRoot).length > 0) {
+            await replayPendingTopGitIntake({ root: topGitRoot, ask, signal });
+          }
+        },
         catch: (cause) =>
           new TopGitDecisionError({
             message: cause instanceof Error ? cause.message : String(cause),
@@ -380,8 +388,18 @@ export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(functi
 ) {
   const launches = yield* ThreadLaunch.ThreadLaunchService;
   yield* AttachmentClaims.validateAttachmentLimits(input.initialMessage?.attachments ?? []);
+  const scheduleLaunchIntake = (result: ThreadLaunch.ThreadLaunchResult) => {
+    const initialText = input.initialMessage?.text?.trim() ?? "";
+    const firstUserMessage = result.projection.messages.find((message) => message.role === "user");
+    if (initialText.length === 0 || firstUserMessage === undefined) return Effect.void;
+    return scheduleTopGitMessageIntake({
+      threadId: result.threadId,
+      messageId: firstUserMessage.id,
+      text: initialText,
+    });
+  };
   if (!input.initialMessage?.attachments.some(AttachmentClaims.attachmentIsPendingUpload)) {
-    return yield* launches.launch(input);
+    return yield* launches.launch(input).pipe(Effect.tap(scheduleLaunchIntake));
   }
   if (input.threadId === undefined) {
     return yield* new AttachmentClaims.AttachmentClaimError({
@@ -411,10 +429,13 @@ export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(functi
     })
     .pipe(
       Effect.tap((result) =>
-        releaseUnusedClaims(
-          claimed.claimedPaths,
-          result.projection.messages.flatMap((message) => message.attachments),
-        ),
+        Effect.all([
+          releaseUnusedClaims(
+            claimed.claimedPaths,
+            result.projection.messages.flatMap((message) => message.attachments),
+          ),
+          scheduleLaunchIntake(result),
+        ]),
       ),
       Effect.tapError((error) => {
         if (error._tag === "ThreadManagementProviderInstanceDisabledError") {

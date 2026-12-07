@@ -591,6 +591,10 @@ export function appendTopGitOutcome(input: {
   throw new TopGitRevisionError({ message: "The Top Git task changed concurrently." });
 }
 
+function isParticipatingThread(task: TopGitTaskRecord, threadId: string): boolean {
+  return task.executingThreadIds.includes(threadId) || task.sourceThreadId === threadId;
+}
+
 export function recordTopGitVerdict(input: {
   readonly root: string;
   readonly taskId: string;
@@ -598,6 +602,7 @@ export function recordTopGitVerdict(input: {
   readonly status: TopGitTaskVerdict["status"];
   readonly verifierThreadId: string | null;
   readonly verifierActor: string;
+  readonly isOwner?: boolean;
   readonly summary: string;
   readonly bottomGitRoot?: string;
   readonly bottomGitSha?: string;
@@ -607,14 +612,19 @@ export function recordTopGitVerdict(input: {
   if (loaded === undefined || loaded.ref === null) {
     throw new TopGitUnavailableError({ message: `Open Top Git task ${input.taskId} not found.` });
   }
-  if (input.verifierThreadId === null || input.verifierThreadId.trim().length === 0) {
+  const effectiveVerifierThreadId =
+    input.isOwner === true &&
+    (input.verifierThreadId === null || input.verifierThreadId.trim().length === 0)
+      ? "owner"
+      : input.verifierThreadId;
+  if (effectiveVerifierThreadId === null || effectiveVerifierThreadId.trim().length === 0) {
     throw new TopGitBlockedError({
       message: "Neutral verification requires a concrete verifier thread id.",
     });
   }
-  if (loaded.task.executingThreadIds.includes(input.verifierThreadId)) {
+  if (input.isOwner !== true && isParticipatingThread(loaded.task, effectiveVerifierThreadId)) {
     throw new TopGitBlockedError({
-      message: "The executing thread cannot verify its own task.",
+      message: "The executing or originating thread cannot verify its own task.",
     });
   }
   if (input.reviewedHeadSha !== loaded.headSha) {
@@ -626,8 +636,9 @@ export function recordTopGitVerdict(input: {
     taskId: input.taskId,
     reviewedHeadSha: input.reviewedHeadSha,
     status: input.status,
-    verifierThreadId: input.verifierThreadId,
-    verifierActor: input.verifierActor.trim() || "neutral-judge",
+    verifierThreadId: effectiveVerifierThreadId,
+    verifierActor:
+      input.verifierActor.trim() || (input.isOwner === true ? "elias" : "neutral-judge"),
     summary: input.summary.trim() || input.status,
     ...(input.bottomGitRoot ? { bottomGitRoot: input.bottomGitRoot } : {}),
     ...(input.bottomGitSha ? { bottomGitSha: input.bottomGitSha } : {}),
@@ -665,11 +676,12 @@ export function mergeTopGitTask(input: {
     });
   }
   if (
+    !input.isOwner &&
     input.callerThreadId !== null &&
-    loaded.task.executingThreadIds.includes(input.callerThreadId)
+    isParticipatingThread(loaded.task, input.callerThreadId)
   ) {
     throw new TopGitBlockedError({
-      message: "The executing thread cannot merge its own task.",
+      message: "The executing or originating thread cannot merge its own task.",
     });
   }
   const requiresOwner = loaded.task.kind === "product-decision" || loaded.task.kind === "release";
@@ -692,7 +704,8 @@ export function mergeTopGitTask(input: {
     if (
       verdict.verifierThreadId === null ||
       verdict.verifierThreadId.trim().length === 0 ||
-      loaded.task.executingThreadIds.includes(verdict.verifierThreadId)
+      (verdict.verifierThreadId !== "owner" &&
+        isParticipatingThread(loaded.task, verdict.verifierThreadId))
     ) {
       throw new TopGitBlockedError({
         message: "Verification must come from a neutral thread.",
