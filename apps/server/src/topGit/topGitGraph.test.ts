@@ -251,12 +251,12 @@ describe("topGitGraph", () => {
         return yield* Effect.gen(function* () {
           // Missing preview (e.g. already handled on another device) clears the stale card cleanly.
           const missingRes = yield* confirmTopGitIntakeSplit({
-            previewId: "preview-nonexistent",
+            previewId: `preview-${"a".repeat(64)}-evt-stale-1`,
             threadId: ThreadId.make("thread-1"),
             action: "dismiss",
           }).pipe(Effect.provide(mockLayer));
           expect(missingRes.createdTaskIds).toEqual([]);
-          expect(seen).toEqual(["preview-nonexistent:dismissed"]);
+          expect(seen).toEqual([`preview-${"a".repeat(64)}-evt-stale-1:dismissed`]);
           seen.length = 0;
 
           registerPendingTopGitSplit({

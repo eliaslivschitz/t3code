@@ -17,6 +17,7 @@ import {
   isTopGitIntakePreviewCancelled,
   publishTopGitIntakePreview,
   registerPendingTopGitSplit,
+  unmarkTopGitIntakePreviewCancelled,
 } from "./topGitPreviewHub.ts";
 import { ensureTopGitRepository, readTopGitTaskBranches } from "./topGitRepository.ts";
 import {
@@ -119,8 +120,13 @@ interface StoredIntakeEntry {
 const MAX_DONE_QUEUE_ENTRIES = 500;
 const inFlightEventKeys = new Set<string>();
 
+function normalizeRepoRootKey(root: string): string {
+  const resolved = NodePath.resolve(root);
+  return NodePath.sep === "\\" ? resolved.toLowerCase() : resolved;
+}
+
 function inFlightKey(root: string, sourceEventId: string): string {
-  return `${NodePath.resolve(root).toLowerCase()}\0${sourceEventId}`;
+  return `${normalizeRepoRootKey(root)}\0${sourceEventId}`;
 }
 
 function pruneCompletedEntries(
@@ -382,11 +388,16 @@ function makeDecisionId(sourceEventId: string): string {
 }
 
 export function makeTopGitPreviewId(root: string, sourceEventId: string): string {
-  const repoTag = NodeCrypto.createHash("sha256")
-    .update(NodePath.resolve(root).toLowerCase())
-    .digest("hex")
-    .slice(0, 8);
+  const repoTag = NodeCrypto.createHash("sha256").update(normalizeRepoRootKey(root)).digest("hex");
   return `preview-${repoTag}-${sourceEventId}`;
+}
+
+export function extractSourceEventIdFromPreviewId(previewId: string): string {
+  const scopedMatch = /^preview-[0-9a-f]{64}-(.+)$/.exec(previewId);
+  if (scopedMatch?.[1]) return scopedMatch[1];
+  const legacyShortMatch = /^preview-[0-9a-f]{8}-(.+)$/.exec(previewId);
+  if (legacyShortMatch?.[1]) return legacyShortMatch[1];
+  return previewId.replace(/^preview-/, "");
 }
 
 function emitThreadPreview(
@@ -458,8 +469,13 @@ export async function triageTopGitEvent(input: {
       existing.event.sourceThreadId !== null
     ) {
       const storedOutcome = existing.outcome;
+      const scopedPreviewId = makeTopGitPreviewId(root, existing.event.sourceEventId);
+      const scopedPreviewEvent =
+        existing.previewEvent !== undefined
+          ? { ...existing.previewEvent, previewId: scopedPreviewId }
+          : undefined;
       const registered = registerPendingTopGitSplit({
-        previewId: storedOutcome.previewId,
+        previewId: scopedPreviewId,
         threadId: existing.event.sourceThreadId,
         sourceEventId: existing.event.sourceEventId,
         root,
@@ -469,13 +485,13 @@ export async function triageTopGitEvent(input: {
         decisionId: storedOutcome.decisionId,
         originalText: existing.event.text,
         topics: storedOutcome.topics,
-        ...(existing.previewEvent ? { previewEvent: existing.previewEvent } : {}),
+        ...(scopedPreviewEvent ? { previewEvent: scopedPreviewEvent } : {}),
         createdAt: existing.event.now,
       });
-      if (registered && existing.previewEvent !== undefined) {
-        publishTopGitIntakePreview(existing.previewEvent, root);
+      if (registered && scopedPreviewEvent !== undefined) {
+        publishTopGitIntakePreview(scopedPreviewEvent, root);
       }
-      return storedOutcome;
+      return { ...storedOutcome, previewId: scopedPreviewId };
     }
     if (inFlightEventKeys.has(flightKey)) {
       return {
@@ -648,6 +664,7 @@ export async function triageTopGitEvent(input: {
 
     let outcome: TopGitIntakeOutcome;
     let storedPreviewEvent: TopGitIntakePreviewEvent | undefined;
+    let routingEntered = false;
     const isCancelled = () => isTopGitIntakePreviewCancelled(previewId);
 
     // Run routing outside withIntakeLock so user dismissal can acquire the lock immediately.
@@ -658,6 +675,7 @@ export async function triageTopGitEvent(input: {
         splitChoice === "multi_topic_split" &&
         splitConfidence >= AUTO_SPLIT_CONFIDENCE
       ) {
+        routingEntered = true;
         emitThreadPreview(root, event, {
           previewId,
           decisionId,
@@ -886,6 +904,10 @@ export async function triageTopGitEvent(input: {
         };
       }
     } catch (error) {
+      if (routingEntered) {
+        // Clear any in-memory mid-routing cancel flag so a same-process retry can reconcile already-launched children.
+        unmarkTopGitIntakePreviewCancelled(previewId);
+      }
       emitThreadPreview(root, event, {
         previewId,
         decisionId,
@@ -940,8 +962,13 @@ export function restorePendingTopGitConfirmations(root: string): number {
     ) {
       continue;
     }
+    const scopedPreviewId = makeTopGitPreviewId(root, entry.event.sourceEventId);
+    const scopedPreviewEvent =
+      entry.previewEvent !== undefined
+        ? { ...entry.previewEvent, previewId: scopedPreviewId }
+        : undefined;
     const registered = registerPendingTopGitSplit({
-      previewId: entry.outcome.previewId,
+      previewId: scopedPreviewId,
       threadId: entry.event.sourceThreadId,
       sourceEventId: entry.event.sourceEventId,
       root,
@@ -951,12 +978,12 @@ export function restorePendingTopGitConfirmations(root: string): number {
       decisionId: entry.outcome.decisionId,
       originalText: entry.event.text,
       topics: entry.outcome.topics,
-      ...(entry.previewEvent ? { previewEvent: entry.previewEvent } : {}),
+      ...(scopedPreviewEvent ? { previewEvent: scopedPreviewEvent } : {}),
       createdAt: entry.event.now,
     });
     if (registered) {
-      if (entry.previewEvent !== undefined) {
-        publishTopGitIntakePreview(entry.previewEvent, root);
+      if (scopedPreviewEvent !== undefined) {
+        publishTopGitIntakePreview(scopedPreviewEvent, root);
       }
       restored += 1;
     }

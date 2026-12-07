@@ -129,6 +129,12 @@ export function ThreadGraphWebView(props: {
       suggestionSameWorktree: gt`Sharing the same worktree`,
       suggestionSimilarTopicPrefix: gt`Similar topic in`,
       suggestionOverlappingKeywords: gt`Overlapping topic keywords`,
+      reasonSharedTaskPrefix: gt`Shared Top Git task`,
+      reasonForkedFromParent: gt`Forked from parent thread`,
+      reasonDelegatedSubagent: gt`Delegated subagent thread`,
+      reasonAutoSplitPrefix: gt`Auto-split topic:`,
+      reasonComposerSplitPrefix: gt`Split from composer prompt:`,
+      reasonCoSplit: gt`Co-split from the same prompt`,
     },
   };
 

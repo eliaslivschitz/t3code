@@ -45,7 +45,11 @@ import {
   subscribeTopGitIntakePreviews,
   unmarkTopGitIntakePreviewCancelled,
 } from "./topGitPreviewHub.ts";
-import { markTopGitIntakeEventDone, restorePendingTopGitConfirmations } from "./topGitIntake.ts";
+import {
+  extractSourceEventIdFromPreviewId,
+  markTopGitIntakeEventDone,
+  restorePendingTopGitConfirmations,
+} from "./topGitIntake.ts";
 import { appendTopGitOutcome, createTopGitTask } from "./topGitTasks.ts";
 
 const isGraphOperationError = Schema.is(TopGitGraphOperationError);
@@ -306,7 +310,7 @@ export const confirmTopGitIntakeSplit = Effect.fn("TopGitGraphService.confirmSpl
     publishTopGitIntakePreview({
       previewId: input.previewId,
       threadId: input.threadId,
-      sourceEventId: input.previewId.replace(/^preview-/, ""),
+      sourceEventId: extractSourceEventIdFromPreviewId(input.previewId),
       phase: "dismissed",
       requiresConfirm: false,
       questions: [],

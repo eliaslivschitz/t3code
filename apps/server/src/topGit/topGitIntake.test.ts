@@ -14,6 +14,7 @@ import {
 } from "./topGitDecisionClient.ts";
 import {
   extractCandidateSplitTopics,
+  extractSourceEventIdFromPreviewId,
   listPendingTopGitIntake,
   makeTopGitPreviewId,
   markTopGitIntakeEventDone,
@@ -870,12 +871,116 @@ describe("topGitIntake", () => {
       assert.deepStrictEqual(cancelledCalls, ["topic-1"]);
       assert.strictEqual(cancelledAutoSplit.action, "chat-only");
 
-      // E. Two repositories produce distinct previewIds for the same sourceEventId so cancellation never leaks across roots.
+      // E. Two repositories produce distinct previewIds for the same sourceEventId (including 32-bit hash collisions) and extract sourceEventId cleanly.
       const otherTemp = makeTempRoot();
       try {
         const previewA = makeTopGitPreviewId(temp.root, "evt-shared-id");
         const previewB = makeTopGitPreviewId(otherTemp.root, "evt-shared-id");
         assert.notStrictEqual(previewA, previewB);
+        assert.notStrictEqual(
+          makeTopGitPreviewId("C:/repos/repo-96281", "evt-1"),
+          makeTopGitPreviewId("C:/repos/repo-118076", "evt-1"),
+        );
+        assert.strictEqual(extractSourceEventIdFromPreviewId(previewA), "evt-shared-id");
+
+        // Mid-routing dismissal followed by failure clears the in-memory cancel flag so same-process retry can reconcile.
+        const retryPreviewId = makeTopGitPreviewId(temp.root, "evt-retry-after-routing-fail");
+        let failedOnce = false;
+        try {
+          await triageTopGitEvent({
+            root: temp.root,
+            event: {
+              sourceEventId: "evt-retry-after-routing-fail",
+              origin: "thread-message",
+              text: multiPrompt,
+              projectLabel: "t3code",
+              owner: "elias",
+              sourceMessageLink: "t3-thread://v1/t-retry-routing",
+              sourceThreadId: "t-retry-routing",
+              now: "2026-12-07T10:14:00Z",
+            },
+            ask: async () => ({
+              engine: "jev",
+              model: "jev-latest",
+              ms: 5,
+              answers: {
+                routing: {
+                  type: "choice",
+                  choice: "new_task",
+                  probabilities: { new_task: 0.95, chat_only: 0.05 },
+                  confidence: 0.95,
+                },
+                kind: {
+                  type: "choice",
+                  choice: "technical",
+                  probabilities: { technical: 0.9, "product-decision": 0.1 },
+                  confidence: 0.9,
+                },
+                split: {
+                  type: "choice",
+                  choice: "multi_topic_split",
+                  probabilities: { multi_topic_split: 0.93, single_topic: 0.07 },
+                  confidence: 0.93,
+                },
+              },
+            }),
+            onAutoSplit: async () => {
+              cancelActiveTopGitIntakePreview(
+                retryPreviewId,
+                "t-retry-routing",
+                "2026-12-07T10:14:01Z",
+              );
+              throw new Error("simulated failure after child launch");
+            },
+          });
+        } catch {
+          failedOnce = true;
+        }
+        assert.strictEqual(failedOnce, true);
+        const reconciled = await triageTopGitEvent({
+          root: temp.root,
+          event: {
+            sourceEventId: "evt-retry-after-routing-fail",
+            origin: "thread-message",
+            text: multiPrompt,
+            projectLabel: "t3code",
+            owner: "elias",
+            sourceMessageLink: "t3-thread://v1/t-retry-routing",
+            sourceThreadId: "t-retry-routing",
+            now: "2026-12-07T10:14:05Z",
+          },
+          ask: async () => ({
+            engine: "jev",
+            model: "jev-latest",
+            ms: 5,
+            answers: {
+              routing: {
+                type: "choice",
+                choice: "new_task",
+                probabilities: { new_task: 0.95, chat_only: 0.05 },
+                confidence: 0.95,
+              },
+              kind: {
+                type: "choice",
+                choice: "technical",
+                probabilities: { technical: 0.9, "product-decision": 0.1 },
+                confidence: 0.9,
+              },
+              split: {
+                type: "choice",
+                choice: "multi_topic_split",
+                probabilities: { multi_topic_split: 0.93, single_topic: 0.07 },
+                confidence: 0.93,
+              },
+            },
+          }),
+          onAutoSplit: async () => ({
+            createdThreadIds: ["child-reconciled"],
+            createdTaskIds: ["T-reconciled"],
+            createdEdgeIds: [],
+          }),
+        });
+        assert.strictEqual(reconciled.action, "split");
       } finally {
         otherTemp.dispose();
       }

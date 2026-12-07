@@ -79,6 +79,12 @@ export interface ThreadGraphDomStrings {
   readonly suggestionSameWorktree: string;
   readonly suggestionSimilarTopicPrefix: string;
   readonly suggestionOverlappingKeywords: string;
+  readonly reasonSharedTaskPrefix: string;
+  readonly reasonForkedFromParent: string;
+  readonly reasonDelegatedSubagent: string;
+  readonly reasonAutoSplitPrefix: string;
+  readonly reasonComposerSplitPrefix: string;
+  readonly reasonCoSplit: string;
 }
 
 export const DEFAULT_THREAD_GRAPH_STRINGS: ThreadGraphDomStrings = {
@@ -147,6 +153,12 @@ export const DEFAULT_THREAD_GRAPH_STRINGS: ThreadGraphDomStrings = {
   suggestionSameWorktree: "Sharing the same worktree",
   suggestionSimilarTopicPrefix: "Similar topic in",
   suggestionOverlappingKeywords: "Overlapping topic keywords",
+  reasonSharedTaskPrefix: "Shared Top Git task",
+  reasonForkedFromParent: "Forked from parent thread",
+  reasonDelegatedSubagent: "Delegated subagent thread",
+  reasonAutoSplitPrefix: "Auto-split topic:",
+  reasonComposerSplitPrefix: "Split from composer prompt:",
+  reasonCoSplit: "Co-split from the same prompt",
 };
 
 export interface ThreadGraphDomProps {
@@ -250,7 +262,7 @@ function formatSuggestionReason(reason: string, s: ThreadGraphDomStrings): strin
     return `${s.suggestionSameBranchPrefix} ${branchMatch[1]}`;
   }
   if (reason.startsWith("Shared Top Git task ")) {
-    return `${s.layerGit}: ${reason.slice("Shared Top Git task ".length)}`;
+    return `${s.reasonSharedTaskPrefix} ${reason.slice("Shared Top Git task ".length)}`;
   }
   if (reason === "Sharing the same worktree") {
     return s.suggestionSameWorktree;
@@ -262,10 +274,21 @@ function formatSuggestionReason(reason: string, s: ThreadGraphDomStrings): strin
     return s.suggestionOverlappingKeywords;
   }
   if (reason === "Forked from parent thread") {
-    return s.edgeSplitFromOut;
+    return s.reasonForkedFromParent;
   }
   if (reason === "Delegated subagent thread") {
-    return s.layerSubagents;
+    return s.reasonDelegatedSubagent;
+  }
+  const autoSplitMatch = /^Auto-split topic \((.+)\)$/.exec(reason);
+  if (autoSplitMatch?.[1]) {
+    return `${s.reasonAutoSplitPrefix} ${autoSplitMatch[1]}`;
+  }
+  const composerSplitMatch = /^Split from composer prompt \((.+)\)$/.exec(reason);
+  if (composerSplitMatch?.[1]) {
+    return `${s.reasonComposerSplitPrefix} ${composerSplitMatch[1]}`;
+  }
+  if (reason === "Co-split from the same prompt") {
+    return s.reasonCoSplit;
   }
   return reason;
 }
