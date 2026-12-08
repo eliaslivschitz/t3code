@@ -194,6 +194,22 @@ describe("personal WhatsApp", () => {
       expect(yield* service.draft(chat(MAX_AGENT_DRAFTS))).toBe(`draft ${MAX_AGENT_DRAFTS}`);
     }),
   );
+  it.effect("never writes a draft from a client read", () =>
+    Effect.gen(function* () {
+      const transport = vi.fn<typeof fetch>(async (url) =>
+        Response.json(String(url).includes("/messages?") ? { messages: [] } : session),
+      );
+      const service = makePersonalWhatsApp(
+        Effect.succeed({ ...binding, allowAgentReadAndDraft: true }),
+        transport,
+      );
+      const target = { ...account, chatId: "chat-read" };
+      yield* service.draft(target, ThreadId.make("fixture"), "agent draft");
+      const smuggled = { ...target, text: "overwritten" } as typeof target;
+      expect(yield* service.readDraft(smuggled)).toBe("agent draft");
+      expect(yield* service.readDraft(target)).toBe("agent draft");
+    }),
+  );
   it.effect("preserves upstream sidebar previews and the manually unread sentinel", () =>
     Effect.gen(function* () {
       const chat = {

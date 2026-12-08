@@ -3107,7 +3107,7 @@ export const layerWsRpc = (
           processResourceMonitor.readHistory(input),
         [WS_METHODS.serverGetResourceTelemetryHistory]: (input) =>
           resourceTelemetry.readHistory(input),
-        [WS_METHODS.whatsappDraft]: (input) => whatsapp.draft(input),
+        [WS_METHODS.whatsappDraft]: (input) => whatsapp.readDraft(input),
         [WS_METHODS.whatsappAccount]: () =>
           whatsapp
             .account()

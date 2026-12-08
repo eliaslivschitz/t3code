@@ -292,7 +292,9 @@ export function makePersonalWhatsApp(
     }
     return drafts.get(key) ?? "";
   });
-  return { account, chats, syncChats, history, historyHead, send, draft };
+  // The client RPC only reads; agent drafts are written through `draft` with text.
+  const readDraft = (input: typeof WhatsAppHistoryInput.Type) => draft(input);
+  return { account, chats, syncChats, history, historyHead, send, draft, readDraft };
 }
 
 export class PersonalWhatsApp extends Context.Service<
