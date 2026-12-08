@@ -7,13 +7,21 @@ import {
 import { useQuietThreadShells } from "../../state/entities";
 import { Link } from "@tanstack/react-router";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { AuthWhatsAppReadScope, ScheduledTaskId, ThreadId } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  AuthWhatsAppReadScope,
+  ScheduledTaskId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { ProjectDashboardDom } from "@t3tools/project-dashboard-dom";
 import { projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import { stampProjectVisit } from "@t3tools/shared/projectVisit";
+import { useAtomValue } from "@effect/atom-react";
 import { useGT, useLocale, useMessages } from "gt-react";
 import { useState } from "react";
 import { useEnvironment } from "../../state/environments";
+import { projectEnvironment } from "../../state/projects";
+import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope, useEnvironmentSessionState } from "../../state/session";
 import { serverEnvironment } from "../../state/server";
@@ -97,6 +105,14 @@ export function ProjectDashboardView({
   const showWhatsApp = Boolean(connected && canReadWhatsApp && account.data);
   const projectKey = scopedProjectKey(scopeProjectRef(project.environmentId, project.id));
   const [lastVisitedAt] = useState(() => readWebProjectVisit(projectKey));
+  const canEditTopics =
+    useEnvironmentScope(environmentId, AuthOrchestrationOperateScope) && connected;
+  const organizingTopics = useAtomValue(
+    projectEnvironment.organizingTopics({ environmentId, projectId: project.id }),
+  );
+  const organizeTopics = useOrchestrationCommand(projectEnvironment.organizeTopics);
+  const setThreadTopic = useOrchestrationCommand(projectEnvironment.setThreadTopic);
+  const renameTopic = useOrchestrationCommand(projectEnvironment.renameTopic);
   const labels = projectDashboardLabels(resolve);
   const status = connected ? null : gt`Disconnected`;
   const tasks = scheduled.data?.tasks.filter((task) => task.projectId === project.id) ?? [];
@@ -122,6 +138,20 @@ export function ProjectDashboardView({
         labels={labels}
         refreshDisabled={!connected || result.isPending}
         lastVisitedAt={lastVisitedAt}
+        {...(canEditTopics
+          ? {
+              organizingTopics,
+              onOrganizeTopics: () =>
+                void organizeTopics({ environmentId, input: { projectId: project.id } }),
+              onMoveThread: (threadId: string, topic: string | null) =>
+                void setThreadTopic({
+                  environmentId,
+                  input: { threadId: ThreadId.make(threadId), topic },
+                }),
+              onRenameTopic: (from: string, to: string) =>
+                void renameTopic({ environmentId, input: { projectId: project.id, from, to } }),
+            }
+          : {})}
         searchHotkey
         onRefresh={result.refresh}
         onOpenSettings={() => setSettingsOpen(true)}

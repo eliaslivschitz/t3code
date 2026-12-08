@@ -1,5 +1,11 @@
 ﻿import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { AuthWhatsAppReadScope, EnvironmentId, ProjectId, type ThreadId } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  AuthWhatsAppReadScope,
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts";
 import {
   matchProjectWhatsAppChat,
   presentedProjectDashboard,
@@ -20,7 +26,8 @@ import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/envir
 import { stampMobileProjectVisit } from "./projectVisitStore";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { projectFaviconUrlAtom } from "../../state/assets";
-import { environmentProjects } from "../../state/projects";
+import { environmentProjects, projectEnvironment } from "../../state/projects";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { resolveProjectIconGlyph } from "../../lib/projectIcon";
 import {
   projectDirectoryActivity,
@@ -409,6 +416,14 @@ function Dashboard({
   const labels = projectDashboardLabels(m);
   const projectKey = scopedProjectKey(scopeProjectRef(environmentId, projectId));
   const [lastVisitedAt] = useState(() => stampMobileProjectVisit(projectKey));
+  const canEditTopics =
+    useEnvironmentScope(environmentId, AuthOrchestrationOperateScope) && connected;
+  const organizingTopics = useAtomValue(
+    projectEnvironment.organizingTopics({ environmentId, projectId }),
+  );
+  const organizeTopics = useAtomCommand(projectEnvironment.organizeTopics, "organize topics");
+  const setThreadTopic = useAtomCommand(projectEnvironment.setThreadTopic, "move thread topic");
+  const renameTopic = useAtomCommand(projectEnvironment.renameTopic, "rename topic");
   const status = connected ? null : gt`Disconnected`;
   const liveThreads = connected ? projectLiveThreads(shells, environmentId, projectId) : [];
   const page: ProjectPage = {
@@ -427,6 +442,7 @@ function Dashboard({
       showWhatsApp,
       locale,
       lastVisitedAt,
+      organizingTopics,
       status: dashboard.error ? null : status,
       error: dashboard.error,
       liveThreads,
@@ -439,6 +455,7 @@ function Dashboard({
       })),
       taskStatus: taskList.error ?? (taskList.data && tasks.length === 0 ? labels.noTasks : null),
     },
+    ...(canEditTopics ? { topicActions: { organize: true, move: true, rename: true } } : {}),
     preview: previewThread
       ? {
           threadId: previewThread.threadId,
@@ -498,9 +515,21 @@ function Dashboard({
                 navigation.dispatch(StackActions.push("SettingsArchive"));
               break;
             case "organizeTopics":
+              if (canEditTopics) void organizeTopics({ environmentId, input: { projectId } });
+              break;
             case "moveThread":
+              if (canEditTopics)
+                void setThreadTopic({
+                  environmentId,
+                  input: { threadId: ThreadId.make(action.threadId), topic: action.topic },
+                });
+              break;
             case "renameTopic":
-              // Shown only after the topic engine sets topicActions and handles the message.
+              if (canEditTopics)
+                void renameTopic({
+                  environmentId,
+                  input: { projectId, from: action.from, to: action.to },
+                });
               break;
             case "task": {
               const task = tasks.find((t) => t.id === action.taskId);

@@ -1,5 +1,11 @@
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { AuthWhatsAppReadScope, EnvironmentId, ProjectId, type ThreadId } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  AuthWhatsAppReadScope,
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts";
 import {
   matchProjectWhatsAppChat,
   presentedProjectDashboard,
@@ -18,12 +24,22 @@ import {
 import { formatRelativeActivity, threadsSinceVisit } from "@t3tools/shared/projectVisit";
 import { useGT, useLocale, useMessages } from "gt-react-native";
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { Pressable, ScrollView, View, type TextInputInstance } from "react-native";
+import {
+  ActionSheetIOS,
+  Alert,
+  Pressable,
+  ScrollView,
+  View,
+  type TextInputInstance,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { AppText } from "../../components/ui/AppText";
 import { Chip } from "../../components/ui/Chip";
 import { ListActionRow } from "../../components/ui/ListActionRow";
+import { useAtomValue } from "@effect/atom-react";
+import { projectEnvironment } from "../../state/projects";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ListSection } from "../../components/ui/ListSection";
 import { RefreshControl } from "../../components/ui/RefreshControl";
@@ -426,6 +442,55 @@ function Dashboard({
   const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
   const { data: session, hasError: sessionError } = useEnvironmentSessionState(environmentId);
   const canReadWhatsApp = useEnvironmentScope(environmentId, AuthWhatsAppReadScope);
+  const canEditTopics = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const organizingTopics = useAtomValue(
+    projectEnvironment.organizingTopics({ environmentId, projectId }),
+  );
+  const organizeTopics = useAtomCommand(projectEnvironment.organizeTopics, "organize topics");
+  const setThreadTopic = useAtomCommand(projectEnvironment.setThreadTopic, "move thread topic");
+  const renameTopic = useAtomCommand(projectEnvironment.renameTopic, "rename topic");
+  const moveThread = (threadId: ThreadId, topic: string | null) =>
+    void setThreadTopic({ environmentId, input: { threadId, topic } });
+  const promptTopic = (
+    title: string,
+    confirm: string,
+    initial: string,
+    onSubmit: (name: string) => void,
+  ) =>
+    Alert.prompt(
+      title,
+      undefined,
+      [
+        { text: labels.cancel, style: "cancel" },
+        {
+          text: confirm,
+          onPress: (value?: string) => {
+            const name = value?.trim();
+            if (name) onSubmit(name);
+          },
+        },
+      ],
+      "plain-text",
+      initial,
+    );
+  const chooseTopic = (threadId: ThreadId, current: string | null, names: readonly string[]) => {
+    const others = names.filter((name) => name !== current);
+    const options = [
+      ...others,
+      labels.newTopic,
+      ...(current === null ? [] : [labels.other]),
+      labels.cancel,
+    ];
+    ActionSheetIOS.showActionSheetWithOptions(
+      { title: labels.moveToTopic, options, cancelButtonIndex: options.length - 1 },
+      (index) => {
+        if (index < others.length) moveThread(threadId, others[index]!);
+        else if (index === others.length)
+          promptTopic(labels.newTopic, labels.moveThread, "", (name) => moveThread(threadId, name));
+        else if (current !== null && index === others.length + 1) moveThread(threadId, null);
+      },
+    );
+  };
   const dashboard = useEnvironmentQuery(
     session || sessionError
       ? serverEnvironment.projectDashboard(
@@ -679,6 +744,13 @@ function Dashboard({
             </View>
           ) : null}
           <ListSection title={labels.threads}>
+            {canEditTopics && presented.data.threads.length > 0 ? (
+              <ListActionRow
+                label={organizingTopics ? labels.organizingTopics : labels.organizeTopics}
+                disabled={organizingTopics}
+                onPress={() => void organizeTopics({ environmentId, input: { projectId } })}
+              />
+            ) : null}
             {presented.data.threads.length === 0 ? (
               <Notice>{labels.noThreads}</Notice>
             ) : visibleGroups.length === 0 ? (
@@ -714,6 +786,19 @@ function Dashboard({
                       accessibilityRole="button"
                       accessibilityState={{ expanded: open }}
                       onPress={() => setTopicOpen({ ...topicOpen, [key]: !open })}
+                      {...(canEditTopics && topic !== null
+                        ? {
+                            accessibilityHint: labels.renameTopic,
+                            onLongPress: () =>
+                              promptTopic(labels.renameTopic, labels.rename, topic, (to) => {
+                                if (to !== topic)
+                                  void renameTopic({
+                                    environmentId,
+                                    input: { projectId, from: topic, to },
+                                  });
+                              }),
+                          }
+                        : {})}
                       className="min-h-11 flex-row items-center gap-2 px-4 py-2"
                     >
                       <AppText
@@ -781,6 +866,20 @@ function Dashboard({
                                       )
                                     }
                                   />
+                                  {canEditTopics ? (
+                                    <ListActionRow
+                                      label={labels.moveToTopic}
+                                      onPress={() =>
+                                        chooseTopic(
+                                          thread.threadId,
+                                          topic,
+                                          grouped.flatMap(([name]) =>
+                                            name === null ? [] : [name],
+                                          ),
+                                        )
+                                      }
+                                    />
+                                  ) : null}
                                   <ThreadPreview
                                     threadId={thread.threadId}
                                     environmentId={environmentId}
