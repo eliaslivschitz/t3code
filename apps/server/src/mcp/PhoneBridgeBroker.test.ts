@@ -341,6 +341,64 @@ describe("PhoneBridgeBroker", () => {
     }).pipe(Effect.provide(testLayer)),
   );
 
+  it.effect("refuses another session's connect for a live clientId", () =>
+    Effect.gen(function* () {
+      const broker = yield* PhoneBridgeBroker.PhoneBridgeBroker;
+      const phoneInput = {
+        clientId: "mobile-owner",
+        deviceName: "Owner phone",
+        appVariant: "plus",
+        platform: "android",
+        appVersion: "2.4.0",
+      } as const;
+      const connectAs = (sessionId: string, label: string) =>
+        Effect.gen(function* () {
+          const connected = yield* Deferred.make<void>();
+          const fiber = yield* broker.connect(phoneInput, sessionId).pipe(
+            Stream.runForEach((event) =>
+              event._tag === "connected"
+                ? Deferred.succeed(connected, undefined).pipe(Effect.asVoid)
+                : broker.respond(
+                    { requestId: event.requestId, ok: true, result: { answeredBy: label } },
+                    sessionId,
+                  ),
+            ),
+            Effect.forkChild,
+          );
+          return { fiber, connected };
+        });
+
+      const owner = yield* connectAs(PHONE_SESSION, "owner");
+      yield* Deferred.await(owner.connected);
+
+      const intruder = yield* connectAs("session:other", "intruder");
+      const refused = yield* Effect.raceFirst(
+        Deferred.await(intruder.connected),
+        Fiber.join(intruder.fiber),
+      ).pipe(Effect.flip);
+      expect(refused.code).toBe("bridge_error");
+      expect(yield* broker.invoke({ clientId: "mobile-owner", method: "location" })).toEqual({
+        answeredBy: "owner",
+      });
+
+      const reconnect = yield* connectAs(PHONE_SESSION, "owner-reconnected");
+      yield* Deferred.await(reconnect.connected);
+      expect(yield* broker.invoke({ clientId: "mobile-owner", method: "location" })).toEqual({
+        answeredBy: "owner-reconnected",
+      });
+
+      yield* Fiber.interrupt(reconnect.fiber);
+      const repaired = yield* connectAs("session:repaired", "repaired");
+      yield* Deferred.await(repaired.connected);
+      expect(yield* broker.invoke({ clientId: "mobile-owner", method: "location" })).toEqual({
+        answeredBy: "repaired",
+      });
+
+      yield* Fiber.interrupt(owner.fiber);
+      yield* Fiber.interrupt(repaired.fiber);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
   it.effect("serves an offered file only while it is still the same regular file", () =>
     Effect.gen(function* () {
       const broker = yield* PhoneBridgeBroker.PhoneBridgeBroker;
@@ -353,6 +411,10 @@ describe("PhoneBridgeBroker", () => {
       const changed = yield* broker.offerFile(file);
       NodeFS.writeFileSync(file, "a different apk");
       expect(Option.isNone(yield* broker.consumeFileOffer(changed.token))).toBe(true);
+
+      const overwritten = yield* broker.offerFile(file);
+      NodeFS.writeFileSync(file, "a forged apk!!!");
+      expect(Option.isNone(yield* broker.consumeFileOffer(overwritten.token))).toBe(true);
 
       const unchanged = yield* broker.offerFile(file);
       expect(Option.isSome(yield* broker.consumeFileOffer(unchanged.token))).toBe(true);

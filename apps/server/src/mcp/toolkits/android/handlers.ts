@@ -12,36 +12,66 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as PhoneBridgeBroker from "../../PhoneBridgeBroker.ts";
 import { AndroidToolkit } from "./tools.ts";
 
-// The phone runs every action a method accepts (AndroidBridge.kt SCREEN_ACTIONS, FILES_ACTIONS),
-// and android_read is open to read-only clients, so only these read actions may pass here.
-const READ_ONLY_ACTIONS: Partial<Record<string, ReadonlyArray<string | undefined>>> = {
+// android_read is open to read-only clients, so it runs only the methods listed here, failing
+// closed on anything else. The phone runs every action a method accepts (AndroidBridge.kt
+// SCREEN_ACTIONS, FILES_ACTIONS), so methods that also change the phone list their read actions.
+const READ_METHODS = new Set([
+  "status",
+  "location",
+  "query",
+  "health",
+  "apps",
+  "activity",
+  "userActions",
+  "listPages",
+  "events",
+]);
+const READ_ACTIONS: Partial<Record<string, ReadonlyArray<string | undefined>>> = {
   screenAction: ["ui_tree"],
   files: ["list", "stat", "read"],
   notifications: [undefined, "list"],
 };
 
-const requireReadOnlyAndroidCall = (
+// FilesDoor.kt maps app: and cache: to app-private storage, which holds the mailbox enrollment
+// token and staged APKs, so android_read reads only the shared storage roots.
+const SHARED_STORAGE_ROOTS = ["/sdcard", "/storage/emulated/0", "/storage/self/primary"];
+
+const isSharedStoragePath = (path: unknown) =>
+  typeof path === "string" &&
+  SHARED_STORAGE_ROOTS.some((root) => path === root || path.startsWith(`${root}/`));
+
+const denyRead = (message: string) =>
+  new OrchestratorMcpFailure({ code: "capability_denied", message });
+
+export const requireReadOnlyAndroidCall = Effect.fn("android.requireReadOnlyCall")(function* (
   method: string,
   params: Record<string, unknown> | undefined,
-) => {
-  const allowed = READ_ONLY_ACTIONS[method];
+) {
+  if (READ_METHODS.has(method)) return;
+  const allowed = READ_ACTIONS[method];
+  if (allowed === undefined) {
+    return yield* denyRead(
+      `android_read cannot run ${method}. Use android_act to change the phone.`,
+    );
+  }
+  if (method === "files" && !isSharedStoragePath(params?.path)) {
+    return yield* denyRead(
+      "android_read reads files only under /sdcard. app: and cache: paths are app-private.",
+    );
+  }
   const action = params?.action;
   if (
-    allowed === undefined ||
     (action === undefined && allowed.includes(undefined)) ||
     (typeof action === "string" && allowed.includes(action))
   ) {
-    return Effect.void;
+    return;
   }
-  return Effect.fail(
-    new OrchestratorMcpFailure({
-      code: "capability_denied",
-      message: `android_read runs only ${method} actions that read (${allowed
-        .filter((name) => name !== undefined)
-        .join(", ")}). Use android_act to change the phone.`,
-    }),
+  return yield* denyRead(
+    `android_read runs only ${method} actions that read (${allowed
+      .filter((name) => name !== undefined)
+      .join(", ")}). Use android_act to change the phone.`,
   );
-};
+});
 
 export const listAndroidDevicesWithMailbox = Effect.fn("android.listDevicesWithMailbox")(
   function* () {

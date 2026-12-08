@@ -335,6 +335,135 @@ describe("ContinuityMemoryService (Phases 1-2 acceptance)", () => {
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
+  it.effect("never uploads a memory that was forgotten before its first sync", () => {
+    const uploaded: Array<string> = [];
+    let online = false;
+    const adapter = (backend: "honcho" | "lobu") =>
+      ({
+        backend,
+        recall: () => Effect.succeed([]),
+        upsert: (item) =>
+          online
+            ? Effect.sync(() => {
+                uploaded.push(`${backend}:${item.text}`);
+                return { remoteId: `${backend}:${item.id}` };
+              })
+            : Effect.fail(
+                new MemoryBackendAdapter.MemoryBackendError({
+                  backend,
+                  operation: "upsert",
+                  message: "offline",
+                }),
+              ),
+        forget: () => Effect.void,
+      }) satisfies MemoryBackendAdapter.MemoryBackendAdapter;
+    return Effect.gen(function* () {
+      yield* runMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      const mem = yield* ContinuityMemoryService.ContinuityMemoryService;
+      const saved = yield* mem.remember({
+        text: "a secret the owner takes back",
+        kind: "note",
+        originRef: "t3:mcp:thr_forget",
+        projectId: null,
+      });
+      expect((yield* mem.forget({ idOrSourceRef: saved.id })).forgotten).toBe(true);
+
+      online = true;
+      yield* TestClock.adjust("1 hour");
+      yield* mem.syncPending();
+      expect(uploaded).toEqual([]);
+
+      // A pending upsert left behind by an older build is skipped too.
+      yield* sql`UPDATE memory_sync SET state = 'pending' WHERE op = 'upsert'`;
+      yield* mem.syncPending();
+      expect(uploaded).toEqual([]);
+    }).pipe(
+      Effect.provide(
+        makeHarness({ enabled: true, adapters: [adapter("honcho"), adapter("lobu")] }),
+      ),
+    );
+  });
+
+  it.effect("forgets an upload that finished after the owner forgot it", () => {
+    const forgotten: Array<string | null> = [];
+    let duringUpload: Effect.Effect<void> = Effect.void;
+    const adapter = {
+      backend: "lobu",
+      recall: () => Effect.succeed([]),
+      upsert: (item) => duringUpload.pipe(Effect.as({ remoteId: `lobu:${item.id}` })),
+      forget: (_item, remoteId) => Effect.sync(() => void forgotten.push(remoteId)),
+    } satisfies MemoryBackendAdapter.MemoryBackendAdapter;
+    return Effect.gen(function* () {
+      yield* runMigrations();
+      const mem = yield* ContinuityMemoryService.ContinuityMemoryService;
+      const saved = yield* mem.remember({
+        text: "forgotten while uploading",
+        kind: "note",
+        originRef: "t3:mcp:thr_inflight",
+        projectId: null,
+      });
+      duringUpload = mem.forget({ idOrSourceRef: saved.id }).pipe(Effect.asVoid, Effect.orDie);
+      yield* mem.syncPending();
+      duringUpload = Effect.void;
+      yield* mem.syncPending();
+      expect(forgotten).toEqual([`lobu:${saved.id}`]);
+    }).pipe(Effect.provide(makeHarness({ enabled: true, adapters: [adapter] })));
+  });
+
+  it.effect("forgets the last synced version when a newer one never synced", () => {
+    const uploaded: Array<string> = [];
+    const forgotRemoteIds: Array<string | null> = [];
+    let online = true;
+    const lobu: MemoryBackendAdapter.MemoryBackendAdapter = {
+      backend: "lobu",
+      recall: () => Effect.succeed([]),
+      upsert: (item) =>
+        online
+          ? Effect.sync(() => {
+              uploaded.push(item.text);
+              return { remoteId: `lobu:${item.version}` };
+            })
+          : Effect.fail(
+              new MemoryBackendAdapter.MemoryBackendError({
+                backend: "lobu",
+                operation: "upsert",
+                message: "offline",
+              }),
+            ),
+      forget: (_item, remoteId) =>
+        Effect.sync(() => {
+          forgotRemoteIds.push(remoteId);
+        }),
+    };
+    return Effect.gen(function* () {
+      yield* runMigrations();
+      const mem = yield* ContinuityMemoryService.ContinuityMemoryService;
+      const v1 = yield* mem.remember({
+        text: "first wording",
+        kind: "note",
+        originRef: "t3:mcp:thr_forget",
+        projectId: null,
+      });
+      yield* mem.syncPending();
+      online = false;
+      yield* mem.remember({
+        text: "revised wording",
+        kind: "note",
+        originRef: "t3:mcp:thr_forget",
+        projectId: null,
+        sourceRef: v1.sourceRef,
+      });
+      yield* mem.forget({ idOrSourceRef: v1.sourceRef });
+
+      online = true;
+      yield* TestClock.adjust("1 hour");
+      yield* mem.syncPending();
+      expect(uploaded).toEqual(["first wording"]);
+      expect(forgotRemoteIds).toEqual(["lobu:1"]);
+    }).pipe(Effect.provide(makeHarness({ enabled: true, adapters: [lobu] })));
+  });
+
   it.live("bounded extraction wait stops cleanly when an in-flight extraction never finishes", () =>
     Effect.gen(function* () {
       yield* runMigrations();

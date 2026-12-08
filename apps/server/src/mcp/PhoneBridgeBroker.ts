@@ -406,12 +406,17 @@ const make = Effect.gen(function* PhoneBridgeBrokerMake() {
     const offer = fileOffers.get(token);
     if (!offer) return Option.none();
     fileOffers.delete(token);
-    // The offered path had no symlinks; serve it only while it is still that regular file.
+    // The offered path had no symlinks; serve it only while it is still that regular file
+    // with the content hashed at offer time.
     const unchanged = yield* Effect.promise(() =>
-      NodeFS.promises.lstat(offer.localPath).then(
-        (stats) => stats.isFile() && stats.size === offer.size,
-        () => false,
-      ),
+      NodeFS.promises
+        .lstat(offer.localPath)
+        .then((stats) =>
+          stats.isFile() && stats.size === offer.size
+            ? sha256File(offer.localPath).then((current) => current.sha256 === offer.sha256)
+            : false,
+        )
+        .catch(() => false),
     );
     return unchanged ? Option.some(offer) : Option.none();
   });
@@ -486,6 +491,11 @@ const make = Effect.gen(function* PhoneBridgeBrokerMake() {
     const connectedAt = DateTime.formatIso(yield* DateTime.now);
     const registration = yield* SynchronizedRef.modify(state, (current) => {
       const previous = current.clients.get(input.clientId);
+      // A live clientId stays with its session. The socket heartbeat drops a dead connection,
+      // and the phone's connect retry from a new session then takes over.
+      if (previous && previous.sessionId !== sessionId) {
+        return [undefined, current] as const;
+      }
       const removed = previous
         ? removeConnectionFromState(current, input.clientId, previous.queue)
         : { state: current, disconnected: [] };
@@ -510,6 +520,13 @@ const make = Effect.gen(function* PhoneBridgeBrokerMake() {
         { ...removed.state, clients, sequence },
       ] as const;
     });
+    if (!registration) {
+      yield* Queue.shutdown(queue);
+      return yield* new PhoneBridgeError({
+        code: "bridge_error",
+        message: `Android device "${input.clientId}" is already connected from another session.`,
+      });
+    }
     if (registration.previous) {
       yield* closeConnection(registration.previous.queue, registration.disconnected);
     }

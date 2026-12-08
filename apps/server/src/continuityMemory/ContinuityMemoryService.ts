@@ -370,6 +370,8 @@ export const makeLayer = (
 
         let targetRemoteId: string | null = null;
         if (row.op === "forget") {
+          // Target the newest version that reached the backend; a newer one may have been
+          // forgotten before it synced.
           const prev = yield* sql<{ readonly remote_id: string | null }>`
             SELECT ms.remote_id
             FROM memory_sync ms
@@ -378,6 +380,7 @@ export const makeLayer = (
               AND ms.backend = ${row.backend}
               AND ms.op = 'upsert'
               AND ms.state = 'done'
+              AND ms.remote_id IS NOT NULL
             ORDER BY mi.version DESC
             LIMIT 1
           `.pipe(
@@ -409,6 +412,26 @@ export const makeLayer = (
                 updated_at = ${ts}
             WHERE item_id = ${row.item_id} AND backend = ${row.backend} AND op = ${row.op}
           `.pipe(Effect.ignore);
+          if (row.op === "upsert") {
+            // A forget that landed mid-upload deleted this row. Record the upload and queue its forget.
+            const current = yield* sql<{ readonly status: string }>`
+              SELECT status FROM memory_items WHERE id = ${row.item_id}
+            `.pipe(Effect.orElseSucceed(() => []));
+            if (current[0]?.status === "forgotten") {
+              yield* sql`
+                INSERT OR REPLACE INTO memory_sync (
+                  item_id, backend, op, state, attempts, remote_id, last_error, next_attempt_at, updated_at
+                )
+                VALUES (${row.item_id}, ${row.backend}, 'upsert', 'done', 0, ${attemptResult.success}, NULL, ${ts}, ${ts})
+              `.pipe(Effect.ignore);
+              yield* sql`
+                INSERT OR IGNORE INTO memory_sync (
+                  item_id, backend, op, state, attempts, remote_id, last_error, next_attempt_at, updated_at
+                )
+                VALUES (${row.item_id}, ${row.backend}, 'forget', 'pending', 0, NULL, NULL, ${ts}, ${ts})
+              `.pipe(Effect.ignore);
+            }
+          }
         } else {
           const nextAttempts = row.attempts + 1;
           const nextState = nextAttempts >= MAX_SYNC_ATTEMPTS ? "failed" : "pending";

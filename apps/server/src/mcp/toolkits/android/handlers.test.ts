@@ -51,6 +51,10 @@ it.effect("android_read sends a read-only client's call to the phone only when i
         ["files", { action: "download", path: "/sdcard/a", url: "https://example.invalid" }],
         ["notifications", { action: "dismiss" }],
         ["notifications", { action: null }],
+        ["files", { action: "read", path: "app:/mailbox/enrollment.json" }],
+        ["files", { action: "list", path: "app:" }],
+        ["files", { action: "stat", path: "cache:/updates" }],
+        ["files", { action: "read", path: "/sdcardx/a.txt" }],
       ] as const) {
         expect(yield* read({ method, params })).toMatchObject({ code: "capability_denied" });
       }
@@ -61,6 +65,7 @@ it.effect("android_read sends a read-only client's call to the phone only when i
         ["files", { action: "read", path: "/sdcard/a.txt" }],
         ["files", { action: "list", path: "/sdcard" }],
         ["files", { action: "stat", path: "/sdcard/a.txt" }],
+        ["files", { action: "list", path: "/storage/emulated/0" }],
         ["notifications", { limit: 5 }],
         ["notifications", { action: "list" }],
         ["location", undefined],
@@ -79,5 +84,17 @@ it.effect("android_read sends a read-only client's call to the phone only when i
         ),
       ),
     );
+  }),
+);
+
+it.effect("android_read refuses any method its guard does not list", () =>
+  Effect.gen(function* () {
+    for (const method of ["launch", "installApk", "deviceAction", "intent", "writePage"]) {
+      const denied = yield* AndroidHandlers.requireReadOnlyAndroidCall(method, undefined).pipe(
+        Effect.flip,
+      );
+      expect(denied.code).toBe("capability_denied");
+    }
+    yield* AndroidHandlers.requireReadOnlyAndroidCall("location", undefined);
   }),
 );

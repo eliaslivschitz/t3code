@@ -16,7 +16,7 @@ Memory skips guest-shared threads and subagent threads. It learns only from mess
 
 ## Forgetting
 
-Forgetting a memory removes it from recall immediately. On Lobu, T3 Code also saves an empty record that replaces it. Honcho keeps everything it receives: T3 Code cannot delete it there, so remove the `t3-continuity` session in Honcho yourself if you need it gone.
+Forgetting a memory removes it from recall immediately. If T3 Code has not copied it to Honcho or Lobu yet, it never sends it there. If it was already copied to Lobu, T3 Code saves an empty record that replaces it. Honcho keeps everything it receives: T3 Code cannot delete it there, so remove the `t3-continuity` session in Honcho yourself if you need it gone.
 
 ## Turning it off
 
