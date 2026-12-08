@@ -1,5 +1,6 @@
 import type { Wakeups } from "@t3tools/client-runtime/connection";
 
+const MOBILE_MIN_BACKGROUND_FOR_WAKEUP_MS = 1_000;
 const MOBILE_LONG_BACKGROUND_AFTER_MS = 10_000;
 
 export type MobileApplicationActiveWakeup = Extract<
@@ -13,7 +14,10 @@ export function mobileApplicationActiveWakeup(
 ): MobileApplicationActiveWakeup | null {
   // iOS goes inactive without suspending for Control Center, alerts, and the app switcher.
   if (backgroundedAtMs === null) return null;
-  return activeAtMs - backgroundedAtMs >= MOBILE_LONG_BACKGROUND_AFTER_MS
+  const elapsedMs = activeAtMs - backgroundedAtMs;
+  // Brief Android permission/system overlays background the app for <1s without suspending sockets.
+  if (elapsedMs < MOBILE_MIN_BACKGROUND_FOR_WAKEUP_MS) return null;
+  return elapsedMs >= MOBILE_LONG_BACKGROUND_AFTER_MS
     ? "application-active-long"
     : "application-active-probe";
 }

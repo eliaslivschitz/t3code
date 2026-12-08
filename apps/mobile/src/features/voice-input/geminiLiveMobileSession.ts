@@ -7,7 +7,6 @@ import {
   type GeminiLiveProtocolSession,
   type GeminiLiveProtocolSessionOptions,
 } from "@t3tools/client-runtime/voice-input";
-import { requestRecordingPermissionsAsync } from "expo-audio";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { AppState, type AppStateStatus } from "react-native";
 
@@ -31,6 +30,7 @@ import {
 } from "./liveDuplexAudio";
 import { MobileLivePlayback } from "./mobileLivePlayback";
 import { runSpeech } from "./voiceDestination";
+import { ensureRecordingPermission } from "./voiceRecordingPermission";
 
 export const GEMINI_LIVE_SCREEN_FRAME_INTERVAL_MS = GEMINI_LIVE_VIDEO_FRAME_INTERVAL_MS;
 export const GEMINI_LIVE_SCREEN_MAX_DIMENSION = 1280;
@@ -434,9 +434,11 @@ let keepAwakeSequence = 0;
 export function createGeminiLiveMobileSession(): GeminiLiveMobileSession {
   return new GeminiLiveMobileSession({
     isAvailable: isLiveDuplexAudioAvailable,
-    requestMicrophonePermission: async () => (await requestRecordingPermissionsAsync()).granted,
+    requestMicrophonePermission: async () => (await ensureRecordingPermission()).granted,
     requestCameraPermission: async () => {
       const { Camera } = await import("expo-camera");
+      const existing = await Camera.getCameraPermissionsAsync();
+      if (existing.granted) return true;
       return (await Camera.requestCameraPermissionsAsync()).granted;
     },
     acquireAudioSession: (onCancel) => acquireAudioSession("live", onCancel, stopLiveDuplexAudio),

@@ -13,7 +13,10 @@ import {
   type GeminiLiveMobileDependencies,
 } from "./geminiLiveMobileSession";
 
-vi.mock("expo-audio", () => ({ requestRecordingPermissionsAsync: vi.fn() }));
+vi.mock("expo-audio", () => ({
+  getRecordingPermissionsAsync: vi.fn(),
+  requestRecordingPermissionsAsync: vi.fn(),
+}));
 vi.mock("expo-keep-awake", () => ({
   activateKeepAwakeAsync: vi.fn(),
   deactivateKeepAwake: vi.fn(),

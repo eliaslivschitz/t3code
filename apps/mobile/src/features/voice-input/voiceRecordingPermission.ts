@@ -1,5 +1,11 @@
-import { requestRecordingPermissionsAsync } from "expo-audio";
+import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from "expo-audio";
 import { AppState, Platform } from "react-native";
+
+export async function ensureRecordingPermission() {
+  const existing = await getRecordingPermissionsAsync();
+  if (existing.granted) return existing;
+  return requestRecordingPermissionsAsync();
+}
 
 export function createVoiceRecordingPermission(onBackground: () => void) {
   let requesting = false;
@@ -11,6 +17,8 @@ export function createVoiceRecordingPermission(onBackground: () => void) {
   });
   return {
     requestPermission: async () => {
+      const existing = await getRecordingPermissionsAsync();
+      if (existing.granted) return existing;
       if (Platform.OS !== "android") return requestRecordingPermissionsAsync();
       // Android's permission activity backgrounds the app; resume before preparing Google's model.
       requesting = true;
