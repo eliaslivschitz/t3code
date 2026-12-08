@@ -102,12 +102,12 @@ class WebAppsActivity : Activity() {
                 layoutParams = LinearLayout.LayoutParams(-1, -2)
             }
             actionBar.addView(Button(this@WebAppsActivity).apply {
-                text = "+ Add Local Page"
+                setText(R.string.webapps_add_local_button)
                 layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = (6 * dp).toInt() }
                 setOnClickListener { showAddDialog() }
             })
             actionBar.addView(Button(this@WebAppsActivity).apply {
-                text = "+ Live Preview URL"
+                setText(R.string.webapps_live_preview_button)
                 layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
                 setOnClickListener { showLivePreviewDialog() }
             })
@@ -150,7 +150,11 @@ class WebAppsActivity : Activity() {
             setTextColor(Color.WHITE)
             textSize = 16f
         })
-        val detail = if (files > 0) "${app.page}  •  $source ($files files)" else "${app.page}  •  $source"
+        val detail = if (files > 0) {
+            "${app.page}  •  $source (${resources.getQuantityString(R.plurals.webapps_file_count, files, files)})"
+        } else {
+            "${app.page}  •  $source"
+        }
         info.addView(TextView(this).apply {
             text = detail
             setTextColor(Color.parseColor("#8B949E"))
@@ -273,7 +277,7 @@ class WebAppsActivity : Activity() {
             setPadding(48, 24, 48, 8)
         }
         val titleInput = EditText(this).apply { setHint(R.string.webapps_preview_title_hint) }
-        val urlInput = EditText(this).apply { hint = "https://... or http://192.168.x.x:5173" }
+        val urlInput = EditText(this).apply { setHint(R.string.webapps_url_hint) }
         val awakeCheck = CheckBox(this).apply { setText(R.string.webapps_keep_awake); isChecked = true }
         val saveCheck = CheckBox(this).apply { setText(R.string.webapps_save_to_list) }
         wrap.addView(titleInput)

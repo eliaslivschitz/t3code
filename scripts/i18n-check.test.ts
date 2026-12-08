@@ -39,10 +39,44 @@ describe("findEnglishSeeds", () => {
     expect(seeds).toEqual([{ locale: "ko", key: "title", text: "Memory Engine" }]);
   });
 
-  it("checks Latin locales except baseline keys", () => {
-    const catalog = { old: "Status", added: "Save changes" };
-    const seeds = findEnglishSeeds(catalog, { de: catalog, sv: catalog }, new Set(["old"]));
-    expect(seeds.map(({ locale, key }) => `${locale}:${key}`)).toEqual(["de:added", "sv:added"]);
+  it("exempts a baseline key only in the locale that lists it", () => {
+    const catalog = { old: "Save changes", added: "Discard changes" };
+    const seeds = findEnglishSeeds(catalog, { de: catalog, ja: catalog }, { de: new Set(["old"]) });
+    expect(seeds.map(({ locale, key }) => `${locale}:${key}`)).toEqual([
+      "ja:old",
+      "de:added",
+      "ja:added",
+    ]);
+  });
+
+  it("accepts a cognate only in the locale that spells it the same", () => {
+    const catalog = { label: "Conversation" };
+    const seeds = findEnglishSeeds(catalog, { fr: catalog, ja: catalog });
+    expect(seeds.map(({ locale, key }) => `${locale}:${key}`)).toEqual(["ja:label"]);
+  });
+
+  it("finds an English branch nested inside an element or a select", () => {
+    const nested = (prefix: string, other: string) => [
+      prefix,
+      { t: "b", i: 1, c: [["count", "plural", { one: [["count"], " match"], other }]] },
+    ];
+    const select = (mr: string) => [
+      { t: "Select", i: 1, d: { b: { mr, other: "pull request" }, t: "s" } },
+    ];
+    const seeds = findEnglishSeeds(
+      { nested: nested("Found ", " matches"), select: select("merge request") },
+      { de: { nested: nested("Gefunden: ", " Treffer"), select: select("Merge-Request") } },
+    );
+    expect(seeds).toEqual([
+      { locale: "de", key: "nested", text: " match" },
+      { locale: "de", key: "select", text: "pull request" },
+    ]);
+  });
+
+  it("tolerates a variable with a null branch list", () => {
+    const files = [["n", "plural", { one: "one file", other: "many files" }]];
+    const odd = [["n", "plural", null]];
+    expect(findEnglishSeeds({ files, odd }, { ja: { files: odd, odd } })).toEqual([]);
   });
 
   it("reports a plural branch left in English", () => {

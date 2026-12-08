@@ -60,10 +60,24 @@
     <string name="webapps_save_to_list">Save to Web Apps list</string>
     <string name="webapps_live_preview">Live Dev Preview</string>
     <string name="webapps_url_invalid">Enter a valid http:// or https:// URL</string>
+    <string name="webapps_add_local_button">+ Add Local Page</string>
+    <string name="webapps_live_preview_button">+ Live Preview URL</string>
+    <string name="webapps_url_hint">https://... or http://192.168.x.x:5173</string>
+    <plurals name="webapps_file_count">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
     <string name="home_page_title">Change what T3Code+ shows on Home?</string>
     <string name="home_page_message">When you press Home, T3Code+ will show %1$s.</string>
     <string name="home_page_integrations">It can use the device integrations you allowed for T3Code+.</string>
     <string name="home_page_restore">Settings > Android integration > Home role restores T3Code+.</string>
     <string name="home_page_use">Use this page</string>
     <string name="health_read_toast">T3Code+ read this phone\'s health data</string>
+    <string name="contacts_read_toast">T3Code+ read this phone\'s contacts</string>
+    <string name="calendar_read_toast">T3Code+ read this phone\'s calendar</string>
+    <string name="messages_read_toast">T3Code+ read this phone\'s messages</string>
+    <string name="call_log_read_toast">T3Code+ read this phone\'s call log</string>
+    <string name="media_read_toast">T3Code+ read this phone\'s photos and media</string>
+    <string name="location_read_toast">T3Code+ read this phone\'s location</string>
+    <string name="calendar_event_added_toast">T3Code+ added a calendar event</string>
 </resources>

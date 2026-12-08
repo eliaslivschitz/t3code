@@ -2,8 +2,9 @@
 // @effect-diagnostics nodeBuiltinImport:off globalConsole:off - A one-shot CI check; synchronous Node APIs keep it small.
 // Fails when a committed GT catalog drifts from the source: `gt generate --check` would write a
 // different en.json, or a locale catalog's keys differ from en.json. Needs no GT credentials or network.
-// Also fails when a locale catalog still holds the English seed for a message (or one plural branch)
-// with English words, unless the key predates the check and is listed in i18n-identical-baseline.json.
+// Also fails when a locale catalog still holds the English seed for a message (or one plural or
+// select branch) with English words, unless upstream ships that same seed in that locale and
+// i18n-identical-baseline.json lists the locale and key.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -38,6 +39,7 @@ export const BRAND_WORDS: ReadonlySet<string> = new Set([
   "OpenWA",
   "PDF",
   "PID",
+  "Swagger",
   "Tailscale",
   "URL",
   "WSL",
@@ -48,20 +50,57 @@ export const BRAND_WORDS: ReadonlySet<string> = new Set([
 
 // English messages that intentionally stay English in every locale.
 // Upstream keeps these English: git and platform terms, and search keywords typed in English.
+// The fork keeps its feature and product names English too.
 export const IDENTICAL_ALLOWLIST: ReadonlySet<string> = new Set([
   "(detached HEAD)",
   "API token",
+  "ChatGPT Live",
+  "Gemini Live",
+  "Magic Composer",
+  "Top Git",
   "bluetooth",
   "live activity",
+  "magic composer",
   "token",
+  "top git",
   "webhook",
   "zen",
 ]);
 
+// Words a locale spells exactly as English does. Unlike the lists above, each applies only to
+// its own locale, so a cognate never exempts the same text in another language.
+export const LOCALE_IDENTICAL: Readonly<Record<string, ReadonlySet<string>>> = {
+  de: new Set(["Apps", "Commit", "Minimal", "Original", "Release", "Status", "Tokens"]),
+  es: new Set(["Commit", "Hex (local)", "Original", "Tokens", "Total"]),
+  fr: new Set([
+    "Commit",
+    "Configuration",
+    "Conversation",
+    "Hex (local)",
+    "Minimal",
+    "Original",
+    "Participants",
+    "Sessions",
+    "Tokens",
+    "Total",
+    "instructions",
+    "secret",
+  ]),
+  pl: new Set(["Commit"]),
+  "pt-BR": new Set(["Commit", "Hex (local)", "Original", "Status", "Tokens", "Total"]),
+  sv: new Set(["Commit", "Minimal", "Original", "Release", "Status", "explicit"]),
+};
+
 type Catalog = Readonly<Record<string, unknown>>;
+// Per locale, the keys whose English seed predates the check.
+type Baseline = Readonly<Record<string, ReadonlySet<string>>>;
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
 
 // A GT message is a string or a list of strings, variables (`["name"]`, or
-// `["count", "plural", { one: message, … }]`) and elements (`{ c: message }`).
+// `["count", "plural" | "select", { one: message, … }]`) and elements (`{ c: message }`, or
+// `{ d: { b: { one: message, … } } }` for `<Plural>` and `<Branch>`).
 const messageText = (message: unknown): string => {
   if (typeof message === "string") return message;
   if (Array.isArray(message)) {
@@ -69,27 +108,37 @@ const messageText = (message: unknown): string => {
       .map((part) => (Array.isArray(part) ? branchesText(part[2]) : messageText(part)))
       .join("");
   }
-  if (message === null || typeof message !== "object") return "";
-  return "c" in message ? messageText(message.c) : "";
+  if (!isRecord(message)) return "";
+  return [messageText(message.c), branchesText(isRecord(message.d) ? message.d.b : null)].join("");
 };
 const branchesText = (branches: unknown) =>
-  branches !== null && typeof branches === "object"
-    ? Object.values(branches).map(messageText).join(" ")
-    : "";
+  isRecord(branches) ? Object.values(branches).map(messageText).join(" ") : "";
 
-// The whole text plus each plural branch on its own, keyed by position and branch name, so a
-// plural with one branch left in English is still found.
+// Every plural or select branch, however deeply nested, keyed by its path.
+const branchParts = (message: unknown, path: string): Array<readonly [string, string]> => {
+  if (Array.isArray(message)) {
+    return message.flatMap((part, index) =>
+      Array.isArray(part)
+        ? branchEntries(part[2], `${path}${index}.`)
+        : branchParts(part, `${path}${index}.`),
+    );
+  }
+  if (!isRecord(message)) return [];
+  return [
+    ...branchParts(message.c, `${path}c.`),
+    ...branchEntries(isRecord(message.d) ? message.d.b : null, `${path}d.`),
+  ];
+};
+const branchEntries = (branches: unknown, path: string) =>
+  isRecord(branches)
+    ? Object.entries(branches).flatMap(([name, branch]) => textParts(branch, `${path}${name}/`))
+    : [];
+
+// The whole text plus each branch on its own, so a message with one branch left in English is
+// still found.
 const textParts = (message: unknown, path = ""): Array<readonly [string, string]> => [
   [path, messageText(message)],
-  ...(Array.isArray(message)
-    ? message.flatMap((part, index) =>
-        Array.isArray(part) && part[1] === "plural" && typeof part[2] === "object"
-          ? Object.entries(part[2]).flatMap(([name, branch]) =>
-              textParts(branch, `${path}${index}.${name}/`),
-            )
-          : [],
-      )
-    : []),
+  ...branchParts(message, path),
 ];
 
 const isEnglishText = (text: string) =>
@@ -101,16 +150,19 @@ const isEnglishText = (text: string) =>
 export function findEnglishSeeds(
   en: Catalog,
   locales: Readonly<Record<string, Catalog>>,
-  baseline: ReadonlySet<string> = new Set(),
+  baseline: Baseline = {},
 ): ReadonlyArray<{ readonly locale: string; readonly key: string; readonly text: string }> {
   const seeds: Array<{ locale: string; key: string; text: string }> = [];
   for (const [key, value] of Object.entries(en)) {
-    if (baseline.has(key)) continue;
     const english = textParts(value).filter(([, text]) => isEnglishText(text));
     if (english.length === 0) continue;
     for (const [locale, catalog] of Object.entries(locales)) {
+      if (baseline[locale]?.has(key)) continue;
       const translated = new Map(textParts(catalog[key]));
-      const seed = english.find(([path, text]) => translated.get(path) === text);
+      const seed = english.find(
+        ([path, text]) =>
+          translated.get(path) === text && !LOCALE_IDENTICAL[locale]?.has(text.trim()),
+      );
       if (seed) seeds.push({ locale, key, text: seed[1] });
     }
   }
@@ -122,13 +174,18 @@ const isMain =
 
 if (isMain) {
   const root = NodePath.resolve(import.meta.dirname, "..");
-  // `--write-baseline` grandfathers every current English seed; use it only when adopting the check.
-  const writeBaseline = process.argv.includes("--write-baseline");
+  // `--write-baseline <upstream-ref>` grandfathers the English seeds in that ref's catalogs only,
+  // so text added on top of it must be translated.
+  const baselineFlag = process.argv.indexOf("--write-baseline");
+  const baselineRef = baselineFlag === -1 ? null : process.argv[baselineFlag + 1];
+  if (baselineRef === undefined || baselineRef?.startsWith("-")) {
+    console.error("Usage: node scripts/i18n-check.ts [--write-baseline <upstream-ref>]");
+    process.exit(1);
+  }
   const baselinePath = NodePath.join(root, BASELINE_PATH);
-  const baselines: Readonly<Record<string, ReadonlyArray<string>>> = writeBaseline
-    ? {}
-    : JSON.parse(NodeFS.readFileSync(baselinePath, "utf8"));
-  const nextBaselines: Record<string, ReadonlyArray<string>> = {};
+  const baselines: Readonly<Record<string, Readonly<Record<string, ReadonlyArray<string>>>>> =
+    baselineRef === null ? JSON.parse(NodeFS.readFileSync(baselinePath, "utf8")) : {};
+  const nextBaselines: Record<string, Record<string, ReadonlyArray<string>>> = {};
   let failed = false;
 
   for (const app of APPS) {
@@ -143,16 +200,32 @@ if (isMain) {
       console.error(`${app}: catalogs are out of date\n${gt.stdout}${gt.stderr}`);
     }
 
-    const dir = NodePath.join(root, app, "src/i18n/translations");
-    const read = (locale: string): Catalog =>
-      JSON.parse(NodeFS.readFileSync(NodePath.join(dir, `${locale}.json`), "utf8"));
+    const dir = `${app}/src/i18n/translations`;
+    const read = (locale: string): Catalog => {
+      if (baselineRef === null) {
+        return JSON.parse(NodeFS.readFileSync(NodePath.join(root, dir, `${locale}.json`), "utf8"));
+      }
+      const show = NodeChildProcess.spawnSync(
+        "git",
+        ["show", `${baselineRef}:${dir}/${locale}.json`],
+        { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+      );
+      return show.status === 0 ? JSON.parse(show.stdout) : {};
+    };
     const seeds = findEnglishSeeds(
       read("en"),
       Object.fromEntries(CHECKED_LOCALES.map((locale) => [locale, read(locale)])),
-      new Set(baselines[app]),
+      Object.fromEntries(
+        Object.entries(baselines[app] ?? {}).map(([locale, keys]) => [locale, new Set(keys)]),
+      ),
     );
-    if (writeBaseline) {
-      nextBaselines[app] = [...new Set(seeds.map(({ key }) => key))].toSorted();
+    if (baselineRef !== null) {
+      nextBaselines[app] = Object.fromEntries(
+        CHECKED_LOCALES.flatMap((locale) => {
+          const keys = seeds.flatMap((seed) => (seed.locale === locale ? [seed.key] : []));
+          return keys.length > 0 ? [[locale, keys.toSorted()] as const] : [];
+        }),
+      );
     } else if (seeds.length > 0) {
       failed = true;
       console.error(`${app}: ${seeds.length} message(s) still hold their English seed`);
@@ -160,15 +233,16 @@ if (isMain) {
     }
   }
 
-  if (writeBaseline) {
+  if (baselineRef !== null) {
     NodeFS.writeFileSync(baselinePath, `${JSON.stringify(nextBaselines, null, 2)}\n`);
-    console.log(`Wrote ${BASELINE_PATH}.`);
+    console.log(`Wrote ${BASELINE_PATH} from ${baselineRef}.`);
   }
 
   if (failed) {
     console.error(
       "\nRun `vp run i18n:generate` in the app, then translate any new keys in every locale catalog." +
-        "\nText that must stay English goes in IDENTICAL_ALLOWLIST or BRAND_WORDS in scripts/i18n-check.ts.",
+        "\nText that must stay English goes in IDENTICAL_ALLOWLIST or BRAND_WORDS in scripts/i18n-check.ts;" +
+        "\na word one locale spells like English goes in that locale's LOCALE_IDENTICAL entry.",
     );
     process.exitCode = 1;
   } else {

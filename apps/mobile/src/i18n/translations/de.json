@@ -6007,7 +6007,7 @@
   "b531d85073316ee1": "Android-Integration",
   "16da8b4d8924a6a2": "Chat",
   "37ee05b3df1f671e": "Magic Composer",
-  "9d452f13f59e9e73": "Decision Engine",
+  "9d452f13f59e9e73": "Entscheidungs-Engine",
   "323911d52a848a99": "Neue geplante Aufgabe",
   "e16a5f04ad34bea6": "Geplante Aufgabe bearbeiten",
   "53bd5713144c647c": "Basis-Branch",
@@ -10256,7 +10256,7 @@
   "e18b33af1de5256c": "Immer um Bestätigung bitten",
   "388536d69722d089": "Aus (nie aufteilen)",
   "1f9e2dafef89b58b": "Der Pfad zum Top-Git-Repository ist auf diesem Server nicht konfiguriert.",
-  "cbfd247269cf1c84": "Kein Schlüssel für die Decision Engine konfiguriert (TOP_GIT_JEV_KEY oder TOP_GIT_GEMINI_KEY).",
+  "cbfd247269cf1c84": "Kein Schlüssel für die Entscheidungs-Engine konfiguriert (TOP_GIT_JEV_KEY oder TOP_GIT_GEMINI_KEY).",
   "c4268eb2de01fdaa": [
     "Pausiert. Schalte Magic Composer ein, um neue Nachrichten über ",
     ["engines"],
@@ -10303,7 +10303,7 @@
   "bacebac0fe5181bb": "Route testen",
   "120eb06b162f0b8e": "Dieser Thread",
   "331d85d1c5e81b09": "Verbinde dich mit einer Umgebung, um den Routing-Verlauf von Magic Composer einzusehen.",
-  "3c4a01c5da011676": "Optionale Hinweise für die Decision Engine…",
+  "3c4a01c5da011676": "Optionale Hinweise für die Entscheidungs-Engine…",
   "4852645639b5285a": "Anweisungen speichern",
   "1c1fdf673b840bff": "Du kannst geerbte Server für dieses Projekt umschalten, aber zum Hinzufügen oder Bearbeiten von MCP-Serverdefinitionen ist Zugriff auf die Anbieterverwaltung erforderlich.",
   "3e3733cbc1740c80": [

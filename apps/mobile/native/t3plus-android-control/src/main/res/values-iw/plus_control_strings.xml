@@ -60,10 +60,26 @@
     <string name="webapps_save_to_list">שמירה ברשימת אפליקציות הרשת</string>
     <string name="webapps_live_preview">תצוגה מקדימה חיה לפיתוח</string>
     <string name="webapps_url_invalid">יש להזין כתובת http:// או https:// תקינה</string>
+    <string name="webapps_add_local_button">+ הוספת דף מקומי</string>
+    <string name="webapps_live_preview_button">+ כתובת לתצוגה מקדימה חיה</string>
+    <string name="webapps_url_hint">https://... או http://192.168.x.x:5173</string>
+    <plurals name="webapps_file_count">
+        <item quantity="one">קובץ אחד</item>
+        <item quantity="two">%1$d קבצים</item>
+        <item quantity="many">%1$d קבצים</item>
+        <item quantity="other">%1$d קבצים</item>
+    </plurals>
     <string name="home_page_title">לשנות את מה ש-T3Code+ מציג במסך הבית?</string>
     <string name="home_page_message">בלחיצה על Home, ‏T3Code+ יציג %1$s.</string>
     <string name="home_page_integrations">הדף יוכל להשתמש בשילובי המכשיר שאישרת ל-T3Code+.</string>
     <string name="home_page_restore">‏הגדרות > שילוב Android > תפקיד מסך הבית מחזיר את T3Code+.</string>
     <string name="home_page_use">שימוש בדף הזה</string>
     <string name="health_read_toast">T3Code+ קרא את נתוני הבריאות של הטלפון</string>
+    <string name="contacts_read_toast">T3Code+ קרא את אנשי הקשר בטלפון</string>
+    <string name="calendar_read_toast">T3Code+ קרא את היומן בטלפון</string>
+    <string name="messages_read_toast">T3Code+ קרא את ההודעות בטלפון</string>
+    <string name="call_log_read_toast">T3Code+ קרא את יומן השיחות בטלפון</string>
+    <string name="media_read_toast">T3Code+ קרא את התמונות והמדיה בטלפון</string>
+    <string name="location_read_toast">T3Code+ קרא את מיקום הטלפון</string>
+    <string name="calendar_event_added_toast">T3Code+ הוסיף אירוע ליומן</string>
 </resources>
