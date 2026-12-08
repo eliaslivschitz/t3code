@@ -35,6 +35,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import { mcpOAuthSecretName } from "../mcpServerSecrets.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { isGloballyRoutable } from "./McpWebhookTransport.ts";
 
 const MCP_CLIENT_OAUTH_CALLBACK_ROUTE = "/oauth/mcp-client/callback";
 
@@ -238,17 +239,27 @@ function toStatusEntry(
 }
 
 function isLoopbackHostname(hostname: string): boolean {
-  const bare = hostname.replace(/^\[|\]$/g, "").toLowerCase();
-  return bare === "localhost" || bare === "::1" || bare === "127.0.0.1" || /^127\./.test(bare);
+  const bare = hostname
+    .replace(/^\[|\]$/g, "")
+    .toLowerCase()
+    .replace(/\.$/, "");
+  return (
+    bare === "localhost" || bare.endsWith(".localhost") || bare === "::1" || /^127\./.test(bare)
+  );
 }
 
+/** Literal check only: a DNS name is not resolved here, so it is trusted as public. */
 function isSafeOAuthUrl(rawUrl: string, allowLoopback: boolean): boolean {
   try {
     const parsed = new URL(rawUrl);
-    const loopback = isLoopbackHostname(parsed.hostname);
-    if (loopback && !allowLoopback) return false;
-    if (parsed.protocol === "https:") return true;
-    return parsed.protocol === "http:" && loopback;
+    if (parsed.username !== "" || parsed.password !== "") return false;
+    if (isLoopbackHostname(parsed.hostname)) {
+      return allowLoopback && (parsed.protocol === "https:" || parsed.protocol === "http:");
+    }
+    // URL parsing brackets an IPv6 host and rewrites every IPv4 spelling as dotted decimal.
+    const ipLiteral = parsed.hostname.startsWith("[") || /^\d+(\.\d+){3}$/.test(parsed.hostname);
+    if (ipLiteral && !isGloballyRoutable(parsed.hostname.replace(/^\[|\]$/g, ""))) return false;
+    return parsed.protocol === "https:";
   } catch {
     return false;
   }

@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect";
 import { ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
-import { makePersonalWhatsApp } from "./PersonalWhatsApp.ts";
+import { MAX_AGENT_DRAFTS, makePersonalWhatsApp } from "./PersonalWhatsApp.ts";
 
 const account = { sessionId: "2766afda-dc04-4f43-a345-be2c34dbf131", phone: "+12025550101" };
 const binding = { ...account, apiUrl: "https://fixture.invalid/api", apiKey: "fixture" };
@@ -173,6 +173,25 @@ describe("personal WhatsApp", () => {
       );
       expect(yield* Effect.flip(attempted)).toMatchObject({ reason: "forbidden" });
       expect(transport.mock.calls[1]?.[0]).toContain("chatId=outside");
+    }),
+  );
+  it.effect("keeps only the newest agent drafts", () =>
+    Effect.gen(function* () {
+      const transport = vi.fn<typeof fetch>(async (url) =>
+        Response.json(String(url).includes("/messages?") ? { messages: [] } : session),
+      );
+      const service = makePersonalWhatsApp(
+        Effect.succeed({ ...binding, allowAgentReadAndDraft: true }),
+        transport,
+      );
+      const agent = ThreadId.make("fixture");
+      const chat = (index: number) => ({ ...account, chatId: `chat-${index}` });
+      yield* service.draft(chat(0), agent, "first");
+      for (let index = 1; index <= MAX_AGENT_DRAFTS; index++) {
+        yield* service.draft(chat(index), agent, `draft ${index}`);
+      }
+      expect(yield* service.draft(chat(0))).toBe("");
+      expect(yield* service.draft(chat(MAX_AGENT_DRAFTS))).toBe(`draft ${MAX_AGENT_DRAFTS}`);
     }),
   );
   it.effect("preserves upstream sidebar previews and the manually unread sentinel", () =>

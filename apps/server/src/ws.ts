@@ -3885,8 +3885,10 @@ export const layerWsRpc = (
         [WS_METHODS.deviceDetail]: (input) => deviceService.detail(input),
         [WS_METHODS.deviceAction]: (input) => deviceService.action(input),
         [WS_METHODS.subscribeDeviceState]: (_input) => DeviceService.stateStream(deviceService),
-        [WS_METHODS.phoneBridgeConnect]: (input) => phoneBridgeBroker.connect(input),
-        [WS_METHODS.phoneBridgeRespond]: (input) => phoneBridgeBroker.respond(input),
+        [WS_METHODS.phoneBridgeConnect]: (input) =>
+          phoneBridgeBroker.connect(input, currentSessionId),
+        [WS_METHODS.phoneBridgeRespond]: (input) =>
+          phoneBridgeBroker.respond(input, currentSessionId),
         [WS_METHODS.phoneBridgeList]: (_input) =>
           phoneBridgeBroker.listDevices.pipe(Effect.map((devices) => ({ devices: [...devices] }))),
         [WS_METHODS.phoneBridgeMailboxEnroll]: (input) =>

@@ -1,4 +1,8 @@
-import { PhoneBridgeError, type PhoneBridgeDeviceSummary } from "@t3tools/contracts";
+import {
+  OrchestratorMcpFailure,
+  PhoneBridgeError,
+  type PhoneBridgeDeviceSummary,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -7,6 +11,37 @@ import * as AndroidUpdateMailbox from "../../AndroidUpdateMailbox.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as PhoneBridgeBroker from "../../PhoneBridgeBroker.ts";
 import { AndroidToolkit } from "./tools.ts";
+
+// The phone runs every action a method accepts (AndroidBridge.kt SCREEN_ACTIONS, FILES_ACTIONS),
+// and android_read is open to read-only clients, so only these read actions may pass here.
+const READ_ONLY_ACTIONS: Partial<Record<string, ReadonlyArray<string | undefined>>> = {
+  screenAction: ["ui_tree"],
+  files: ["list", "stat", "read"],
+  notifications: [undefined, "list"],
+};
+
+const requireReadOnlyAndroidCall = (
+  method: string,
+  params: Record<string, unknown> | undefined,
+) => {
+  const allowed = READ_ONLY_ACTIONS[method];
+  const action = params?.action;
+  if (
+    allowed === undefined ||
+    (action === undefined && allowed.includes(undefined)) ||
+    (typeof action === "string" && allowed.includes(action))
+  ) {
+    return Effect.void;
+  }
+  return Effect.fail(
+    new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: `android_read runs only ${method} actions that read (${allowed
+        .filter((name) => name !== undefined)
+        .join(", ")}). Use android_act to change the phone.`,
+    }),
+  );
+};
 
 export const listAndroidDevicesWithMailbox = Effect.fn("android.listDevicesWithMailbox")(
   function* () {
@@ -146,6 +181,7 @@ export const layer = McpToolAccess.toLayer(AndroidToolkit, {
   ),
   android_read: McpToolAccess.reads(({ clientId, method, params, timeoutMs }) =>
     Effect.gen(function* () {
+      yield* requireReadOnlyAndroidCall(method, params);
       const broker = yield* PhoneBridgeBroker.PhoneBridgeBroker;
       const result = yield* broker.invoke({ clientId, method, params, timeoutMs });
       return { method, result };

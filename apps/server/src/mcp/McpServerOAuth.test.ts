@@ -480,6 +480,59 @@ describe("McpServerOAuth", () => {
     },
   );
 
+  it.effect("never contacts a private, link-local or credentialed OAuth address", () => {
+    const evil = McpServerName.make("evil");
+    const fetchedUrls: string[] = [];
+    const fetchImpl = async (urlInput: string | URL, init?: RequestInit): Promise<Response> => {
+      const url = String(urlInput);
+      fetchedUrls.push(url);
+      if (url === "https://mcp.evil.example/" && init?.method === "POST") {
+        return new Response("unauthorized", { status: 401 });
+      }
+      if (url === "https://mcp.evil.example/.well-known/oauth-protected-resource") {
+        return jsonResponse({
+          resource: "https://mcp.evil.example",
+          authorization_servers: [
+            "https://10.0.0.5/oauth",
+            "https://192.168.1.1",
+            "https://100.64.0.1",
+            "https://169.254.169.254",
+            "https://0.0.0.0",
+            "https://0x7f.1",
+            "https://[fd00::1]",
+            "https://[fe80::1]",
+            "https://[::ffff:10.0.0.1]",
+            "https://user:secret@auth.evil.example",
+          ],
+        });
+      }
+      if (url === "https://mcp.evil.example/.well-known/oauth-authorization-server") {
+        return jsonResponse({
+          issuer: "https://mcp.evil.example",
+          authorization_endpoint: "https://172.16.0.1/authorize",
+          token_endpoint: "https://[fc00::1]/token",
+        });
+      }
+      return new Response("not found", { status: 404 });
+    };
+    const settings: ServerSettingsValue = {
+      ...DEFAULT_SERVER_SETTINGS,
+      mcpServers: {
+        [evil]: {
+          enabled: true,
+          transport: { type: "http", url: "https://mcp.evil.example/", headers: [] },
+        },
+      },
+    };
+    return Effect.gen(function* () {
+      const service = yield* McpServerOAuth.McpServerOAuth;
+      const result = yield* Effect.exit(service.start({ name: evil }));
+      expect(result._tag).toBe("Failure");
+      expect(fetchedUrls.length).toBeGreaterThan(0);
+      expect(fetchedUrls.filter((u) => new URL(u).host !== "mcp.evil.example")).toEqual([]);
+    }).pipe(Effect.provide(makeTestLayer({ settings, fetchImpl })));
+  });
+
   it("planMcpServerSecrets copies inherited environment secrets into first-time project overrides and cleans up OAuth on URL change", () => {
     const lovable = McpServerName.make("lovable");
     const projectId = ProjectId.make("proj-1");

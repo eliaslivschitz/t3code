@@ -173,7 +173,8 @@ class InstallDoor(private val context: Context) {
     }
 
     private fun stage(source: InstallSource, staging: File, serverUrl: String?): String = when (source) {
-        is InstallSource.Url -> FilesDoor.download(FilesDoor.resolveUrl(source.url, serverUrl), staging, null)
+        is InstallSource.Url ->
+            FilesDoor.download(FilesDoor.resolveUrl(source.url, serverUrl), staging, null, serverUrl)
         is InstallSource.Path -> {
             val file = FilesDoor(context).resolve(source.path).file
             if (!file.isFile) throw FilesDoor.Failure("${source.path} is not a file")

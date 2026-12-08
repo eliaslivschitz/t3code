@@ -175,7 +175,7 @@ class FilesDoor(private val context: Context) {
             "download" -> {
                 refuseRoot(target, "download over")
                 val url = resolveUrl(p.requiredString("url"), serverUrl)
-                val sha = download(url, file, p.optString("sha256").ifEmpty { null })
+                val sha = download(url, file, p.optString("sha256").ifEmpty { null }, serverUrl)
                 scan(target)
                 JSONObject().put("size", file.length()).put("sha256", sha)
             }
@@ -217,12 +217,18 @@ class FilesDoor(private val context: Context) {
             return raw
         }
 
-        fun download(url: String, dest: File, expectedSha256: String?, maxBytes: Long = MAX_DOWNLOAD_BYTES): String {
+        /** WebView cookies go only to [serverUrl]'s origin, the T3 server this phone trusts. */
+        fun download(
+            url: String,
+            dest: File,
+            expectedSha256: String?,
+            serverUrl: String?,
+            maxBytes: Long = MAX_DOWNLOAD_BYTES,
+        ): String {
             val parent = dest.parentFile ?: throw Failure("Bad destination")
             val tmp = File(parent, ".${dest.name}.${System.nanoTime()}.part")
             parent.mkdirs()
             val digest = MessageDigest.getInstance("SHA-256")
-            val initialOrigin = runCatching { URL(url) }.getOrNull()?.let { "${it.protocol}://${it.authority}" }
             var current = url
             var redirects = 0
             try {
@@ -236,8 +242,7 @@ class FilesDoor(private val context: Context) {
                         instanceFollowRedirects = false
                         connectTimeout = 15_000
                         readTimeout = 60_000
-                        val sameOrigin = initialOrigin != null && "${parsed.protocol}://${parsed.authority}" == initialOrigin
-                        if (sameOrigin) {
+                        if (serverUrl != null && AndroidBridge.sameOrigin(current, serverUrl)) {
                             CookieManager.getInstance().getCookie(current)?.let { setRequestProperty("Cookie", it) }
                         }
                     }

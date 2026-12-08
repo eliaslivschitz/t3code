@@ -107,7 +107,7 @@ const AndroidStatusTool = Tool.make("android_status", {
 const AndroidReadTool = Tool.make("android_read", {
   ...shared,
   description:
-    "Read data from a connected Android phone via T3 Connect. Methods: `location`, `query` (params: uri like content://com.android.contacts/data/phones, content://com.android.calendar/events, content://sms/inbox, content://call_log/calls, content://media/external/images/media; optional columns, where, args, sort, limit), `health` (params: types[], days), `notifications` (params: action='list'), `apps` (params: icons?, iconSize?), `files` (params: action='list'|'read'|'stat'|'search', path...), `activity`, `userActions` (params: limit?), `screenAction` (read-only e.g. action='tree'|'find'), `listPages`, `events` (params: since?).",
+    "Read data from a connected Android phone via T3 Connect. Methods: `location`, `query` (params: uri like content://com.android.contacts/data/phones, content://com.android.calendar/events, content://sms/inbox, content://call_log/calls, content://media/external/images/media; optional columns, where, args, sort, limit), `health` (params: types[], days), `notifications` (params: limit?), `apps` (params: icons?, iconSize?), `files` (params: action='list'|'read'|'stat', path, offset?, length?), `activity`, `userActions` (params: limit?), `screenAction` (params: action='ui_tree'), `listPages`, `events` (params: since?). Actions that change the phone are refused here; use `android_act` for them.",
   parameters: Schema.Struct({
     clientId: OptionalClientId,
     method: AndroidReadMethod,
