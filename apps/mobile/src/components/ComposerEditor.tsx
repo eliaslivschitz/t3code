@@ -69,6 +69,7 @@ export type ComposerEditorProps = NativeComposerEditorProps & {
 };
 
 export function ComposerEditor({
+  ref,
   draftKey,
   hidden,
   environmentId,
@@ -80,6 +81,22 @@ export function ComposerEditor({
 }: ComposerEditorProps) {
   const gt = useGT();
   const editorRef = useRef<ComposerEditorHandle>(null);
+  const attachRef = (handle: ComposerEditorHandle | null) => {
+    editorRef.current = handle;
+    if (typeof ref === "function") {
+      const cleanup = ref(handle);
+      if (typeof cleanup === "function") {
+        return () => {
+          editorRef.current = null;
+          cleanup();
+        };
+      }
+      return;
+    }
+    if (ref) {
+      ref.current = handle;
+    }
+  };
   const correctionUndo = useSyncExternalStore(
     subscribeComposerCorrectionUndo,
     composerCorrectionUndo,
@@ -271,7 +288,7 @@ export function ComposerEditor({
       <NativeComposerEditor
         key={hidden ? "hidden" : "visible"}
         {...props}
-        ref={editorRef}
+        ref={attachRef}
         models={models}
         enterBehavior={props.enterBehavior ?? preferredEnterBehavior}
         onChangeText={changeText}

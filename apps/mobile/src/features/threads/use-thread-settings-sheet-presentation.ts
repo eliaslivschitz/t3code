@@ -68,6 +68,10 @@ export function useThreadSettingsSheetPresentation(input: {
         openingIdRef.current !== openingId ||
         editorRef.current === null
       ) {
+        if (openingIdRef.current === openingId && isActiveRef.current) {
+          isActiveRef.current = false;
+          setPhase("closed");
+        }
         return;
       }
       setPhase("visible");

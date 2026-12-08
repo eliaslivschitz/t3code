@@ -282,3 +282,30 @@ it("does not flush past a paste whose event has not reached JS", async () => {
   await act(async () => native.deliver!(caretMove));
   expect(getComposerDraftSnapshot(DRAFT_KEY).text).toBe("Before pasted");
 });
+
+it("forwards callback refs and runs their cleanup on unmount", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const attached: Array<ComposerEditorHandle | null> = [];
+  const cleanup = vi.fn();
+  const root = createRoot(document.createElement("div"));
+
+  await act(async () =>
+    root.render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <ThreadComposer
+          editorRef={(handle) => {
+            attached.push(handle);
+            return cleanup;
+          }}
+        />
+      </RegistryContext.Provider>,
+    ),
+  );
+
+  expect(attached).toHaveLength(1);
+  expect(attached[0]).not.toBeNull();
+  expect(cleanup).not.toHaveBeenCalled();
+
+  await act(async () => root.unmount());
+  expect(cleanup).toHaveBeenCalledOnce();
+});
