@@ -1,4 +1,4 @@
-import { ThreadId, type ProjectDashboard } from "@t3tools/contracts";
+import { ThreadId, threadTopicFromTags, type ProjectDashboard } from "@t3tools/contracts";
 import { projectThreadLane, type ProjectThreadMark } from "@t3tools/shared/projectThreadLane";
 
 import { isThreadWorking } from "./threadInbox.ts";
@@ -31,6 +31,7 @@ type ProjectBoardShell = Pick<
     readonly environmentId: string;
     readonly id: string;
     readonly projectId: string;
+    readonly source?: { readonly tags?: ReadonlyArray<string> | undefined };
   };
 
 export interface ProjectBoardThread {
@@ -38,6 +39,8 @@ export interface ProjectBoardThread {
   readonly title: string;
   readonly updatedAt: string;
   readonly archivedAt: string | null;
+  /** Undefined when the shell does not carry its tags. */
+  readonly topic: string | null | undefined;
   readonly mark: ProjectThreadMark;
 }
 
@@ -98,6 +101,7 @@ function projectBoard(
       title: thread.title,
       updatedAt: thread.updatedAt,
       archivedAt: thread.archivedAt,
+      topic: thread.source && threadTopicFromTags(thread.source.tags),
       mark: markOf(thread),
     });
   }
@@ -147,6 +151,7 @@ function localProjectDashboard(board: ProjectBoard): ProjectDashboard {
       threadId: ThreadId.make(thread.id),
       source: "t3" as const,
       title: thread.title,
+      topic: thread.topic,
       updatedAt: thread.updatedAt,
       archivedAt: thread.archivedAt,
       usage,
@@ -155,15 +160,25 @@ function localProjectDashboard(board: ProjectBoard): ProjectDashboard {
   };
 }
 
+// A loaded shell's tags follow every topic change as it streams in; the snapshot may be older.
 function mergeProjectDashboard(
   local: ProjectDashboard,
   remote: ProjectDashboard | null,
 ): ProjectDashboard {
   if (!remote) return local;
+  const live = new Map(local.threads.map((thread) => [thread.threadId, thread.topic]));
   const seen = new Set(remote.threads.map((thread) => thread.threadId));
   return {
     ...remote,
-    threads: [...remote.threads, ...local.threads.filter((thread) => !seen.has(thread.threadId))],
+    threads: [
+      ...remote.threads.map((thread) => {
+        const topic = live.get(thread.threadId);
+        return topic === undefined || topic === (thread.topic ?? null)
+          ? thread
+          : { ...thread, topic };
+      }),
+      ...local.threads.filter((thread) => !seen.has(thread.threadId)),
+    ],
   };
 }
 

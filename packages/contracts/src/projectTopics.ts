@@ -1,0 +1,34 @@
+import * as Schema from "effect/Schema";
+import { NonNegativeInt, ProjectId, ThreadId } from "./baseSchemas.ts";
+import { ThreadTopic } from "./threadTags.ts";
+
+export const ProjectTopicsOrganizeInput = Schema.Struct({ projectId: ProjectId });
+export type ProjectTopicsOrganizeInput = typeof ProjectTopicsOrganizeInput.Type;
+
+export const ProjectTopicsOrganizeResult = Schema.Struct({
+  assigned: Schema.Array(Schema.Struct({ threadId: ThreadId, topic: ThreadTopic })),
+  /** `keywords` when no text generation model could answer, so title words grouped them. */
+  by: Schema.Literals(["model", "keywords"]),
+});
+export type ProjectTopicsOrganizeResult = typeof ProjectTopicsOrganizeResult.Type;
+
+export const ThreadTopicSetInput = Schema.Struct({
+  threadId: ThreadId,
+  /** Null leaves the thread without a topic, for the next organize to place. */
+  topic: Schema.NullOr(ThreadTopic),
+});
+export type ThreadTopicSetInput = typeof ThreadTopicSetInput.Type;
+
+export const ThreadTopicSetResult = Schema.Struct({ topic: Schema.NullOr(ThreadTopic) });
+export type ThreadTopicSetResult = typeof ThreadTopicSetResult.Type;
+
+export const ProjectTopicRenameInput = Schema.Struct({
+  projectId: ProjectId,
+  from: ThreadTopic,
+  /** An existing topic's name merges the two. */
+  to: ThreadTopic,
+});
+export type ProjectTopicRenameInput = typeof ProjectTopicRenameInput.Type;
+
+export const ProjectTopicRenameResult = Schema.Struct({ moved: NonNegativeInt });
+export type ProjectTopicRenameResult = typeof ProjectTopicRenameResult.Type;

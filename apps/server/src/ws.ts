@@ -260,6 +260,7 @@ import * as ProjectService from "./project/ProjectService.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as ThreadWorkspaceService from "./project/ThreadWorkspaceService.ts";
+import * as ProjectTopics from "./project/ProjectTopics.ts";
 import { mutateProjectWithClone } from "./project/ProjectMutation.ts";
 import * as ProjectCloneTracker from "./project/ProjectCloneTracker.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
@@ -1522,6 +1523,9 @@ export const layerWsRpc = (
       const projectService = yield* ProjectService.ProjectService;
       const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
       const threadWorkspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+      const projectTopics = yield* ProjectTopics.ProjectTopics;
+      const topicsFailure = (cause: ProjectTopics.ProjectTopicsError) =>
+        new OrchestrationDispatchCommandError({ message: cause.message, cause });
       const eventLoopMonitor = yield* EventLoopMonitor.EventLoopMonitor;
       const threadSearch = yield* ThreadSearch.ThreadSearch;
 
@@ -3406,6 +3410,12 @@ export const layerWsRpc = (
                 (cause) => new OrchestrationDispatchCommandError({ message: cause.message, cause }),
               ),
             ),
+        [WS_METHODS.projectsOrganizeTopics]: (input) =>
+          projectTopics.organize(input).pipe(Effect.mapError(topicsFailure)),
+        [WS_METHODS.projectsRenameTopic]: (input) =>
+          projectTopics.renameTopic(input).pipe(Effect.mapError(topicsFailure)),
+        [WS_METHODS.threadsSetTopic]: (input) =>
+          projectTopics.setThreadTopic(input).pipe(Effect.mapError(topicsFailure)),
         [WS_METHODS.projectCloneCancel]: (input) =>
           projectCloneTracker.cancel(input.projectId).pipe(Effect.map((applied) => ({ applied }))),
         [WS_METHODS.projectCloneRetry]: (input) =>

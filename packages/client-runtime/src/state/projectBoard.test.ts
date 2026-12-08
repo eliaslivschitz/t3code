@@ -34,6 +34,7 @@ function row(
     hasPendingApprovals?: boolean;
     pendingGuestMessageCount?: number;
     settledOverride?: "settled" | "active" | null;
+    source?: { tags: string[] };
   } = {},
 ) {
   return {
@@ -70,6 +71,7 @@ it("lists every project thread immediately and keeps a remote-only history row",
         threadId: ThreadId.make("live"),
         source: "t3" as const,
         title: "Live from the server",
+        topic: "Old topic",
         updatedAt: "2026-04-02T00:00:00.000Z",
         archivedAt: null,
         usage: {
@@ -140,17 +142,25 @@ it("lists every project thread immediately and keeps a remote-only history row",
   expect(waiting.marks.guest).toMatchObject({ note: "guest" });
 
   const ready = presentedProjectDashboard(
-    [row("live", "Homepage"), row("only-local", "Unsynced")],
+    [
+      row("live", "Homepage", { source: { tags: ["private", "topic:Web"] } }),
+      row("only-local", "Unsynced", { source: { tags: ["private"] } }),
+    ],
     "local",
     "beingyou",
     remote,
   );
   expect(ready.detailPending).toBe(false);
-  expect(ready.data.threads.map((thread) => thread.threadId)).toEqual([
-    "live",
-    "bb:old",
-    "only-local",
+  // A moved thread's streamed tags win over the dashboard snapshot.
+  expect(ready.data.threads.map((thread) => [thread.threadId, thread.topic])).toEqual([
+    ["live", "Web"],
+    ["bb:old", undefined],
+    ["only-local", null],
   ]);
+  expect(
+    presentedProjectDashboard([row("live", "Homepage")], "local", "beingyou", remote).data
+      .threads[0]?.topic,
+  ).toBe("Old topic");
   expect(ready.data.usage.totalTokens).toBe(5);
 });
 

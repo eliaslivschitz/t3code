@@ -1,0 +1,43 @@
+import { expect, it } from "@effect/vitest";
+import * as Schema from "effect/Schema";
+
+import { ProjectTopicsOrganizeResult, ThreadTopicSetInput } from "./projectTopics.ts";
+import { ThreadTopic, threadTopicFromTags, threadTopicTag } from "./threadTags.ts";
+
+const decodeTopic = Schema.decodeUnknownSync(ThreadTopic);
+const decodeOrganizeResult = Schema.decodeUnknownSync(ProjectTopicsOrganizeResult);
+const decodeSetInput = Schema.decodeUnknownSync(ThreadTopicSetInput);
+const organizeResultJson = Schema.toCodecJson(ProjectTopicsOrganizeResult);
+const decodeOrganizeResultJson = Schema.decodeUnknownSync(organizeResultJson);
+const encodeOrganizeResultJson = Schema.encodeUnknownSync(organizeResultJson);
+
+it("a topic is one trimmed line that still fits in a tag", () => {
+  expect(decodeTopic("  Android release ")).toBe("Android release");
+  expect(decodeTopic("א".repeat(58))).toHaveLength(58);
+  expect(() => decodeTopic("א".repeat(59))).toThrow();
+  expect(() => decodeTopic("Two\nlines")).toThrow();
+  expect(() => decodeTopic("   ")).toThrow();
+  expect(threadTopicTag("Billing")).toBe("topic:Billing");
+});
+
+it("reads the last topic tag and ignores every other tag", () => {
+  expect(threadTopicFromTags(["Android", "release"])).toBeNull();
+  expect(threadTopicFromTags(["private", "topic:A", "topic: B "])).toBe("B");
+  expect(threadTopicFromTags(["topic:A", "topic:  "])).toBe("A");
+  expect(threadTopicFromTags(undefined)).toBeNull();
+});
+
+it("round-trips organize results and topic moves over the wire", () => {
+  const result = {
+    assigned: [{ threadId: "thread:1", topic: "חיפוש" }],
+    by: "model",
+  };
+  expect(
+    decodeOrganizeResultJson(JSON.parse(JSON.stringify(encodeOrganizeResultJson(result)))),
+  ).toEqual(result);
+  expect(() => decodeOrganizeResult({ ...result, by: "guess" })).toThrow();
+  expect(decodeSetInput({ threadId: "thread:1", topic: null })).toEqual({
+    threadId: "thread:1",
+    topic: null,
+  });
+});

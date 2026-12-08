@@ -25,6 +25,10 @@ import {
   SourceControlCloneRepositoryResult,
   OrchestratorMcpThreadImportInput,
   OrchestratorMcpThreadImportResult,
+  ProjectTopicRenameResult,
+  ProjectTopicsOrganizeResult,
+  ThreadTopic,
+  ThreadTopicSetResult,
 } from "@t3tools/contracts";
 import * as FileSystem from "effect/FileSystem";
 import * as DocumentText from "../../../provider/DocumentText.ts";
@@ -41,6 +45,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as ProjectService from "../../../project/ProjectService.ts";
+import * as ProjectTopics from "../../../project/ProjectTopics.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -90,6 +95,26 @@ const ProjectDashboardTool = Tool.make("t3_project_dashboard", {
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
+const ProjectTopicsTool = Tool.make("t3_project_topics", {
+  ...shared,
+  description:
+    "Sort a project's threads into topics, the sections its dashboard groups them under. organize: put threads that have no topic into a few topics, reusing existing ones; it never changes a topic already set. set: put `threadId` (omit for this thread) in `topic`; null clears it. rename: rename topic `from` to `to` on every thread of the project; an existing `to` merges them. Omit `projectId` for this thread's project.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    action: Schema.Literals(["organize", "set", "rename"]),
+    projectId: Schema.optional(ProjectId),
+    threadId: Schema.optional(ThreadId),
+    topic: Schema.optional(Schema.NullOr(ThreadTopic)),
+    from: Schema.optional(ThreadTopic),
+    to: Schema.optional(ThreadTopic),
+  }),
+  success: Schema.Union([
+    ProjectTopicsOrganizeResult,
+    ThreadTopicSetResult,
+    ProjectTopicRenameResult,
+  ]),
+  dependencies: [...shared.dependencies, ProjectTopics.ProjectTopics],
+}).annotate(Tool.Destructive, false);
 const ProjectReadTool = Tool.make("t3_project_read", {
   ...shared,
   description: "Read one project: workspace and saved scripts.",
@@ -241,6 +266,7 @@ export const ProjectToolkit = Toolkit.make(
   ThreadImportTool,
   ProjectListTool,
   ProjectDashboardTool,
+  ProjectTopicsTool,
   ProjectReadTool,
   ProjectCreateTool,
   ProjectUpdateTool,
