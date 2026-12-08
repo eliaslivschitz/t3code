@@ -2095,7 +2095,7 @@ export default function ChatView(props: ChatViewProps) {
     isServerThread && activeThreadId !== null
       ? liveThreadFeed(
           appAtomRegistry,
-          environmentThreadDetails.threadAtom({ environmentId, threadId: activeThreadId }),
+          environmentThreadDetails.quietThreadAtom({ environmentId, threadId: activeThreadId }),
         )
       : undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window listener for the desktop snapshot event that focuses the composer

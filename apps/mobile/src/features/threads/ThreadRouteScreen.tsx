@@ -1451,7 +1451,7 @@ function ThreadRouteContent(
           selectedThreadCreation === null
             ? liveThreadFeed(
                 appAtomRegistry,
-                environmentThreadDetails.threadAtom({
+                environmentThreadDetails.quietThreadAtom({
                   environmentId: selectedThread.environmentId,
                   threadId: selectedThread.id,
                 }),

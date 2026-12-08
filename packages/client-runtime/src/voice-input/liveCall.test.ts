@@ -29,7 +29,9 @@ class FakeSocket {
   onmessage: ((event: { readonly data: unknown }) => void) | null = null;
   onerror: ((event: unknown) => void) | null = null;
   onclose: ((event: { readonly code?: number }) => void) | null = null;
-  constructor(readonly url: string) {
+  readonly url: string;
+  constructor(url: string) {
+    this.url = url;
     FakeSocket.all.push(this);
   }
   send(data: string) {
@@ -120,7 +122,14 @@ it("describes the latest run, its step, what it waits for and its finished reply
   const projection = (status: string, more: Partial<LiveThreadProjection> = {}) =>
     ({
       runs: [run("completed", { id: "run-0", ordinal: 0 }), run(status)],
-      messages: [{ role: "assistant", text: "Build passed, 2 tests failed.", streaming: false }],
+      messages: [
+        {
+          role: "assistant",
+          text: "Build passed, 2 tests failed.",
+          streaming: false,
+          runId: "run-1",
+        },
+      ],
       turnItems: [
         { runId: "run-1", type: "file_change", fileName: "src/a.ts", status: "completed" },
         { runId: "run-1", type: "command_execution", input: "vp test\n--watch", status: "running" },
@@ -204,6 +213,19 @@ it("does not announce the end of a run the call sent itself; its receipt reports
   expect(socket.sent).toHaveLength(before);
 });
 
+it("does not let a thread update start work before the caller speaks", () => {
+  const send = vi.fn(async () => {});
+  const thread = fakeFeed(idle);
+  const { socket } = call({ threadFeed: thread.feed, onSendMessage: send });
+  thread.push({ ...idle, status: "completed", runId: "r", reply: "Want me to run the tests?" });
+  socket.receive(toolCall("eager", "send_thread_message", { text: "run the tests" }));
+  expect(send).not.toHaveBeenCalled();
+  expect(socket.json(-1).toolResponse.functionResponses[0].response.success).toBe(false);
+  socket.receive({ serverContent: { inputTranscription: { text: "yes, run them" } } });
+  socket.receive(toolCall("asked", "send_thread_message", { text: "run the tests" }));
+  expect(send).toHaveBeenCalledOnce();
+});
+
 it("answers a status question from the live state and sends nothing to the agent", () => {
   const send = vi.fn(async () => {});
   const thread = fakeFeed({ ...idle, status: "running", runId: "r", step: "Ran vp test" });
@@ -268,6 +290,9 @@ it("resumes a Gemini call on a fresh token after goAway without repeating handle
   socket.receive({ sessionResumptionUpdate: { newHandle: "h1", resumable: true } });
   socket.receive(toolCall("once", "send_thread_message", { text: "build it" }));
   socket.receive({ goAway: { timeLeft: "10s" } });
+  // The model is mid-turn, so the rotation waits for it to finish.
+  expect(events).not.toContainEqual({ type: "connection", state: "reconnecting" });
+  socket.receive({ serverContent: { turnComplete: true } });
   expect(events).toContainEqual({ type: "connection", state: "reconnecting" });
   token.resolve("second");
   await token.promise;
@@ -277,8 +302,18 @@ it("resumes a Gemini call on a fresh token after goAway without repeating handle
   expect(next.json(0).setup.sessionResumption).toEqual({ handle: "h1" });
   next.receive({ setupComplete: {} });
   next.receive(toolCall("once", "send_thread_message", { text: "build it" }));
+  next.receive(toolCall("again", "send_thread_message", { text: "build it" }));
+  await Promise.resolve();
   await Promise.resolve();
   expect(send).toHaveBeenCalledOnce();
+  // The resumed session asked again, so it hears the first call's answer for both ids.
+  const answered = next.sent
+    .map((raw) => JSON.parse(raw).toolResponse?.functionResponses[0])
+    .filter(Boolean);
+  expect(answered).toMatchObject([
+    { id: "once", response: { success: true } },
+    { id: "again", response: { success: true } },
+  ]);
   expect(onReady).toHaveBeenCalledOnce();
   expect(onClose).not.toHaveBeenCalled();
   expect(events).toContainEqual({ type: "connection", state: "live" });

@@ -2048,7 +2048,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const [geminiLivePhase, setGeminiLivePhase] = useState<GeminiLivePhase>("idle");
   const geminiLiveActive = geminiLivePhase !== "idle";
   const [liveCaptions, setLiveCaptions] = useState<{
-    captions: import("@t3tools/client-runtime/voice-input").LiveCaptions;
+    captions: import("@t3tools/client-runtime/voice-input").LiveCaptionsStore;
     provider: string;
   } | null>(null);
   const baseDictationDisabled =
@@ -2964,7 +2964,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     : [];
   const liveBannerItems: readonly ComposerBannerStackItem[] =
     liveCaptions && geminiLiveActive
-      ? [liveCaptionsBannerItem(liveCaptions.captions, liveCaptions.provider, gt)]
+      ? [liveCaptionsBannerItem(liveCaptions.captions, liveCaptions.provider)]
       : [];
   const bannerItems: readonly ComposerBannerStackItem[] =
     runtimeModeCeilingDenial === undefined || activePendingProgress

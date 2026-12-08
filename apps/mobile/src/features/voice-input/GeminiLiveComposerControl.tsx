@@ -1,7 +1,7 @@
 import {
   liveCaptionStatus,
   liveProviderNames,
-  type LiveCaptions,
+  type LiveCaptionsStore,
 } from "@t3tools/client-runtime/voice-input";
 import { useAtomValue } from "@effect/atom-react";
 import { useIsFocused } from "@react-navigation/native";
@@ -424,9 +424,13 @@ export function GeminiLiveCallPanel(props: {
   );
 }
 
-function LiveCaptionsRow(props: { readonly captions: LiveCaptions; readonly provider: string }) {
+function LiveCaptionsRow(props: {
+  readonly captions: LiveCaptionsStore;
+  readonly provider: string;
+}) {
   const gt = useGT();
-  const { captions, provider } = props;
+  const { provider } = props;
+  const captions = useSyncExternalStore(props.captions.subscribe, props.captions.get);
   const status = liveCaptionStatus(captions);
   const description = !status
     ? null

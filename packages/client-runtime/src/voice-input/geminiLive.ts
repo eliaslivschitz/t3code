@@ -411,22 +411,29 @@ export function createGeminiLiveProtocolSession(
   // Survives reconnects, so a resumed session can never run a tool call twice.
   const handled = new Set<string>();
   const ownMessages = new Set<string>();
+  // A resumed session can repeat a tool call; it gets the first call's answer instead of a rerun.
+  const answers = new Map<string, { success: boolean } & Record<string, unknown>>();
+  const replays = new Map<string, Extract<GeminiLiveInboundEvent, { type: "tool" }>[]>();
+  const sentTexts = new Map<string, { id: string; socket: GeminiLiveSocketLike; at: number }>();
+  const calledOn = new Map<string, GeminiLiveSocketLike>();
+  // Set when T3 speaks an update into the call; the caller must talk before the model may act.
+  let noteAt = -Infinity;
+  let callerAt = -Infinity;
+  let modelTurn = false;
+  let goingAway = false;
   let turnQuestion = "";
   let turnAnswer = "";
   let turnUsedTool = false;
   let lookupRecovery = false;
   const lastLevel = { user: -Infinity, model: -Infinity };
   function meter(speaker: "user" | "model", samples: Int16Array | string) {
-    if (
-      (!input.onLevel && (speaker !== "user" || !queuedResults.length)) ||
-      now() - lastLevel[speaker] < 100
-    )
-      return;
+    const tracking = speaker === "user" && (queuedResults.length > 0 || noteAt > callerAt);
+    if ((!input.onLevel && !tracking) || now() - lastLevel[speaker] < 100) return;
     lastLevel[speaker] = now();
     const pcm = typeof samples === "string" ? decodePcm16Base64(samples) : samples;
     let peak = 0;
     for (let i = 0; i < pcm.length; i += 8) peak = Math.max(peak, Math.abs(pcm[i]!));
-    if (speaker === "user" && peak > 650) lastSpeechAt = now();
+    if (speaker === "user" && peak > 650) lastSpeechAt = callerAt = now();
     input.onLevel?.(speaker, Math.sqrt(peak / 32768));
   }
   let playbackEnd = 0;
@@ -436,13 +443,15 @@ export function createGeminiLiveProtocolSession(
   function flushResults() {
     clearTimeout(resultTimer);
     if (settled || !queuedResults.length) return;
-    // Never talk over the caller or over a reply that is still playing.
-    const wait = Math.max(playbackEnd, lastSpeechAt + 450) - now();
+    // Never talk over the caller, inside the pause they were promised, or over a reply still playing.
+    const pause = SILENCE_MS[input.preferences?.patience as keyof typeof SILENCE_MS] ?? 0;
+    const wait = Math.max(playbackEnd, lastSpeechAt + pause + 450) - now();
     if (wait > 0 || !ready) {
       resultTimer = setTimeout(flushResults, Math.max(wait, 250));
       return;
     }
     const text = queuedResults.splice(0).join("\n");
+    noteAt = now();
     try {
       if (wire) wire.runResult(text);
       else socket.send(JSON.stringify({ realtimeInput: { text } }));
@@ -527,6 +536,7 @@ export function createGeminiLiveProtocolSession(
     if (openai || settled || reconnecting || !started || !resumeHandle || !input.mintToken)
       return false;
     reconnecting = true;
+    goingAway = false;
     ready = false;
     resetPlaybackMeter();
     input.onInterrupted();
@@ -612,7 +622,7 @@ export function createGeminiLiveProtocolSession(
     next.onclose = (event) => {
       // React Native omits `wasClean` on CloseEvent (defaulting to false), so code 1000 is clean.
       if (settled) return;
-      if (event.code !== 1000 && reconnect()) return;
+      if ((event.code !== 1000 || goingAway) && reconnect()) return;
       finish(event.code !== 1000);
     };
     return next;
@@ -648,8 +658,10 @@ export function createGeminiLiveProtocolSession(
           continue;
         }
         if (message.type === "goAway") {
-          reconnect();
-          return;
+          // Rotating mid-reply would cut it off, and Gemini only offers a resumable handle between turns.
+          if (modelTurn) goingAway = true;
+          else if (reconnect()) return;
+          continue;
         }
         if (message.type === "toolCancelled") {
           cancelledTools.add(message.id);
@@ -660,6 +672,8 @@ export function createGeminiLiveProtocolSession(
           continue;
         }
         if (message.type === "transcript") {
+          if (message.speaker === "user" && message.text.trim()) callerAt = now();
+          else if (message.speaker === "model") modelTurn = true;
           if (!wire && threadSearch.offered) {
             if (message.speaker === "user" && message.text.trim()) {
               lookupRecovery = false;
@@ -707,21 +721,37 @@ export function createGeminiLiveProtocolSession(
           turnQuestion = "";
           turnAnswer = "";
           turnUsedTool = false;
+          modelTurn = false;
+          if (goingAway && reconnect()) return;
           continue;
         }
         if (message.type === "tool") {
-          if (!ready || handled.has(message.id)) continue;
+          if (!ready) continue;
+          const earlier = earlierCall(message);
+          if (earlier !== undefined) {
+            // The same socket repeating a call is a duplicate; only a resumed session is owed an answer.
+            if (calledOn.get(earlier) === socket) continue;
+            const answer = answers.get(earlier);
+            if (answer) answerTool(message, answer);
+            else replays.set(earlier, [...(replays.get(earlier) ?? []), message]);
+            continue;
+          }
           handled.add(message.id);
+          calledOn.set(message.id, socket);
+          modelTurn = true;
           turnUsedTool = true;
           handleTool(message);
           continue;
         }
         if (message.type === "interrupted") {
           turnAnswer = "";
+          modelTurn = false;
+          if (goingAway && reconnect()) return;
           resetPlaybackMeter();
           input.onInterrupted();
           continue;
         }
+        modelTurn = true;
         meterPlayback(message.frame);
         input.onAudioPcm16(message.frame);
       }
@@ -730,32 +760,46 @@ export function createGeminiLiveProtocolSession(
     }
   }
 
+  /** The earlier call a repeated one stands for: the same id, or the same send replayed after a reconnect. */
+  function earlierCall(message: Extract<GeminiLiveInboundEvent, { type: "tool" }>) {
+    if (handled.has(message.id)) return message.id;
+    if (message.name !== "send_thread_message") return undefined;
+    const sent = sentTexts.get(message.text);
+    return sent && sent.socket !== socket && now() - sent.at < 120_000 ? sent.id : undefined;
+  }
+
+  function answerTool(
+    message: Extract<GeminiLiveInboundEvent, { type: "tool" }>,
+    response: { success: boolean } & Record<string, unknown>,
+  ) {
+    if (settled || socket.readyState !== SOCKET_OPEN || cancelledTools.has(message.id))
+      return false;
+    if (wire) {
+      wire.respond(message.id, response);
+      return true;
+    }
+    socket.send(
+      JSON.stringify({
+        toolResponse: { functionResponses: [{ id: message.id, name: message.name, response }] },
+      }),
+    );
+    return true;
+  }
+
   function handleTool(message: Extract<GeminiLiveInboundEvent, { type: "tool" }>) {
     const sentOn = socket;
     const respond = (response: { success: boolean } & Record<string, unknown>) => {
-      if (
-        settled ||
-        sentOn !== socket ||
-        socket.readyState !== SOCKET_OPEN ||
-        cancelledTools.has(message.id)
-      )
-        return false;
-      if (wire) {
-        wire.respond(message.id, response);
-        return true;
-      }
-      socket.send(
-        JSON.stringify({
-          toolResponse: {
-            functionResponses: [{ id: message.id, name: message.name, response }],
-          },
-        }),
-      );
-      return true;
+      answers.set(message.id, response);
+      for (const repeat of replays.get(message.id) ?? []) answerTool(repeat, response);
+      replays.delete(message.id);
+      // A call from a rotated socket is answered only when the resumed session asks again.
+      return sentOn === socket && answerTool(message, response);
     };
+    const held = noteAt > callerAt;
     if (message.name === "read_thread") {
       const agentNow = input.threadFeed?.read() ?? null;
-      const recent = input.visibleThread ? searchVisibleThread(liveRows(), "") : [];
+      const rows = input.visibleThread ? searchVisibleThread(liveRows(), "") : [];
+      const recent = agentNow ? rows.slice(-3) : rows;
       threadSearch.attempts.push({ at: now(), matches: recent.length });
       const ok =
         (agentNow !== null || recent.length > 0) && respond({ success: true, agentNow, recent });
@@ -779,6 +823,11 @@ export function createGeminiLiveProtocolSession(
         respond({ success: false });
         emit({ type: "action", action: "search", state: "failed" });
       }
+      return;
+    }
+    if (held && (message.name === "stop_thread" || message.name === "send_thread_message")) {
+      // oxlint-disable-next-line t3code/no-untranslated-copy -- model-facing tool response
+      respond({ success: false, error: "Tell the caller the update and wait for them to ask." });
       return;
     }
     if (message.name === "stop_thread") {
@@ -821,6 +870,7 @@ export function createGeminiLiveProtocolSession(
       emit({ type: "action", action: "send", state: "failed" });
       return;
     }
+    sentTexts.set(message.text, { id: message.id, socket, at: now() });
     void (async () => {
       let watch: void | LiveRunReceipt;
       try {

@@ -2,10 +2,9 @@ import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import {
   GEMINI_LIVE_VIDEO_FRAME_INTERVAL_MS,
   createGeminiLiveProtocolSession,
-  emptyLiveCaptions,
+  createLiveCaptionsStore,
   mintGeminiLiveToken,
-  reduceLiveCaptions,
-  type LiveCaptions,
+  type LiveCaptionsStore,
   type LiveCallOptions,
   type GeminiLiveProtocolSession,
   type GeminiLiveProtocolSessionOptions,
@@ -58,7 +57,7 @@ export type GeminiLiveSnapshot = {
   readonly visual: GeminiLiveVisual;
   readonly error: GeminiLiveError | null;
   /** The caption strip while a call runs; null when captions are off or no call runs. */
-  readonly captions?: LiveCaptions | null;
+  readonly captions?: LiveCaptionsStore | null;
 };
 
 export type GeminiLiveMobileDependencies = {
@@ -175,13 +174,14 @@ export class GeminiLiveMobileSession {
       externalUi: 0,
     };
     this.run = run;
-    const showCaptions = options.preferences?.captions !== false;
+    // Its own store, so a spoken chunk re-renders the caption row and not the composer.
+    const captions = options.preferences?.captions !== false ? createLiveCaptionsStore() : null;
     this.publish({
       phase: "connecting",
       visual: "none",
       error: null,
       provider: options.provider,
-      captions: showCaptions ? emptyLiveCaptions : null,
+      captions,
     });
     run.unsubscribeAppState = this.deps.subscribeAppState((state) => {
       if (state === "background" && run.externalUi === 0) this.end(run, null);
@@ -223,10 +223,7 @@ export class GeminiLiveMobileSession {
         allowThreadSearch: liveToken.threadSearch === true,
         mintToken: () => mint().then((next) => next.token),
         onEvent: (event) => {
-          if (!this.isCurrent(run) || !showCaptions) return;
-          this.publish({
-            captions: reduceLiveCaptions(this.snapshot.captions ?? emptyLiveCaptions, event),
-          });
+          if (this.isCurrent(run)) captions?.apply(event);
         },
         signal: run.abort.signal,
         onReady: () => this.handleReady(run),

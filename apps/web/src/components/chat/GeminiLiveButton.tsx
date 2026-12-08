@@ -1,9 +1,8 @@
 import {
-  emptyLiveCaptions,
+  createLiveCaptionsStore,
   liveProviderNames,
   liveProviders,
-  reduceLiveCaptions,
-  type LiveCaptions,
+  type LiveCaptionsStore,
   type LiveCallOptions,
   type LiveThreadFeed,
   type LiveThreadReader,
@@ -42,8 +41,8 @@ export function GeminiLiveButton({
   onStopThread?: LiveCallOptions["onStopThread"];
   disabled?: boolean;
   onPhaseChange?: (phase: GeminiLivePhase) => void;
-  /** The caption strip's content while a call runs, and null when it ends. */
-  onCaptions?: ((captions: LiveCaptions | null, provider: string) => void) | undefined;
+  /** A call's caption store when it starts, and null when it ends or shows none. */
+  onCaptions?: ((captions: LiveCaptionsStore | null, provider: string) => void) | undefined;
 }) {
   const gt = useGT();
   const book = webLiveNotebook();
@@ -108,8 +107,8 @@ export function GeminiLiveButton({
     setCallProvider(selectedProvider);
     setPhase("connecting");
     const preferences = book.preferences(selectedProvider);
-    let captions = emptyLiveCaptions;
-    if (preferences.captions) onCaptions?.(captions, liveProviderNames[selectedProvider]);
+    const captions = preferences.captions ? createLiveCaptionsStore() : null;
+    onCaptions?.(captions, liveProviderNames[selectedProvider]);
     const close = (failed: boolean) => {
       if (session.signal.aborted) return;
       end();
@@ -141,9 +140,7 @@ export function GeminiLiveButton({
           onSendMessage,
           onStopThread,
           onEvent: (event) => {
-            if (session.signal.aborted || !preferences.captions) return;
-            captions = reduceLiveCaptions(captions, event);
-            onCaptions?.(captions, liveProviderNames[selectedProvider]);
+            if (!session.signal.aborted) captions?.apply(event);
           },
           onLevel: (speaker, level) => {
             clearTimeout(reset.current[speaker]);

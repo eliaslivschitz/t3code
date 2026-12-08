@@ -3,16 +3,16 @@ import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2Run,
   OrchestrationV2RuntimeRequest,
-  OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import type { Atom, AtomRegistry } from "effect/reactivity";
+import type { ThreadStructureTurnItem } from "../state/models.ts";
 import { visibleLiveMessage } from "./geminiLiveVisibleThread.ts";
 
 export type LiveThreadProjection = {
   runs: readonly OrchestrationV2Run[];
   messages: readonly OrchestrationV2ConversationMessage[];
-  turnItems: readonly OrchestrationV2TurnItem[];
+  turnItems: readonly ThreadStructureTurnItem[];
   runtimeRequests: readonly OrchestrationV2RuntimeRequest[];
 };
 
@@ -56,11 +56,12 @@ export function liveThreadState(
       (best, run) => (!best || run.ordinal > best.ordinal ? run : best),
       undefined,
     );
+  if (!latest) return { ...empty, queued };
+  // Only this run's reply: a run stopped before it answered must not repeat the previous one.
   const final = projection.messages.findLast(
-    (message) => message.role === "assistant" && !message.streaming,
+    (message) => message.role === "assistant" && !message.streaming && message.runId === latest.id,
   );
   const reply = final ? visibleLiveMessage(final, "open").slice(0, 600) || null : null;
-  if (!latest) return { ...empty, reply, queued };
   const finished = TERMINAL.has(latest.status);
   const started = latest.startedAt ? DateTime.toEpochMillis(latest.startedAt) : NaN;
   const pending = projection.runtimeRequests.filter((request) => request.status === "pending");
@@ -87,7 +88,7 @@ export function liveThreadState(
   };
 }
 
-function describeStep(items: readonly OrchestrationV2TurnItem[]): string | null {
+function describeStep(items: readonly ThreadStructureTurnItem[]): string | null {
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i]!;
     const failed = item.status === "failed" ? " (failed)" : "";

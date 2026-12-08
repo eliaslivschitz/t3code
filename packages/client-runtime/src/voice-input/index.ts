@@ -70,10 +70,9 @@ export { visibleLiveMessage, type LiveThreadReader } from "./geminiLiveVisibleTh
 export { liveRunReceipt } from "./liveRunResult.ts";
 export { liveThreadFeed, type LiveThreadFeed, type LiveThreadState } from "./liveThreadFeed.ts";
 export {
-  emptyLiveCaptions,
+  createLiveCaptionsStore,
   liveCaptionStatus,
-  liveThreadBusy,
-  reduceLiveCaptions,
   type LiveCaptionStatus,
   type LiveCaptions,
+  type LiveCaptionsStore,
 } from "./liveCaptions.ts";
