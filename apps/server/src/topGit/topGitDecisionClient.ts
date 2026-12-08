@@ -1,48 +1,36 @@
+import {
+  DECISION_ENGINE_FORBIDDEN_KEYS,
+  DECISION_ENGINE_LIMITS,
+  type DecisionChoiceQuestion,
+  type DecisionEngineAnswer,
+  type DecisionEngineDecideResult,
+  type DecisionEngineName,
+  type DecisionEngineQuestion,
+  type DecisionNoulQuestion,
+  type DecisionScoreQuestion,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 /**
- * Thin client for the BB Decision Engine (`decide` contract: Jev primary + 60s Gemini quota fallback).
+ * Thin client for the Decision Engine (`decide` contract: Jev primary + 60s Gemini quota fallback).
  * Reuses the exact wire protocol from `bb-plugin-decision-engine` without copying its UI or KV store.
  */
 
-export type DecisionNoulQuestion = {
-  readonly type: "noul";
-  readonly instructions: string;
-  readonly criteria?: { readonly true: string; readonly false: string };
-};
-
-export type DecisionChoiceQuestion = {
-  readonly type: "choice";
-  readonly instructions: string;
-  readonly criteria: Readonly<Record<string, string>>;
-};
-
-export type DecisionQuestion = DecisionNoulQuestion | DecisionChoiceQuestion;
+export type { DecisionChoiceQuestion, DecisionNoulQuestion, DecisionScoreQuestion };
+export type DecisionQuestion = DecisionEngineQuestion;
 
 export interface DecisionRequest {
   readonly state: string;
   readonly questions: Readonly<Record<string, DecisionQuestion>>;
 }
 
-export type DecisionAnswer =
-  | { readonly type: "noul"; readonly noul: number; readonly confidence: number }
-  | {
-      readonly type: "choice";
-      readonly choice: string;
-      readonly probabilities: Readonly<Record<string, number>>;
-      readonly confidence: number;
-    };
-
-export interface DecisionResult {
-  readonly engine: "jev" | "gemini";
-  readonly model: string;
-  readonly answers: Readonly<Record<string, DecisionAnswer>>;
-  readonly ms: number;
-}
+export type DecisionAnswer = DecisionEngineAnswer;
+export type DecisionResult = DecisionEngineDecideResult;
 
 export type DecisionAskFn = (
   request: DecisionRequest,
   signal: AbortSignal,
+  options?: { readonly engine?: DecisionEngineName },
 ) => Promise<DecisionResult>;
 
 export const JEV_DECISION_URL = "https://api.typesafe.ai/v1/systemone";
@@ -79,21 +67,82 @@ function scrub(text: string, apiKey: string): string {
   return apiKey.length > 0 ? text.split(apiKey).join("[key]") : text;
 }
 
+function validateKeyName(name: string, label: string): void {
+  if (name.length === 0 || name.length > DECISION_ENGINE_LIMITS.nameChars) {
+    throw new TopGitDecisionError({ message: `invalid ${label} name` });
+  }
+  if (DECISION_ENGINE_FORBIDDEN_KEYS.has(name)) {
+    throw new TopGitDecisionError({ message: `${label} name "${name}" is reserved` });
+  }
+}
+
 function validateRequest(request: DecisionRequest): void {
   if (request.state.trim().length === 0) {
     throw new TopGitDecisionError({ message: "missing state" });
+  }
+  if (request.state.length > DECISION_ENGINE_LIMITS.stateChars) {
+    throw new TopGitDecisionError({
+      message: `state exceeds ${DECISION_ENGINE_LIMITS.stateChars} characters`,
+    });
   }
   const names = Object.keys(request.questions);
   if (names.length === 0) {
     throw new TopGitDecisionError({ message: "missing questions" });
   }
+  if (names.length > DECISION_ENGINE_LIMITS.questions) {
+    throw new TopGitDecisionError({
+      message: `too many questions (max ${DECISION_ENGINE_LIMITS.questions})`,
+    });
+  }
   for (const name of names) {
+    validateKeyName(name, "question");
     const question = request.questions[name];
     if (!question || question.instructions.trim().length === 0) {
       throw new TopGitDecisionError({ message: `missing instructions for ${name}` });
     }
-    if (question.type === "choice" && Object.keys(question.criteria).length < 2) {
-      throw new TopGitDecisionError({ message: `choice ${name} needs at least two options` });
+    if (question.instructions.length > DECISION_ENGINE_LIMITS.instructionsChars) {
+      throw new TopGitDecisionError({
+        message: `instructions for ${name} exceed ${DECISION_ENGINE_LIMITS.instructionsChars} characters`,
+      });
+    }
+    if (question.type === "noul") {
+      if (
+        question.criteria &&
+        (question.criteria.true.length > DECISION_ENGINE_LIMITS.criterionChars ||
+          question.criteria.false.length > DECISION_ENGINE_LIMITS.criterionChars)
+      ) {
+        throw new TopGitDecisionError({ message: `criteria for ${name} exceed limit` });
+      }
+    } else if (question.type === "choice") {
+      const optionKeys = Object.keys(question.criteria);
+      if (optionKeys.length < 2) {
+        throw new TopGitDecisionError({ message: `choice ${name} needs at least two options` });
+      }
+      if (optionKeys.length > DECISION_ENGINE_LIMITS.choiceOptions) {
+        throw new TopGitDecisionError({
+          message: `choice ${name} exceeds ${DECISION_ENGINE_LIMITS.choiceOptions} options`,
+        });
+      }
+      for (const option of optionKeys) {
+        validateKeyName(option, `option in ${name}`);
+        if ((question.criteria[option] ?? "").length > DECISION_ENGINE_LIMITS.criterionChars) {
+          throw new TopGitDecisionError({ message: `criterion ${name}.${option} exceeds limit` });
+        }
+      }
+    } else {
+      if (question.criteria.length < 2) {
+        throw new TopGitDecisionError({ message: `score ${name} needs at least two levels` });
+      }
+      if (question.criteria.length > DECISION_ENGINE_LIMITS.scoreLevels) {
+        throw new TopGitDecisionError({
+          message: `score ${name} exceeds ${DECISION_ENGINE_LIMITS.scoreLevels} levels`,
+        });
+      }
+      for (const level of question.criteria) {
+        if (level.length > DECISION_ENGINE_LIMITS.criterionChars) {
+          throw new TopGitDecisionError({ message: `criterion in ${name} exceeds limit` });
+        }
+      }
     }
   }
 }
@@ -129,7 +178,7 @@ function readAnswers(
           ? Math.max(noul, 1 - noul)
           : unit(raw.confidence, `${name}.confidence`);
       answers[name] = { type: "noul", noul, confidence };
-    } else {
+    } else if (question.type === "choice") {
       const options = Object.keys(question.criteria);
       if (typeof raw.choice !== "string" || !options.includes(raw.choice)) {
         throw new TopGitDecisionError({ message: `answer ${name} picked an unoffered option` });
@@ -157,6 +206,41 @@ function readAnswers(
         probabilities,
         confidence: unit(raw.confidence, `${name}.confidence`),
       };
+    } else {
+      const top = question.criteria.length - 1;
+      if (
+        typeof raw.score !== "number" ||
+        !Number.isFinite(raw.score) ||
+        raw.score < 0 ||
+        raw.score > top
+      ) {
+        throw new TopGitDecisionError({
+          message: `answer ${name} score must be between 0 and ${top}`,
+        });
+      }
+      if (!isRecord(raw.probabilities)) {
+        throw new TopGitDecisionError({ message: `answer ${name} missing probabilities` });
+      }
+      const probabilities: Record<string, number> = {};
+      const entries = Object.entries(raw.probabilities);
+      if (entries.length === 0) {
+        throw new TopGitDecisionError({ message: `answer ${name} has empty probabilities` });
+      }
+      for (const [key, value] of entries) {
+        const parsed = Number(key);
+        if (!Number.isInteger(parsed) || String(parsed) !== key || parsed < 0 || parsed > top) {
+          throw new TopGitDecisionError({
+            message: `answer ${name} rated out-of-range level ${key}`,
+          });
+        }
+        probabilities[key] = unit(value, `${name}.${key}`);
+      }
+      answers[name] = {
+        type: "score",
+        score: raw.score,
+        probabilities,
+        confidence: unit(raw.confidence, `${name}.confidence`),
+      };
     }
   }
   return answers;
@@ -178,9 +262,15 @@ function geminiQuestions(questions: Readonly<Record<string, DecisionQuestion>>) 
             }
           : {}),
       };
-    } else {
+    } else if (question.type === "choice") {
       out[name] = {
         type: "choice",
+        instructions: question.instructions,
+        criteria: question.criteria,
+      };
+    } else {
+      out[name] = {
+        type: "score",
         instructions: question.instructions,
         criteria: question.criteria,
       };
@@ -272,12 +362,14 @@ export function readTopGitDecisionKeysFromEnv(): {
 }
 
 export function createTopGitDecisionClient(options: {
+  readonly engine?: DecisionEngineName;
   readonly jevKey?: string;
   readonly geminiKey?: string;
   readonly fetchImpl?: DecisionFetchLike;
   readonly timeoutMs?: number;
   readonly now?: () => number;
 }): DecisionAskFn {
+  const preferredEngine: DecisionEngineName = options.engine ?? "jev";
   const fetchImpl = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const now = options.now ?? Date.now;
@@ -323,7 +415,16 @@ export function createTopGitDecisionClient(options: {
       now,
     });
 
-  return async (request, signal) => {
+  return async (request, signal, callOptions) => {
+    if (callOptions?.engine === "jev") {
+      return callJev(request, signal);
+    }
+    if (callOptions?.engine === "gemini") {
+      return callGemini(request, signal);
+    }
+    if (preferredEngine === "gemini") {
+      return callGemini(request, signal);
+    }
     const hasJev = (options.jevKey ?? "").trim().length > 0;
     const hasGemini = (options.geminiKey ?? "").trim().length > 0;
     if (!hasJev && hasGemini) {

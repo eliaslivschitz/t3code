@@ -87,6 +87,8 @@ import { OnDemandMcpToolkit } from "./toolkits/onDemandMcp/tools.ts";
 import * as OnDemandMcpHandlers from "./toolkits/onDemandMcp/handlers.ts";
 import { ContinuityMemoryToolkit } from "./toolkits/memory/tools.ts";
 import * as ContinuityMemoryHandlers from "./toolkits/memory/handlers.ts";
+import { DecisionToolkit } from "./toolkits/decision/tools.ts";
+import * as DecisionHandlers from "./toolkits/decision/handlers.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
 import { AndroidToolkit } from "./toolkits/android/tools.ts";
@@ -316,17 +318,25 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const runtimeModeCeiling = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
   const settingsFlags = serverSettings.getSettings.pipe(
-    Effect.map((settings) => ({
-      linkedEnvironments: settings.linkedEnvironmentsEnabled,
-      agentFeedback: settings.agentFeedback.mode,
-      workflows: settings.workflowsEnabled,
-      continuityMemory: settings.enableContinuityMemory,
-    })),
+    Effect.map((settings) => {
+      const activeKey =
+        settings.decisionEngine.engine === "jev"
+          ? settings.decisionEngine.jevKey
+          : settings.decisionEngine.geminiKey;
+      return {
+        linkedEnvironments: settings.linkedEnvironmentsEnabled,
+        agentFeedback: settings.agentFeedback.mode,
+        workflows: settings.workflowsEnabled,
+        continuityMemory: settings.enableContinuityMemory,
+        decisionEngine: typeof activeKey !== "string" || activeKey.length > 0,
+      };
+    }),
     Effect.orElseSucceed(() => ({
       linkedEnvironments: false,
       agentFeedback: "off" as const,
       workflows: false,
       continuityMemory: false,
+      decisionEngine: false,
     })),
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
@@ -402,7 +412,8 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const asked = withModeLimit(withSenderThread(invocation, request), request);
     if (asked === undefined) return invalidModeLimit;
     const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
-    const { linkedEnvironments, agentFeedback, workflows, continuityMemory } = yield* settingsFlags;
+    const { linkedEnvironments, agentFeedback, workflows, continuityMemory, decisionEngine } =
+      yield* settingsFlags;
     if (limited.client?.linked === true && !linkedEnvironments) return linkedEnvironmentsOff;
     const origin = Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
     // A hung forge CLI must not hold the request past the client's connect timeout, and an
@@ -423,6 +434,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       agentFeedback,
       workflows,
       continuityMemory,
+      decisionEngine,
       origin,
       ...(forge === undefined ? {} : { forge }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
@@ -1579,6 +1591,7 @@ const layerContinuityMemoryToolkit = toolkitRegistration(
   ContinuityMemoryToolkit,
   ContinuityMemoryHandlers.layer,
 );
+const layerDecisionToolkit = toolkitRegistration(DecisionToolkit, DecisionHandlers.layer);
 
 const layerThemeToolkit = toolkitRegistration(ThemeToolkit, ThemeHandlers.layer).pipe(
   Layer.provide(ThreadCommandExecutor.layer),
@@ -1670,6 +1683,7 @@ export const layerTools = Layer.mergeAll(
   layerEnvironmentToolkit,
   layerOnDemandMcpToolkit,
   layerContinuityMemoryToolkit,
+  layerDecisionToolkit,
   layerThemeToolkit,
   layerAndroidToolkit,
   layerPreviewControlsRegistration,

@@ -124,6 +124,7 @@ export const invalidateSettingsSecrets = Effect.fn("SettingsSecrets.invalidate")
       | "easDeviceHosts"
       | "simlockDeviceHosts"
       | "cloudSpeechCredentials"
+      | "decisionEngine"
     >,
     E
   >,
@@ -137,6 +138,9 @@ export const invalidateSettingsSecrets = Effect.fn("SettingsSecrets.invalidate")
       ),
       ...collectDeviceHostSecretReferences(current),
       ...Object.values(current.cloudSpeechCredentials).filter(isSecretReference),
+      ...[current.decisionEngine.jevKey, current.decisionEngine.geminiKey].filter(
+        isSecretReference,
+      ),
     ]),
     Effect.orElseSucceed(() => undefined),
   );
