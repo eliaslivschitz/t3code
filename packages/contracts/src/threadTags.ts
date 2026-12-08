@@ -30,6 +30,22 @@ export type ThreadTopic = typeof ThreadTopic.Type;
 
 export const threadTopicTag = (topic: string) => THREAD_TOPIC_TAG_PREFIX + topic;
 
+const isThreadTopicTag = (tag: string) => tag.startsWith(THREAD_TOPIC_TAG_PREFIX);
+
+/** A tag as text to show or match on: a topic tag reads as its name. */
+export const threadTagText = (tag: string) =>
+  isThreadTopicTag(tag) ? tag.slice(THREAD_TOPIC_TAG_PREFIX.length).trim() : tag;
+
+/** A topic name as a person or model wrote it, without wrapping quotes, trailing sentence punctuation, or extra spaces. */
+export const cleanThreadTopic = (name: string) =>
+  name
+    .normalize("NFC")
+    .replace(/\s+/gu, " ")
+    .replace(/^[\s"'“”‘’«»]+|[\s"'“”‘’«».,;:!?…]+$/gu, "");
+
+/** Two names are one topic when their keys match: case, spacing, and Unicode form don't count. */
+export const threadTopicKey = (name: string) => cleanThreadTopic(name).toLowerCase();
+
 export function threadTopicFromTags(tags: ReadonlyArray<string> | null | undefined): string | null {
   if (!tags) return null;
   for (let index = tags.length - 1; index >= 0; index--) {

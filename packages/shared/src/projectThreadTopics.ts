@@ -1,4 +1,6 @@
-﻿type Thread = {
+import { cleanThreadTopic, threadTopicKey } from "@t3tools/contracts";
+
+type Thread = {
   readonly threadId: string;
   readonly title: string;
   readonly topic?: string | null | undefined;
@@ -23,7 +25,7 @@ const hebrewPrefixes = "הבלומשכ";
 const conventionalPrefix =
   /^(?:feat|fix|chore|docs|refactor|perf|test|build|ci|style|revert)(?:\(([^)]{1,32})\))?!?$/iu;
 
-const keyOf = (word: string) => word.normalize("NFC").toLocaleLowerCase();
+const keyOf = (word: string) => word.normalize("NFC").toLowerCase();
 
 function titlePrefix(title: string) {
   const match = title.match(/^\s*(?:\[([^\]]{1,48})\]|([^:–—]{1,48})(?::\s+|\s+[–—-]\s+))/u);
@@ -33,6 +35,9 @@ function titlePrefix(title: string) {
   if (conventional) return conventional[1]?.trim() || null;
   return stopwords.has(keyOf(raw)) ? null : raw;
 }
+
+/** Every word, for matching a title against a topic's words. */
+const tokens = (text: string) => text.match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu) ?? [];
 
 function words(title: string) {
   // Two-letter words count only as acronyms, such as "CI" or "UI".
@@ -45,23 +50,47 @@ const display = (label: string) =>
   /^[a-z]/u.test(label) ? label[0]!.toLocaleUpperCase() + label.slice(1) : label;
 
 /**
- * Each thread's topic: its stored topic, else an existing topic its title names, else the
- * word or `Prefix:` most untopicked titles share. Guessed topics need several threads, and
- * the total stays within {@link MAX_PROJECT_TOPICS}; the rest stay without a topic.
+ * One entry per topic key, most threads first, named by the spelling most of its threads use
+ * (the first seen on a tie). `topics` holds each thread's stored topic name.
  */
-export function indexThreadTopics(threads: readonly Thread[]) {
-  const topics = new Map<string, string>();
-  const existing = new Map<string, string>();
-  for (const thread of threads) {
-    const topic = thread.topic?.trim();
-    if (!topic) continue;
-    topics.set(thread.threadId, topic);
-    if (!existing.has(keyOf(topic))) existing.set(keyOf(topic), topic);
+export function summarizeTopics(
+  topics: Iterable<readonly [name: string, threads: number]>,
+): ReadonlyArray<{ readonly key: string; readonly name: string; readonly threads: number }> {
+  const byKey = new Map<string, { spellings: Map<string, number>; threads: number }>();
+  for (const [raw, threads] of topics) {
+    const name = cleanThreadTopic(raw);
+    if (!name) continue;
+    const key = name.toLowerCase();
+    const entry = byKey.get(key) ?? { spellings: new Map(), threads: 0 };
+    entry.threads += threads;
+    entry.spellings.set(name, (entry.spellings.get(name) ?? 0) + threads);
+    byKey.set(key, entry);
   }
-  const open = threads.filter((thread) => !topics.has(thread.threadId));
+  return [...byKey]
+    .map(([key, { spellings, threads }]) => ({
+      key,
+      name: [...spellings].reduce((a, b) => (b[1] > a[1] ? b : a))[0],
+      threads,
+    }))
+    .sort((a, b) => b.threads - a.threads);
+}
+
+/**
+ * Topics for threads that have none: an existing topic the title names (the longest when it
+ * names several), else the word or `Prefix:` most of these titles share. Guessed topics need
+ * several threads, and the total stays within {@link MAX_PROJECT_TOPICS}; the rest stay without
+ * one. `existing` is ordered most used first.
+ */
+export function guessThreadTopics(open: readonly Thread[], existing: readonly string[]) {
+  const topics = new Map<string, string>();
+  const known = new Map<string, string>();
+  for (const name of existing) {
+    const clean = cleanThreadTopic(name);
+    if (clean && !known.has(threadTopicKey(clean))) known.set(threadTopicKey(clean), clean);
+  }
   const vocabulary = new Set([
-    ...existing.keys(),
-    ...open.flatMap((thread) => words(thread.title).map(keyOf)),
+    ...[...known.keys()].flatMap((key) => tokens(key)),
+    ...open.flatMap((thread) => tokens(thread.title).map(keyOf)),
   ]);
   const stem = (key: string) => {
     for (let strip = 1; strip <= 2; strip++) {
@@ -72,12 +101,19 @@ export function indexThreadTopics(threads: readonly Thread[]) {
       ? key.slice(0, -1)
       : key;
   };
+  // Longer topics first, so "Android release" wins over "Android" in a title naming both.
+  const patterns = [...known]
+    .map(([key, name]) => ({ name, words: tokens(key).map(stem) }))
+    .filter((pattern) => pattern.words.length > 0)
+    .sort((a, b) => b.words.length - a.words.length);
+  const namedTopic = (titleWords: readonly string[]) =>
+    patterns.find(({ words }) =>
+      titleWords.some((_, start) => words.every((word, at) => titleWords[start + at] === word)),
+    )?.name;
 
   const candidates = new Map<string, { labels: Map<string, number>; threads: Set<string> }>();
   for (const thread of open) {
-    const keys = new Set<string>();
     const note = (key: string, label: string) => {
-      keys.add(key);
       const candidate = candidates.get(key) ?? { labels: new Map(), threads: new Set() };
       candidate.threads.add(thread.threadId);
       candidate.labels.set(label, (candidate.labels.get(label) ?? 0) + 1);
@@ -92,21 +128,16 @@ export function indexThreadTopics(threads: readonly Thread[]) {
       // A stemmed word is named without its prefix or plural "s".
       note(key, key === whole ? word : whole.startsWith(key) ? word.slice(0, key.length) : key);
     }
-    const lowered = keyOf(thread.title);
-    for (const [key, topic] of existing) {
-      if (keys.has(key) || (key.includes(" ") && lowered.includes(key))) {
-        topics.set(thread.threadId, topic);
-        break;
-      }
-    }
+    const named = namedTopic(tokens(thread.title).map((word) => stem(keyOf(word))));
+    if (named !== undefined) topics.set(thread.threadId, named);
   }
 
   const unplaced = new Set(open.flatMap((t) => (topics.has(t.threadId) ? [] : [t.threadId])));
   const minimum = Math.max(2, Math.ceil(unplaced.size / 30));
-  for (let budget = MAX_PROJECT_TOPICS - existing.size; budget > 0; budget--) {
+  for (let budget = MAX_PROJECT_TOPICS - known.size; budget > 0; budget--) {
     let best: { key: string; count: number } | null = null;
     for (const [key, candidate] of candidates) {
-      if (existing.has(key)) continue;
+      if (known.has(key)) continue;
       let count = 0;
       for (const id of candidate.threads) if (unplaced.has(id)) count++;
       if (!best || count > best.count || (count === best.count && key < best.key))
@@ -115,12 +146,38 @@ export function indexThreadTopics(threads: readonly Thread[]) {
     if (!best || best.count < minimum) break;
     const candidate = candidates.get(best.key)!;
     const label = display([...candidate.labels].reduce((a, b) => (b[1] > a[1] ? b : a))[0]);
-    existing.set(best.key, label);
+    known.set(best.key, label);
     for (const id of candidate.threads) {
       if (!unplaced.delete(id)) continue;
       topics.set(id, label);
     }
   }
+  return topics;
+}
+
+/**
+ * Each thread's topic: its stored topic, named as most threads spell it, else a guess from
+ * {@link guessThreadTopics}.
+ */
+export function indexThreadTopics(threads: readonly Thread[]) {
+  const stored = new Map<string, number>();
+  for (const thread of threads) {
+    if (thread.topic) stored.set(thread.topic, (stored.get(thread.topic) ?? 0) + 1);
+  }
+  const summary = summarizeTopics(stored);
+  const names = new Map(summary.map((topic) => [topic.key, topic.name]));
+  const topics = new Map<string, string>();
+  const open: Thread[] = [];
+  for (const thread of threads) {
+    const name = thread.topic && names.get(threadTopicKey(thread.topic));
+    if (name) topics.set(thread.threadId, name);
+    else open.push(thread);
+  }
+  const guessed = guessThreadTopics(
+    open,
+    summary.map((topic) => topic.name),
+  );
+  for (const [threadId, topic] of guessed) topics.set(threadId, topic);
   return topics;
 }
 
