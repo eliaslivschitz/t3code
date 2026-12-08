@@ -2,7 +2,10 @@ import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import {
   GEMINI_LIVE_VIDEO_FRAME_INTERVAL_MS,
   createGeminiLiveProtocolSession,
+  emptyLiveCaptions,
   mintGeminiLiveToken,
+  reduceLiveCaptions,
+  type LiveCaptions,
   type LiveCallOptions,
   type GeminiLiveProtocolSession,
   type GeminiLiveProtocolSessionOptions,
@@ -54,6 +57,8 @@ export type GeminiLiveSnapshot = {
   readonly phase: GeminiLivePhase;
   readonly visual: GeminiLiveVisual;
   readonly error: GeminiLiveError | null;
+  /** The caption strip while a call runs; null when captions are off or no call runs. */
+  readonly captions?: LiveCaptions | null;
 };
 
 export type GeminiLiveMobileDependencies = {
@@ -170,7 +175,14 @@ export class GeminiLiveMobileSession {
       externalUi: 0,
     };
     this.run = run;
-    this.publish({ phase: "connecting", visual: "none", error: null, provider: options.provider });
+    const showCaptions = options.preferences?.captions !== false;
+    this.publish({
+      phase: "connecting",
+      visual: "none",
+      error: null,
+      provider: options.provider,
+      captions: showCaptions ? emptyLiveCaptions : null,
+    });
     run.unsubscribeAppState = this.deps.subscribeAppState((state) => {
       if (state === "background" && run.externalUi === 0) this.end(run, null);
     });
@@ -189,13 +201,15 @@ export class GeminiLiveMobileSession {
       }
       if (!this.isCurrent(run)) return;
       run.releaseKeepAwake = this.deps.keepAwake();
-      const liveToken = await this.deps.mintToken(
-        prepared,
-        run.abort.signal,
-        Boolean(options.onSendMessage),
-        Boolean(options.visibleThread),
-        options.provider ?? "gemini",
-      );
+      const mint = () =>
+        this.deps.mintToken(
+          prepared,
+          run.abort.signal,
+          Boolean(options.onSendMessage),
+          Boolean(options.visibleThread),
+          options.provider ?? "gemini",
+        );
+      const liveToken = await mint();
       if (!this.isCurrent(run)) return;
       run.unsubscribeAudioEnded =
         this.deps.subscribeAudioEnded?.(() => {
@@ -207,6 +221,13 @@ export class GeminiLiveMobileSession {
         ...options,
         token: liveToken.token,
         allowThreadSearch: liveToken.threadSearch === true,
+        mintToken: () => mint().then((next) => next.token),
+        onEvent: (event) => {
+          if (!this.isCurrent(run) || !showCaptions) return;
+          this.publish({
+            captions: reduceLiveCaptions(this.snapshot.captions ?? emptyLiveCaptions, event),
+          });
+        },
         signal: run.abort.signal,
         onReady: () => this.handleReady(run),
         onAudioPcm16: (frame) => {
@@ -261,7 +282,7 @@ export class GeminiLiveMobileSession {
     run.token = null;
     // Releasing the live session awaits the native duplex stop through its onRelease.
     if (token) void this.deps.releaseAudioSession(token).catch(() => {});
-    this.publish({ phase: "idle", visual: "none", error });
+    this.publish({ phase: "idle", visual: "none", error, captions: null });
   }
 
   /** Hangs up an active call or cancels one that is connecting. */

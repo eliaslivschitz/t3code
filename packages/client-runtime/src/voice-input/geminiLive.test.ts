@@ -107,6 +107,8 @@ it("builds the constrained socket url and the shared setup message", () => {
     setup: {
       model: GEMINI_LIVE_MODEL,
       generationConfig: { responseModalities: ["AUDIO"] },
+      contextWindowCompression: { slidingWindow: {} },
+      sessionResumption: {},
     },
   });
 });
@@ -556,6 +558,7 @@ it("starts in the current thread with bounded recent context and searches the ol
   ready(session, socket);
   const setup = JSON.parse(socket.sent[0]!).setup;
   expect(setup.tools[0].functionDeclarations.map((tool: { name: string }) => tool.name)).toEqual([
+    "read_thread",
     "search_visible_thread",
   ]);
   expect(setup.systemInstruction.parts[0].text).toBe("Respond in Hebrew.");

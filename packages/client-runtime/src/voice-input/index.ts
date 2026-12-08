@@ -40,6 +40,7 @@ export { acceptDraftEdits, replacementForRange, singleOwnedRange } from "./draft
 export { openHexLiveStream, type HexLiveFinishResult, type HexLiveUpdate } from "./hexStream.ts";
 export {
   buildGeminiLiveContext,
+  type LiveCallEvent,
   type LiveCallOptions,
   GEMINI_LIVE_VIDEO_FRAME_INTERVAL_MS,
   createGeminiLiveProtocolSession,
@@ -67,3 +68,12 @@ export * from "./geminiLiveHistory.ts";
 export { visibleLiveMessage, type LiveThreadReader } from "./geminiLiveVisibleThread.ts";
 
 export { liveRunReceipt } from "./liveRunResult.ts";
+export { liveThreadFeed, type LiveThreadFeed, type LiveThreadState } from "./liveThreadFeed.ts";
+export {
+  emptyLiveCaptions,
+  liveCaptionStatus,
+  liveThreadBusy,
+  reduceLiveCaptions,
+  type LiveCaptionStatus,
+  type LiveCaptions,
+} from "./liveCaptions.ts";

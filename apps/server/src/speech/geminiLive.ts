@@ -25,7 +25,8 @@ export const mintGeminiLiveToken = Effect.fn("GeminiLive.mintToken")(
           tools: geminiLiveThreadTools(allowThreadMessage, threadSearch),
           generationConfig: { responseModalities: ["AUDIO"] },
         },
-        fieldMask: "model,generationConfig.responseModalities,sessionResumption,tools",
+        // Keep sessionResumption out of the mask: each reconnect sends its own resumption handle.
+        fieldMask: "model,generationConfig.responseModalities,tools",
       }),
     );
     const http = yield* HttpClient.HttpClient;

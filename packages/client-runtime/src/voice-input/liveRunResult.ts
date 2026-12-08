@@ -8,10 +8,13 @@ import type { Atom, AtomRegistry } from "effect/reactivity";
 import { visibleLiveMessage } from "./geminiLiveVisibleThread.ts";
 
 export type LiveRunResult = { status: OrchestrationV2Run["status"]; text: string };
-export type LiveRunReceipt = (
+export type LiveRunReceipt = ((
   publish: (result: LiveRunResult) => void,
   signal: AbortSignal,
-) => void;
+) => void) & {
+  /** Lets a call tell its own runs from runs started elsewhere. */
+  readonly messageId?: string;
+};
 
 export function liveRunReceipt<
   T extends {
@@ -22,7 +25,7 @@ export function liveRunReceipt<
     };
   } | null,
 >(registry: AtomRegistry.AtomRegistry, atom: Atom.Atom<T>, messageId: MessageId): LiveRunReceipt {
-  return (publish, signal) => {
+  const receipt: LiveRunReceipt = (publish, signal) => {
     if (signal.aborted) return;
     const observe = (thread: T) => {
       const projection = thread?.projection;
@@ -53,4 +56,5 @@ export function liveRunReceipt<
     signal.addEventListener("abort", stop, { once: true });
     observe(registry.get(atom));
   };
+  return Object.assign(receipt, { messageId });
 }

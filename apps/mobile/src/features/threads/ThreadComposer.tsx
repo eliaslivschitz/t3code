@@ -187,6 +187,10 @@ export interface ThreadComposerProps {
   readonly editorRef?: RefObject<ComposerEditorHandle | null>;
   readLiveThread?: import("@t3tools/client-runtime/voice-input").LiveThreadReader | undefined;
   readonly onLiveMessage?: import("@t3tools/client-runtime/voice-input").LiveCallOptions["onSendMessage"];
+  readonly onLiveStop?: import("@t3tools/client-runtime/voice-input").LiveCallOptions["onStopThread"];
+  readonly liveThreadFeed?:
+    | import("@t3tools/client-runtime/voice-input").LiveThreadFeed
+    | undefined;
   readonly onChangeDraftMessage: (value: string) => void;
   readonly onPickDraftMedia: () => Promise<void>;
   readonly onPickDraftFiles: () => Promise<void>;
@@ -1111,6 +1115,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     thread={props.selectedThread.title}
                     readLiveThread={props.readLiveThread}
                     onSendMessage={props.onLiveMessage}
+                    onStopThread={props.onLiveStop}
+                    threadFeed={props.liveThreadFeed}
                     call={geminiLive}
                     environmentId={props.environmentId}
                     size={usesLargeControls ? "large" : "regular"}

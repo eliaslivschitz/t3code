@@ -1,4 +1,13 @@
-import { liveProviderNames, liveProviders } from "@t3tools/client-runtime/voice-input";
+import {
+  emptyLiveCaptions,
+  liveProviderNames,
+  liveProviders,
+  reduceLiveCaptions,
+  type LiveCaptions,
+  type LiveCallOptions,
+  type LiveThreadFeed,
+  type LiveThreadReader,
+} from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import { useGT } from "gt-react";
 import { PhoneIcon } from "lucide-react";
@@ -20,14 +29,21 @@ export function GeminiLiveButton({
   onPhaseChange,
   thread = "",
   readLiveThread,
+  threadFeed,
   onSendMessage,
+  onStopThread,
+  onCaptions,
 }: {
   prepared: PreparedConnection;
   thread?: string;
-  readLiveThread?: import("@t3tools/client-runtime/voice-input").LiveThreadReader | undefined;
-  onSendMessage?: import("@t3tools/client-runtime/voice-input").LiveCallOptions["onSendMessage"];
+  readLiveThread?: LiveThreadReader | undefined;
+  threadFeed?: LiveThreadFeed | undefined;
+  onSendMessage?: LiveCallOptions["onSendMessage"];
+  onStopThread?: LiveCallOptions["onStopThread"];
   disabled?: boolean;
   onPhaseChange?: (phase: GeminiLivePhase) => void;
+  /** The caption strip's content while a call runs, and null when it ends. */
+  onCaptions?: ((captions: LiveCaptions | null, provider: string) => void) | undefined;
 }) {
   const gt = useGT();
   const book = webLiveNotebook();
@@ -76,6 +92,7 @@ export function GeminiLiveButton({
     call.current?.abort();
     call.current = null;
     send.current = null;
+    onCaptions?.(null, name);
     setPhase("idle");
   }
   async function toggle() {
@@ -90,6 +107,9 @@ export function GeminiLiveButton({
     activeCall = { controller: session, end };
     setCallProvider(selectedProvider);
     setPhase("connecting");
+    const preferences = book.preferences(selectedProvider);
+    let captions = emptyLiveCaptions;
+    if (preferences.captions) onCaptions?.(captions, liveProviderNames[selectedProvider]);
     const close = (failed: boolean) => {
       if (session.signal.aborted) return;
       end();
@@ -113,10 +133,18 @@ export function GeminiLiveButton({
         {
           thread,
           visibleThread: readLiveThread?.(),
+          readVisibleThread: readLiveThread,
+          threadFeed,
           provider,
-          preferences: book.preferences(provider),
+          preferences,
           onRecord: book.saveCall,
           onSendMessage,
+          onStopThread,
+          onEvent: (event) => {
+            if (session.signal.aborted || !preferences.captions) return;
+            captions = reduceLiveCaptions(captions, event);
+            onCaptions?.(captions, liveProviderNames[selectedProvider]);
+          },
           onLevel: (speaker, level) => {
             clearTimeout(reset.current[speaker]);
             setLevels((old) => ({ ...old, [speaker]: level }));

@@ -10,6 +10,7 @@ import {
   liveCallTotals,
   liveHistoryCost,
   liveThinkingLevels,
+  livePatienceLevels,
   type LivePreferences,
   type LiveCallRecord,
 } from "@t3tools/client-runtime/voice-input";
@@ -81,17 +82,19 @@ function ProviderSettings({
             language: "",
           }));
   const [panel, setPanel] = useState<
-    "voice" | "language" | "instructions" | "thinking" | "context" | null
+    "voice" | "language" | "instructions" | "thinking" | "patience" | "context" | null
   >(null);
   const [query, setQuery] = useState("");
   const searchRef = useRef<TextInputInstance | null>(null);
   const total = liveHistoryCost(calls);
   const levels = { MINIMAL: gt`Minimal`, LOW: gt`Low`, MEDIUM: gt`Medium`, HIGH: gt`High` };
+  const patienceNames = { quick: gt`Quick`, balanced: gt`Balanced`, patient: gt`Patient` };
   const panelTitles = {
     voice: gt`Voice`,
     language: gt`Language code`,
     instructions: gt`Custom instructions`,
     thinking: gt`Thinking level`,
+    patience: gt`Wait before answering`,
     context: gt`Call startup context`,
   };
   const [expanded, setExpanded] = useState<LiveCallRecord | null>(null);
@@ -154,6 +157,16 @@ function ProviderSettings({
               />
             </>
           )}
+          <ListRow
+            label={gt`Wait before answering`}
+            detail={patienceNames[prefs.patience]}
+            onPress={() => setPanel("patience")}
+          />
+          <ListToggleRow
+            label={gt`Show captions`}
+            value={prefs.captions}
+            onValueChange={(captions) => change({ captions })}
+          />
           <ListToggleRow
             label={gt`Interrupt when I speak`}
             value={prefs.interruptible}
@@ -265,6 +278,23 @@ function ProviderSettings({
                 ))}
               </SettingsSection>
             )}
+            {panel === "patience" && (
+              <SettingsSection
+                footer={gt`Balanced and Patient let you pause to think without being cut off. Quick answers at the first pause.`}
+              >
+                {livePatienceLevels.map((level) => (
+                  <ListChoiceRow
+                    key={level}
+                    label={patienceNames[level]}
+                    selected={prefs.patience === level}
+                    onPress={() => {
+                      change({ patience: level });
+                      setPanel(null);
+                    }}
+                  />
+                ))}
+              </SettingsSection>
+            )}
             {panel === "language" && (
               <AppTextInput
                 accessibilityLabel={panelTitles.language}
@@ -289,7 +319,7 @@ function ProviderSettings({
               <SettingsSection>
                 <ListRowLayout
                   label={gt`Thread context`}
-                  description={gt`Recent visible messages are included. The voice assistant can search earlier visible messages in this thread.`}
+                  description={gt`Recent visible messages are included. During the call the voice assistant reads what the agent is doing now, searches the thread, and tells you when a run ends or waits for you.`}
                 />
                 <ListRowLayout
                   label={gt`Tools in a writable thread`}

@@ -97,19 +97,22 @@ export async function openGeminiLive(
     recorder.port.onmessage = ({ data }: MessageEvent<unknown>) => {
       if (data instanceof Float32Array) session?.sendAudioPcm16(floatToPcm16(data));
     };
-    const { token, threadSearch } = await runEnvironmentSpeech(
-      mintGeminiLiveToken(
-        prepared,
-        Boolean(options.onSendMessage),
-        Boolean(options.visibleThread),
-        options.provider,
-      ),
-      { signal },
-    );
+    const mint = () =>
+      runEnvironmentSpeech(
+        mintGeminiLiveToken(
+          prepared,
+          Boolean(options.onSendMessage),
+          Boolean(options.visibleThread),
+          options.provider,
+        ),
+        { signal },
+      );
+    const { token, threadSearch } = await mint();
     signal.throwIfAborted();
     session = createGeminiLiveProtocolSession({
       ...options,
       allowThreadSearch: threadSearch === true,
+      mintToken: () => mint().then((next) => next.token),
       token,
       signal,
       onReady: () => {

@@ -327,6 +327,10 @@ export interface ThreadDetailScreenProps {
     onWillEnqueue?: () => void,
   ) => Promise<MessageId | null>;
   readonly onLiveMessage?: import("@t3tools/client-runtime/voice-input").LiveCallOptions["onSendMessage"];
+  readonly onLiveStop?: import("@t3tools/client-runtime/voice-input").LiveCallOptions["onStopThread"];
+  readonly liveThreadFeed?:
+    | import("@t3tools/client-runtime/voice-input").LiveThreadFeed
+    | undefined;
   /** Queues a standalone text command, such as `/goal clear`, without touching the draft. */
   readonly onSendCommand: (text: string) => Promise<MessageId | null>;
   readonly onReconnectEnvironment: () => void;
@@ -1984,6 +1988,8 @@ function ThreadDetailBody(
                         key={selectedThreadKey}
                         readLiveThread={() => liveThreadRef.current?.() ?? []}
                         onLiveMessage={props.canOperateThread ? props.onLiveMessage : undefined}
+                        onLiveStop={props.canOperateThread ? props.onLiveStop : undefined}
+                        liveThreadFeed={props.liveThreadFeed}
                         isDraft={Boolean(props.draftMode)}
                         canOperateThread={props.canOperateThread}
                         reportedModelSelection={reportedModelSelection}

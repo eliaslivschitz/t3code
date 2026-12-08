@@ -1,4 +1,8 @@
-import { liveProviderNames } from "@t3tools/client-runtime/voice-input";
+import {
+  liveCaptionStatus,
+  liveProviderNames,
+  type LiveCaptions,
+} from "@t3tools/client-runtime/voice-input";
 import { useAtomValue } from "@effect/atom-react";
 import { useIsFocused } from "@react-navigation/native";
 import type { ReactNode } from "react";
@@ -113,6 +117,8 @@ export function GeminiLiveComposerControl(props: {
     | import("@t3tools/client-runtime/voice-input").LiveThreadReader
     | undefined;
   readonly onSendMessage?: import("@t3tools/client-runtime/voice-input").LiveCallOptions["onSendMessage"];
+  readonly onStopThread?: import("@t3tools/client-runtime/voice-input").LiveCallOptions["onStopThread"];
+  readonly threadFeed?: import("@t3tools/client-runtime/voice-input").LiveThreadFeed | undefined;
   readonly size?: "regular" | "large";
   readonly disabled?: boolean;
 }) {
@@ -169,10 +175,13 @@ export function GeminiLiveComposerControl(props: {
         void session.start(prepared.value, {
           thread: props.thread,
           visibleThread: props.readLiveThread?.(),
+          readVisibleThread: props.readLiveThread,
+          threadFeed: props.threadFeed,
           provider,
           preferences: book.preferences(provider),
           onRecord: book.saveCall,
           onSendMessage: props.onSendMessage,
+          onStopThread: props.onStopThread,
           onLevel: (speaker, level) => {
             clearTimeout(reset.current[speaker]);
             setLevels((old) => ({ ...old, [speaker]: level }));
@@ -406,5 +415,62 @@ export function GeminiLiveCallPanel(props: {
         </Pressable>
       </View>
     );
-  return errorRow;
+  if (errorRow || !snapshot.captions || snapshot.phase === "idle") return errorRow;
+  return (
+    <LiveCaptionsRow
+      captions={snapshot.captions}
+      provider={liveProviderNames[snapshot.provider ?? "gemini"]}
+    />
+  );
+}
+
+function LiveCaptionsRow(props: { readonly captions: LiveCaptions; readonly provider: string }) {
+  const gt = useGT();
+  const { captions, provider } = props;
+  const status = liveCaptionStatus(captions);
+  const description = !status
+    ? null
+    : status.kind === "reconnecting"
+      ? gt`Reconnecting…`
+      : status.kind === "sent"
+        ? gt`Sent to the thread`
+        : status.kind === "notSent"
+          ? gt`Not sent to the thread`
+          : status.kind === "stopped"
+            ? gt`Stopped the agent`
+            : status.kind === "notStopped"
+              ? gt`Could not stop the agent`
+              : status.kind === "update"
+                ? gt`Told you about a thread update`
+                : status.kind === "checked"
+                  ? gt`Checked the thread`
+                  : status.kind === "notChecked"
+                    ? gt`Could not read the thread`
+                    : status.kind === "waiting"
+                      ? gt`Agent is waiting: ${{ request: status.request }}`
+                      : status.step
+                        ? gt`Agent is working: ${{ step: status.step }}`
+                        : gt`Agent is working`;
+  return (
+    <View accessibilityLiveRegion="polite" className="min-w-0 gap-0.5 px-4 py-2">
+      {description ? (
+        <Text numberOfLines={1} className="text-xs text-foreground-muted">
+          {description}
+        </Text>
+      ) : null}
+      <Text numberOfLines={2} className="text-sm text-foreground">
+        {captions.speaker === null ? (
+          <Text className="text-foreground-muted">{gt`Listening…`}</Text>
+        ) : (
+          <>
+            <Text className="font-t3-bold">
+              {captions.speaker === "user" ? gt`You` : provider}
+              {": "}
+            </Text>
+            {captions.text}
+          </>
+        )}
+      </Text>
+    </View>
+  );
 }

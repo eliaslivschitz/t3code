@@ -292,7 +292,7 @@ import { useEnvironmentScope } from "~/state/session";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
 import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { environmentThreadDetails, threadEnvironment } from "../state/threads";
-import { liveRunReceipt } from "@t3tools/client-runtime/voice-input";
+import { liveRunReceipt, liveThreadFeed } from "@t3tools/client-runtime/voice-input";
 import {
   resolveProviderSkillsForCwd,
   resolveProvidersForCwd,
@@ -2082,6 +2082,22 @@ export default function ChatView(props: ChatViewProps) {
     }
   };
   const onInterruptStable = useStableCallback(onInterrupt);
+  // A voice call's stop must fail loudly to the model, not show a thread error banner.
+  const onLiveStopStable = useStableCallback(async () => {
+    if (!activeThread) throw new Error("No thread");
+    const result = await interruptThreadTurn({
+      environmentId,
+      input: { threadId: activeThread.id },
+    });
+    if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+  });
+  const liveFeed =
+    isServerThread && activeThreadId !== null
+      ? liveThreadFeed(
+          appAtomRegistry,
+          environmentThreadDetails.threadAtom({ environmentId, threadId: activeThreadId }),
+        )
+      : undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window listener for the desktop snapshot event that focuses the composer
   useEffect(
     () => (embedded ? undefined : subscribeSnapShotComposerFocus(focusComposerStable)),
@@ -3983,6 +3999,10 @@ export default function ChatView(props: ChatViewProps) {
                                 onLiveMessage={
                                   isServerThread && canOperateThread ? sendAppMessage : undefined
                                 }
+                                onLiveStop={
+                                  isServerThread && canOperateThread ? onLiveStopStable : undefined
+                                }
+                                liveThreadFeed={liveFeed}
                                 canOperateThread={canOperateThread}
                                 reportedModelSelection={reportedModelSelection}
                                 multipleModelSelections={multipleModelSelections}

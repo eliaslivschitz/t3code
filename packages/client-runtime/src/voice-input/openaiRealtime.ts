@@ -27,10 +27,15 @@ export function buildOpenAIRealtimeSetup(
       audio: {
         input: {
           format: { type: "audio/pcm", rate: GEMINI_LIVE_OUTPUT_SAMPLE_RATE },
-          turn_detection: {
-            type: "server_vad",
-            interrupt_response: prefs?.interruptible !== false,
-          },
+          turn_detection:
+            !prefs || prefs.patience === "quick"
+              ? { type: "server_vad", interrupt_response: prefs?.interruptible !== false }
+              : {
+                  // Semantic detection waits through a thinking pause instead of answering mid-sentence.
+                  type: "semantic_vad",
+                  eagerness: prefs.patience === "patient" ? "low" : "auto",
+                  interrupt_response: prefs.interruptible !== false,
+                },
           ...(setup.inputAudioTranscription && {
             transcription: {
               model: "gpt-4o-mini-transcribe",
@@ -49,18 +54,19 @@ export function buildOpenAIRealtimeSetup(
       },
       tools:
         setup.tools?.flatMap(({ functionDeclarations }) =>
-          functionDeclarations.map(({ name, description, parameters }) => ({
-            type: "function",
-            name,
-            description,
-            parameters: {
-              type: "object",
-              required: parameters.required,
-              properties: Object.fromEntries(
-                parameters.required.map((key) => [key, { type: "string" }]),
-              ),
-            },
-          })),
+          functionDeclarations.map((declaration) => {
+            const required = "parameters" in declaration ? declaration.parameters.required : [];
+            return {
+              type: "function",
+              name: declaration.name,
+              description: declaration.description,
+              parameters: {
+                type: "object",
+                required,
+                properties: Object.fromEntries(required.map((key) => [key, { type: "string" }])),
+              },
+            };
+          }),
         ) ?? [],
     },
   };
