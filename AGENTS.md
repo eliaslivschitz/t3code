@@ -48,7 +48,7 @@ Of note: Most T3 Code contributions will come from T3 Code itself, often control
 ## The three ways to hurt yourself
 
 1. **Killing by pattern.** Never `pkill -f`, `pgrep | kill`, or `kill` a PID you found by matching a name, path, or worktree string. Your own agent process has this worktree's path in its argv, and this machine runs several other dev servers at once. Kill only a PID you captured at spawn, or the owner of your port from `ss -H -ltnp` after confirming `/proc/<pid>/cwd` is your worktree.
-2. **Writing to the live install.** `~/.t3/userdata` is the developer's real T3 Code database, in use while you work. Reading or copying from it is fine. Never start a server against it, never open it read-write, never clean it up.
+2. **Writing to the live install.** `~/.t3/userdata` is the developer's real T3 Code database, in use while you work. Reading or copying from it is fine. Never start a server against it (agents never set `T3CODE_DEV_SHARED_HOME`), never open it read-write, never clean it up.
 3. **Baking in origins.** Never set `VITE_HTTP_URL` or `VITE_WS_URL` for dev. Dev is single-origin and Vite proxies `/api`, `/ws`, `/oauth`, and `/.well-known`. Setting them bakes localhost into the bundle and silently breaks every remote browser.
 
 ## Hit every surface
@@ -75,15 +75,9 @@ See [00_development.md](docs/operations/00_development.md) for setup, ports, see
 - **Test data:** Always copy in (never symlink) and refresh `statev2.sqlite`, not `state.sqlite`. Bring `secrets` / `settings.json` only if the flow under test needs them.
 - **Extra checkouts:** Put `git worktree add` next to this worktree, not in `/tmp`, and remove it when done.
 
-## Android release routing (Elias's T3 Code checkout)
+## Personal Android releases (fork)
 
-[המסלול הבלעדי לעדכוני אנדרואיד](t3-thread://v2/db0adc8a-8db5-4f33-a9f2-4d5a8a6845e6/mcp:launch:ce0609857a22ed79f3ba196fdbaa9068879802d8da941cacb59cca69d89738ba) is the sole intake for personal T3Code+ and T3 Lite Android releases. Feature threads can develop and test locally. Queue release requests there with `t3_thread_send` and include the product and variant, source commit or exact worktree, requested changes, tests, and delivery target. Intake runs the [paired release planner](docs/operations/03_release.md#private-android-plus-updates) (`node scripts/personal-android-release.ts --source <sha> --receipts <installed.json> --ledger <ledger>`). The script diffs that commit against the installed receipts and records APK, OTA, or a Lite skip. OTA requires a separate candidate runtime and update certificate measured from that commit; an installed receipt alone records an APK. Do not decide `nativeChanged`, runtime compatibility, or Lite applicability in conversation. Only that recorded plan is queued to [Unify APK Build Workflow](t3-thread://v2/db0adc8a-8db5-4f33-a9f2-4d5a8a6845e6/fa5fc367-6910-4bfc-b4c2-4f3453c532b9), which handles version allocation, packaging, signing, and delivery. Keep iOS, T3 Host, and upstream CI previews separate.
-
-Use OTA only when the installed package and variant, runtime fingerprint, and update-signing certificate match, and the distribution route has been verified. The current private route uses signed `.t3update` files. Plus and Lite ship with `.invalid` Expo URLs, so do not assume network OTA is available. Changes to Kotlin, the Android manifest, native dependencies, the runtime fingerprint, or the update certificate or Expo URL embedded in the APK require a new APK.
-
-The release thread reconciles the requested changes into committed local `main` before packaging. Build from that exact commit in a clean Git checkout at a short Windows path, with no source overlays from manual copies. Treat `C:/t3p` and `C:/tpwa14r` as historical build snapshots, not source. `C:/t3w` is a junction to the shared checkout, not a clean build checkout.
-
-For each release, record source SHA, app/package, Android version code, signing certificate fingerprint, runtime version and update ID for OTA, and artifact SHA-256. Do not reuse an APK version code for different content for the same package. Use APK for native changes and signed OTA only for the installed package and compatible runtime. For the initial consolidation only, verify full-height WhatsApp conversations, return to the bottom dock, Gemini Live, and update support. Once Elias confirms that baseline, retire this checklist. For later releases, verify what changed and investigate any reported regression. Confirm delivered, installed, and OTA activated as separate states. Use `android_devices` then `android_push_file` with the current Fold 8 clientId when delivery to Elias is requested.
+Read [personal-android.md](docs/operations/personal-android.md) before any personal T3Code+ or T3 Lite Android release work; requests go only to [its intake thread](t3-thread://v2/db0adc8a-8db5-4f33-a9f2-4d5a8a6845e6/mcp:launch:ce0609857a22ed79f3ba196fdbaa9068879802d8da941cacb59cca69d89738ba).
 
 ## Verifying
 

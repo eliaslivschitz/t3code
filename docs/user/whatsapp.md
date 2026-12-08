@@ -1,6 +1,6 @@
 # Personal WhatsApp
 
-Open **Apps ? WhatsApp** to see your linked account in the OpenWA inbox. On mobile you can also use the WhatsApp shortcut in the bottom bar. The inbox shows the conversations approved for your environment?s OpenWA key. Search by chat name or phone number. Select a chat to read messages, page back through history, or send text. If delivery is unconfirmed, check the conversation first. Retrying the pending draft uses the same OpenWA idempotency key.
+Open **Apps → WhatsApp** to see your linked account in the OpenWA inbox. On mobile you can also use the WhatsApp shortcut in the bottom bar. The inbox shows the conversations approved for your environment’s OpenWA key. Search by chat name or phone number. Select a chat to read messages, page back through history, or send text. If delivery is unconfirmed, check the conversation first. Retrying the pending draft uses the same OpenWA idempotency key.
 
 **Copy chat for agent** copies a reference. Paste it into a T3 thread on the same environment and review the chip before sending. Delete the chip to remove it. The reference identifies the selected conversation even after you open another chat. An authorized agent can read messages and prepare a draft while WhatsApp is closed. **Use agent draft** brings its text into the message field for review.
 
