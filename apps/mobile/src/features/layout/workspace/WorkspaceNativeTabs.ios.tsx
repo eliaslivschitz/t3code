@@ -14,7 +14,9 @@ import {
   type ReactNode,
   type SetStateAction,
 } from "react";
-import { View, type NativeSyntheticEvent } from "react-native";
+import { useNavigation } from "@react-navigation/native";
+import { I18nManager, useWindowDimensions, View, type NativeSyntheticEvent } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Tabs, type TabSelectedEvent, type TabSelectionRejectedEvent } from "react-native-screens";
 
 import { WorkspaceTabsContext, useWorkspaceTabs } from "./WorkspaceTabsContext";
@@ -37,6 +39,11 @@ import { useDeviceType } from "../../../native/native-layout-metrics";
 import { WorkspaceTabDock } from "./WorkspaceTabDock";
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../AdaptiveWorkspaceLayout";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
+import { WorkspaceAppsMenu } from "./WorkspaceAppsMenu";
+import { useWorkspaceAppsMenuAnchor } from "./useWorkspaceAppsMenuAnchor";
+import { deriveWorkspaceTabAnchorRect, type WorkspaceAppId } from "./workspace-apps-menu";
+
+const IOS_TAB_BAR_HEIGHT = 49;
 
 const PULL_REQUEST_ICON = require("../../../../assets/icons/pull-request.png");
 const WHATSAPP_ICON = require("../../../../assets/icons/whatsapp.png");
@@ -162,11 +169,15 @@ export function WorkspaceNativeTabs(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
+  const window = useWindowDimensions();
   const workspace = useWorkspaceTabs()!;
   const order = useEnabledNavigationTabs();
   const primaryTabs = order.slice(0, 4);
   const overflow = order[4];
   const selectTab = useSelectWorkspaceTab();
+  const appsMenu = useWorkspaceAppsMenuAnchor();
   const [provenance, setProvenance] = useState(0);
   const systemTabBar = useSystemWorkspaceTabBar();
   const deviceType = useDeviceType();
@@ -212,6 +223,16 @@ export function WorkspaceNativeTabs(props: {
     const handle = requestIdleCallback(() => setPrewarm(true), { timeout: 2_000 });
     return () => cancelIdleCallback(handle);
   }, [prewarmReady, prewarm]);
+  if (!primaryTabs.includes("apps") && appsMenu.anchor !== null) {
+    appsMenu.close();
+  }
+  const handleSelectApp = (app: WorkspaceAppId) => {
+    if (app === "projects") {
+      navigation.navigate("ProjectDirectory");
+      return;
+    }
+    selectTab(app);
+  };
   const request = { selectedScreenKey, baseProvenance: provenance };
   return (
     <View style={{ flex: 1 }}>
@@ -233,6 +254,29 @@ export function WorkspaceNativeTabs(props: {
             setProvenance(nativeEvent.provenance);
             if (nativeEvent.actionOrigin === "programmaticJs") return;
             const tab = workspaceTabForNativeSlot(primaryTabs, nativeEvent.selectedScreenKey);
+            if (tab === "apps") {
+              if (appsMenu.anchor !== null) {
+                appsMenu.close();
+                return;
+              }
+              appsMenu.open(
+                deriveWorkspaceTabAnchorRect({
+                  frame: {
+                    x: 0,
+                    y: Math.max(0, window.height - insets.bottom - IOS_TAB_BAR_HEIGHT),
+                    width: window.width,
+                    height: IOS_TAB_BAR_HEIGHT,
+                  },
+                  mode: "bar",
+                  tabs: [...primaryTabs, "settings"],
+                  tab: "apps",
+                  isRTL: I18nManager.isRTL,
+                }),
+                "bar",
+              );
+              return;
+            }
+            if (appsMenu.anchor !== null) appsMenu.close();
             if (tab) selectTab(tab);
           }}
         >
@@ -298,6 +342,13 @@ export function WorkspaceNativeTabs(props: {
       !hiddenWithSidebar ? (
         <WorkspaceTabDock placement="window" />
       ) : null}
+      <WorkspaceAppsMenu
+        anchor={appsMenu.anchor}
+        selectedTab={selectedTab}
+        settingsOpen={workspace.settingsOpen}
+        onSelect={handleSelectApp}
+        onClose={appsMenu.close}
+      />
     </View>
   );
 }

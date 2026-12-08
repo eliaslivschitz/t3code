@@ -7,12 +7,15 @@ import {
 import { requireNativeView } from "expo";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { CommonActions, useNavigation } from "@react-navigation/native";
+import { useRef } from "react";
 import {
+  I18nManager,
   Keyboard,
   processColor,
   useWindowDimensions,
   View,
   type NativeSyntheticEvent,
+  type ViewInstance,
   type ViewProps,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -33,6 +36,9 @@ import { useAndroidWorkspaceRoot } from "./AndroidWorkspaceTabsProvider";
 import { useNavigationTabOrder, useHiddenNavigationTabs } from "./navigation-tabs";
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
 import { FLOATING_TABS, floatingTabsMetrics } from "./floating-workspace-tabs";
+import { WorkspaceAppsMenu } from "./WorkspaceAppsMenu";
+import { useWorkspaceAppsMenuAnchor } from "./useWorkspaceAppsMenuAnchor";
+import { deriveWorkspaceTabAnchorRect, type WorkspaceAppId } from "./workspace-apps-menu";
 
 // Matches RAIL_WIDTH in the native rail.
 export const ANDROID_WORKSPACE_RAIL_WIDTH = 72;
@@ -104,23 +110,100 @@ export function AndroidWorkspaceNavigation(props: {
   const window = useWindowDimensions();
   const rail = Boolean(props.rail);
   const floating = !rail && Boolean(props.floating);
+  const navRef = useRef<ViewInstance>(null);
+  const appsMenu = useWorkspaceAppsMenuAnchor();
   const dockCapacity = rail ? 5 : NAVIGATION_DOCK_CAPACITY;
   const tabs = [...visibleNavigationTabs(order, hidden, dockCapacity), "settings" as const];
   const { containerColor, indicatorColor, selectedColor, unselectedColor } =
     androidWorkspaceNavigationColors(colors, rail, floating);
-  const selectedTab = selectedNavigationTab(
+  const resolvedSelectedTab = selectedNavigationTab(
     order,
     workspace.state.selectedTab,
     root?.settingsOpen ?? false,
     hidden,
     dockCapacity,
   );
+  if (
+    (!rail && keyboardVisible && appsMenu.anchor !== null) ||
+    (!tabs.includes("apps") && appsMenu.anchor !== null)
+  ) {
+    appsMenu.close();
+  }
+  const selectedTab =
+    appsMenu.anchor !== null && tabs.includes("apps") ? "apps" : resolvedSelectedTab;
   // FloatingWorkspaceTabs starts the bar at the left inset, so a cutout narrows the room.
   const barWidth =
     (props.paneWidth ?? window.width) -
     (Math.max(insets.left, FLOATING_TABS.edge) - FLOATING_TABS.edge);
   const metrics = floatingTabsMetrics(tabs.length, scale, fabSize, barWidth, props.fillWidth);
   if (!rail && keyboardVisible) return null;
+
+  const selectTab = (tab: AndroidWorkspaceNavigationTab) => {
+    Keyboard.dismiss();
+    if (tab !== "settings") workspace.dispatch({ type: "select", tab });
+    // Reset the root stack even when a nested settings navigator has focus.
+    // The provider renders inside the root stack's layout, so the container's root state is
+    // that stack's current state.
+    const rootState = rootNavigationRef.getRootState();
+    // Between list tabs over Home alone the reset changes nothing, but its new state object
+    // still re-renders every screen that reads focus.
+    const alreadyHome =
+      tab !== "settings" && rootState?.routes.length === 1 && rootState.routes[0]?.name === "Home";
+    if (root && rootState && !alreadyHome) {
+      navigation.dispatch({
+        ...CommonActions.reset(
+          androidWorkspaceTabNavigationState(rootState, tab, layout.usesSplitView),
+        ),
+        target: root.key,
+      });
+    }
+    props.onSelect?.();
+  };
+
+  const handleSelectApp = (app: WorkspaceAppId) => {
+    if (app === "projects") {
+      Keyboard.dismiss();
+      if (root) {
+        navigation.dispatch({
+          ...CommonActions.navigate("ProjectDirectory"),
+          target: root.key,
+        });
+      } else {
+        navigation.navigate("ProjectDirectory");
+      }
+      return;
+    }
+    selectTab(app);
+  };
+
+  const openAppsMenu = () => {
+    Keyboard.dismiss();
+    if (appsMenu.anchor !== null) {
+      appsMenu.close();
+      return;
+    }
+    const mode = rail ? "rail" : floating ? "floating" : "bar";
+    navRef.current?.measureInWindow((x, y, width, height) => {
+      if (width <= 0 || height <= 0) return;
+      appsMenu.open(
+        deriveWorkspaceTabAnchorRect({
+          frame: { x, y, width, height },
+          mode,
+          tabs,
+          tab: "apps",
+          isRTL: I18nManager.isRTL,
+          floatingInset: FLOATING_TABS.shadow,
+          railWidth: ANDROID_WORKSPACE_RAIL_WIDTH,
+          railLayout: {
+            safeAreaTop: toolbar.paddingTop,
+            safeAreaBottom: insets.bottom,
+            headerHeight: toolbar.height,
+          },
+        }),
+        mode,
+      );
+    });
+  };
 
   return (
     <View
@@ -134,65 +217,60 @@ export function AndroidWorkspaceNavigation(props: {
             : { backgroundColor: containerColor, paddingBottom: insets.bottom }
       }
     >
-      <NativeNavigation
-        rail={rail}
-        floating={floating}
-        tabs={tabs}
-        tabTitles={Object.fromEntries(tabs.map((tab) => [tab, m(TAB_TITLES[tab])]))}
-        expandedTabTitles={{ pullRequests: gt`Pull requests` }}
-        newThreadTitle={gt`New thread`}
-        selectedTab={selectedTab}
-        dark={themeAppearance === "dark"}
-        textScale={scale}
-        newEnabled={connectionState.hasConnections}
-        safeAreaTop={toolbar.paddingTop}
-        safeAreaBottom={insets.bottom}
-        headerHeight={toolbar.height}
-        containerColor={nativeColor(containerColor)}
-        selectedColor={nativeColor(selectedColor)}
-        indicatorColor={nativeColor(indicatorColor)}
-        unselectedColor={nativeColor(unselectedColor)}
-        actionColor={nativeColor(colors["--color-primary"])}
-        actionContentColor={nativeColor(colors["--color-primary-foreground"])}
-        onTabSelected={(event) => {
-          Keyboard.dismiss();
-          const tab = event.nativeEvent.tab;
-          if (tab !== "settings") workspace.dispatch({ type: "select", tab });
-          // Reset the root stack even when a nested settings navigator has focus.
-          // The provider renders inside the root stack's layout, so the container's root state is
-          // that stack's current state.
-          const rootState = rootNavigationRef.getRootState();
-          // Between list tabs over Home alone the reset changes nothing, but its new state object
-          // still re-renders every screen that reads focus.
-          const alreadyHome =
-            tab !== "settings" &&
-            rootState?.routes.length === 1 &&
-            rootState.routes[0]?.name === "Home";
-          if (root && rootState && !alreadyHome) {
-            navigation.dispatch({
-              ...CommonActions.reset(
-                androidWorkspaceTabNavigationState(rootState, tab, layout.usesSplitView),
-              ),
-              target: root.key,
-            });
+      <View ref={navRef} collapsable={false} style={rail ? { flex: 1 } : undefined}>
+        <NativeNavigation
+          rail={rail}
+          floating={floating}
+          tabs={tabs}
+          tabTitles={Object.fromEntries(tabs.map((tab) => [tab, m(TAB_TITLES[tab])]))}
+          expandedTabTitles={{ pullRequests: gt`Pull requests` }}
+          newThreadTitle={gt`New thread`}
+          selectedTab={selectedTab}
+          dark={themeAppearance === "dark"}
+          textScale={scale}
+          newEnabled={connectionState.hasConnections}
+          safeAreaTop={toolbar.paddingTop}
+          safeAreaBottom={insets.bottom}
+          headerHeight={toolbar.height}
+          containerColor={nativeColor(containerColor)}
+          selectedColor={nativeColor(selectedColor)}
+          indicatorColor={nativeColor(indicatorColor)}
+          unselectedColor={nativeColor(unselectedColor)}
+          actionColor={nativeColor(colors["--color-primary"])}
+          actionContentColor={nativeColor(colors["--color-primary-foreground"])}
+          onTabSelected={(event) => {
+            const tab = event.nativeEvent.tab;
+            if (tab === "apps") {
+              openAppsMenu();
+              return;
+            }
+            if (appsMenu.anchor !== null) appsMenu.close();
+            selectTab(tab);
+          }}
+          onNewThread={() => {
+            Keyboard.dismiss();
+            if (appsMenu.anchor !== null) appsMenu.close();
+            props.onNewThread();
+          }}
+          onOverlayChange={(event) => props.onOverlayChange?.(event.nativeEvent.overlay)}
+          style={
+            rail
+              ? { flex: 1 }
+              : floating
+                ? {
+                    width: metrics.pill + 2 * FLOATING_TABS.shadow,
+                    height: metrics.height + 2 * FLOATING_TABS.shadow,
+                  }
+                : { height: 80 * Math.max(1, scale) }
           }
-          props.onSelect?.();
-        }}
-        onNewThread={() => {
-          Keyboard.dismiss();
-          props.onNewThread();
-        }}
-        onOverlayChange={(event) => props.onOverlayChange?.(event.nativeEvent.overlay)}
-        style={
-          rail
-            ? { flex: 1 }
-            : floating
-              ? {
-                  width: metrics.pill + 2 * FLOATING_TABS.shadow,
-                  height: metrics.height + 2 * FLOATING_TABS.shadow,
-                }
-              : { height: 80 * Math.max(1, scale) }
-        }
+        />
+      </View>
+      <WorkspaceAppsMenu
+        anchor={appsMenu.anchor}
+        selectedTab={workspace.state.selectedTab}
+        settingsOpen={root?.settingsOpen ?? false}
+        onSelect={handleSelectApp}
+        onClose={appsMenu.close}
       />
     </View>
   );

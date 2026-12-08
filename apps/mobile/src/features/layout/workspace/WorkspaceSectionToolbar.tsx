@@ -1,3 +1,4 @@
+import { useNavigation } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
 import { selectedNavigationTab, visibleNavigationTabs } from "./navigation-tab-order";
 import { Toolbar } from "../../../components/ui/Toolbar";
@@ -12,6 +13,7 @@ import {
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import { useCompactWorkspaceTabs, useSidebarWorkspaceTabs } from "./useSystemWorkspaceTabBar";
+import { buildWorkspaceAppEntries } from "./workspace-apps-menu";
 
 const PULL_REQUEST_ICON = require("../../../../assets/icons/pull-request.png");
 const WHATSAPP_ICON = require("../../../../assets/icons/whatsapp.png");
@@ -20,6 +22,7 @@ const ISSUE_ICON = require("../../../../assets/icons/issue.png");
 export function WorkspaceTabToolbarButtons() {
   const gt = useGT();
   const m = useMessages();
+  const navigation = useNavigation();
   const order = useNavigationTabOrder();
   const hidden = useHiddenNavigationTabs();
   const workspace = useWorkspaceTabs()!;
@@ -31,28 +34,62 @@ export function WorkspaceTabToolbarButtons() {
     hidden,
   );
   const selectedTint = useControlTheme().colors["--color-primary"];
+  const appEntries = buildWorkspaceAppEntries({
+    labels: { projects: gt`Projects`, usage: gt`Usage limits` },
+    selectedTab: workspace.state.selectedTab,
+    settingsOpen: workspace.settingsOpen,
+  });
   return (
     <>
-      {visibleNavigationTabs(order, hidden).map((tab) => (
-        <Toolbar.Button
-          key={tab}
-          identifier={`workspace-tab-${tab}`}
-          accessibilityLabel={m(WORKSPACE_TAB_LABELS[tab])}
-          icon={
-            tab === "pullRequests"
-              ? { type: "image", source: PULL_REQUEST_ICON, tinted: true }
-              : tab === "issues" || tab === "whatsapp"
-                ? {
-                    type: "image",
-                    source: tab === "whatsapp" ? WHATSAPP_ICON : ISSUE_ICON,
-                    tinted: true,
-                  }
-                : NAVIGATION_TAB_ICONS[tab]
-          }
-          tintColor={selected === tab ? selectedTint : undefined}
-          onPress={() => selectTab(tab)}
-        />
-      ))}
+      {visibleNavigationTabs(order, hidden).map((tab) =>
+        tab === "apps" ? (
+          <Toolbar.Menu
+            key={tab}
+            identifier={`workspace-tab-${tab}`}
+            accessibilityLabel={m(WORKSPACE_TAB_LABELS[tab])}
+            icon={NAVIGATION_TAB_ICONS[tab]}
+            tintColor={selected === tab ? selectedTint : undefined}
+          >
+            {appEntries.map((entry) => (
+              <Toolbar.MenuAction
+                key={entry.id}
+                icon={
+                  entry.id === "whatsapp"
+                    ? { type: "image", source: WHATSAPP_ICON, tinted: true }
+                    : entry.icon
+                }
+                isOn={entry.selected}
+                onPress={() =>
+                  entry.id === "projects"
+                    ? navigation.navigate("ProjectDirectory")
+                    : selectTab(entry.id)
+                }
+              >
+                {entry.title}
+              </Toolbar.MenuAction>
+            ))}
+          </Toolbar.Menu>
+        ) : (
+          <Toolbar.Button
+            key={tab}
+            identifier={`workspace-tab-${tab}`}
+            accessibilityLabel={m(WORKSPACE_TAB_LABELS[tab])}
+            icon={
+              tab === "pullRequests"
+                ? { type: "image", source: PULL_REQUEST_ICON, tinted: true }
+                : tab === "issues" || tab === "whatsapp"
+                  ? {
+                      type: "image",
+                      source: tab === "whatsapp" ? WHATSAPP_ICON : ISSUE_ICON,
+                      tinted: true,
+                    }
+                  : NAVIGATION_TAB_ICONS[tab]
+            }
+            tintColor={selected === tab ? selectedTint : undefined}
+            onPress={() => selectTab(tab)}
+          />
+        ),
+      )}
       <Toolbar.Button
         identifier="workspace-tab-settings"
         accessibilityLabel={gt`Settings`}

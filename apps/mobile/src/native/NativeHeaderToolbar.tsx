@@ -323,7 +323,7 @@ function NativeHeaderToolbarMenuAction(_props: {
   readonly destructive?: boolean;
   readonly disabled?: boolean;
   readonly discoverabilityLabel?: string;
-  readonly icon?: string;
+  readonly icon?: string | Extract<NativeStackHeaderIcon, { type: "image" }>;
   readonly isOn?: boolean;
   readonly onPress?: () => void;
   readonly subtitle?: string;

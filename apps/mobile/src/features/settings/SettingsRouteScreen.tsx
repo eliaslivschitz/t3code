@@ -12,9 +12,14 @@ import { currentWorkspaceSelections } from "../layout/workspace/workspace-select
 import { rememberedSettingsPage } from "../layout/workspace/workspace-tab-navigation";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import {
+  buildWorkspaceAppMenuActions,
+  isWorkspaceAppId,
+} from "../layout/workspace/workspace-apps-menu";
+import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
 } from "../layout/workspace/WorkspaceTabsContext";
+import { Menu } from "../../components/ui/Menu";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { useAuth, useUser } from "@clerk/expo";
@@ -182,6 +187,8 @@ function environmentsRow(label: string, count: number): SettingsListRow {
 function SettingsList(props: { readonly connections: readonly SettingsListRow[] }) {
   const gt = useGT();
   const m = useMessages();
+  const navigation = useNavigation();
+  const selectTab = useSelectWorkspaceTab();
   // UIKit's scroll-edge material takes the scroll view's own color; like the chat list, match
   // the sidebar's surface so the bar doesn't darken over content at rest.
   // Grouped cards only lift off the screen surface; the drawer is as dark as they are.
@@ -190,6 +197,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   // UIKit insets the scroll view by its column's safe area, which this context can report as 0.
   const bottomSafeArea = useNativeColumnLayoutMetrics()?.safeArea.bottom ?? insets.bottom;
   const workspace = useWorkspaceTabControls();
+  const selectedTab = useWorkspaceTabsSelector((state) => state.selectedTab) ?? "threads";
   const query = useWorkspaceTabsSelector((state) => state.tabs.settings.query) ?? "";
   const overflowRows = useOverflowRows();
   const indexSections = useSettingsIndexSections();
@@ -202,6 +210,12 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
     query,
     m,
   );
+  const appsMenuActions = buildWorkspaceAppMenuActions({
+    labels: { projects: gt`Projects`, usage: gt`Usage limits` },
+    selectedTab,
+    settingsOpen: true,
+    nativeIosMenu: Platform.OS === "ios",
+  });
 
   return (
     <View collapsable={false} className="flex-1">
@@ -223,9 +237,26 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
         {sections.length ? (
           sections.map((section, index) => (
             <SettingsSection key={section.title ?? `untitled-${index}`} title={section.title}>
-              {section.rows.map(({ id, ...row }) => (
-                <SettingsRow key={id} {...row} />
-              ))}
+              {section.rows.map(({ id, ...row }) =>
+                id === "apps" ? (
+                  <Menu
+                    key={id}
+                    actions={appsMenuActions}
+                    onPressAction={({ nativeEvent }) => {
+                      if (!isWorkspaceAppId(nativeEvent.event)) return;
+                      if (nativeEvent.event === "projects") {
+                        navigation.navigate("ProjectDirectory");
+                      } else {
+                        selectTab(nativeEvent.event);
+                      }
+                    }}
+                  >
+                    <SettingsRow {...row} />
+                  </Menu>
+                ) : (
+                  <SettingsRow key={id} {...row} />
+                ),
+              )}
             </SettingsSection>
           ))
         ) : (
@@ -389,6 +420,6 @@ function useOverflowRows(): SettingsListRow[] {
     id: tab,
     icon: NAVIGATION_TAB_ICONS[tab],
     label: m(WORKSPACE_TAB_LABELS[tab]),
-    onPress: () => selectTab(tab),
+    onPress: tab === "apps" ? undefined : () => selectTab(tab),
   }));
 }

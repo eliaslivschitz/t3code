@@ -1,6 +1,16 @@
 import { selectedNavigationTab, visibleNavigationTabs } from "./navigation-tab-order";
 import { requireNativeView } from "expo";
-import { View, useWindowDimensions, type NativeSyntheticEvent, type ViewProps } from "react-native";
+import { useNavigation } from "@react-navigation/native";
+import { useRef } from "react";
+import {
+  I18nManager,
+  View,
+  useWindowDimensions,
+  type NativeSyntheticEvent,
+  type ViewInstance,
+  type ViewProps,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useControlTheme } from "../../../components/ui/useControlTheme";
 import { nativeSidebarColumnWidth } from "../../../lib/layout";
 import { useDeviceType } from "../../../native/native-layout-metrics";
@@ -10,6 +20,11 @@ import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import { useFloatingWorkspaceTabs } from "./useSystemWorkspaceTabBar";
 import { useWorkspaceCompose } from "./useWorkspaceCompose";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
+import { WorkspaceAppsMenu } from "./WorkspaceAppsMenu";
+import { useWorkspaceAppsMenuAnchor } from "./useWorkspaceAppsMenuAnchor";
+import { deriveWorkspaceTabAnchorRect, type WorkspaceAppId } from "./workspace-apps-menu";
+
+const IOS_TAB_BAR_HEIGHT = 49;
 
 const NativeSidebarTabBar = requireNativeView<
   ViewProps & {
@@ -30,6 +45,8 @@ const NativeSidebarTabBar = requireNativeView<
  */
 export function WorkspaceTabDock(props: { readonly placement: "column" | "window" }) {
   const workspace = useWorkspaceTabs()!;
+  const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
   const { layout } = useAdaptiveWorkspaceLayout();
   const deviceType = useDeviceType();
   const { width: windowWidth } = useWindowDimensions();
@@ -39,6 +56,8 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
   const selectTab = useSelectWorkspaceTab();
   const { colors, colorScheme } = useControlTheme();
   const compose = useWorkspaceCompose();
+  const barHostRef = useRef<ViewInstance>(null);
+  const appsMenu = useWorkspaceAppsMenuAnchor();
   // Floating tabs carry compose beside them, and keep its room when it's gone so the tabs hold still.
   const compact = useFloatingWorkspaceTabs();
   const onCompose = compact ? compose?.onPress : undefined;
@@ -50,6 +69,45 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
         : layout.usesSplitView
           ? nativeSidebarColumnWidth(layout)
           : windowWidth;
+  if (!tabs.includes("apps") && appsMenu.anchor !== null) {
+    appsMenu.close();
+  }
+  const resolvedSelectedTab = selectedNavigationTab(
+    order,
+    workspace.state.selectedTab,
+    workspace.settingsOpen,
+    hidden,
+  );
+  const handleSelectApp = (app: WorkspaceAppId) => {
+    if (app === "projects") {
+      navigation.navigate("ProjectDirectory");
+      return;
+    }
+    selectTab(app);
+  };
+  const openAppsMenu = () => {
+    if (appsMenu.anchor !== null) {
+      appsMenu.close();
+      return;
+    }
+    barHostRef.current?.measureInWindow((x, y, hostWidth, hostHeight) => {
+      if (hostWidth <= 0 || hostHeight <= 0) return;
+      const trailingCompose = onCompose !== undefined ? (compact ? 64 : 76) : 0;
+      const barWidth = Math.max(0, hostWidth - trailingCompose);
+      const barX = I18nManager.isRTL ? x + trailingCompose : x;
+      const barY = Math.max(0, y + hostHeight - insets.bottom - IOS_TAB_BAR_HEIGHT);
+      appsMenu.open(
+        deriveWorkspaceTabAnchorRect({
+          frame: { x: barX, y: barY, width: barWidth, height: IOS_TAB_BAR_HEIGHT },
+          mode: "bar",
+          tabs,
+          tab: "apps",
+          isRTL: I18nManager.isRTL,
+        }),
+        "bar",
+      );
+    });
+  };
   // UIKit loses accessible names when updating nil-titled items in place.
   const tabBarKey = tabs.join(":");
   return (
@@ -63,25 +121,10 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
         ...(width === undefined ? { right: 0 } : { width }),
       }}
     >
-      <NativeSidebarTabBar
-        key={tabBarKey}
-        tabs={tabs}
-        selectedTab={selectedNavigationTab(
-          order,
-          workspace.state.selectedTab,
-          workspace.settingsOpen,
-          hidden,
-        )}
-        selectedColor={colors["--color-primary"]}
-        appearance={colorScheme}
-        showsCompose={onCompose !== undefined}
-        compact={compact}
-        onCompose={() => onCompose?.()}
-        onSelectionChange={({ nativeEvent }) => {
-          const tab = tabs.find((candidate) => candidate === nativeEvent.tab);
-          if (tab) selectTab(tab);
-        }}
-        // Keep the host stable while UIKit updates the bars' intrinsic size and safe area together.
+      <View
+        ref={barHostRef}
+        collapsable={false}
+        pointerEvents="box-none"
         style={{
           position: "absolute",
           bottom: 0,
@@ -90,6 +133,40 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
           right: compact ? 12 + (onCompose ? 0 : 64) : 0,
           height: 128,
         }}
+      >
+        <NativeSidebarTabBar
+          key={tabBarKey}
+          tabs={tabs}
+          selectedTab={
+            appsMenu.anchor !== null && tabs.includes("apps") ? "apps" : resolvedSelectedTab
+          }
+          selectedColor={colors["--color-primary"]}
+          appearance={colorScheme}
+          showsCompose={onCompose !== undefined}
+          compact={compact}
+          onCompose={() => {
+            if (appsMenu.anchor !== null) appsMenu.close();
+            onCompose?.();
+          }}
+          onSelectionChange={({ nativeEvent }) => {
+            const tab = tabs.find((candidate) => candidate === nativeEvent.tab);
+            if (tab === "apps") {
+              openAppsMenu();
+              return;
+            }
+            if (appsMenu.anchor !== null) appsMenu.close();
+            if (tab) selectTab(tab);
+          }}
+          // Keep the host stable while UIKit updates the bars' intrinsic size and safe area together.
+          style={{ flex: 1 }}
+        />
+      </View>
+      <WorkspaceAppsMenu
+        anchor={appsMenu.anchor}
+        selectedTab={workspace.state.selectedTab}
+        settingsOpen={workspace.settingsOpen}
+        onSelect={handleSelectApp}
+        onClose={appsMenu.close}
       />
     </View>
   );
