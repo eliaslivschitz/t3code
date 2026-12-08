@@ -1643,6 +1643,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:mcp:memory-overview",
       tag: WS_METHODS.memoryOverview,
     }),
+    memoryDiagnostics: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:mcp:memory-diagnostics",
+      tag: WS_METHODS.memoryDiagnostics,
+    }),
     mcpOAuthStatus: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:mcp:oauth-status",
       tag: WS_METHODS.mcpOAuthStatus,

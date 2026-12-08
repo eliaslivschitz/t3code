@@ -358,6 +358,102 @@ describe("ContinuityMemoryService (Phases 1-2 acceptance)", () => {
       // Timed-out extraction wait degrades gracefully to partial_failure while still injecting local memory
       expect(res.status).toBe("partial_failure");
       expect(res.entry?.text).toContain("העדפה קיימת");
+
+      const diag = yield* mem.diagnostics();
+      expect(diag.enabled).toBe(true);
+      expect(diag.activeCount).toBe(1);
+      expect(diag.activeItems).toHaveLength(1);
+      expect(diag.activeItems[0]?.text).toBe("העדפה קיימת");
+      expect(diag.recentEvents.length).toBeGreaterThanOrEqual(1);
+      expect(diag.recentEvents[0]?.kind).toBe("recall");
+      expect(diag.recentEvents[0]?.status).toBe("partial_failure");
+      expect(diag.recentEvents[0]?.detail).toContain("extraction wait timed out");
     }).pipe(Effect.provide(makeHarness({ enabled: true, extractionWaitTimeoutMs: 60 }))),
+  );
+
+  it.live(
+    "skips remote backends explicitly configured Off in settings without reporting partial_failure",
+    () =>
+      Effect.gen(function* () {
+        yield* runMigrations();
+        let honchoRecallCalls = 0;
+        let lobuRecallCalls = 0;
+        const adapters = MemoryBackendAdapter.makeAdaptersFromList([
+          {
+            backend: "honcho",
+            recall: () =>
+              Effect.sync(() => {
+                honchoRecallCalls += 1;
+                return [];
+              }),
+            upsert: () => Effect.succeed({ remoteId: "h1" }),
+            forget: () => Effect.void,
+          },
+          {
+            backend: "lobu",
+            recall: () =>
+              Effect.sync(() => {
+                lobuRecallCalls += 1;
+                return [
+                  {
+                    backend: "lobu" as const,
+                    sourceRef: null,
+                    version: null,
+                    kind: "decision" as const,
+                    text: "Use Lobu episodic records for cross-thread continuity",
+                    rank: 1,
+                  },
+                ];
+              }),
+            upsert: () => Effect.succeed({ remoteId: "l1" }),
+            forget: () => Effect.void,
+          },
+        ]);
+
+        const settings = decodeServerSettings({
+          enableContinuityMemory: true,
+          mcpServers: {
+            honcho: {
+              enabled: false,
+              onDemand: false,
+              transport: { type: "http", url: "http://127.0.0.1:38945/mcp", headers: [] },
+            },
+            lobu: {
+              enabled: true,
+              transport: { type: "stdio", command: "node", args: [], env: [] },
+            },
+          },
+        });
+        const settingsLayer = Layer.succeed(ServerSettingsService.ServerSettingsService, {
+          start: Effect.void,
+          ready: Effect.void,
+          getSettings: Effect.succeed(settings),
+          updateSettings: () => Effect.succeed(settings),
+          streamChanges: Stream.empty,
+        } as unknown as ServerSettingsService.ServerSettingsService["Service"]);
+
+        const layer = ContinuityMemoryService.makeLayer().pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              settingsLayer,
+              Layer.succeed(MemoryBackendAdapter.MemoryBackendAdapters, adapters),
+            ),
+          ),
+        );
+
+        yield* Effect.gen(function* () {
+          const mem = yield* ContinuityMemoryService.ContinuityMemoryService;
+          const res = yield* mem.contextForTurn({
+            threadId: ThreadId.make("thr_off_backend"),
+            text: "continuity",
+            waitForExtraction: false,
+          });
+          expect(honchoRecallCalls).toBe(0);
+          expect(lobuRecallCalls).toBe(1);
+          expect(res.status).toBe("injected");
+          expect(res.failedBackends).toEqual([]);
+          expect(res.entry?.text).toContain("Lobu episodic records");
+        }).pipe(Effect.provide(layer));
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 });

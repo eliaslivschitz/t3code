@@ -1,12 +1,16 @@
 import type {
   CommandId,
+  ContinuityMemoryDiagnosticEvent,
+  ContinuityMemoryDiagnostics,
   MessageId,
   OrchestrationV2AppThread,
   ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
+import { resolveContinuityMemoryExtractionModelSelection } from "@t3tools/shared/serverSettings";
 import type { ProviderAdapterV2AppContextEntry } from "@t3tools/provider-core/server/appContextPrompt";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -41,8 +45,10 @@ import {
 
 const CONTINUITY_APP_CONTEXT_KEY = "t3_memory";
 const EXTRACTION_WAIT_TIMEOUT_MS = 2_000;
-const BACKEND_RECALL_TIMEOUT_MS = 1_000;
+const BACKEND_RECALL_TIMEOUT_MS = 2_500;
 const MAX_SYNC_ATTEMPTS = 10;
+const MAX_DIAGNOSTIC_EVENTS = 25;
+const MAX_DIAGNOSTIC_ACTIVE_ITEMS = 12;
 
 export type MemoryTurnStatus = "injected" | "no_match" | "partial_failure" | "disabled";
 
@@ -111,6 +117,7 @@ export interface ContinuityMemoryServiceShape {
   readonly status: (
     threadId: ThreadId | null,
   ) => Effect.Effect<ContinuityMemoryStatus, ContinuityMemoryError>;
+  readonly diagnostics: () => Effect.Effect<ContinuityMemoryDiagnostics, ContinuityMemoryError>;
   readonly extract: (input: {
     readonly threadId: ThreadId;
     readonly messageId: MessageId;
@@ -191,18 +198,28 @@ export const makeLayer = (
       const lastTurnByThread = yield* Ref.make(
         new Map<ThreadId, NonNullable<ContinuityMemoryStatus["lastTurn"]>>(),
       );
+      const recentEventsRef = yield* Ref.make<ReadonlyArray<ContinuityMemoryDiagnosticEvent>>([]);
       const extractionsSettled = yield* SubscriptionRef.make(0);
       const syncRunning = yield* Ref.make(false);
 
       const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
 
-      const isEnabled = Effect.gen(function* () {
-        if (Option.isNone(serverSettings)) return false;
-        const settings = yield* serverSettings.value.getSettings.pipe(
-          Effect.orElseSucceed(() => null),
-        );
-        return settings?.enableContinuityMemory === true;
+      const readSettings = Effect.gen(function* () {
+        if (Option.isNone(serverSettings)) return null;
+        return yield* serverSettings.value.getSettings.pipe(Effect.orElseSucceed(() => null));
       });
+
+      const isEnabled = Effect.map(readSettings, (s) => s?.enableContinuityMemory === true);
+
+      const recordDiagnosticEvent = Effect.fn("ContinuityMemoryService.recordDiagnosticEvent")(
+        function* (event: Omit<ContinuityMemoryDiagnosticEvent, "id" | "at">) {
+          const id = `evt_${yield* randomUuidV4}`;
+          const at = yield* nowIso;
+          yield* Ref.update(recentEventsRef, (list) =>
+            [{ id, at, ...event }, ...list].slice(0, MAX_DIAGNOSTIC_EVENTS),
+          );
+        },
+      );
 
       const recordLastTurn = (
         threadId: ThreadId,
@@ -607,7 +624,9 @@ export const makeLayer = (
       const contextForTurn: ContinuityMemoryServiceShape["contextForTurn"] = Effect.fn(
         "ContinuityMemoryService.contextForTurn",
       )(function* (input) {
-        const enabled = yield* isEnabled;
+        const startedAt = yield* Clock.currentTimeMillis;
+        const currentSettings = yield* readSettings;
+        const enabled = currentSettings?.enableContinuityMemory === true;
         if (!enabled) {
           const res: MemoryTurnContext = {
             status: "disabled",
@@ -711,8 +730,16 @@ export const makeLayer = (
         }
 
         // Parallel equal-class recall from Honcho and Lobu with strict per-backend timeout.
-        const remoteAdapters = Option.isSome(adaptersOpt) ? adaptersOpt.value.all : [];
+        // Skip any backend explicitly turned off in settings so intentional off-state isn't reported as a failure.
+        const remoteAdapters = (Option.isSome(adaptersOpt) ? adaptersOpt.value.all : []).filter(
+          (adapter) => {
+            const entry = currentSettings?.mcpServers?.[adapter.backend];
+            if (entry === undefined) return true;
+            return entry.enabled === true || entry.onDemand === true;
+          },
+        );
         const failedBackends: MemoryBackendId[] = [];
+        const failureReasons: string[] = [];
         const remoteCandidates: RecallCandidate[] = [];
 
         if (remoteAdapters.length > 0 && queryText.length > 0) {
@@ -727,8 +754,12 @@ export const makeLayer = (
             { concurrency: "unbounded" },
           );
           for (const { backend, outcome } of results) {
-            if (outcome._tag === "Failure" || Option.isNone(outcome.success)) {
+            if (outcome._tag === "Failure") {
               failedBackends.push(backend);
+              failureReasons.push(`${backend}: ${outcome.failure.message.slice(0, 120)}`);
+            } else if (Option.isNone(outcome.success)) {
+              failedBackends.push(backend);
+              failureReasons.push(`${backend}: timeout (${recallTimeoutMs}ms)`);
             } else {
               remoteCandidates.push(...outcome.success.value);
             }
@@ -772,6 +803,37 @@ export const makeLayer = (
           injectedIds: res.injectedIds,
           bytes: res.bytes,
         });
+        const sourceCounts = new Map<string, number>();
+        for (const item of formatted.included) {
+          for (const backend of item.backends) {
+            sourceCounts.set(backend, (sourceCounts.get(backend) ?? 0) + 1);
+          }
+        }
+        const sourceSummary = [...sourceCounts.entries()].map(([k, v]) => `${k}:${v}`).join(", ");
+        const detailParts: string[] = [];
+        if (formatted.included.length > 0) {
+          detailParts.push(
+            `${formatted.included.length} item${formatted.included.length === 1 ? "" : "s"} (${formatted.bytes} B)${sourceSummary ? ` · ${sourceSummary}` : ""}`,
+          );
+        } else {
+          detailParts.push("No matching memories");
+        }
+        if (timedOutExtraction) {
+          detailParts.push(`extraction wait timed out (${extractionWaitMs}ms)`);
+        }
+        if (failureReasons.length > 0) {
+          detailParts.push(failureReasons.join("; "));
+        }
+        yield* recordDiagnosticEvent({
+          kind: "recall",
+          status: res.status,
+          durationMs: Math.max(0, (yield* Clock.currentTimeMillis) - startedAt),
+          itemCount: formatted.included.length,
+          bytes: formatted.bytes,
+          failedBackends: res.failedBackends,
+          model: null,
+          detail: detailParts.join(" · "),
+        });
         return res;
       });
 
@@ -804,22 +866,55 @@ export const makeLayer = (
           if (cleaned.length === 0) return;
 
           const activeItems = yield* listActive();
-          const ops = yield* extractorOpt.value
-            .extract({
-              messageText: cleaned,
-              activeItems,
-              cwd: process.cwd(),
-            })
-            .pipe(
-              Effect.mapError(
-                (cause) =>
-                  new ContinuityMemoryError({
-                    code: "extraction_error",
-                    message: cause.message,
-                    cause,
-                  }),
-              ),
-            );
+          const extractStartedAt = yield* Clock.currentTimeMillis;
+          const currentSettings = yield* readSettings;
+          const pinnedModel = currentSettings?.continuityMemoryExtractionModelSelection ?? null;
+          const fallbackModel =
+            currentSettings !== null
+              ? resolveContinuityMemoryExtractionModelSelection(currentSettings)
+              : null;
+          const modelLabel =
+            pinnedModel !== null
+              ? `${pinnedModel.instanceId}/${pinnedModel.model}`
+              : fallbackModel !== null
+                ? `${fallbackModel.instanceId}/${fallbackModel.model}`
+                : null;
+          const extractOutcome = yield* (
+            extractorOpt.value.extractWithMeta !== undefined
+              ? extractorOpt.value.extractWithMeta({
+                  messageText: cleaned,
+                  activeItems,
+                  cwd: process.cwd(),
+                })
+              : extractorOpt.value
+                  .extract({
+                    messageText: cleaned,
+                    activeItems,
+                    cwd: process.cwd(),
+                  })
+                  .pipe(Effect.map((ops) => ({ ops, model: modelLabel })))
+          ).pipe(Effect.result);
+
+          if (extractOutcome._tag === "Failure") {
+            const err = new ContinuityMemoryError({
+              code: "extraction_error",
+              message: extractOutcome.failure.message,
+              cause: extractOutcome.failure,
+            });
+            yield* recordDiagnosticEvent({
+              kind: "extract",
+              status: "error",
+              durationMs: Math.max(0, (yield* Clock.currentTimeMillis) - extractStartedAt),
+              itemCount: 0,
+              bytes: 0,
+              failedBackends: [],
+              model: modelLabel,
+              detail: extractOutcome.failure.message.slice(0, 200),
+            });
+            return yield* err;
+          }
+          const ops = extractOutcome.success.ops;
+          const executedModel = extractOutcome.success.model ?? modelLabel;
 
           // Re-check guest share before committing extracted memories.
           const latestThread = yield* projectionStore.value
@@ -828,10 +923,14 @@ export const makeLayer = (
           if (isGuestOrSubagentThread(latestThread)) return;
 
           const activeById = new Map(activeItems.map((item) => [item.id, item]));
+          let appliedCount = 0;
+          const appliedSummaries: string[] = [];
           for (const op of ops) {
             if (op.op === "forget") {
               if (op.targetId && activeById.has(op.targetId)) {
                 yield* forget({ idOrSourceRef: op.targetId }).pipe(Effect.ignore);
+                appliedCount += 1;
+                appliedSummaries.push(`forget ${op.kind}`);
               }
               continue;
             }
@@ -847,7 +946,22 @@ export const makeLayer = (
                 ? { sourceRef: target.sourceRef }
                 : {}),
             }).pipe(Effect.ignore);
+            appliedCount += 1;
+            appliedSummaries.push(`${op.op} ${op.kind}`);
           }
+          yield* recordDiagnosticEvent({
+            kind: "extract",
+            status: appliedCount > 0 ? "extracted" : "no_ops",
+            durationMs: Math.max(0, (yield* Clock.currentTimeMillis) - extractStartedAt),
+            itemCount: appliedCount,
+            bytes: 0,
+            failedBackends: [],
+            model: executedModel,
+            detail:
+              appliedCount > 0
+                ? appliedSummaries.slice(0, 4).join(", ")
+                : "No durable preferences or decisions",
+          });
         }).pipe(Effect.ensuring(settle));
       });
 
@@ -915,6 +1029,34 @@ export const makeLayer = (
         };
       });
 
+      const diagnostics: ContinuityMemoryServiceShape["diagnostics"] = Effect.fn(
+        "ContinuityMemoryService.diagnostics",
+      )(function* () {
+        const [summary, currentSettings, active, recentEvents] = yield* Effect.all([
+          status(null),
+          readSettings,
+          listActive(),
+          Ref.get(recentEventsRef),
+        ]);
+        const pinnedModel = currentSettings?.continuityMemoryExtractionModelSelection ?? null;
+        return {
+          enabled: summary.enabled,
+          activeCount: summary.activeCount,
+          extractionModel:
+            pinnedModel !== null
+              ? `${pinnedModel.instanceId}/${pinnedModel.model}`
+              : "Auto (most available usage)",
+          backends: summary.backends,
+          activeItems: active.slice(0, MAX_DIAGNOSTIC_ACTIVE_ITEMS).map((item) => ({
+            id: item.id,
+            kind: item.kind,
+            text: item.text,
+            createdAt: item.createdAt,
+          })),
+          recentEvents,
+        };
+      });
+
       // Kick off initial sync drain once at service startup for any pending rows.
       yield* triggerBackgroundSync;
 
@@ -924,6 +1066,7 @@ export const makeLayer = (
         forget,
         listActive,
         status,
+        diagnostics,
         extract,
         syncPending,
       });
@@ -969,6 +1112,20 @@ export const layerDisabled: Layer.Layer<ContinuityMemoryService> = Layer.succeed
           honcho: { pending: 0, done: 0, failed: 0, lastError: null },
           lobu: { pending: 0, done: 0, failed: 0, lastError: null },
         },
+      };
+    }),
+    diagnostics: Effect.fn("ContinuityMemoryService.diagnosticsDisabled")(function* () {
+      yield* Effect.void;
+      return {
+        enabled: false,
+        activeCount: 0,
+        extractionModel: null,
+        backends: {
+          honcho: { pending: 0, done: 0, failed: 0, lastError: null },
+          lobu: { pending: 0, done: 0, failed: 0, lastError: null },
+        },
+        activeItems: [],
+        recentEvents: [],
       };
     }),
     extract: Effect.fn("ContinuityMemoryService.extractDisabled")(function* () {

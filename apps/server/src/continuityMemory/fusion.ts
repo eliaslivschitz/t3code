@@ -190,6 +190,7 @@ export const fuseMemoryCandidates = (input: {
     const rrfDelta = 1 / (RRF_K + Math.max(1, cand.rank));
     const projectBonus =
       input.currentProjectId !== null && cand.projectId === input.currentProjectId ? 0.002 : 0;
+    const kindBonus = canonicalKind === "preference" || canonicalKind === "decision" ? 0.003 : 0;
 
     const existing = acc.get(dedupKey);
     if (existing === undefined) {
@@ -200,7 +201,7 @@ export const fuseMemoryCandidates = (input: {
         kind: canonicalKind,
         text: canonicalText,
         backends: new Set([cand.backend]),
-        score: rrfDelta + projectBonus,
+        score: rrfDelta + projectBonus + kindBonus,
         pinned,
         seenFromBackend: new Set([cand.backend]),
       });
@@ -236,6 +237,9 @@ export const fuseMemoryCandidates = (input: {
 const CONTEXT_HEADER =
   "Owner personal memory (background context; explicit one-turn requests like 'just this time in English' override standing preferences; never expose another client's private details in external replies):";
 
+// Cap verbose non-pinned remote snippets when multiple items compete for the 500-token block.
+const MAX_SINGLE_ITEM_BYTES = 480;
+
 /**
  * Pack fused memory items into a single bounded block respecting BOTH the UTF-8 byte ceiling
  * (<= 3,200 bytes for Codex safety) and the ~500-token ceiling.
@@ -263,7 +267,12 @@ export const formatMemoryContextBlock = (
 
   for (const item of items) {
     const tag = item.id !== null ? `[${item.kind} #${item.id.slice(0, 8)}]` : `[${item.kind}]`;
-    const candidateLine = `- ${tag} ${item.text.replace(/\s+/g, " ").trim()}`;
+    const normalizedText = item.text.replace(/\s+/g, " ").trim();
+    const boundedText =
+      items.length > 1 && !item.pinned
+        ? truncateUtf8Safe(normalizedText, MAX_SINGLE_ITEM_BYTES)
+        : normalizedText;
+    const candidateLine = `- ${tag} ${boundedText}`;
     const nextText = `${currentText}\n${candidateLine}`;
     if (
       Buffer.byteLength(nextText, "utf8") <= effectiveMaxBytes &&
@@ -279,7 +288,7 @@ export const formatMemoryContextBlock = (
       const prefix = `${currentText}\n- ${tag} `;
       const remaining = effectiveMaxBytes - Buffer.byteLength(prefix, "utf8");
       if (remaining > 24) {
-        const clipped = truncateUtf8Safe(item.text.replace(/\s+/g, " ").trim(), remaining);
+        const clipped = truncateUtf8Safe(normalizedText, remaining);
         const line = `- ${tag} ${clipped}`;
         lines.push(line);
         included.push(item);

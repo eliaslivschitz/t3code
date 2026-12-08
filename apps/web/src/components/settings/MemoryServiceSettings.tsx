@@ -3,6 +3,7 @@ import {
   AuthProvidersManageScope,
   isManagedSettingPath,
   resolveMcpServerAvailability,
+  type ContinuityMemoryDiagnosticEvent,
   type McpServerAvailabilityMode,
   type McpServerConfig,
 } from "@t3tools/contracts";
@@ -132,7 +133,7 @@ function ExtractionModelRow({
       settingKeys={["continuityMemoryExtractionModelSelection"]}
       {...setting("continuity-memory-extraction-model")}
       title={gt`Extraction model`}
-      description={gt`Dedicated model for extracting preferences and decisions in the background. When off, uses the environment's text generation model.`}
+      description={gt`Pin a specific model for extracting preferences and decisions in the background. When off, automatically picks the simplest available model from the provider with the most remaining usage.`}
       control={
         <div className="flex min-w-0 flex-wrap items-center gap-2 @min-[32rem]/settings-row:justify-end">
           {dedicated && (!hasProvider || !instanceEntry) ? (
@@ -232,6 +233,38 @@ export function EnvironmentMemorySettings({
         })
       : null,
   );
+  const diagnostics = useEnvironmentQuery(
+    allowed
+      ? serverEnvironment.memoryDiagnostics({
+          environmentId: environment.environmentId,
+          input: {},
+        })
+      : null,
+  );
+
+  const eventStatusBadge = (
+    status: ContinuityMemoryDiagnosticEvent["status"],
+  ): {
+    readonly variant: "success" | "warning" | "error" | "secondary";
+    readonly label: string;
+  } => {
+    switch (status) {
+      case "injected":
+        return { variant: "success", label: gt`Injected` };
+      case "extracted":
+        return { variant: "success", label: gt`Extracted` };
+      case "partial_failure":
+        return { variant: "warning", label: gt`Partial failure` };
+      case "error":
+        return { variant: "error", label: gt`Error` };
+      case "no_match":
+        return { variant: "secondary", label: gt`No match` };
+      case "no_ops":
+        return { variant: "secondary", label: gt`No changes` };
+      case "disabled":
+        return { variant: "secondary", label: gt`Disabled` };
+    }
+  };
 
   const setServiceAvailability = async (
     service: MemoryServiceId,
@@ -376,6 +409,129 @@ export function EnvironmentMemorySettings({
           })
         )}
       </SettingsSection>
+
+      {allowed ? (
+        <SettingsSection
+          {...setting("memory-diagnostics")}
+          headerAction={
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => diagnostics.refresh()}
+              disabled={diagnostics.isPending}
+            >
+              {gt`Refresh`}
+            </Button>
+          }
+        >
+          {diagnostics.error ? (
+            <p className="px-4 py-3 text-sm text-destructive-foreground" role="alert">
+              {diagnostics.error}
+            </p>
+          ) : diagnostics.data ? (
+            <>
+              <div className="grid grid-cols-1 gap-3 px-4 py-3 sm:grid-cols-3">
+                <div>
+                  <div className="text-xs text-muted-foreground">{gt`Active memories`}</div>
+                  <div className="text-sm font-medium tabular-nums">
+                    {diagnostics.data.activeCount.toLocaleString()}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs text-muted-foreground">{gt`Extraction model`}</div>
+                  <div className="truncate font-mono text-xs">
+                    {diagnostics.data.extractionModel ?? gt`Not set`}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs text-muted-foreground">{gt`Backend sync`}</div>
+                  <div className="text-xs tabular-nums text-muted-foreground">
+                    {gt`Honcho: ${{ done: diagnostics.data.backends.honcho.done }} ok / ${{ pending: diagnostics.data.backends.honcho.pending }} pending / ${{ failed: diagnostics.data.backends.honcho.failed }} failed`}
+                  </div>
+                  <div className="text-xs tabular-nums text-muted-foreground">
+                    {gt`Lobu: ${{ done: diagnostics.data.backends.lobu.done }} ok / ${{ pending: diagnostics.data.backends.lobu.pending }} pending / ${{ failed: diagnostics.data.backends.lobu.failed }} failed`}
+                  </div>
+                </div>
+              </div>
+              {diagnostics.data.backends.honcho.lastError ||
+              diagnostics.data.backends.lobu.lastError ? (
+                <div className="space-y-1 border-t border-border/60 px-4 py-2 text-xs text-destructive-foreground">
+                  {diagnostics.data.backends.honcho.lastError ? (
+                    <p>
+                      {gt`Honcho sync error: ${{ error: diagnostics.data.backends.honcho.lastError }}`}
+                    </p>
+                  ) : null}
+                  {diagnostics.data.backends.lobu.lastError ? (
+                    <p>
+                      {gt`Lobu sync error: ${{ error: diagnostics.data.backends.lobu.lastError }}`}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+              <div className="border-t border-border/60 px-4 py-3">
+                <div className="mb-2 text-xs font-medium text-muted-foreground">
+                  {gt`Recall & extraction runs`}
+                </div>
+                {diagnostics.data.recentEvents.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">
+                    {gt`No recall or extraction runs recorded since the server started.`}
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-border/60">
+                    {diagnostics.data.recentEvents.slice(0, 10).map((evt) => {
+                      const badge = eventStatusBadge(evt.status);
+                      return (
+                        <li key={evt.id} className="space-y-1 py-2 text-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5">
+                              <Badge variant="outline" size="sm">
+                                {evt.kind === "recall" ? gt`Recall` : gt`Extract`}
+                              </Badge>
+                              <Badge variant={badge.variant} size="sm">
+                                {badge.label}
+                              </Badge>
+                              {evt.model ? (
+                                <span className="font-mono text-2xs text-muted-foreground">
+                                  {evt.model}
+                                </span>
+                              ) : null}
+                            </div>
+                            <span className="tabular-nums text-muted-foreground">
+                              {gt`${{ ms: Math.round(evt.durationMs) }} ms · ${{ time: new Date(evt.at).toLocaleTimeString() }}`}
+                            </span>
+                          </div>
+                          <p className="break-words text-muted-foreground">{evt.detail}</p>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+              {diagnostics.data.activeItems.length > 0 ? (
+                <div className="border-t border-border/60 px-4 py-3">
+                  <div className="mb-2 text-xs font-medium text-muted-foreground">
+                    {gt`Saved memories`}
+                  </div>
+                  <ul className="divide-y divide-border/60">
+                    {diagnostics.data.activeItems.map((item) => (
+                      <li key={item.id} className="flex items-start gap-2 py-1.5 text-xs">
+                        <Badge variant="outline" size="sm">
+                          {item.kind}
+                        </Badge>
+                        <span className="min-w-0 flex-1 break-words text-foreground">
+                          {item.text}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+            </>
+          ) : (
+            <p className="px-4 py-3 text-xs text-muted-foreground">{gt`Loading…`}</p>
+          )}
+        </SettingsSection>
+      ) : null}
 
       {selected ? (
         <Dialog

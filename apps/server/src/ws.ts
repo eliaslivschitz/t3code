@@ -71,6 +71,7 @@ import {
   type AcpRegistryListSessionsInput,
   type AcpRegistrySetProviderInput,
   OrchestrationGetFullThreadDiffError,
+  OrchestratorMcpFailure,
   OrchestrationSearchThreadsError,
   OrchestrationV2SearchThreadError,
   OrchestrationGetTurnDiffError,
@@ -281,6 +282,7 @@ import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
 import type { TelemetryOwner } from "./telemetry/Identify.ts";
+import { ContinuityMemoryService } from "./continuityMemory/ContinuityMemoryService.ts";
 import { OnDemandMcpServers } from "./mcp/OnDemandMcpServers.ts";
 import { PersonalWhatsApp } from "./whatsapp/PersonalWhatsApp.ts";
 import * as UsageService from "./usage/UsageService.ts";
@@ -2811,6 +2813,35 @@ export const layerWsRpc = (
         [WS_METHODS.providerMcpSignInComplete]: (input) => mcpSignIn.complete(input),
         [WS_METHODS.memoryOverview]: ({ service }) =>
           Effect.flatMap(OnDemandMcpServers, (servers) => servers.memoryOverview(service)),
+        [WS_METHODS.memoryDiagnostics]: () =>
+          Effect.serviceOption(ContinuityMemoryService).pipe(
+            Effect.flatMap(
+              Option.match({
+                onNone: () =>
+                  Effect.succeed({
+                    enabled: false,
+                    activeCount: 0,
+                    extractionModel: null,
+                    backends: {
+                      honcho: { pending: 0, done: 0, failed: 0, lastError: null },
+                      lobu: { pending: 0, done: 0, failed: 0, lastError: null },
+                    },
+                    activeItems: [],
+                    recentEvents: [],
+                  }),
+                onSome: (service) =>
+                  service.diagnostics().pipe(
+                    Effect.mapError(
+                      (error) =>
+                        new OrchestratorMcpFailure({
+                          code: "orchestration_error",
+                          message: error.message,
+                        }),
+                    ),
+                  ),
+              }),
+            ),
+          ),
         [WS_METHODS.mcpOAuthStatus]: (input) =>
           requireMcpServerOAuth("mcp").pipe(
             Effect.flatMap((service) => service.listStatuses(input)),

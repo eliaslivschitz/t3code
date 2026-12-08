@@ -14,7 +14,11 @@ vi.mock("~/browser/useOpenInSystemBrowser", () => ({
 }));
 vi.mock("~/state/server", () => ({
   EMPTY_SERVER_PROVIDERS: [],
-  serverEnvironment: { updateSettings: {}, memoryOverview: () => null },
+  serverEnvironment: {
+    updateSettings: {},
+    memoryOverview: () => null,
+    memoryDiagnostics: () => null,
+  },
 }));
 vi.mock("~/state/environments", () => ({
   useEnvironmentProviders: () => new Map(),

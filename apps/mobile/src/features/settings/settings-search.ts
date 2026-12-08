@@ -118,6 +118,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`continuity`,
     msg({ context: "settings search keyword" })`automatic continuity memory`,
     msg({ context: "settings search keyword" })`extraction model`,
+    msg({ context: "settings search keyword" })`recent activity`,
+    msg({ context: "settings search keyword" })`diagnostics`,
     "honcho",
     "lobu",
     "dream",

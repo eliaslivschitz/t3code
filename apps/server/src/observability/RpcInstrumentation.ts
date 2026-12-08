@@ -48,6 +48,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.providerMcpSignInStart]: "provider",
   [WS_METHODS.providerMcpSignInComplete]: "provider",
   [WS_METHODS.memoryOverview]: "provider",
+  [WS_METHODS.memoryDiagnostics]: "provider",
   [WS_METHODS.mcpOAuthStatus]: "provider",
   [WS_METHODS.mcpOAuthStart]: "provider",
   [WS_METHODS.mcpOAuthComplete]: "provider",

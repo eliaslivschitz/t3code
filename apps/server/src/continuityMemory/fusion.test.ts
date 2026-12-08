@@ -153,4 +153,34 @@ describe("fusion", () => {
     expect(block.included.length).toBeGreaterThan(0);
     expect(block.included.length).toBeLessThan(items.length);
   });
+
+  it("caps verbose non-pinned remote items so a single Honcho snippet cannot crowd out structured Lobu decisions", () => {
+    const fused = fuseMemoryCandidates({
+      currentProjectId: null,
+      localItems: [],
+      candidates: [
+        {
+          backend: "honcho",
+          sourceRef: null,
+          version: null,
+          kind: "note",
+          text: "Verbose raw transcript message from Honcho ".repeat(40),
+          rank: 1,
+        },
+        {
+          backend: "lobu",
+          sourceRef: null,
+          version: null,
+          kind: "decision",
+          text: "Always deploy Android Plus updates through the paired release planner",
+          rank: 1,
+        },
+      ],
+    });
+    expect(fused[0]?.kind).toBe("decision");
+    const block = formatMemoryContextBlock(fused);
+    expect(block.included).toHaveLength(2);
+    expect(block.text).toContain("paired release planner");
+    expect(block.text).toContain("…");
+  });
 });
