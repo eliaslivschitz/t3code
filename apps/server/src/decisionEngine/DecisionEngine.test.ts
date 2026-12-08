@@ -123,6 +123,33 @@ describe("DecisionEngine", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("still answers on Jev when an unused Gemini secret reference cannot be read", () => {
+    const fetchImpl: DecisionFetchLike = async () =>
+      jsonResponse({ answers: { ok: { type: "noul", noul: 0.9, confidence: 0.9 } } });
+    const settingsLayer = ServerSettings.layerTest({
+      decisionEngine: {
+        engine: "jev",
+        jevKey: "literal-jev-key",
+        geminiKey: {
+          provider: SecretProviderId.make("1password"),
+          reference: "op://vault/locked/gemini",
+        },
+      },
+    });
+    const layer = DecisionEngine.makeLayer({ fetchImpl }).pipe(
+      Layer.provide(settingsLayer),
+      Layer.provide(makeResolverLayer({})),
+    );
+
+    return Effect.gen(function* () {
+      const engine = yield* DecisionEngine.DecisionEngine;
+      const res = yield* engine.decide(testInput);
+      expect(res.engine).toBe("jev");
+      const forced = yield* engine.decide({ ...testInput, engine: "jev" });
+      expect(forced.engine).toBe("jev");
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("aborts the underlying fetch signal when the fiber is interrupted", () => {
     let aborted = false;
     let startedResolve!: () => void;

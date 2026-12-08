@@ -62,8 +62,14 @@ const make = Effect.fn("DecisionEngine.make")(function* (options?: DecisionEngin
     )).decisionEngine;
 
     const target = input.engine ?? config.engine;
-    const jevKey = yield* readKey("jev", config.jevKey);
-    const geminiKey = yield* readKey("gemini", config.geminiKey);
+    const jevKey =
+      target === "jev"
+        ? yield* readKey("jev", config.jevKey)
+        : yield* readKey("jev", config.jevKey).pipe(Effect.orElseSucceed(() => ""));
+    const geminiKey =
+      target === "gemini"
+        ? yield* readKey("gemini", config.geminiKey)
+        : yield* readKey("gemini", config.geminiKey).pipe(Effect.orElseSucceed(() => ""));
 
     if ((target === "jev" ? jevKey : geminiKey).trim() === "") {
       return yield* new DecisionEngineError({

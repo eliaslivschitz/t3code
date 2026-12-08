@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  AuthSettingsWriteScope,
   decisionEngineTestInput,
   isSecretReference,
   type DecisionEngineName,
@@ -13,6 +14,7 @@ import { useState } from "react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { serverEnvironment } from "../../state/server";
+import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -36,16 +38,18 @@ function DecisionKeyRow(props: {
   readonly engine: DecisionEngineName;
   readonly label: string;
   readonly savedValue: SettingsSecretValue;
+  readonly canWrite: boolean;
   readonly canTest: boolean;
 }) {
   const gt = useGT();
-  const { environmentId, engine, label, savedValue, canTest } = props;
+  const { environmentId, engine, label, savedValue, canWrite, canTest } = props;
   const secretSources = useSecretSources(environmentId);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
     label: `save ${engine} decision engine key`,
   });
   const decide = useAtomCommand(serverEnvironment.decideDecisionEngine, {
     label: `test ${engine} decision engine`,
+    reportFailure: false,
   });
   const [pending, setPending] = useState<{
     readonly sourceKey: string;
@@ -100,7 +104,7 @@ function DecisionKeyRow(props: {
       className="grid gap-2.5"
       onSubmit={(event) => {
         event.preventDefault();
-        if (submission !== "") void save(submission);
+        if (canWrite && submission !== "") void save(submission);
       }}
     >
       <fieldset disabled={saving} className="contents">
@@ -116,11 +120,16 @@ function DecisionKeyRow(props: {
               {testState.kind === "testing" ? <T>Testing…</T> : <T>Test</T>}
             </Button>
             {isSaved ? (
-              <Button size="xs" variant="outline" disabled={saving} onClick={() => void save("")}>
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={!canWrite || saving}
+                onClick={() => void save("")}
+              >
                 <T>Remove</T>
               </Button>
             ) : null}
-            <Button type="submit" size="xs" disabled={submission === "" || saving}>
+            <Button type="submit" size="xs" disabled={!canWrite || submission === "" || saving}>
               <T>Save</T>
             </Button>
           </div>
@@ -130,6 +139,7 @@ function DecisionKeyRow(props: {
           size="sm"
           aria-label={label}
           environmentId={environmentId}
+          disabled={!canWrite}
           configured={isSaved && !isSecretReference(savedValue)}
           value={draft}
           sources={secretSources}
@@ -159,6 +169,7 @@ function DecisionEngineSettingsBody(props: { readonly environmentId: Environment
   const { environmentId } = props;
   const gt = useGT();
   const settings = useEnvironmentSettings(environmentId, (value) => value.decisionEngine);
+  const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const canTest = useAtomValue(
     serverEnvironment.decideDecisionEngine.permissionAtom(environmentId),
   );
@@ -177,6 +188,7 @@ function DecisionEngineSettingsBody(props: { readonly environmentId: Environment
           control={
             <Select
               value={settings.engine}
+              disabled={!canWrite}
               onValueChange={(value) => {
                 if (value === "jev" || value === "gemini") {
                   void updateSettings({
@@ -208,6 +220,7 @@ function DecisionEngineSettingsBody(props: { readonly environmentId: Environment
             engine="jev"
             label={gt`Jev API key`}
             savedValue={settings.jevKey}
+            canWrite={canWrite}
             canTest={canTest}
           />
           <DecisionKeyRow
@@ -215,6 +228,7 @@ function DecisionEngineSettingsBody(props: { readonly environmentId: Environment
             engine="gemini"
             label={gt`Gemini API key`}
             savedValue={settings.geminiKey}
+            canWrite={canWrite}
             canTest={canTest}
           />
         </div>
