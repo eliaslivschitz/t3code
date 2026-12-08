@@ -26,6 +26,7 @@ type SecretUseSettings = Pick<
   | "easDeviceHosts"
   | "simlockDeviceHosts"
   | "cloudSpeechCredentials"
+  | "decisionEngine"
 >;
 
 interface SecretProviderUse {
@@ -120,6 +121,19 @@ export function secretProviderUses(
             {
               id: `voice:${provider}`,
               label: resolve(msg`Voice · ${{ provider: CLOUD_SPEECH_LABELS[provider] }}`),
+            },
+          ]
+        : [];
+    }),
+    ...(["jev", "gemini"] as const).flatMap((engine) => {
+      const credential = settings.decisionEngine[engine === "jev" ? "jevKey" : "geminiKey"];
+      return isSecretReference(credential) && credential.provider === providerId
+        ? [
+            {
+              id: `decision-engine:${engine}`,
+              label: resolve(
+                msg`Decision Engine · ${{ engine: engine === "jev" ? "Jev" : "Gemini" }}`,
+              ),
             },
           ]
         : [];

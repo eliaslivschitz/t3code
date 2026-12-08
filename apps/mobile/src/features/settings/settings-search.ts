@@ -77,6 +77,12 @@ const SETTINGS_SEARCH_TERMS = {
     msg("Call history on this device"),
     msg("Call startup context"),
   ],
+  SettingsDecisionEngine: [
+    msg({ context: "settings search keyword" })`decision engine`,
+    msg({ context: "settings search keyword" })`api key`,
+    "jev",
+    "gemini",
+  ],
   SettingsMagicComposer: [
     msg({ context: "settings search keyword" })`magic composer`,
     msg({ context: "settings search keyword" })`top git`,
