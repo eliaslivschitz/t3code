@@ -180,7 +180,7 @@ it.effect("lists one open Top Git entry and no GitHub rows", () =>
           }),
         ],
       });
-      const listed = yield* service.list({ state: "open" });
+      const listed = yield* service.list({ state: "open", host: TOP_GIT_HOST });
       assert.strictEqual(listed.entries.length, 1);
       assert.strictEqual(listed.entries[0]?.host, TOP_GIT_HOST);
       assert.strictEqual(listed.entries[0]?.repository, "bottom");
@@ -359,7 +359,7 @@ it.effect("setting on lists Top Git when origin is GitHub", () =>
           }),
         ],
       });
-      const listed = yield* service.list({ state: "open" });
+      const listed = yield* service.list({ state: "open", host: TOP_GIT_HOST });
       assert.strictEqual(listed.entries.length, 1);
       assert.strictEqual(listed.entries[0]?.provider, "top-git");
       assert.strictEqual(listed.entries[0]?.checksState, "passing");
@@ -692,7 +692,7 @@ it.effect("personal view returns only Top Git while the agent resolver stays on 
           }),
         ],
       });
-      const listed = yield* service.list({ state: "open" });
+      const listed = yield* service.list({ state: "open", host: TOP_GIT_HOST });
       assert.equal(
         listed.entries.every((entry) => entry.provider === "top-git"),
         true,
@@ -706,7 +706,7 @@ it.effect("personal view returns only Top Git while the agent resolver stays on 
         local: { kind: "top-git" as const, repoId, updateId: "update-1" },
       };
       yield* service.listStats({ refs: [ref] });
-      yield* service.filterOptions({ kind: "labels" });
+      yield* service.filterOptions({ kind: "labels", host: TOP_GIT_HOST });
       const routing = yield* service.routingIdentity({ host: TOP_GIT_HOST }).pipe(Effect.flip);
       assert.strictEqual(routing._tag, "PullRequestUnavailableError");
       const diff = yield* service.diff(ref);
@@ -793,7 +793,7 @@ it.effect(
           projects: [project(fixture.project)],
           providers: [],
         });
-        const listed = yield* service.list({ state: "open" });
+        const listed = yield* service.list({ state: "open", host: TOP_GIT_HOST });
         assert.strictEqual(listed.entries.length, 2);
         const first = listed.entries.find((e) => e.number === 1)!;
         const second = listed.entries.find((e) => e.number === 2)!;

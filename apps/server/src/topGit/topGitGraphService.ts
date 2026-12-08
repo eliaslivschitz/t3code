@@ -836,7 +836,8 @@ export const getTopGitIntakeHistory = Effect.fn("TopGitGraphService.getIntakeHis
   return {
     status: {
       topGitConfigured: root.length > 0,
-      enabled: settings.topGit.magicComposer.enabled,
+      // Legacy Magic Composer is disconnected pending the native task-ledger redesign.
+      enabled: false,
       hasJevKey: jevKey.length > 0,
       hasGeminiKey: geminiKey.length > 0,
       pendingRetryCount: history.pendingRetryCount,

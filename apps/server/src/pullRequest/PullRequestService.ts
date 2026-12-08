@@ -2862,8 +2862,7 @@ export const make = Effect.gen(function* () {
   const filterOptions: PullRequestService["Service"]["filterOptions"] = Effect.fn(
     "PullRequestService.filterOptions",
   )(function* (input) {
-    const topGit = yield* readTopGitSettings("filterOptions");
-    if (input.host?.toLowerCase() === TOP_GIT_HOST || topGit.personalView) {
+    if (input.host?.toLowerCase() === TOP_GIT_HOST) {
       return { labels: [], authors: [], references: [], truncated: false };
     }
     const { supported } = yield* listWorkspaceProjects(input);
@@ -3446,8 +3445,8 @@ export const make = Effect.gen(function* () {
     ]);
   const list: PullRequestService["Service"]["list"] = Effect.fn("PullRequestService.list")(
     function* (input) {
-      const topGit = yield* readTopGitSettings("list");
-      if (input.host?.toLowerCase() === TOP_GIT_HOST || topGit.personalView) {
+      if (input.host?.toLowerCase() === TOP_GIT_HOST) {
+        const topGit = yield* readTopGitSettings("list");
         if (!topGit.personalView || topGit.path.trim().length === 0) {
           return yield* new PullRequestUnavailableError({
             reason: "provider-unsupported",

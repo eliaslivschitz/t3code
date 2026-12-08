@@ -221,7 +221,6 @@ import {
   ThreadComposer,
   type ThreadComposerProps,
 } from "./ThreadComposer";
-import { TopGitIntakePreviewCard } from "../top-git/TopGitIntakePreviewCard";
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
@@ -1981,12 +1980,6 @@ function ThreadDetailBody(
                     </View>
                   ) : (
                     <>
-                      {!props.draftMode && props.selectedThread ? (
-                        <TopGitIntakePreviewCard
-                          environmentId={props.environmentId}
-                          threadId={props.selectedThread.id}
-                        />
-                      ) : null}
                       <ThreadComposer
                         key={selectedThreadKey}
                         readLiveThread={() => liveThreadRef.current?.() ?? []}

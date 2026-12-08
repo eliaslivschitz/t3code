@@ -182,7 +182,13 @@ export function redactServerSettingsForClient(
       );
   return redactMcpServerSecrets({
     ...shaped,
-    topGit: { ...shaped.topGit, path: "" },
+    // Legacy Top Git and Magic Composer are disconnected pending the native task-ledger redesign.
+    topGit: {
+      ...shaped.topGit,
+      path: "",
+      personalView: false,
+      magicComposer: { ...shaped.topGit.magicComposer, enabled: false },
+    },
     hexPath: client.hostPaths === false ? "" : shaped.hexPath,
     secretProviders: withoutUnknownSecretProviderConfigs(shaped),
     // Older clients decode only "cliproxy" sources and reject the whole settings payload otherwise.
