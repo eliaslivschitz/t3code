@@ -1,0 +1,368 @@
+// @effect-diagnostics nodeBuiltinImport:off -- the streaming SHA-256 of a finished take is a crypto boundary missing from Effect's API.
+import * as NodeCrypto from "node:crypto";
+import {
+  CAMERA_TAKE_UPLOAD_MAX_CHUNK_BYTES,
+  CAMERA_TAKE_UPLOAD_ROUTE_PREFIX,
+  CAMERA_TAKE_UPLOAD_URL_TTL_MS,
+  CameraTakeCapture,
+  CameraTakeId,
+  CameraTakeRecord,
+  CameraTakeStorageError,
+  ProjectId,
+  type CameraTakeCreateUploadUrlInput,
+  type CameraTakeCreateUploadUrlResult,
+  type CameraTakeListInput,
+  type CameraTakeListResult,
+  type CameraTakeUploadState,
+} from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
+
+import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
+import * as AssetSigner from "../assets/AssetSigner.ts";
+
+const MEDIA_ROOT_ENV = "T3_CAMERA_MEDIA_DIR";
+const JOURNAL_FILE = "journal.jsonl";
+const INCOMING_DIR = ".incoming";
+
+const CameraTakeUploadClaims = Schema.Struct({
+  version: Schema.Literal(1),
+  kind: Schema.Literal("camera-take-upload"),
+  takeId: CameraTakeId,
+  projectId: ProjectId,
+  projectTitle: Schema.String,
+  fileName: Schema.String,
+  sizeBytes: Schema.Number,
+  sha256: Schema.String,
+  capturedAt: Schema.Number,
+  capture: CameraTakeCapture,
+  expiresAt: Schema.Number,
+});
+export type CameraTakeUploadClaims = typeof CameraTakeUploadClaims.Type;
+
+const claimsJson = Schema.fromJsonString(CameraTakeUploadClaims);
+const decodeClaimsJson = Schema.decodeUnknownOption(claimsJson);
+const encodeClaimsJson = Schema.encodeSync(claimsJson);
+const recordJson = Schema.fromJsonString(CameraTakeRecord);
+const decodeRecordJson = Schema.decodeUnknownOption(recordJson);
+const encodeRecordJson = Schema.encodeSync(recordJson);
+
+export type CameraTakeAppendResult =
+  | { readonly ok: true; readonly state: CameraTakeUploadState }
+  | {
+      readonly ok: false;
+      readonly status: number;
+      readonly detail: string;
+      readonly state?: CameraTakeUploadState;
+    };
+
+/** Windows rejects these in a path segment; the rest of the title is kept so the folder stays recognizable. */
+export function safePathSegment(value: string, fallback: string): string {
+  const cleaned = value
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/gu, "_")
+    .trim()
+    .slice(0, 80)
+    .replace(/[. ]+$/u, "");
+  const reserved = /^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/iu.test(cleaned);
+  return cleaned.length === 0 || cleaned.startsWith(".") || reserved ? fallback : cleaned;
+}
+
+const localDateFormat = new Intl.DateTimeFormat("en-CA", {
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+/** The server machine's local calendar day, as YYYY-MM-DD. */
+export function localDateFolder(epochMs: number): string {
+  return localDateFormat.format(epochMs);
+}
+
+function decodeClaims(encodedPayload: string): CameraTakeUploadClaims | null {
+  try {
+    return Option.getOrNull(decodeClaimsJson(base64UrlDecodeUtf8(encodedPayload)));
+  } catch {
+    return null;
+  }
+}
+
+export class CameraTakes extends Context.Service<
+  CameraTakes,
+  {
+    readonly mediaRoot: string;
+    readonly createUploadUrl: (
+      input: CameraTakeCreateUploadUrlInput,
+    ) => Effect.Effect<CameraTakeCreateUploadUrlResult, CameraTakeStorageError>;
+    readonly validateToken: (token: string) => Effect.Effect<CameraTakeUploadClaims | null>;
+    readonly status: (
+      claims: CameraTakeUploadClaims,
+    ) => Effect.Effect<CameraTakeUploadState, CameraTakeStorageError>;
+    readonly appendChunk: <E>(
+      claims: CameraTakeUploadClaims,
+      offset: number,
+      body: Stream.Stream<Uint8Array, E>,
+    ) => Effect.Effect<CameraTakeAppendResult>;
+    readonly list: (
+      input: CameraTakeListInput,
+    ) => Effect.Effect<CameraTakeListResult, CameraTakeStorageError>;
+  }
+>()("t3/cameraTakes/CameraTakes") {}
+
+const make = Effect.gen(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const signer = yield* AssetSigner.AssetSigner;
+  const env = yield* HostProcess.Environment;
+  const home = yield* HostProcess.HomeDirectory;
+  const mediaRoot = env[MEDIA_ROOT_ENV]?.trim() || path.join(home, "Videos", "T3 Camera");
+  const journalPath = path.join(mediaRoot, JOURNAL_FILE);
+  const incomingDir = path.join(mediaRoot, INCOMING_DIR);
+  // One phone uploads one chunk at a time; a single lock keeps append, verify and publish atomic.
+  const lock = yield* Semaphore.make(1);
+
+  const partPath = (takeId: string) => path.join(incomingDir, `${takeId}.part`);
+
+  const readJournal = Effect.gen(function* () {
+    const exists = yield* fileSystem.exists(journalPath);
+    if (!exists) return [] as CameraTakeRecord[];
+    const text = yield* fileSystem.readFileString(journalPath);
+    const records: CameraTakeRecord[] = [];
+    for (const line of text.split("\n")) {
+      if (line.trim().length === 0) continue;
+      const record = decodeRecordJson(line);
+      if (Option.isSome(record)) records.push(record.value);
+    }
+    return records;
+  });
+
+  const currentState = Effect.fnUntraced(function* (claims: CameraTakeUploadClaims) {
+    const done = (yield* readJournal).find((record) => record.takeId === claims.takeId);
+    if (done) {
+      return { receivedBytes: done.sizeBytes, complete: true, path: done.path };
+    }
+    const part = partPath(claims.takeId);
+    const receivedBytes = (yield* fileSystem.exists(part))
+      ? Number((yield* fileSystem.stat(part)).size)
+      : 0;
+    return { receivedBytes, complete: false } satisfies CameraTakeUploadState;
+  });
+
+  const sha256Of = (file: string) =>
+    fileSystem.stream(file).pipe(
+      Stream.runFold(
+        () => NodeCrypto.createHash("sha256"),
+        (hash, chunk) => hash.update(chunk),
+      ),
+      Effect.map((hash) => hash.digest("hex")),
+    );
+
+  const uniqueFinalPath = Effect.fnUntraced(function* (directory: string, fileName: string) {
+    const extension = ".mp4";
+    const stem = path.basename(fileName, path.extname(fileName)) || "take";
+    for (let attempt = 0; attempt < 1000; attempt++) {
+      const candidate = path.join(
+        directory,
+        attempt === 0 ? `${stem}${extension}` : `${stem} (${attempt + 1})${extension}`,
+      );
+      if (!(yield* fileSystem.exists(candidate))) return candidate;
+    }
+    return path.join(directory, `${stem}-${yield* Clock.currentTimeMillis}${extension}`);
+  });
+
+  const publish = Effect.fnUntraced(function* (claims: CameraTakeUploadClaims) {
+    const part = partPath(claims.takeId);
+    const digest = yield* sha256Of(part);
+    if (digest !== claims.sha256) {
+      yield* fileSystem.remove(part, { force: true });
+      return {
+        ok: false,
+        status: 422,
+        detail: "SHA-256 mismatch; the take restarts from zero.",
+        state: { receivedBytes: 0, complete: false },
+      } satisfies CameraTakeAppendResult;
+    }
+    const directory = path.join(
+      mediaRoot,
+      safePathSegment(claims.projectTitle, "Camera"),
+      localDateFolder(claims.capturedAt),
+    );
+    yield* fileSystem.makeDirectory(directory, { recursive: true });
+    const finalPath = yield* uniqueFinalPath(
+      directory,
+      safePathSegment(claims.fileName, `${claims.takeId}.mp4`),
+    );
+    const relative = path.relative(mediaRoot, finalPath);
+    if (relative.startsWith("..") || path.isAbsolute(relative)) {
+      return yield* Effect.die(new Error("Camera take path escaped the media folder."));
+    }
+    yield* fileSystem.rename(part, finalPath);
+    const record: CameraTakeRecord = {
+      takeId: claims.takeId,
+      projectId: claims.projectId,
+      projectTitle: claims.projectTitle,
+      fileName: path.basename(finalPath),
+      path: finalPath,
+      sizeBytes: claims.sizeBytes,
+      sha256: claims.sha256,
+      capturedAt: claims.capturedAt,
+      receivedAt: yield* Clock.currentTimeMillis,
+      capture: claims.capture,
+    };
+    const line = encodeRecordJson(record);
+    yield* fileSystem.writeFileString(`${finalPath}.t3take.json`, `${line}\n`);
+    yield* fileSystem.writeFileString(journalPath, `${line}\n`, { flag: "a" });
+    return {
+      ok: true,
+      state: { receivedBytes: claims.sizeBytes, complete: true, path: finalPath },
+    } satisfies CameraTakeAppendResult;
+  });
+
+  const createUploadUrl = Effect.fn("CameraTakes.createUploadUrl")(function* (
+    input: CameraTakeCreateUploadUrlInput,
+  ) {
+    const nowMs = yield* Clock.currentTimeMillis;
+    const expiresAt = nowMs + CAMERA_TAKE_UPLOAD_URL_TTL_MS;
+    const claims: CameraTakeUploadClaims = {
+      version: 1,
+      kind: "camera-take-upload",
+      takeId: input.takeId,
+      projectId: input.projectId,
+      projectTitle: input.projectTitle,
+      fileName: input.fileName,
+      sizeBytes: input.sizeBytes,
+      sha256: input.sha256,
+      capturedAt: input.capturedAt,
+      capture: input.capture,
+      expiresAt,
+    };
+    const encodedPayload = base64UrlEncode(encodeClaimsJson(claims));
+    const signature = yield* signer
+      .sign(encodedPayload)
+      .pipe(Effect.mapError((cause) => new CameraTakeStorageError({ operation: "sign", cause })));
+    const state = yield* currentState(claims).pipe(
+      Effect.mapError((cause) => new CameraTakeStorageError({ operation: "status", cause })),
+    );
+    return {
+      ...state,
+      relativeUrl: `${CAMERA_TAKE_UPLOAD_ROUTE_PREFIX}/${encodedPayload}.${signature}`,
+      expiresAt,
+    };
+  });
+
+  const validateToken = Effect.fn("CameraTakes.validateToken")(function* (token: string) {
+    const [encodedPayload, signature, unexpected] = token.split(".");
+    if (!encodedPayload || !signature || unexpected) return null;
+    const verified = yield* signer
+      .verify(encodedPayload, signature)
+      .pipe(Effect.orElseSucceed(() => false));
+    if (!verified) return null;
+    const claims = decodeClaims(encodedPayload);
+    if (!claims || claims.expiresAt <= (yield* Clock.currentTimeMillis)) return null;
+    return claims;
+  });
+
+  const status = Effect.fn("CameraTakes.status")(function* (claims: CameraTakeUploadClaims) {
+    return yield* currentState(claims).pipe(
+      Effect.mapError((cause) => new CameraTakeStorageError({ operation: "status", cause })),
+    );
+  });
+
+  const appendChunk = Effect.fn("CameraTakes.appendChunk")(function* <E>(
+    claims: CameraTakeUploadClaims,
+    offset: number,
+    body: Stream.Stream<Uint8Array, E>,
+  ) {
+    // The body is read whole before taking the lock: a slow phone never blocks another upload, and
+    // a dropped connection never leaves half a chunk on disk.
+    const limit = Math.min(CAMERA_TAKE_UPLOAD_MAX_CHUNK_BYTES, claims.sizeBytes - offset);
+    let received = 0;
+    const chunks: Uint8Array[] = [];
+    const outcome = yield* Stream.runForEach(body, (chunk) => {
+      received += chunk.byteLength;
+      if (received > limit) return Effect.fail("overflow" as const);
+      chunks.push(chunk);
+      return Effect.void;
+    }).pipe(
+      Effect.as("whole" as const),
+      Effect.catch((error) => Effect.succeed(error === "overflow" ? error : ("dropped" as const))),
+    );
+    if (outcome !== "whole" || received === 0) {
+      return {
+        ok: false,
+        status: 400,
+        detail:
+          outcome === "overflow"
+            ? "Chunk exceeds the remaining take size."
+            : outcome === "dropped"
+              ? "The chunk did not arrive whole."
+              : "Empty chunk.",
+      } satisfies CameraTakeAppendResult;
+    }
+    return yield* lock
+      .withPermits(1)(
+        Effect.gen(function* () {
+          const state = yield* currentState(claims);
+          if (state.complete) return { ok: true, state } satisfies CameraTakeAppendResult;
+          if (offset !== state.receivedBytes) {
+            return {
+              ok: false,
+              status: 409,
+              detail: "Upload offset does not match the bytes already received.",
+              state,
+            } satisfies CameraTakeAppendResult;
+          }
+          yield* fileSystem.makeDirectory(incomingDir, { recursive: true });
+          for (const chunk of chunks) {
+            yield* fileSystem.writeFile(partPath(claims.takeId), chunk, { flag: "a" });
+          }
+          const receivedBytes = offset + received;
+          if (receivedBytes < claims.sizeBytes) {
+            return {
+              ok: true,
+              state: { receivedBytes, complete: false },
+            } satisfies CameraTakeAppendResult;
+          }
+          return yield* publish(claims);
+        }),
+      )
+      .pipe(
+        Effect.catch((cause) =>
+          Effect.logError("Failed to store a camera take chunk.", {
+            takeId: claims.takeId,
+            cause,
+          }).pipe(
+            Effect.as({
+              ok: false,
+              status: 500,
+              detail: "Failed to store the chunk.",
+            } satisfies CameraTakeAppendResult),
+          ),
+        ),
+      );
+  });
+
+  const list = Effect.fn("CameraTakes.list")(function* (input: CameraTakeListInput) {
+    const takes = yield* readJournal.pipe(
+      Effect.mapError((cause) => new CameraTakeStorageError({ operation: "list", cause })),
+    );
+    return {
+      mediaRoot,
+      takes: takes
+        .filter((take) => input.projectId === undefined || take.projectId === input.projectId)
+        .toSorted((left, right) => right.capturedAt - left.capturedAt),
+    };
+  });
+
+  return CameraTakes.of({ mediaRoot, createUploadUrl, validateToken, status, appendChunk, list });
+});
+
+export const layer = Layer.effect(CameraTakes, make);

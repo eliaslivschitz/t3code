@@ -247,6 +247,10 @@
       "types": "./src/state/attachments.ts",
       "default": "./src/state/attachments.ts"
     },
+    "./state/camera-takes": {
+      "types": "./src/state/cameraTakes.ts",
+      "default": "./src/state/cameraTakes.ts"
+    },
     "./state/attachment-uploads": {
       "types": "./src/state/attachmentUploads.ts",
       "default": "./src/state/attachmentUploads.ts"

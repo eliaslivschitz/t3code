@@ -157,6 +157,13 @@ import {
   AttachmentUploadSigningKeyError,
 } from "./assets.ts";
 import {
+  CameraTakeCreateUploadUrlInput,
+  CameraTakeCreateUploadUrlResult,
+  CameraTakeListInput,
+  CameraTakeListResult,
+  CameraTakeStorageError,
+} from "./cameraTakes.ts";
+import {
   PersistChatAttachmentsError,
   PersistChatAttachmentsInput,
   PersistChatAttachmentsResult,
@@ -591,6 +598,8 @@ export const WS_METHODS = {
   assetsPersistChatAttachments: "assets.persistChatAttachments",
   attachmentsCreateUploadUrl: "attachments.createUploadUrl",
   attachmentsDelete: "attachments.delete",
+  cameraTakesCreateUploadUrl: "cameraTakes.createUploadUrl",
+  cameraTakesList: "cameraTakes.list",
 
   mcpAppsCallTool: "mcpApps.callTool",
   mcpAppsToolInfo: "mcpApps.toolInfo",
@@ -2038,6 +2047,18 @@ const WsAttachmentsDeleteRpc = Rpc.make(WS_METHODS.attachmentsDelete, {
   error: EnvironmentAuthorizationError,
 });
 
+const WsCameraTakesCreateUploadUrlRpc = Rpc.make(WS_METHODS.cameraTakesCreateUploadUrl, {
+  payload: CameraTakeCreateUploadUrlInput,
+  success: CameraTakeCreateUploadUrlResult,
+  error: Schema.Union([CameraTakeStorageError, EnvironmentAuthorizationError]),
+});
+
+const WsCameraTakesListRpc = Rpc.make(WS_METHODS.cameraTakesList, {
+  payload: CameraTakeListInput,
+  success: CameraTakeListResult,
+  error: Schema.Union([CameraTakeStorageError, EnvironmentAuthorizationError]),
+});
+
 const WsMcpAppsCallToolRpc = Rpc.make(WS_METHODS.mcpAppsCallTool, {
   payload: McpAppCallToolInput,
   success: McpAppCallToolResult,
@@ -3078,6 +3099,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsAssetsPersistChatAttachmentsRpc,
   WsAttachmentsCreateUploadUrlRpc,
   WsAttachmentsDeleteRpc,
+  WsCameraTakesCreateUploadUrlRpc,
+  WsCameraTakesListRpc,
   WsMcpAppsCallToolRpc,
   WsMcpAppsToolInfoRpc,
   WsMcpAppsReadResourceRpc,
