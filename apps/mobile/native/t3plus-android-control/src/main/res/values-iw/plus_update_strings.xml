@@ -6,4 +6,10 @@
     <string name="plus_update_auto_blocker">הגדרות חסימה אוטומטית</string>
     <string name="plus_update_install">התקנת העדכון</string>
     <string name="lite_update_ready">עדכון T3 Lite מוכן</string>
+    <string name="plus_ota_downloaded">עדכון T3Code+ הורד</string>
+    <string name="plus_ota_downloaded_body">העדכון אומת ומוכן. ייכנס לתוקף בהפעלה הבאה של T3Code+.</string>
+    <string name="lite_ota_downloaded">עדכון T3 Lite הורד</string>
+    <string name="lite_ota_downloaded_body">העדכון אומת ומוכן. ייכנס לתוקף בהפעלה הבאה של T3 Lite.</string>
+    <string name="lite_ota_open_plus">עדכון T3 Lite ממתין</string>
+    <string name="lite_ota_open_plus_body">פתח את T3Code+ כדי להשלים את מסירת העדכון החתום ל-T3 Lite.</string>
 </resources>

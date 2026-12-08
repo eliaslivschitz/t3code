@@ -6,13 +6,30 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
-import { vi } from "vite-plus/test";
+import { beforeEach, vi } from "vite-plus/test";
 
-const subscribe = vi.hoisted(() => vi.fn());
+const {
+  subscribe,
+  request,
+  getAndroidMailboxPublicJwk,
+  getAndroidMailboxStatus,
+  removeAndroidMailboxEnrollment,
+  saveAndroidMailboxEnrollment,
+  setAndroidBackgroundUpdatesEnabled,
+} = vi.hoisted(() => ({
+  subscribe: vi.fn(),
+  request: vi.fn((method: string, payload: unknown) => ({ method, payload })),
+  getAndroidMailboxPublicJwk: vi.fn(),
+  getAndroidMailboxStatus: vi.fn(),
+  removeAndroidMailboxEnrollment: vi.fn(),
+  saveAndroidMailboxEnrollment: vi.fn(),
+  setAndroidBackgroundUpdatesEnabled: vi.fn(),
+}));
 
 vi.mock("@t3tools/client-runtime/rpc", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@t3tools/client-runtime/rpc")>()),
   subscribe,
+  request,
 }));
 vi.mock("expo-constants", () => ({ default: { expoConfig: { version: "test" } } }));
 vi.mock("expo-device", () => ({ manufacturer: null, modelName: "Test phone" }));
@@ -21,13 +38,37 @@ vi.mock("../lib/native/android-control", () => ({
   ANDROID_BRIDGE_CAPABILITIES: [],
   dispatchAndroidBridge: vi.fn(),
   isAndroidControlAvailable: () => true,
+  isAndroidUpdateMailboxAvailable: () => true,
+  getAndroidMailboxPublicJwk,
+  getAndroidMailboxStatus,
+  removeAndroidMailboxEnrollment,
+  saveAndroidMailboxEnrollment,
+  setAndroidBackgroundUpdatesEnabled,
 }));
 
 import * as MobileSecureStorage from "../persistence/mobile-secure-storage";
 import * as MobileStorage from "../persistence/mobile-storage";
-import { getAndroidBridgeSnapshot, layerAndroidBridge } from "./android-bridge";
+import {
+  getAndroidBridgeSnapshot,
+  layerAndroidBridge,
+  setAndroidBridgeBackgroundUpdatesEnabled,
+} from "./android-bridge";
 
 describe("mobile Android bridge", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    getAndroidMailboxStatus.mockResolvedValue({ enabled: true, enrollments: [] });
+    getAndroidMailboxPublicJwk.mockResolvedValue({
+      kty: "EC",
+      crv: "P-256",
+      x: "x-test",
+      y: "y-test",
+    });
+    saveAndroidMailboxEnrollment.mockResolvedValue(undefined);
+    removeAndroidMailboxEnrollment.mockResolvedValue(undefined);
+    setAndroidBackgroundUpdatesEnabled.mockResolvedValue(undefined);
+  });
+
   it.effect("waits for the persisted device identity before connecting", () =>
     Effect.gen(function* () {
       const environmentId = EnvironmentId.make("android-bridge-test");
@@ -35,6 +76,7 @@ describe("mobile Android bridge", () => {
       const registry = EnvironmentRegistry.EnvironmentRegistry.of({
         entries,
         followStream: () => Stream.concat(Stream.succeed({ _tag: "connected" }), Stream.never),
+        run: () => Effect.die("unexpected"),
       } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
       let storedId: string | null = null;
       const secureStorage = MobileSecureStorage.MobileSecureStorage.of({
@@ -90,5 +132,121 @@ describe("mobile Android bridge", () => {
         }),
       ),
     ),
+  );
+
+  it.live("enrolls mailbox on connect, revokes on disable, and clears removed environments", () =>
+    Effect.gen(function* () {
+      const environmentId = EnvironmentId.make("android-mailbox-env");
+      const entries = yield* SubscriptionRef.make(new Map([[environmentId, {}]]));
+      const rpcCalls: Array<{ readonly envId: EnvironmentId; readonly call: unknown }> = [];
+      const enrolledResult = {
+        enrollmentId: "enr-1",
+        mailboxToken: "tok-1",
+        baseUrl: "https://host.t3.codes",
+        environmentId,
+        clientId: "t3plus-fold-device",
+        expiresAt: "2027-01-01T00:00:00.000Z",
+      };
+      const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+        entries,
+        followStream: () => Stream.concat(Stream.succeed({ _tag: "connected" }), Stream.never),
+        run: (envId: EnvironmentId, call: unknown) => {
+          rpcCalls.push({ envId, call });
+          return Effect.succeed(enrolledResult);
+        },
+      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+      const secureStorage = MobileSecureStorage.MobileSecureStorage.of({
+        getItem: () => Effect.succeed("fold-device"),
+        setItem: () => Effect.void,
+        removeItem: () => Effect.void,
+      });
+
+      yield* Layer.build(
+        layerAndroidBridge.pipe(
+          Layer.provide(MobileStorage.layer),
+          Layer.provide(Layer.succeed(MobileSecureStorage.MobileSecureStorage, secureStorage)),
+          Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry)),
+        ),
+      );
+
+      // Wait briefly for the detached connect enrollment fiber to settle.
+      yield* Effect.promise(() =>
+        vi.waitFor(() => {
+          expect(saveAndroidMailboxEnrollment).toHaveBeenCalledWith(enrolledResult);
+        }),
+      );
+      expect(rpcCalls).toContainEqual({
+        envId: environmentId,
+        call: {
+          method: WS_METHODS.phoneBridgeMailboxEnroll,
+          payload: expect.objectContaining({
+            clientId: "t3plus-fold-device",
+            appVariant: "plus",
+          }),
+        },
+      });
+
+      // Disabling background updates revokes on connected servers and wipes locally.
+      yield* Effect.promise(() => setAndroidBridgeBackgroundUpdatesEnabled(false));
+      expect(rpcCalls).toContainEqual({
+        envId: environmentId,
+        call: {
+          method: WS_METHODS.phoneBridgeMailboxRevoke,
+          payload: { clientId: "t3plus-fold-device" },
+        },
+      });
+      expect(setAndroidBackgroundUpdatesEnabled).toHaveBeenCalledWith(false);
+
+      // Removing an environment cleans up its native mailbox enrollment.
+      yield* SubscriptionRef.set(entries, new Map());
+      yield* Effect.promise(() =>
+        vi.waitFor(() => {
+          expect(removeAndroidMailboxEnrollment).toHaveBeenCalledWith(environmentId);
+        }),
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("propagates offline disable revocation on reconnect and sends currentEnrollmentId", () =>
+    Effect.gen(function* () {
+      const environmentId = EnvironmentId.make("android-mailbox-disabled");
+      const entries = yield* SubscriptionRef.make(new Map([[environmentId, {}]]));
+      const rpcCalls: Array<{ readonly envId: EnvironmentId; readonly call: unknown }> = [];
+      getAndroidMailboxStatus.mockResolvedValue({ enabled: false, enrollments: [] });
+      const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+        entries,
+        followStream: () => Stream.concat(Stream.succeed({ _tag: "connected" }), Stream.never),
+        run: (envId: EnvironmentId, call: unknown) => {
+          rpcCalls.push({ envId, call });
+          return Effect.succeed({ revokedCount: 1 });
+        },
+      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+      const secureStorage = MobileSecureStorage.MobileSecureStorage.of({
+        getItem: () => Effect.succeed("fold-offline-disable"),
+        setItem: () => Effect.void,
+        removeItem: () => Effect.void,
+      });
+
+      yield* Layer.build(
+        layerAndroidBridge.pipe(
+          Layer.provide(MobileStorage.layer),
+          Layer.provide(Layer.succeed(MobileSecureStorage.MobileSecureStorage, secureStorage)),
+          Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry)),
+        ),
+      );
+
+      yield* Effect.promise(() =>
+        vi.waitFor(() => {
+          expect(rpcCalls).toContainEqual({
+            envId: environmentId,
+            call: {
+              method: WS_METHODS.phoneBridgeMailboxRevoke,
+              payload: { clientId: "t3plus-fold-offline-disable" },
+            },
+          });
+        }),
+      );
+      expect(saveAndroidMailboxEnrollment).not.toHaveBeenCalled();
+    }).pipe(Effect.scoped),
   );
 });

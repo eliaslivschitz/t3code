@@ -1,17 +1,126 @@
+import type { PhoneBridgeDeviceSummary } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
+import * as AndroidUpdateMailbox from "../../AndroidUpdateMailbox.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as PhoneBridgeBroker from "../../PhoneBridgeBroker.ts";
 import { AndroidToolkit } from "./tools.ts";
 
+export const listAndroidDevicesWithMailbox = Effect.fn("android.listDevicesWithMailbox")(
+  function* () {
+    const broker = yield* PhoneBridgeBroker.PhoneBridgeBroker;
+    const mailboxOpt = yield* Effect.serviceOption(AndroidUpdateMailbox.AndroidUpdateMailbox);
+    const liveDevices = yield* broker.listDevices;
+    if (Option.isNone(mailboxOpt)) {
+      return { devices: [...liveDevices] };
+    }
+    const enrollments = yield* mailboxOpt.value.listActiveEnrollmentsWithPendingCounts.pipe(
+      Effect.orElseSucceed(() => []),
+    );
+    const enrollmentByClient = new Map(enrollments.map((entry) => [entry.clientId, entry]));
+    const seenClients = new Set<string>();
+    const devices: Array<PhoneBridgeDeviceSummary> = liveDevices.map((device) => {
+      seenClients.add(device.clientId);
+      const enrollment = enrollmentByClient.get(device.clientId);
+      if (!enrollment) return device;
+      return {
+        ...device,
+        enrollmentId: enrollment.enrollmentId,
+        mailboxEnrolled: true,
+        pendingUpdateCount: enrollment.pendingJobCount,
+      };
+    });
+    for (const enrollment of enrollments) {
+      if (seenClients.has(enrollment.clientId)) continue;
+      devices.push({
+        clientId: enrollment.clientId,
+        deviceName: enrollment.deviceName,
+        appVariant: enrollment.appVariant,
+        platform: "android",
+        appVersion: enrollment.appVersion,
+        source: "mailbox",
+        connectedAt: enrollment.lastSeenAt ?? enrollment.createdAt,
+        capabilities: ["updateMailbox"],
+        enrollmentId: enrollment.enrollmentId,
+        mailboxEnrolled: true,
+        pendingUpdateCount: enrollment.pendingJobCount,
+      });
+    }
+    return { devices };
+  },
+);
+
+export const pushAndroidFileOrQueueMailbox = Effect.fn("android.pushFileOrQueueMailbox")(function* (
+  input: Parameters<typeof PhoneBridgeBroker.pushFile>[0],
+) {
+  const lower = input.localPath.toLowerCase();
+  const isUpdateArchive = lower.endsWith(".t3update");
+  const isApk = lower.endsWith(".apk");
+  const mailboxEligible =
+    (isUpdateArchive || isApk) &&
+    input.phonePath === undefined &&
+    !(isUpdateArchive && input.install !== undefined) &&
+    !(isApk && input.install === false);
+
+  const enqueueInMailbox = Effect.fn("android.enqueueInMailbox")(function* (
+    mailbox: AndroidUpdateMailbox.AndroidUpdateMailbox["Service"],
+  ) {
+    const target = input.updateTarget ?? "plus";
+    const queued = yield* mailbox.enqueueUpdate({
+      clientId: input.clientId,
+      localPath: input.localPath,
+      artifactKind: isUpdateArchive ? "t3update" : "apk",
+      updateTarget: target,
+    });
+    return {
+      queued: true as const,
+      jobId: queued.job.jobId,
+      enrollmentId: queued.job.enrollmentId,
+      clientId: queued.job.clientId,
+      artifactKind: queued.job.artifactKind,
+      target: queued.job.updateTarget,
+      size: queued.job.sizeBytes,
+      sha256: queued.job.sha256,
+      expiresAt: queued.job.expiresAt,
+      deduplicated: queued.deduplicated,
+    };
+  });
+
+  if (mailboxEligible) {
+    const broker = yield* PhoneBridgeBroker.PhoneBridgeBroker;
+    const mailboxOpt = yield* Effect.serviceOption(AndroidUpdateMailbox.AndroidUpdateMailbox);
+    if (Option.isSome(mailboxOpt)) {
+      const liveDevices = yield* broker.listDevices;
+      const hasLiveTarget = input.clientId
+        ? liveDevices.some((device) => device.clientId === input.clientId)
+        : liveDevices.length > 0;
+      if (!hasLiveTarget) {
+        return yield* enqueueInMailbox(mailboxOpt.value);
+      }
+      // If a live WS looks connected but is stale/half-open (e.g. phone entered Doze),
+      // fall back to queueing in the durable update mailbox rather than failing delivery.
+      return yield* PhoneBridgeBroker.pushFile(input).pipe(
+        Effect.catch((error) => {
+          const code = "code" in error ? error.code : undefined;
+          if (
+            code === "no_device" ||
+            code === "device_not_found" ||
+            code === "device_disconnected" ||
+            code === "timeout"
+          ) {
+            return enqueueInMailbox(mailboxOpt.value).pipe(Effect.mapError(() => error));
+          }
+          return Effect.fail(error);
+        }),
+      );
+    }
+  }
+  return yield* PhoneBridgeBroker.pushFile(input);
+});
+
 export const layer = McpToolAccess.toLayer(AndroidToolkit, {
-  android_devices: McpToolAccess.reads(() =>
-    Effect.gen(function* () {
-      const broker = yield* PhoneBridgeBroker.PhoneBridgeBroker;
-      const devices = yield* broker.listDevices;
-      return { devices: [...devices] };
-    }),
-  ),
+  android_devices: McpToolAccess.reads(() => listAndroidDevicesWithMailbox()),
   android_status: McpToolAccess.reads(({ clientId }) =>
     Effect.gen(function* () {
       const broker = yield* PhoneBridgeBroker.PhoneBridgeBroker;
@@ -41,5 +150,7 @@ export const layer = McpToolAccess.toLayer(AndroidToolkit, {
       }),
     { linkedCallers: "allowed" },
   ),
-  android_push_file: McpToolAccess.writes(PhoneBridgeBroker.pushFile, { linkedCallers: "allowed" }),
+  android_push_file: McpToolAccess.writes((input) => pushAndroidFileOrQueueMailbox(input), {
+    linkedCallers: "allowed",
+  }),
 });

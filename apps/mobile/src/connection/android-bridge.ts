@@ -6,6 +6,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import Constants from "expo-constants";
@@ -14,7 +15,13 @@ import * as Device from "expo-device";
 import {
   ANDROID_BRIDGE_CAPABILITIES,
   dispatchAndroidBridge,
+  getAndroidMailboxPublicJwk,
+  getAndroidMailboxStatus,
   isAndroidControlAvailable,
+  isAndroidUpdateMailboxAvailable,
+  removeAndroidMailboxEnrollment,
+  saveAndroidMailboxEnrollment,
+  setAndroidBackgroundUpdatesEnabled,
 } from "../lib/native/android-control";
 import * as MobileStorage from "../persistence/mobile-storage";
 
@@ -37,6 +44,7 @@ let currentClientId: string | null = null;
 let identityUnavailable = false;
 let reconnecting = false;
 let triggerReconnect: (() => void) | null = null;
+let triggerMailboxToggle: ((enabled: boolean) => Promise<void>) | null = null;
 
 let cachedSnapshot: AndroidBridgeSnapshot = {
   connectedCount: 0,
@@ -82,6 +90,14 @@ export function subscribeAndroidBridgeState(listener: () => void): () => void {
 
 export function reconnectAndroidBridge(): void {
   triggerReconnect?.();
+}
+
+export async function setAndroidBridgeBackgroundUpdatesEnabled(enabled: boolean): Promise<void> {
+  if (triggerMailboxToggle) {
+    await triggerMailboxToggle(enabled);
+    return;
+  }
+  await setAndroidBackgroundUpdatesEnabled(enabled);
 }
 
 function resolveDeviceName(): string {
@@ -136,6 +152,42 @@ export const layerAndroidBridge = Layer.effectDiscard(
 
     const activeFibers = new Map<EnvironmentId, Fiber.Fiber<void, never>>();
     const reconnectQueue = yield* Queue.sliding<void>(1);
+    const layerScope = yield* Scope.Scope;
+
+    const enrollMailboxForEnvironment = Effect.fn("mobile.androidBridge.enrollMailbox")(function* (
+      environmentId: EnvironmentId,
+    ) {
+      if (!isAndroidUpdateMailboxAvailable()) return;
+      const status = yield* Effect.promise(() => getAndroidMailboxStatus()).pipe(
+        Effect.orElseSucceed(() => null),
+      );
+      if (status && !status.enabled) {
+        // Propagate offline disable to hosts that reconnect later so stale server enrollments are revoked.
+        yield* registry
+          .run(environmentId, request(WS_METHODS.phoneBridgeMailboxRevoke, { clientId }))
+          .pipe(Effect.timeout(`${RESPOND_TIMEOUT_MS} millis`), Effect.ignoreCause);
+        return;
+      }
+      const existing = status?.enrollments.find(
+        (entry) => entry.environmentId === environmentId && !entry.authRevoked,
+      );
+      const publicJwk = yield* Effect.promise(() => getAndroidMailboxPublicJwk(environmentId));
+      if (!publicJwk) return;
+      const enrolled = yield* registry
+        .run(
+          environmentId,
+          request(WS_METHODS.phoneBridgeMailboxEnroll, {
+            clientId,
+            deviceName,
+            appVariant: "plus",
+            appVersion,
+            publicJwk,
+            ...(existing ? { currentEnrollmentId: existing.enrollmentId } : {}),
+          }),
+        )
+        .pipe(Effect.timeout(`${RESPOND_TIMEOUT_MS} millis`));
+      yield* Effect.promise(() => saveAndroidMailboxEnrollment(enrolled));
+    });
 
     const startEnvironmentBridge = (environmentId: EnvironmentId) =>
       registry
@@ -172,7 +224,16 @@ export const layerAndroidBridge = Layer.effectDiscard(
                 if (changed) {
                   notifyListeners();
                 }
-              });
+              }).pipe(
+                // Refresh mailbox enrollment & trigger immediate WorkManager drain on every WS reconnect.
+                Effect.andThen(
+                  Effect.forkIn(
+                    enrollMailboxForEnvironment(environmentId).pipe(Effect.ignoreCause),
+                    layerScope,
+                  ),
+                ),
+                Effect.asVoid,
+              );
             }
             return Effect.promise(() => dispatchAndroidBridge(event.method, event.params)).pipe(
               Effect.flatMap((reply) =>
@@ -211,6 +272,9 @@ export const layerAndroidBridge = Layer.effectDiscard(
         if (!entries.has(envId)) {
           activeFibers.delete(envId);
           yield* Fiber.interrupt(fiber).pipe(Effect.ignoreCause);
+          yield* Effect.promise(() => removeAndroidMailboxEnrollment(envId)).pipe(
+            Effect.ignoreCause,
+          );
         }
       }
       for (const envId of entries.keys()) {
@@ -237,15 +301,40 @@ export const layerAndroidBridge = Layer.effectDiscard(
       }
     });
 
+    const runWithContext = Effect.runPromiseWith(yield* Effect.context<never>());
+
     yield* Effect.acquireRelease(
       Effect.sync(() => {
         triggerReconnect = () => {
           Queue.offerUnsafe(reconnectQueue, undefined);
         };
+        triggerMailboxToggle = async (enabled: boolean) => {
+          const targets = Array.from(connectedEnvironments);
+          if (!enabled) {
+            await Promise.allSettled(
+              targets.map((envId) =>
+                runWithContext(
+                  registry
+                    .run(envId, request(WS_METHODS.phoneBridgeMailboxRevoke, { clientId }))
+                    .pipe(Effect.timeout("5 seconds"), Effect.ignoreCause),
+                ),
+              ),
+            );
+            await setAndroidBackgroundUpdatesEnabled(false);
+          } else {
+            await setAndroidBackgroundUpdatesEnabled(true);
+            await Promise.allSettled(
+              targets.map((envId) =>
+                runWithContext(enrollMailboxForEnvironment(envId).pipe(Effect.ignoreCause)),
+              ),
+            );
+          }
+        };
       }),
       () =>
         Effect.sync(() => {
           triggerReconnect = null;
+          triggerMailboxToggle = null;
         }),
     );
 

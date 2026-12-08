@@ -131,6 +131,16 @@ model.
   linked side enforces this itself, and the operation stays a human-triggered RPC/HTTP route rather
   than an MCP tool. The same route mints a code that links another environment at a chosen access
   level, and the linking side's RPC requires the caller to hold that level's scopes.
+- **Android background update mailbox credentials are not sessions.**
+  [`AndroidUpdateMailbox`](../../apps/server/src/mcp/AndroidUpdateMailbox.ts) enrolls a T3Code+
+  device only from an existing DPoP-authenticated session (`orchestration:operate`), binding a
+  14-day hashed token to a device-local Android Keystore P-256 key (`mailbox_proof_key_thumbprint`)
+  and to the enrolling device's connect key (`connect_proof_key_thumbprint`). Tokens never live in
+  `auth_sessions` and are accepted only on `/api/android-updates/mailbox/*` with a single-use DPoP
+  proof (`ath` + `jti` replay protection). Every request live-checks managed policy, T3 Connect link
+  user identity and device trust (or an active owner session for direct DPoP pairings), and revokes
+  immediately when the device is revoked or T3 Connect is unlinked. Signing out of T3 Connect on
+  Plus wipes the local credential and key.
 
 ### Reusable dev credential
 

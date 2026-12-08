@@ -10,11 +10,18 @@ import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
+import com.t3tools.t3code.plus.control.doors.InstallDoor
+import com.t3tools.t3code.plus.control.mailbox.MailboxEnrollment
+import com.t3tools.t3code.plus.control.mailbox.MailboxEnrollmentStore
+import com.t3tools.t3code.plus.control.mailbox.MailboxKeyStore
+import com.t3tools.t3code.plus.control.mailbox.UpdateMailboxScheduler
+import com.t3tools.t3code.plus.control.mailbox.UpdateMailboxSelfTest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
 
 class BbAndroidControlModule(private val reactContext: ReactApplicationContext) :
@@ -35,6 +42,9 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
         BbBridgeCoordinator.setReactContext(reactContext)
         reactContext.addActivityEventListener(activityListener)
         reactContext.addLifecycleEventListener(this)
+        moduleScope.launch(Dispatchers.IO) {
+            runCatching { UpdateMailboxScheduler.ensurePeriodicScheduled(reactContext.applicationContext) }
+        }
     }
 
     override fun invalidate() {
@@ -138,6 +148,127 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
     @ReactMethod
     fun completeLiteConnection(id: String, response: String?, reason: String?) {
         LitePairBridge.complete(id, response, reason)
+    }
+
+    @ReactMethod
+    fun getMailboxPublicJwk(environmentId: String, promise: Promise) {
+        moduleScope.launch(Dispatchers.IO) {
+            runCatching { MailboxKeyStore.publicJwk(environmentId).toString() }
+                .onSuccess { promise.resolve(it) }
+                .onFailure { promise.reject("MAILBOX_KEY", it) }
+        }
+    }
+
+    @ReactMethod
+    fun saveMailboxEnrollment(configJson: String, promise: Promise) {
+        moduleScope.launch(Dispatchers.IO) {
+            runCatching {
+                val obj = JSONObject(configJson)
+                val appCtx = reactContext.applicationContext
+                val token = if (obj.has("mailboxToken") && !obj.isNull("mailboxToken")) {
+                    obj.optString("mailboxToken").ifBlank { null }
+                } else {
+                    null
+                }
+                MailboxEnrollmentStore.saveOrExtendEnrollment(
+                    context = appCtx,
+                    environmentId = obj.getString("environmentId"),
+                    baseUrl = obj.getString("baseUrl"),
+                    clientId = obj.getString("clientId"),
+                    enrollmentId = obj.getString("enrollmentId"),
+                    mailboxToken = token,
+                    expiresAt = obj.getString("expiresAt"),
+                )
+                UpdateMailboxScheduler.ensurePeriodicScheduled(appCtx)
+                UpdateMailboxScheduler.enqueueImmediateDrain(appCtx)
+            }.onSuccess { promise.resolve(true) }
+                .onFailure { promise.reject("MAILBOX_ENROLL", it) }
+        }
+    }
+
+    @ReactMethod
+    fun removeMailboxEnrollment(environmentId: String, promise: Promise) {
+        moduleScope.launch(Dispatchers.IO) {
+            runCatching {
+                val appCtx = reactContext.applicationContext
+                MailboxEnrollmentStore.removeEnrollment(appCtx, environmentId)
+                if (MailboxEnrollmentStore.listEnrollments(appCtx).isEmpty()) {
+                    UpdateMailboxScheduler.cancelAll(appCtx)
+                }
+            }.onSuccess { promise.resolve(true) }
+                .onFailure { promise.reject("MAILBOX_REMOVE", it) }
+        }
+    }
+
+    @ReactMethod
+    fun clearAllMailboxEnrollments(promise: Promise) {
+        moduleScope.launch(Dispatchers.IO) {
+            runCatching {
+                val appCtx = reactContext.applicationContext
+                UpdateMailboxScheduler.cancelAll(appCtx)
+                MailboxEnrollmentStore.clearAllEnrollments(appCtx)
+            }.onSuccess { promise.resolve(true) }
+                .onFailure { promise.reject("MAILBOX_CLEAR", it) }
+        }
+    }
+
+    @ReactMethod
+    fun setBackgroundUpdatesEnabled(enabled: Boolean, promise: Promise) {
+        moduleScope.launch(Dispatchers.IO) {
+            runCatching {
+                val appCtx = reactContext.applicationContext
+                MailboxEnrollmentStore.setEnabled(appCtx, enabled)
+                if (!enabled) {
+                    UpdateMailboxScheduler.cancelAll(appCtx)
+                    MailboxEnrollmentStore.clearAllEnrollments(appCtx)
+                } else if (MailboxEnrollmentStore.listEnrollments(appCtx).isNotEmpty()) {
+                    UpdateMailboxScheduler.ensurePeriodicScheduled(appCtx)
+                    UpdateMailboxScheduler.enqueueImmediateDrain(appCtx)
+                }
+                UpdateMailboxSelfTest.buildStatusJson(appCtx).toString()
+            }.onSuccess { promise.resolve(it) }
+                .onFailure { promise.reject("MAILBOX_TOGGLE", it) }
+        }
+    }
+
+    @ReactMethod
+    fun drainUpdateMailboxNow(@Suppress("UNUSED_PARAMETER") foreground: Boolean, promise: Promise) {
+        moduleScope.launch(Dispatchers.IO) {
+            runCatching {
+                UpdateMailboxScheduler.enqueueImmediateDrain(reactContext.applicationContext)
+            }.onSuccess { promise.resolve(true) }
+                .onFailure { promise.reject("MAILBOX_DRAIN", it) }
+        }
+    }
+
+    @ReactMethod
+    fun getMailboxStatus(promise: Promise) {
+        moduleScope.launch(Dispatchers.IO) {
+            runCatching { UpdateMailboxSelfTest.buildStatusJson(reactContext.applicationContext).toString() }
+                .onSuccess { promise.resolve(it) }
+                .onFailure { promise.reject("MAILBOX_STATUS", it) }
+        }
+    }
+
+    @ReactMethod
+    fun runMailboxSelfTest(environmentId: String?, promise: Promise) {
+        moduleScope.launch(Dispatchers.IO) {
+            runCatching { UpdateMailboxSelfTest.run(reactContext.applicationContext, environmentId).toString() }
+                .onSuccess { promise.resolve(it) }
+                .onFailure { promise.reject("MAILBOX_SELFTEST", it) }
+        }
+    }
+
+    @ReactMethod
+    fun openStagedUpdateInstaller(target: String, promise: Promise) {
+        moduleScope.launch(Dispatchers.IO) {
+            runCatching {
+                val appCtx = reactContext.applicationContext
+                val staged = MailboxEnrollmentStore.getStagedApk(appCtx, target) ?: return@runCatching false
+                InstallDoor(appCtx).openStagedApkInstaller(staged.stagedFileName)
+            }.onSuccess { promise.resolve(it) }
+                .onFailure { promise.reject("MAILBOX_INSTALL", it) }
+        }
     }
 
     @ReactMethod

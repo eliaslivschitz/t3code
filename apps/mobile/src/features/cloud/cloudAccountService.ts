@@ -12,6 +12,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import * as Effect from "effect/Effect";
 
+import { clearAllAndroidMailboxEnrollments } from "../../lib/native/android-control";
 import { runtime } from "../../lib/runtime";
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
@@ -61,6 +62,9 @@ const cleanUpCloudAccount = async (
   });
   if (removal._tag !== "Success") throw squashAtomCommandFailure(removal);
   const results = await Promise.all([
+    settleAsyncResult(() =>
+      runtime.runPromiseExit(Effect.promise(() => clearAllAndroidMailboxEnrollments())),
+    ),
     settleAsyncResult(() =>
       runtime.runPromiseExit(
         ManagedRelay.ManagedRelayClient.pipe(Effect.flatMap((client) => client.resetTokenCache)),

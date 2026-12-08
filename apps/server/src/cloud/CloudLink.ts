@@ -61,6 +61,7 @@ import type * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpServer from "effect/http/HttpServer";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as AndroidUpdateMailboxRepository from "../persistence/AndroidUpdateMailboxRepository.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -1371,6 +1372,15 @@ const make = Effect.gen(function* () {
             { concurrency: 10 },
           );
           yield* setCliDesiredCloudLink(false).pipe(withSecrets);
+          const mailboxRepoOpt = yield* Effect.serviceOption(
+            AndroidUpdateMailboxRepository.AndroidUpdateMailboxRepository,
+          );
+          if (Option.isSome(mailboxRepoOpt)) {
+            const revokedAt = DateTime.formatIso(yield* DateTime.now);
+            yield* mailboxRepoOpt.value
+              .revokeEnrollmentsByOwnerSubject(EnvironmentAuth.CLOUD_CONNECT_SUBJECT, revokedAt)
+              .pipe(Effect.ignore);
+          }
           return { ok: true, endpointRuntimeStatus } satisfies EnvironmentCloudRelayConfigResult;
         }),
       );

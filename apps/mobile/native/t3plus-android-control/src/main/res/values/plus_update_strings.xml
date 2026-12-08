@@ -6,4 +6,10 @@
     <string name="plus_update_auto_blocker">Auto Blocker settings</string>
     <string name="plus_update_install">Install update</string>
     <string name="lite_update_ready">T3 Lite update ready</string>
+    <string name="plus_ota_downloaded">T3Code+ update downloaded</string>
+    <string name="plus_ota_downloaded_body">Verified and staged. Applies the next time T3Code+ starts.</string>
+    <string name="lite_ota_downloaded">T3 Lite update downloaded</string>
+    <string name="lite_ota_downloaded_body">Verified and staged. Applies the next time T3 Lite starts.</string>
+    <string name="lite_ota_open_plus">T3 Lite update waiting</string>
+    <string name="lite_ota_open_plus_body">Open T3Code+ to finish delivering the signed T3 Lite update.</string>
 </resources>

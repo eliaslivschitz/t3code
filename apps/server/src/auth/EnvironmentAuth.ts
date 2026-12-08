@@ -52,6 +52,7 @@ import { DESKTOP_RENDERER_ORIGINS } from "../httpCors.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as AndroidUpdateMailboxRepository from "../persistence/AndroidUpdateMailboxRepository.ts";
 import {
   MCP_APPROVAL_SUBJECT_PREFIX,
   PEER_LINK_PAIRING_SUBJECT_PREFIX,
@@ -828,6 +829,9 @@ export const make = Effect.gen(function* () {
   const descriptor = yield* policy.getDescriptor();
   const config = yield* ServerConfig.ServerConfig;
   const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
+  const mailboxRepoOpt = yield* Effect.serviceOption(
+    AndroidUpdateMailboxRepository.AndroidUpdateMailboxRepository,
+  );
   const devAuth = resolveReusableDevAuth(config);
 
   const authenticateToken = (
@@ -1366,6 +1370,12 @@ export const make = Effect.gen(function* () {
       const revokedSessions = yield* sessions
         .revokeByProofKey(proofKeyThumbprint)
         .pipe(Effect.mapError((cause) => new ServerAuthSessionRevocationError({ cause })));
+      if (Option.isSome(mailboxRepoOpt)) {
+        const revokedAt = DateTime.formatIso(yield* DateTime.now);
+        yield* mailboxRepoOpt.value
+          .revokeEnrollmentsByConnectProofKey(proofKeyThumbprint, revokedAt)
+          .pipe(Effect.ignore);
+      }
       return removed || revokedSessions > 0;
     }).pipe(connectTrustLock.withPermits(1));
   });
@@ -1529,6 +1539,12 @@ export const make = Effect.gen(function* () {
         yield* bootstrapCredentials
           .revokeConnectDevicesExcept(Option.getOrNull(currentProofKey))
           .pipe(Effect.mapError((cause) => new ServerAuthConnectDevicesError({ cause })));
+        if (Option.isSome(mailboxRepoOpt)) {
+          const revokedAt = DateTime.formatIso(yield* DateTime.now);
+          yield* mailboxRepoOpt.value
+            .revokeEnrollmentsExceptConnectProofKey(Option.getOrNull(currentProofKey), revokedAt)
+            .pipe(Effect.ignore);
+        }
         return yield* revokeOtherSessionsExcept(currentSessionId);
       }).pipe(
         // Counted last, after unspent links and session rows are gone, so whatever reads the

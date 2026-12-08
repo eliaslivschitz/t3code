@@ -12,16 +12,22 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import {
   getAndroidBridgeSnapshot,
   reconnectAndroidBridge,
+  setAndroidBridgeBackgroundUpdatesEnabled,
   subscribeAndroidBridgeState,
 } from "../../connection/android-bridge";
 import {
   ANDROID_BRIDGE_CAPABILITIES,
   dispatchAndroidBridge,
   getAndroidControlStatus,
+  getAndroidMailboxStatus,
   isAndroidControlAvailable,
+  isAndroidUpdateMailboxAvailable,
   openAndroidControlScreen,
+  openStagedAndroidUpdateInstaller,
   requestAndroidRole,
+  runAndroidMailboxSelfTest,
   type AndroidControlStatusSummary,
+  type AndroidMailboxStatusSummary,
 } from "../../lib/native/android-control";
 import { useEnvironments } from "../../state/environments";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -125,17 +131,23 @@ export function SettingsAndroidRouteScreen() {
     getAndroidBridgeSnapshot,
   );
   const [status, setStatus] = useState<AndroidControlStatusSummary | null>(null);
+  const [mailboxStatus, setMailboxStatus] = useState<AndroidMailboxStatusSummary | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const mailboxSupported = isAndroidUpdateMailboxAvailable();
 
   const refreshStatus = useCallback(async () => {
     if (!available) return;
     try {
-      const next = await getAndroidControlStatus();
+      const [next, nextMailbox] = await Promise.all([
+        getAndroidControlStatus(),
+        mailboxSupported ? getAndroidMailboxStatus().catch(() => null) : Promise.resolve(null),
+      ]);
       setStatus(next);
+      if (nextMailbox) setMailboxStatus(nextMailbox);
     } catch {
       // Ignore transient native read failures; next focus refreshes.
     }
-  }, [available]);
+  }, [available, mailboxSupported]);
 
   useFocusEffect(
     useCallback(() => {
@@ -209,6 +221,52 @@ export function SettingsAndroidRouteScreen() {
     await requestAndroidRole("home").finally(refreshAfterAction);
   }
 
+  async function handleToggleBackgroundUpdates() {
+    const nextEnabled = !(mailboxStatus?.enabled ?? true);
+    setBusyKey("mailbox:toggle");
+    await setAndroidBridgeBackgroundUpdatesEnabled(nextEnabled).finally(refreshAfterAction);
+  }
+
+  async function handleRunMailboxSelfTest() {
+    setBusyKey("mailbox:selftest");
+    try {
+      const result = await runAndroidMailboxSelfTest(null);
+      if (result) setMailboxStatus(result);
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleOpenStagedInstaller(target: "plus" | "lite") {
+    setBusyKey(`mailbox:install:${target}`);
+    await openStagedAndroidUpdateInstaller(target).finally(refreshAfterAction);
+  }
+
+  const mailboxEnabled = mailboxStatus?.enabled ?? true;
+  const mailboxRestricted =
+    Boolean(mailboxStatus?.backgroundRestricted) ||
+    mailboxStatus?.ignoringBatteryOptimizations === false ||
+    mailboxStatus?.appStandbyBucketLabel === "rare" ||
+    mailboxStatus?.appStandbyBucketLabel === "restricted";
+
+  const mailboxSelfTestDetail =
+    mailboxStatus?.nativePingOk === true
+      ? gt`Passed`
+      : mailboxStatus?.nativePingOk === false
+        ? gt`Failed`
+        : undefined;
+
+  const mailboxSelfTestDescription =
+    mailboxStatus?.nativePing?.error ??
+    mailboxStatus?.selfTestError ??
+    (mailboxStatus?.nativePingOk
+      ? gt`Native DPoP auth verified · WorkManager ${{ workState: mailboxStatus.periodicWorkState }} · standby ${{ standbyBucket: mailboxStatus.appStandbyBucketLabel }}`
+      : gt`Test native T3 Connect DPoP auth and WorkManager background sync without JS`);
+
+  const mailboxStatusDescription = mailboxStatus
+    ? gt`${{ count: mailboxStatus.enrolledCount }} enrolled · WorkManager ${{ workState: mailboxStatus.periodicWorkState }} · standby ${{ standbyBucket: mailboxStatus.appStandbyBucketLabel }}`
+    : gt`Download signed APK and OTA updates in the background and resume after reconnect`;
+
   return (
     <SettingsScreen title={gt`Android integration`}>
       <ScrollView
@@ -240,6 +298,67 @@ export function SettingsAndroidRouteScreen() {
             onPress={() => reconnectAndroidBridge()}
           />
         </SettingsSection>
+
+        {mailboxSupported ? (
+          <SettingsSection
+            title={gt`Background updates`}
+            footer={gt`WorkManager runs best-effort under Android Doze. Force-stopping Plus requires reopening once, and APK installs always require your confirmation in Android.`}
+          >
+            <ListActionRow
+              icon="arrow.down.circle"
+              label={gt`Background update delivery`}
+              description={mailboxStatusDescription}
+              detail={mailboxEnabled ? gt`On` : gt`Off`}
+              loading={busyKey === "mailbox:toggle"}
+              onPress={() => {
+                void handleToggleBackgroundUpdates();
+              }}
+            />
+            {mailboxRestricted ? (
+              <ListActionRow
+                icon="bolt.circle"
+                label={gt`Unrestricted battery recommended`}
+                description={gt`Samsung Sleeping Apps or battery restrictions can pause WorkManager delivery`}
+                detail={gt`Settings`}
+                loading={busyKey === "special:batteryUnrestricted"}
+                onPress={() => {
+                  void handleRequestSpecial("batteryUnrestricted");
+                }}
+              />
+            ) : null}
+            {(mailboxStatus?.stagedApks ?? []).map((staged) => (
+              <ListActionRow
+                key={`${staged.target}:${staged.jobId}`}
+                icon="tray.and.arrow.down"
+                label={
+                  staged.target === "lite"
+                    ? gt`Install staged T3 Lite update`
+                    : gt`Install staged T3Code+ update`
+                }
+                description={
+                  staged.notificationsDisabled
+                    ? gt`Verified and ready. Notifications are off, so tap here to open the Android installer.`
+                    : gt`Verified and ready (${{ version: staged.versionName ?? String(staged.versionCode) }}). Tap to review in Android installer.`
+                }
+                detail={gt`Install`}
+                loading={busyKey === `mailbox:install:${staged.target}`}
+                onPress={() => {
+                  void handleOpenStagedInstaller(staged.target);
+                }}
+              />
+            ))}
+            <ListActionRow
+              icon="checkmark.circle"
+              label={gt`Run background update self-test`}
+              description={mailboxSelfTestDescription}
+              detail={mailboxSelfTestDetail}
+              loading={busyKey === "mailbox:selftest"}
+              onPress={() => {
+                void handleRunMailboxSelfTest();
+              }}
+            />
+          </SettingsSection>
+        ) : null}
 
         <SettingsSection
           title={gt`Special access`}

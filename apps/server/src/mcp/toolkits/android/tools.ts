@@ -178,6 +178,18 @@ const AndroidPushFileTool = Tool.make("android_push_file", {
       sha256: Schema.String,
     }),
     Schema.Struct({
+      queued: Schema.Literal(true),
+      jobId: Schema.String,
+      enrollmentId: Schema.String,
+      clientId: Schema.String,
+      artifactKind: Schema.Literals(["apk", "t3update"]),
+      target: Schema.Literals(["plus", "lite"]),
+      size: Schema.Number,
+      sha256: Schema.String,
+      expiresAt: Schema.String,
+      deduplicated: Schema.Boolean,
+    }),
+    Schema.Struct({
       phonePath: Schema.String,
       size: Schema.Number,
       sha256: Schema.String,

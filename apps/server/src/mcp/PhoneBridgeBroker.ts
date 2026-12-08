@@ -64,6 +64,7 @@ export class PhoneBridgeBroker extends Context.Service<
     readonly invoke: (input: PhoneBridgeInvokeInput) => Effect.Effect<unknown, PhoneBridgeError>;
     readonly offerFile: (
       localPath: string,
+      options?: { readonly ttlMs?: number | undefined; readonly fileName?: string | undefined },
     ) => Effect.Effect<PhoneBridgeFileOffer, PhoneBridgeError>;
     readonly consumeFileOffer: (
       token: string,
@@ -347,7 +348,7 @@ const make = Effect.gen(function* PhoneBridgeBrokerMake() {
 
   const offerFile: PhoneBridgeBroker["Service"]["offerFile"] = Effect.fn(
     "PhoneBridgeBroker.offerFile",
-  )(function* (localPath) {
+  )(function* (localPath, options) {
     const resolvedPath = NodePath.resolve(localPath);
     const { size, sha256 } = yield* Effect.tryPromise({
       try: () => sha256File(resolvedPath),
@@ -366,13 +367,17 @@ const make = Effect.gen(function* PhoneBridgeBrokerMake() {
       });
     }
     const token = NodeCrypto.randomBytes(32).toString("base64url");
+    const ttlMs = Math.min(
+      Math.max(options?.ttlMs ?? FILE_OFFER_TTL_MS, 10_000),
+      FILE_OFFER_TTL_MS,
+    );
     const offer: PhoneBridgeFileOffer = {
       token,
       localPath: resolvedPath,
-      fileName: NodePath.basename(resolvedPath),
+      fileName: options?.fileName?.trim() || NodePath.basename(resolvedPath),
       size,
       sha256,
-      expiresAt: now + FILE_OFFER_TTL_MS,
+      expiresAt: now + ttlMs,
     };
     fileOffers.set(token, offer);
     return offer;
