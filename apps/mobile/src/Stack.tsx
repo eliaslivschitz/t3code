@@ -118,6 +118,7 @@ import {
   SettingsMcpServersRouteScreen,
 } from "./features/settings/SettingsMcpServersRouteScreen";
 import { SettingsAuthRouteScreen } from "./features/settings/SettingsAuthRouteScreen";
+import { SettingsMemoryRouteScreen } from "./features/settings/SettingsMemoryRouteScreen";
 import { SettingsMemoryService } from "./features/settings/SettingsMemoryService";
 import { SettingsEnvironmentDetailRouteScreen } from "./features/settings/SettingsEnvironmentDetailRouteScreen";
 import {
@@ -187,7 +188,8 @@ const { title: _compactBrandTitle, ...compactBrandHeaderOptions } = getCompactBr
 const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   Settings: msg("Settings"),
   SettingsEnvironments: msg("Environments"),
-  SettingsMemoryService: msg("Settings"),
+  SettingsMemory: msg("Memory"),
+  SettingsMemoryService: msg("Memory"),
   SettingsEnvironmentDetail: msg("Environment"),
   SettingsEnvironmentNewThreads: msg("Threads"),
   SettingsEnvironmentSourceControl: msg("Source control & issues"),
@@ -215,7 +217,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsLanguage: msg("Language"),
   SettingsProjectOverview: msg("Projects"),
   SettingsKeyboard: msg("Keyboard"),
-  SettingsGeminiLive: msg("Voice"),
+  SettingsGeminiLive: msg("Live voice"),
   SettingsVoice: msg("Dictation"),
   SettingsAndroid: msg("Android integration"),
   SettingsFollowUp: msg({ context: "noun, settings page title" })`Chat`,
@@ -272,6 +274,11 @@ const SETTINGS_SCREENS = {
   SettingsEnvironments: createNativeStackScreen({
     screen: SettingsEnvironmentsRouteScreen,
     linking: "settings/environments",
+    options: settingsPage(),
+  }),
+  SettingsMemory: createNativeStackScreen({
+    screen: SettingsMemoryRouteScreen,
+    linking: "settings/memory",
     options: settingsPage(),
   }),
   SettingsMemoryService: createNativeStackScreen({

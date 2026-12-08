@@ -68,6 +68,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`hardware keyboard`,
   ],
   SettingsGeminiLive: [
+    msg("Live voice"),
     msg("Gemini Live"),
     msg("ChatGPT Live"),
     msg("Voice"),
@@ -79,6 +80,7 @@ const SETTINGS_SEARCH_TERMS = {
   SettingsMagicComposer: [
     msg({ context: "settings search keyword" })`magic composer`,
     msg({ context: "settings search keyword" })`top git`,
+    msg({ context: "settings search keyword" })`pull requests view`,
     msg({ context: "settings search keyword" })`routing history`,
     msg({ context: "settings search keyword" })`decision engine`,
     msg({ context: "settings search keyword" })`multi-topic split`,
@@ -111,6 +113,15 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`recurring`,
     msg({ context: "settings search keyword" })`webhook`,
   ],
+  SettingsMemory: [
+    msg({ context: "settings search keyword" })`memory`,
+    msg({ context: "settings search keyword" })`continuity`,
+    msg({ context: "settings search keyword" })`automatic continuity memory`,
+    msg({ context: "settings search keyword" })`extraction model`,
+    "honcho",
+    "lobu",
+    "dream",
+  ],
   SettingsMcpServers: [
     "mcp",
     msg({ context: "settings search keyword" })`tools`,
@@ -118,6 +129,10 @@ const SETTINGS_SEARCH_TERMS = {
     "http",
     "stdio",
     "oauth",
+    "openwa",
+    "whatsapp",
+    "honcho",
+    "lobu",
   ],
   SettingsProjectOverview: [
     msg({ context: "settings search keyword" })`project`,

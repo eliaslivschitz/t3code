@@ -193,14 +193,12 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const query = useWorkspaceTabsSelector((state) => state.tabs.settings.query) ?? "";
   const overflowRows = useOverflowRows();
   const indexSections = useSettingsIndexSections();
-  const androidIntegrationSection = useAndroidIntegrationSection();
+  const androidIntegrationRow = useAndroidIntegrationRow();
+  const connectionRows = androidIntegrationRow
+    ? [...props.connections, androidIntegrationRow]
+    : props.connections;
   const sections = filterSettingsSections(
-    [
-      { rows: overflowRows },
-      { title: gt`Connections`, rows: props.connections },
-      ...indexSections,
-      ...(androidIntegrationSection ? [androidIntegrationSection] : []),
-    ],
+    [{ rows: overflowRows }, { title: gt`Connections`, rows: connectionRows }, ...indexSections],
     query,
     m,
   );
@@ -277,20 +275,21 @@ function useSettingsIndexSections(): SettingsListSection[] {
         page("SettingsAppearance", "paintbrush", gt`Appearance`),
         page("SettingsThreadRows", "text.alignleft", gt`Thread rows`),
         page("SettingsFollowUp", "bubble.left.and.bubble.right", gt`Chat`),
-        serverPage("SettingsMagicComposer", "bolt.circle", gt`Magic Composer`),
         ...(navigationCustomizationAvailable()
           ? [page("SettingsNavigation", "line.3.horizontal", gt`Navigation tabs`)]
           : []),
         page("SettingsKeyboard", "keyboard", gt`Keyboard`),
         page("SettingsVoice", "mic", gt`Dictation`),
-        page("SettingsGeminiLive", "phone", gt`Voice`),
+        page("SettingsGeminiLive", "phone", gt`Live voice`),
       ],
     },
     {
       title: gt`Agents`,
       rows: [
         serverPage("SettingsProviderAccounts", "person.crop.circle", gt`Providers`),
+        serverPage("SettingsMemory", "brain", gt`Memory`),
         serverPage("SettingsMcpServers", "wrench.and.screwdriver", gt`MCP servers`),
+        serverPage("SettingsMagicComposer", "bolt.circle", gt`Magic Composer`),
         serverPage("SettingsThreads", "text.bubble", gt`Threads`),
         page("SettingsScheduledTasks", "clock", gt`Scheduled tasks`),
       ],
@@ -323,7 +322,7 @@ function useSettingsIndexSections(): SettingsListSection[] {
   ];
 }
 
-function useAndroidIntegrationSection(): SettingsListSection | null {
+function useAndroidIntegrationRow(): SettingsListRow | null {
   const gt = useGT();
   const available = isAndroidControlAvailable();
   const [status, setStatus] = useState<AndroidControlStatusSummary | null>(null);
@@ -366,15 +365,11 @@ function useAndroidIntegrationSection(): SettingsListSection | null {
         : gt`${{ count: bridgeConnectedCount }} environments live`;
 
   return {
-    rows: [
-      {
-        id: "SettingsAndroid",
-        icon: "bolt.circle",
-        label: gt`Android integration`,
-        value: [bridgeSubtitle, permsSubtitle].filter(Boolean).join(" · "),
-        target: "SettingsAndroid",
-      },
-    ],
+    id: "SettingsAndroid",
+    icon: "iphone",
+    label: gt`Android integration`,
+    value: [bridgeSubtitle, permsSubtitle].filter(Boolean).join(" · "),
+    target: "SettingsAndroid",
   };
 }
 

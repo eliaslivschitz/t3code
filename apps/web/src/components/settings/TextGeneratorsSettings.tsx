@@ -254,6 +254,10 @@ const TASKS = [
     label: msg("Commit messages, pull requests, and branch names"),
   },
   { key: "speechPostProcessingModelSelection", label: msg("Voice transcript cleanup") },
+  {
+    key: "continuityMemoryExtractionModelSelection",
+    label: msg("Continuity memory extraction"),
+  },
 ] as const;
 
 /**

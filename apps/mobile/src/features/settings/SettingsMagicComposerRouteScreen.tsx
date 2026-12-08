@@ -563,12 +563,6 @@ export function SettingsMagicComposerRouteScreen() {
               void saveTopGitPatch({ magicComposer: { splitWorktrees } })
             }
           />
-          <SettingsSwitchRow
-            label={gt`Top Git personal view`}
-            value={topGitSettings.personalView}
-            disabled={!canWriteSettings || saving}
-            onValueChange={(personalView) => void saveTopGitPatch({ personalView })}
-          />
           <ListRow
             label={gt`Routing instructions`}
             detail={magicComposer.instructions.trim() ? gt`Set` : gt`None`}
@@ -578,6 +572,18 @@ export function SettingsMagicComposerRouteScreen() {
               setInstructionsDraft(magicComposer.instructions);
               setPanel("instructions");
             }}
+          />
+        </SettingsSection>
+
+        <SettingsSection
+          title={gt`Top Git`}
+          footer={gt`Use Top Git as your default Pull Requests view and keep git actions local-first on this server.`}
+        >
+          <SettingsSwitchRow
+            label={gt`Top Git personal view`}
+            value={topGitSettings.personalView}
+            disabled={!canWriteSettings || saving}
+            onValueChange={(personalView) => void saveTopGitPatch({ personalView })}
           />
         </SettingsSection>
 

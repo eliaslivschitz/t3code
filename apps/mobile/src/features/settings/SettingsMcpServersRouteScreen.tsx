@@ -247,8 +247,12 @@ function EnvironmentMcpSection({
               : availability === "on-demand"
                 ? gt`On demand`
                 : gt`Off`;
+          const isMemoryEngine = row.name === "honcho" || row.name === "lobu";
+          const isOpenWaProject = projectId !== null && row.name === "openwa";
           const detailParts = [
             transportLabel,
+            isMemoryEngine ? gt`Memory` : null,
+            isOpenWaProject ? gt`WhatsApp` : null,
             row.source === "project"
               ? gt`Project`
               : row.source === "overridden"
@@ -529,6 +533,21 @@ export function SettingsMcpServerDetailRouteScreen({
           </Text>
         ) : (
           <>
+            {serverName === "honcho" || serverName === "lobu" ? (
+              <SettingsSection title={gt`Memory`}>
+                <ListActionRow
+                  icon="brain"
+                  label={gt`Open in Memory`}
+                  description={gt`Inspect workspace memory records and continuity settings.`}
+                  onPress={() =>
+                    navigation.navigate("SettingsMemoryService", {
+                      environmentId,
+                      service: serverName,
+                    })
+                  }
+                />
+              </SettingsSection>
+            ) : null}
             <SettingsSection title={gt`Availability`}>
               {(
                 [

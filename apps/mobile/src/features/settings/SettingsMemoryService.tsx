@@ -1,24 +1,26 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { buildEnvironmentMcpServerAvailabilityPatch } from "@t3tools/client-runtime/mcp-servers";
 import {
   AuthProvidersManageScope,
   isManagedSettingPath,
+  resolveMcpServerAvailability,
   type EnvironmentId,
-  type McpServerConfig,
+  type McpServerAvailabilityMode,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
-import { useEnvironmentQuery } from "../../state/query";
+
 import { AppText } from "../../components/ui/AppText";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
-import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 
 type Service = "lobu" | "honcho";
 
@@ -32,83 +34,110 @@ export function SettingsMemoryService({
   const entry =
     service === "honcho" || service === "lobu" ? config?.settings.mcpServers?.[service] : undefined;
   const allowed = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const availability = entry ? resolveMcpServerAvailability(entry) : "off";
   const overview = useEnvironmentQuery(
-    allowed && (entry?.enabled || entry?.onDemand)
+    allowed && entry && availability !== "off"
       ? serverEnvironment.memoryOverview({ environmentId, input: { service } })
       : null,
   );
   const [saving, setSaving] = useState(false);
   const update = useAtomCommand(serverEnvironment.updateSettings);
-  const save = async (next: McpServerConfig) => {
-    if (!allowed || saving) return;
+  const entryLocked =
+    isManagedSettingPath(config?.managedPolicy, "mcpServers") ||
+    isManagedSettingPath(config?.managedPolicy, `mcpServers.${service}`) ||
+    isManagedSettingPath(config?.managedPolicy, `mcpServers.${service}.enabled`);
+
+  const setAvailability = async (next: McpServerAvailabilityMode) => {
+    if (!allowed || saving || !entry || entryLocked) return;
     setSaving(true);
     try {
-      await update({ environmentId, input: { patch: { mcpServers: { [service]: next } } } });
+      await update({
+        environmentId,
+        input: {
+          patch: buildEnvironmentMcpServerAvailabilityPatch(service, entry, next),
+        },
+      });
     } finally {
       setSaving(false);
     }
   };
+
   const local =
     entry?.transport.type === "stdio" &&
     entry.transport.args.some((arg) =>
       arg.replaceAll("\\", "/").endsWith("/local-memory/start.mjs"),
     ) &&
     entry.transport.args.includes(service);
+
+  const availabilityOptions: ReadonlyArray<{
+    readonly mode: McpServerAvailabilityMode;
+    readonly label: string;
+    readonly description: string;
+  }> = [
+    {
+      mode: "always",
+      label: gt`Always`,
+      description: gt`Attach to every agent session automatically.`,
+    },
+    {
+      mode: "on-demand",
+      label: gt`On demand`,
+      description: gt`Let agents discover and call tools when needed.`,
+    },
+    {
+      mode: "off",
+      label: gt`Off`,
+      description: gt`Do not attach or allow on-demand calls.`,
+    },
+  ];
+
   return (
     <SettingsScreen title={service === "lobu" ? gt`Lobu` : gt`Honcho`}>
       <ScreenScrollView contentContainerClassName="gap-5 px-5 py-4">
         {entry ? (
           <>
-            <SettingsSection title="MCP">
-              <SettingsSwitchRow
-                label={gt`Enabled`}
-                value={entry.enabled}
-                disabled={
-                  !allowed ||
-                  saving ||
-                  isManagedSettingPath(config?.managedPolicy, `mcpServers.${service}.enabled`)
-                }
-                onValueChange={(enabled) => void save({ ...entry, enabled })}
-              />
-              <SettingsSwitchRow
-                label={gt`Automatic continuity memory`}
-                value={config?.settings.enableContinuityMemory === true}
-                disabled={
-                  !allowed ||
-                  saving ||
-                  isManagedSettingPath(config?.managedPolicy, "enableContinuityMemory")
-                }
-                onValueChange={(enableContinuityMemory) => {
-                  if (!allowed || saving) return;
-                  setSaving(true);
-                  void update({
-                    environmentId,
-                    input: { patch: { enableContinuityMemory } },
-                  }).finally(() => setSaving(false));
-                }}
-              />
+            <SettingsSection title={gt`Availability`}>
+              {availabilityOptions.map((option, index) => {
+                const selected = availability === option.mode;
+                return (
+                  <View
+                    key={option.mode}
+                    className={index > 0 ? "border-t border-border-subtle" : undefined}
+                  >
+                    <ListActionRow
+                      icon={selected ? "checkmark.circle.fill" : "circle"}
+                      label={option.label}
+                      description={option.description}
+                      disabled={!allowed || entryLocked || saving || selected}
+                      onPress={() => void setAvailability(option.mode)}
+                    />
+                  </View>
+                );
+              })}
             </SettingsSection>
-            {allowed && (entry.enabled || entry.onDemand) && (
+            {allowed && availability !== "off" ? (
               <SettingsSection title={gt`Workspace memory`}>
                 <View className="gap-3 px-4 py-3">
-                  {overview.error && <AppText>{overview.error}</AppText>}
+                  {overview.error ? <AppText>{overview.error}</AppText> : null}
                   {overview.data ? (
                     <>
                       <AppText>
                         {service === "lobu" ? gt`Memory records` : gt`Sessions`} ·{" "}
                         {overview.data.total.toLocaleString()}
                       </AppText>
-                      {overview.data.peers !== null && (
+                      {overview.data.peers !== null ? (
                         <AppText>
                           {gt`Participants`} · {overview.data.peers.toLocaleString()}
                         </AppText>
-                      )}
+                      ) : null}
                       <AppText className="font-t3-medium">
                         {service === "lobu"
                           ? gt`Recent memories`
                           : gt`Messages in the newest session`}
                       </AppText>
-                      {overview.data.recent.length === 0 && <AppText>{gt`No entries yet`}</AppText>}
+                      {overview.data.recent.length === 0 ? (
+                        <AppText>{gt`No entries yet`}</AppText>
+                      ) : null}
                       {overview.data.recent.map((row) => (
                         <View key={`${row.date ?? ""}:${row.detail ?? ""}:${row.title}`}>
                           <AppText>{row.title}</AppText>
@@ -130,8 +159,8 @@ export function SettingsMemoryService({
                   onPress={overview.refresh}
                 />
               </SettingsSection>
-            )}
-            {local && (
+            ) : null}
+            {local ? (
               <SettingsSection title={gt`Open in browser`}>
                 <ListActionRow
                   label={service === "lobu" ? gt`Lobu` : gt`Honcho API · Swagger UI`}
@@ -146,7 +175,7 @@ export function SettingsMemoryService({
                   }
                 />
               </SettingsSection>
-            )}
+            ) : null}
           </>
         ) : (
           <AppText>{gt`Unavailable`}</AppText>

@@ -25,6 +25,7 @@ import {
   parsePersistedServerObservabilitySettings,
   resolveReviewGuideModelSelection,
   resolveSourceControlWriterModelSelection,
+  resolveContinuityMemoryExtractionModelSelection,
   resolveSpeechPostProcessingModelSelection,
 } from "./serverSettings.ts";
 
@@ -1092,6 +1093,23 @@ describe("resolveSpeechPostProcessingModelSelection", () => {
     expect(
       applyServerSettingsPatch(pinned, { speechPostProcessingModelSelection: null })
         .speechPostProcessingModelSelection,
+    ).toBeNull();
+  });
+});
+
+describe("resolveContinuityMemoryExtractionModelSelection", () => {
+  it("follows the text generation model until a dedicated extraction model is set, and clears cleanly on null", () => {
+    const textGeneration = createModelSelection(ProviderInstanceId.make("codex"), "gpt-6-luna");
+    const dedicated = createModelSelection(ProviderInstanceId.make("claudeAgent"), "claude-haiku");
+    const base = { ...DEFAULT_SERVER_SETTINGS, textGenerationModelSelection: textGeneration };
+    expect(resolveContinuityMemoryExtractionModelSelection(base)).toBe(textGeneration);
+    const pinned = applyServerSettingsPatch(base, {
+      continuityMemoryExtractionModelSelection: dedicated,
+    });
+    expect(resolveContinuityMemoryExtractionModelSelection(pinned)).toEqual(dedicated);
+    expect(
+      applyServerSettingsPatch(pinned, { continuityMemoryExtractionModelSelection: null })
+        .continuityMemoryExtractionModelSelection,
     ).toBeNull();
   });
 });

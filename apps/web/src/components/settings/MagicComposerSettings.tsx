@@ -950,6 +950,20 @@ export function MagicComposerSettings() {
         <SettingsRow
           serverScoped
           settingKeys={["topGit"]}
+          {...searchableSetting("magic-composer-instructions")}
+          description={gt`Plain-English rules passed to the Decision Engine for every message.`}
+          control={null}
+        />
+        <MagicComposerInstructionsField
+          value={magicComposer.instructions}
+          onSave={(instructions) => updateMagicComposer({ instructions })}
+        />
+      </SettingsSection>
+
+      <SettingsSection id="magic-composer-top-git" title={gt`Top Git`}>
+        <SettingsRow
+          serverScoped
+          settingKeys={["topGit"]}
           {...searchableSetting("magic-composer-personal-view")}
           description={gt`Use Top Git as your default Pull Requests view and keep git actions local-first on this server.`}
           control={
@@ -961,18 +975,6 @@ export function MagicComposerSettings() {
               aria-label={gt`Top Git personal view`}
             />
           }
-        />
-
-        <SettingsRow
-          serverScoped
-          settingKeys={["topGit"]}
-          {...searchableSetting("magic-composer-instructions")}
-          description={gt`Plain-English rules passed to the Decision Engine for every message.`}
-          control={null}
-        />
-        <MagicComposerInstructionsField
-          value={magicComposer.instructions}
-          onSave={(instructions) => updateMagicComposer({ instructions })}
         />
       </SettingsSection>
 

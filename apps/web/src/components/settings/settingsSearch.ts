@@ -30,6 +30,7 @@ export type SettingsPath =
   | "/settings/keybindings"
   | "/settings/snap-shot"
   | "/settings/providers"
+  | "/settings/memory"
   | "/settings/mcp"
   | "/settings/threads"
   | "/settings/browser"
@@ -110,6 +111,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/keybindings": msg("Keybindings"),
   "/settings/snap-shot": msg("SnapShots"),
   "/settings/providers": msg("Providers"),
+  "/settings/memory": msg("Memory"),
   "/settings/mcp": msg("MCP servers"),
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
@@ -123,7 +125,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/maintenance": msg("Maintenance"),
   "/settings/labs": msg("Labs"),
   "/settings/about": msg("About"),
-  "/settings/gemini-live": msg("Voice"),
+  "/settings/gemini-live": msg("Live voice"),
   "/settings/voice": msg("Dictation"),
   "/settings/archived": msg("Archive"),
 };
@@ -150,7 +152,6 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/general",
       "/settings/appearance",
       "/settings/chat",
-      "/settings/magic-composer",
       "/settings/diffs",
       "/settings/keybindings",
       "/settings/voice",
@@ -162,7 +163,9 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     heading: msg("Agents"),
     paths: [
       "/settings/providers",
+      "/settings/memory",
       "/settings/mcp",
+      "/settings/magic-composer",
       "/settings/threads",
       "/settings/browser",
       "/settings/devices",
@@ -629,9 +632,10 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "gemini-live",
-    title: msg("Voice settings"),
+    title: msg("Live voice settings"),
     to: "/settings/gemini-live",
     searchTerms: [
+      msg("Live voice"),
       msg("ChatGPT Live"),
       msg("Gemini Live"),
       msg("Proactive vision"),
@@ -1665,10 +1669,38 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "continuity-memory",
+    title: msg("Continuity memory"),
+    to: "/settings/memory",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: [msg("automatic continuity memory recall preferences honcho lobu dream")],
+  },
+  {
+    id: "continuity-memory-extraction-model",
+    title: msg("Extraction model"),
+    to: "/settings/memory",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: [msg("continuity memory extraction model dedicated text generation")],
+  },
+  {
+    id: "memory-engines",
+    title: msg("Memory engines"),
+    to: "/settings/memory",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: [msg("honcho lobu memory engines workspace overview sessions records")],
+  },
+  {
     id: "mcp-servers",
     title: msg("MCP servers"),
     to: "/settings/mcp",
-    searchTerms: [msg("mcp tools servers http stdio oauth headers environment variables")],
+    searchTerms: [
+      msg(
+        "mcp tools servers http stdio oauth headers environment variables openwa whatsapp honcho lobu",
+      ),
+    ],
   },
   {
     id: "mcp-servers-add",
@@ -1717,6 +1749,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/snap-shot": null,
   "/settings/keybindings": null,
   "/settings/providers": null,
+  "/settings/memory": "environment",
   "/settings/mcp": null,
   "/settings/threads": null,
   "/settings/browser": null,

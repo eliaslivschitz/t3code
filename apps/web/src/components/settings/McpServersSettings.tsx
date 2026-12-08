@@ -28,6 +28,7 @@ import {
   ExternalLinkIcon,
   PlusIcon,
 } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { part, plural, T, useGT, Var } from "gt-react";
 
@@ -101,6 +102,7 @@ function EnvironmentMcpServers({
 }) {
   const setting = useSearchableSetting();
   const gt = useGT();
+  const navigate = useNavigate();
   const environmentId = environment.environmentId;
   const sessionState = useEnvironmentSessionState(environmentId);
   const providerAccess = classifyProviderEnvironmentAccess({
@@ -335,6 +337,8 @@ function EnvironmentMcpServers({
               const oauthConnected = oauthStatus?.connected === true;
               const oauthNeedsReauth = oauthStatus?.needsReauth === true;
               const settingsLink = resolveMcpServerSettingsLink(row.name, row.config);
+              const isMemoryEngine = row.name === "honcho" || row.name === "lobu";
+              const isOpenWaProject = projectId !== null && row.name === "openwa";
 
               return (
                 <SettingsRow
@@ -349,6 +353,16 @@ function EnvironmentMcpServers({
                       <Badge variant="outline" size="sm">
                         {isHttp ? "HTTP" : "stdio"}
                       </Badge>
+                      {isMemoryEngine ? (
+                        <Badge variant="secondary" size="sm">
+                          <T>Memory</T>
+                        </Badge>
+                      ) : null}
+                      {isOpenWaProject ? (
+                        <Badge variant="secondary" size="sm">
+                          <T>WhatsApp</T>
+                        </Badge>
+                      ) : null}
                       {availability === "on-demand" ? (
                         <Badge variant="secondary" size="sm">
                           <T>On demand</T>
@@ -383,10 +397,24 @@ function EnvironmentMcpServers({
                           <T>· Settings page</T>
                         </span>
                       ) : null}
+                      {isOpenWaProject ? (
+                        <span className="shrink-0 text-xs text-muted-foreground">
+                          <T>· Configured in project dashboard</T>
+                        </span>
+                      ) : null}
                     </span>
                   }
                   control={
                     <div className="flex items-center gap-2">
+                      {isMemoryEngine ? (
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          onClick={() => void navigate({ to: "/settings/memory" })}
+                        >
+                          <T>Memory</T>
+                        </Button>
+                      ) : null}
                       <Select
                         value={availability}
                         disabled={!canToggleRow}
