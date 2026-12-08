@@ -20,4 +20,6 @@ The release thread reconciles the requested changes into committed local `main` 
 
 For each release, record source SHA, app/package, Android version code, signing certificate fingerprint, runtime version and update ID for OTA, and artifact SHA-256. Do not reuse an APK version code for different content for the same package. Confirm delivered, installed, and OTA activated as separate states. Use `android_devices` then `android_push_file` with the current Fold 8 clientId when delivery to Elias is requested.
 
-For the initial consolidation only, verify full-height WhatsApp conversations, return to the bottom dock, Gemini Live, and update support. Once Elias confirms that baseline, delete this paragraph. For later releases, verify what changed and investigate any reported regression.
+Verify what each release changed and investigate any reported regression.
+
+Consolidation baseline checklist (2026-12-04, pending owner confirmation): full-height WhatsApp conversations, return to the bottom dock, Gemini Live, and update support.

@@ -48,7 +48,7 @@ Of note: Most T3 Code contributions will come from T3 Code itself, often control
 ## The three ways to hurt yourself
 
 1. **Killing by pattern.** Never `pkill -f`, `pgrep | kill`, or `kill` a PID you found by matching a name, path, or worktree string. Your own agent process has this worktree's path in its argv, and this machine runs several other dev servers at once. Kill only a PID you captured at spawn, or the owner of your port from `ss -H -ltnp` after confirming `/proc/<pid>/cwd` is your worktree.
-2. **Writing to the live install.** `~/.t3/userdata` is the developer's real T3 Code database, in use while you work. Reading or copying from it is fine. Never start a server against it (agents never set `T3CODE_DEV_SHARED_HOME`), never open it read-write, never clean it up.
+2. **Writing to the live install.** `~/.t3/userdata` is the developer's real T3 Code database, in use while you work. Reading or copying from it is fine. Never start a server against it, never open it read-write, never clean it up.
 3. **Baking in origins.** Never set `VITE_HTTP_URL` or `VITE_WS_URL` for dev. Dev is single-origin and Vite proxies `/api`, `/ws`, `/oauth`, and `/.well-known`. Setting them bakes localhost into the bundle and silently breaks every remote browser.
 
 ## Hit every surface
@@ -56,7 +56,7 @@ Of note: Most T3 Code contributions will come from T3 Code itself, often control
 The most common defect in this repo is a change that works on the path you tested and is missing everywhere else. Before calling frontend work done, walk this list and say which entries applied:
 
 - **Entry points.** Chat view, Settings, command palette, and keybindings. Fixing one is not fixing the feature.
-- **Clients.** New user-facing features ship on Web/Desktop AND Mobile in the same change by default. Shared protocol, state, and encoding logic lives in `packages/client-runtime`; native Kotlin/Swift code is in scope (not a reason to defer mobile). Prefer shared bundled DOM WebViews (`project-dashboard-dom`, `openwa-personal.html`) for content-heavy read/embedded views and native views for composer, voice, camera, and gestures. Skipping mobile on a change requires a `// desktop-only: <reason>` annotation (10+ chars), enforced diff-scoped by `vp run check:changed` (pre-existing upstream differences are not flagged).
+- **Clients.** Web, desktop (Electron shell/IPC), and mobile (React Native). Shared logic lives in `packages/client-runtime`.
 - **Providers.** Every provider adapter needs a decision, even if the decision is "not supported here".
 - **Agents.** Capabilities a user triggers should be service methods reachable by MCP tools and scheduled tasks, not inline handler code.
 - **Contracts.** Wire changes go in `packages/contracts` so server, web, mobile, and desktop follow.
@@ -74,10 +74,6 @@ See [00_development.md](docs/operations/00_development.md) for setup, ports, see
 - **Sharing (`vp run dev --share`):** Wait for `pairingUrl:` and hand the full URL to the user. Never wire `tailscale serve` by hand, open the URL yourself, or consume the user's one-time pairing link. Mint another with `node apps/server/src/bin.ts pair` if needed.
 - **Test data:** Always copy in (never symlink) and refresh `statev2.sqlite`, not `state.sqlite`. Bring `secrets` / `settings.json` only if the flow under test needs them.
 - **Extra checkouts:** Put `git worktree add` next to this worktree, not in `/tmp`, and remove it when done.
-
-## Personal Android releases (fork)
-
-Read [personal-android.md](docs/operations/personal-android.md) before any personal T3Code+ or T3 Lite Android release work; requests go only to [its intake thread](t3-thread://v2/db0adc8a-8db5-4f33-a9f2-4d5a8a6845e6/mcp:launch:ce0609857a22ed79f3ba196fdbaa9068879802d8da941cacb59cca69d89738ba).
 
 ## Verifying
 
@@ -159,3 +155,10 @@ Read the matching doc before changing code in that area; code review enforces th
 - No continuously repainting animations; they peg the GPU on high-refresh displays.
 - Security matters, but do not over-index on dev-mode or maintainer-only features. Read [SECURITY.md](SECURITY.md) before auditing or triaging reports.
 - If a rule here fights the task in front of you, say so loudly and get a human sign-off before breaking it.
+
+## Fork notes
+
+- Agents never set `T3CODE_DEV_SHARED_HOME`: it runs dev on `~/.t3/userdata`, the live install.
+- New user-facing features ship on Web/Desktop and Mobile in the same change by default. Native Kotlin/Swift code is in scope, not a reason to defer mobile. Prefer shared bundled DOM WebViews (`project-dashboard-dom`, `openwa-personal.html`) for content-heavy read or embedded views, and native views for composer, voice, camera, and gestures.
+- Skipping mobile on a change needs a `// desktop-only: <reason>` annotation (10+ chars). `vp run check:changed` enforces it on the diff only, so pre-existing upstream differences are not flagged.
+- Read [personal-android.md](docs/operations/personal-android.md) before any personal T3Code+ or T3 Lite Android release work; requests go only to [its intake thread](t3-thread://v2/db0adc8a-8db5-4f33-a9f2-4d5a8a6845e6/mcp:launch:ce0609857a22ed79f3ba196fdbaa9068879802d8da941cacb59cca69d89738ba).
