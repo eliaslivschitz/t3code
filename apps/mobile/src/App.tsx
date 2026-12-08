@@ -257,7 +257,7 @@ const appServiceDisposers = [
   startIncomingShareInbox(),
   installAgentNotificationNavigation(linkToAppPath),
   installAppShortcuts(linkToAppPath),
-  ...(Constants.expoConfig?.extra?.appVariant === "plus" ? [] : [installAppUpdateChecks()]),
+  installAppUpdateChecks(),
   ...(Constants.expoConfig?.extra?.appVariant === "plus" ? [installLitePairHost()] : []),
   installShowcaseCapture(rootPathnameFromState),
 ];

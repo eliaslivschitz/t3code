@@ -93,6 +93,7 @@ interface Deferred {
 }
 
 const HIDDEN_UPDATE_TAP_COUNT = 5;
+const SILENT_PLUS_UPDATE_CHANNEL = "plus-ota-dev";
 const UPDATE_CHECK_UNAVAILABLE_ERROR_CODES = new Set([
   "ERR_NOT_AVAILABLE_IN_DEV_CLIENT",
   "ERR_UPDATES_DISABLED",
@@ -102,6 +103,10 @@ let appUpdateCheckInFlight: AppUpdateCheckInFlight | undefined;
 export function isAppUpdateCheckAvailable(
   client: Pick<AppUpdateClient, "isEnabled" | "channel"> = Updates,
 ) {
+  return canCheckForAppUpdate(client) && client.channel !== SILENT_PLUS_UPDATE_CHANNEL;
+}
+
+function canCheckForAppUpdate(client: Pick<AppUpdateClient, "isEnabled" | "channel">) {
   // Private channels expose an archive only while their native import is awaiting Expo.
   return (
     client.isEnabled &&
@@ -130,7 +135,10 @@ export function registerHiddenUpdateTap(count: number): {
 
 export async function runAppUpdateCheck(options: AppUpdateCheckOptions = {}): Promise<void> {
   const client = options.client ?? Updates;
-  if (!isAppUpdateCheckAvailable(client)) return;
+  if (!canCheckForAppUpdate(client)) return;
+  if (client.channel === SILENT_PLUS_UPDATE_CHANNEL) {
+    options = { ...options, applyMode: undefined };
+  }
 
   if (appUpdateCheckInFlight) {
     await observeAppUpdateCheck(appUpdateCheckInFlight, options);
@@ -263,6 +271,12 @@ async function performAppUpdateCheck(
   // isNew is always false for a rollback, so it cannot be the sole gate.
   if (!fetched.value.isNew && !fetched.value.isRollBackToEmbedded) {
     setState("current");
+    return;
+  }
+
+  if (client.channel === SILENT_PLUS_UPDATE_CHANNEL) {
+    // Expo persists the downloaded update (or rollback) for the next cold launch.
+    setState("ready");
     return;
   }
 
@@ -528,8 +542,10 @@ export function installAppUpdateChecks(
   client: AppUpdateClient = Updates,
   deferral: AppUpdateDeferral = appUpdateDeferral,
 ): () => void {
-  if (!isAppUpdateCheckAvailable(client)) return () => undefined;
-  void runAppUpdateCheck({ client, deferral });
+  if (!canCheckForAppUpdate(client)) return () => undefined;
+  let awaitingFirstActive =
+    client.channel === SILENT_PLUS_UPDATE_CHANNEL && AppState.currentState !== "active";
+  if (!awaitingFirstActive) void runAppUpdateCheck({ client, deferral });
   let backgroundedAtMs: number | null = null;
   const subscription = AppState.addEventListener("change", (state) => {
     if (state === "background") {
@@ -543,7 +559,10 @@ export function installAppUpdateChecks(
       deferral.pendingInstall,
     );
     backgroundedAtMs = null;
-    if (shouldCheck) void runAppUpdateCheck({ client, deferral });
+    if (awaitingFirstActive || shouldCheck) {
+      awaitingFirstActive = false;
+      void runAppUpdateCheck({ client, deferral });
+    }
   });
   return () => subscription.remove();
 }

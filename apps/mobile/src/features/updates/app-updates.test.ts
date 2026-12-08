@@ -78,6 +78,39 @@ function makeAvailableUpdateClient(overrides: Partial<AppUpdateClient> = {}): Ap
 }
 
 describe("runAppUpdateCheck", () => {
+  it.each(["update", "rollback", "offline"] as const)(
+    "leaves a Plus pilot %s to the next cold launch without arming a restart",
+    async (scenario) => {
+      const rollback = scenario === "rollback";
+      const client = makeUpdateClient({
+        channel: "plus-ota-dev",
+        checkForUpdateAsync: vi.fn(async () => ({
+          isAvailable: !rollback,
+          isRollBackToEmbedded: rollback,
+        })),
+        fetchUpdateAsync: vi.fn(async () => {
+          if (scenario === "offline") throw new Error("network disconnected");
+          return { isNew: !rollback, isRollBackToEmbedded: rollback };
+        }),
+      });
+      const { environment } = makeUpdateEnvironment();
+      const state = vi.fn();
+      const deferral = createAppUpdateDeferral();
+      await runAppUpdateCheck({
+        client,
+        environment,
+        deferral,
+        onStateChange: state,
+        applyMode: "immediate",
+      });
+      expect(state).toHaveBeenLastCalledWith(scenario === "offline" ? "idle" : "ready");
+      expect(client.reloadAsync).not.toHaveBeenCalled();
+      expect(environment.onNextBackground).not.toHaveBeenCalled();
+      expect(environment.onForegroundStay).not.toHaveBeenCalled();
+      expect(deferral.pendingInstall).toBe(false);
+    },
+  );
+
   it.each(["plus", "lite"])("leaves the native %s archive fetch in control", async (channel) => {
     const client = makeAvailableUpdateClient({ channel });
     const dispose = installAppUpdateChecks(client);
