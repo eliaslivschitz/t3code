@@ -1,0 +1,24 @@
+apply plugin: 'com.android.library'
+apply plugin: 'org.jetbrains.kotlin.android'
+
+group = 'com.t3tools.camera'
+version = '0.0.0'
+
+android {
+  namespace 'expo.modules.t3camera'
+  compileSdk rootProject.ext.compileSdkVersion
+
+  defaultConfig {
+    minSdkVersion rootProject.ext.minSdkVersion
+    targetSdkVersion rootProject.ext.targetSdkVersion
+  }
+}
+
+dependencies {
+  implementation project(':expo-modules-core')
+  implementation 'androidx.core:core-ktx:1.13.1'
+  implementation 'androidx.media3:media3-common:1.9.1'
+  implementation 'androidx.media3:media3-muxer:1.9.1'
+  implementation 'androidx.media3:media3-container:1.9.1'
+  testImplementation 'junit:junit:4.13.2'
+}

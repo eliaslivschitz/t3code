@@ -14,6 +14,7 @@ import {
   type WorkspaceAppsMenuAnchor,
 } from "./workspace-apps-menu";
 import type { WorkspaceTab } from "./workspace-tabs-state";
+import { nativeCamera } from "../../camera/nativeCamera";
 
 const SCREEN_MARGIN = 12;
 const ANCHOR_GAP = 6;
@@ -51,7 +52,11 @@ function WorkspaceAppsMenuPortal(
   };
 
   const actions = buildWorkspaceAppMenuActions({
-    labels: { projects: gt`Projects`, usage: gt`Usage limits` },
+    labels: {
+      projects: gt`Projects`,
+      usage: gt`Usage limits`,
+      camera: nativeCamera ? gt`Camera` : undefined,
+    },
     selectedTab: props.selectedTab,
     settingsOpen: props.settingsOpen,
   });

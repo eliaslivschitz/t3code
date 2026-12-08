@@ -38,7 +38,12 @@ import { useWorkspaceTabs } from "./WorkspaceTabsContext";
 import { FLOATING_TABS, floatingTabsMetrics } from "./floating-workspace-tabs";
 import { WorkspaceAppsMenu } from "./WorkspaceAppsMenu";
 import { useWorkspaceAppsMenuAnchor } from "./useWorkspaceAppsMenuAnchor";
-import { deriveWorkspaceTabAnchorRect, type WorkspaceAppId } from "./workspace-apps-menu";
+import {
+  deriveWorkspaceTabAnchorRect,
+  isWorkspaceRouteApp,
+  workspaceAppRoute,
+  type WorkspaceAppId,
+} from "./workspace-apps-menu";
 
 // Matches RAIL_WIDTH in the native rail.
 export const ANDROID_WORKSPACE_RAIL_WIDTH = 72;
@@ -161,15 +166,16 @@ export function AndroidWorkspaceNavigation(props: {
   };
 
   const handleSelectApp = (app: WorkspaceAppId) => {
-    if (app === "projects") {
+    if (isWorkspaceRouteApp(app)) {
+      const route = workspaceAppRoute(app);
       Keyboard.dismiss();
       if (root) {
         navigation.dispatch({
-          ...CommonActions.navigate("ProjectDirectory"),
+          ...CommonActions.navigate(route),
           target: root.key,
         });
       } else {
-        navigation.navigate("ProjectDirectory");
+        navigation.navigate(route);
       }
       return;
     }

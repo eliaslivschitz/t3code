@@ -1,0 +1,580 @@
+package expo.modules.t3camera
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CameraMetadata
+import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.TotalCaptureResult
+import android.hardware.camera2.params.MeteringRectangle
+import android.hardware.camera2.params.OutputConfiguration
+import android.hardware.camera2.params.SessionConfiguration
+import android.media.AudioManager
+import android.os.Environment
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.PowerManager
+import android.os.StatFs
+import android.os.SystemClock
+import android.util.Range
+import android.view.OrientationEventListener
+import android.view.Surface
+import kotlinx.coroutines.suspendCancellableCoroutine
+import org.json.JSONObject
+import java.util.concurrent.Executor
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+data class CameraControls(
+  val zoom: Float = 1f,
+  val ev: Int = 0,
+  val aeLocked: Boolean = false,
+  val manualIso: Int? = null,
+  val manualExposureNs: Long? = null,
+  val focusLocked: Boolean = false,
+  val focusDistance: Float? = null,
+  val awbMode: Int = CameraMetadata.CONTROL_AWB_MODE_AUTO,
+  val awbLocked: Boolean = false,
+  val stabilization: Boolean = true,
+)
+
+/**
+ * Owns the camera, the GL hub, the audio input and the take being recorded. It is a process
+ * singleton so a take survives the camera screen being unmounted, folded or backgrounded.
+ */
+@SuppressLint("StaticFieldLeak")
+object CameraEngine {
+  private lateinit var context: Context
+  private lateinit var manager: CameraManager
+  lateinit var store: TakeStore
+    private set
+  var emit: (String, Map<String, Any?>) -> Unit = { _, _ -> }
+
+  private val thread = HandlerThread("t3camera").apply { start() }
+  private val handler = Handler(thread.looper)
+  private val executor = Executor { handler.post(it) }
+
+  private var renderer: GlRenderer? = null
+  private var device: CameraDevice? = null
+  private var session: CameraCaptureSession? = null
+  private var lenses: List<LensCapabilities> = emptyList()
+  var lens: LensCapabilities? = null
+    private set
+  var mode: CaptureMode? = null
+    private set
+  private var controls = CameraControls()
+  /** Pinch updates this immediately so consecutive gesture frames compound correctly. */
+  @Volatile var zoom = 1f
+  private var focusRegion: MeteringRectangle? = null
+  private var lastResult: TotalCaptureResult? = null
+
+  private var audio: AudioCapture? = null
+  private var audioChoice = "auto"
+  private var audioRoutes = mutableListOf<String>()
+
+  private class Recording(
+    val take: TakeStore.OpenTake,
+    val writer: TakeWriter,
+    val video: VideoEncoder,
+    val startedAt: Long,
+    val wakeLock: PowerManager.WakeLock,
+  )
+
+  private var recording: Recording? = null
+  private var orientationListener: OrientationEventListener? = null
+  @Volatile private var deviceOrientation = 0
+  private var statusRunning = false
+  private var initialized = false
+
+  @Synchronized
+  fun initialize(appContext: Context) {
+    if (initialized) return
+    context = appContext.applicationContext
+    manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+    store = TakeStore(context)
+    store.recover()
+    initialized = true
+  }
+
+  val isRecording get() = recording != null
+
+  fun capabilities(): List<LensCapabilities> {
+    if (lenses.isEmpty()) lenses = probeLenses(manager)
+    return lenses
+  }
+
+  fun audioInputs(): List<AudioInput> =
+    listAudioInputs(context.getSystemService(Context.AUDIO_SERVICE) as AudioManager)
+
+  private fun ensureRenderer(): GlRenderer =
+    renderer ?: GlRenderer { onFrameDrawn(it) }.also { renderer = it }
+
+  fun attachPreview(surface: Surface?, width: Int, height: Int, displayRotation: Int) {
+    val target = ensureRenderer()
+    target.displayRotationDegrees = displayRotation
+    target.setPreview(surface, width, height)
+  }
+
+  fun previewContentRect(): FloatArray = renderer?.previewContentRect() ?: floatArrayOf(0f, 0f, 1f, 1f)
+
+  @SuppressLint("MissingPermission")
+  suspend fun open(lensId: String, width: Int, height: Int, fps: Int) {
+    check(recording == null) { "Stop recording before changing the camera." }
+    val target = capabilities().firstOrNull { it.id == lensId } ?: error("Unknown camera $lensId")
+    val requestedMode = target.modes.firstOrNull { it.width == width && it.height == height && it.fps == fps }
+      ?: target.modes.first()
+    if (device != null && lens?.id == lensId && mode == requestedMode) return
+    closeCamera()
+    lens = target
+    mode = requestedMode
+    controls = controls.copy(
+      zoom = controls.zoom.coerceIn(target.zoomMin, target.zoomMax),
+      focusLocked = false,
+      focusDistance = null,
+      manualIso = null,
+      manualExposureNs = null,
+    )
+    focusRegion = null
+    val gl = ensureRenderer()
+    gl.setInputSize(requestedMode.width, requestedMode.height, target.sensorOrientation)
+    // The viewfinder mirrors like a mirror for the front lens; the file is never mirrored.
+    gl.mirrorPreview = target.facing == "front"
+    frameClockBoot = null
+    val opened = suspendCancellableCoroutine { continuation ->
+      manager.openCamera(lensId, executor, object : CameraDevice.StateCallback() {
+        override fun onOpened(camera: CameraDevice) {
+          if (continuation.isActive) continuation.resume(camera) else camera.close()
+        }
+
+        override fun onDisconnected(camera: CameraDevice) {
+          camera.close()
+          if (continuation.isActive) {
+            continuation.resumeWithException(IllegalStateException("Camera disconnected"))
+          } else {
+            onCameraLost("disconnected")
+          }
+        }
+
+        override fun onError(camera: CameraDevice, error: Int) {
+          camera.close()
+          if (continuation.isActive) {
+            continuation.resumeWithException(IllegalStateException("Camera error $error"))
+          } else {
+            onCameraLost("error $error")
+          }
+        }
+      })
+    }
+    device = opened
+    session = suspendCancellableCoroutine { continuation ->
+      val outputs = listOf(OutputConfiguration(gl.inputSurface))
+      opened.createCaptureSession(
+        SessionConfiguration(
+          SessionConfiguration.SESSION_REGULAR,
+          outputs,
+          executor,
+          object : CameraCaptureSession.StateCallback() {
+            override fun onConfigured(configured: CameraCaptureSession) = continuation.resume(configured)
+            override fun onConfigureFailed(failed: CameraCaptureSession) =
+              continuation.resumeWithException(IllegalStateException("This camera mode is not supported"))
+          },
+        ),
+      )
+    }
+    applyRequest()
+    startOrientationListener()
+    startStatusLoop()
+    startAudio()
+  }
+
+  private fun onCameraLost(reason: String) {
+    device = null
+    session = null
+    // Without the camera no frames arrive, so the take ends here and keeps what it has.
+    val saved = recording != null && runCatching { stopRecording() }.isSuccess
+    val message = if (saved) "Camera $reason. The take was saved." else "Camera $reason"
+    emit("onCameraError", mapOf("message" to message, "recording" to false))
+  }
+
+  private fun buildRequest(trigger: Boolean = false): CaptureRequest? {
+    val camera = device ?: return null
+    val lens = lens ?: return null
+    val mode = mode ?: return null
+    val gl = renderer ?: return null
+    return camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
+      addTarget(gl.inputSurface)
+      set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
+      set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(mode.fps, mode.fps))
+      set(CaptureRequest.CONTROL_ZOOM_RATIO, controls.zoom)
+      val videoStabilization = when {
+        !controls.stabilization -> CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+        lens.previewStabilization -> CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION
+        lens.videoStabilization -> CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON
+        else -> CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+      }
+      set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, videoStabilization)
+      if (lens.opticalStabilization) {
+        // Android advises against optical and video stabilization together; OIS only fills in.
+        val optical = controls.stabilization && videoStabilization == CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+        set(
+          CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
+          if (optical) CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON
+          else CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_OFF,
+        )
+      }
+      val frameNs = 1_000_000_000L / mode.fps
+      val iso = controls.manualIso
+      val exposure = controls.manualExposureNs
+      if (iso != null && exposure != null && lens.manualSensor) {
+        set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
+        set(CaptureRequest.SENSOR_SENSITIVITY, iso.coerceIn(lens.isoMin, lens.isoMax))
+        // A shutter slower than one frame cannot hold a constant frame rate.
+        set(CaptureRequest.SENSOR_EXPOSURE_TIME, exposure.coerceIn(lens.exposureMinNs, frameNs))
+        set(CaptureRequest.SENSOR_FRAME_DURATION, frameNs)
+      } else {
+        set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON)
+        set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, controls.ev.coerceIn(lens.evMin, lens.evMax))
+        set(CaptureRequest.CONTROL_AE_LOCK, controls.aeLocked)
+        focusRegion?.let { set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(it)) }
+      }
+      val distance = controls.focusDistance
+      when {
+        !lens.focusable -> Unit
+        controls.focusLocked && distance != null -> {
+          set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
+          set(CaptureRequest.LENS_FOCUS_DISTANCE, distance)
+        }
+        focusRegion != null -> {
+          set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_AUTO)
+          set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(focusRegion))
+          if (trigger) set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_START)
+        }
+        else -> set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+      }
+      set(CaptureRequest.CONTROL_AWB_MODE, controls.awbMode)
+      set(CaptureRequest.CONTROL_AWB_LOCK, controls.awbLocked)
+    }.build()
+  }
+
+  private val resultCallback = object : CameraCaptureSession.CaptureCallback() {
+    override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
+      lastResult = result
+    }
+  }
+
+  private fun applyRequest(trigger: Boolean = false) {
+    val current = session ?: return
+    val repeating = buildRequest() ?: return
+    runCatching {
+      if (trigger) buildRequest(trigger = true)?.let { current.capture(it, resultCallback, handler) }
+      current.setRepeatingRequest(repeating, resultCallback, handler)
+    }.onFailure { emit("onCameraError", mapOf("message" to (it.message ?: "Camera request failed"), "recording" to isRecording)) }
+  }
+
+  fun updateControls(update: (CameraControls) -> CameraControls) {
+    handler.post {
+      val previous = controls
+      controls = update(controls)
+      zoom = controls.zoom
+      if (controls.focusLocked && !previous.focusLocked && controls.focusDistance == null) {
+        controls = controls.copy(focusDistance = lastResult?.get(CaptureResult.LENS_FOCUS_DISTANCE))
+      }
+      if (!controls.focusLocked) controls = controls.copy(focusDistance = null)
+      applyRequest()
+    }
+  }
+
+  /** [x] and [y] are 0..1 inside the image as it is shown on screen. */
+  fun focusAt(x: Float, y: Float) {
+    handler.post {
+      val lens = lens ?: return@post
+      val camera = device ?: return@post
+      val chars = manager.getCameraCharacteristics(camera.id)
+      val active = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: return@post
+      val displayRotation = renderer?.displayRotationDegrees ?: 0
+      val rotation = Math.floorMod(
+        if (lens.facing == "front") lens.sensorOrientation + displayRotation else lens.sensorOrientation - displayRotation,
+        360,
+      )
+      var sx = if (lens.facing == "front") 1f - x else x
+      var sy = y
+      repeat(rotation / 90) {
+        val nextX = sy
+        sy = 1f - sx
+        sx = nextX
+      }
+      val mode = mode ?: return@post
+      // The 16:9 stream is a centre crop of the sensor's active array.
+      val streamAspect = mode.width.toFloat() / mode.height
+      val activeAspect = active.width().toFloat() / active.height()
+      val cropWidth = if (streamAspect > activeAspect) active.width().toFloat() else active.height() * streamAspect
+      val cropHeight = if (streamAspect > activeAspect) active.width() / streamAspect else active.height().toFloat()
+      val left = active.left + (active.width() - cropWidth) / 2 + sx * cropWidth
+      val top = active.top + (active.height() - cropHeight) / 2 + sy * cropHeight
+      val half = (minOf(active.width(), active.height()) * 0.06f).roundToInt()
+      val rectLeft = (left.roundToInt() - half).coerceIn(active.left, active.right - 2 * half)
+      val rectTop = (top.roundToInt() - half).coerceIn(active.top, active.bottom - 2 * half)
+      focusRegion = MeteringRectangle(rectLeft, rectTop, 2 * half, 2 * half, MeteringRectangle.METERING_WEIGHT_MAX - 1)
+      controls = controls.copy(focusLocked = false, focusDistance = null, aeLocked = false)
+      applyRequest(trigger = true)
+    }
+  }
+
+  fun resetFocus() {
+    handler.post {
+      focusRegion = null
+      controls = controls.copy(focusLocked = false, focusDistance = null)
+      applyRequest()
+    }
+  }
+
+  fun selectAudio(choice: String) {
+    audioChoice = choice
+    handler.post {
+      if (recording != null) return@post
+      if (device != null) startAudio()
+    }
+  }
+
+  private fun startAudio() {
+    audio?.stop()
+    audio = null
+    val inputs = audioInputs()
+    val selected = inputs.firstOrNull { it.uid == audioChoice } ?: defaultAudioInput(inputs)
+    val capture = AudioCapture(context, selected, frameClockBoot ?: lens?.timestampRealtime ?: true) { route ->
+      audioRoutes.add("${SystemClock.elapsedRealtime()}:${route.routedKind}:${route.routedName}")
+    }
+    audio = runCatching { capture.start(); capture }.getOrElse { error ->
+      emit("onCameraError", mapOf("message" to "Microphone: ${error.message}", "recording" to false))
+      null
+    }
+  }
+
+  private val takeLock = Any()
+
+  fun startRecording(projectId: String, projectTitle: String, takeId: String, hevc: Boolean): Map<String, Any?> =
+    synchronized(takeLock) { beginTake(projectId, projectTitle, takeId, hevc) }
+
+  private fun beginTake(projectId: String, projectTitle: String, takeId: String, hevc: Boolean): Map<String, Any?> {
+    check(recording == null) { "Already recording" }
+    val gl = renderer ?: error("Camera is not open")
+    val lens = lens ?: error("Camera is not open")
+    val mode = mode ?: error("Camera is not open")
+    check(session != null) { "Camera is not ready" }
+    check(freeBytes() > MIN_FREE_BYTES) { "Phone storage is almost full." }
+    // Frames are stored landscape at the probed size, like the stock camera, and the file says
+    // how to turn them upright for how the phone was held when the take started.
+    val portraitContent = gl.contentWidth < gl.contentHeight
+    val drawRotation = if (portraitContent) 90 else 0
+    val width = maxOf(gl.contentWidth, gl.contentHeight)
+    val height = minOf(gl.contentWidth, gl.contentHeight)
+    val held = if (lens.facing == "front") Math.floorMod(360 - deviceOrientation, 360) else deviceOrientation
+    val rotation = Math.floorMod(held + drawRotation, 360)
+    val bitrate = targetBitrate(mode.width, mode.height, mode.fps, hevc)
+    val route = audio?.route
+    val capturedAt = System.currentTimeMillis()
+    audioRoutes = mutableListOf()
+    route?.let { audioRoutes.add("${SystemClock.elapsedRealtime()}:${it.routedKind}:${it.routedName}") }
+    val upright = rotation % 180 == 90
+    val capture = JSONObject()
+      .put("lens", lens.label)
+      .put("width", if (upright) height else width)
+      .put("height", if (upright) width else height)
+      .put("fps", mode.fps)
+      .put("rotation", rotation)
+      .put("dynamicRange", "sdr")
+      .put("audioDevice", route?.let { takeAudioLabel(it) } ?: "none")
+      .put("audioKind", route?.routedKind ?: "none")
+      .put("audioSampleRate", audio?.sampleRate ?: 0)
+      .put("audioChannels", audio?.channelCount ?: 0)
+      .put("durationMs", 0)
+    val take = store.create(takeId, projectId, projectTitle, capturedAt, capture)
+    val writer = TakeWriter(take.output, expectsAudio = audio != null, rotationDegrees = rotation)
+    var video: VideoEncoder? = null
+    try {
+      video = VideoEncoder(VideoEncoderConfig(width, height, mode.fps, bitrate, hevc), writer)
+      capture.put("videoCodec", if (video.mimeType.endsWith("hevc")) "hevc" else "h264")
+      capture.put("videoBitrate", video.bitrate)
+      store.save(take.json)
+      gl.startEncoding(video.inputSurface, width, height, drawRotation, false, mode.fps)
+      audio?.attachEncoder(writer)
+    } catch (error: Throwable) {
+      runCatching { gl.stopEncoding() }
+      runCatching { audio?.detachEncoder() }
+      video?.let { runCatching { it.finish() }; runCatching { it.releaseSurface() } }
+      runCatching { writer.close() }
+      runCatching { take.descriptor.close() }
+      store.delete(takeId)
+      throw error
+    }
+    val wakeLock = (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
+      .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "t3camera:take")
+      .apply { acquire(4 * 60 * 60 * 1000L) }
+    recording = Recording(take, writer, checkNotNull(video), SystemClock.elapsedRealtime(), wakeLock)
+    CameraRecordingService.start(context)
+    return jsonToMap(take.json)
+  }
+
+  /** Safe to call twice or from any thread; only the first call ends the take. */
+  fun stopRecording(): Map<String, Any?>? {
+    val current = synchronized(takeLock) {
+      val running = recording ?: return null
+      recording = null
+      running
+    }
+    try {
+      // End the video stream while its EGL surface still exists, then tear the surface down.
+      runCatching { renderer?.pauseEncoding() }
+      runCatching { current.video.finish() }
+      runCatching { renderer?.stopEncoding() }
+      runCatching { current.video.releaseSurface() }
+      runCatching { audio?.detachEncoder() }
+    } finally {
+      runCatching { current.writer.close() }
+      store.finish(current.take, current.writer.durationUs / 1_000, renderer?.droppedFrames ?: 0, audioRoutes)
+      if (current.wakeLock.isHeld) current.wakeLock.release()
+      CameraRecordingService.stop(context)
+    }
+    val result = jsonToMap(current.take.json)
+    emit("onTakeFinished", result)
+    return result
+  }
+
+  private var lastStorageCheck = 0L
+
+  /** The clock camera timestamps follow; Samsung often reports an unknown source, so measure it. */
+  @Volatile private var frameClockBoot: Boolean? = null
+
+  private fun onFrameDrawn(timestampNs: Long) {
+    if (frameClockBoot == null) {
+      val boot = abs(timestampNs - SystemClock.elapsedRealtimeNanos()) < abs(timestampNs - System.nanoTime())
+      frameClockBoot = boot
+      audio?.bootTimeClock = boot
+    }
+    val current = recording ?: return
+    val now = SystemClock.elapsedRealtime()
+    if (now - lastStorageCheck < 2_000) return
+    lastStorageCheck = now
+    if (freeBytes() < STOP_FREE_BYTES) {
+      handler.post {
+        if (recording === current) {
+          stopRecording()
+          emit("onCameraError", mapOf("message" to "Storage is full. The take was saved.", "recording" to false))
+        }
+      }
+    }
+  }
+
+  private fun startStatusLoop() {
+    if (statusRunning) return
+    statusRunning = true
+    handler.post(object : Runnable {
+      override fun run() {
+        if (device == null && recording == null) {
+          statusRunning = false
+          return
+        }
+        emit("onCameraStatus", status())
+        handler.postDelayed(this, 200)
+      }
+    })
+  }
+
+  private fun status(): Map<String, Any?> {
+    val result = lastResult
+    val current = recording
+    val route = audio?.route
+    val thermal = (context.getSystemService(Context.POWER_SERVICE) as PowerManager).currentThermalStatus
+    return mapOf(
+      "open" to (device != null),
+      "recording" to (current != null),
+      "durationMs" to (current?.let { SystemClock.elapsedRealtime() - it.startedAt } ?: 0L).toDouble(),
+      "bytesWritten" to (current?.writer?.bytesWritten ?: 0L).toDouble(),
+      "droppedFrames" to (renderer?.droppedFrames ?: 0L).toDouble(),
+      "peakDb" to (audio?.peakDb ?: -120f),
+      "audioRoutedKind" to route?.routedKind,
+      "audioRoutedName" to route?.routedName,
+      "audioRequestedKind" to route?.requested,
+      "audioSampleRate" to route?.sampleRate,
+      "audioChannels" to route?.channels,
+      "audioSilenced" to (route?.silenced ?: false),
+      "iso" to result?.get(CaptureResult.SENSOR_SENSITIVITY),
+      "exposureNs" to result?.get(CaptureResult.SENSOR_EXPOSURE_TIME)?.toDouble(),
+      "focusDistance" to result?.get(CaptureResult.LENS_FOCUS_DISTANCE),
+      "afState" to result?.get(CaptureResult.CONTROL_AF_STATE),
+      "zoom" to controls.zoom,
+      "ev" to controls.ev,
+      "aeLocked" to controls.aeLocked,
+      "focusLocked" to controls.focusLocked,
+      "awbMode" to controls.awbMode,
+      "awbLocked" to controls.awbLocked,
+      "manual" to (controls.manualIso != null),
+      "stabilization" to controls.stabilization,
+      "activePhysicalId" to result?.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID),
+      "thermal" to thermal,
+      "freeBytes" to freeBytes().toDouble(),
+      "lensId" to lens?.id,
+      "width" to mode?.width,
+      "height" to mode?.height,
+      "fps" to mode?.fps,
+    )
+  }
+
+  private fun startOrientationListener() {
+    if (orientationListener != null) return
+    orientationListener = object : OrientationEventListener(context) {
+      override fun onOrientationChanged(orientation: Int) {
+        if (orientation == ORIENTATION_UNKNOWN) return
+        deviceOrientation = ((orientation + 45) / 90 % 4) * 90
+      }
+    }.also { if (it.canDetectOrientation()) it.enable() }
+  }
+
+  private fun freeBytes(): Long = runCatching {
+    StatFs(Environment.getExternalStorageDirectory().path).availableBytes
+  }.getOrDefault(Long.MAX_VALUE)
+
+  private fun closeCamera() {
+    runCatching { session?.close() }
+    runCatching { device?.close() }
+    session = null
+    device = null
+    lastResult = null
+  }
+
+  /** Closes the camera unless a take is running; the take keeps the camera until it stops. */
+  fun close() {
+    if (recording != null) return
+    closeCamera()
+    audio?.stop()
+    audio = null
+    orientationListener?.disable()
+    orientationListener = null
+  }
+
+  private const val MIN_FREE_BYTES = 1_000_000_000L
+  private const val STOP_FREE_BYTES = 250_000_000L
+}
+
+fun jsonToMap(json: JSONObject): Map<String, Any?> =
+  json.keys().asSequence().associateWith { key ->
+    when (val value = json.get(key)) {
+      is JSONObject -> jsonToMap(value)
+      is org.json.JSONArray -> (0 until value.length()).map { value.get(it) }
+      JSONObject.NULL -> null
+      is Long -> value.toDouble()
+      else -> value
+    }
+  }
+
+private fun takeAudioLabel(route: AudioRoute): String = when {
+  route.routedKind == "builtin" || route.routedKind == "unknown" -> "Phone mic"
+  route.routedName.isNotBlank() -> route.routedName
+  else -> route.routedKind
+}

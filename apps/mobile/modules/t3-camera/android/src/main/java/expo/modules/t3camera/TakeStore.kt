@@ -1,0 +1,287 @@
+package expo.modules.t3camera
+
+import android.content.ContentValues
+import android.content.Context
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.provider.MediaStore
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Takes are written straight into the shared Movies folder so the gallery and file managers see
+ * them, organized as Movies/T3 Camera/<project>/<date>/. The journal is one JSON file per take
+ * in app storage; it records what the file is, where it is, and how far the upload got.
+ */
+class TakeStore(private val context: Context) {
+  private val journalDir = File(context.filesDir, "t3camera/takes").apply { mkdirs() }
+  private val resolver get() = context.contentResolver
+
+  class OpenTake(val json: JSONObject, val descriptor: ParcelFileDescriptor) {
+    val output = FileOutputStream(descriptor.fileDescriptor)
+  }
+
+  fun create(
+    takeId: String,
+    projectId: String,
+    projectTitle: String,
+    capturedAt: Long,
+    capture: JSONObject,
+  ): OpenTake {
+    val day = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(capturedAt))
+    val time = SimpleDateFormat("HHmmss", Locale.US).format(Date(capturedAt))
+    val lens = capture.optString("lens", "camera")
+    val quality = "${minOf(capture.optInt("width"), capture.optInt("height"))}p${capture.optInt("fps")}"
+    val fileName = "${day}_${time}_${safeSegment(lens)}_$quality.mp4"
+    val relativePath = "Movies/T3 Camera/${safeSegment(projectTitle)}/$day/"
+    val values = ContentValues().apply {
+      put(MediaStore.Video.Media.DISPLAY_NAME, fileName)
+      put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+      put(MediaStore.Video.Media.RELATIVE_PATH, relativePath)
+      put(MediaStore.Video.Media.DATE_TAKEN, capturedAt)
+      put(MediaStore.Video.Media.IS_PENDING, 1)
+    }
+    val uri = resolver.insert(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
+      ?: error("Could not create the video file")
+    val descriptor = runCatching { resolver.openFileDescriptor(uri, "rw") }.getOrNull()
+      ?: run {
+        runCatching { resolver.delete(uri, null, null) }
+        error("Could not open the video file")
+      }
+    val json = JSONObject()
+      .put("takeId", takeId)
+      .put("projectId", projectId)
+      .put("projectTitle", projectTitle)
+      .put("fileName", fileName)
+      .put("relativePath", relativePath)
+      .put("uri", uri.toString())
+      .put("capturedAt", capturedAt)
+      .put("state", "recording")
+      .put("sizeBytes", 0)
+      .put("capture", capture)
+      .put("upload", JSONObject().put("state", "pending").put("receivedBytes", 0))
+    save(json)
+    return OpenTake(json, descriptor)
+  }
+
+  fun finish(take: OpenTake, durationMs: Long, droppedFrames: Long, routes: List<String>) {
+    take.descriptor.close()
+    val json = take.json
+    val uri = Uri.parse(json.getString("uri"))
+    resolver.update(uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
+    json.getJSONObject("capture").put("durationMs", durationMs)
+    json.put("droppedFrames", droppedFrames)
+    json.put("audioRoutes", org.json.JSONArray(routes))
+    json.put("sizeBytes", sizeOf(uri))
+    json.put("state", "ready")
+    save(json)
+  }
+
+  /** A take that was still recording when the process died keeps every closed fragment. */
+  fun recover() {
+    for (json in all()) {
+      if (json.optString("state") != "recording") continue
+      val uri = Uri.parse(json.getString("uri"))
+      val size = runCatching { sizeOf(uri) }.getOrDefault(0L)
+      if (size > 0) {
+        runCatching { resolver.update(uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null) }
+      } else {
+        // An empty file is not a video; keep it out of the gallery.
+        runCatching { resolver.delete(uri, null, null) }
+      }
+      json.put("sizeBytes", size)
+      json.put("state", if (size > 0) "recovered" else "failed")
+      save(json)
+    }
+  }
+
+  fun all(): List<JSONObject> =
+    journalDir.listFiles { file -> file.extension == "json" }.orEmpty()
+      .mapNotNull { runCatching { JSONObject(it.readText()) }.getOrNull() }
+      .sortedByDescending { it.optLong("capturedAt") }
+
+  fun get(takeId: String): JSONObject? =
+    File(journalDir, "$takeId.json").takeIf { it.exists() }
+      ?.let { runCatching { JSONObject(it.readText()) }.getOrNull() }
+
+  /** Written to a temp file, synced, then renamed, so a crash leaves the old entry or the new one. */
+  @Synchronized
+  fun save(json: JSONObject) {
+    val target = File(journalDir, "${json.getString("takeId")}.json")
+    val temp = File(journalDir, "${json.getString("takeId")}.json.tmp")
+    FileOutputStream(temp).use { stream ->
+      stream.write(json.toString().toByteArray())
+      stream.fd.sync()
+    }
+    if (!temp.renameTo(target)) {
+      target.delete()
+      check(temp.renameTo(target)) { "Could not save the take journal" }
+    }
+  }
+
+  fun delete(takeId: String) {
+    val json = get(takeId) ?: return
+    runCatching { resolver.delete(Uri.parse(json.getString("uri")), null, null) }
+    File(journalDir, "$takeId.json").delete()
+  }
+
+  fun sha256(takeId: String): String {
+    val json = get(takeId) ?: error("Unknown take")
+    json.optString("sha256").takeIf { it.length == 64 }?.let { return it }
+    val digest = MessageDigest.getInstance("SHA-256")
+    open(json).use { input ->
+      val buffer = ByteArray(1 shl 20)
+      while (true) {
+        val read = input.read(buffer)
+        if (read < 0) break
+        digest.update(buffer, 0, read)
+      }
+    }
+    val hex = digest.digest().joinToString("") { "%02x".format(it) }
+    json.put("sha256", hex)
+    json.put("sizeBytes", sizeOf(Uri.parse(json.getString("uri"))))
+    save(json)
+    return hex
+  }
+
+  /**
+   * Sends the take in chunks, resuming from whatever the server already has. Returns the
+   * server's final state; a 409 means the server is ahead or behind and we continue from its offset.
+   */
+  fun upload(takeId: String, url: String, startOffset: Long, isCancelled: () -> Boolean, onProgress: (Long, Long) -> Unit): JSONObject {
+    val json = get(takeId) ?: error("Unknown take")
+    val total = json.getLong("sizeBytes")
+    var state = serverState(url) ?: JSONObject().put("receivedBytes", startOffset).put("complete", false)
+    var offset = state.optLong("receivedBytes", startOffset)
+    setUpload(json, "uploading", offset, null, null)
+    val buffer = ByteArray(CHUNK_BYTES)
+    var stalls = 0
+    while (offset < total && !isCancelled()) {
+      val length = open(json).use { input ->
+        skipFully(input, offset)
+        readUpTo(input, buffer)
+      }
+      if (length <= 0) break
+      val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+        requestMethod = "PUT"
+        doOutput = true
+        connectTimeout = 15_000
+        readTimeout = 60_000
+        setFixedLengthStreamingMode(length)
+        setRequestProperty("Content-Type", "application/octet-stream")
+        setRequestProperty("upload-offset", offset.toString())
+      }
+      val sentFrom = offset
+      try {
+        connection.outputStream.use { it.write(buffer, 0, length) }
+        val status = connection.responseCode
+        val body = (if (status < 400) connection.inputStream else connection.errorStream)
+          ?.bufferedReader()?.use { it.readText() }.orEmpty()
+        val reply = runCatching { JSONObject(body) }.getOrNull()
+        when {
+          status in 200..299 && reply != null -> state = reply
+          status == 409 && reply != null -> state = reply
+          status == 422 -> {
+            // The computer received different bytes than the phone hashed; recompute next time.
+            json.remove("sha256")
+            setUpload(json, "failed", 0, null, "Checksum mismatch")
+            error("The computer received a different file; it will be sent again from the start.")
+          }
+          else -> {
+            setUpload(json, "failed", offset, null, "HTTP $status")
+            error("Upload failed with HTTP $status")
+          }
+        }
+      } catch (error: java.io.IOException) {
+        setUpload(json, "pending", offset, null, error.message)
+        throw error
+      } finally {
+        connection.disconnect()
+      }
+      offset = state.optLong("receivedBytes", offset)
+      if (offset <= sentFrom && !state.optBoolean("complete")) {
+        if (++stalls >= 3) {
+          setUpload(json, "failed", offset, null, "The computer is not accepting this take")
+          error("The upload is not advancing")
+        }
+      } else {
+        stalls = 0
+      }
+      setUpload(json, "uploading", offset, null, null)
+      onProgress(offset, total)
+      if (state.optBoolean("complete")) break
+    }
+    if (state.optBoolean("complete")) {
+      setUpload(json, "verified", total, state.optString("path").ifBlank { null }, null)
+    } else {
+      setUpload(json, "pending", offset, null, null)
+    }
+    return state
+  }
+
+  private fun serverState(url: String): JSONObject? = runCatching {
+    val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+      connectTimeout = 15_000
+      readTimeout = 30_000
+    }
+    try {
+      if (connection.responseCode != 200) return@runCatching null
+      JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+    } finally {
+      connection.disconnect()
+    }
+  }.getOrNull()
+
+  private fun setUpload(json: JSONObject, state: String, received: Long, path: String?, error: String?) {
+    val upload = json.optJSONObject("upload") ?: JSONObject()
+    upload.put("state", state).put("receivedBytes", received)
+    path?.let { upload.put("path", it) }
+    if (error != null) upload.put("error", error) else upload.remove("error")
+    json.put("upload", upload)
+    save(json)
+  }
+
+  private fun open(json: JSONObject): InputStream =
+    resolver.openInputStream(Uri.parse(json.getString("uri"))) ?: error("The video file is gone")
+
+  private fun sizeOf(uri: Uri): Long =
+    resolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: 0L
+
+  private fun skipFully(input: InputStream, count: Long) {
+    var remaining = count
+    while (remaining > 0) {
+      val skipped = input.skip(remaining)
+      if (skipped <= 0) {
+        if (input.read() < 0) return
+        remaining -= 1
+      } else {
+        remaining -= skipped
+      }
+    }
+  }
+
+  private fun readUpTo(input: InputStream, buffer: ByteArray): Int {
+    var total = 0
+    while (total < buffer.size) {
+      val read = input.read(buffer, total, buffer.size - total)
+      if (read < 0) break
+      total += read
+    }
+    return total
+  }
+
+  companion object {
+    const val CHUNK_BYTES = 8 * 1024 * 1024
+
+    fun safeSegment(value: String): String =
+      value.replace(Regex("[<>:\"/\\\\|?*\\u0000-\\u001f]"), "_").trim().trimEnd('.', ' ').take(80).ifBlank { "Camera" }
+  }
+}

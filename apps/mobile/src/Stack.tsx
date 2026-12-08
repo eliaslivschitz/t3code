@@ -81,6 +81,8 @@ import {
   ThreadRouteScreen,
 } from "./features/threads/ThreadRouteScreen";
 import { McpAppFullscreenScreen } from "./features/threads/McpAppFullscreenScreen";
+import { CameraScreen } from "./features/camera/CameraScreen";
+import { CameraTakesScreen } from "./features/camera/CameraTakesScreen";
 import { ConnectionsRouteScreen } from "./features/connection/ConnectionsRouteScreen";
 import { ConnectionsNewRouteScreen } from "./features/connection/ConnectionsNewRouteScreen";
 import {
@@ -239,6 +241,8 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   NewTaskBranch: msg("Branch"),
   NewTaskRepositories: msg("Repositories"),
   ProjectDirectory: msg("Projects"),
+  Camera: msg("Camera"),
+  CameraTakes: msg("Takes"),
   ProjectDashboard: msg("Project dashboard"),
   AddProject: msg("Add project"),
   ThreadFiles: msg("Files"),
@@ -752,6 +756,16 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: ProjectDirectoryScreen,
       linking: "projects",
       options: pageRoute(),
+    }),
+    Camera: createNativeStackScreen({
+      screen: CameraScreen,
+      linking: "camera",
+      options: immersiveRoute({ hideSystemBars: true }),
+    }),
+    CameraTakes: createNativeStackScreen({
+      screen: CameraTakesScreen,
+      linking: "camera/takes",
+      options: pageRoute({ header: "solid" }),
     }),
     ProjectDashboard: createNativeStackScreen({
       screen: ProjectDashboardScreen,

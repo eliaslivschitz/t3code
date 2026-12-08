@@ -13,7 +13,11 @@ import {
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import { useCompactWorkspaceTabs, useSidebarWorkspaceTabs } from "./useSystemWorkspaceTabBar";
-import { buildWorkspaceAppEntries } from "./workspace-apps-menu";
+import {
+  buildWorkspaceAppEntries,
+  isWorkspaceRouteApp,
+  workspaceAppRoute,
+} from "./workspace-apps-menu";
 
 const PULL_REQUEST_ICON = require("../../../../assets/icons/pull-request.png");
 const WHATSAPP_ICON = require("../../../../assets/icons/whatsapp.png");
@@ -60,8 +64,8 @@ export function WorkspaceTabToolbarButtons() {
                 }
                 isOn={entry.selected}
                 onPress={() =>
-                  entry.id === "projects"
-                    ? navigation.navigate("ProjectDirectory")
+                  isWorkspaceRouteApp(entry.id)
+                    ? navigation.navigate(workspaceAppRoute(entry.id))
                     : selectTab(entry.id)
                 }
               >
