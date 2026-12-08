@@ -598,6 +598,60 @@ describe("McpServerOAuth", () => {
     },
   );
 
+  it.effect("lets a loopback MCP server use only its own loopback host for OAuth", () => {
+    const fetchedUrls: string[] = [];
+    const authOrigin = (origin: string) =>
+      origin === "http://127.0.0.1:3100" ? "http://127.0.0.2:3100" : "http://127.0.0.1:9000";
+    const fetchImpl = async (urlInput: string | URL, init?: RequestInit): Promise<Response> => {
+      const url = new URL(String(urlInput));
+      fetchedUrls.push(url.href);
+      if (url.pathname === "/" && init?.method === "POST") {
+        return new Response("unauthorized", { status: 401 });
+      }
+      if (url.pathname === "/.well-known/oauth-protected-resource") {
+        return jsonResponse({
+          resource: url.origin,
+          authorization_servers: [`${authOrigin(url.origin)}/oauth`],
+        });
+      }
+      if (url.pathname === "/.well-known/oauth-authorization-server/oauth") {
+        return jsonResponse({
+          issuer: `${url.origin}/oauth`,
+          authorization_endpoint: `${url.origin}/oauth/authorize`,
+          token_endpoint: `${url.origin}/oauth/token`,
+          registration_endpoint: `${url.origin}/oauth/register`,
+        });
+      }
+      if (url.pathname === "/oauth/register") {
+        return jsonResponse({ client_id: "local-client" }, 201);
+      }
+      return new Response("not found", { status: 404 });
+    };
+    const local = McpServerName.make("local");
+    const otherLoopback = McpServerName.make("other-loopback");
+    const server = (url: string) => ({
+      enabled: true,
+      transport: { type: "http" as const, url, headers: [] },
+    });
+    const settings: ServerSettingsValue = {
+      ...DEFAULT_SERVER_SETTINGS,
+      mcpServers: {
+        [local]: server("http://127.0.0.1:3000/"),
+        [otherLoopback]: server("http://127.0.0.1:3100/"),
+      },
+    };
+    return Effect.gen(function* () {
+      const service = yield* McpServerOAuth.McpServerOAuth;
+      const started = yield* service.start({ name: local });
+      const authUrl = new URL(started.authorizationUrl);
+      expect(authUrl.origin + authUrl.pathname).toBe("http://127.0.0.1:9000/oauth/authorize");
+
+      const refused = yield* Effect.flip(service.start({ name: otherLoopback }));
+      expect(refused.message).toContain("the MCP server's own host");
+      expect(fetchedUrls.some((url) => url.includes("127.0.0.2"))).toBe(false);
+    }).pipe(Effect.provide(makeTestLayer({ settings, fetchImpl })));
+  });
+
   it("planMcpServerSecrets copies inherited environment secrets into first-time project overrides and cleans up OAuth on URL change", () => {
     const lovable = McpServerName.make("lovable");
     const projectId = ProjectId.make("proj-1");

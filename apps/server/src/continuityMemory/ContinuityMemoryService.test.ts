@@ -411,6 +411,58 @@ describe("ContinuityMemoryService (Phases 1-2 acceptance)", () => {
     }).pipe(Effect.provide(makeHarness({ enabled: true, adapters: [adapter] })));
   });
 
+  it.effect("skips an upload forgotten while its row waits in the loaded batch", () => {
+    const uploaded: Array<string> = [];
+    let online = false;
+    let onFirstUpload: ((uploadingId: string) => Effect.Effect<void>) | null = null;
+    const honcho: MemoryBackendAdapter.MemoryBackendAdapter = {
+      backend: "honcho",
+      recall: () => Effect.succeed([]),
+      upsert: (item) =>
+        online
+          ? Effect.gen(function* () {
+              uploaded.push(item.text);
+              const hook = onFirstUpload;
+              onFirstUpload = null;
+              if (hook !== null) yield* hook(item.id);
+              return { remoteId: `honcho:${item.id}` };
+            })
+          : Effect.fail(
+              new MemoryBackendAdapter.MemoryBackendError({
+                backend: "honcho",
+                operation: "upsert",
+                message: "offline",
+              }),
+            ),
+      forget: () => Effect.void,
+    };
+    return Effect.gen(function* () {
+      yield* runMigrations();
+      const mem = yield* ContinuityMemoryService.ContinuityMemoryService;
+      const first = yield* mem.remember({
+        text: "first note",
+        kind: "note",
+        originRef: "t3:mcp:thr_batch",
+        projectId: null,
+      });
+      const second = yield* mem.remember({
+        text: "second note",
+        kind: "note",
+        originRef: "t3:mcp:thr_batch",
+        projectId: null,
+      });
+      onFirstUpload = (uploadingId) =>
+        mem
+          .forget({ idOrSourceRef: uploadingId === first.id ? second.id : first.id })
+          .pipe(Effect.orDie, Effect.asVoid);
+
+      online = true;
+      yield* TestClock.adjust("1 hour");
+      yield* mem.syncPending();
+      expect(uploaded).toHaveLength(1);
+    }).pipe(Effect.provide(makeHarness({ enabled: true, adapters: [honcho] })));
+  });
+
   it.effect("forgets the last synced version when a newer one never synced", () => {
     const uploaded: Array<string> = [];
     const forgotRemoteIds: Array<string | null> = [];

@@ -253,9 +253,9 @@ function isLoopbackHostname(hostname: string): boolean {
 }
 
 /**
- * Literal check only: a DNS name is not resolved here, so it is trusted as public. A private
- * address passes only as the MCP server's own host, which the owner chose to reach (LAN,
- * Tailscale), and loopback only when the MCP server itself is on loopback.
+ * Literal check only: a DNS name is not resolved here, so it is trusted as public. A private or
+ * loopback address passes only as the MCP server's own host, which the owner chose to reach
+ * (LAN, Tailscale, this machine).
  */
 function isSafeOAuthUrl(rawUrl: string, serverHost: string): boolean {
   try {
@@ -263,7 +263,7 @@ function isSafeOAuthUrl(rawUrl: string, serverHost: string): boolean {
     if (parsed.username !== "" || parsed.password !== "") return false;
     if (isLoopbackHostname(parsed.hostname)) {
       return (
-        isLoopbackHostname(serverHost) &&
+        bareHostname(parsed.hostname) === serverHost &&
         (parsed.protocol === "https:" || parsed.protocol === "http:")
       );
     }

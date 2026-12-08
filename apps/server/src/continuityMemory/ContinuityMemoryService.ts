@@ -311,23 +311,6 @@ export const makeLayer = (
         if (Option.isNone(adaptersOpt)) return;
         const adapter = adaptersOpt.value.all.find((a) => a.backend === row.backend);
         if (adapter === undefined) return;
-        if (row.op === "upsert" && row.status === "forgotten") {
-          // Never upload an item that was forgotten before its initial sync ran.
-          yield* sql`
-            DELETE FROM memory_sync
-            WHERE item_id = ${row.item_id} AND backend = ${row.backend} AND op = 'upsert'
-          `.pipe(
-            Effect.tapError((cause) =>
-              Effect.logWarning("ContinuityMemory failed to drop forgotten pending upsert", {
-                itemId: row.item_id,
-                backend: row.backend,
-                cause,
-              }),
-            ),
-            Effect.ignore,
-          );
-          return;
-        }
         const item: LocalMemoryItem = {
           id: row.item_id,
           sourceRef: row.source_ref,
@@ -394,6 +377,32 @@ export const makeLayer = (
             Effect.orElseSucceed(() => []),
           );
           targetRemoteId = prev[0]?.remote_id ?? null;
+        }
+
+        if (row.op === "upsert") {
+          // Never upload a memory the owner forgot before it synced. Re-read: `row` is a batch
+          // snapshot, and a forget may have landed while this row waited its turn.
+          const current = yield* sql<{ readonly status: string }>`
+            SELECT status FROM memory_items WHERE id = ${row.item_id}
+          `.pipe(Effect.orElseSucceed(() => []));
+          const status = current[0]?.status;
+          if (status === undefined) return;
+          if (status === "forgotten") {
+            yield* sql`
+              DELETE FROM memory_sync
+              WHERE item_id = ${row.item_id} AND backend = ${row.backend} AND op = 'upsert'
+            `.pipe(
+              Effect.tapError((cause) =>
+                Effect.logWarning("ContinuityMemory failed to drop forgotten pending upsert", {
+                  itemId: row.item_id,
+                  backend: row.backend,
+                  cause,
+                }),
+              ),
+              Effect.ignore,
+            );
+            return;
+          }
         }
 
         const attemptResult = yield* (
