@@ -213,6 +213,8 @@ interface AntigravityProviderOptions {
   readonly rememberRuntimeModes?: (modes: ReadonlyArray<RuntimeMode>) => Effect.Effect<void>;
   /** Last saved values, because the health check does not run a PATH agy and observes neither. */
   readonly rememberedMetadata?: Pick<ServerProvider, "version" | "slashCommands">;
+  /** Reads limits from an agy outside the managed runtime. The health check must not spawn that bundle. */
+  readonly checkUsageLimits?: Effect.Effect<ServerProvider["usageLimits"]>;
 }
 
 const RUNTIME_MODES_WITHOUT_AUTO = [
@@ -406,6 +408,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     haveSettingsChanged: () => false,
     initialSnapshot: () => getSnapshot,
     checkProvider: checkProvider(),
+    ...(options.checkUsageLimits
+      ? { checkUsageLimits: options.checkUsageLimits, recoverUsageOnInterval: true as const }
+      : {}),
     enrichSnapshot: ({ publishSnapshot }) =>
       Stream.merge(
         SubscriptionRef.changes(metadata),

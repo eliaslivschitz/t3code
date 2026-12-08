@@ -68,6 +68,7 @@ import {
 } from "../acp/AntigravityAcpSupport.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import type { ServerProviderDraft } from "@t3tools/provider-core/server/snapshotProbe";
+import { withUsageAccess } from "@t3tools/provider-core/server/usageLimits";
 import {
   removeAntigravitySessionFiles,
   retireAntigravityRuntimeTempDirs,
@@ -95,6 +96,7 @@ import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
 import { readProviderStatusCache, resolveProviderStatusCachePath } from "../providerStatusCache.ts";
 import { discoverAntigravitySkills, resolveAntigravityUserHome } from "./AntigravitySkills.ts";
+import { readAntigravityCliQuota } from "../antigravityCliQuota.ts";
 
 const DRIVER = ProviderDriverKind.make("antigravity");
 const decodeSettings = Schema.decodeSync(AntigravitySettings);
@@ -196,6 +198,7 @@ export const AntigravityDriver: ProviderDriver<
     accentColor,
     environment,
     enabled,
+    usageAccess,
     config,
   }) {
     const digest = yield* Digest.Digest;
@@ -674,9 +677,11 @@ export const AntigravityDriver: ProviderDriver<
       codeLogin,
     });
 
-    // The probe must not spawn. The agent is a PyInstaller one-file bundle
-    // that unpacks about 1 GB per launch, and the health check runs every
-    // minute.
+    // The probe must not spawn the PyInstaller bundle (~1 GB per launch; quota reads use a separate agy).
+    // A failed resolve clears the model list and a passing probe cannot reload it, so the first
+    // successful resolve after startup or a failure reloads an empty list once.
+    let modelRestorePending = true;
+    let restoreEmptyModels: Effect.Effect<void> | undefined;
     const probe = Effect.gen(function* () {
       yield* modelCatalog.refreshInBackground;
       if (authConfigIssue !== null) {
@@ -692,6 +697,11 @@ export const AntigravityDriver: ProviderDriver<
         yield* Effect.forkIn(installation.checkForUpdate, driverScope);
       }
       const executable = yield* installation.resolve(settings.binaryPath, processEnvironment).pipe(
+        Effect.tapError(() =>
+          Effect.sync(() => {
+            modelRestorePending = true;
+          }),
+        ),
         Effect.mapError(
           (cause) =>
             new ProviderSetupError({
@@ -702,6 +712,10 @@ export const AntigravityDriver: ProviderDriver<
             }),
         ),
       );
+      if (modelRestorePending && restoreEmptyModels) {
+        modelRestorePending = false;
+        yield* Effect.forkIn(restoreEmptyModels, driverScope);
+      }
       const previousRejection = rejectedExternalRuntime;
       const identity =
         executable.version === null && previousRejection
@@ -786,6 +800,17 @@ export const AntigravityDriver: ProviderDriver<
           Effect.catch(() => Effect.logWarning("Could not save Antigravity permission modes.")),
         ),
       ...(rememberedMetadata ? { rememberedMetadata } : {}),
+      checkUsageLimits: withUsageAccess(
+        usageAccess ?? Effect.succeed(false),
+        readAntigravityCliQuota({
+          managedDirectory: installation.managedDirectory,
+          environment: processEnvironment,
+        }).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        ),
+      ),
       supportsTextGeneration: isAntigravityTextGenerationAvailable(profileDirectory).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
@@ -897,6 +922,14 @@ export const AntigravityDriver: ProviderDriver<
               cause,
             }),
       ),
+    );
+    restoreEmptyModels = provider.snapshot.getSnapshot.pipe(
+      Effect.flatMap((snapshot) =>
+        snapshot.auth.status === "authenticated" && snapshot.models.length === 0
+          ? refreshModels()
+          : Effect.void,
+      ),
+      Effect.ignore,
     );
 
     return {
