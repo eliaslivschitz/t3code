@@ -1,12 +1,20 @@
-import { type EnvironmentDraftCorrectionRequest, TextGenerationError } from "@t3tools/contracts";
+import {
+  type EnvironmentDraftCorrectionRequest,
+  type ModelSelection,
+  ProviderInstanceId,
+  type ServerProvider,
+  type ServerSettings as ServerSettingsData,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { resolveSpeechPostProcessingModelSelection } from "@t3tools/shared/serverSettings";
 
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
 import {
   createTopGitDecisionClient,
@@ -27,6 +35,48 @@ const DraftCorrectionModelOutput = Schema.Struct({
 
 const DECISION_TIMEOUT_MS = 2_500;
 const DRAFT_CORRECTION_DECISION_THRESHOLD = 0.45;
+const DEFAULT_DRAFT_CORRECTION_MODEL: ModelSelection = {
+  instanceId: ProviderInstanceId.make("claudeAgent"),
+  model: "claude-haiku-5-5",
+};
+
+const decodeDraftCorrectionOutput = Schema.decodeUnknownSync(DraftCorrectionModelOutput);
+
+export function resolveDraftCorrectionModelSelection(
+  settings: ServerSettingsData,
+  providers?: ReadonlyArray<ServerProvider>,
+): ModelSelection {
+  if (settings.speechPostProcessingModelSelection) {
+    const resolved = resolveSpeechPostProcessingModelSelection(settings, providers);
+    if (resolved === settings.speechPostProcessingModelSelection) return resolved;
+  }
+  const haikuSelected = resolveSpeechPostProcessingModelSelection(
+    { ...settings, speechPostProcessingModelSelection: DEFAULT_DRAFT_CORRECTION_MODEL },
+    providers,
+  );
+  if (haikuSelected === DEFAULT_DRAFT_CORRECTION_MODEL) return DEFAULT_DRAFT_CORRECTION_MODEL;
+  return resolveSpeechPostProcessingModelSelection(settings, providers);
+}
+
+function parseDraftCorrectionEdits(
+  raw: string,
+): ReadonlyArray<{ readonly old: string; readonly new: string }> {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return [];
+  const unfenced = trimmed
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+  const start = unfenced.indexOf("{");
+  const end = unfenced.lastIndexOf("}");
+  if (start === -1 || end < start) return [];
+  try {
+    const decoded = decodeDraftCorrectionOutput(JSON.parse(unfenced.slice(start, end + 1)));
+    return decoded.edits;
+  } catch {
+    return [];
+  }
+}
 
 export function shouldSkipDraftCorrection(span: string): boolean {
   const trimmed = span.trim();
@@ -111,6 +161,8 @@ const make = Effect.fn("SpeechDraftCorrection.make")(function* (
   options?: SpeechDraftCorrectionOptions,
 ) {
   const settingsService = yield* ServerSettings.ServerSettingsService;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const textGeneration = yield* TextGeneration.TextGeneration;
   const textGenerators = yield* TextGenerators.TextGenerators;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
 
@@ -173,7 +225,7 @@ const make = Effect.fn("SpeechDraftCorrection.make")(function* (
           (cause) => new SpeechOperationError({ operation: "draft-correction", cause }),
         ),
       );
-      const modelSelection = resolveSpeechPostProcessingModelSelection(settings, providers);
+      const modelSelection = resolveDraftCorrectionModelSelection(settings, providers);
       const runner = yield* textGenerators
         .runner(modelSelection.instanceId)
         .pipe(
@@ -181,30 +233,40 @@ const make = Effect.fn("SpeechDraftCorrection.make")(function* (
             (cause) => new SpeechOperationError({ operation: "draft-correction", cause }),
           ),
         );
-      if (runner === undefined) {
-        return yield* new SpeechOperationError({
-          operation: "draft-correction",
-          cause: new TextGenerationError({
-            operation: "generateDraftCorrection",
-            detail:
-              "Draft correction needs a direct model API. Choose one as the cleanup model in Settings → Voice.",
-          }),
-        });
-      }
-      const generated = yield* runner({
-        operation: "generateDraftCorrection",
-        cwd: "",
-        prompt: buildDraftCorrectionPrompt(input),
-        outputSchema: DraftCorrectionModelOutput,
-        modelSelection,
-        effort: "low",
-      }).pipe(
-        Effect.mapError(
-          (cause) => new SpeechOperationError({ operation: "draft-correction", cause }),
-        ),
-      );
+      const prompt = buildDraftCorrectionPrompt(input);
+      const rawEdits =
+        runner !== undefined
+          ? (yield* runner({
+              operation: "generateDraftCorrection",
+              cwd: "",
+              prompt,
+              outputSchema: DraftCorrectionModelOutput,
+              modelSelection,
+              effort: "low",
+            }).pipe(
+              Effect.mapError(
+                (cause) => new SpeechOperationError({ operation: "draft-correction", cause }),
+              ),
+            )).edits
+          : yield* Effect.scoped(
+              Effect.gen(function* () {
+                const cwd = yield* fileSystem.makeTempDirectoryScoped({
+                  prefix: "t3-draft-correction-",
+                });
+                const generated = yield* textGeneration.generateTranscriptionPostProcessing({
+                  cwd,
+                  prompt,
+                  modelSelection,
+                });
+                return parseDraftCorrectionEdits(generated.transcription);
+              }),
+            ).pipe(
+              Effect.mapError(
+                (cause) => new SpeechOperationError({ operation: "draft-correction", cause }),
+              ),
+            );
       return {
-        edits: generated.edits.slice(0, 3).flatMap((edit) => {
+        edits: rawEdits.slice(0, 3).flatMap((edit) => {
           const oldText = edit.old.trim();
           const newText = edit.new.trim();
           return oldText && newText && oldText !== newText ? [{ old: oldText, new: newText }] : [];

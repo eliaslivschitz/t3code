@@ -7,6 +7,7 @@ import * as Ref from "effect/Ref";
 
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
 import type { DecisionAskFn } from "../topGit/topGitDecisionClient.ts";
 import * as SpeechDraftCorrection from "./draftCorrection.ts";
@@ -22,6 +23,11 @@ function makeTestLayer(options: {
   readonly edits?: ReadonlyArray<{ readonly old: string; readonly new: string }>;
 }) {
   return SpeechDraftCorrection.makeLayer({ decisionAsk: options.decisionAsk }).pipe(
+    Layer.provide(
+      Layer.succeed(TextGeneration.TextGeneration, {
+        generateTranscriptionPostProcessing: () => Effect.die("unused"),
+      } as unknown as TextGeneration.TextGeneration["Service"]),
+    ),
     Layer.provide(
       Layer.succeed(TextGenerators.TextGenerators, {
         runner: () =>
