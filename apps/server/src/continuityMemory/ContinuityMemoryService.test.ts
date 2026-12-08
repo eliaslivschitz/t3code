@@ -690,4 +690,122 @@ describe("ContinuityMemoryService (Phases 1-2 acceptance)", () => {
         }
       }),
   );
+
+  it.effect(
+    "remember and syncPending stop outbound writes when Continuity Memory is off or a backend is Off in settings",
+    () =>
+      Effect.gen(function* () {
+        let honchoUpserts = 0;
+        let lobuUpserts = 0;
+        const adapters: ReadonlyArray<MemoryBackendAdapter.MemoryBackendAdapter> = [
+          {
+            backend: "honcho",
+            recall: () => Effect.succeed([]),
+            upsert: () =>
+              Effect.sync(() => {
+                honchoUpserts += 1;
+                return { remoteId: "h1" };
+              }),
+            forget: () => Effect.void,
+          },
+          {
+            backend: "lobu",
+            recall: () => Effect.succeed([]),
+            upsert: () =>
+              Effect.sync(() => {
+                lobuUpserts += 1;
+                return { remoteId: "l1" };
+              }),
+            forget: () => Effect.void,
+          },
+        ];
+
+        // 1. Continuity Memory toggle OFF -> remember fails with "disabled" and syncPending uploads nothing.
+        yield* Effect.gen(function* () {
+          yield* runMigrations();
+          const sql = yield* SqlClient.SqlClient;
+          const mem = yield* ContinuityMemoryService.ContinuityMemoryService;
+          const res = yield* mem
+            .remember({
+              text: "Should not save while disabled",
+              kind: "note",
+              originRef: "t3:mcp:thr_off",
+              projectId: null,
+            })
+            .pipe(Effect.result);
+          expect(res._tag).toBe("Failure");
+          if (res._tag === "Failure") {
+            expect(res.failure.code).toBe("disabled");
+          }
+          expect(yield* mem.listActive()).toEqual([]);
+
+          yield* sql`
+            INSERT INTO memory_items (
+              id, source_ref, version, supersedes_id, kind, text, text_key, project_id, status, origin_ref, created_at
+            ) VALUES (
+              'mem_preexisting', 't3:test:pre', 1, NULL, 'note', 'Existing note', 'existing note', NULL, 'active', 't3:test', '1970-01-01T00:00:00.000Z'
+            )
+          `;
+          yield* sql`
+            INSERT INTO memory_sync (
+              item_id, backend, op, state, attempts, remote_id, last_error, next_attempt_at, updated_at
+            ) VALUES (
+              'mem_preexisting', 'honcho', 'upsert', 'pending', 0, NULL, NULL, '1970-01-01T00:00:00.000Z', '1970-01-01T00:00:00.000Z'
+            )
+          `;
+          yield* mem.syncPending();
+          expect(honchoUpserts).toBe(0);
+          expect(lobuUpserts).toBe(0);
+        }).pipe(Effect.provide(makeHarness({ enabled: false, adapters })));
+
+        // 2. Toggle ON, but Honcho explicitly Off in mcpServers -> only Lobu syncs.
+        const settings = decodeServerSettings({
+          enableContinuityMemory: true,
+          mcpServers: {
+            honcho: {
+              enabled: false,
+              onDemand: false,
+              transport: { type: "http", url: "http://127.0.0.1:38945/mcp", headers: [] },
+            },
+            lobu: {
+              enabled: true,
+              transport: { type: "stdio", command: "node", args: [], env: [] },
+            },
+          },
+        });
+        const settingsLayer = Layer.succeed(ServerSettingsService.ServerSettingsService, {
+          start: Effect.void,
+          ready: Effect.void,
+          getSettings: Effect.succeed(settings),
+          updateSettings: () => Effect.succeed(settings),
+          streamChanges: Stream.empty,
+        } as unknown as ServerSettingsService.ServerSettingsService["Service"]);
+        const selectiveLayer = ContinuityMemoryService.makeLayer().pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(
+              settingsLayer,
+              Layer.succeed(
+                MemoryBackendAdapter.MemoryBackendAdapters,
+                MemoryBackendAdapter.makeAdaptersFromList(adapters),
+              ),
+            ),
+          ),
+          Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+        );
+
+        yield* Effect.gen(function* () {
+          yield* runMigrations();
+          const mem = yield* ContinuityMemoryService.ContinuityMemoryService;
+          yield* mem.remember({
+            text: "Sync only to enabled backends",
+            kind: "preference",
+            originRef: "t3:mcp:thr_sel",
+            projectId: null,
+          });
+          yield* mem.syncPending();
+          expect(honchoUpserts).toBe(0);
+          expect(lobuUpserts).toBe(1);
+        }).pipe(Effect.provide(selectiveLayer));
+      }),
+  );
 });

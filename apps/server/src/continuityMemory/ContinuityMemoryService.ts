@@ -86,7 +86,13 @@ export interface ContinuityMemoryStatus {
 export class ContinuityMemoryError extends Schema.TaggedError<ContinuityMemoryError>()(
   "ContinuityMemoryError",
   {
-    code: Schema.Literals(["invalid_input", "not_found", "storage_error", "extraction_error"]),
+    code: Schema.Literals([
+      "invalid_input",
+      "disabled",
+      "not_found",
+      "storage_error",
+      "extraction_error",
+    ]),
     message: Schema.String,
     cause: Schema.optional(Schema.Defect()),
   },
@@ -214,6 +220,15 @@ export const makeLayer = (
       });
 
       const isEnabled = Effect.map(readSettings, (s) => s?.enableContinuityMemory === true);
+
+      const isBackendEnabledInSettings = (
+        settings: Effect.Success<typeof readSettings>,
+        backend: MemoryBackendId,
+      ): boolean => {
+        const entry = settings?.mcpServers?.[backend];
+        if (entry === undefined) return true;
+        return entry.enabled === true || entry.onDemand === true;
+      };
 
       const recordDiagnosticEvent = Effect.fn("ContinuityMemoryService.recordDiagnosticEvent")(
         function* (event: Omit<ContinuityMemoryDiagnosticEvent, "id" | "at">) {
@@ -402,6 +417,8 @@ export const makeLayer = (
         "ContinuityMemoryService.syncPending",
       )(function* () {
         if (Option.isNone(adaptersOpt) || adaptersOpt.value.all.length === 0) return;
+        const currentSettings = yield* readSettings;
+        if (currentSettings?.enableContinuityMemory !== true) return;
         const acquired = yield* Ref.modify(syncRunning, (running) =>
           running ? [false, true] : [true, true],
         );
@@ -440,6 +457,7 @@ export const makeLayer = (
 
           const byBackend = new Map<MemoryBackendId, SyncRow[]>();
           for (const row of due) {
+            if (!isBackendEnabledInSettings(currentSettings, row.backend)) continue;
             const list = byBackend.get(row.backend) ?? [];
             list.push(row);
             byBackend.set(row.backend, list);
@@ -475,6 +493,12 @@ export const makeLayer = (
       const remember: ContinuityMemoryServiceShape["remember"] = Effect.fn(
         "ContinuityMemoryService.remember",
       )(function* (input) {
+        if (!(yield* isEnabled)) {
+          return yield* new ContinuityMemoryError({
+            code: "disabled",
+            message: "Continuity memory is disabled in Settings.",
+          });
+        }
         const cleaned = input.text.trim();
         if (cleaned.length === 0 || cleaned.length > 2_000) {
           return yield* new ContinuityMemoryError({
@@ -836,11 +860,7 @@ export const makeLayer = (
         // Parallel equal-class recall from Honcho and Lobu with strict per-backend timeout.
         // Skip any backend explicitly turned off in settings so intentional off-state isn't reported as a failure.
         const remoteAdapters = (Option.isSome(adaptersOpt) ? adaptersOpt.value.all : []).filter(
-          (adapter) => {
-            const entry = currentSettings?.mcpServers?.[adapter.backend];
-            if (entry === undefined) return true;
-            return entry.enabled === true || entry.onDemand === true;
-          },
+          (adapter) => isBackendEnabledInSettings(currentSettings, adapter.backend),
         );
         const failedBackends: MemoryBackendId[] = [];
         const failureReasons: string[] = [];
