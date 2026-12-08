@@ -23,8 +23,24 @@ vi.mock("@react-navigation/native", () => ({
 }));
 vi.mock("react-native", () => ({
   View: body,
+  ScrollView: body,
   Pressable: ({ children, onPress }: { children: ReactNode; onPress: () => void }) => (
     <button onClick={onPress}>{children}</button>
+  ),
+}));
+vi.mock("../../components/ui/Chip", () => ({
+  Chip: ({
+    label,
+    onPress,
+    selected,
+  }: {
+    label: string;
+    onPress?: () => void;
+    selected?: boolean;
+  }) => (
+    <button aria-pressed={selected || undefined} onClick={onPress}>
+      {label}
+    </button>
   ),
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
@@ -32,6 +48,7 @@ vi.mock("../../components/ProjectFavicon", () => ({ ProjectFavicon: () => null }
 vi.mock("../layout/workspace/useSelectWorkspaceTab", () => ({
   useSelectWorkspaceTab: () => selectTab,
 }));
+vi.mock("./projectVisitStore", () => ({ stampMobileProjectVisit: () => null }));
 vi.mock("./ProjectOpenWaMcpSection", () => ({
   ProjectSettingsSheet: ({ open }: { open: boolean }) => (open ? <div>Settings sheet</div> : null),
 }));

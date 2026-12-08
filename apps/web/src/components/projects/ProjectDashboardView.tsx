@@ -1,3 +1,4 @@
+import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { projectLiveThreads } from "@t3tools/client-runtime/state/thread-inbox";
 import {
   matchProjectWhatsAppChat,
@@ -9,6 +10,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { AuthWhatsAppReadScope, ScheduledTaskId, ThreadId } from "@t3tools/contracts";
 import { ProjectDashboardDom } from "@t3tools/project-dashboard-dom";
 import { projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
+import { stampProjectVisit } from "@t3tools/shared/projectVisit";
 import { useGT, useLocale, useMessages } from "gt-react";
 import { useState } from "react";
 import { useEnvironment } from "../../state/environments";
@@ -19,6 +21,22 @@ import { ProjectFavicon } from "../ProjectFavicon";
 import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { ProjectOpenWaMcpSection } from "./ProjectOpenWaMcpSection";
 import { ProjectPreview, ThreadPreviewLookup } from "./ProjectPreview";
+
+function readWebProjectVisit(projectKey: string) {
+  try {
+    return stampProjectVisit(
+      {
+        getItem: (key) => window.localStorage.getItem(key),
+        setItem: (key, value) => {
+          window.localStorage.setItem(key, value);
+        },
+      },
+      projectKey,
+    );
+  } catch {
+    return null;
+  }
+}
 
 export function ProjectDashboardView({
   project,
@@ -77,6 +95,8 @@ export function ProjectDashboardView({
   const presented = presentedProjectDashboard(shells, environmentId, project.id, result.data);
   const client = matchProjectWhatsAppChat(project.title, chats.data ?? []);
   const showWhatsApp = Boolean(connected && canReadWhatsApp && account.data);
+  const projectKey = scopedProjectKey(scopeProjectRef(project.environmentId, project.id));
+  const [lastVisitedAt] = useState(() => readWebProjectVisit(projectKey));
   const labels = projectDashboardLabels(resolve);
   const status = connected ? null : gt`Disconnected`;
   const tasks = scheduled.data?.tasks.filter((task) => task.projectId === project.id) ?? [];
@@ -101,6 +121,8 @@ export function ProjectDashboardView({
         locale={locale}
         labels={labels}
         refreshDisabled={!connected || result.isPending}
+        lastVisitedAt={lastVisitedAt}
+        searchHotkey
         onRefresh={result.refresh}
         onOpenSettings={() => setSettingsOpen(true)}
         icon={<ProjectFavicon project={project} className="mt-1 size-8" />}

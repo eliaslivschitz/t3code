@@ -6,7 +6,7 @@ import { useState } from "react";
 import { ProjectDirectoryDom, type ProjectDirectorySort } from "@t3tools/project-dashboard-dom";
 import "@t3tools/project-dashboard-dom/style.css";
 import { projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
-import { useGT, useMessages } from "gt-react";
+import { useGT, useLocale, useMessages } from "gt-react";
 
 import { isElectron } from "../../env";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
@@ -30,6 +30,7 @@ import { ProjectDashboardView } from "./ProjectDashboardView";
 
 export function ProjectsPage() {
   const gt = useGT();
+  const locale = useLocale();
   const labels = projectDashboardLabels(useMessages());
   const [query, setQuery] = useState<string | null>(null);
   const [sort, setSort] = useState<ProjectDirectorySort>("recent");
@@ -106,6 +107,7 @@ export function ProjectsPage() {
             <ProjectDirectoryDom
               query={query ?? ""}
               sort={sort}
+              locale={locale}
               groups={Array.from(groups, ([environmentId, members]) => ({
                 environmentId,
                 label: environmentLabels.get(environmentId) ?? environmentId,
@@ -113,7 +115,7 @@ export function ProjectsPage() {
                   ...project,
                   ...(activity.get(
                     scopedProjectKey(scopeProjectRef(project.environmentId, project.id)),
-                  ) ?? { threadCount: 0, activeCount: 0, lastActiveAt: null }),
+                  ) ?? { threadCount: 0, activeCount: 0, waitingCount: 0, lastActiveAt: null }),
                 })),
               }))}
               emptyMessage={

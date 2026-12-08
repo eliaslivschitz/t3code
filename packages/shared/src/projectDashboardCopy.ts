@@ -103,6 +103,22 @@ export function projectDashboardLabels(resolve: M) {
     guestWaiting: resolve(msg("Guest messages waiting")),
     openPullRequest: resolve(msg("Open pull request")),
     linkedIssue: resolve(msg("Linked issue")),
+    organizeTopics: resolve(msg("Organize into topics")),
+    organizingTopics: resolve(msg("Organizing topics…")),
+    moveToTopic: resolve(msg("Move to topic…")),
+    renameTopic: resolve(msg("Rename topic")),
+    topicName: resolve(msg("Topic name")),
+    newTopic: resolve(msg("New topic")),
+    moveThread: resolve(msg({ context: "verb, change a thread's topic" })`Move`),
+    rename: resolve(msg({ context: "verb, change a topic name" })`Rename`),
+    cancel: resolve(msg("Cancel")),
+    sinceLastVisit: resolve(msg("Since your last visit")),
+    finishedSince: resolve(msg({ context: "threads finished since the last visit" })`Finished`),
+    waitingOnYou: resolve(msg("Waiting on you")),
+    newSince: resolve(msg({ context: "threads added since the last visit" })`New`),
+    updatedSinceVisit: resolve(msg({ context: "thread changed since the last visit" })`Updated`),
+    topics: resolve(msg({ context: "thread topic navigator" })`Topics`),
+    allTopics: resolve(msg("All topics")),
   };
 }
 

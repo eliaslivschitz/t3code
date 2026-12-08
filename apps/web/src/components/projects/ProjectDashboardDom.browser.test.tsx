@@ -4,12 +4,13 @@ import {
   ProjectDirectoryDom,
   type ProjectDirectorySort,
 } from "@t3tools/project-dashboard-dom";
+import "@t3tools/project-dashboard-dom/style.css";
 import { projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import { mFallback } from "gt-react";
 import { expect, it, vi } from "vite-plus/test";
 import { useState } from "react";
 import { ProjectDirectoryActions } from "./ProjectDirectoryActions";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 
 it("keeps BB records inspectable while opening live T3 threads", async () => {
@@ -221,6 +222,7 @@ it("opens projects by recent activity and searches folder names without exposing
                   lastActiveAt: "2026-01-01",
                   threadCount: 7,
                   activeCount: 2,
+                  waitingCount: 1,
                   iconDataUrl: icon,
                 },
               ],
@@ -241,7 +243,10 @@ it("opens projects by recent activity and searches folder names without exposing
   const first = screen.getByRole("link").first();
   await expect.element(first).toHaveAttribute("href", "#b");
   expect(first.element().textContent).toMatch(/Active now.*2/);
-  expect(first.element().textContent).toMatch(/Threads.*T3.*7/);
+  expect(first.element().textContent).toMatch(/Needs you.*1/);
+  expect(first.element().textContent).toMatch(/Threads.*7/);
+  expect(first.element().textContent).toMatch(/Last activity/);
+  await expect.element(screen.getByRole("heading", { name: "Legion" })).not.toBeInTheDocument();
   expect(first.element().querySelector("img")?.getAttribute("src")).toBe(icon);
   await expect.element(screen.getByText("/private/work")).not.toBeInTheDocument();
   await expect.element(screen.getByRole("searchbox")).not.toBeInTheDocument();
@@ -251,11 +256,247 @@ it("opens projects by recent activity and searches folder names without exposing
   const searchButton = screen.getByRole("button", { name: "Search projects" });
   await searchButton.click();
   await screen.getByRole("searchbox", { name: "Search projects" }).fill("research");
-  await expect
-    .element(screen.getByRole("link", { name: /Archive.*Last activity.*Jan 1, 2024/ }))
-    .toBeVisible();
+  const archive = screen.getByRole("link", { name: /Archive/ });
+  await expect.element(archive).toBeVisible();
+  expect(archive.element().textContent).toMatch(/Last activity/);
+  expect(archive.element().textContent).toMatch(/year/i);
   await expect.element(screen.getByRole("link", { name: /Studio/ })).not.toBeInTheDocument();
   await searchButton.click();
   await expect.element(screen.getByRole("searchbox")).not.toBeInTheDocument();
   await expect.element(screen.getByRole("link", { name: /Studio/ })).toBeVisible();
+});
+
+const quietHours = { dailySpanMs: 0, threadUnionMs: 0, sessionMs: 0, messageCount: 0 };
+const quietUsage = {
+  totalTokens: 0,
+  inputTokens: null,
+  outputTokens: null,
+  cachedInputTokens: null,
+  cacheCreationTokens: null,
+  reasoningTokens: null,
+  totalTurns: 0,
+  measuredTurns: 0,
+  completeTurns: 0,
+  pricedTurns: 0,
+  costUsd: null,
+  reportedCostUsd: null,
+  estimatedCostUsd: null,
+};
+
+function dashboardThread(
+  threadId: string,
+  title: string,
+  updatedAt: string,
+  topic: string | null = null,
+) {
+  return {
+    threadId: ThreadId.make(threadId),
+    title,
+    source: "t3" as const,
+    topic,
+    updatedAt,
+    archivedAt: null,
+    usage: quietUsage,
+    hours: quietHours,
+  };
+}
+
+it("groups topics, records a move or rename, and summarizes what changed since the last visit", async () => {
+  const onMove = vi.fn();
+  const onRename = vi.fn();
+  const onOrganize = vi.fn();
+  await using screen = await render(
+    <ProjectDashboardDom
+      title="Workspace"
+      workspaceRoot="/workspace"
+      environmentLabel="Local"
+      searchHotkey
+      lastVisitedAt="2026-01-01T00:00:00.000Z"
+      onOrganizeTopics={onOrganize}
+      onMoveThread={onMove}
+      onRenameTopic={onRename}
+      marks={{
+        billing: { state: "settled", note: null },
+        android: { state: "input", note: null },
+      }}
+      data={{
+        usage: quietUsage,
+        hours: quietHours,
+        threads: [
+          dashboardThread("other", "Open question", "2026-09-01T00:00:00.000Z"),
+          dashboardThread("billing", "Billing notes", "2026-08-01T00:00:00.000Z", "Billing"),
+          dashboardThread("android", "Android layout", "2026-07-01T00:00:00.000Z", "Android"),
+          dashboardThread("old", "Old note", "2025-01-01T00:00:00.000Z", "Billing"),
+        ],
+      }}
+      tasks={[]}
+      taskStatus={null}
+      status={null}
+      error={null}
+      locale="en"
+      labels={projectDashboardLabels(mFallback)}
+      refreshDisabled={false}
+      onRefresh={vi.fn()}
+      renderLink={(target, children, className) => (
+        <a
+          className={className}
+          href={"#" + ("threadId" in target ? target.threadId : target.kind)}
+        >
+          {children}
+        </a>
+      )}
+    />,
+  );
+  expect([...document.querySelectorAll(".pd-topic-name")].map((node) => node.textContent)).toEqual([
+    "Billing",
+    "Android",
+    "Other",
+  ]);
+  await expect
+    .element(screen.getByRole("heading", { name: "Since your last visit" }))
+    .toBeVisible();
+  await expect.element(screen.getByRole("link", { name: /Billing notes/ }).first()).toBeVisible();
+  await expect
+    .element(screen.getByRole("link", { name: /Updated.*Old note/ }))
+    .not.toBeInTheDocument();
+  await expect.element(screen.getByRole("link", { name: /Updated.*Billing notes/ })).toBeVisible();
+  const nav = document.querySelector(".pd-topic-nav");
+  const android = [...(nav?.querySelectorAll("button") ?? [])].find((button) =>
+    button.textContent?.includes("Android"),
+  );
+  android?.click();
+  await expect.element(screen.getByRole("heading", { name: "Billing" })).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("heading", { name: "Android" })).toBeVisible();
+  await screen.getByRole("button", { name: "All topics" }).click();
+  await screen.getByRole("button", { name: /Move to topic.*Billing notes/ }).click();
+  await screen.getByRole("button", { name: "Move Android" }).click();
+  expect(onMove).toHaveBeenCalledWith(ThreadId.make("billing"), "Android");
+  await screen.getByRole("button", { name: "Rename topic Billing" }).click();
+  await screen.getByRole("textbox", { name: "Topic name" }).fill("Payments");
+  await screen.getByRole("button", { name: "Rename" }).click();
+  expect(onRename).toHaveBeenCalledWith("Billing", "Payments");
+  await screen.getByRole("button", { name: "Organize into topics" }).click();
+  expect(onOrganize).toHaveBeenCalledOnce();
+  await userEvent.keyboard("/");
+  const search = screen.getByRole("searchbox", { name: "Search threads" });
+  await expect.element(search).toHaveFocus();
+  await userEvent.keyboard("zzzz");
+  await expect.element(screen.getByText("No matching threads.")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(search).toHaveValue("");
+  await expect.element(screen.getByRole("link", { name: "Old note" })).toBeVisible();
+});
+
+it("keeps a long topic folded until it is opened, then pages the rows", async () => {
+  const threads = Array.from({ length: 20 }, (_, index) => ({
+    ...dashboardThread("batch-" + index, "Batch row " + index, "2024-01-01T00:00:00.000Z", "Batch"),
+    archivedAt: "2024-02-01T00:00:00.000Z",
+  }));
+  await using screen = await render(
+    <ProjectDashboardDom
+      title="Workspace"
+      workspaceRoot="/workspace"
+      environmentLabel="Local"
+      data={{ usage: quietUsage, hours: quietHours, threads }}
+      tasks={[]}
+      taskStatus={null}
+      status={null}
+      error={null}
+      locale="en"
+      labels={projectDashboardLabels(mFallback)}
+      refreshDisabled={false}
+      onRefresh={vi.fn()}
+      renderLink={(target, children, className) => (
+        <a
+          className={className}
+          href={"#" + ("threadId" in target ? target.threadId : target.kind)}
+        >
+          {children}
+        </a>
+      )}
+    />,
+  );
+  const toggle = screen.getByRole("button", { name: "Batch" });
+  await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(document.querySelectorAll(".pd-thread").length).toBe(0);
+  await toggle.click();
+  expect(document.querySelectorAll(".pd-thread").length).toBe(12);
+  await screen.getByRole("button", { name: /Show more/ }).click();
+  expect(document.querySelectorAll(".pd-thread").length).toBe(20);
+});
+
+it("shows an empty project without search or topic controls", async () => {
+  await using screen = await render(
+    <ProjectDashboardDom
+      title="Workspace"
+      workspaceRoot="/workspace"
+      environmentLabel="Local"
+      data={{ usage: quietUsage, hours: quietHours, threads: [] }}
+      tasks={[]}
+      taskStatus={null}
+      status={null}
+      error={null}
+      locale="en"
+      labels={projectDashboardLabels(mFallback)}
+      refreshDisabled={false}
+      onRefresh={vi.fn()}
+      renderLink={(target, children) => <a href={"#" + target.kind}>{children}</a>}
+    />,
+  );
+  await expect.element(screen.getByText("No threads yet.")).toBeVisible();
+  await expect.element(screen.getByRole("searchbox")).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("button", { name: "Organize into topics" }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("heading", { name: "Since your last visit" }))
+    .not.toBeInTheDocument();
+});
+
+it("keeps a narrow RTL page inside its column when titles and topics are long", async () => {
+  const hebrew =
+    "סידור מחדש של לוח הפרויקטים כדי שאפשר יהיה לקרוא נושאים ארוכים בלי שהשורה תברח מהמסך";
+  const packed = "https://reviews.example.com/projects/dashboard/" + "segment-".repeat(6);
+  const threads = [
+    dashboardThread("he", hebrew, "2026-08-01T00:00:00.000Z", hebrew),
+    dashboardThread("url", packed, "2026-07-01T00:00:00.000Z", "Notes"),
+    ...Array.from({ length: 40 }, (_, index) =>
+      dashboardThread("t" + index, "Thread " + index, "2026-01-01T00:00:00.000Z", "נושא " + index),
+    ),
+  ];
+  await using screen = await render(
+    <div dir="rtl" style={{ width: 320 }}>
+      <ProjectDashboardDom
+        title={hebrew}
+        workspaceRoot="/workspace"
+        environmentLabel="מחשב מקומי"
+        data={{ usage: quietUsage, hours: quietHours, threads }}
+        tasks={[]}
+        taskStatus={null}
+        status={null}
+        error={null}
+        locale="he"
+        labels={projectDashboardLabels(mFallback)}
+        refreshDisabled={false}
+        onRefresh={vi.fn()}
+        renderLink={(target, children, className) => (
+          <a
+            className={className}
+            href={"#" + ("threadId" in target ? target.threadId : target.kind)}
+          >
+            {children}
+          </a>
+        )}
+      />
+    </div>,
+  );
+  const root = document.querySelector(".pd-dashboard");
+  expect(root).not.toBeNull();
+  expect(root!.scrollWidth).toBeLessThanOrEqual(root!.clientWidth + 1);
+  const title = screen.getByRole("heading", { level: 1 });
+  await expect.element(title).toHaveAttribute("dir", "auto");
+  const topic = document.querySelector(".pd-topic-name");
+  expect(topic?.getAttribute("dir")).toBe("auto");
+  expect(topic!.scrollWidth).toBeLessThanOrEqual(topic!.clientWidth + 1);
+  await expect.element(screen.getByRole("heading", { name: "Other" })).not.toBeInTheDocument();
 });

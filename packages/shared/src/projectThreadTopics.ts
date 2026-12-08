@@ -60,3 +60,21 @@ export function groupVisibleThreads<T extends Thread>(
   }
   return [...groups];
 }
+
+export function orderTopicGroups<T extends { readonly updatedAt?: string }>(
+  groups: ReadonlyArray<readonly [string | null, readonly T[]]>,
+): Array<[string | null, readonly T[]]> {
+  const named: Array<[string, readonly T[]]> = [];
+  let other: readonly T[] | null = null;
+  for (const [topic, threads] of groups) {
+    if (topic === null) other = threads;
+    else named.push([topic, threads]);
+  }
+  const latest = (threads: readonly T[]) =>
+    threads.reduce((max, thread) => {
+      const at = thread.updatedAt ?? "";
+      return at > max ? at : max;
+    }, "");
+  named.sort((a, b) => latest(b[1]).localeCompare(latest(a[1])) || a[0].localeCompare(b[0]));
+  return other ? [...named, [null, other]] : named;
+}

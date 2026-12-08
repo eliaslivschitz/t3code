@@ -48,7 +48,14 @@ export type ProjectPage =
         | "marks"
         | "client"
         | "showWhatsApp"
+        | "lastVisitedAt"
+        | "organizingTopics"
       >;
+      readonly topicActions?: {
+        readonly organize?: boolean;
+        readonly move?: boolean;
+        readonly rename?: boolean;
+      };
       readonly preview: {
         readonly threadId: string;
         readonly title: string;
@@ -68,7 +75,10 @@ export type ProjectPageAction =
   | ProjectDashboardTarget
   | { readonly kind: "ready" | "refresh" | "settings" }
   | { readonly kind: "expand"; readonly threadId: string | null }
-  | { readonly kind: "preview"; readonly threadId: string };
+  | { readonly kind: "preview"; readonly threadId: string }
+  | { readonly kind: "organizeTopics" }
+  | { readonly kind: "moveThread"; readonly threadId: string; readonly topic: string | null }
+  | { readonly kind: "renameTopic"; readonly from: string; readonly to: string };
 
 export function parseProjectPageAction(raw: string): ProjectPageAction | null {
   let message: unknown;
@@ -105,6 +115,22 @@ export function parseProjectPageAction(raw: string): ProjectPageAction | null {
     case "task":
       return "taskId" in message && typeof message.taskId === "string"
         ? { kind: "task", taskId: message.taskId }
+        : null;
+    case "organizeTopics":
+      return { kind: "organizeTopics" };
+    case "moveThread":
+      return "threadId" in message &&
+        typeof message.threadId === "string" &&
+        "topic" in message &&
+        (message.topic === null || typeof message.topic === "string")
+        ? { kind: "moveThread", threadId: message.threadId, topic: message.topic }
+        : null;
+    case "renameTopic":
+      return "from" in message &&
+        typeof message.from === "string" &&
+        "to" in message &&
+        typeof message.to === "string"
+        ? { kind: "renameTopic", from: message.from, to: message.to }
         : null;
     default:
       return null;

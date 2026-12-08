@@ -5,6 +5,10 @@
   "exports": {
     "./projectThreadTopics": "./src/projectThreadTopics.ts",
     "./projectThreadLane": "./src/projectThreadLane.ts",
+    "./projectVisit": {
+      "types": "./src/projectVisit.ts",
+      "default": "./src/projectVisit.ts"
+    },
     "./projectDashboardCopy": {
       "types": "./src/projectDashboardCopy.ts",
       "default": "./src/projectDashboardCopy.ts"

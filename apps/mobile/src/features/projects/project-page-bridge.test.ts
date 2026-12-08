@@ -19,6 +19,25 @@ it("only accepts recognized project actions with appropriate identifiers", () =>
   expect(
     parseProjectPageAction('{"kind":"project","projectId":"one","environmentId":"desk"}'),
   ).toEqual({ kind: "project", projectId: "one", environmentId: "desk" });
+  expect(parseProjectPageAction('{"kind":"organizeTopics"}')).toEqual({ kind: "organizeTopics" });
+  expect(parseProjectPageAction('{"kind":"moveThread","threadId":"t","topic":"Billing"}')).toEqual({
+    kind: "moveThread",
+    threadId: "t",
+    topic: "Billing",
+  });
+  expect(parseProjectPageAction('{"kind":"moveThread","threadId":"t","topic":null}')).toEqual({
+    kind: "moveThread",
+    threadId: "t",
+    topic: null,
+  });
+  expect(parseProjectPageAction('{"kind":"renameTopic","from":"Billing","to":"Payments"}')).toEqual(
+    {
+      kind: "renameTopic",
+      from: "Billing",
+      to: "Payments",
+    },
+  );
+  expect(parseProjectPageAction('{"kind":"moveThread","threadId":"t"}')).toBeNull();
   for (const value of [
     "null",
     "bad",

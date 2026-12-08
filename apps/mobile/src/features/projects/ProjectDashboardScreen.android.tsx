@@ -17,6 +17,7 @@ import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { stampMobileProjectVisit } from "./projectVisitStore";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { projectFaviconUrlAtom } from "../../state/assets";
 import { environmentProjects } from "../../state/projects";
@@ -179,7 +180,12 @@ function useDirectoryCard() {
   return (project: EnvironmentProject) => {
     const key = scopedProjectKey(scopeProjectRef(project.environmentId, project.id));
     return {
-      ...(activity.get(key) ?? { threadCount: 0, activeCount: 0, lastActiveAt: null }),
+      ...(activity.get(key) ?? {
+        threadCount: 0,
+        activeCount: 0,
+        waitingCount: 0,
+        lastActiveAt: null,
+      }),
       ...icons.get(key),
       id: project.id,
       title: project.title,
@@ -401,6 +407,8 @@ function Dashboard({
       : noFavicon,
   );
   const labels = projectDashboardLabels(m);
+  const projectKey = scopedProjectKey(scopeProjectRef(environmentId, projectId));
+  const [lastVisitedAt] = useState(() => stampMobileProjectVisit(projectKey));
   const status = connected ? null : gt`Disconnected`;
   const liveThreads = connected ? projectLiveThreads(shells, environmentId, projectId) : [];
   const page: ProjectPage = {
@@ -418,6 +426,7 @@ function Dashboard({
       client,
       showWhatsApp,
       locale,
+      lastVisitedAt,
       status: dashboard.error ? null : status,
       error: dashboard.error,
       liveThreads,
@@ -487,6 +496,11 @@ function Dashboard({
             case "archive":
               if (presented.data.threads.some((t) => t.archivedAt))
                 navigation.dispatch(StackActions.push("SettingsArchive"));
+              break;
+            case "organizeTopics":
+            case "moveThread":
+            case "renameTopic":
+              // Shown only after the topic engine sets topicActions and handles the message.
               break;
             case "task": {
               const task = tasks.find((t) => t.id === action.taskId);

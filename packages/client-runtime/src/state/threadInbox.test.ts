@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import {
   createInboxReturnTracker,
   isThreadWorking,
+  projectDirectoryActivity,
+  projectNeedsAttention,
   sortInboxThreadsByReturn,
   sortWorkingThreadsBySend,
 } from "./threadInbox.ts";
@@ -33,6 +35,46 @@ function thread(id: string, working: boolean) {
       : null,
   };
 }
+
+it("counts a thread as waiting on you only while it still needs a person", () => {
+  expect(projectNeedsAttention({ hasPendingApprovals: true })).toBe(true);
+  expect(projectNeedsAttention({ hasPendingUserInput: true, archivedAt: "2026-01-01" })).toBe(
+    false,
+  );
+  expect(projectNeedsAttention({ interactionMode: "plan", hasActionableProposedPlan: true })).toBe(
+    true,
+  );
+  expect(projectNeedsAttention({ settledOverride: "settled" })).toBe(false);
+  expect(projectNeedsAttention({ settledOverride: "settled", hasPendingApprovals: true })).toBe(
+    true,
+  );
+});
+
+it("counts threads that need you apart from ones still working", () => {
+  const projects = projectDirectoryActivity([
+    {
+      ...thread("wait", false),
+      projectId: "app",
+      updatedAt: "2026-06-02T00:00:00.000Z",
+      deletedAt: null,
+      archivedAt: null,
+      hasPendingUserInput: true,
+    },
+    {
+      ...thread("run", true),
+      projectId: "app",
+      updatedAt: "2026-06-03T00:00:00.000Z",
+      deletedAt: null,
+      archivedAt: null,
+    },
+  ] as never);
+  expect(projects.get(`${environmentId}:app`)).toMatchObject({
+    threadCount: 2,
+    waitingCount: 1,
+    activeCount: 1,
+    lastActiveAt: "2026-06-03T00:00:00.000Z",
+  });
+});
 
 describe("createInboxReturnTracker", () => {
   beforeEach(() => {

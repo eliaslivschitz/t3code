@@ -65,9 +65,21 @@ window.updateProjectPage = ({ page, theme, fontSize, locale, bottomInset }, data
     return;
   }
   const preview = page.preview;
+  const actions = page.topicActions;
+  // The WebView delivers the click after this render, so each message carries its own ids.
   root.render(
     <ProjectDashboardDom
       {...page.content}
+      searchHotkey
+      onOrganizeTopics={actions?.organize ? () => send({ kind: "organizeTopics" }) : undefined}
+      onMoveThread={
+        actions?.move
+          ? (threadId, topic) => send({ kind: "moveThread", threadId, topic })
+          : undefined
+      }
+      onRenameTopic={
+        actions?.rename ? (from, to) => send({ kind: "renameTopic", from, to }) : undefined
+      }
       icon={
         page.iconDataUrl ? (
           <img className="pd-project-image" src={page.iconDataUrl} width={40} height={40} alt="" />
