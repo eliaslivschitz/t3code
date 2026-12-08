@@ -49,6 +49,8 @@ const BACKEND_RECALL_TIMEOUT_MS = 2_500;
 const MAX_SYNC_ATTEMPTS = 10;
 const MAX_DIAGNOSTIC_EVENTS = 25;
 const MAX_DIAGNOSTIC_ACTIVE_ITEMS = 12;
+const MAX_LOCAL_ITEMS_PER_TURN = 500;
+const SAFE_MEMORY_ID_PREFIX_RE = /^mem_[0-9a-f-]{4,}$/i;
 
 export type MemoryTurnStatus = "injected" | "no_match" | "partial_failure" | "disabled";
 
@@ -89,6 +91,8 @@ export class ContinuityMemoryError extends Schema.TaggedError<ContinuityMemoryEr
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}
+
+const isContinuityMemoryError = Schema.is(ContinuityMemoryError);
 
 export interface ContinuityMemoryServiceShape {
   readonly contextForTurn: (input: {
@@ -239,6 +243,7 @@ export const makeLayer = (
         SELECT id, source_ref, version, kind, text, text_key, project_id, status, created_at
         FROM memory_items
         ORDER BY created_at DESC
+        LIMIT ${MAX_LOCAL_ITEMS_PER_TURN}
       `.pipe(
         Effect.map((rows) => rows.map(mapRow)),
         Effect.mapError(
@@ -276,6 +281,23 @@ export const makeLayer = (
         if (Option.isNone(adaptersOpt)) return;
         const adapter = adaptersOpt.value.all.find((a) => a.backend === row.backend);
         if (adapter === undefined) return;
+        if (row.op === "upsert" && row.status === "forgotten") {
+          // Never upload an item that was forgotten before its initial sync ran.
+          yield* sql`
+            DELETE FROM memory_sync
+            WHERE item_id = ${row.item_id} AND backend = ${row.backend} AND op = 'upsert'
+          `.pipe(
+            Effect.tapError((cause) =>
+              Effect.logWarning("ContinuityMemory failed to drop forgotten pending upsert", {
+                itemId: row.item_id,
+                backend: row.backend,
+                cause,
+              }),
+            ),
+            Effect.ignore,
+          );
+          return;
+        }
         const item: LocalMemoryItem = {
           id: row.item_id,
           sourceRef: row.source_ref,
@@ -298,7 +320,16 @@ export const makeLayer = (
             FROM memory_sync
             WHERE item_id = ${row.supersedes_id} AND backend = 'lobu' AND op = 'upsert'
             LIMIT 1
-          `.pipe(Effect.orElseSucceed(() => []));
+          `.pipe(
+            Effect.tapError((cause) =>
+              Effect.logWarning("ContinuityMemory failed to read predecessor sync row", {
+                itemId: row.item_id,
+                supersedesId: row.supersedes_id,
+                cause,
+              }),
+            ),
+            Effect.orElseSucceed(() => []),
+          );
           const pred = predRows[0];
           if (pred !== undefined && pred.state === "pending") {
             // Defer until predecessor completes so supersedes_event_id stays ordered.
@@ -310,11 +341,25 @@ export const makeLayer = (
         let targetRemoteId: string | null = null;
         if (row.op === "forget") {
           const prev = yield* sql<{ readonly remote_id: string | null }>`
-            SELECT remote_id
-            FROM memory_sync
-            WHERE item_id = ${row.item_id} AND backend = ${row.backend} AND op = 'upsert' AND state = 'done'
+            SELECT ms.remote_id
+            FROM memory_sync ms
+            JOIN memory_items mi ON mi.id = ms.item_id
+            WHERE mi.source_ref = ${row.source_ref}
+              AND ms.backend = ${row.backend}
+              AND ms.op = 'upsert'
+              AND ms.state = 'done'
+            ORDER BY mi.version DESC
             LIMIT 1
-          `.pipe(Effect.orElseSucceed(() => []));
+          `.pipe(
+            Effect.tapError((cause) =>
+              Effect.logWarning("ContinuityMemory failed to read prior remote_id for forget", {
+                itemId: row.item_id,
+                backend: row.backend,
+                cause,
+              }),
+            ),
+            Effect.orElseSucceed(() => []),
+          );
           targetRemoteId = prev[0]?.remote_id ?? null;
         }
 
@@ -383,7 +428,14 @@ export const makeLayer = (
             WHERE ms.state = 'pending' AND ms.next_attempt_at <= ${ts}
             ORDER BY mi.created_at ASC, mi.version ASC
             LIMIT 32
-          `.pipe(Effect.orElseSucceed(() => []));
+          `.pipe(
+            Effect.tapError((cause) =>
+              Effect.logWarning("ContinuityMemory failed to query pending memory_sync rows", {
+                cause,
+              }),
+            ),
+            Effect.orElseSucceed(() => []),
+          );
           if (due.length === 0) return;
 
           const byBackend = new Map<MemoryBackendId, SyncRow[]>();
@@ -537,14 +589,33 @@ export const makeLayer = (
         const result = yield* sql
           .withTransaction(
             Effect.gen(function* () {
-              const found = yield* sql<MemoryItemRow>`
+              const exact = yield* sql<MemoryItemRow>`
                 SELECT id, source_ref, version, kind, text, text_key, project_id, status, created_at
                 FROM memory_items
-                WHERE id = ${key} OR source_ref = ${key} OR id LIKE ${`${key}%`}
+                WHERE id = ${key} OR source_ref = ${key}
                 ORDER BY version DESC
                 LIMIT 1
               `;
-              const row = found[0];
+              let row = exact[0];
+              if (row === undefined && SAFE_MEMORY_ID_PREFIX_RE.test(key)) {
+                // Allow unambiguous mem_<hex> prefixes (shown in injected memory tags) without LIKE wildcards.
+                const prefixed = yield* sql<MemoryItemRow>`
+                  SELECT id, source_ref, version, kind, text, text_key, project_id, status, created_at
+                  FROM memory_items
+                  WHERE instr(id, ${key}) = 1
+                  ORDER BY version DESC
+                  LIMIT 20
+                `;
+                const distinctSources = new Set(prefixed.map((candidate) => candidate.source_ref));
+                if (distinctSources.size > 1) {
+                  return yield* new ContinuityMemoryError({
+                    code: "invalid_input",
+                    message:
+                      "Ambiguous memory id prefix; provide the full memory id or source_ref.",
+                  });
+                }
+                row = prefixed[0];
+              }
               if (row === undefined) {
                 return { forgotten: false, sourceRef: null };
               }
@@ -553,18 +624,44 @@ export const makeLayer = (
                 SET status = 'forgotten'
                 WHERE source_ref = ${row.source_ref}
               `;
-              yield* enqueueSyncRows(row.id, "forget", ts);
+              // Cancel any unsent upserts for this lineage so forgotten text is never uploaded.
+              yield* sql`
+                DELETE FROM memory_sync
+                WHERE op = 'upsert'
+                  AND state = 'pending'
+                  AND item_id IN (
+                    SELECT id FROM memory_items WHERE source_ref = ${row.source_ref}
+                  )
+              `;
+              const syncedBackends = yield* sql<{ readonly backend: MemoryBackendId }>`
+                SELECT DISTINCT backend
+                FROM memory_sync
+                WHERE op = 'upsert'
+                  AND state = 'done'
+                  AND item_id IN (
+                    SELECT id FROM memory_items WHERE source_ref = ${row.source_ref}
+                  )
+              `;
+              for (const { backend } of syncedBackends) {
+                yield* sql`
+                  INSERT OR IGNORE INTO memory_sync (
+                    item_id, backend, op, state, attempts, remote_id, last_error, next_attempt_at, updated_at
+                  )
+                  VALUES (${row.id}, ${backend}, 'forget', 'pending', 0, NULL, NULL, ${ts}, ${ts})
+                `;
+              }
               return { forgotten: true, sourceRef: row.source_ref };
             }),
           )
           .pipe(
-            Effect.mapError(
-              (cause) =>
-                new ContinuityMemoryError({
-                  code: "storage_error",
-                  message: "Failed to forget memory item.",
-                  cause,
-                }),
+            Effect.mapError((cause) =>
+              isContinuityMemoryError(cause)
+                ? cause
+                : new ContinuityMemoryError({
+                    code: "storage_error",
+                    message: "Failed to forget memory item.",
+                    cause,
+                  }),
             ),
           );
 
@@ -689,7 +786,14 @@ export const makeLayer = (
         })();
         const currentProjectId = resolvedThread?.projectId ?? null;
 
-        const allLocal = yield* listAllLocalItems.pipe(Effect.orElseSucceed(() => []));
+        const allLocal = yield* listAllLocalItems.pipe(
+          Effect.tapError((cause) =>
+            Effect.logWarning("ContinuityMemory failed to read local memory_items on turn", {
+              cause,
+            }),
+          ),
+          Effect.orElseSucceed(() => []),
+        );
         const activeLocal = allLocal.filter((item) => item.status === "active");
         const queryTokens = tokenizeForMatch(queryText);
 

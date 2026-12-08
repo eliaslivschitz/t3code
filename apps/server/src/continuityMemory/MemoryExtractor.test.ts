@@ -46,6 +46,8 @@ const makeProvider = (input: {
           checkedAt: "2026-12-08T19:59:00.000Z",
           windows: [
             {
+              id: "primary",
+              kind: "session",
               label: "Primary",
               usedPercent: input.exhausted ? 100 : (input.usedPercent ?? 0),
               resetsAt: "2026-12-09T00:00:00.000Z",
