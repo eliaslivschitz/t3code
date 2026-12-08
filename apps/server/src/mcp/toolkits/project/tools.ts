@@ -97,8 +97,7 @@ const ProjectDashboardTool = Tool.make("t3_project_dashboard", {
   .annotate(Tool.Destructive, false);
 const ProjectTopicsTool = Tool.make("t3_project_topics", {
   ...shared,
-  description:
-    "Sort a project's threads into topics, the sections its dashboard groups them under. organize: put threads that have no topic into a few topics, reusing existing ones; it never changes a topic already set. set: put `threadId` (omit for this thread) in `topic`; null clears it. rename: rename topic `from` to `to` on every thread of the project; an existing `to` merges them. Omit `projectId` for this thread's project.",
+  description: `Sort a project's threads into topics, the sections its dashboard groups them under; names match ignoring case and spacing. organize: put the newest ${ProjectTopics.MAX_ORGANIZED_THREADS} unarchived threads without a topic into a few 1-3 word topics, reusing existing ones; it never moves a thread that has one. set: put \`threadId\` (omit for this thread) in \`topic\`; null clears it. rename: rename topic \`from\` to \`to\` on every thread of the project; an existing \`to\` merges them. Omit \`projectId\` for this thread's project.`,
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     action: Schema.Literals(["organize", "set", "rename"]),
@@ -114,7 +113,7 @@ const ProjectTopicsTool = Tool.make("t3_project_topics", {
     ProjectTopicRenameResult,
   ]),
   dependencies: [...shared.dependencies, ProjectTopics.ProjectTopics],
-}).annotate(Tool.Destructive, false);
+}).annotate(Tool.Destructive, true);
 const ProjectReadTool = Tool.make("t3_project_read", {
   ...shared,
   description: "Read one project: workspace and saved scripts.",

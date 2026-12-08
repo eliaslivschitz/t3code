@@ -185,7 +185,9 @@ const layerTools = Layer.mergeAll(
   Layer.provide(
     Layer.merge(
       Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({}),
-      Layer.mock(ProjectTopics.ProjectTopics)({}),
+      Layer.mock(ProjectTopics.ProjectTopics)({
+        organize: () => Effect.succeed({ assigned: [], by: "keywords" as const }),
+      }),
     ),
   ),
   Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
@@ -415,6 +417,15 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
         failureCode(yield* call(laptop, "delete_scheduled_task", { scheduledTaskId: "any" })),
         "capability_denied",
       );
+      // Nor topics: of the user's thread, or of every thread in a project at once.
+      for (const args of [
+        { action: "set", threadId: users, topic: "Mine" },
+        { action: "organize" },
+        { action: "rename", from: "Web", to: "Frontend" },
+      ] as const) {
+        const result = yield* call(laptop, "t3_project_topics", { projectId, ...args });
+        assert.equal(failureCode(result), "capability_denied", args.action);
+      }
 
       // Reads are not fenced.
       const read = yield* call(laptop, "t3_thread_read", { threadId: users });
@@ -442,6 +453,7 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       for (const [name, args] of [
         ["t3_project_update", { projectId, title: "The desk's now" }],
         ["t3_project_create", { title: "t3code", workspaceRoot: "/p/t3code" }],
+        ["t3_project_topics", { projectId, action: "organize" }],
       ] as const) {
         const changed = yield* call(trusted, name, args);
         assert.equal(changed.isError, false, `${name}: ${JSON.stringify(changed.content)}`);

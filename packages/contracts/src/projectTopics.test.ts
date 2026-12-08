@@ -2,7 +2,14 @@ import { expect, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
 
 import { ProjectTopicsOrganizeResult, ThreadTopicSetInput } from "./projectTopics.ts";
-import { ThreadTopic, threadTopicFromTags, threadTopicTag } from "./threadTags.ts";
+import {
+  cleanThreadTopic,
+  ThreadTopic,
+  threadTagText,
+  threadTopicFromTags,
+  threadTopicKey,
+  threadTopicTag,
+} from "./threadTags.ts";
 
 const decodeTopic = Schema.decodeUnknownSync(ThreadTopic);
 const decodeOrganizeResult = Schema.decodeUnknownSync(ProjectTopicsOrganizeResult);
@@ -25,6 +32,19 @@ it("reads the last topic tag and ignores every other tag", () => {
   expect(threadTopicFromTags(["private", "topic:A", "topic: B "])).toBe("B");
   expect(threadTopicFromTags(["topic:A", "topic:  "])).toBe("A");
   expect(threadTopicFromTags(undefined)).toBeNull();
+  expect(["private", "topic:Billing"].map(threadTagText)).toEqual(["private", "Billing"]);
+});
+
+it("keys a topic name without its case, spacing, sentence punctuation, or Unicode form", () => {
+  expect(new Set(["billing", " Billing. ", '"BILLING"', "Billing!"].map(threadTopicKey))).toEqual(
+    new Set(["billing"]),
+  );
+  // Each pair differs in code points: a composed and a decomposed "é", Hebrew points in either order.
+  expect(threadTopicKey("Café  Menu")).toBe(threadTopicKey("café menu"));
+  expect(threadTopicKey("בָּנק")).toBe(threadTopicKey("בָּנק"));
+  // Punctuation that is part of a name stays.
+  expect(threadTopicKey("C#")).not.toBe(threadTopicKey("C"));
+  expect(cleanThreadTopic(' "Android  release." ')).toBe("Android release");
 });
 
 it("round-trips organize results and topic moves over the wire", () => {

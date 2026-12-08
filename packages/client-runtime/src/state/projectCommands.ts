@@ -131,6 +131,12 @@ export function createProjectEnvironmentAtoms<R, E>(
     input: { projectId: string };
   }) => JSON.stringify([environmentId, input.projectId]);
   const projectConcurrency = { mode: "serial" as const, key: projectKey };
+  // Organize and rename of one project run in order, apart from the project's other commands.
+  const topicsConcurrency = {
+    mode: "serial" as const,
+    key: (target: { environmentId: string; input: { projectId: string } }) =>
+      `${projectKey(target)}:topics`,
+  };
   const organizingTopicsFamily = Atom.family((key: string) =>
     Atom.make(false).pipe(Atom.withLabel(`environment-data:projects:organizing-topics:${key}`)),
   );
@@ -141,7 +147,7 @@ export function createProjectEnvironmentAtoms<R, E>(
     organizeTopics: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:projects:organize-topics",
       tag: WS_METHODS.projectsOrganizeTopics,
-      concurrency: { mode: "singleFlight", key: projectKey },
+      concurrency: topicsConcurrency,
       onStart: (target, registry) => registry.set(organizingTopicsFamily(projectKey(target)), true),
       onSettled: (target, registry) =>
         Effect.sync(() => registry.set(organizingTopicsFamily(projectKey(target)), false)),
@@ -149,7 +155,7 @@ export function createProjectEnvironmentAtoms<R, E>(
     renameTopic: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:projects:rename-topic",
       tag: WS_METHODS.projectsRenameTopic,
-      concurrency: projectConcurrency,
+      concurrency: topicsConcurrency,
     }),
     setThreadTopic: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:threads:set-topic",

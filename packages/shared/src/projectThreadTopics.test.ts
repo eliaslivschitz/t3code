@@ -86,6 +86,41 @@ it.each([
       [null, ["Android release notes"]],
     ],
   },
+  {
+    name: "places a title that names two topics in the longer one",
+    titles: [
+      { title: "Gradle", topic: "Android" },
+      { title: "Store listing", topic: "Android release" },
+      "Android release checklist",
+    ],
+    groups: [
+      ["Android", ["Gradle"]],
+      ["Android release", ["Store listing", "Android release checklist"]],
+    ],
+  },
+  {
+    name: "matches a topic only on whole words",
+    titles: [
+      { title: "Schema", topic: "Data model" },
+      { title: "Ranking", topic: "Search" },
+      "Data modeling notes",
+      "Researching options",
+    ],
+    groups: [
+      ["Data model", ["Schema"]],
+      ["Search", ["Ranking"]],
+      [null, ["Data modeling notes", "Researching options"]],
+    ],
+  },
+  {
+    name: "shows one topic however its threads spell it, as most of them do",
+    titles: [
+      { title: "One", topic: "frontend" },
+      { title: "Two", topic: "Frontend" },
+      { title: "Three", topic: " Frontend." },
+    ],
+    groups: [["Frontend", ["One", "Two", "Three"]]],
+  },
 ])("$name", ({ titles, groups }) => {
   expect(grouped(titles)).toEqual(groups);
 });

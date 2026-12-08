@@ -62,6 +62,25 @@ import { ProjectToolkit } from "./tools.ts";
 
 const isAboveCeilingError = Schema.is(OrchestratorRuntimeModeAboveCeilingError);
 
+const topicsFailureCodes = {
+  ProjectTopicsProjectNotFoundError: "invalid_request",
+  ProjectTopicsThreadNotFoundError: "thread_not_found",
+  ProjectTopicsInvalidNameError: "invalid_request",
+  ProjectTopicsTopicNotFoundError: "invalid_request",
+  ProjectTopicsReadError: "orchestration_error",
+  ProjectTopicsWriteError: "orchestration_error",
+} as const;
+const topicsFailure = (error: ProjectTopics.ProjectTopicsError) =>
+  new OrchestratorMcpFailure({
+    code:
+      error._tag !== "ProjectTopicsAboveModeLimitError"
+        ? topicsFailureCodes[error._tag]
+        : error.exceeded === "runtime"
+          ? "runtime_mode_escalation_denied"
+          : "interaction_mode_escalation_denied",
+    message: error.message,
+  });
+
 function projectFailure(error: Project.ProjectServiceError) {
   if (error._tag === "ProjectOperationError") return unavailable();
   const message =
@@ -686,36 +705,40 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
       };
     }),
   ),
-  t3_project_topics: McpToolAccess.writesThreads(
-    (input) => (input.action === "set" ? [input.threadId] : []),
-    (input) =>
-      Effect.gen(function* () {
-        const topics = yield* ProjectTopics.ProjectTopics;
-        // Errors without a cause are the caller's: a missing thread or project, or a bad name.
-        const failure = (error: ProjectTopics.ProjectTopicsError) =>
-          new OrchestratorMcpFailure({
-            code: error.cause === undefined ? "invalid_request" : "orchestration_error",
-            message: error.message,
-          });
-        const invalid = (message: string) =>
-          new OrchestratorMcpFailure({ code: "invalid_request", message });
-        if (input.action === "set") {
+  t3_project_topics: McpToolAccess.either(
+    (input) => input.action === "set",
+    McpToolAccess.writesThreads(
+      (input) => [input.threadId],
+      (input) =>
+        Effect.gen(function* () {
           if (input.topic === undefined)
-            return yield* invalid("set needs `topic`; pass null to clear it.");
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: "set needs `topic`; pass null to clear it.",
+            });
           const { projection } = yield* readThread(input.threadId);
+          const topics = yield* ProjectTopics.ProjectTopics;
           return yield* topics
             .setThreadTopic({ threadId: projection.thread.id, topic: input.topic })
-            .pipe(Effect.mapError(failure));
-        }
+            .pipe(Effect.mapError(topicsFailure));
+        }),
+    ),
+    McpToolAccess.writesProjectThreads("change the topics of a project's threads", (input) =>
+      Effect.gen(function* () {
         const projectId = yield* resolveProjectId(yield* readCaller(), input.projectId);
+        const topics = yield* ProjectTopics.ProjectTopics;
         if (input.action === "organize")
-          return yield* topics.organize({ projectId }).pipe(Effect.mapError(failure));
+          return yield* topics.organize({ projectId }).pipe(Effect.mapError(topicsFailure));
         if (input.from === undefined || input.to === undefined)
-          return yield* invalid("rename needs `from` and `to`.");
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "rename needs `from` and `to`.",
+          });
         return yield* topics
           .renameTopic({ projectId, from: input.from, to: input.to })
-          .pipe(Effect.mapError(failure));
+          .pipe(Effect.mapError(topicsFailure));
       }),
+    ),
   ),
   t3_project_read: McpToolAccess.reads((input) =>
     Effect.gen(function* () {

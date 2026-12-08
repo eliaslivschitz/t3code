@@ -2,6 +2,7 @@ import {
   CommandId,
   MessageId,
   ThreadId,
+  threadTagText,
   TopGitGraphOperationError,
   type OrchestrationV2ThreadShell,
   type TopGitClearIntakeHistoryResult,
@@ -96,7 +97,8 @@ function shellToGraphThread(
     shell.pullRequests?.[0]?.url ??
     null;
   const summary = shell.latestVisibleMessage?.text?.trim().slice(0, 220) ?? null;
-  const tags = shell.tags?.map((tag) => String(tag)) ?? [];
+  // A topic tag counts by its name, so threads that merely have topics do not look related.
+  const tags = shell.tags?.map((tag) => threadTagText(String(tag))) ?? [];
   return {
     id: shell.id,
     projectId: shell.projectId,
