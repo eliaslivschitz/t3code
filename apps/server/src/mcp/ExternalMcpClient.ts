@@ -408,19 +408,44 @@ const connectHttp = Effect.fn("ExternalMcpClient.connectHttp")(function* (
     catch: () => undefined,
   }).pipe(Effect.ignore);
 
-  const initResult = yield* rpc(
-    "initialize",
-    {
-      protocolVersion: DEFAULT_PROTOCOL_VERSION,
-      capabilities: {},
-      clientInfo: { name: "t3-code", version: "1.0.0" },
-    },
-    initTimeoutMs,
-  );
-  if (isRecord(initResult) && typeof initResult.protocolVersion === "string") {
-    negotiatedProtocolVersion = initResult.protocolVersion;
-  }
-  yield* notifyInitialized;
+  const close = Effect.fn("ExternalMcpClient.http.close")(function* () {
+    if (closed) return;
+    closed = true;
+    const activeSessionId = sessionId;
+    if (activeSessionId === undefined) return;
+    yield* Effect.tryPromise({
+      try: async () => {
+        const headers: Record<string, string> = {
+          ...baseHeaders,
+          "mcp-session-id": activeSessionId,
+        };
+        const response = await fetchImpl(transport.url, {
+          method: "DELETE",
+          headers,
+          redirect: "manual",
+          signal: AbortSignal.timeout(3_000),
+        });
+        await response.body?.cancel().catch(() => undefined);
+      },
+      catch: () => undefined,
+    }).pipe(Effect.ignore);
+  });
+
+  yield* Effect.gen(function* () {
+    const initResult = yield* rpc(
+      "initialize",
+      {
+        protocolVersion: DEFAULT_PROTOCOL_VERSION,
+        capabilities: {},
+        clientInfo: { name: "t3-code", version: "1.0.0" },
+      },
+      initTimeoutMs,
+    );
+    if (isRecord(initResult) && typeof initResult.protocolVersion === "string") {
+      negotiatedProtocolVersion = initResult.protocolVersion;
+    }
+    yield* notifyInitialized;
+  }).pipe(Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : close())));
 
   const listTools = Effect.fn("ExternalMcpClient.http.listTools")(function* () {
     const tools: ExternalMcpToolDescriptor[] = [];
@@ -481,29 +506,6 @@ const connectHttp = Effect.fn("ExternalMcpClient.connectHttp")(function* (
     return parsed;
   });
 
-  const close = Effect.fn("ExternalMcpClient.http.close")(function* () {
-    if (closed) return;
-    closed = true;
-    const activeSessionId = sessionId;
-    if (activeSessionId === undefined) return;
-    yield* Effect.tryPromise({
-      try: async () => {
-        const headers: Record<string, string> = {
-          ...baseHeaders,
-          "mcp-session-id": activeSessionId,
-        };
-        const response = await fetchImpl(transport.url, {
-          method: "DELETE",
-          headers,
-          redirect: "manual",
-          signal: AbortSignal.timeout(3_000),
-        });
-        await response.body?.cancel().catch(() => undefined);
-      },
-      catch: () => undefined,
-    }).pipe(Effect.ignore);
-  });
-
   return { listTools, callTool, close };
 });
 
@@ -543,7 +545,7 @@ const connectStdio = Effect.fn("ExternalMcpClient.connectStdio")(function* (
           message: `Could not start MCP stdio server '${transport.command}': ${cause.message}`,
         }),
     ),
-    Effect.tapError(() => Scope.close(connScope, Exit.void)),
+    Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : Scope.close(connScope, Exit.void))),
   );
 
   let nextId = 1;
@@ -670,7 +672,10 @@ const connectStdio = Effect.fn("ExternalMcpClient.connectStdio")(function* (
     Effect.forkIn(connScope),
   );
 
+  let closed = false;
   const close = Effect.fn("ExternalMcpClient.stdio.close")(function* () {
+    if (closed) return;
+    closed = true;
     yield* failTransport(
       new ExternalMcpClientError({ code: "closed", message: "MCP stdio connection closed." }),
     );
@@ -710,17 +715,19 @@ const connectStdio = Effect.fn("ExternalMcpClient.connectStdio")(function* (
     return result.value;
   });
 
-  yield* rpc(
-    "initialize",
-    {
-      protocolVersion: DEFAULT_PROTOCOL_VERSION,
-      capabilities: {},
-      clientInfo: { name: "t3-code", version: "1.0.0" },
-    },
-    initTimeoutMs,
-  ).pipe(Effect.tapError(() => close()));
-
-  yield* writeLine({ jsonrpc: "2.0", method: "notifications/initialized" }).pipe(Effect.ignore);
+  // Clean up on interruption as well as failure so caller timeouts cannot leak stdio child trees.
+  yield* Effect.gen(function* () {
+    yield* rpc(
+      "initialize",
+      {
+        protocolVersion: DEFAULT_PROTOCOL_VERSION,
+        capabilities: {},
+        clientInfo: { name: "t3-code", version: "1.0.0" },
+      },
+      initTimeoutMs,
+    );
+    yield* writeLine({ jsonrpc: "2.0", method: "notifications/initialized" }).pipe(Effect.ignore);
+  }).pipe(Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : close())));
 
   const listTools = Effect.fn("ExternalMcpClient.stdio.listTools")(function* () {
     const tools: ExternalMcpToolDescriptor[] = [];

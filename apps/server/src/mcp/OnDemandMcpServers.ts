@@ -1,3 +1,4 @@
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -282,11 +283,15 @@ export const makeLayer = (
       const connectImpl = options.connect ?? ExternalMcpClient.connect;
       const idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
 
+      interface OpeningEntry {
+        readonly serverName: McpServerName;
+        readonly projectId: ProjectId | null;
+        readonly gate: Deferred.Deferred<PoolEntry, ExternalMcpClient.ExternalMcpClientError>;
+        fiber: Fiber.Fiber<void, never> | undefined;
+      }
+
       const pool = new Map<string, PoolEntry>();
-      const opening = new Map<
-        string,
-        Deferred.Deferred<PoolEntry, ExternalMcpClient.ExternalMcpClientError>
-      >();
+      const opening = new Map<string, OpeningEntry>();
 
       const closeEntry = Effect.fn("OnDemandMcpServers.closeEntry")(function* (entry: PoolEntry) {
         if (entry.closed) return;
@@ -339,10 +344,19 @@ export const makeLayer = (
         }
       });
 
-      const closeMatching = (predicate: (entry: PoolEntry) => boolean) =>
-        Effect.forEach([...pool.values()].filter(predicate), (entry) => closeEntry(entry), {
+      const closeMatching = Effect.fn("OnDemandMcpServers.closeMatching")(function* (
+        predicate: (entry: Pick<PoolEntry, "serverName" | "projectId">) => boolean,
+      ) {
+        const matchingOpening = [...opening.values()].filter(predicate);
+        for (const inflight of matchingOpening) {
+          if (inflight.fiber !== undefined) {
+            yield* Fiber.interrupt(inflight.fiber).pipe(Effect.ignore);
+          }
+        }
+        yield* Effect.forEach([...pool.values()].filter(predicate), (entry) => closeEntry(entry), {
           discard: true,
         });
+      });
 
       // Invalidate pooled connections when OAuth tokens change or settings update.
       if (Option.isSome(mcpServerOAuth)) {
@@ -440,7 +454,24 @@ export const makeLayer = (
         },
       );
 
-      const acquireEntry = Effect.fn("OnDemandMcpServers.acquireEntry")(function* (input: {
+      const claimEntry = Effect.fn("OnDemandMcpServers.claimEntry")(function* (entry: PoolEntry) {
+        if (entry.closed) {
+          return yield* new ExternalMcpClient.ExternalMcpClientError({
+            code: "closed",
+            message: "MCP connection closed while opening.",
+          });
+        }
+        entry.activeOps += 1;
+        entry.lastUsedAt = yield* Clock.currentTimeMillis;
+        if (entry.idleTimer !== undefined) {
+          const timer = entry.idleTimer;
+          entry.idleTimer = undefined;
+          yield* Fiber.interrupt(timer).pipe(Effect.ignore);
+        }
+        return entry;
+      });
+
+      const waitForEntry = Effect.fn("OnDemandMcpServers.waitForEntry")(function* (input: {
         readonly providerSessionId: string;
         readonly projectId: ProjectId | null;
         readonly cwd?: string | undefined;
@@ -451,57 +482,65 @@ export const makeLayer = (
 
         const existing = pool.get(key);
         if (existing !== undefined && !existing.closed) {
-          existing.activeOps += 1;
-          existing.lastUsedAt = yield* Clock.currentTimeMillis;
-          if (existing.idleTimer !== undefined) {
-            const timer = existing.idleTimer;
-            existing.idleTimer = undefined;
-            yield* Fiber.interrupt(timer).pipe(Effect.ignore);
-          }
           return existing;
         }
 
-        const inflight = opening.get(key);
-        if (inflight !== undefined) {
-          const entry = yield* Deferred.await(inflight);
-          if (entry.closed) {
-            return yield* new ExternalMcpClient.ExternalMcpClientError({
-              code: "closed",
-              message: "MCP connection closed while opening.",
-            });
-          }
-          entry.activeOps += 1;
-          entry.lastUsedAt = yield* Clock.currentTimeMillis;
-          return entry;
-        }
-
-        const gate = yield* Deferred.make<PoolEntry, ExternalMcpClient.ExternalMcpClientError>();
-        opening.set(key, gate);
-
-        return yield* Effect.gen(function* () {
-          yield* evictOverflowIfNeeded;
-          const connection = yield* connectImpl(input.resolved.transport, {
-            cwd: input.cwd,
-            spawner: Option.getOrUndefined(spawner),
-          });
-          const entry: PoolEntry = {
-            key,
+        let openingEntry = opening.get(key);
+        if (openingEntry === undefined) {
+          const gate = yield* Deferred.make<PoolEntry, ExternalMcpClient.ExternalMcpClientError>();
+          const nextOpening: OpeningEntry = {
             serverName: input.resolved.name,
             projectId: input.projectId,
-            connection,
-            cachedTools: undefined,
-            activeOps: 1,
-            lastUsedAt: yield* Clock.currentTimeMillis,
-            idleTimer: undefined,
-            closed: false,
+            gate,
+            fiber: undefined,
           };
-          pool.set(key, entry);
-          yield* Deferred.done(gate, Exit.succeed(entry));
-          return entry;
-        }).pipe(
-          Effect.tapError((error) => Deferred.done(gate, Exit.fail(error)).pipe(Effect.ignore)),
-          Effect.ensuring(Effect.sync(() => opening.delete(key))),
-        );
+          opening.set(key, nextOpening);
+          // Run connection setup in serviceScope so caller timeouts do not trigger repeated cold spawns or orphan children.
+          const openFiber = yield* Effect.gen(function* () {
+            yield* evictOverflowIfNeeded;
+            const connection = yield* connectImpl(input.resolved.transport, {
+              cwd: input.cwd,
+              spawner: Option.getOrUndefined(spawner),
+            });
+            const entry: PoolEntry = {
+              key,
+              serverName: input.resolved.name,
+              projectId: input.projectId,
+              connection,
+              cachedTools: undefined,
+              activeOps: 0,
+              lastUsedAt: yield* Clock.currentTimeMillis,
+              idleTimer: undefined,
+              closed: false,
+            };
+            pool.set(key, entry);
+            yield* scheduleIdleClose(entry);
+            yield* Deferred.done(gate, Exit.succeed(entry)).pipe(Effect.ignore);
+          }).pipe(
+            Effect.onExit((exit) =>
+              Effect.gen(function* () {
+                if (opening.get(key) === nextOpening) {
+                  opening.delete(key);
+                }
+                if (Exit.isSuccess(exit)) return;
+                const failure = Cause.findErrorOption(exit.cause);
+                const error = Option.isSome(failure)
+                  ? failure.value
+                  : new ExternalMcpClient.ExternalMcpClientError({
+                      code: "closed",
+                      message: "MCP connection closed while opening.",
+                    });
+                yield* Deferred.done(gate, Exit.fail(error)).pipe(Effect.ignore);
+              }),
+            ),
+            Effect.ignore,
+            Effect.forkIn(serviceScope),
+          );
+          nextOpening.fiber = openFiber;
+          openingEntry = nextOpening;
+        }
+
+        return yield* Deferred.await(openingEntry.gate);
       });
 
       const withPooledEntry = Effect.fn("OnDemandMcpServers.withPooledEntry")(function* <
@@ -521,29 +560,35 @@ export const makeLayer = (
           ExternalMcpClient.ExternalMcpClientError | OrchestratorMcpFailure | E
         >,
       ) {
-        const entry = yield* acquireEntry(input).pipe(
+        const rawEntry = yield* waitForEntry(input).pipe(
           Effect.mapError((error) => mapClientError(input.resolved.name, error)),
         );
         let shouldClose = false;
-        return yield* use(entry).pipe(
-          Effect.catch((error) => {
-            if (isExternalMcpClientError(error)) {
-              if (
-                error.code === "auth_required" ||
-                error.code === "closed" ||
-                error.code === "transport"
-              ) {
-                shouldClose = true;
-              }
-              return Effect.fail(mapClientError(input.resolved.name, error));
-            }
-            return Effect.fail(
-              error as
-                | OrchestratorMcpFailure
-                | Exclude<E, ExternalMcpClient.ExternalMcpClientError>,
-            );
-          }),
-          Effect.ensuring(
+        return yield* Effect.acquireUseRelease(
+          claimEntry(rawEntry).pipe(
+            Effect.mapError((error) => mapClientError(input.resolved.name, error)),
+          ),
+          (entry) =>
+            use(entry).pipe(
+              Effect.catch((error) => {
+                if (isExternalMcpClientError(error)) {
+                  if (
+                    error.code === "auth_required" ||
+                    error.code === "closed" ||
+                    error.code === "transport"
+                  ) {
+                    shouldClose = true;
+                  }
+                  return Effect.fail(mapClientError(input.resolved.name, error));
+                }
+                return Effect.fail(
+                  error as
+                    | OrchestratorMcpFailure
+                    | Exclude<E, ExternalMcpClient.ExternalMcpClientError>,
+                );
+              }),
+            ),
+          (entry) =>
             Effect.gen(function* () {
               entry.activeOps = Math.max(0, entry.activeOps - 1);
               entry.lastUsedAt = yield* Clock.currentTimeMillis;
@@ -553,7 +598,6 @@ export const makeLayer = (
                 yield* scheduleIdleClose(entry);
               }
             }),
-          ),
         );
       });
 

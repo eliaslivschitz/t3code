@@ -12,9 +12,12 @@ import {
   type ServerSettings as ServerSettingsType,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import { ChildProcessSpawner } from "effect/process";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -576,6 +579,106 @@ it.live(
 
       expect(called.isError).toBe(false);
       expect(called.content).toEqual([{ type: "text", text: "pong:hello:ok" }]);
+    }),
+);
+
+it.live(
+  "kills stdio MCP child process if interrupted during initialize",
+  () =>
+    Effect.gen(function* () {
+      const serverScript = "setInterval(() => {}, 60_000);";
+      const realSpawner = yield* Effect.provide(
+        ChildProcessSpawner.ChildProcessSpawner,
+        NodeServices.layer,
+      );
+      const spawned = yield* Deferred.make<ChildProcessSpawner.ChildProcessHandle>();
+      const trackingSpawner = ChildProcessSpawner.make((command) =>
+        realSpawner.spawn(command).pipe(
+          Effect.tap((handle) => Deferred.succeed(spawned, handle).pipe(Effect.ignore)),
+        ),
+      );
+
+      const outcome = yield* ExternalMcpClient.connect(
+        {
+          type: "stdio",
+          command: process.execPath,
+          args: ["-e", serverScript],
+          env: [],
+        },
+        { spawner: trackingSpawner, initTimeoutMs: 10_000 },
+      ).pipe(Effect.timeoutOption(Duration.millis(400)));
+
+      expect(Option.isNone(outcome)).toBe(true);
+      const handle = yield* Deferred.await(spawned);
+      const exitCode = yield* handle.exitCode.pipe(Effect.timeoutOption(Duration.seconds(5)));
+      expect(Option.isSome(exitCode)).toBe(true);
+    }),
+);
+
+it.live(
+  "withMemoryConnection deduplicates cold connects across caller timeouts and reuses the warm entry",
+  () =>
+    Effect.gen(function* () {
+      let connectCalls = 0;
+      let closeCalls = 0;
+      const allowConnect = yield* Deferred.make<void>();
+      const connectStarted = yield* Deferred.make<void>();
+      const closed = yield* Deferred.make<void>();
+
+      const fakeSettings = yield* makeFakeSettingsLayer(
+        makeSettings({
+          mcpServers: {
+            honcho: {
+              enabled: true,
+              onDemand: false,
+              transport: {
+                type: "stdio",
+                command: process.execPath,
+                args: ["-e", ""],
+                env: [],
+              },
+            },
+          },
+        }),
+      );
+
+      const layer = OnDemandMcpServers.makeLayer({
+        idleTimeoutMs: 60_000,
+        connect: () =>
+          Effect.gen(function* () {
+            connectCalls += 1;
+            yield* Deferred.succeed(connectStarted, undefined).pipe(Effect.ignore);
+            yield* Deferred.await(allowConnect);
+            return {
+              listTools: () => Effect.succeed([]),
+              callTool: () =>
+                Effect.succeed({ content: [{ type: "text", text: "ok" }], isError: false }),
+              close: () =>
+                Effect.sync(() => {
+                  closeCalls += 1;
+                }).pipe(Effect.tap(() => Deferred.succeed(closed, undefined).pipe(Effect.ignore))),
+            };
+          }),
+      }).pipe(Layer.provide(fakeSettings.layer));
+
+      const result = yield* Effect.gen(function* () {
+        const service = yield* OnDemandMcpServers.OnDemandMcpServers;
+
+        const first = yield* service
+          .withMemoryConnection("honcho", (conn) => conn.callTool("recall", {}))
+          .pipe(Effect.timeoutOption(Duration.millis(50)));
+        expect(Option.isNone(first)).toBe(true);
+        yield* Deferred.await(connectStarted);
+
+        // Second caller arrives while cold connect is still in flight; it must reuse the same open.
+        yield* Deferred.succeed(allowConnect, undefined);
+        return yield* service.withMemoryConnection("honcho", (conn) => conn.callTool("recall", {}));
+      }).pipe(Effect.provide(layer));
+
+      expect(connectCalls).toBe(1);
+      expect(result.isError).toBe(false);
+      yield* Deferred.await(closed);
+      expect(closeCalls).toBe(1);
     }),
 );
 
