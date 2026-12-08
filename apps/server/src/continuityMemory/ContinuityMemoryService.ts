@@ -45,7 +45,10 @@ import {
 
 const CONTINUITY_APP_CONTEXT_KEY = "t3_memory";
 const EXTRACTION_WAIT_TIMEOUT_MS = 2_000;
-const BACKEND_RECALL_TIMEOUT_MS = 2_500;
+const BACKEND_RECALL_TIMEOUT_MS = 4_500;
+const BACKEND_RECALL_COOLDOWN_MS = 60_000;
+const RECALL_CACHE_TTL_MS = 30_000;
+const MAX_RECALL_CACHE_ENTRIES = 32;
 const MAX_SYNC_ATTEMPTS = 10;
 const MAX_DIAGNOSTIC_EVENTS = 25;
 const MAX_DIAGNOSTIC_ACTIVE_ITEMS = 12;
@@ -187,6 +190,8 @@ const mapRow = (row: MemoryItemRow): LocalMemoryItem => ({
 export interface ContinuityMemoryOptions {
   readonly extractionWaitTimeoutMs?: number | undefined;
   readonly backendRecallTimeoutMs?: number | undefined;
+  readonly backendRecallCooldownMs?: number | undefined;
+  readonly recallCacheTtlMs?: number | undefined;
 }
 
 export const makeLayer = (
@@ -204,13 +209,24 @@ export const makeLayer = (
 
       const extractionWaitMs = options.extractionWaitTimeoutMs ?? EXTRACTION_WAIT_TIMEOUT_MS;
       const recallTimeoutMs = options.backendRecallTimeoutMs ?? BACKEND_RECALL_TIMEOUT_MS;
+      const recallCooldownMs = options.backendRecallCooldownMs ?? BACKEND_RECALL_COOLDOWN_MS;
+      const recallCacheTtlMs = options.recallCacheTtlMs ?? RECALL_CACHE_TTL_MS;
 
       const lastTurnByThread = yield* Ref.make(
         new Map<ThreadId, NonNullable<ContinuityMemoryStatus["lastTurn"]>>(),
       );
       const recentEventsRef = yield* Ref.make<ReadonlyArray<ContinuityMemoryDiagnosticEvent>>([]);
+      const backendCooldownUntilRef = yield* Ref.make(new Map<MemoryBackendId, number>());
+      const recallCacheRef = yield* Ref.make(
+        new Map<
+          string,
+          { readonly expiresAt: number; readonly candidates: ReadonlyArray<RecallCandidate> }
+        >(),
+      );
       const extractionsSettled = yield* SubscriptionRef.make(0);
       const syncRunning = yield* Ref.make(false);
+
+      const clearRecallCache = Ref.set(recallCacheRef, new Map());
 
       const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
 
@@ -595,6 +611,7 @@ export const makeLayer = (
             ),
           );
 
+        yield* clearRecallCache;
         yield* triggerBackgroundSync;
         return saved;
       });
@@ -690,6 +707,7 @@ export const makeLayer = (
           );
 
         if (result.forgotten) {
+          yield* clearRecallCache;
           yield* triggerBackgroundSync;
         }
         return result;
@@ -867,25 +885,90 @@ export const makeLayer = (
         const remoteCandidates: RecallCandidate[] = [];
 
         if (remoteAdapters.length > 0 && queryText.length > 0) {
-          const results = yield* Effect.forEach(
-            remoteAdapters,
-            (adapter) =>
-              adapter.recall(queryText, 8).pipe(
-                Effect.timeoutOption(Duration.millis(recallTimeoutMs)),
-                Effect.result,
-                Effect.map((outcome) => ({ backend: adapter.backend, outcome })),
-              ),
-            { concurrency: "unbounded" },
-          );
-          for (const { backend, outcome } of results) {
-            if (outcome._tag === "Failure") {
-              failedBackends.push(backend);
-              failureReasons.push(`${backend}: ${outcome.failure.message.slice(0, 120)}`);
-            } else if (Option.isNone(outcome.success)) {
-              failedBackends.push(backend);
-              failureReasons.push(`${backend}: timeout (${recallTimeoutMs}ms)`);
-            } else {
-              remoteCandidates.push(...outcome.success.value);
+          const recallNow = yield* Clock.currentTimeMillis;
+          const normalizedCacheQuery = normalizeMemoryTextKey(queryText).slice(0, 200);
+          const cooldownMap = yield* Ref.get(backendCooldownUntilRef);
+          const cacheMap = yield* Ref.get(recallCacheRef);
+          const adaptersToQuery: Array<MemoryBackendAdapter.MemoryBackendAdapter> = [];
+
+          for (const adapter of remoteAdapters) {
+            const cacheKey = `${adapter.backend}:${normalizedCacheQuery}`;
+            const cached = recallCacheTtlMs > 0 ? cacheMap.get(cacheKey) : undefined;
+            if (cached !== undefined && cached.expiresAt > recallNow) {
+              remoteCandidates.push(...cached.candidates);
+              continue;
+            }
+            const cooldownUntil =
+              recallCooldownMs > 0 ? cooldownMap.get(adapter.backend) : undefined;
+            if (cooldownUntil !== undefined && cooldownUntil > recallNow) {
+              const remainingSec = Math.max(1, Math.ceil((cooldownUntil - recallNow) / 1_000));
+              failedBackends.push(adapter.backend);
+              failureReasons.push(`${adapter.backend}: cooldown (${remainingSec}s)`);
+              continue;
+            }
+            adaptersToQuery.push(adapter);
+          }
+
+          if (adaptersToQuery.length > 0) {
+            const results = yield* Effect.forEach(
+              adaptersToQuery,
+              (adapter) =>
+                adapter.recall(queryText, 8).pipe(
+                  Effect.timeoutOption(Duration.millis(recallTimeoutMs)),
+                  Effect.result,
+                  Effect.map((outcome) => ({ backend: adapter.backend, outcome })),
+                ),
+              { concurrency: "unbounded" },
+            );
+            const finishedNow = yield* Clock.currentTimeMillis;
+            for (const { backend, outcome } of results) {
+              if (outcome._tag === "Failure") {
+                failedBackends.push(backend);
+                failureReasons.push(`${backend}: ${outcome.failure.message.slice(0, 120)}`);
+                if (recallCooldownMs > 0) {
+                  yield* Ref.update(backendCooldownUntilRef, (prev) => {
+                    const next = new Map(prev);
+                    next.set(backend, finishedNow + recallCooldownMs);
+                    return next;
+                  });
+                }
+              } else if (Option.isNone(outcome.success)) {
+                failedBackends.push(backend);
+                failureReasons.push(`${backend}: timeout (${recallTimeoutMs}ms)`);
+                if (recallCooldownMs > 0) {
+                  yield* Ref.update(backendCooldownUntilRef, (prev) => {
+                    const next = new Map(prev);
+                    next.set(backend, finishedNow + recallCooldownMs);
+                    return next;
+                  });
+                }
+              } else {
+                const candidates = outcome.success.value;
+                remoteCandidates.push(...candidates);
+                if (recallCooldownMs > 0) {
+                  yield* Ref.update(backendCooldownUntilRef, (prev) => {
+                    if (!prev.has(backend)) return prev;
+                    const next = new Map(prev);
+                    next.delete(backend);
+                    return next;
+                  });
+                }
+                if (recallCacheTtlMs > 0) {
+                  const cacheKey = `${backend}:${normalizedCacheQuery}`;
+                  yield* Ref.update(recallCacheRef, (prev) => {
+                    const next = new Map(prev);
+                    if (next.size >= MAX_RECALL_CACHE_ENTRIES) {
+                      const oldest = next.keys().next().value;
+                      if (oldest !== undefined) next.delete(oldest);
+                    }
+                    next.set(cacheKey, {
+                      expiresAt: finishedNow + recallCacheTtlMs,
+                      candidates,
+                    });
+                    return next;
+                  });
+                }
+              }
             }
           }
         }

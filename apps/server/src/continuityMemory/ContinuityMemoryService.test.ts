@@ -5,6 +5,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 import { describe, expect } from "vite-plus/test";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import type { ExternalMcpConnection } from "../mcp/ExternalMcpClient.ts";
@@ -33,6 +34,9 @@ const makeHarness = (options: {
   readonly adapters?: ReadonlyArray<MemoryBackendAdapter.MemoryBackendAdapter>;
   readonly extractor?: MemoryExtractor.MemoryExtractorShape;
   readonly extractionWaitTimeoutMs?: number;
+  readonly backendRecallTimeoutMs?: number;
+  readonly backendRecallCooldownMs?: number;
+  readonly recallCacheTtlMs?: number;
 }) => {
   const sqliteLayer = NodeSqliteClient.layer({ filename: ":memory:" });
   const deps = Layer.mergeAll(
@@ -48,7 +52,9 @@ const makeHarness = (options: {
   );
   return ContinuityMemoryService.makeLayer({
     extractionWaitTimeoutMs: options.extractionWaitTimeoutMs ?? 2_000,
-    backendRecallTimeoutMs: 1_000,
+    backendRecallTimeoutMs: options.backendRecallTimeoutMs ?? 1_000,
+    backendRecallCooldownMs: options.backendRecallCooldownMs ?? 0,
+    recallCacheTtlMs: options.recallCacheTtlMs ?? 0,
   }).pipe(Layer.provideMerge(deps), Layer.provideMerge(sqliteLayer));
 };
 
@@ -807,5 +813,115 @@ describe("ContinuityMemoryService (Phases 1-2 acceptance)", () => {
           expect(lobuUpserts).toBe(1);
         }).pipe(Effect.provide(selectiveLayer));
       }),
+  );
+
+  it.effect(
+    "recall cooldown skips stalled backends during backoff and recall cache deduplicates repeat queries",
+    () =>
+      Effect.gen(function* () {
+        yield* runMigrations();
+        let honchoCalls = 0;
+        let lobuCalls = 0;
+        let honchoFailing = true;
+
+        const adapters: ReadonlyArray<MemoryBackendAdapter.MemoryBackendAdapter> = [
+          {
+            backend: "honcho",
+            recall: () =>
+              Effect.sync(() => {
+                honchoCalls += 1;
+              }).pipe(
+                Effect.flatMap(() =>
+                  honchoFailing
+                    ? Effect.fail(
+                        new MemoryBackendAdapter.MemoryBackendError({
+                          backend: "honcho",
+                          operation: "recall",
+                          message: "Honcho cloud stalled",
+                        }),
+                      )
+                    : Effect.succeed([
+                        {
+                          backend: "honcho" as const,
+                          sourceRef: "t3:honcho:recovered",
+                          version: 1,
+                          kind: "note" as const,
+                          text: "Recovered Honcho hit",
+                          rank: 1,
+                        },
+                      ]),
+                ),
+              ),
+            upsert: () => Effect.succeed({ remoteId: "h1" }),
+            forget: () => Effect.void,
+          },
+          {
+            backend: "lobu",
+            recall: () =>
+              Effect.sync(() => {
+                lobuCalls += 1;
+                return [
+                  {
+                    backend: "lobu" as const,
+                    sourceRef: "t3:lobu:cached",
+                    version: 1,
+                    kind: "decision" as const,
+                    text: "Cached Lobu recall hit",
+                    rank: 1,
+                  },
+                ];
+              }),
+            upsert: () => Effect.succeed({ remoteId: "l1" }),
+            forget: () => Effect.void,
+          },
+        ];
+
+        const layer = makeHarness({
+          enabled: true,
+          adapters,
+          backendRecallCooldownMs: 60_000,
+          recallCacheTtlMs: 30_000,
+        });
+
+        yield* Effect.gen(function* () {
+          yield* runMigrations();
+          const mem = yield* ContinuityMemoryService.ContinuityMemoryService;
+
+          // Turn 1: Honcho fails (enters 60s cooldown), Lobu succeeds (cached for 30s).
+          const turn1 = yield* mem.contextForTurn({
+            threadId: ThreadId.make("thr_cb"),
+            text: "same topic query",
+            waitForExtraction: false,
+          });
+          expect(honchoCalls).toBe(1);
+          expect(lobuCalls).toBe(1);
+          expect(turn1.failedBackends).toEqual(["honcho"]);
+          expect(turn1.entry?.text).toContain("Cached Lobu recall hit");
+
+          // Turn 2 (immediate repeat): Honcho skipped (cooldown), Lobu served from cache.
+          const turn2 = yield* mem.contextForTurn({
+            threadId: ThreadId.make("thr_cb"),
+            text: "same topic query",
+            waitForExtraction: false,
+          });
+          expect(honchoCalls).toBe(1);
+          expect(lobuCalls).toBe(1);
+          expect(turn2.failedBackends).toEqual(["honcho"]);
+          expect(turn2.entry?.text).toContain("Cached Lobu recall hit");
+
+          // Advance 61s -> both cooldown and cache expire; Honcho recovers and succeeds.
+          honchoFailing = false;
+          yield* TestClock.adjust("61 seconds");
+          const turn3 = yield* mem.contextForTurn({
+            threadId: ThreadId.make("thr_cb"),
+            text: "same topic query",
+            waitForExtraction: false,
+          });
+          expect(honchoCalls).toBe(2);
+          expect(lobuCalls).toBe(2);
+          expect(turn3.failedBackends).toEqual([]);
+          expect(turn3.entry?.text).toContain("Recovered Honcho hit");
+        }).pipe(Effect.provide(layer));
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 });

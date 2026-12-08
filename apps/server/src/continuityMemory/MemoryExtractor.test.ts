@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import {
   computeAvailableUsagePercent,
+  formatTextGenerationErrorDetail,
   pickSimplestModelForProvider,
   rankExtractionModelCandidates,
 } from "./MemoryExtractor.ts";
@@ -159,5 +160,41 @@ describe("MemoryExtractor quota-aware model selection", () => {
     expect(ranked.map((s) => `${s.instanceId}/${s.model}`)).toEqual([
       "claudeAgent/claude-haiku-5-5",
     ]);
+  });
+
+  it("demotes recently failed models behind healthy providers and exposes nested Cursor SDK error details", () => {
+    const settings = decodeServerSettings({ enableContinuityMemory: true });
+    const providers = [
+      makeProvider({
+        id: "cursor",
+        driver: "cursor",
+        models: ["composer-2.5"],
+        usedPercent: 5, // 95% free, but recently failed
+      }),
+      makeProvider({
+        id: "claudeAgent",
+        driver: "claudeAgent",
+        models: ["claude-haiku-5-5"],
+        usedPercent: 40, // 60% free, healthy
+      }),
+    ];
+
+    const ranked = rankExtractionModelCandidates({
+      settings,
+      providers,
+      now: NOW,
+      recentlyFailedKeys: new Set(["cursor:composer-2.5"]),
+    });
+    expect(ranked.map((s) => `${s.instanceId}/${s.model}`)).toEqual([
+      "claudeAgent/claude-haiku-5-5",
+      "cursor/composer-2.5",
+    ]);
+
+    expect(
+      formatTextGenerationErrorDetail({
+        detail: "Cursor SDK request finished with an error.",
+        cause: { code: "internal", message: "Upstream model overloaded" },
+      }),
+    ).toBe("Cursor SDK request finished with an error. (internal: Upstream model overloaded)");
   });
 });

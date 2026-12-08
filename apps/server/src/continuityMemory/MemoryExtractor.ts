@@ -15,6 +15,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -72,6 +73,34 @@ const LIGHTWEIGHT_MODEL_RE =
 const HEAVY_MODEL_RE = /(opus|ultra|max|pro|sonnet|terra|astra|sol|swe-2-high)/i;
 const UNKNOWN_QUOTA_SCORE = 50;
 const MAX_FAILOVER_ATTEMPTS = 3;
+const EXTRACTION_FAILURE_PENALTY_MS = 5 * 60_000;
+
+export const formatTextGenerationErrorDetail = (error: {
+  readonly detail: string;
+  readonly cause?: unknown;
+}): string => {
+  const detail = error.detail.trim();
+  const root = error.cause;
+  if (root === undefined || root === null) return detail;
+  if (typeof root === "string") {
+    const trimmed = root.trim();
+    return trimmed.length > 0 && !detail.includes(trimmed)
+      ? `${detail} (${trimmed.slice(0, 200)})`
+      : detail;
+  }
+  if (typeof root === "object") {
+    const rec = root as { readonly code?: unknown; readonly message?: unknown };
+    const code =
+      typeof rec.code === "string" && rec.code.trim().length > 0 ? rec.code.trim() : null;
+    const message =
+      typeof rec.message === "string" && rec.message.trim().length > 0 ? rec.message.trim() : null;
+    const extra = [code, message].filter((part): part is string => part !== null).join(": ");
+    if (extra.length > 0 && !detail.includes(extra)) {
+      return `${detail} (${extra.slice(0, 200)})`;
+    }
+  }
+  return detail;
+};
 
 const scoreModelSimplicity = (slug: string, driverDefault: string | undefined): number => {
   if (/flash[-_]?lite|haiku|nano|mini/i.test(slug)) return 100;
@@ -144,14 +173,17 @@ export const rankExtractionModelCandidates = (input: {
   readonly settings: ServerSettingsData;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly now: number;
+  readonly recentlyFailedKeys?: ReadonlySet<string> | undefined;
 }): ReadonlyArray<ModelSelection> => {
   const candidates: Array<{
     readonly selection: ModelSelection;
     readonly availablePercent: number;
     readonly simplicity: number;
     readonly pinned: boolean;
+    readonly recentlyFailed: boolean;
   }> = [];
   const seen = new Set<string>();
+  const failedKeys = input.recentlyFailedKeys;
 
   const pushCandidate = (
     selection: ModelSelection,
@@ -162,7 +194,13 @@ export const rankExtractionModelCandidates = (input: {
     const key = `${selection.instanceId}:${selection.model}`;
     if (seen.has(key)) return;
     seen.add(key);
-    candidates.push({ selection, availablePercent, simplicity, pinned });
+    candidates.push({
+      selection,
+      availablePercent,
+      simplicity,
+      pinned,
+      recentlyFailed: failedKeys?.has(key) === true,
+    });
   };
 
   const pinned = input.settings.continuityMemoryExtractionModelSelection;
@@ -203,6 +241,7 @@ export const rankExtractionModelCandidates = (input: {
   }
 
   candidates.sort((a, b) => {
+    if (a.recentlyFailed !== b.recentlyFailed) return a.recentlyFailed ? 1 : -1;
     if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
     if (b.availablePercent !== a.availablePercent) return b.availablePercent - a.availablePercent;
     if (b.simplicity !== a.simplicity) return b.simplicity - a.simplicity;
@@ -271,6 +310,7 @@ export const layer: Layer.Layer<MemoryExtractor> = Layer.effect(
     const providerRegistry = yield* Effect.serviceOption(
       ProviderInstanceRegistry.ProviderInstanceRegistry,
     );
+    const recentFailureUntilRef = yield* Ref.make(new Map<string, number>());
 
     const runWithSelection = Effect.fn("MemoryExtractor.runWithSelection")(function* (
       selection: ModelSelection,
@@ -290,7 +330,7 @@ export const layer: Layer.Layer<MemoryExtractor> = Layer.effect(
             Effect.mapError(
               (cause) =>
                 new MemoryExtractionError({
-                  message: cause.detail,
+                  message: formatTextGenerationErrorDetail(cause),
                   cause,
                 }),
             ),
@@ -314,7 +354,7 @@ export const layer: Layer.Layer<MemoryExtractor> = Layer.effect(
             Effect.mapError(
               (cause) =>
                 new MemoryExtractionError({
-                  message: cause.detail,
+                  message: formatTextGenerationErrorDetail(cause),
                   cause,
                 }),
             ),
@@ -348,20 +388,47 @@ export const layer: Layer.Layer<MemoryExtractor> = Layer.effect(
           )
         : [];
       const now = DateTime.toEpochMillis(yield* DateTime.now);
-      const ranked = rankExtractionModelCandidates({ settings, providers: snapshots, now });
+      const failureMap = yield* Ref.get(recentFailureUntilRef);
+      const recentlyFailedKeys = new Set<string>();
+      for (const [key, until] of failureMap) {
+        if (until > now) recentlyFailedKeys.add(key);
+      }
+      const ranked = rankExtractionModelCandidates({
+        settings,
+        providers: snapshots,
+        now,
+        recentlyFailedKeys,
+      });
       const prompt = buildMemoryExtractionPrompt(input);
 
       let lastError: MemoryExtractionError | null = null;
       const attempts = ranked.slice(0, MAX_FAILOVER_ATTEMPTS);
       for (const selection of attempts) {
+        const selectionKey = `${selection.instanceId}:${selection.model}`;
         const outcome = yield* runWithSelection(selection, prompt, input.cwd).pipe(Effect.result);
         if (outcome._tag === "Success") {
+          yield* Ref.update(recentFailureUntilRef, (prev) => {
+            if (!prev.has(selectionKey)) return prev;
+            const next = new Map(prev);
+            next.delete(selectionKey);
+            return next;
+          });
           return {
             ops: outcome.success,
             model: `${selection.instanceId}/${selection.model}`,
           };
         }
         lastError = outcome.failure;
+        const failedAt = DateTime.toEpochMillis(yield* DateTime.now);
+        yield* Ref.update(recentFailureUntilRef, (prev) => {
+          const next = new Map(prev);
+          next.set(selectionKey, failedAt + EXTRACTION_FAILURE_PENALTY_MS);
+          return next;
+        });
+        yield* Effect.logWarning("MemoryExtractor candidate failed", {
+          model: `${selection.instanceId}/${selection.model}`,
+          detail: outcome.failure.message,
+        });
       }
 
       if (lastError !== null) {
