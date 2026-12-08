@@ -110,6 +110,7 @@ const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
   ["Launch a project thread", msg("Launch a project thread")],
   ["List projects", msg("List projects")],
   ["Read a project", msg("Read a project")],
+  ["Organize project topics", msg("Organize project topics")],
   ["Register a project", msg("Register a project")],
   ["Update a project", msg("Update a project")],
   ["Delete a project", msg("Delete a project")],

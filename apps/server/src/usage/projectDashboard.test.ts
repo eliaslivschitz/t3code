@@ -22,7 +22,8 @@ it.effect(
       VALUES (${id},${project},${id},'codex','default','default',${date},${date},${archived},'{}')`;
       yield* thread("one", projectId, null);
       yield* thread("two", projectId, date);
-      yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json='{"tags":["Android","release"]}' WHERE thread_id='two'`;
+      yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json='{"tags":["Android"]}' WHERE thread_id='one'`;
+      yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json='{"tags":["topic:Old","release","topic:Android"]}' WHERE thread_id='two'`;
       yield* thread("foreign", "other", null);
       const message = (
         id: string,
@@ -118,7 +119,10 @@ it.effect(
         ["one", "two"],
       );
       assert.strictEqual(result.threads[1]?.archivedAt, date);
-      assert.strictEqual(result.threads[1]?.topic, "Android");
+      assert.deepStrictEqual(
+        result.threads.map((t) => (t.source === "t3" ? t.topic : undefined)),
+        [null, "Android"],
+      );
       assert.strictEqual(result.hours.messageCount, 1);
       assert.strictEqual(result.hours.sessionMs, 5 * 60_000);
       assert.strictEqual(result.usage.totalTokens, 160);

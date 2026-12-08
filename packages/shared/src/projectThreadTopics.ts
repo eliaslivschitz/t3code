@@ -4,44 +4,121 @@
   readonly topic?: string | null | undefined;
 };
 
-const commonWords = new Set(
-  "the and for with from into this that what how why fix fixes add update new create implement improve support issue thread project review test tests של את על עם איך למה תיקון הוספת עדכון בדיקת עבור חדש חדשה".split(
-    " ",
-  ),
+/** Topics a project shows at most, counting the ones already stored. */
+export const MAX_PROJECT_TOPICS = 9;
+
+const stopwords = new Set(
+  [
+    // Verbs, statuses, and words every thread title shares.
+    "the and for with from into onto this that these those what when where which while how why who whom not but are was were will can could should would have has had does did done make makes made get gets set use using used add adds added adding fix fixes fixed fixing update updates updated new create created creating implement implementation improve improved improvement support issue issues thread threads project projects review reviews test tests testing check checks run runs change changes remove removed delete refactor cleanup clean bug bugs feature features work working task tasks help need needs want please some more all any each other about after before again also just only then than there here your our its via per out off now still yet first last next one two try see look show let allow way ensure handle investigate debug plan continue start stop wip misc todo feat chore docs part step version without within like into back",
+    // Hebrew function words and the same generic verbs.
+    "של את על עם איך למה מה זה זו זאת גם רק כל לא כן יש אין אני אתה את הוא היא אנחנו הם הן או אם כי אבל עוד כבר אחרי לפני בין תוך דרך עבור בשביל אצל מול תיקון לתקן תקן תתקן הוספת להוסיף הוסף תוסיף עדכון לעדכן עדכן בדיקת בדיקה לבדוק בדוק תבדוק חדש חדשה חדשים יצירת ליצור צור שיפור לשפר תמיכה צריך צריכה אפשר רוצה בבקשה תעשה לעשות עשה תסדר לסדר סידור הרצת להריץ שאלה בעיה בעיות משהו דבר הכל הזה הזאת שלי שלך שלנו אותו אותה איזה כמה מתי איפה כאן פה שם עכשיו היום טרד טרדים פרויקט",
+  ]
+    .join(" ")
+    .split(" "),
 );
 
+// Hebrew attaches these to the next word: "בדשבורד" is "דשבורד".
+const hebrewPrefixes = "הבלומשכ";
+const conventionalPrefix =
+  /^(?:feat|fix|chore|docs|refactor|perf|test|build|ci|style|revert)(?:\(([^)]{1,32})\))?!?$/iu;
+
+const keyOf = (word: string) => word.normalize("NFC").toLocaleLowerCase();
+
+function titlePrefix(title: string) {
+  const match = title.match(/^\s*(?:\[([^\]]{1,48})\]|([^:–—]{1,48})(?::\s+|\s+[–—-]\s+))/u);
+  const raw = (match?.[1] ?? match?.[2])?.trim();
+  if (!raw || raw.split(/\s+/u).length > 3) return null;
+  const conventional = raw.match(conventionalPrefix);
+  if (conventional) return conventional[1]?.trim() || null;
+  return stopwords.has(keyOf(raw)) ? null : raw;
+}
+
+function words(title: string) {
+  // Two-letter words count only as acronyms, such as "CI" or "UI".
+  return (title.match(/[\p{L}][\p{L}\p{M}\p{N}]+/gu) ?? []).filter(
+    (word) => word.length > 2 || /^\p{Lu}+$/u.test(word),
+  );
+}
+
+const display = (label: string) =>
+  /^[a-z]/u.test(label) ? label[0]!.toLocaleUpperCase() + label.slice(1) : label;
+
+/**
+ * Each thread's topic: its stored topic, else an existing topic its title names, else the
+ * word or `Prefix:` most untopicked titles share. Guessed topics need several threads, and
+ * the total stays within {@link MAX_PROJECT_TOPICS}; the rest stay without a topic.
+ */
 export function indexThreadTopics(threads: readonly Thread[]) {
   const topics = new Map<string, string>();
-  const candidates = new Map<string, Set<string>>();
-  const words = new Map<string, { label: string; count: number }>();
+  const existing = new Map<string, string>();
   for (const thread of threads) {
-    const prefix = thread.title.match(
-      /^\s*(?:\[([^\]]{1,48})\]|([^:–—]{1,48})(?::\s+|\s+[–—-]\s+))/u,
-    );
-    const explicit = thread.topic?.trim() || (prefix?.[1] ?? prefix?.[2])?.trim();
-    if (explicit) {
-      topics.set(thread.threadId, explicit);
-      continue;
-    }
-    const keys = new Set<string>();
-    for (const label of thread.title.match(/[\p{L}][\p{L}\p{M}\p{N}]{1,}/gu) ?? []) {
-      const key = label.normalize("NFC").toLowerCase();
-      if (commonWords.has(key) || keys.has(key)) continue;
-      keys.add(key);
-      const word = words.get(key);
-      if (word) word.count++;
-      else words.set(key, { label, count: 1 });
-    }
-    candidates.set(thread.threadId, keys);
+    const topic = thread.topic?.trim();
+    if (!topic) continue;
+    topics.set(thread.threadId, topic);
+    if (!existing.has(keyOf(topic))) existing.set(keyOf(topic), topic);
   }
-  for (const [id, keys] of candidates) {
-    let highest = 1;
-    for (const key of keys) {
-      const word = words.get(key)!;
-      if (word.count > highest) {
-        topics.set(id, word.label);
-        highest = word.count;
+  const open = threads.filter((thread) => !topics.has(thread.threadId));
+  const vocabulary = new Set([
+    ...existing.keys(),
+    ...open.flatMap((thread) => words(thread.title).map(keyOf)),
+  ]);
+  const stem = (key: string) => {
+    for (let strip = 1; strip <= 2; strip++) {
+      if (key.length - strip < 3 || !hebrewPrefixes.includes(key[strip - 1]!)) break;
+      if (vocabulary.has(key.slice(strip))) return key.slice(strip);
+    }
+    return key.length > 3 && key.endsWith("s") && vocabulary.has(key.slice(0, -1))
+      ? key.slice(0, -1)
+      : key;
+  };
+
+  const candidates = new Map<string, { labels: Map<string, number>; threads: Set<string> }>();
+  for (const thread of open) {
+    const keys = new Set<string>();
+    const note = (key: string, label: string) => {
+      keys.add(key);
+      const candidate = candidates.get(key) ?? { labels: new Map(), threads: new Set() };
+      candidate.threads.add(thread.threadId);
+      candidate.labels.set(label, (candidate.labels.get(label) ?? 0) + 1);
+      candidates.set(key, candidate);
+    };
+    const prefix = titlePrefix(thread.title);
+    if (prefix) note(keyOf(prefix), prefix);
+    for (const word of words(thread.title)) {
+      const whole = keyOf(word);
+      const key = stem(whole);
+      if (stopwords.has(key)) continue;
+      // A stemmed word is named without its prefix or plural "s".
+      note(key, key === whole ? word : whole.startsWith(key) ? word.slice(0, key.length) : key);
+    }
+    const lowered = keyOf(thread.title);
+    for (const [key, topic] of existing) {
+      if (keys.has(key) || (key.includes(" ") && lowered.includes(key))) {
+        topics.set(thread.threadId, topic);
+        break;
       }
+    }
+  }
+
+  const unplaced = new Set(open.flatMap((t) => (topics.has(t.threadId) ? [] : [t.threadId])));
+  const minimum = Math.max(2, Math.ceil(unplaced.size / 30));
+  for (let budget = MAX_PROJECT_TOPICS - existing.size; budget > 0; budget--) {
+    let best: { key: string; count: number } | null = null;
+    for (const [key, candidate] of candidates) {
+      if (existing.has(key)) continue;
+      let count = 0;
+      for (const id of candidate.threads) if (unplaced.has(id)) count++;
+      if (!best || count > best.count || (count === best.count && key < best.key))
+        best = { key, count };
+    }
+    if (!best || best.count < minimum) break;
+    const candidate = candidates.get(best.key)!;
+    const label = display([...candidate.labels].reduce((a, b) => (b[1] > a[1] ? b : a))[0]);
+    existing.set(best.key, label);
+    for (const id of candidate.threads) {
+      if (!unplaced.delete(id)) continue;
+      topics.set(id, label);
     }
   }
   return topics;
