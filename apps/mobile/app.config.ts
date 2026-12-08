@@ -298,6 +298,19 @@ const sharingPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
 
 // Match iOS PostScript names on Android so RN and the native composer share fonts before runtime loading.
 
+const resolvePersonalAndroidVersionCode = (floor: number): number => {
+  const raw = process.env.T3CODE_ANDROID_VERSION_CODE?.trim();
+  if (!raw) return floor;
+  if (!/^\d+$/.test(raw)) {
+    throw new Error(`T3CODE_ANDROID_VERSION_CODE must be a positive integer, got ${raw}.`);
+  }
+  const parsed = Number.parseInt(raw, 10);
+  if (parsed < floor) {
+    throw new Error(`T3CODE_ANDROID_VERSION_CODE (${parsed}) cannot be lower than floor ${floor}.`);
+  }
+  return parsed;
+};
+
 const config: ExpoConfig = {
   name: variant.appName,
   slug: "t3-code",
@@ -382,8 +395,8 @@ const config: ExpoConfig = {
         ? "./assets/android-icon-lite.png"
         : variant.assets.appIcon,
     package: variant.androidPackage,
-    ...(APP_VARIANT === "lite" ? { versionCode: 24 } : {}),
-    ...(isPlusVariant ? { versionCode: 42 } : {}),
+    ...(APP_VARIANT === "lite" ? { versionCode: resolvePersonalAndroidVersionCode(24) } : {}),
+    ...(isPlusVariant ? { versionCode: resolvePersonalAndroidVersionCode(42) } : {}),
     ...(repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE
       ? { googleServicesFile: repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE }
       : {}),

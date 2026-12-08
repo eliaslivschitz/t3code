@@ -1,0 +1,49 @@
+param(
+  [switch]$InstallScheduledTask,
+  [switch]$UninstallScheduledTask,
+  [switch]$BuildOnStart,
+  [switch]$DryRun,
+  [int]$PollMs = 3000,
+  [int]$DebounceMs = 2000,
+  [string]$StateDir = "",
+  [string]$TaskName = "T3Code-Android-Main-Release-Watcher"
+)
+
+$ErrorActionPreference = "Stop"
+
+$repoRoot = Split-Path -Parent $PSScriptRoot
+$watcherScript = Join-Path $PSScriptRoot "watch-personal-android-release.ts"
+
+if ($UninstallScheduledTask) {
+  if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
+    Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
+    Write-Host "Removed Scheduled Task: $TaskName"
+  } else {
+    Write-Host "Scheduled Task not found: $TaskName"
+  }
+  exit 0
+}
+
+$nodeCmd = (Get-Command node -ErrorAction Stop).Source
+$nodeArgs = @(
+  "`"$watcherScript`"",
+  "--repo-root", "`"$repoRoot`"",
+  "--poll-ms", "$PollMs",
+  "--debounce-ms", "$DebounceMs"
+)
+if ($StateDir) { $nodeArgs += @("--state-dir", "`"$StateDir`"") }
+if ($BuildOnStart) { $nodeArgs += "--build-on-start" }
+if ($DryRun) { $nodeArgs += "--dry-run" }
+
+if ($InstallScheduledTask) {
+  $action = New-ScheduledTaskAction -Execute $nodeCmd -Argument ($nodeArgs -join " ") -WorkingDirectory $repoRoot
+  $trigger = New-ScheduledTaskTrigger -AtLogOn
+  $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+  Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
+  Write-Host "Registered Scheduled Task '$TaskName' (AtLogOn). Start now with: Start-ScheduledTask -TaskName '$TaskName'"
+  exit 0
+}
+
+Write-Host "Starting Android main release watcher for $repoRoot (poll=${PollMs}ms, debounce=${DebounceMs}ms)..."
+& $nodeCmd $watcherScript --repo-root $repoRoot --poll-ms $PollMs --debounce-ms $DebounceMs @(if ($StateDir) { "--state-dir", $StateDir }) @(if ($BuildOnStart) { "--build-on-start" }) @(if ($DryRun) { "--dry-run" })
+exit $LASTEXITCODE

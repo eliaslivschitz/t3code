@@ -10,6 +10,11 @@ import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
+import {
+  measureCandidateProof,
+  type PersonalAndroidVariant,
+} from "./lib/android-candidate-proof.ts";
+
 const Sha = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/));
 const Fingerprint = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
 const Variant = Schema.Literals(["plus", "lite"]);
@@ -329,10 +334,20 @@ const ReceiptsFile = Schema.Struct({
 const decodeReceipts = Schema.decodeEffect(Schema.fromJsonString(ReceiptsFile));
 const decodeSha = Schema.decodeEffect(Sha);
 
-const changedPaths = Effect.fn("changedPaths")(function* (from: string, to: string) {
+const changedPaths = Effect.fn("changedPaths")(function* (
+  from: string,
+  to: string,
+  repoRoot?: string,
+) {
   const git = yield* ChildProcessSpawner.ChildProcessSpawner;
   const output = yield* git
-    .string(ChildProcess.make("git", ["diff", "--name-only", "--diff-filter=ACDMRTUXB", from, to]))
+    .string(
+      ChildProcess.make(
+        "git",
+        ["diff", "--name-only", "--diff-filter=ACDMRTUXB", from, to],
+        repoRoot ? { cwd: repoRoot } : undefined,
+      ),
+    )
     .pipe(
       Effect.mapError(
         (error) =>
@@ -344,12 +359,16 @@ const changedPaths = Effect.fn("changedPaths")(function* (from: string, to: stri
   return output.split(/\r?\n/).filter((file) => file.length > 0);
 });
 
-const assertOnMain = Effect.fn("assertOnMain")(function* (sourceSha: string) {
+const assertOnMain = Effect.fn("assertOnMain")(function* (sourceSha: string, repoRoot?: string) {
   const git = yield* ChildProcessSpawner.ChildProcessSpawner;
   yield* Effect.scoped(
     Effect.gen(function* () {
       const child = yield* git.spawn(
-        ChildProcess.make("git", ["merge-base", "--is-ancestor", sourceSha, "refs/heads/main"]),
+        ChildProcess.make(
+          "git",
+          ["merge-base", "--is-ancestor", sourceSha, "refs/heads/main"],
+          repoRoot ? { cwd: repoRoot } : undefined,
+        ),
       );
       if ((yield* child.exitCode) !== 0) {
         return yield* new ReleasePlanError({
@@ -360,10 +379,27 @@ const assertOnMain = Effect.fn("assertOnMain")(function* (sourceSha: string) {
   );
 });
 
+function needsCandidateMeasurement(
+  receipt: Receipt | undefined,
+  paths: readonly string[],
+  variant: PersonalAndroidVariant,
+  existingCandidate: CandidateProof | undefined,
+): boolean {
+  if (existingCandidate || receipt?.installed !== true) return false;
+  const surfaces = surfacesFor(paths, variant);
+  return (
+    surfaces.bundle.length > 0 && surfaces.native.length === 0 && surfaces.unclassified.length === 0
+  );
+}
+
 const approvalFromGit = Effect.fn("approvalFromGit")(function* (
   source: string,
   receiptsPath: string,
   base: string | undefined,
+  options?: {
+    readonly measureCandidates?: boolean;
+    readonly repoRoot?: string;
+  },
 ) {
   const fs = yield* FileSystem.FileSystem;
   const sourceSha = yield* decodeSha(source);
@@ -379,15 +415,26 @@ const approvalFromGit = Effect.fn("approvalFromGit")(function* (
     : receipts.lite
       ? undefined
       : plusFrom;
-  const plusPaths = plusFrom ? yield* changedPaths(plusFrom, sourceSha) : [];
+  const plusPaths = plusFrom ? yield* changedPaths(plusFrom, sourceSha, options?.repoRoot) : [];
   const litePaths =
     liteFrom === undefined
       ? []
       : liteFrom === plusFrom
         ? plusPaths
-        : yield* changedPaths(liteFrom, sourceSha);
-  const plusCandidate = receipts.candidates?.plus;
-  const liteCandidate = receipts.candidates?.lite;
+        : yield* changedPaths(liteFrom, sourceSha, options?.repoRoot);
+  const repoRoot = options?.repoRoot ?? process.cwd();
+  const plusCandidate =
+    receipts.candidates?.plus ??
+    (options?.measureCandidates &&
+    needsCandidateMeasurement(receipts.plus, plusPaths, "plus", receipts.candidates?.plus)
+      ? yield* measureCandidateProof({ repoRoot, variant: "plus" })
+      : undefined);
+  const liteCandidate =
+    receipts.candidates?.lite ??
+    (options?.measureCandidates &&
+    needsCandidateMeasurement(receipts.lite, litePaths, "lite", receipts.candidates?.lite)
+      ? yield* measureCandidateProof({ repoRoot, variant: "lite" })
+      : undefined);
   const collected = collectPersonalAndroidRelease({
     plus: {
       paths: plusPaths,
@@ -421,10 +468,13 @@ const command = Command.make(
     base: Flag.String("base").pipe(Flag.optional),
     ledger: Flag.String("ledger"),
     dryRun: Flag.Boolean("dry-run").pipe(Flag.withDefault(false)),
+    measureCandidates: Flag.Boolean("measure-candidates").pipe(Flag.withDefault(false)),
+    repoRoot: Flag.String("repo-root").pipe(Flag.optional),
   },
-  ({ approval, source, receipts, base, ledger, dryRun }) =>
+  ({ approval, source, receipts, base, ledger, dryRun, measureCandidates, repoRoot }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
+      const resolvedRepoRoot = Option.getOrUndefined(repoRoot);
       if (Option.isSome(approval) && (Option.isSome(source) || Option.isSome(receipts))) {
         return yield* new ReleasePlanError({
           message: "Pass either --approval or --source with --receipts.",
@@ -445,6 +495,10 @@ const command = Command.make(
               source.value,
               receipts.value,
               Option.getOrUndefined(base),
+              {
+                measureCandidates,
+                ...(resolvedRepoRoot ? { repoRoot: resolvedRepoRoot } : {}),
+              },
             );
             if (collected.kind === "none") {
               yield* Console.log(yield* encodeJson(collected));
@@ -453,7 +507,7 @@ const command = Command.make(
             return { approval: collected.approval, surfaces: collected.surfaces };
           });
       if (!prepared) return;
-      yield* assertOnMain(prepared.approval.sourceSha);
+      yield* assertOnMain(prepared.approval.sourceSha, resolvedRepoRoot);
       const result = dryRun
         ? { plan: planPersonalAndroidRelease(prepared.approval, prepared.surfaces) }
         : yield* recordPersonalAndroidRelease(ledger, prepared.approval, prepared.surfaces);

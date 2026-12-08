@@ -1,4 +1,7 @@
 param(
+  [ValidateSet("plus", "lite")]
+  [string]$Variant = "plus",
+  [int]$VersionCode = 0,
   [switch]$Clean,
   [switch]$Fast,
   [string]$SigningDir = "",
@@ -27,14 +30,18 @@ if ($env:ANDROID_HOME) {
   $env:Path = (Join-Path $env:ANDROID_HOME "platform-tools") + ";" + $env:Path
 }
 
+$isLite = $Variant -eq "lite"
+$expectedPackage = if ($isLite) { "local.t3.lite" } else { "com.t3tools.t3code" }
+$signingSubdir = if ($isLite) { "t3code-lite" } else { "t3code-plus" }
+
 if ($SigningDir) {
   $env:T3CODE_PLUS_SIGNING_DIR = $SigningDir
 } elseif (-not $env:T3CODE_PLUS_SIGNING_DIR) {
-  $defaultSigning = Join-Path $env:USERPROFILE ".t3\signing\t3code-plus"
+  $defaultSigning = Join-Path $env:USERPROFILE ".t3\signing\$signingSubdir"
   if (Test-Path (Join-Path $defaultSigning "keystore.properties")) {
     $env:T3CODE_PLUS_SIGNING_DIR = $defaultSigning
   } else {
-    throw "No T3Code+ signing key: set T3CODE_PLUS_SIGNING_DIR or pass -SigningDir"
+    throw "No $Variant signing key: set T3CODE_PLUS_SIGNING_DIR or pass -SigningDir"
   }
 }
 
@@ -65,11 +72,15 @@ if (-not $env:T3CODE_PLUS_NINJA_EXE) {
   $env:T3CODE_PLUS_NINJA_EXE = $ninjaExe
 }
 
-$env:APP_VARIANT = "plus"
+$env:APP_VARIANT = $Variant
+if ($VersionCode -gt 0) {
+  $env:T3CODE_ANDROID_VERSION_CODE = "$VersionCode"
+}
 $env:CI = "true"
 $env:COREPACK_ENABLE_DOWNLOAD_PROMPT = "0"
 
 Write-Host "Repo:    $repoRoot"
+Write-Host "Variant: $Variant ($expectedPackage)"
 Write-Host "Signing: $env:T3CODE_PLUS_SIGNING_DIR"
 Write-Host "CXX dir: $env:T3CODE_PLUS_CXX_DIR"
 Write-Host "Ninja:   $env:T3CODE_PLUS_NINJA_EXE"
@@ -77,35 +88,41 @@ Write-Host "Ninja:   $env:T3CODE_PLUS_NINJA_EXE"
 $androidDir = Join-Path $mobileDir "android"
 $appGradlePath = Join-Path $androidDir "app\build.gradle"
 $appConfigRaw = Get-Content (Join-Path $mobileDir "app.config.ts") -Raw
-$expectedVcMatch = [regex]::Match($appConfigRaw, 'isPlusVariant\s*\?\s*\{\s*versionCode:\s*(\d+)\s*\}')
-$expectedVc = if ($expectedVcMatch.Success) { $expectedVcMatch.Groups[1].Value } else { "" }
+$vcPattern = if ($isLite) { 'APP_VARIANT === "lite"\s*\?\s*\{\s*versionCode:\s*(?:resolvePersonalAndroidVersionCode\()?(\d+)' } else { 'isPlusVariant\s*\?\s*\{\s*versionCode:\s*(?:resolvePersonalAndroidVersionCode\()?(\d+)' }
+$expectedVcMatch = [regex]::Match($appConfigRaw, $vcPattern)
+$expectedVc = if ($env:T3CODE_ANDROID_VERSION_CODE) { $env:T3CODE_ANDROID_VERSION_CODE } elseif ($expectedVcMatch.Success) { $expectedVcMatch.Groups[1].Value } else { "" }
 $staleGeneratedGradle = $false
 if (Test-Path $appGradlePath) {
   $gradleRaw = Get-Content $appGradlePath -Raw
-  if ($gradleRaw -notmatch "applicationId\s+['""]com\.t3tools\.t3code['""]" -or ($expectedVc -and $gradleRaw -notmatch "versionCode\s+$expectedVc\b")) {
+  $escapedPkg = [regex]::Escape($expectedPackage)
+  if ($gradleRaw -notmatch "applicationId\s+['""]$escapedPkg['""]" -or ($expectedVc -and $gradleRaw -notmatch "versionCode\s+$expectedVc\b")) {
     Write-Host "Detected stale android/app/build.gradle metadata; forcing expo prebuild..."
     $staleGeneratedGradle = $true
   }
 }
 $manifestPath = Join-Path $androidDir "app/src/main/AndroidManifest.xml"
-function Test-PlusUpdatesConfig {
-  $application = Join-Path $androidDir "app/src/main/java/com/t3tools/t3code/MainApplication.kt"
+function Test-PersonalUpdatesConfig {
+  $appPkgPath = $expectedPackage.Replace(".", "/")
+  $application = Join-Path $androidDir "app/src/main/java/$appPkgPath/MainApplication.kt"
   if (-not (Test-Path $manifestPath) -or -not (Test-Path $application)) { return $false }
-  if ((Get-Content $application -Raw) -notmatch 'UpdateArchiveImporter\.install\(this, "updates\.t3plus\.invalid"\)') { return $false }
+  $expectedHost = if ($isLite) { "updates.t3lite.invalid" } else { "updates.t3plus.invalid" }
+  $expectedChannel = if ($isLite) { "lite" } else { "plus" }
+  $certRel = if ($isLite) { "native/update-archive/lite-certificate.pem" } else { "native/t3plus-android-control/update-certificate.pem" }
+  if ((Get-Content $application -Raw) -notmatch ([regex]::Escape("UpdateArchiveImporter.install(this, `"$expectedHost`")"))) { return $false }
   [xml]$manifest = Get-Content $manifestPath -Raw
   $metadata = @{}
   foreach ($entry in $manifest.manifest.application.'meta-data') {
     $metadata[$entry.name] = $entry.value
   }
-  $pinnedCert = (Get-Content (Join-Path $mobileDir "native/t3plus-android-control/update-certificate.pem") -Raw) -replace "\s", ""
-  return ($metadata["expo.modules.updates.EXPO_UPDATE_URL"] -ceq "https://updates.t3plus.invalid/manifest" -and
+  $pinnedCert = (Get-Content (Join-Path $mobileDir $certRel) -Raw) -replace "\s", ""
+  return ($metadata["expo.modules.updates.EXPO_UPDATE_URL"] -ceq "https://$expectedHost/manifest" -and
     $metadata["expo.modules.updates.EXPO_UPDATES_CHECK_ON_LAUNCH"] -eq "NEVER" -and
     (($metadata["expo.modules.updates.CODE_SIGNING_CERTIFICATE"] -replace "\s", "") -ceq $pinnedCert) -and
     $metadata["expo.modules.updates.ENABLED"] -eq "true" -and
     $metadata["expo.modules.updates.UPDATES_CONFIGURATION_REQUEST_HEADERS_KEY"] -and
-    ($metadata["expo.modules.updates.UPDATES_CONFIGURATION_REQUEST_HEADERS_KEY"] | ConvertFrom-Json).'expo-channel-name' -ceq "plus")
+    ($metadata["expo.modules.updates.UPDATES_CONFIGURATION_REQUEST_HEADERS_KEY"] | ConvertFrom-Json).'expo-channel-name' -ceq $expectedChannel)
 }
-$needsPrebuild = (-not (Test-PlusUpdatesConfig)) -or $Clean -or $staleGeneratedGradle -or -not (Test-Path $appGradlePath)
+$needsPrebuild = (-not (Test-PersonalUpdatesConfig)) -or $Clean -or $staleGeneratedGradle -or -not (Test-Path $appGradlePath)
 
 Push-Location $mobileDir
 try {
@@ -126,7 +143,7 @@ try {
     Write-Host "Skipping expo prebuild (incremental build; pass -Clean to regenerate android/)."
   }
 
-  if (-not (Test-PlusUpdatesConfig)) { throw "Expo prebuild did not configure the requested Plus update feed." }
+  if (-not (Test-PersonalUpdatesConfig)) { throw "Expo prebuild did not configure the requested $Variant update feed." }
 
   Push-Location $androidDir
   $ErrorActionPreference = "Continue"
@@ -168,18 +185,17 @@ try {
   if (-not (Test-Path $aapt)) {
     throw "Verification failed: aapt.exe not found at $aapt"
   }
-  $appConfigText = Get-Content (Join-Path $mobileDir "app.config.ts") -Raw
-  $vcMatch = [regex]::Match($appConfigText, 'isPlusVariant\s*\?\s*\{\s*versionCode:\s*(\d+)\s*\}')
-  if (-not $vcMatch.Success) {
-    throw "Verification failed: could not read plus versionCode from app.config.ts"
+  if (-not $expectedVc) {
+    throw "Verification failed: could not resolve $Variant versionCode"
   }
-  $expectedVersionCode = $vcMatch.Groups[1].Value
+  $expectedVersionCode = $expectedVc
   $badging = (& $aapt dump badging $apkSrc) -join "`n"
-  if ($badging -notmatch "package:\s+name='com\.t3tools\.t3code'") {
-    throw "Verification failed: APK package name is not com.t3tools.t3code"
+  $escapedPkg = [regex]::Escape($expectedPackage)
+  if ($badging -notmatch "package:\s+name='$escapedPkg'") {
+    throw "Verification failed: APK package name is not $expectedPackage"
   }
   if ($badging -notmatch "versionCode='$expectedVersionCode'") {
-    throw "Verification failed: APK versionCode does not match app.config.ts ($expectedVersionCode)"
+    throw "Verification failed: APK versionCode does not match expected ($expectedVersionCode)"
   }
   $apkEntries = & $aapt list $apkSrc
   if ($apkEntries -notcontains "assets/app.manifest" -or $apkEntries -notcontains "assets/fingerprint") {
@@ -195,20 +211,24 @@ try {
   if ($LASTEXITCODE -ne 0 -or !$packedRuntime -or ($runtimeJson | ConvertFrom-Json).runtimeVersion -cne $packedRuntime) {
     throw "Verification failed: APK and Expo publisher have different Android runtime fingerprints."
   }
-  if (-not ($apkEntries | Select-String "libpdfn\.so")) {
-    throw "Verification failed: libpdfn.so is missing from $apkSrc"
+  if (-not $isLite) {
+    if (-not ($apkEntries | Select-String "libpdfn\.so")) {
+      throw "Verification failed: libpdfn.so is missing from $apkSrc"
+    }
+    if (-not ($apkEntries | Select-String "libNitroPdfJsi\.so")) {
+      throw "Verification failed: libNitroPdfJsi.so is missing from $apkSrc"
+    }
+    $apkPerms = & $aapt dump permissions $apkSrc
+    if (-not ($apkPerms | Select-String "android\.permission\.RECORD_AUDIO")) {
+      throw "Verification failed: android.permission.RECORD_AUDIO is missing from $apkSrc"
+    }
+    if ($apkPerms | Select-String "SYSTEM_ALERT_WINDOW") {
+      throw "Verification failed: SYSTEM_ALERT_WINDOW is still declared in $apkSrc"
+    }
+    Write-Host "Verified: $expectedPackage versionCode=$expectedVersionCode, libpdfn.so + libNitroPdfJsi.so packaged, RECORD_AUDIO present, SYSTEM_ALERT_WINDOW absent."
+  } else {
+    Write-Host "Verified: $expectedPackage versionCode=$expectedVersionCode, runtime=$packedRuntime."
   }
-  if (-not ($apkEntries | Select-String "libNitroPdfJsi\.so")) {
-    throw "Verification failed: libNitroPdfJsi.so is missing from $apkSrc"
-  }
-  $apkPerms = & $aapt dump permissions $apkSrc
-  if (-not ($apkPerms | Select-String "android\.permission\.RECORD_AUDIO")) {
-    throw "Verification failed: android.permission.RECORD_AUDIO is missing from $apkSrc"
-  }
-  if ($apkPerms | Select-String "SYSTEM_ALERT_WINDOW") {
-    throw "Verification failed: SYSTEM_ALERT_WINDOW is still declared in $apkSrc"
-  }
-  Write-Host "Verified: com.t3tools.t3code versionCode=$expectedVersionCode, libpdfn.so + libNitroPdfJsi.so packaged, RECORD_AUDIO present, SYSTEM_ALERT_WINDOW absent."
   $apksigner = Join-Path $latestBuildTools.FullName "apksigner.bat"
   if (Test-Path $apksigner) {
     & $apksigner verify --print-certs $apkSrc

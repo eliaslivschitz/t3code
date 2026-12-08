@@ -45,9 +45,12 @@
         "openwa/build.mjs",
         "openwa/personal-entry.jsx",
         "pack-plus-update.ts",
+        "personal-android-delivery.ts",
         "prepare-server-compile-cache.cjs",
+        "run-personal-android-release.ts",
         "smoke-desktop-app.ts",
         "verify-windows-desktop-artifact.ts",
+        "watch-personal-android-release.ts",
       ],
       "ignoreDependencies": ["esbuild"],
       // The `t3` npm package's files: copied into the package, never imported.

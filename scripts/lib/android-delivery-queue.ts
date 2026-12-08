@@ -1,0 +1,431 @@
+import * as Clock from "effect/Clock";
+import * as Config from "effect/Config";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
+
+import type { PersonalAndroidVariant } from "./android-candidate-proof.ts";
+import { withFileLock } from "./android-version-allocator.ts";
+
+export class DeliveryQueueError extends Schema.TaggedError<DeliveryQueueError>()(
+  "DeliveryQueueError",
+  {
+    message: Schema.String,
+  },
+) {}
+
+const DeliveryState = Schema.Literals([
+  "queued",
+  "delivered",
+  "installed",
+  "ota_activated",
+  "failed",
+]);
+export type DeliveryState = typeof DeliveryState.Type;
+
+export const DeliveryItem = Schema.Struct({
+  jobId: Schema.NonEmptyString,
+  sourceSha: Schema.NonEmptyString,
+  variant: Schema.Literals(["plus", "lite"]),
+  package: Schema.NonEmptyString,
+  kind: Schema.Literals(["ota", "apk"]),
+  artifactPath: Schema.NonEmptyString,
+  artifactSha256: Schema.NonEmptyString,
+  runtimeVersion: Schema.NonEmptyString,
+  updateCertificate: Schema.NonEmptyString,
+  versionCode: Schema.optional(Schema.Int),
+  signingCertificate: Schema.optional(Schema.NonEmptyString),
+  updateId: Schema.optional(Schema.NonEmptyString),
+  state: DeliveryState,
+  attempts: Schema.Int,
+  lastError: Schema.optional(Schema.String),
+  clientId: Schema.optional(Schema.String),
+  queuedAt: Schema.NonEmptyString,
+  deliveredAt: Schema.optional(Schema.NonEmptyString),
+  installedAt: Schema.optional(Schema.NonEmptyString),
+  otaActivatedAt: Schema.optional(Schema.NonEmptyString),
+});
+export type DeliveryItem = typeof DeliveryItem.Type;
+
+const DeliveryQueueFile = Schema.Struct({
+  version: Schema.Literal(1),
+  items: Schema.Array(DeliveryItem),
+});
+type DeliveryQueueFile = typeof DeliveryQueueFile.Type;
+
+const decodeQueue = Schema.decodeEffect(Schema.fromJsonString(DeliveryQueueFile));
+const decodeUnknownJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
+const decodeRecordJson = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+);
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+export interface ConnectedAndroidDevice {
+  readonly clientId: string;
+  readonly deviceName: string;
+  readonly appVariant: string;
+  readonly capabilities?: ReadonlyArray<string>;
+}
+
+export interface AndroidBridgeClient {
+  readonly listDevices: Effect.Effect<ReadonlyArray<ConnectedAndroidDevice>, DeliveryQueueError>;
+  readonly pushFile: (input: {
+    readonly clientId: string;
+    readonly localPath: string;
+    readonly phonePath?: string;
+    readonly install?: boolean;
+    readonly updateTarget?: PersonalAndroidVariant;
+  }) => Effect.Effect<unknown, DeliveryQueueError>;
+  readonly act: (input: {
+    readonly clientId: string;
+    readonly method: string;
+    readonly params: Record<string, unknown>;
+  }) => Effect.Effect<unknown, DeliveryQueueError>;
+}
+
+const resolveMcpCallBin = Effect.fn("resolveMcpCallBin")(function* (mcpCallCommand?: string) {
+  if (mcpCallCommand) return mcpCallCommand;
+  const androidOverride = yield* Config.option(Config.String("T3_ANDROID_MCP_CALL_CMD")).pipe(
+    Effect.orElseSucceed(() => Option.none<string>()),
+  );
+  if (Option.isSome(androidOverride) && androidOverride.value.trim().length > 0) {
+    return androidOverride.value.trim();
+  }
+  const acpBin = yield* Config.option(Config.String("T3_ACP_MCP_CALL")).pipe(
+    Effect.orElseSucceed(() => Option.none<string>()),
+  );
+  if (Option.isSome(acpBin) && acpBin.value.trim().length > 0) {
+    return acpBin.value.trim();
+  }
+  return yield* new DeliveryQueueError({
+    message:
+      "T3_ACP_MCP_CALL (or T3_ANDROID_MCP_CALL_CMD) is not set; cannot reach T3 server MCP bridge.",
+  });
+});
+
+export const callAcpMcpTool = Effect.fn("callAcpMcpTool")(function* (
+  toolName: string,
+  args: Record<string, unknown>,
+  mcpCallCommand?: string,
+) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const bin = yield* resolveMcpCallBin(mcpCallCommand);
+  const payload = yield* encodeJson(args).pipe(
+    Effect.mapError(
+      (error) =>
+        new DeliveryQueueError({
+          message: `Failed to encode MCP tool arguments for ${toolName}: ${error instanceof Error ? error.message : String(error)}`,
+        }),
+    ),
+  );
+  const output = yield* spawner
+    .string(
+      ChildProcess.make(bin, [toolName, payload], {
+        stdout: "pipe",
+        stderr: "pipe",
+        extendEnv: true,
+      }),
+    )
+    .pipe(
+      Effect.mapError(
+        (error) =>
+          new DeliveryQueueError({
+            message: `MCP tool ${toolName} failed: ${error instanceof Error ? error.message : String(error)}`,
+          }),
+      ),
+    );
+  return yield* decodeUnknownJson(output).pipe(Effect.orElseSucceed(() => output as unknown));
+});
+
+export const makeMcpAndroidBridgeClient = Effect.fn("makeMcpAndroidBridgeClient")(function* (
+  mcpCallCommand?: string,
+) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const runTool = (toolName: string, args: Record<string, unknown>) =>
+    callAcpMcpTool(toolName, args, mcpCallCommand).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    );
+  return {
+    listDevices: runTool("android_devices", {}).pipe(
+      Effect.map((result) => {
+        if (
+          result &&
+          typeof result === "object" &&
+          "devices" in result &&
+          Array.isArray(result.devices)
+        ) {
+          return result.devices as ReadonlyArray<ConnectedAndroidDevice>;
+        }
+        return [];
+      }),
+    ),
+    pushFile: (input) => runTool("android_push_file", { ...input }),
+    act: (input) => runTool("android_act", { ...input }),
+  } satisfies AndroidBridgeClient;
+});
+
+const readQueueFile = Effect.fn("readQueueFile")(function* (queuePath: string) {
+  const fs = yield* FileSystem.FileSystem;
+  if (!(yield* fs.exists(queuePath))) {
+    return { version: 1 as const, items: [] as Array<DeliveryItem> };
+  }
+  const parsed = yield* decodeQueue(yield* fs.readFileString(queuePath)).pipe(
+    Effect.mapError(
+      (error) =>
+        new DeliveryQueueError({
+          message: `Invalid delivery queue ${queuePath}: ${error instanceof Error ? error.message : String(error)}`,
+        }),
+    ),
+  );
+  return { version: 1 as const, items: [...parsed.items] };
+});
+
+const writeQueueFile = Effect.fn("writeQueueFile")(function* (
+  queuePath: string,
+  queue: DeliveryQueueFile,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const encoded = yield* encodeJson(queue);
+  const stamp = yield* Clock.currentTimeMillis;
+  const tempPath = `${queuePath}.${process.pid}.${stamp}.tmp`;
+  yield* fs.writeFileString(tempPath, `${encoded}\n`);
+  yield* fs.rename(tempPath, queuePath);
+});
+
+export const enqueueDeliveryItem = Effect.fn("enqueueDeliveryItem")(function* (
+  stateDir: string,
+  item: Omit<DeliveryItem, "state" | "attempts" | "queuedAt">,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* fs.makeDirectory(stateDir, { recursive: true });
+  const queuePath = path.join(stateDir, "delivery-queue.json");
+  const lockPath = path.join(stateDir, "delivery-queue.lock");
+
+  return yield* withFileLock(
+    lockPath,
+    Effect.gen(function* () {
+      const queue = yield* readQueueFile(queuePath);
+      const existing = queue.items.find((entry) => entry.jobId === item.jobId);
+      if (existing && existing.artifactSha256 === item.artifactSha256) {
+        return { enqueued: false, item: existing };
+      }
+      const now = DateTime.formatIso(yield* DateTime.now);
+      const nextItem: DeliveryItem = {
+        ...item,
+        state: "queued",
+        attempts: 0,
+        queuedAt: now,
+      };
+      const items = [...queue.items.filter((entry) => entry.jobId !== item.jobId), nextItem];
+      yield* writeQueueFile(queuePath, { version: 1, items });
+      return { enqueued: true, item: nextItem };
+    }),
+  );
+});
+
+function selectTargetDevice(
+  devices: ReadonlyArray<ConnectedAndroidDevice>,
+  preferredClientId?: string,
+): ConnectedAndroidDevice | undefined {
+  if (preferredClientId) {
+    return devices.find((d) => d.clientId === preferredClientId);
+  }
+  return devices.find((d) => d.appVariant === "plus");
+}
+
+const pushSingleItem = Effect.fn("pushSingleItem")(function* (
+  bridge: AndroidBridgeClient,
+  clientId: string,
+  item: DeliveryItem,
+) {
+  if (item.kind === "ota") {
+    yield* bridge.pushFile({
+      clientId,
+      localPath: item.artifactPath,
+      updateTarget: item.variant,
+    });
+    return;
+  }
+  if (item.variant === "plus") {
+    yield* bridge.pushFile({
+      clientId,
+      localPath: item.artifactPath,
+      install: true,
+    });
+    return;
+  }
+  const shortSha = item.sourceSha.slice(0, 10);
+  const vcPart = item.versionCode ? `-vc${item.versionCode}` : "";
+  const cachePath = `cache:/t3-lite-${shortSha}${vcPart}.apk`;
+  yield* bridge.pushFile({
+    clientId,
+    localPath: item.artifactPath,
+    phonePath: cachePath,
+  });
+  yield* bridge.act({
+    clientId,
+    method: "installApk",
+    params: {
+      apkTarget: "lite",
+      path: cachePath,
+      sha256: item.artifactSha256,
+    },
+  });
+});
+
+export const drainDeliveryQueue = Effect.fn("drainDeliveryQueue")(function* (options: {
+  readonly stateDir: string;
+  readonly bridge: AndroidBridgeClient;
+  readonly preferredClientId?: string;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* fs.makeDirectory(options.stateDir, { recursive: true });
+  const queuePath = path.join(options.stateDir, "delivery-queue.json");
+  const lockPath = path.join(options.stateDir, "delivery-queue.lock");
+
+  return yield* withFileLock(
+    lockPath,
+    Effect.gen(function* () {
+      const queue = yield* readQueueFile(queuePath);
+      const pending = queue.items.filter((item) => item.state === "queued");
+      if (pending.length === 0) {
+        return { deviceConnected: false, delivered: [] as Array<string>, remaining: 0 };
+      }
+
+      const devices = yield* options.bridge.listDevices.pipe(
+        Effect.orElseSucceed(() => [] as ReadonlyArray<ConnectedAndroidDevice>),
+      );
+      const target = selectTargetDevice(devices, options.preferredClientId);
+      if (!target) {
+        return {
+          deviceConnected: false,
+          delivered: [] as Array<string>,
+          remaining: pending.length,
+        };
+      }
+
+      const delivered: Array<string> = [];
+      const updatedItems: Array<DeliveryItem> = [];
+      for (const item of queue.items) {
+        if (item.state !== "queued") {
+          updatedItems.push(item);
+          continue;
+        }
+        const outcome = yield* pushSingleItem(options.bridge, target.clientId, item).pipe(
+          Effect.as({ ok: true as const }),
+          Effect.catch((error) =>
+            Effect.succeed({
+              ok: false as const,
+              error: error instanceof Error ? error.message : String(error),
+            }),
+          ),
+        );
+        if (outcome.ok) {
+          const now = DateTime.formatIso(yield* DateTime.now);
+          delivered.push(item.jobId);
+          updatedItems.push({
+            ...item,
+            state: "delivered",
+            attempts: item.attempts + 1,
+            clientId: target.clientId,
+            deliveredAt: now,
+            lastError: undefined,
+          });
+        } else {
+          updatedItems.push({
+            ...item,
+            attempts: item.attempts + 1,
+            lastError: outcome.error,
+          });
+        }
+      }
+      yield* writeQueueFile(queuePath, { version: 1, items: updatedItems });
+      const remaining = updatedItems.filter((item) => item.state === "queued").length;
+      return { deviceConnected: true, clientId: target.clientId, delivered, remaining };
+    }),
+  );
+});
+
+export const confirmDeliveryState = Effect.fn("confirmDeliveryState")(function* (options: {
+  readonly stateDir: string;
+  readonly jobId: string;
+  readonly state: "installed" | "ota_activated";
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const queuePath = path.join(options.stateDir, "delivery-queue.json");
+  const lockPath = path.join(options.stateDir, "delivery-queue.lock");
+  const receiptsPath = path.join(options.stateDir, "installed.json");
+
+  return yield* withFileLock(
+    lockPath,
+    Effect.gen(function* () {
+      const queue = yield* readQueueFile(queuePath);
+      const index = queue.items.findIndex((entry) => entry.jobId === options.jobId);
+      if (index === -1) {
+        return yield* new DeliveryQueueError({
+          message: `Delivery job ${options.jobId} not found in ${queuePath}.`,
+        });
+      }
+      const target = queue.items[index]!;
+      if (options.state === "ota_activated" && target.kind !== "ota") {
+        return yield* new DeliveryQueueError({
+          message: `Job ${options.jobId} is an APK job; confirm with state "installed".`,
+        });
+      }
+      const now = DateTime.formatIso(yield* DateTime.now);
+      const updated: DeliveryItem = {
+        ...target,
+        state: options.state,
+        ...(options.state === "installed" ? { installedAt: now } : { otaActivatedAt: now }),
+      };
+      const items = [...queue.items];
+      items[index] = updated;
+      yield* writeQueueFile(queuePath, { version: 1, items });
+
+      const existingReceipts: Record<string, unknown> = (yield* fs.exists(receiptsPath))
+        ? yield* decodeRecordJson(yield* fs.readFileString(receiptsPath)).pipe(
+            Effect.mapError(
+              (error) =>
+                new DeliveryQueueError({
+                  message: `Invalid receipts file ${receiptsPath}: ${error instanceof Error ? error.message : String(error)}`,
+                }),
+            ),
+          )
+        : {};
+      const nextReceipts = {
+        ...existingReceipts,
+        [updated.variant]: {
+          variant: updated.variant,
+          package: updated.package,
+          sourceSha: updated.sourceSha,
+          runtime: updated.runtimeVersion,
+          updateCertificate: updated.updateCertificate,
+          privateRouteVerified: true,
+          installed: true,
+        },
+      };
+      const encodedReceipts = yield* encodeJson(nextReceipts);
+      const stamp = yield* Clock.currentTimeMillis;
+      const tempReceipts = `${receiptsPath}.${process.pid}.${stamp}.tmp`;
+      yield* fs.writeFileString(tempReceipts, `${encodedReceipts}\n`);
+      yield* fs.rename(tempReceipts, receiptsPath);
+
+      return { item: updated, receiptsPath };
+    }),
+  );
+});
+
+export const getDeliveryQueueStatus = Effect.fn("getDeliveryQueueStatus")(function* (
+  stateDir: string,
+) {
+  const path = yield* Path.Path;
+  const queuePath = path.join(stateDir, "delivery-queue.json");
+  return yield* readQueueFile(queuePath);
+});
