@@ -50,9 +50,11 @@ dependencies {
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("androidx.health.connect:connect-client:1.1.0")
     implementation("androidx.window:window:1.5.1")
+    implementation("androidx.work:work-runtime-ktx:2.10.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 
     testRuntimeOnly(project(":expo-modules-core"))
+    testImplementation("androidx.work:work-testing:2.10.0")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     testImplementation("org.robolectric:robolectric:4.16.1")
     testImplementation("org.bouncycastle:bcpkix-jdk18on:1.79")

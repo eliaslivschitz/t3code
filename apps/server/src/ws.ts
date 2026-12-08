@@ -1,6 +1,7 @@
 import {
   AgentToolsListError,
   McpServerOAuthError,
+  PhoneBridgeError,
   GitCommandError,
   OrchestrationDispatchCommandError,
 } from "@t3tools/contracts";
@@ -227,6 +228,7 @@ import { withSocketHeartbeat } from "./socketHeartbeat.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import * as PhoneBridgeBroker from "./mcp/PhoneBridgeBroker.ts";
+import * as AndroidUpdateMailbox from "./mcp/AndroidUpdateMailbox.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import { issueAssetUrl } from "./assets/AssetAccess.ts";
@@ -1577,6 +1579,18 @@ export const layerWsRpc = (
       const pullRequestSync = yield* PullRequestSyncReactor.PullRequestSyncReactor;
       const deviceService = yield* DeviceService.DeviceService;
       const phoneBridgeBroker = yield* PhoneBridgeBroker.PhoneBridgeBroker;
+      const androidUpdateMailboxOpt = yield* Effect.serviceOption(
+        AndroidUpdateMailbox.AndroidUpdateMailbox,
+      );
+      const requireAndroidUpdateMailbox = Effect.fromOption(androidUpdateMailboxOpt).pipe(
+        Effect.mapError(
+          () =>
+            new PhoneBridgeError({
+              code: "bridge_error",
+              message: "Android background update mailbox is unavailable on this server.",
+            }),
+        ),
+      );
       const deviceHostContext =
         yield* Effect.context<Effect.Services<ReturnType<typeof remoteSshDeviceHosts>>>();
       const orchestrationEngine = yield* Orchestrator.OrchestratorV2;
@@ -3823,6 +3837,24 @@ export const layerWsRpc = (
         [WS_METHODS.phoneBridgeRespond]: (input) => phoneBridgeBroker.respond(input),
         [WS_METHODS.phoneBridgeList]: (_input) =>
           phoneBridgeBroker.listDevices.pipe(Effect.map((devices) => ({ devices: [...devices] }))),
+        [WS_METHODS.phoneBridgeMailboxEnroll]: (input) =>
+          requireAndroidUpdateMailbox.pipe(
+            Effect.flatMap((mailbox) =>
+              mailbox.enrollDevice({ session: currentSession, request: input }),
+            ),
+          ),
+        [WS_METHODS.phoneBridgeMailboxRevoke]: (input) =>
+          requireAndroidUpdateMailbox.pipe(
+            Effect.flatMap((mailbox) => mailbox.revokeEnrollments(input)),
+            Effect.map((revokedCount) => ({ revokedCount })),
+          ),
+        [WS_METHODS.phoneBridgeMailboxList]: (_input) =>
+          requireAndroidUpdateMailbox.pipe(Effect.flatMap((mailbox) => mailbox.listOverview)),
+        [WS_METHODS.phoneBridgeMailboxRevokeJob]: (input) =>
+          requireAndroidUpdateMailbox.pipe(
+            Effect.flatMap((mailbox) => mailbox.revokeJob(input.jobId)),
+            Effect.map((revoked) => ({ revoked })),
+          ),
         [WS_METHODS.previewStopLocalServer]: (input) => portDiscovery.stopServer(input),
         [WS_METHODS.subscribeDiscoveredLocalServers]: (input) =>
           Stream.callback<DiscoveredLocalServerList>((queue) =>

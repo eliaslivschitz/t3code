@@ -32,10 +32,88 @@ interface NativeT3PlusAndroidControl {
     sha256: string,
     size: number,
   ): Promise<string>;
+  getMailboxPublicJwk?(environmentId: string): Promise<string>;
+  saveMailboxEnrollment?(configJson: string): Promise<boolean>;
+  removeMailboxEnrollment?(environmentId: string): Promise<boolean>;
+  clearAllMailboxEnrollments?(): Promise<boolean>;
+  setBackgroundUpdatesEnabled?(enabled: boolean): Promise<string>;
+  drainUpdateMailboxNow?(foreground: boolean): Promise<boolean>;
+  getMailboxStatus?(): Promise<string>;
+  runMailboxSelfTest?(environmentId: string | null): Promise<string>;
+  openStagedUpdateInstaller?(target: "plus" | "lite"): Promise<boolean>;
   requestRole(role: string): Promise<{ role: string; held: boolean }>;
   openNativeScreen(screen: AndroidControlScreen): void;
   consumePendingNavigation(): Promise<string | null>;
   dispatchBridge(messageJson: string): Promise<string>;
+}
+
+export interface AndroidMailboxPublicJwk {
+  readonly kty: "EC";
+  readonly crv: "P-256";
+  readonly x: string;
+  readonly y: string;
+}
+
+export interface AndroidMailboxEnrollmentConfig {
+  readonly environmentId: string;
+  readonly baseUrl: string;
+  readonly clientId: string;
+  readonly enrollmentId: string;
+  readonly mailboxToken?: string | undefined;
+  readonly expiresAt: string;
+}
+
+export interface AndroidMailboxStagedApk {
+  readonly jobId: string;
+  readonly target: "plus" | "lite";
+  readonly packageName: string;
+  readonly versionName: string | null;
+  readonly versionCode: number;
+  readonly notificationsDisabled: boolean;
+}
+
+export interface AndroidMailboxStatusSummary {
+  readonly enabled: boolean;
+  readonly enrolledCount: number;
+  readonly enrollments: ReadonlyArray<{
+    readonly environmentId: string;
+    readonly clientId: string;
+    readonly enrollmentId: string;
+    readonly baseUrl: string;
+    readonly expiresAt: string;
+    readonly authRevoked: boolean;
+  }>;
+  readonly stagedApks: ReadonlyArray<AndroidMailboxStagedApk>;
+  readonly periodicWorkState: string;
+  readonly drainWorkState: string;
+  readonly notificationsEnabled: boolean;
+  readonly updateChannelAllowed: boolean;
+  readonly ignoringBatteryOptimizations: boolean;
+  readonly backgroundRestricted: boolean;
+  readonly appStandbyBucket: number;
+  readonly appStandbyBucketLabel: string;
+  readonly canRequestPackageInstalls: boolean;
+  readonly lastSync: {
+    readonly lastAttemptAtMs: number | null;
+    readonly lastSuccessAtMs: number | null;
+    readonly lastHttpStatus: number | null;
+    readonly lastError: string | null;
+    readonly lastJobId: string | null;
+    readonly lastOutcome: string | null;
+  };
+  readonly selfTestOk?: boolean;
+  readonly nativePingOk?: boolean;
+  readonly selfTestError?: string;
+  readonly drainEnqueued?: boolean;
+  readonly nativePing?: {
+    readonly ok: boolean;
+    readonly environmentId: string;
+    readonly baseUrl: string;
+    readonly clientId: string;
+    readonly httpStatus?: number | null;
+    readonly pendingCount?: number;
+    readonly error?: string;
+  };
 }
 
 export const ANDROID_BRIDGE_CAPABILITIES = [
@@ -55,6 +133,7 @@ export const ANDROID_BRIDGE_CAPABILITIES = [
   "notify",
   "installApk",
   ...(typeof getNativeModule()?.importExpoUpdate === "function" ? ["importExpoUpdate"] : []),
+  ...(typeof getNativeModule()?.saveMailboxEnrollment === "function" ? ["updateMailbox"] : []),
   "startIntent",
   "requestPermissions",
   "requestRole",
@@ -105,6 +184,80 @@ export async function requestAndroidRole(
 
 export function openAndroidControlScreen(screen: AndroidControlScreen): void {
   getNativeModule()?.openNativeScreen(screen);
+}
+
+export function isAndroidUpdateMailboxAvailable(): boolean {
+  const mod = getNativeModule();
+  return (
+    typeof mod?.saveMailboxEnrollment === "function" &&
+    typeof mod.getMailboxPublicJwk === "function"
+  );
+}
+
+export async function getAndroidMailboxPublicJwk(
+  environmentId: string,
+): Promise<AndroidMailboxPublicJwk | null> {
+  const mod = getNativeModule();
+  if (!mod?.getMailboxPublicJwk) return null;
+  const raw = await mod.getMailboxPublicJwk(environmentId);
+  return JSON.parse(raw) as AndroidMailboxPublicJwk;
+}
+
+export async function saveAndroidMailboxEnrollment(
+  config: AndroidMailboxEnrollmentConfig,
+): Promise<boolean> {
+  const mod = getNativeModule();
+  if (!mod?.saveMailboxEnrollment) return false;
+  return mod.saveMailboxEnrollment(JSON.stringify(config));
+}
+
+export async function removeAndroidMailboxEnrollment(environmentId: string): Promise<boolean> {
+  const mod = getNativeModule();
+  if (!mod?.removeMailboxEnrollment) return false;
+  return mod.removeMailboxEnrollment(environmentId);
+}
+
+export async function clearAllAndroidMailboxEnrollments(): Promise<boolean> {
+  const mod = getNativeModule();
+  if (!mod?.clearAllMailboxEnrollments) return false;
+  return mod.clearAllMailboxEnrollments();
+}
+
+export async function setAndroidBackgroundUpdatesEnabled(
+  enabled: boolean,
+): Promise<AndroidMailboxStatusSummary | null> {
+  const mod = getNativeModule();
+  if (!mod?.setBackgroundUpdatesEnabled) return null;
+  const raw = await mod.setBackgroundUpdatesEnabled(enabled);
+  return JSON.parse(raw) as AndroidMailboxStatusSummary;
+}
+
+export async function drainAndroidUpdateMailboxNow(foreground = true): Promise<boolean> {
+  const mod = getNativeModule();
+  if (!mod?.drainUpdateMailboxNow) return false;
+  return mod.drainUpdateMailboxNow(foreground);
+}
+
+export async function getAndroidMailboxStatus(): Promise<AndroidMailboxStatusSummary | null> {
+  const mod = getNativeModule();
+  if (!mod?.getMailboxStatus) return null;
+  const raw = await mod.getMailboxStatus();
+  return JSON.parse(raw) as AndroidMailboxStatusSummary;
+}
+
+export async function runAndroidMailboxSelfTest(
+  environmentId: string | null = null,
+): Promise<AndroidMailboxStatusSummary | null> {
+  const mod = getNativeModule();
+  if (!mod?.runMailboxSelfTest) return null;
+  const raw = await mod.runMailboxSelfTest(environmentId);
+  return JSON.parse(raw) as AndroidMailboxStatusSummary;
+}
+
+export async function openStagedAndroidUpdateInstaller(target: "plus" | "lite"): Promise<boolean> {
+  const mod = getNativeModule();
+  if (!mod?.openStagedUpdateInstaller) return false;
+  return mod.openStagedUpdateInstaller(target);
 }
 
 let bridgeSeq = 0;

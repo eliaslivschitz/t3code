@@ -416,6 +416,13 @@ import {
   PhoneBridgeConnectInput,
   PhoneBridgeError,
   PhoneBridgeListResult,
+  PhoneBridgeMailboxEnrollInput,
+  PhoneBridgeMailboxEnrollResult,
+  PhoneBridgeMailboxListResult,
+  PhoneBridgeMailboxRevokeInput,
+  PhoneBridgeMailboxRevokeJobInput,
+  PhoneBridgeMailboxRevokeJobResult,
+  PhoneBridgeMailboxRevokeResult,
   PhoneBridgeResponseInput,
   PhoneBridgeStreamEvent,
 } from "./phoneBridge.ts";
@@ -846,6 +853,10 @@ export const WS_METHODS = {
   phoneBridgeConnect: "phoneBridge.connect",
   phoneBridgeRespond: "phoneBridge.respond",
   phoneBridgeList: "phoneBridge.list",
+  phoneBridgeMailboxEnroll: "phoneBridge.mailboxEnroll",
+  phoneBridgeMailboxRevoke: "phoneBridge.mailboxRevoke",
+  phoneBridgeMailboxList: "phoneBridge.mailboxList",
+  phoneBridgeMailboxRevokeJob: "phoneBridge.mailboxRevokeJob",
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -2359,6 +2370,30 @@ const WsPhoneBridgeListRpc = Rpc.make(WS_METHODS.phoneBridgeList, {
   error: EnvironmentAuthorizationError,
 });
 
+const WsPhoneBridgeMailboxEnrollRpc = Rpc.make(WS_METHODS.phoneBridgeMailboxEnroll, {
+  payload: PhoneBridgeMailboxEnrollInput,
+  success: PhoneBridgeMailboxEnrollResult,
+  error: Schema.Union([PhoneBridgeError, EnvironmentAuthorizationError]),
+});
+
+const WsPhoneBridgeMailboxRevokeRpc = Rpc.make(WS_METHODS.phoneBridgeMailboxRevoke, {
+  payload: PhoneBridgeMailboxRevokeInput,
+  success: PhoneBridgeMailboxRevokeResult,
+  error: Schema.Union([PhoneBridgeError, EnvironmentAuthorizationError]),
+});
+
+const WsPhoneBridgeMailboxListRpc = Rpc.make(WS_METHODS.phoneBridgeMailboxList, {
+  payload: Schema.Struct({}),
+  success: PhoneBridgeMailboxListResult,
+  error: Schema.Union([PhoneBridgeError, EnvironmentAuthorizationError]),
+});
+
+const WsPhoneBridgeMailboxRevokeJobRpc = Rpc.make(WS_METHODS.phoneBridgeMailboxRevokeJob, {
+  payload: PhoneBridgeMailboxRevokeJobInput,
+  success: PhoneBridgeMailboxRevokeJobResult,
+  error: Schema.Union([PhoneBridgeError, EnvironmentAuthorizationError]),
+});
+
 const WsDeviceTestHostRpc = Rpc.make(WS_METHODS.deviceTestHost, {
   payload: SshDeviceHostConfig,
   success: DeviceHostSummary,
@@ -3097,6 +3132,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsPhoneBridgeConnectRpc,
   WsPhoneBridgeRespondRpc,
   WsPhoneBridgeListRpc,
+  WsPhoneBridgeMailboxEnrollRpc,
+  WsPhoneBridgeMailboxRevokeRpc,
+  WsPhoneBridgeMailboxListRpc,
+  WsPhoneBridgeMailboxRevokeJobRpc,
   WsDeviceConfigureRpc,
   WsDeviceListRpc,
   WsDeviceTestHostRpc,

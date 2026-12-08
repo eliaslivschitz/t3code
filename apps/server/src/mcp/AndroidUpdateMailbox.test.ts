@@ -1,0 +1,1159 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Test fixture generates P-256 keys and manages temp spool files.
+import * as EffectNodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { describe, expect, it } from "@effect/vitest";
+import { AuthSessionId, AuthStandardClientScopes } from "@t3tools/contracts";
+import {
+  computeDpopAccessTokenHash,
+  computeDpopJwkThumbprint,
+  type DpopPublicJwk,
+} from "@t3tools/shared/dpop";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Etag from "effect/http/Etag";
+import * as HttpPlatform from "effect/http/HttpPlatform";
+import { HttpRouter, HttpServerRequest } from "effect/http";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as PairingGrantStore from "../auth/PairingGrantStore.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as SessionStore from "../auth/SessionStore.ts";
+import { CLOUD_LINK_REVOKED, CLOUD_LINKED_USER_ID } from "../cloud/config.ts";
+import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as AndroidUpdateMailboxRepository from "../persistence/AndroidUpdateMailboxRepository.ts";
+import { runMigrations } from "../persistence/Migrations.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as AndroidUpdateMailbox from "./AndroidUpdateMailbox.ts";
+import * as AndroidUpdateMailboxHttp from "./AndroidUpdateMailboxHttp.ts";
+import * as PhoneBridgeBroker from "./PhoneBridgeBroker.ts";
+import {
+  listAndroidDevicesWithMailbox,
+  pushAndroidFileOrQueueMailbox,
+} from "./toolkits/android/handlers.ts";
+
+interface TestDpopKeyPair {
+  readonly privateKey: NodeCrypto.KeyObject;
+  readonly publicJwk: DpopPublicJwk & {
+    readonly kty: "EC";
+    readonly crv: "P-256";
+    readonly x: string;
+    readonly y: string;
+  };
+  readonly thumbprint: string;
+}
+
+let testDpopProofSeq = 0;
+
+function createDpopKeyPair(): TestDpopKeyPair {
+  const { privateKey, publicKey } = NodeCrypto.generateKeyPairSync("ec", {
+    namedCurve: "P-256",
+  });
+  const exported = publicKey.export({ format: "jwk" }) as {
+    readonly kty: "EC";
+    readonly crv: "P-256";
+    readonly x: string;
+    readonly y: string;
+  };
+  const publicJwk = {
+    kty: exported.kty,
+    crv: exported.crv,
+    x: exported.x,
+    y: exported.y,
+  } as const;
+  return {
+    privateKey,
+    publicJwk,
+    thumbprint: computeDpopJwkThumbprint(publicJwk),
+  };
+}
+
+function createDpopProof(input: {
+  readonly keyPair: TestDpopKeyPair;
+  readonly method: string;
+  readonly url: string;
+  readonly accessToken: string;
+  readonly iat: number;
+}): string {
+  const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const header = encode({
+    typ: "dpop+jwt",
+    alg: "ES256",
+    jwk: input.keyPair.publicJwk,
+  });
+  const payload = encode({
+    htm: input.method,
+    htu: input.url,
+    jti: `mailbox-test-proof-${++testDpopProofSeq}`,
+    iat: input.iat,
+    ath: computeDpopAccessTokenHash(input.accessToken),
+  });
+  const signature = NodeCrypto.sign("sha256", Buffer.from(`${header}.${payload}`), {
+    key: input.keyPair.privateKey,
+    dsaEncoding: "ieee-p1363",
+  }).toString("base64url");
+  return `${header}.${payload}.${signature}`;
+}
+
+function makeTempDir(prefix: string): string {
+  return NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), prefix));
+}
+
+function makeMailboxTestLayer(
+  stateDir: string,
+  options?: {
+    readonly baseUrl?: string;
+    readonly quotas?: Partial<AndroidUpdateMailbox.AndroidUpdateMailboxQuotas>;
+  },
+) {
+  const dbPath = NodePath.join(stateDir, "statev2.sqlite");
+  const sqliteLayer = NodeSqliteClient.layer({ filename: dbPath });
+  const configLayer = ServerConfig.layerTest(stateDir, stateDir);
+  const secretsLayer = ServerSecretStore.layer.pipe(
+    Layer.provide(configLayer),
+    Layer.provide(NodeServices.layer),
+  );
+  const envLayer = ServerEnvironment.layerIdentity.pipe(
+    Layer.provide(secretsLayer),
+    Layer.provide(configLayer),
+    Layer.provide(NodeServices.layer),
+  );
+  const policyLayer = ManagedPolicy.layer.pipe(
+    Layer.provide(configLayer),
+    Layer.provide(NodeServices.layer),
+  );
+  const migratedSqliteLayer = Layer.effectDiscard(runMigrations()).pipe(
+    Layer.provideMerge(sqliteLayer),
+  );
+  const repoLayer = AndroidUpdateMailboxRepository.layer.pipe(Layer.provide(migratedSqliteLayer));
+  const authLayer = EnvironmentAuth.layer.pipe(
+    Layer.provideMerge(repoLayer),
+    Layer.provideMerge(migratedSqliteLayer),
+    Layer.provide(envLayer),
+    Layer.provide(secretsLayer),
+    Layer.provide(policyLayer),
+    Layer.provide(configLayer),
+    Layer.provide(EffectNodeCrypto.layer),
+    Layer.provide(NodeServices.layer),
+  );
+  const baseBrokerLayer = PhoneBridgeBroker.layer.pipe(Layer.provide(EffectNodeCrypto.layer));
+  const brokerLayer = options?.baseUrl
+    ? Layer.effect(
+        PhoneBridgeBroker.PhoneBridgeBroker,
+        Effect.gen(function* () {
+          const live = yield* PhoneBridgeBroker.PhoneBridgeBroker;
+          return {
+            ...live,
+            resolveReachableBaseUrl: Effect.succeedSome(options.baseUrl!),
+          };
+        }),
+      ).pipe(Layer.provide(baseBrokerLayer))
+    : baseBrokerLayer;
+  const mailboxLayer = (
+    options?.quotas
+      ? AndroidUpdateMailbox.layerWithQuotas(options.quotas)
+      : AndroidUpdateMailbox.layer
+  ).pipe(
+    Layer.provideMerge(repoLayer),
+    Layer.provideMerge(brokerLayer),
+    Layer.provideMerge(authLayer),
+    Layer.provideMerge(envLayer),
+    Layer.provideMerge(secretsLayer),
+    Layer.provideMerge(policyLayer),
+    Layer.provideMerge(configLayer),
+    Layer.provideMerge(EffectNodeCrypto.layer),
+    Layer.provideMerge(NodeServices.layer),
+  );
+  return mailboxLayer;
+}
+
+function startMailboxServer(
+  stateDir: string,
+  options?: {
+    readonly baseUrl?: string;
+    readonly quotas?: Partial<AndroidUpdateMailbox.AndroidUpdateMailboxQuotas>;
+  },
+) {
+  return Effect.gen(function* () {
+    const services = yield* Layer.build(makeMailboxTestLayer(stateDir, options));
+    const routes = AndroidUpdateMailboxHttp.layer.pipe(
+      Layer.provideMerge(Layer.succeedContext(services)),
+      Layer.provideMerge(HttpPlatform.layer),
+      Layer.provideMerge(Etag.layerWeak),
+      Layer.provideMerge(NodeServices.layer),
+    );
+    const { handler, dispose } = HttpRouter.toWebHandler(routes);
+    yield* Effect.addFinalizer(() => Effect.promise(dispose));
+    return { services, handler };
+  });
+}
+
+const runHttpRoute = (
+  handler: (request: Request) => Promise<Response>,
+  input: {
+    readonly method: string;
+    readonly url: string;
+    readonly token?: string | undefined;
+    readonly keyPair?: ReturnType<typeof createDpopKeyPair>;
+    readonly dpopOverride?: string;
+    readonly headers?: Record<string, string>;
+    readonly body?: string;
+  },
+) =>
+  Effect.gen(function* () {
+    const iat = Math.floor((yield* Clock.currentTimeMillis) / 1_000);
+    const headers = new Headers(input.headers);
+    if (input.token) {
+      headers.set("authorization", `DPoP ${input.token}`);
+    }
+    if (input.dpopOverride !== undefined) {
+      headers.set("dpop", input.dpopOverride);
+    } else if (input.token && input.keyPair) {
+      headers.set(
+        "dpop",
+        createDpopProof({
+          keyPair: input.keyPair,
+          method: input.method,
+          url: input.url,
+          accessToken: input.token,
+          iat,
+        }),
+      );
+    }
+    const parsed = new URL(input.url);
+    headers.set("host", parsed.host);
+    if (parsed.protocol === "https:") {
+      headers.set("x-forwarded-proto", "https");
+    }
+    const req = new Request(input.url, {
+      method: input.method,
+      headers,
+      ...(input.body !== undefined ? { body: input.body } : {}),
+    });
+    return yield* Effect.promise(() => handler(req));
+  });
+
+describe("AndroidUpdateMailbox", () => {
+  it.live(
+    "enrolls DPoP Plus devices, enforces recipient isolation, supports Range resume, persists across host restart, and enforces live revocation",
+    () =>
+      Effect.gen(function* () {
+        const stateDir = makeTempDir("t3-mailbox-test-");
+        const baseUrl = "https://fold-host.t3.codes";
+        const sourceApk = NodePath.join(stateDir, "source-release.apk");
+        const apkBytes = NodeCrypto.randomBytes(96 * 1024);
+        const apkSha = NodeCrypto.createHash("sha256").update(apkBytes).digest("hex");
+        NodeFS.writeFileSync(sourceApk, apkBytes);
+
+        const connectKeyA = createDpopKeyPair();
+        const mailboxKeyA = createDpopKeyPair();
+        const connectKeyB = createDpopKeyPair();
+        const mailboxKeyB = createDpopKeyPair();
+
+        let enrolledA: {
+          readonly enrollmentId: string;
+          readonly mailboxToken: string;
+        };
+        let queuedJobId: string;
+
+        // Boot 1: enroll, queue, verify isolation, partial download, replay rejection.
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const { services, handler } = yield* startMailboxServer(stateDir, { baseUrl });
+            yield* Effect.gen(function* () {
+              const secrets = yield* ServerSecretStore.ServerSecretStore;
+              const pairing = yield* PairingGrantStore.PairingGrantStore;
+              const auth = yield* EnvironmentAuth.EnvironmentAuth;
+              const mailbox = yield* AndroidUpdateMailbox.AndroidUpdateMailbox;
+
+              yield* secrets.set(CLOUD_LINKED_USER_ID, new TextEncoder().encode("user_elias"));
+              yield* pairing.trustConnectDevice(connectKeyA.thumbprint, {
+                deviceType: "mobile",
+                os: "Android",
+                label: "Fold 8",
+              });
+              yield* pairing.trustConnectDevice(connectKeyB.thumbprint, {
+                deviceType: "mobile",
+                os: "Android",
+                label: "Other Phone",
+              });
+
+              // Enrollment refuses sessions without a DPoP proof key.
+              const noProofError = yield* mailbox
+                .enrollDevice({
+                  session: {
+                    sessionId: AuthSessionId.make("sess-bearer"),
+                    subject: "one-time-token",
+                    method: "bearer-access-token",
+                    scopes: AuthStandardClientScopes,
+                  },
+                  request: {
+                    clientId: "t3plus-fold",
+                    deviceName: "Fold 8",
+                    appVariant: "plus",
+                    appVersion: "2.4.0",
+                    publicJwk: mailboxKeyA.publicJwk,
+                  },
+                })
+                .pipe(Effect.flip);
+              expect(noProofError.message).toMatch(/DPoP/i);
+
+              const enrolledAResult = yield* mailbox.enrollDevice({
+                session: {
+                  sessionId: AuthSessionId.make("sess-a"),
+                  subject: EnvironmentAuth.CLOUD_CONNECT_SUBJECT,
+                  method: "dpop-access-token",
+                  scopes: AuthStandardClientScopes,
+                  proofKeyThumbprint: connectKeyA.thumbprint,
+                },
+                request: {
+                  clientId: "t3plus-fold",
+                  deviceName: "Fold 8",
+                  appVariant: "plus",
+                  appVersion: "2.4.0",
+                  publicJwk: mailboxKeyA.publicJwk,
+                },
+              });
+              expect(enrolledAResult.mailboxToken).toBeTruthy();
+              enrolledA = {
+                enrollmentId: enrolledAResult.enrollmentId,
+                mailboxToken: enrolledAResult.mailboxToken!,
+              };
+
+              // Re-enrolling with currentEnrollmentId extends TTL without rotating the token (prevents B1 worker race).
+              const refreshedA = yield* mailbox.enrollDevice({
+                session: {
+                  sessionId: AuthSessionId.make("sess-a"),
+                  subject: EnvironmentAuth.CLOUD_CONNECT_SUBJECT,
+                  method: "dpop-access-token",
+                  scopes: AuthStandardClientScopes,
+                  proofKeyThumbprint: connectKeyA.thumbprint,
+                },
+                request: {
+                  clientId: "t3plus-fold",
+                  deviceName: "Fold 8",
+                  appVariant: "plus",
+                  appVersion: "2.4.0",
+                  publicJwk: mailboxKeyA.publicJwk,
+                  currentEnrollmentId: enrolledA.enrollmentId,
+                },
+              });
+              expect(refreshedA.enrollmentId).toBe(enrolledA.enrollmentId);
+              expect(refreshedA.mailboxToken).toBeUndefined();
+
+              // Audience isolation: normal EnvironmentAuth must reject the mailbox token.
+              const envAuthCheck = yield* auth
+                .authenticateHttpRequest(
+                  HttpServerRequest.fromWeb(
+                    new Request(`${baseUrl}/api/auth/session`, {
+                      headers: { authorization: `Bearer ${enrolledA.mailboxToken}` },
+                    }),
+                  ),
+                )
+                .pipe(Effect.flip);
+              expect(envAuthCheck._tag).toBe("ServerAuthInvalidCredentialError");
+
+              const enrolledB = yield* mailbox.enrollDevice({
+                session: {
+                  sessionId: AuthSessionId.make("sess-b"),
+                  subject: EnvironmentAuth.CLOUD_CONNECT_SUBJECT,
+                  method: "dpop-access-token",
+                  scopes: AuthStandardClientScopes,
+                  proofKeyThumbprint: connectKeyB.thumbprint,
+                },
+                request: {
+                  // Even asserting the same clientId from a different connect key cannot hijack A's jobs!
+                  clientId: "t3plus-fold",
+                  deviceName: "Spoofed Phone",
+                  appVariant: "plus",
+                  appVersion: "2.4.0",
+                  publicJwk: mailboxKeyB.publicJwk,
+                },
+              });
+              expect(enrolledB.enrollmentId).not.toBe(enrolledA.enrollmentId);
+
+              // Ambiguous clientId (two active enrollments on different connect keys) must refuse implicit routing (I-j).
+              const ambiguousErr = yield* mailbox
+                .enqueueUpdate({
+                  clientId: "t3plus-fold",
+                  localPath: sourceApk,
+                  artifactKind: "apk",
+                  updateTarget: "plus",
+                })
+                .pipe(Effect.flip);
+              expect(ambiguousErr.message).toMatch(/Multiple active enrollments/i);
+
+              const queued = yield* mailbox.enqueueUpdate({
+                enrollmentId: enrolledA.enrollmentId,
+                localPath: sourceApk,
+                artifactKind: "apk",
+                updateTarget: "plus",
+              });
+              queuedJobId = queued.job.jobId;
+              expect(queued.deduplicated).toBe(false);
+              expect(queued.job.sha256).toBe(apkSha);
+
+              // Immutable spool: deleting original file must not break queued delivery.
+              NodeFS.unlinkSync(sourceApk);
+
+              // Device B cannot see or download Device A's job.
+              const bJobsRes = yield* runHttpRoute(handler, {
+                method: "GET",
+                url: `${baseUrl}/api/android-updates/mailbox/jobs`,
+                token: enrolledB.mailboxToken,
+                keyPair: mailboxKeyB,
+              });
+              expect(bJobsRes.status).toBe(200);
+              const bJobsBody = (yield* Effect.promise(() => bJobsRes.json())) as {
+                readonly jobs: ReadonlyArray<unknown>;
+              };
+              expect(bJobsBody.jobs).toEqual([]);
+
+              const bArtifactRes = yield* runHttpRoute(handler, {
+                method: "GET",
+                url: `${baseUrl}/api/android-updates/mailbox/jobs/${queuedJobId}/artifact`,
+                token: enrolledB.mailboxToken,
+                keyPair: mailboxKeyB,
+              });
+              expect(bArtifactRes.status).toBe(404);
+
+              // Replay protection on ping.
+              const pingUrl = `${baseUrl}/api/android-updates/mailbox/ping`;
+              const singleProof = createDpopProof({
+                keyPair: mailboxKeyA,
+                method: "POST",
+                url: pingUrl,
+                accessToken: enrolledA.mailboxToken,
+                iat: Math.floor((yield* Clock.currentTimeMillis) / 1_000),
+              });
+              const ping1 = yield* runHttpRoute(handler, {
+                method: "POST",
+                url: pingUrl,
+                token: enrolledA.mailboxToken,
+                dpopOverride: singleProof,
+              });
+              expect(ping1.status).toBe(200);
+              const pingReplay = yield* runHttpRoute(handler, {
+                method: "POST",
+                url: pingUrl,
+                token: enrolledA.mailboxToken,
+                dpopOverride: singleProof,
+              });
+              expect(pingReplay.status).toBe(401);
+            }).pipe(Effect.provide(services));
+          }),
+        );
+
+        // Boot 2 (simulated host restart against same SQLite + spool dir): Range resume + idempotent receipt + live revocation!
+        try {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const { services, handler } = yield* startMailboxServer(stateDir, { baseUrl });
+              yield* Effect.gen(function* () {
+                const auth = yield* EnvironmentAuth.EnvironmentAuth;
+                const jobsRes = yield* runHttpRoute(handler, {
+                  method: "GET",
+                  url: `${baseUrl}/api/android-updates/mailbox/jobs`,
+                  token: enrolledA.mailboxToken,
+                  keyPair: mailboxKeyA,
+                });
+                expect(jobsRes.status).toBe(200);
+                const jobsJson = (yield* Effect.promise(() => jobsRes.json())) as {
+                  readonly jobs: ReadonlyArray<{ readonly jobId: string; readonly sha256: string }>;
+                };
+                expect(jobsJson.jobs.map((j) => j.jobId)).toEqual([queuedJobId]);
+
+                // Download in two byte ranges and verify full SHA-256 matches!
+                const artUrl = `${baseUrl}/api/android-updates/mailbox/jobs/${queuedJobId}/artifact`;
+                const firstHalfRes = yield* runHttpRoute(handler, {
+                  method: "GET",
+                  url: artUrl,
+                  token: enrolledA.mailboxToken,
+                  keyPair: mailboxKeyA,
+                  headers: { range: "bytes=0-32767" },
+                });
+                expect(firstHalfRes.status).toBe(206);
+                expect(firstHalfRes.headers.get("content-range")).toBe(
+                  `bytes 0-32767/${apkBytes.length}`,
+                );
+                const part1 = Buffer.from(yield* Effect.promise(() => firstHalfRes.arrayBuffer()));
+
+                const restRes = yield* runHttpRoute(handler, {
+                  method: "GET",
+                  url: artUrl,
+                  token: enrolledA.mailboxToken,
+                  keyPair: mailboxKeyA,
+                  headers: { range: "bytes=32768-" },
+                });
+                expect(restRes.status).toBe(206);
+                const part2 = Buffer.from(yield* Effect.promise(() => restRes.arrayBuffer()));
+                const combined = Buffer.concat([part1, part2]);
+                expect(NodeCrypto.createHash("sha256").update(combined).digest("hex")).toBe(apkSha);
+
+                // Out-of-bounds range returns 416.
+                const badRangeRes = yield* runHttpRoute(handler, {
+                  method: "GET",
+                  url: artUrl,
+                  token: enrolledA.mailboxToken,
+                  keyPair: mailboxKeyA,
+                  headers: { range: `bytes=${apkBytes.length + 10}-` },
+                });
+                expect(badRangeRes.status).toBe(416);
+
+                // Record notifications_disabled (non-terminal) then staged_notified (terminal) + idempotent duplicate.
+                const receiptUrl = `${baseUrl}/api/android-updates/mailbox/jobs/${queuedJobId}/receipt`;
+                const nonTermRes = yield* runHttpRoute(handler, {
+                  method: "POST",
+                  url: receiptUrl,
+                  token: enrolledA.mailboxToken,
+                  keyPair: mailboxKeyA,
+                  headers: { "content-type": "application/json" },
+                  body: JSON.stringify({
+                    receiptId: "rcpt-notif-off",
+                    status: "notifications_disabled",
+                    detail: { notificationPosted: false },
+                  }),
+                });
+                expect(nonTermRes.status).toBe(200);
+                expect(yield* Effect.promise(() => nonTermRes.json())).toMatchObject({
+                  state: "notifications_disabled",
+                  idempotent: false,
+                });
+
+                const termBody = JSON.stringify({
+                  receiptId: "rcpt-staged-1",
+                  status: "staged_notified",
+                  detail: { notificationPosted: true, versionCode: 40 },
+                });
+                const termRes1 = yield* runHttpRoute(handler, {
+                  method: "POST",
+                  url: receiptUrl,
+                  token: enrolledA.mailboxToken,
+                  keyPair: mailboxKeyA,
+                  headers: { "content-type": "application/json" },
+                  body: termBody,
+                });
+                expect(termRes1.status).toBe(200);
+                expect(yield* Effect.promise(() => termRes1.json())).toMatchObject({
+                  state: "staged_notified",
+                  idempotent: false,
+                });
+                const termRes2 = yield* runHttpRoute(handler, {
+                  method: "POST",
+                  url: receiptUrl,
+                  token: enrolledA.mailboxToken,
+                  keyPair: mailboxKeyA,
+                  headers: { "content-type": "application/json" },
+                  body: termBody,
+                });
+                expect(termRes2.status).toBe(200);
+                expect(yield* Effect.promise(() => termRes2.json())).toMatchObject({
+                  state: "staged_notified",
+                  idempotent: true,
+                });
+
+                // Spool file must be deleted after terminal receipt.
+                const cfg = yield* ServerConfig.ServerConfig;
+                const spoolFile = NodePath.join(
+                  cfg.stateDir,
+                  "android-update-mailbox",
+                  "spool",
+                  `${queuedJobId}.bin`,
+                );
+                expect(NodeFS.existsSync(spoolFile)).toBe(false);
+
+                // Revoking the T3 Connect device immediately invalidates the mailbox token.
+                yield* auth.revokeConnectDevice(connectKeyA.thumbprint);
+                const afterRevoke = yield* runHttpRoute(handler, {
+                  method: "POST",
+                  url: `${baseUrl}/api/android-updates/mailbox/ping`,
+                  token: enrolledA.mailboxToken,
+                  keyPair: mailboxKeyA,
+                });
+                expect(afterRevoke.status).toBe(401);
+              }).pipe(Effect.provide(services));
+            }),
+          );
+        } finally {
+          NodeFS.rmSync(stateDir, { recursive: true, force: true });
+        }
+      }),
+  );
+
+  it.live(
+    "enforces spool quotas, supersedes older jobs, deduplicates identical sha256, and revokes on cloud unlink or direct session revoke",
+    () =>
+      Effect.gen(function* () {
+        const stateDir = makeTempDir("t3-mailbox-quota-");
+        const baseUrl = "https://fold-host.t3.codes";
+        try {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const { services, handler } = yield* startMailboxServer(stateDir, {
+                baseUrl,
+                quotas: {
+                  maxArtifactBytes: 16 * 1024,
+                  maxTotalSpoolBytes: 24 * 1024,
+                  maxActiveJobsGlobal: 4,
+                  maxActiveJobsPerEnrollment: 2,
+                },
+              });
+              yield* Effect.gen(function* () {
+                const secrets = yield* ServerSecretStore.ServerSecretStore;
+                const pairing = yield* PairingGrantStore.PairingGrantStore;
+                const sessions = yield* SessionStore.SessionStore;
+                const mailbox = yield* AndroidUpdateMailbox.AndroidUpdateMailbox;
+
+                const cloudConnectKey = createDpopKeyPair();
+                const cloudMailboxKey = createDpopKeyPair();
+                yield* secrets.set(CLOUD_LINKED_USER_ID, new TextEncoder().encode("user_elias"));
+                yield* pairing.trustConnectDevice(cloudConnectKey.thumbprint, {
+                  deviceType: "mobile",
+                  os: "Android",
+                  label: "Fold 8",
+                });
+
+                const cloudEnrolled = yield* mailbox.enrollDevice({
+                  session: {
+                    sessionId: AuthSessionId.make("sess-cloud"),
+                    subject: EnvironmentAuth.CLOUD_CONNECT_SUBJECT,
+                    method: "dpop-access-token",
+                    scopes: AuthStandardClientScopes,
+                    proofKeyThumbprint: cloudConnectKey.thumbprint,
+                  },
+                  request: {
+                    clientId: "t3plus-fold",
+                    deviceName: "Fold 8",
+                    appVariant: "plus",
+                    appVersion: "2.4.0",
+                    publicJwk: cloudMailboxKey.publicJwk,
+                  },
+                });
+
+                const f1 = NodePath.join(stateDir, "v1.apk");
+                const f2 = NodePath.join(stateDir, "v2.apk");
+                const fBig = NodePath.join(stateDir, "big.apk");
+                const fLiteOta = NodePath.join(stateDir, "lite.t3update");
+                NodeFS.writeFileSync(f1, Buffer.alloc(10 * 1024, 1));
+                NodeFS.writeFileSync(f2, Buffer.alloc(10 * 1024, 2));
+                NodeFS.writeFileSync(fBig, Buffer.alloc(20 * 1024, 3));
+                NodeFS.writeFileSync(fLiteOta, Buffer.alloc(8 * 1024, 4));
+
+                // Oversize artifact rejected.
+                const bigErr = yield* mailbox
+                  .enqueueUpdate({
+                    enrollmentId: cloudEnrolled.enrollmentId,
+                    localPath: fBig,
+                    artifactKind: "apk",
+                    updateTarget: "plus",
+                  })
+                  .pipe(Effect.flip);
+                expect(bigErr.message).toMatch(/maximum mailbox size/i);
+
+                // Queue v1, then dedupe v1, then supersede with v2.
+                const q1 = yield* mailbox.enqueueUpdate({
+                  enrollmentId: cloudEnrolled.enrollmentId,
+                  localPath: f1,
+                  artifactKind: "apk",
+                  updateTarget: "plus",
+                });
+                const q1Dup = yield* mailbox.enqueueUpdate({
+                  enrollmentId: cloudEnrolled.enrollmentId,
+                  localPath: f1,
+                  artifactKind: "apk",
+                  updateTarget: "plus",
+                });
+                expect(q1Dup.deduplicated).toBe(true);
+                expect(q1Dup.job.jobId).toBe(q1.job.jobId);
+
+                const q2 = yield* mailbox.enqueueUpdate({
+                  enrollmentId: cloudEnrolled.enrollmentId,
+                  localPath: f2,
+                  artifactKind: "apk",
+                  updateTarget: "plus",
+                });
+                expect(q2.job.jobId).not.toBe(q1.job.jobId);
+                const cfg = yield* ServerConfig.ServerConfig;
+                expect(
+                  NodeFS.existsSync(
+                    NodePath.join(
+                      cfg.stateDir,
+                      "android-update-mailbox",
+                      "spool",
+                      `${q1.job.jobId}.bin`,
+                    ),
+                  ),
+                ).toBe(false);
+                expect(
+                  NodeFS.existsSync(
+                    NodePath.join(
+                      cfg.stateDir,
+                      "android-update-mailbox",
+                      "spool",
+                      `${q2.job.jobId}.bin`,
+                    ),
+                  ),
+                ).toBe(true);
+
+                // Queue Lite .t3update and mint single-use transfer URL.
+                const qLite = yield* mailbox.enqueueUpdate({
+                  enrollmentId: cloudEnrolled.enrollmentId,
+                  localPath: fLiteOta,
+                  artifactKind: "t3update",
+                  updateTarget: "lite",
+                });
+                const liteUrlRes = yield* runHttpRoute(handler, {
+                  method: "POST",
+                  url: `${baseUrl}/api/android-updates/mailbox/jobs/${qLite.job.jobId}/lite-transfer-url`,
+                  token: cloudEnrolled.mailboxToken,
+                  keyPair: cloudMailboxKey,
+                });
+                expect(liteUrlRes.status).toBe(200);
+                const liteUrlJson = (yield* Effect.promise(() => liteUrlRes.json())) as {
+                  readonly url: string;
+                };
+                expect(liteUrlJson.url).toContain("/api/android-bridge/file?t=");
+
+                // Cloud unlink immediately revokes cloud-enrolled mailbox on live check!
+                yield* secrets.set(CLOUD_LINK_REVOKED, new TextEncoder().encode("true"));
+                const afterUnlink = yield* runHttpRoute(handler, {
+                  method: "POST",
+                  url: `${baseUrl}/api/android-updates/mailbox/ping`,
+                  token: cloudEnrolled.mailboxToken,
+                  keyPair: cloudMailboxKey,
+                });
+                expect(afterUnlink.status).toBe(401);
+
+                // Direct DPoP session revocation immediately cuts off direct-enrolled mailbox!
+                const directConnectKey = createDpopKeyPair();
+                const directMailboxKey = createDpopKeyPair();
+                const directSession = yield* sessions.issue({
+                  subject: "one-time-token",
+                  method: "dpop-access-token",
+                  scopes: AuthStandardClientScopes,
+                  proofKeyThumbprint: directConnectKey.thumbprint,
+                });
+                const directEnrolled = yield* mailbox.enrollDevice({
+                  session: {
+                    sessionId: directSession.sessionId,
+                    subject: "one-time-token",
+                    method: "dpop-access-token",
+                    scopes: AuthStandardClientScopes,
+                    proofKeyThumbprint: directConnectKey.thumbprint,
+                  },
+                  request: {
+                    clientId: "t3plus-lan",
+                    deviceName: "Fold LAN",
+                    appVariant: "plus",
+                    appVersion: "2.4.0",
+                    publicJwk: directMailboxKey.publicJwk,
+                  },
+                });
+                const directPingOk = yield* runHttpRoute(handler, {
+                  method: "POST",
+                  url: `${baseUrl}/api/android-updates/mailbox/ping`,
+                  token: directEnrolled.mailboxToken,
+                  keyPair: directMailboxKey,
+                });
+                expect(directPingOk.status).toBe(200);
+
+                // Explicit revokeJob on an active job revokes it and deletes its spool.
+                const directJob = yield* mailbox.enqueueUpdate({
+                  enrollmentId: directEnrolled.enrollmentId,
+                  localPath: f2,
+                  artifactKind: "apk",
+                  updateTarget: "plus",
+                });
+                const directSpool = NodePath.join(
+                  cfg.stateDir,
+                  "android-update-mailbox",
+                  "spool",
+                  `${directJob.job.jobId}.bin`,
+                );
+                expect(NodeFS.existsSync(directSpool)).toBe(true);
+                const revoked = yield* mailbox.revokeJob(directJob.job.jobId);
+                expect(revoked).toBe(true);
+                expect(NodeFS.existsSync(directSpool)).toBe(false);
+
+                yield* sessions.revoke(directSession.sessionId);
+                const directPingRevoked = yield* runHttpRoute(handler, {
+                  method: "POST",
+                  url: `${baseUrl}/api/android-updates/mailbox/ping`,
+                  token: directEnrolled.mailboxToken,
+                  keyPair: directMailboxKey,
+                });
+                expect(directPingRevoked.status).toBe(401);
+
+                // Cloud unlink already revoked q2 and deleted its spool file (I-i).
+                expect(
+                  NodeFS.existsSync(
+                    NodePath.join(
+                      cfg.stateDir,
+                      "android-update-mailbox",
+                      "spool",
+                      `${q2.job.jobId}.bin`,
+                    ),
+                  ),
+                ).toBe(false);
+                const resolvedAfterRevoke = yield* mailbox.resolveArtifactForPrincipal(
+                  {
+                    enrollmentId: cloudEnrolled.enrollmentId,
+                    clientId: cloudEnrolled.clientId,
+                    appVariant: "plus",
+                    mailboxProofKeyThumbprint: cloudMailboxKey.thumbprint,
+                  },
+                  q2.job.jobId,
+                );
+                expect(Option.isNone(resolvedAfterRevoke)).toBe(true);
+              }).pipe(Effect.provide(services));
+            }),
+          );
+        } finally {
+          NodeFS.rmSync(stateDir, { recursive: true, force: true });
+        }
+      }),
+  );
+
+  it.live(
+    "routes offline android_push_file updates to the mailbox and reports offline enrolled devices in android_devices",
+    () =>
+      Effect.gen(function* () {
+        const stateDir = makeTempDir("t3-mailbox-mcp-");
+        const layer = makeMailboxTestLayer(stateDir, { baseUrl: "https://fold-host.t3.codes" });
+        try {
+          yield* Effect.gen(function* () {
+            yield* runMigrations();
+            const secrets = yield* ServerSecretStore.ServerSecretStore;
+            const pairing = yield* PairingGrantStore.PairingGrantStore;
+            const mailbox = yield* AndroidUpdateMailbox.AndroidUpdateMailbox;
+
+            const connectKey = createDpopKeyPair();
+            const mailboxKey = createDpopKeyPair();
+            yield* secrets.set(CLOUD_LINKED_USER_ID, new TextEncoder().encode("user_elias"));
+            yield* pairing.trustConnectDevice(connectKey.thumbprint, {
+              deviceType: "mobile",
+              os: "Android",
+              label: "Fold 8",
+            });
+
+            const enrolled = yield* mailbox.enrollDevice({
+              session: {
+                sessionId: AuthSessionId.make("sess-mcp"),
+                subject: EnvironmentAuth.CLOUD_CONNECT_SUBJECT,
+                method: "dpop-access-token",
+                scopes: AuthStandardClientScopes,
+                proofKeyThumbprint: connectKey.thumbprint,
+              },
+              request: {
+                clientId: "t3plus-fold-offline",
+                deviceName: "Fold 8",
+                appVariant: "plus",
+                appVersion: "2.4.0",
+                publicJwk: mailboxKey.publicJwk,
+              },
+            });
+
+            const apkPath = NodePath.join(stateDir, "T3Code-plus.apk");
+            const otaPath = NodePath.join(stateDir, "T3Code-lite.t3update");
+            NodeFS.writeFileSync(apkPath, NodeCrypto.randomBytes(8 * 1024));
+            NodeFS.writeFileSync(otaPath, NodeCrypto.randomBytes(6 * 1024));
+
+            // Offline device appears in android_devices with source: "mailbox".
+            const beforeDevices = yield* listAndroidDevicesWithMailbox();
+            expect(beforeDevices.devices).toEqual([
+              expect.objectContaining({
+                clientId: "t3plus-fold-offline",
+                source: "mailbox",
+                enrollmentId: enrolled.enrollmentId,
+                mailboxEnrolled: true,
+                pendingUpdateCount: 0,
+              }),
+            ]);
+
+            // android_push_file auto-queues .apk and Lite .t3update when phone is offline.
+            const apkPush = yield* pushAndroidFileOrQueueMailbox({
+              clientId: "t3plus-fold-offline",
+              localPath: apkPath,
+            });
+            expect(apkPush).toMatchObject({
+              queued: true,
+              enrollmentId: enrolled.enrollmentId,
+              clientId: "t3plus-fold-offline",
+              artifactKind: "apk",
+              target: "plus",
+            });
+
+            const liteOtaPush = yield* pushAndroidFileOrQueueMailbox({
+              clientId: "t3plus-fold-offline",
+              localPath: otaPath,
+              updateTarget: "lite",
+            });
+            expect(liteOtaPush).toMatchObject({
+              queued: true,
+              enrollmentId: enrolled.enrollmentId,
+              clientId: "t3plus-fold-offline",
+              artifactKind: "t3update",
+              target: "lite",
+            });
+
+            const afterDevices = yield* listAndroidDevicesWithMailbox();
+            expect(afterDevices.devices[0]?.pendingUpdateCount).toBe(2);
+
+            // Explicit install: false on an APK does NOT route to the update mailbox.
+            const nonInstallPush = yield* pushAndroidFileOrQueueMailbox({
+              clientId: "t3plus-fold-offline",
+              localPath: apkPath,
+              install: false,
+            }).pipe(Effect.flip);
+            expect(String(nonInstallPush)).toMatch(/not connected|no phone/i);
+
+            // Revoking an enrollment immediately revokes its pending jobs and deletes their spool files (I-i).
+            if (!("jobId" in apkPush)) {
+              throw new Error("Expected queued mailbox job result");
+            }
+            const cfg = yield* ServerConfig.ServerConfig;
+            const jobSpoolPath = NodePath.join(
+              cfg.stateDir,
+              "android-update-mailbox",
+              "spool",
+              `${apkPush.jobId}.bin`,
+            );
+            expect(NodeFS.existsSync(jobSpoolPath)).toBe(true);
+            const revokedCount = yield* mailbox.revokeEnrollments({
+              enrollmentId: enrolled.enrollmentId,
+            });
+            expect(revokedCount).toBe(1);
+            expect(NodeFS.existsSync(jobSpoolPath)).toBe(false);
+          }).pipe(Effect.provide(layer));
+        } finally {
+          NodeFS.rmSync(stateDir, { recursive: true, force: true });
+        }
+      }),
+  );
+
+  it.live(
+    "returns 503 without revoking on transient trust-check or replay-store errors and preserves spool on sweep DB errors",
+    () =>
+      Effect.gen(function* () {
+        const stateDir = makeTempDir("t3-mailbox-resilience-");
+        const baseUrl = "https://fold-host.t3.codes";
+        let failSecretReads = false;
+        let failReplayWrites = false;
+        let failNonTerminalList = false;
+
+        try {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const dbPath = NodePath.join(stateDir, "statev2.sqlite");
+              const sqliteLayer = NodeSqliteClient.layer({ filename: dbPath });
+              const migratedSqliteLayer = Layer.effectDiscard(runMigrations()).pipe(
+                Layer.provideMerge(sqliteLayer),
+              );
+              const configLayer = ServerConfig.layerTest(stateDir, stateDir);
+              const baseSecretsLayer = ServerSecretStore.layer.pipe(
+                Layer.provide(configLayer),
+                Layer.provide(NodeServices.layer),
+              );
+              const secretsLayer = Layer.effect(
+                ServerSecretStore.ServerSecretStore,
+                Effect.gen(function* () {
+                  const live = yield* ServerSecretStore.ServerSecretStore;
+                  return {
+                    ...live,
+                    get: (name) =>
+                      failSecretReads && name === CLOUD_LINKED_USER_ID
+                        ? Effect.fail(
+                            new ServerSecretStore.SecretStoreReadError({
+                              resource: name,
+                              cause: new Error("transient secret io error"),
+                            }),
+                          )
+                        : live.get(name),
+                    create: (name, value) =>
+                      failReplayWrites
+                        ? Effect.fail(
+                            new ServerSecretStore.SecretStorePersistError({
+                              resource: name,
+                              cause: new Error("transient replay store error"),
+                            }),
+                          )
+                        : live.create(name, value),
+                  };
+                }),
+              ).pipe(Layer.provide(baseSecretsLayer));
+
+              const baseRepoLayer = AndroidUpdateMailboxRepository.layer.pipe(
+                Layer.provide(migratedSqliteLayer),
+              );
+              const repoLayer = Layer.effect(
+                AndroidUpdateMailboxRepository.AndroidUpdateMailboxRepository,
+                Effect.gen(function* () {
+                  const live = yield* AndroidUpdateMailboxRepository.AndroidUpdateMailboxRepository;
+                  return {
+                    ...live,
+                    listAllNonTerminalJobs: () =>
+                      failNonTerminalList
+                        ? Effect.fail({
+                            _tag: "PersistenceSqlError" as const,
+                            operation: "listAllNonTerminalJobs",
+                            detail: "simulated SQLITE_BUSY",
+                          } as never)
+                        : live.listAllNonTerminalJobs(),
+                  };
+                }),
+              ).pipe(Layer.provide(baseRepoLayer));
+
+              const envLayer = ServerEnvironment.layerIdentity.pipe(
+                Layer.provide(secretsLayer),
+                Layer.provide(configLayer),
+                Layer.provide(NodeServices.layer),
+              );
+              const policyLayer = ManagedPolicy.layer.pipe(
+                Layer.provide(configLayer),
+                Layer.provide(NodeServices.layer),
+              );
+              const authLayer = EnvironmentAuth.layer.pipe(
+                Layer.provideMerge(repoLayer),
+                Layer.provideMerge(migratedSqliteLayer),
+                Layer.provide(envLayer),
+                Layer.provide(secretsLayer),
+                Layer.provide(policyLayer),
+                Layer.provide(configLayer),
+                Layer.provide(EffectNodeCrypto.layer),
+                Layer.provide(NodeServices.layer),
+              );
+              const brokerLayer = Layer.effect(
+                PhoneBridgeBroker.PhoneBridgeBroker,
+                Effect.gen(function* () {
+                  const live = yield* PhoneBridgeBroker.PhoneBridgeBroker;
+                  return {
+                    ...live,
+                    resolveReachableBaseUrl: Effect.succeedSome(baseUrl),
+                  };
+                }),
+              ).pipe(
+                Layer.provide(PhoneBridgeBroker.layer.pipe(Layer.provide(EffectNodeCrypto.layer))),
+              );
+
+              const fullLayer = AndroidUpdateMailbox.layer.pipe(
+                Layer.provideMerge(repoLayer),
+                Layer.provideMerge(brokerLayer),
+                Layer.provideMerge(authLayer),
+                Layer.provideMerge(envLayer),
+                Layer.provideMerge(secretsLayer),
+                Layer.provideMerge(policyLayer),
+                Layer.provideMerge(configLayer),
+                Layer.provideMerge(EffectNodeCrypto.layer),
+                Layer.provideMerge(NodeServices.layer),
+              );
+              const services = yield* Layer.build(fullLayer);
+              const routes = AndroidUpdateMailboxHttp.layer.pipe(
+                Layer.provideMerge(Layer.succeedContext(services)),
+                Layer.provideMerge(HttpPlatform.layer),
+                Layer.provideMerge(Etag.layerWeak),
+                Layer.provideMerge(NodeServices.layer),
+              );
+              const { handler, dispose } = HttpRouter.toWebHandler(routes);
+              yield* Effect.addFinalizer(() => Effect.promise(dispose));
+
+              yield* Effect.gen(function* () {
+                const secrets = yield* ServerSecretStore.ServerSecretStore;
+                const pairing = yield* PairingGrantStore.PairingGrantStore;
+                const mailbox = yield* AndroidUpdateMailbox.AndroidUpdateMailbox;
+
+                const connectKey = createDpopKeyPair();
+                const mailboxKey = createDpopKeyPair();
+                yield* secrets.set(CLOUD_LINKED_USER_ID, new TextEncoder().encode("user_elias"));
+                yield* pairing.trustConnectDevice(connectKey.thumbprint, {
+                  deviceType: "mobile",
+                  os: "Android",
+                  label: "Fold 8",
+                });
+
+                const enrolled = yield* mailbox.enrollDevice({
+                  session: {
+                    sessionId: AuthSessionId.make("sess-res"),
+                    subject: EnvironmentAuth.CLOUD_CONNECT_SUBJECT,
+                    method: "dpop-access-token",
+                    scopes: AuthStandardClientScopes,
+                    proofKeyThumbprint: connectKey.thumbprint,
+                  },
+                  request: {
+                    clientId: "t3plus-resilience",
+                    deviceName: "Fold 8",
+                    appVariant: "plus",
+                    appVersion: "2.4.0",
+                    publicJwk: mailboxKey.publicJwk,
+                  },
+                });
+                const token = enrolled.mailboxToken!;
+
+                const apkPath = NodePath.join(stateDir, "T3Code-res.apk");
+                NodeFS.writeFileSync(apkPath, NodeCrypto.randomBytes(4 * 1024));
+                const queued = yield* mailbox.enqueueUpdate({
+                  enrollmentId: enrolled.enrollmentId,
+                  localPath: apkPath,
+                  artifactKind: "apk",
+                  updateTarget: "plus",
+                });
+                const cfg = yield* ServerConfig.ServerConfig;
+                const spoolFile = NodePath.join(
+                  cfg.stateDir,
+                  "android-update-mailbox",
+                  "spool",
+                  `${queued.job.jobId}.bin`,
+                );
+                expect(NodeFS.existsSync(spoolFile)).toBe(true);
+
+                // I-a: transient secret-store read error returns 503 and does NOT revoke enrollment.
+                failSecretReads = true;
+                const res503Secret = yield* runHttpRoute(handler, {
+                  method: "POST",
+                  url: `${baseUrl}/api/android-updates/mailbox/ping`,
+                  token,
+                  keyPair: mailboxKey,
+                });
+                expect(res503Secret.status).toBe(503);
+                failSecretReads = false;
+
+                // I-b: transient DPoP replay-store write error returns 503 (not 401).
+                failReplayWrites = true;
+                const res503Replay = yield* runHttpRoute(handler, {
+                  method: "POST",
+                  url: `${baseUrl}/api/android-updates/mailbox/ping`,
+                  token,
+                  keyPair: mailboxKey,
+                });
+                expect(res503Replay.status).toBe(503);
+                failReplayWrites = false;
+
+                // Once transient errors clear, enrollment is still active and ping returns 200!
+                const resRecovered = yield* runHttpRoute(handler, {
+                  method: "POST",
+                  url: `${baseUrl}/api/android-updates/mailbox/ping`,
+                  token,
+                  keyPair: mailboxKey,
+                });
+                expect(resRecovered.status).toBe(200);
+
+                // I-c: transient DB error during orphan sweep must NOT unlink valid spool files.
+                failNonTerminalList = true;
+                yield* mailbox.sweepExpiredAndOrphans;
+                failNonTerminalList = false;
+                expect(NodeFS.existsSync(spoolFile)).toBe(true);
+              }).pipe(Effect.provide(services));
+            }),
+          );
+        } finally {
+          NodeFS.rmSync(stateDir, { recursive: true, force: true });
+        }
+      }),
+  );
+});

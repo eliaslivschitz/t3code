@@ -112,6 +112,9 @@ import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as PhoneBridgeBroker from "./mcp/PhoneBridgeBroker.ts";
+import * as AndroidUpdateMailbox from "./mcp/AndroidUpdateMailbox.ts";
+import * as AndroidUpdateMailboxHttp from "./mcp/AndroidUpdateMailboxHttp.ts";
+import * as AndroidUpdateMailboxRepository from "./persistence/AndroidUpdateMailboxRepository.ts";
 import * as McpServerOAuth from "./mcp/McpServerOAuth.ts";
 import * as OnDemandMcpServers from "./mcp/OnDemandMcpServers.ts";
 import * as PhoneBridgeFileHttp from "./mcp/PhoneBridgeFileHttp.ts";
@@ -600,7 +603,9 @@ const layerProjectFaviconResolver = ProjectFaviconResolver.layer.pipe(
 const layerServerEnvironment = ServerEnvironment.layer.pipe(Layer.provide(ServerSecretStore.layer));
 
 const layerAuth = EnvironmentAuth.layer.pipe(
-  Layer.provideMerge(layerPersistence),
+  Layer.provideMerge(
+    AndroidUpdateMailboxRepository.layer.pipe(Layer.provideMerge(layerPersistence)),
+  ),
   Layer.provide(layerServerEnvironment),
   Layer.provide(ServerSecretStore.layer),
 );
@@ -941,6 +946,7 @@ const layerMakeRoutes = Layer.mergeAll(
     GuestHttp.layer,
     LinkThreadHttp.layer,
     PhoneBridgeFileHttp.layer,
+    AndroidUpdateMailboxHttp.layer,
     McpServerOAuth.httpLayer,
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
@@ -961,6 +967,11 @@ const layerMakeRoutes = Layer.mergeAll(
   // Runs moves that waited for a turn to end, and settles any a restart cut short.
   Layer.effectDiscard(
     ThreadHandoff.ThreadHandoff.pipe(Effect.flatMap((handoff) => handoff.start_())),
+  ),
+  Layer.effectDiscard(
+    AndroidUpdateMailbox.AndroidUpdateMailbox.pipe(
+      Effect.flatMap((mailbox) => mailbox.sweepExpiredAndOrphans),
+    ),
   ),
 ).pipe(
   Layer.provide(
@@ -1460,6 +1471,7 @@ const layerMakeServer = Layer.unwrap(
     );
 
     return layerServerApplication.pipe(
+      Layer.provide(AndroidUpdateMailbox.layer),
       Layer.provide(PhoneBridgeBroker.layer),
       Layer.provide(CloudLink.layer.pipe(Layer.provideMerge(ConnectReachability.layer))),
       Layer.provideMerge(layerRuntimeServices),

@@ -50,6 +50,95 @@ class InstallDoor(private val context: Context) {
         stageApk(source, serverUrl, lite = false)
     }
 
+    internal fun stageVerifiedMailboxApk(file: File, expectedSha256: String, lite: Boolean): JSONObject {
+        if (!busy.compareAndSet(false, true)) {
+            throw UpdateInstallBusyException("Another T3Code+ update is being installed")
+        }
+        val updates = File(context.filesDir, MAILBOX_STAGED_DIR)
+        val tempStaging = File(updates, "pending-${UUID.randomUUID()}.apk")
+        var finalStaging: File = tempStaging
+        return try {
+            updates.mkdirs()
+            val stagedSha = file.inputStream().use { input ->
+                tempStaging.outputStream().use { out -> copyHashing(input, out) }
+            }
+            InstallSource.checkSha(expectedSha256, stagedSha)
+            tempStaging.setReadOnly()
+            val archiveProbe = archiveInfo(context.packageManager, tempStaging)
+                ?: throw FilesDoor.Failure("Not an APK Android can read")
+            val effectiveLite = lite || archiveProbe.packageName == LitePairGate.PACKAGE
+            val installedLite = if (effectiveLite) trustedInstalledLite() else null
+            val archive = verify(tempStaging, installedLite, requireNewerPlusVersion = true)
+            val prefix = if (effectiveLite) "lite-" else "plus-"
+            val namedStaging = File(updates, "$prefix${UUID.randomUUID()}.apk")
+            if (tempStaging.renameTo(namedStaging)) {
+                finalStaging = namedStaging
+            }
+            val cutoff = System.currentTimeMillis() - MAILBOX_STAGED_RETENTION_MS
+            updates.listFiles()?.forEach { existing ->
+                if (existing == finalStaging) return@forEach
+                if (existing.name.startsWith(prefix) || existing.lastModified() < cutoff) {
+                    if (!existing.delete()) BbLog.w(TAG, "Could not remove old staged update ${existing.name}")
+                }
+            }
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", finalStaging)
+            val notified = postReadyNotification(uri, effectiveLite)
+            JSONObject()
+                .put("status", if (notified) "staged_notified" else "notifications_disabled")
+                .put("target", if (effectiveLite) "lite" else "plus")
+                .put("downloaded", true)
+                .put("notificationPosted", notified)
+                .put("started", false)
+                .put("packageName", archive.packageName)
+                .put("versionName", archive.versionName ?: JSONObject.NULL)
+                .put("versionCode", archive.longVersionCode)
+                .put("stagedFileName", finalStaging.name)
+        } catch (e: Throwable) {
+            if (finalStaging.exists() && !finalStaging.delete()) {
+                BbLog.w(TAG, "Could not remove staged update ${finalStaging.name}")
+            }
+            if (tempStaging != finalStaging && tempStaging.exists()) {
+                tempStaging.delete()
+            }
+            throw e
+        } finally {
+            busy.set(false)
+        }
+    }
+
+    internal fun stagedApkFile(stagedFileName: String): File? {
+        val updates = File(context.filesDir, MAILBOX_STAGED_DIR)
+        val staged = File(updates, stagedFileName)
+        return if (staged.isFile && staged.parentFile?.canonicalPath == updates.canonicalPath) staged else null
+    }
+
+    internal fun deleteStagedApkFile(stagedFileName: String) {
+        stagedApkFile(stagedFileName)?.delete()
+    }
+
+    internal fun isStagedApkInstalled(packageName: String, versionCode: Long): Boolean {
+        if (packageName.isBlank() || versionCode <= 0L) return false
+        return runCatching {
+            installedInfo(context.packageManager, packageName).longVersionCode >= versionCode
+        }.getOrDefault(false)
+    }
+
+    internal fun repostStagedApkNotification(stagedFileName: String, lite: Boolean): Boolean {
+        val staged = stagedApkFile(stagedFileName) ?: return false
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", staged)
+        return postReadyNotification(uri, lite)
+    }
+
+    internal fun openStagedApkInstaller(stagedFileName: String): Boolean {
+        val staged = stagedApkFile(stagedFileName) ?: return false
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", staged)
+        val install = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        context.startActivity(install)
+        return true
+    }
+
     private fun stageApk(source: InstallSource, serverUrl: String?, lite: Boolean): JSONObject {
         val installedLite = if (lite) trustedInstalledLite() else null
         if (!busy.compareAndSet(false, true)) throw FilesDoor.Failure("Another T3Code+ update is being installed")
@@ -92,20 +181,31 @@ class InstallDoor(private val context: Context) {
         }
     }
 
-    private fun verify(apk: File, installedLite: PackageInfo?): PackageInfo {
+    private fun verify(apk: File, installedLite: PackageInfo?, requireNewerPlusVersion: Boolean = false): PackageInfo {
         val pm = context.packageManager
         val archive = archiveInfo(pm, apk) ?: throw FilesDoor.Failure("Not an APK Android can read")
         if (installedLite != null) {
+            if (
+                requireNewerPlusVersion &&
+                archive.packageName == LitePairGate.PACKAGE &&
+                currentSigners(archive) == setOf(LitePairGate.CERT_SHA256) &&
+                archive.longVersionCode == installedLite.longVersionCode
+            ) {
+                throw AlreadyInstalledUpdateException("T3 Lite version ${archive.longVersionCode} is already installed")
+            }
             verifyLiteApk(archive.packageName, currentSigners(archive), archive.longVersionCode, installedLite.longVersionCode)
             return archive
         }
-        if (archive.packageName != context.packageName) {
-            throw FilesDoor.Failure("Only T3Code+ updates (${context.packageName}) can be installed, not ${archive.packageName}")
-        }
-        val installed = currentSigners(installedInfo(pm))
-        if (installed.isEmpty() || currentSigners(archive) != installed) {
-            throw FilesDoor.Failure("The APK is not signed with T3Code+'s current key")
-        }
+        val installedInfo = installedInfo(pm)
+        verifyPlusApk(
+            packageName = archive.packageName,
+            expectedPackage = context.packageName,
+            signers = currentSigners(archive),
+            installedSigners = currentSigners(installedInfo),
+            version = archive.longVersionCode,
+            installedVersion = installedInfo.longVersionCode,
+            requireNewerVersion = requireNewerPlusVersion,
+        )
         return archive
     }
 
@@ -162,6 +262,76 @@ class InstallDoor(private val context: Context) {
         return true
     }
 
+    internal fun postOtaReadyNotification(lite: Boolean = false): Boolean {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL, context.getString(R.string.plus_update_channel), NotificationManager.IMPORTANCE_DEFAULT),
+        )
+        if (!manager.areNotificationsEnabled() ||
+            manager.getNotificationChannel(CHANNEL).importance == NotificationManager.IMPORTANCE_NONE
+        ) return false
+        val body = context.getString(if (lite) R.string.lite_ota_downloaded_body else R.string.plus_ota_downloaded_body)
+        val launch = context.packageManager.getLaunchIntentForPackage(if (lite) LitePairGate.PACKAGE else context.packageName)
+        val contentIntent = launch?.let {
+            PendingIntent.getActivity(
+                context,
+                if (lite) 12 else 11,
+                it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+        }
+        manager.notify(
+            if (lite) "lite-ota-updates" else "plus-ota-updates",
+            0,
+            NotificationCompat.Builder(context, CHANNEL)
+                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setContentTitle(context.getString(if (lite) R.string.lite_ota_downloaded else R.string.plus_ota_downloaded))
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setOnlyAlertOnce(true)
+                .setAutoCancel(true)
+                .apply { if (contentIntent != null) setContentIntent(contentIntent) }
+                .build(),
+        )
+        return true
+    }
+
+    internal fun postLiteOtaOpenPlusNotification(): Boolean {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL, context.getString(R.string.plus_update_channel), NotificationManager.IMPORTANCE_DEFAULT),
+        )
+        if (!manager.areNotificationsEnabled() ||
+            manager.getNotificationChannel(CHANNEL).importance == NotificationManager.IMPORTANCE_NONE
+        ) return false
+        val body = context.getString(R.string.lite_ota_open_plus_body)
+        val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
+        val contentIntent = launch?.let {
+            PendingIntent.getActivity(
+                context,
+                13,
+                it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+        }
+        manager.notify(
+            "lite-ota-open-plus",
+            0,
+            NotificationCompat.Builder(context, CHANNEL)
+                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setContentTitle(context.getString(R.string.lite_ota_open_plus))
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setOnlyAlertOnce(true)
+                .setAutoCancel(true)
+                .apply { if (contentIntent != null) setContentIntent(contentIntent) }
+                .build(),
+        )
+        return true
+    }
+
     @Suppress("DEPRECATION")
     private fun archiveInfo(pm: PackageManager, apk: File): PackageInfo? =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -184,7 +354,9 @@ class InstallDoor(private val context: Context) {
     companion object {
         private const val TAG = "InstallDoor"
         private const val CHANNEL = "plus-apk-updates"
+        internal const val MAILBOX_STAGED_DIR = "update-mailbox-staged"
         private const val RETENTION_MS = 24 * 60 * 60 * 1000L
+        private const val MAILBOX_STAGED_RETENTION_MS = 7 * 24 * 60 * 60 * 1000L
         private val SHA256 = Regex("[a-fA-F0-9]{64}")
         private val busy = AtomicBoolean(false)
 
@@ -228,6 +400,33 @@ sealed interface InstallSource {
                 throw FilesDoor.Failure("APK sha256 $actual does not match $expected")
             }
         }
+    }
+}
+
+class UpdateInstallBusyException(message: String) : Exception(message)
+
+class AlreadyInstalledUpdateException(message: String) : Exception(message)
+
+internal fun verifyPlusApk(
+    packageName: String,
+    expectedPackage: String,
+    signers: Set<String>,
+    installedSigners: Set<String>,
+    version: Long,
+    installedVersion: Long,
+    requireNewerVersion: Boolean,
+) {
+    if (packageName != expectedPackage) {
+        throw FilesDoor.Failure("Only T3Code+ updates ($expectedPackage) can be installed, not $packageName")
+    }
+    if (installedSigners.isEmpty() || signers != installedSigners) {
+        throw FilesDoor.Failure("The APK is not signed with T3Code+'s current key")
+    }
+    if (requireNewerVersion && version == installedVersion) {
+        throw AlreadyInstalledUpdateException("T3Code+ version $version is already installed")
+    }
+    if (requireNewerVersion && version < installedVersion) {
+        throw FilesDoor.Failure("The T3Code+ APK must be newer than the installed version")
     }
 }
 
