@@ -8,6 +8,12 @@ import { resolveSpeechPostProcessingModelSelection } from "@t3tools/shared/serve
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
+import {
+  createTopGitDecisionClient,
+  readTopGitDecisionKeysFromEnv,
+  type DecisionAskFn,
+  type DecisionRequest,
+} from "../topGit/topGitDecisionClient.ts";
 import { SpeechOperationError } from "./SpeechService.ts";
 
 const DraftCorrectionModelOutput = Schema.Struct({
@@ -19,12 +25,36 @@ const DraftCorrectionModelOutput = Schema.Struct({
   ),
 });
 
-function buildDraftCorrectionPrompt(input: EnvironmentDraftCorrectionRequest): string {
-  const terms = input.terms.length > 0 ? `Terms:\n${input.terms.join("\n")}\n\n` : "";
-  return `Fix spelling and speech-to-text mistakes inside SPAN. Return JSON {"edits":[{"old":"...","new":"..."}]} or {"edits":[]}.
-Each old must be copied exactly from SPAN. Change only a mistaken word. Leave code, paths, URLs, names, negations, tone, and mixed languages unchanged. Do not translate. Return no edits when unsure.
+const DECISION_TIMEOUT_MS = 2_500;
+const DRAFT_CORRECTION_DECISION_THRESHOLD = 0.45;
 
-${terms}BEFORE:
+export function shouldSkipDraftCorrection(span: string): boolean {
+  const trimmed = span.trim();
+  if (trimmed.length === 0) return true;
+  if (!/\p{L}/u.test(trimmed)) return true;
+  if (trimmed.startsWith("```") && trimmed.endsWith("```")) return true;
+  if (
+    trimmed.length >= 2 &&
+    trimmed.startsWith("`") &&
+    trimmed.endsWith("`") &&
+    !trimmed.slice(1, -1).includes("`")
+  ) {
+    return true;
+  }
+  if (!/\s/.test(trimmed)) {
+    if (trimmed.startsWith("/")) return true;
+    if (/^https?:\/\//i.test(trimmed)) return true;
+    if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) return true;
+    if (/[\\/]/.test(trimmed) || /^[a-zA-Z]:\\/.test(trimmed)) return true;
+    if (trimmed.includes("_") || trimmed.includes("::") || /\(\)$/.test(trimmed)) return true;
+    if (/^[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+$/.test(trimmed)) return true;
+  }
+  return false;
+}
+
+function buildContextSections(input: EnvironmentDraftCorrectionRequest): string {
+  const terms = input.terms.length > 0 ? `Terms:\n${input.terms.join("\n")}\n\n` : "";
+  return `${terms}BEFORE:
 ${input.before}
 
 SPAN:
@@ -32,6 +62,33 @@ ${input.span}
 
 AFTER:
 ${input.after}`;
+}
+
+function buildDraftCorrectionPrompt(input: EnvironmentDraftCorrectionRequest): string {
+  return `Fix spelling and speech-to-text mistakes inside SPAN. Return JSON {"edits":[{"old":"...","new":"..."}]} or {"edits":[]}.
+Each old must be copied exactly from SPAN. Change only a mistaken word. Leave code, paths, URLs, names, negations, tone, and mixed languages unchanged. Do not translate. Return no edits when unsure.
+
+${buildContextSections(input)}`;
+}
+
+function buildDraftCorrectionDecisionRequest(
+  input: EnvironmentDraftCorrectionRequest,
+): DecisionRequest {
+  return {
+    state: buildContextSections(input),
+    questions: {
+      needs_correction: {
+        type: "noul",
+        instructions:
+          "Does SPAN contain a clear spelling mistake, typo, or speech-to-text transcription error (such as a wrong homophone or garbled technical term) that should be corrected? Ignore style, grammar polish, punctuation, mixed languages (e.g. Hebrew and English), code, paths, URLs, and names.",
+        criteria: {
+          true: "SPAN has at least one clear typo, misspelling, or speech-to-text mistake in context.",
+          false:
+            "SPAN is already accurate and intelligible, or only contains code, names, mixed languages, or stylistic quirks that should be left unchanged.",
+        },
+      },
+    },
+  };
 }
 
 export class SpeechDraftCorrection extends Context.Service<
@@ -46,13 +103,66 @@ export class SpeechDraftCorrection extends Context.Service<
   }
 >()("t3/speech/draftCorrection/SpeechDraftCorrection") {}
 
-const make = Effect.gen(function* () {
+export interface SpeechDraftCorrectionOptions {
+  readonly decisionAsk?: DecisionAskFn | null;
+}
+
+const make = Effect.fn("SpeechDraftCorrection.make")(function* (
+  options?: SpeechDraftCorrectionOptions,
+) {
   const settingsService = yield* ServerSettings.ServerSettingsService;
   const textGenerators = yield* TextGenerators.TextGenerators;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
+
+  let cachedKeys: { readonly jevKey: string; readonly geminiKey: string } | null = null;
+  let cachedClient: DecisionAskFn | null = null;
+
+  const resolveDecisionAsk = (): DecisionAskFn | null => {
+    if (options?.decisionAsk !== undefined) return options.decisionAsk;
+    const keys = readTopGitDecisionKeysFromEnv();
+    if (keys.jevKey.length === 0 && keys.geminiKey.length === 0) return null;
+    if (
+      cachedClient &&
+      cachedKeys &&
+      cachedKeys.jevKey === keys.jevKey &&
+      cachedKeys.geminiKey === keys.geminiKey
+    ) {
+      return cachedClient;
+    }
+    cachedKeys = keys;
+    cachedClient = createTopGitDecisionClient({
+      jevKey: keys.jevKey,
+      geminiKey: keys.geminiKey,
+      timeoutMs: DECISION_TIMEOUT_MS,
+    });
+    return cachedClient;
+  };
+
+  const shouldRunCorrectionModel = (
+    input: EnvironmentDraftCorrectionRequest,
+  ): Effect.Effect<boolean> => {
+    const ask = resolveDecisionAsk();
+    if (!ask) return Effect.succeed(true);
+    const request = buildDraftCorrectionDecisionRequest(input);
+    return Effect.tryPromise({
+      try: (signal) => ask(request, signal),
+      catch: () => null,
+    }).pipe(
+      Effect.map((result) => {
+        const answer = result.answers.needs_correction;
+        if (!answer || answer.type !== "noul") return true;
+        return answer.noul >= DRAFT_CORRECTION_DECISION_THRESHOLD;
+      }),
+      Effect.orElseSucceed(() => true),
+    );
+  };
+
   return SpeechDraftCorrection.of({
     correct: Effect.fn("SpeechDraftCorrection.correct")(function* (input) {
-      if (input.span.trim().length === 0) return { edits: [] };
+      if (shouldSkipDraftCorrection(input.span)) return { edits: [] };
+      const needsCorrection = yield* shouldRunCorrectionModel(input);
+      if (!needsCorrection) return { edits: [] };
+
       const settings = yield* settingsService.getSettings.pipe(
         Effect.mapError(
           (cause) => new SpeechOperationError({ operation: "draft-correction", cause }),
@@ -104,4 +214,7 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(SpeechDraftCorrection, make);
+export const makeLayer = (options?: SpeechDraftCorrectionOptions) =>
+  Layer.effect(SpeechDraftCorrection, make(options));
+
+export const layer = makeLayer();
