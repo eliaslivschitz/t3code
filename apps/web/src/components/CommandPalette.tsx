@@ -48,6 +48,7 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
@@ -1829,19 +1830,37 @@ function OpenCommandPaletteDialog(props: {
         await navigate({ to: "/pull-requests", search: readPullRequestListPreferences() });
       },
     });
-    actionItems.push({
-      kind: "action",
-      value: "action:top-git-thread-graph",
-      searchTerms: ["graph", "thread graph", "obsidian", "topgit", "connections", "links"],
-      title: gt`Open thread graph`,
-      icon: <PullRequestGlyph.link className={ITEM_ICON_CLASS} />,
-      run: async () => {
-        await navigate({
-          to: "/pull-requests",
-          search: { ...readPullRequestListPreferences(), view: "graph" },
-        });
-      },
-    });
+    const threadGraphEnvironments = environments.filter((environment) =>
+      hasFeatureFlag(environment.serverConfig, "threadGraph"),
+    );
+    if (threadGraphEnvironments.length > 0) {
+      actionItems.push({
+        kind: "action",
+        value: "action:top-git-thread-graph",
+        searchTerms: ["graph", "thread graph", "obsidian", "topgit", "connections", "links"],
+        title: gt`Open thread graph`,
+        icon: <PullRequestGlyph.link className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          const preferences = readPullRequestListPreferences();
+          const preferredSupportsGraph =
+            preferences.environmentId === undefined ||
+            threadGraphEnvironments.some(
+              (environment) => environment.environmentId === preferences.environmentId,
+            );
+          const fallbackEnvironmentId = threadGraphEnvironments[0]?.environmentId;
+          await navigate({
+            to: "/pull-requests",
+            search: {
+              ...preferences,
+              ...(preferredSupportsGraph
+                ? {}
+                : { environmentId: fallbackEnvironmentId, projectId: undefined }),
+              view: "graph",
+            },
+          });
+        },
+      });
+    }
   }
 
   if (

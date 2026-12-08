@@ -2059,6 +2059,7 @@ export const layerWsRpc = (
           featureFlags: {
             secretProviders: featureFlags.secretProviders,
             tanstackSource: featureFlags.tanstackSource,
+            threadGraph: featureFlags.threadGraph,
           },
           ...Option.match(scratchWorkspaceRoot, {
             onNone: () => ({}),
@@ -3277,6 +3278,7 @@ export const layerWsRpc = (
           withPullRequestViewer(input, pullRequests.setLabels(input)),
         [WS_METHODS.topGitGraph]: (input) =>
           TopGitGraphService.getTopGitGraph(input).pipe(
+            Effect.provideService(FeatureFlags.FeatureFlags, featureFlags),
             Effect.provideService(ServerSettings.ServerSettingsService, serverSettings),
             Effect.provideService(ProjectStore.ProjectStoreV2, projectStore),
             Effect.provideService(
@@ -3286,10 +3288,12 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.topGitLinkThreads]: (input) =>
           TopGitGraphService.linkTopGitGraphThreads(input).pipe(
+            Effect.provideService(FeatureFlags.FeatureFlags, featureFlags),
             Effect.provideService(ServerSettings.ServerSettingsService, serverSettings),
           ),
         [WS_METHODS.topGitUnlinkThreads]: (input) =>
           TopGitGraphService.unlinkTopGitGraphThreads(input).pipe(
+            Effect.provideService(FeatureFlags.FeatureFlags, featureFlags),
             Effect.provideService(ServerSettings.ServerSettingsService, serverSettings),
           ),
         [WS_METHODS.topGitConfirmSplit]: (input) =>

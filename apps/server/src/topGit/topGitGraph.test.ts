@@ -4,12 +4,16 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import { ProjectId, ThreadId, type OrchestrationV2ThreadShell } from "@t3tools/contracts";
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import {
   buildTopGitThreadGraph,
   linkTopGitThreads,
@@ -17,7 +21,12 @@ import {
   unlinkTopGitThreads,
   type TopGitGraphThreadInput,
 } from "./topGitGraph.ts";
-import { confirmTopGitIntakeSplit } from "./topGitGraphService.ts";
+import {
+  confirmTopGitIntakeSplit,
+  getTopGitGraph,
+  linkTopGitGraphThreads,
+  unlinkTopGitGraphThreads,
+} from "./topGitGraphService.ts";
 import {
   clearTopGitPreviewHubForTests,
   isTopGitIntakePreviewCancelled,
@@ -610,5 +619,56 @@ describe("topGitGraph", () => {
           ),
         );
       }),
+  );
+
+  it.effect("disables graph service RPCs by default and enables them with threadGraph flag", () =>
+    Effect.gen(function* () {
+      const root = makeTempDir("t3-topgit-graph-flag-");
+      const baseLayer = Layer.mergeAll(
+        ServerSettings.layerTest({ topGit: { path: root } }),
+        Layer.succeed(ProjectStore.ProjectStoreV2, {
+          listShells: () => Effect.succeed([]),
+        } as never),
+        Layer.succeed(ThreadManagement.ThreadManagementService, {
+          getShellSnapshot: () => Effect.succeed({ threads: [], archivedThreads: [] }),
+        } as never),
+      );
+      const disabledLayer = Layer.mergeAll(baseLayer, FeatureFlags.layerTest());
+      const enabledLayer = Layer.mergeAll(baseLayer, FeatureFlags.layerTest({ threadGraph: true }));
+
+      const disabledGraph = yield* Effect.exit(
+        getTopGitGraph({}).pipe(Effect.provide(disabledLayer)),
+      );
+      expect(Exit.isFailure(disabledGraph)).toBe(true);
+
+      const disabledLink = yield* Effect.exit(
+        linkTopGitGraphThreads({
+          sourceThreadId: ThreadId.make("thread-a"),
+          targetThreadId: ThreadId.make("thread-b"),
+          kind: "related_to",
+        }).pipe(Effect.provide(disabledLayer)),
+      );
+      expect(Exit.isFailure(disabledLink)).toBe(true);
+
+      const disabledUnlink = yield* Effect.exit(
+        unlinkTopGitGraphThreads({ edgeId: "edge-1" }).pipe(Effect.provide(disabledLayer)),
+      );
+      expect(Exit.isFailure(disabledUnlink)).toBe(true);
+
+      const enabledGraph = yield* getTopGitGraph({}).pipe(Effect.provide(enabledLayer));
+      expect(enabledGraph.nodes).toEqual([]);
+
+      const createdEdge = yield* linkTopGitGraphThreads({
+        sourceThreadId: ThreadId.make("thread-a"),
+        targetThreadId: ThreadId.make("thread-b"),
+        kind: "related_to",
+      }).pipe(Effect.provide(enabledLayer));
+      expect(createdEdge.kind).toBe("related_to");
+
+      const removed = yield* unlinkTopGitGraphThreads({ edgeId: createdEdge.id }).pipe(
+        Effect.provide(enabledLayer),
+      );
+      expect(removed).toEqual({ removed: true });
+    }),
   );
 });

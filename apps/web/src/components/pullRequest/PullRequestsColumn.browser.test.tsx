@@ -5,7 +5,11 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 const prPageState = vi.hoisted(() => ({
   noop: () => {},
-  search: { involvement: "all", state: "open" } as const,
+  search: { involvement: "all", state: "open" } as {
+    involvement: "all";
+    state: "open";
+    view?: "list" | "graph" | undefined;
+  },
   environments: {
     environments: [
       {
@@ -14,6 +18,7 @@ const prPageState = vi.hoisted(() => ({
         connection: { phase: "connected" },
         serverConfig: {
           environment: { capabilities: { pullRequests: true }, platform: { machine: "linux" } },
+          featureFlags: undefined as { readonly threadGraph?: boolean } | undefined,
         },
       },
     ],
@@ -348,6 +353,42 @@ describe("PullRequestsPage shortcuts", () => {
       expect(panel.isOpen).toBe(true);
       expect(panel.surfaces).toHaveLength(1);
     });
+  });
+
+  it("hides Thread Graph entry points and ignores view=graph when the feature flag is off", async () => {
+    const previousSearch = prPageState.search;
+    const previousFlags = prPageState.environments.environments[0]!.serverConfig.featureFlags;
+    prPageState.search = { involvement: "all", state: "open", view: "graph" };
+    prPageState.environments.environments[0]!.serverConfig.featureFlags = undefined;
+    using _cleanup = {
+      [Symbol.dispose]: () => {
+        prPageState.search = previousSearch;
+        prPageState.environments.environments[0]!.serverConfig.featureFlags = previousFlags;
+      },
+    };
+
+    await using screen = await render(<PullRequestsPage />);
+    await expect
+      .element(screen.getByRole("button", { name: "Open interactive WebGL thread graph" }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("button", { name: /^Sort pull requests:/ }))
+      .toBeVisible();
+  });
+
+  it("shows the Thread Graph button when the threadGraph feature flag is enabled", async () => {
+    const previousFlags = prPageState.environments.environments[0]!.serverConfig.featureFlags;
+    prPageState.environments.environments[0]!.serverConfig.featureFlags = { threadGraph: true };
+    using _cleanup = {
+      [Symbol.dispose]: () => {
+        prPageState.environments.environments[0]!.serverConfig.featureFlags = previousFlags;
+      },
+    };
+
+    await using screen = await render(<PullRequestsPage />);
+    await expect
+      .element(screen.getByRole("button", { name: "Open interactive WebGL thread graph" }))
+      .toBeVisible();
   });
 });
 

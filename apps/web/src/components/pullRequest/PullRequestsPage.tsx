@@ -1,5 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { heldPullRequestListEntriesAtom } from "@t3tools/client-runtime/state/pull-requests";
+import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
@@ -30,7 +31,15 @@ import { ArrowDownUpIcon, LayersIcon, NetworkIcon, Plug2Icon } from "lucide-reac
 import { msg, T, useGT, useMessages, select } from "gt-react";
 
 import { m } from "~/i18n/messages";
-import { useEffect, useEffectEvent, useRef, useState, type ComponentProps } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type ComponentProps,
+} from "react";
 
 import {
   collectPullRequestListFacets,
@@ -132,7 +141,6 @@ import {
 } from "~/state/pullRequests";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useTopGitTitleMode } from "~/state/topGit";
-import { TopGitThreadGraphPanel } from "../topGit/TopGitThreadGraphPanel";
 import { cn } from "~/lib/utils";
 import { primaryServerKeybindingsAtom, primaryServerSettingsAtom } from "~/state/server";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
@@ -144,6 +152,12 @@ import {
 
 import { changeRequestTermKind } from "./changeRequestTerm";
 import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "../chat/composerFocusRedirect";
+
+const TopGitThreadGraphPanel = lazy(() =>
+  import("../topGit/TopGitThreadGraphPanel").then((module) => ({
+    default: module.TopGitThreadGraphPanel,
+  })),
+);
 
 function getShortcutContext() {
   return {
@@ -1449,35 +1463,49 @@ export function PullRequestsPage() {
       (entry) => entry.conciseTitle !== undefined || entry.local?.kind === "top-git",
     ),
   );
-  const graphEnvironmentId = scopedEnvironmentId ?? capableEnvironments[0]?.environmentId ?? null;
-  const topGitControls = (
-    <>
-      {hasTopGitWordingToggle ? (
-        <Button
-          size="sm"
-          variant="outline"
-          aria-pressed={topGitTitleMode === "concise"}
-          aria-label={
-            topGitTitleMode === "original"
-              ? gt`Showing original request wording. Click to switch to concise intent.`
-              : gt`Showing concise intent. Click to restore original request wording.`
-          }
-          onClick={toggleTopGitTitleMode}
-        >
-          {topGitTitleMode === "original" ? <T>Original wording</T> : <T>Concise intent</T>}
-        </Button>
-      ) : null}
-      <Button
-        size="sm"
-        variant="outline"
-        aria-label={gt`Open interactive WebGL thread graph`}
-        onClick={() => updateSearch({ view: "graph" })}
-      >
-        <NetworkIcon className="size-3.5" />
-        <T>Thread Graph</T>
-      </Button>
-    </>
-  );
+  const graphEnvironment =
+    scopedEnvironmentId !== null
+      ? (capableEnvironments.find(
+          (environment) =>
+            environment.environmentId === scopedEnvironmentId &&
+            hasFeatureFlag(environment.serverConfig, "threadGraph"),
+        ) ?? null)
+      : (capableEnvironments.find((environment) =>
+          hasFeatureFlag(environment.serverConfig, "threadGraph"),
+        ) ?? null);
+  const threadGraphEnabled = graphEnvironment !== null;
+  const graphEnvironmentId = graphEnvironment?.environmentId ?? null;
+  const topGitControls =
+    hasTopGitWordingToggle || threadGraphEnabled ? (
+      <>
+        {hasTopGitWordingToggle ? (
+          <Button
+            size="sm"
+            variant="outline"
+            aria-pressed={topGitTitleMode === "concise"}
+            aria-label={
+              topGitTitleMode === "original"
+                ? gt`Showing original request wording. Click to switch to concise intent.`
+                : gt`Showing concise intent. Click to restore original request wording.`
+            }
+            onClick={toggleTopGitTitleMode}
+          >
+            {topGitTitleMode === "original" ? <T>Original wording</T> : <T>Concise intent</T>}
+          </Button>
+        ) : null}
+        {threadGraphEnabled ? (
+          <Button
+            size="sm"
+            variant="outline"
+            aria-label={gt`Open interactive WebGL thread graph`}
+            onClick={() => updateSearch({ view: "graph" })}
+          >
+            <NetworkIcon className="size-3.5" />
+            <T>Thread Graph</T>
+          </Button>
+        ) : null}
+      </>
+    ) : null;
   const columnProps = {
     refreshing,
     onRefresh: () => void refreshFromHost(),
@@ -1656,14 +1684,16 @@ export function PullRequestsPage() {
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [keybindings]);
 
-  if (search.view === "graph") {
+  if (threadGraphEnabled && search.view === "graph") {
     return (
       <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
-        <TopGitThreadGraphPanel
-          environmentId={graphEnvironmentId}
-          projectId={scopedProjectId}
-          onBackToList={() => updateSearch({ view: undefined })}
-        />
+        <Suspense fallback={null}>
+          <TopGitThreadGraphPanel
+            environmentId={graphEnvironmentId}
+            projectId={scopedProjectId}
+            onBackToList={() => updateSearch({ view: undefined })}
+          />
+        </Suspense>
       </SidebarInset>
     );
   }

@@ -9,6 +9,7 @@ import {
   parsePullRequestQuery,
   pullRequestMenuFilters,
 } from "@t3tools/client-runtime/pull-request-query";
+import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { useNavigation } from "@react-navigation/native";
@@ -274,7 +275,14 @@ export function PullRequestsScreen(
   });
   const { mode: topGitTitleMode, toggle: toggleTopGitTitleMode } = useTopGitTitleMode();
   const [graphViewOpen, setGraphViewOpen] = useState(false);
-  const graphEnvironmentId = environmentId ?? environments[0]?.environmentId ?? null;
+  const graphEnvironmentId =
+    environmentId !== null
+      ? hasFeatureFlag(configs.get(EnvironmentId.make(environmentId)), "threadGraph")
+        ? environmentId
+        : null
+      : (environments.find((item) => hasFeatureFlag(configs.get(item.environmentId), "threadGraph"))
+          ?.environmentId ?? null);
+  const threadGraphEnabled = graphEnvironmentId !== null;
   const hasTopGitWordingToggle = entries.some(
     (entry) => entry.conciseTitle !== undefined || entry.local?.kind === "top-git",
   );
@@ -377,27 +385,33 @@ export function PullRequestsScreen(
               }
               filters={filters}
             />
-            <View className="flex-row flex-wrap items-center gap-2 px-4 pb-2">
-              {hasTopGitWordingToggle ? (
-                <Chip
-                  size="small"
-                  selected={topGitTitleMode === "concise"}
-                  label={topGitTitleMode === "original" ? gt`Original wording` : gt`Concise intent`}
-                  accessibilityLabel={
-                    topGitTitleMode === "original"
-                      ? gt`Switch to concise intent`
-                      : gt`Switch to original request wording`
-                  }
-                  onPress={toggleTopGitTitleMode}
-                />
-              ) : null}
-              <Chip
-                size="small"
-                label={gt`Thread Graph`}
-                accessibilityLabel={gt`Open thread graph`}
-                onPress={() => setGraphViewOpen(true)}
-              />
-            </View>
+            {hasTopGitWordingToggle || threadGraphEnabled ? (
+              <View className="flex-row flex-wrap items-center gap-2 px-4 pb-2">
+                {hasTopGitWordingToggle ? (
+                  <Chip
+                    size="small"
+                    selected={topGitTitleMode === "concise"}
+                    label={
+                      topGitTitleMode === "original" ? gt`Original wording` : gt`Concise intent`
+                    }
+                    accessibilityLabel={
+                      topGitTitleMode === "original"
+                        ? gt`Switch to concise intent`
+                        : gt`Switch to original request wording`
+                    }
+                    onPress={toggleTopGitTitleMode}
+                  />
+                ) : null}
+                {threadGraphEnabled ? (
+                  <Chip
+                    size="small"
+                    label={gt`Thread Graph`}
+                    accessibilityLabel={gt`Open thread graph`}
+                    onPress={() => setGraphViewOpen(true)}
+                  />
+                ) : null}
+              </View>
+            ) : null}
             {result.data?.errors.length ? (
               <View key={JSON.stringify(targets)}>
                 {result.data.errors.map((error) => (
@@ -473,7 +487,7 @@ export function PullRequestsScreen(
       />
     </View>
   );
-  if (graphViewOpen) {
+  if (threadGraphEnabled && graphViewOpen) {
     const graphContent = (
       <ThreadGraphWebView
         environmentId={graphEnvironmentId ? EnvironmentId.make(graphEnvironmentId) : null}

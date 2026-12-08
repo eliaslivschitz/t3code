@@ -11,6 +11,7 @@ it.effect("resolves T3CODE_FEATURE_FLAGS lists", () =>
     > = [
       [undefined, {}],
       [" tanstack_source , secret_providers=1 ", { tanstackSource: true, secretProviders: true }],
+      ["thread_graph", { threadGraph: true }],
       [
         "tanstack_source=0,github_app_client_id=Iv23=x",
         { githubAppClientId: Option.some("Iv23=x") },
@@ -23,6 +24,7 @@ it.effect("resolves T3CODE_FEATURE_FLAGS lists", () =>
       assert.deepStrictEqual(yield* FeatureFlags.resolve(list), {
         secretProviders: false,
         tanstackSource: false,
+        threadGraph: false,
         githubAppClientId: Option.none(),
         ...expected,
       });

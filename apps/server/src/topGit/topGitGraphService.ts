@@ -20,6 +20,7 @@ import {
   type TopGitThreadEdge,
   type TopGitUnlinkThreadsInput,
 } from "@t3tools/contracts";
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -115,15 +116,27 @@ function shellToGraphThread(
   };
 }
 
+const ensureThreadGraphEnabled: Effect.Effect<
+  void,
+  TopGitGraphOperationError,
+  FeatureFlags.FeatureFlags
+> = Effect.flatMap(FeatureFlags.FeatureFlags, (flags) =>
+  flags.threadGraph
+    ? Effect.void
+    : Effect.fail(new TopGitGraphOperationError({ message: "Thread graph is disabled." })),
+);
+
 export const getTopGitGraph = Effect.fn("TopGitGraphService.getGraph")(function* (
   input: TopGitGraphInput,
 ): Effect.fn.Return<
   TopGitGraphSnapshot,
   TopGitGraphOperationError,
+  | FeatureFlags.FeatureFlags
   | ServerSettings.ServerSettingsService
   | ProjectStore.ProjectStoreV2
   | ThreadManagement.ThreadManagementService
 > {
+  yield* ensureThreadGraphEnabled;
   const settingsService = yield* ServerSettings.ServerSettingsService;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const threads = yield* ThreadManagement.ThreadManagementService;
@@ -187,8 +200,9 @@ export const linkTopGitGraphThreads = Effect.fn("TopGitGraphService.linkThreads"
 ): Effect.fn.Return<
   TopGitThreadEdge,
   TopGitGraphOperationError,
-  ServerSettings.ServerSettingsService
+  FeatureFlags.FeatureFlags | ServerSettings.ServerSettingsService
 > {
+  yield* ensureThreadGraphEnabled;
   const settingsService = yield* ServerSettings.ServerSettingsService;
   const settings = yield* settingsService.getSettings.pipe(
     Effect.mapError((cause) => toGraphError(cause, "Failed to read Top Git settings.")),
@@ -220,8 +234,9 @@ export const unlinkTopGitGraphThreads = Effect.fn("TopGitGraphService.unlinkThre
 ): Effect.fn.Return<
   { readonly removed: boolean },
   TopGitGraphOperationError,
-  ServerSettings.ServerSettingsService
+  FeatureFlags.FeatureFlags | ServerSettings.ServerSettingsService
 > {
+  yield* ensureThreadGraphEnabled;
   const settingsService = yield* ServerSettings.ServerSettingsService;
   const settings = yield* settingsService.getSettings.pipe(
     Effect.mapError((cause) => toGraphError(cause, "Failed to read Top Git settings.")),
