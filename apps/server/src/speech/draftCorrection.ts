@@ -42,7 +42,7 @@ const DEFAULT_DRAFT_CORRECTION_MODEL: ModelSelection = {
 
 const decodeDraftCorrectionOutput = Schema.decodeUnknownSync(DraftCorrectionModelOutput);
 
-export function resolveDraftCorrectionModelSelection(
+function resolveDraftCorrectionModelSelection(
   settings: ServerSettingsData,
   providers?: ReadonlyArray<ServerProvider>,
 ): ModelSelection {
