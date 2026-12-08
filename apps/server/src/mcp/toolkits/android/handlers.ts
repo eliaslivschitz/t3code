@@ -1,7 +1,8 @@
-import type { PhoneBridgeDeviceSummary } from "@t3tools/contracts";
+import { PhoneBridgeError, type PhoneBridgeDeviceSummary } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
+import { readAndroidApkTarget } from "../../androidApkTarget.ts";
 import * as AndroidUpdateMailbox from "../../AndroidUpdateMailbox.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as PhoneBridgeBroker from "../../PhoneBridgeBroker.ts";
@@ -66,7 +67,16 @@ export const pushAndroidFileOrQueueMailbox = Effect.fn("android.pushFileOrQueueM
   const enqueueInMailbox = Effect.fn("android.enqueueInMailbox")(function* (
     mailbox: AndroidUpdateMailbox.AndroidUpdateMailbox["Service"],
   ) {
-    const target = input.updateTarget ?? "plus";
+    // Jobs supersede per (device, kind, target), so an APK's target must come from its package.
+    const target = isApk
+      ? yield* readAndroidApkTarget(input.localPath)
+      : (input.updateTarget ?? "plus");
+    if (isApk && input.updateTarget !== undefined && input.updateTarget !== target) {
+      return yield* new PhoneBridgeError({
+        code: "bridge_error",
+        message: `This APK installs ${target === "lite" ? "T3 Lite" : "T3Code+"}, not updateTarget="${input.updateTarget}". Omit updateTarget for an APK.`,
+      });
+    }
     const queued = yield* mailbox.enqueueUpdate({
       clientId: input.clientId,
       localPath: input.localPath,
