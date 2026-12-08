@@ -754,15 +754,13 @@ export function createGeminiLiveProtocolSession(
       return true;
     };
     if (message.name === "read_thread") {
-      const state = input.threadFeed?.read();
-      if (state) {
-        respond({ success: true, agentNow: state });
-        emit({ type: "action", action: "read", state: "done" });
-      } else {
-        // oxlint-disable-next-line t3code/no-untranslated-copy -- model-facing tool response
-        respond({ success: false, error: "Live thread state is unavailable; search the thread." });
-        emit({ type: "action", action: "read", state: "failed" });
-      }
+      const agentNow = input.threadFeed?.read() ?? null;
+      const recent = input.visibleThread ? searchVisibleThread(liveRows(), "") : [];
+      threadSearch.attempts.push({ at: now(), matches: recent.length });
+      const ok =
+        (agentNow !== null || recent.length > 0) && respond({ success: true, agentNow, recent });
+      if (!ok) respond({ success: false });
+      emit({ type: "action", action: "read", state: ok ? "done" : "failed" });
       return;
     }
     if (message.name === "search_visible_thread") {

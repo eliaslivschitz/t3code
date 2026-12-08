@@ -216,6 +216,17 @@ it("answers a status question from the live state and sends nothing to the agent
   expect(send).not.toHaveBeenCalled();
 });
 
+it("reads the latest rows when no live state is available", () => {
+  const rows = ["assistant: Next, verify the cobalt badge on staging."];
+  const { socket } = call({ visibleThread: rows, readVisibleThread: () => rows });
+  socket.receive(toolCall("look", "read_thread"));
+  expect(socket.json(-1).toolResponse.functionResponses[0].response).toEqual({
+    success: true,
+    agentNow: null,
+    recent: rows,
+  });
+});
+
 it("searches the rows as they are now, ranking partial matches across languages", () => {
   const rows: string[] = ["user: hello"];
   const { socket } = call({ visibleThread: [...rows], readVisibleThread: () => rows });
