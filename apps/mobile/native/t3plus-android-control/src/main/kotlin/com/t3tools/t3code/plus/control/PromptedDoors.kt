@@ -80,7 +80,7 @@ object PromptedDoors {
         val granted = reader.ask(promptActivity(context), wanted)
         val result = reader.read(r.types, r.days, granted)
         if (result.getJSONArray("allowed").length() > 0) {
-            Toast.makeText(context.applicationContext, "T3Code+ read this phone's health data", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context.applicationContext, R.string.health_read_toast, Toast.LENGTH_SHORT).show()
         }
         return AndroidBridge.ok(r.id, result)
     }

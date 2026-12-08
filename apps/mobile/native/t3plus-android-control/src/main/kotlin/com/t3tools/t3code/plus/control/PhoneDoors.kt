@@ -60,6 +60,7 @@ class PhoneDoors(private val context: Context) {
             groups = Permissions.runtimeGroups(sdk).mapNotNull { g ->
                 g.copy(perms = g.perms.filter(runtimePermissions::contains)).takeIf { it.perms.isNotEmpty() }
             },
+            label = context::getString,
             phone = phoneState(serverUrl),
             special = SpecialAccess.all(sdk).associate { it.name to it.granted(context) },
             pages = EntryPages.ENTRIES.associateWith { EntryPages.stored(context, it) },

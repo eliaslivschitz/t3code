@@ -1,0 +1,16 @@
+<resources>
+    <string name="webapp_crash_loop">This page keeps crashing</string>
+    <string name="webapp_unavailable">Web app or preview URL is unavailable</string>
+    <string name="webapp_menu_return">Return to T3Code+</string>
+    <string name="webapp_menu_reload">Reload preview (hard)</string>
+    <string name="webapp_menu_keep_awake_on">Keep screen awake: ON</string>
+    <string name="webapp_menu_keep_awake_off">Keep screen awake: OFF</string>
+    <string name="webapp_menu_fullscreen_on">Fullscreen: ON</string>
+    <string name="webapp_menu_fullscreen_off">Fullscreen: OFF</string>
+    <string name="webapp_menu_pin">Pin to Home screen</string>
+    <string name="webapp_menu_hide_pill">Hide action pill for this session</string>
+    <string name="webapp_menu_close">Close window</string>
+    <string name="webapp_pin_unsupported">Launcher does not support pinned shortcuts</string>
+    <string name="webapp_pin_requested">Confirm Home shortcut for %1$s</string>
+    <string name="webapp_pin_ignored">Shortcut request ignored</string>
+</resources>

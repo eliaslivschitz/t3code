@@ -244,14 +244,14 @@ object WebAppBridge {
                 }
             }
             AlertDialog.Builder(activity)
-                .setTitle("Change what T3Code+ shows on Home?")
+                .setTitle(R.string.home_page_title)
                 .setMessage(
-                    "When you press Home, T3Code+ will show ${EntryPages.describe(page)}." +
-                        (if (page is EntryPages.Local) " It can use the device integrations you allowed for T3Code+." else "") +
-                        "\n\nSettings > Android integration > Home role restores T3Code+.",
+                    activity.getString(R.string.home_page_message, EntryPages.describe(page)) +
+                        (if (page is EntryPages.Local) " " + activity.getString(R.string.home_page_integrations) else "") +
+                        "\n\n" + activity.getString(R.string.home_page_restore),
                 )
-                .setPositiveButton("Use this page") { _, _ -> answer(true) }
-                .setNegativeButton("Cancel") { _, _ -> answer(false) }
+                .setPositiveButton(R.string.home_page_use) { _, _ -> answer(true) }
+                .setNegativeButton(R.string.webapps_cancel) { _, _ -> answer(false) }
                 .setOnCancelListener { answer(false) }
                 .show()
             continuation.invokeOnCancellation {

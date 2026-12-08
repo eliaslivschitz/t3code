@@ -17857,8 +17857,8 @@
       "count",
       "plural",
       {
-        "one": [["count"], " header"],
-        "other": [["count"], " headers"]
+        "one": [["count"], " cabeçalho"],
+        "other": [["count"], " cabeçalhos"]
       }
     ],
     ": ",

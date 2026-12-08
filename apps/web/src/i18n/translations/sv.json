@@ -17729,8 +17729,8 @@
       "count",
       "plural",
       {
-        "one": [["count"], " header"],
-        "other": [["count"], " headers"]
+        "one": [["count"], " rubrik"],
+        "other": [["count"], " rubriker"]
       }
     ],
     ": ",

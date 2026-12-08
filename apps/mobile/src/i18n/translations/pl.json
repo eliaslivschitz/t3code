@@ -13628,8 +13628,10 @@
       "credits",
       "plural",
       {
-        "one": [["credits"], " dostępnych kredytów resetowania"],
-        "other": [["credits"], " dostępnych kredytów resetowania"]
+        "one": [["credits"], " dostępny kredyt resetowania"],
+        "few": [["credits"], " dostępne kredyty resetowania"],
+        "many": [["credits"], " dostępnych kredytów resetowania"],
+        "other": [["credits"], " dostępnego kredytu resetowania"]
       }
     ]
   ],
@@ -13655,8 +13657,10 @@
       "credits",
       "plural",
       {
-        "one": [["credits"], " dostępnych kredytów resetowania"],
-        "other": [["credits"], " dostępnych kredytów resetowania"]
+        "one": [["credits"], " dostępny kredyt resetowania"],
+        "few": [["credits"], " dostępne kredyty resetowania"],
+        "many": [["credits"], " dostępnych kredytów resetowania"],
+        "other": [["credits"], " dostępnego kredytu resetowania"]
       }
     ]
   ],

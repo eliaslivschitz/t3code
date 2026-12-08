@@ -12601,7 +12601,7 @@
       "credits",
       "plural",
       {
-        "one": [["credits"], " créditos de reinicio disponibles"],
+        "one": [["credits"], " crédito de reinicio disponible"],
         "other": [["credits"], " créditos de reinicio disponibles"]
       }
     ]
@@ -12628,7 +12628,7 @@
       "credits",
       "plural",
       {
-        "one": [["credits"], " créditos de reinicio disponibles"],
+        "one": [["credits"], " crédito de reinicio disponible"],
         "other": [["credits"], " créditos de reinicio disponibles"]
       }
     ]

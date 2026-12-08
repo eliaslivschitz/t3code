@@ -12500,7 +12500,7 @@
       "credits",
       "plural",
       {
-        "one": [["credits"], " tillgängliga återställningskrediter"],
+        "one": [["credits"], " tillgänglig återställningskredit"],
         "other": [["credits"], " tillgängliga återställningskrediter"]
       }
     ]
@@ -12527,7 +12527,7 @@
       "credits",
       "plural",
       {
-        "one": [["credits"], " tillgängliga återställningskrediter"],
+        "one": [["credits"], " tillgänglig återställningskredit"],
         "other": [["credits"], " tillgängliga återställningskrediter"]
       }
     ]
