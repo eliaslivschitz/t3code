@@ -96,11 +96,7 @@ function EnvironmentMemorySection({
   const savePatch = async (patch: Parameters<typeof update>[0]["input"]["patch"]) => {
     if (!allowed || saving) return;
     setSaving(true);
-    try {
-      await update({ environmentId, input: { patch } });
-    } finally {
-      setSaving(false);
-    }
+    await update({ environmentId, input: { patch } }).finally(() => setSaving(false));
   };
 
   return (
@@ -186,7 +182,7 @@ function EnvironmentMemorySection({
           />
           {diagnostics.error ? (
             <View className="px-4 py-3">
-              <Text className="text-xs text-destructive">{diagnostics.error}</Text>
+              <Text className="text-xs text-danger-foreground">{diagnostics.error}</Text>
             </View>
           ) : diagnostics.data ? (
             <>

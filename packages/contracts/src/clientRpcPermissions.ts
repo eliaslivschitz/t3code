@@ -56,6 +56,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.topGitDryRunIntake]: AuthSettingsWriteScope,
   [WS_METHODS.topGitClearIntakeHistory]: AuthSettingsWriteScope,
   [WS_METHODS.decisionEngineDecide]: AuthOrchestrationOperateScope,
+  [WS_METHODS.cameraTakesCreateUploadUrl]: AuthOrchestrationOperateScope,
   [WS_METHODS.issuesCreate]: AuthSourceControlWriteScope,
   [WS_METHODS.issuesComment]: AuthSourceControlWriteScope,
   [WS_METHODS.issuesUpdate]: AuthSourceControlWriteScope,

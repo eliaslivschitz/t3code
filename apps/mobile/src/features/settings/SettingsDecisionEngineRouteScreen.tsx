@@ -107,7 +107,7 @@ function MobileDecisionKeyBlock(props: {
           onSubmitEditing={() => void submit()}
           value={draft}
           onChangeText={setDraft}
-          className="rounded-lg bg-background px-3 py-2 text-foreground"
+          className="rounded-lg bg-input px-3 py-2 text-foreground"
         />
       )}
       <View className="flex-row flex-wrap gap-2">
@@ -147,7 +147,7 @@ function MobileDecisionKeyBlock(props: {
           {gt`Works · ${{ model: testState.model }} · ${{ ms: testState.ms }} ms`}
         </Text>
       ) : testState.kind === "error" ? (
-        <Text className="text-xs text-destructive">{testState.message}</Text>
+        <Text className="text-xs text-danger-foreground">{testState.message}</Text>
       ) : null}
     </View>
   );
