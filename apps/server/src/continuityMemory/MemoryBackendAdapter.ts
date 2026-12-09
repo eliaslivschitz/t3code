@@ -46,7 +46,35 @@ export class MemoryBackendAdapters extends Context.Service<
 >()("t3/continuityMemory/MemoryBackendAdapter/MemoryBackendAdapters") {}
 
 const HONCHO_CONTINUITY_SESSION_ID = "t3-continuity";
-const MAX_HONCHO_QUERY_CHARS = 320;
+const MAX_HONCHO_QUERY_WORDS = 16;
+const MAX_HONCHO_QUERY_CHARS = 180;
+
+// Honcho falls back from indexed FTS to unindexed `content ILIKE '%query%'` when a query has
+// punctuation, so strip punctuation and cap keywords to stay on the indexed FTS path.
+const normalizeHonchoSearchQuery = (raw: string): string => {
+  const seen = new Set<string>();
+  const words: string[] = [];
+  let length = 0;
+  for (const token of raw
+    .normalize("NFKC")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim()
+    .split(/\s+/)) {
+    if (token.length === 0) continue;
+    const key = token.toLowerCase();
+    if (seen.has(key)) continue;
+    const nextLength = length === 0 ? token.length : length + 1 + token.length;
+    if (nextLength > MAX_HONCHO_QUERY_CHARS) {
+      if (words.length === 0) words.push(token.slice(0, MAX_HONCHO_QUERY_CHARS));
+      break;
+    }
+    seen.add(key);
+    words.push(token);
+    length = nextLength;
+    if (words.length >= MAX_HONCHO_QUERY_WORDS) break;
+  }
+  return words.join(" ");
+};
 
 const resolveHonchoOwnerPeerId = (): string => {
   const configured =
@@ -149,7 +177,7 @@ const makeHonchoAdapter = (
   return {
     backend: "honcho",
     recall: Effect.fn("HonchoMemoryAdapter.recall")(function* (query, limit) {
-      const boundedQuery = query.trim().slice(0, MAX_HONCHO_QUERY_CHARS);
+      const boundedQuery = normalizeHonchoSearchQuery(query);
       if (boundedQuery.length === 0) return [];
       const payload = yield* withConnection("honcho", (conn) =>
         call(conn, "recall", "search", {
