@@ -124,7 +124,7 @@ it.effect(
         [null, "Android"],
       );
       assert.deepStrictEqual(
-        result.threads.map((t) => t.settled),
+        result.threads.map((t) => (t.source === "t3" ? t.settled : undefined)),
         [true, false],
       );
       assert.strictEqual(result.hours.messageCount, 1);
