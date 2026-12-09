@@ -9216,7 +9216,7 @@
   "4bd6d5c945dae995": "测试",
   "3f1b3e4ccabefb32": ["正常 · ", ["model"], " · ", ["ms"], " ms"],
   "2fb2e5f2f61f2eca": "首选引擎",
-  "d90e5877dfee6e99": "结构化 noul、choice 和 score 分类。当两个密钥都已配置时，Jev 会自动回退到 Gemini。",
+  "4d44420b41a4b6ad": "为 T3 Code 功能回答是/否、单选和评分问题。如果同时设置了两个密钥，Jev 配额用尽时会自动切换到 Gemini。",
   "b6688b7578745197": "Jev（Gemini 备用）",
   "f81ff09cfd61f32f": "Gemini",
   "0a9da88de55937b9": "API 密钥",

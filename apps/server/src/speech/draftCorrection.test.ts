@@ -1,15 +1,20 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import {
+  type DecisionEngineDecideInput,
+  type DecisionEngineDecideResult,
+  DecisionEngineError,
+  ProviderInstanceId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 
+import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
-import type { DecisionAskFn } from "../topGit/topGitDecisionClient.ts";
 import * as SpeechDraftCorrection from "./draftCorrection.ts";
 
 const cleanupSelection = {
@@ -18,11 +23,14 @@ const cleanupSelection = {
 };
 
 function makeTestLayer(options: {
-  readonly decisionAsk: DecisionAskFn | null;
+  readonly decide: (
+    input: DecisionEngineDecideInput,
+  ) => Effect.Effect<DecisionEngineDecideResult, DecisionEngineError>;
   readonly onRunnerCall: () => Effect.Effect<void>;
   readonly edits?: ReadonlyArray<{ readonly old: string; readonly new: string }>;
 }) {
-  return SpeechDraftCorrection.makeLayer({ decisionAsk: options.decisionAsk }).pipe(
+  return SpeechDraftCorrection.makeLayer().pipe(
+    Layer.provide(Layer.mock(DecisionEngine.DecisionEngine)({ decide: options.decide })),
     Layer.provide(
       Layer.succeed(TextGeneration.TextGeneration, {
         generateTranscriptionPostProcessing: () => Effect.die("unused"),
@@ -92,15 +100,16 @@ it.effect("skips both Decision Engine and cleanup model for code-only spans", ()
     let decisionCalls = 0;
     const runnerCalls = yield* Ref.make(0);
     const layer = makeTestLayer({
-      decisionAsk: async () => {
-        decisionCalls += 1;
-        return {
-          engine: "jev",
-          model: "jev-latest",
-          answers: { needs_correction: { type: "noul", noul: 0.99, confidence: 0.99 } },
-          ms: 10,
-        };
-      },
+      decide: () =>
+        Effect.sync(() => {
+          decisionCalls += 1;
+          return {
+            engine: "jev",
+            model: "jev-latest",
+            answers: { needs_correction: { type: "noul", noul: 0.99, confidence: 0.99 } },
+            ms: 10,
+          };
+        }),
       onRunnerCall: () => Ref.update(runnerCalls, (n) => n + 1),
     });
 
@@ -125,15 +134,16 @@ it.effect("skips cleanup model when Decision Engine reports no correction needed
     let seenState = "";
     const runnerCalls = yield* Ref.make(0);
     const layer = makeTestLayer({
-      decisionAsk: async (request) => {
-        seenState = request.state;
-        return {
-          engine: "jev",
-          model: "jev-latest",
-          answers: { needs_correction: { type: "noul", noul: 0.12, confidence: 0.88 } },
-          ms: 25,
-        };
-      },
+      decide: (request) =>
+        Effect.sync(() => {
+          seenState = request.state;
+          return {
+            engine: "jev",
+            model: "jev-latest",
+            answers: { needs_correction: { type: "noul", noul: 0.12, confidence: 0.88 } },
+            ms: 25,
+          };
+        }),
       onRunnerCall: () => Ref.update(runnerCalls, (n) => n + 1),
     });
 
@@ -158,12 +168,13 @@ it.effect("calls cleanup model when Decision Engine flags a correction", () =>
   Effect.gen(function* () {
     const runnerCalls = yield* Ref.make(0);
     const layer = makeTestLayer({
-      decisionAsk: async () => ({
-        engine: "jev",
-        model: "jev-latest",
-        answers: { needs_correction: { type: "noul", noul: 0.85, confidence: 0.85 } },
-        ms: 20,
-      }),
+      decide: () =>
+        Effect.succeed({
+          engine: "jev",
+          model: "jev-latest",
+          answers: { needs_correction: { type: "noul", noul: 0.85, confidence: 0.85 } },
+          ms: 20,
+        }),
       onRunnerCall: () => Ref.update(runnerCalls, (n) => n + 1),
       edits: [{ old: "נשלוח", new: "נשלח" }],
     });
@@ -187,9 +198,7 @@ it.effect("falls back to cleanup model when Decision Engine fails", () =>
   Effect.gen(function* () {
     const runnerCalls = yield* Ref.make(0);
     const layer = makeTestLayer({
-      decisionAsk: async () => {
-        throw new Error("decision engine timed out");
-      },
+      decide: () => Effect.fail(new DecisionEngineError({ message: "decision engine timed out" })),
       onRunnerCall: () => Ref.update(runnerCalls, (n) => n + 1),
       edits: [{ old: "נשלוח", new: "נשלח" }],
     });
@@ -213,7 +222,13 @@ it.effect("falls through to cleanup model when Decision Engine is not configured
   Effect.gen(function* () {
     const runnerCalls = yield* Ref.make(0);
     const layer = makeTestLayer({
-      decisionAsk: null,
+      decide: () =>
+        Effect.fail(
+          new DecisionEngineError({
+            engine: "jev",
+            message: "Set the jev key in Settings -> Decision Engine",
+          }),
+        ),
       onRunnerCall: () => Ref.update(runnerCalls, (n) => n + 1),
       edits: [{ old: "teh", new: "the" }],
     });

@@ -11,7 +11,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const DecideTool = Tool.make("t3_decide", {
   description:
-    "Ask the Decision Engine (Jev, Gemini fallback) noul, choice, or score questions about a state; returns structured answers with probabilities and confidence.",
+    "Ask the Decision Engine (Jev, Gemini quota fallback) about a state: noul (yes/no 0-1), choice (pick option), or score (0..N-1), with confidence.",
   parameters: DecisionEngineDecideInput,
   success: DecisionEngineDecideResult,
   failure: OrchestratorMcpFailure,

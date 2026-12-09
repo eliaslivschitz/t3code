@@ -10134,7 +10134,7 @@
   "4bd6d5c945dae995": "Probar",
   "3f1b3e4ccabefb32": ["Funciona · ", ["model"], " · ", ["ms"], " ms"],
   "2fb2e5f2f61f2eca": "Motor principal",
-  "d90e5877dfee6e99": "Clasificación estructurada de noul, choice y score. Jev recurre automáticamente a Gemini cuando ambas claves están configuradas.",
+  "4d44420b41a4b6ad": "Responde preguntas de sí/no, opción múltiple y puntuación para las funciones de T3 Code. Jev cambia a Gemini cuando se agota su cuota, si ambas claves están configuradas.",
   "b6688b7578745197": "Jev (respaldo de Gemini)",
   "f81ff09cfd61f32f": "Gemini",
   "0a9da88de55937b9": "Claves de API",

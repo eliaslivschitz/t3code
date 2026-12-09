@@ -10036,7 +10036,7 @@
   "4bd6d5c945dae995": "Testa",
   "3f1b3e4ccabefb32": ["Fungerar · ", ["model"], " · ", ["ms"], " ms"],
   "2fb2e5f2f61f2eca": "Primär motor",
-  "d90e5877dfee6e99": "Strukturerad noul-, choice- och score-klassificering. Jev faller automatiskt tillbaka på Gemini när båda nycklarna är angivna.",
+  "4d44420b41a4b6ad": "Besvarar ja/nej-, flervals- och poängfrågor för funktioner i T3 Code. Jev byter till Gemini när kvoten tar slut, om båda nycklarna är angivna.",
   "b6688b7578745197": "Jev (Gemini-reserv)",
   "f81ff09cfd61f32f": "Gemini",
   "0a9da88de55937b9": "API-nycklar",

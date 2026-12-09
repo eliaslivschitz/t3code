@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   AuthSettingsWriteScope,
   decisionEngineTestInput,
@@ -27,11 +28,6 @@ type EngineTestState =
   | { readonly kind: "testing" }
   | { readonly kind: "ok"; readonly model: string; readonly ms: number }
   | { readonly kind: "error"; readonly message: string };
-
-function formatErrorMessage(cause: Cause.Cause<unknown>): string {
-  const squashed = Cause.squash(cause);
-  return squashed instanceof Error ? squashed.message : String(squashed);
-}
 
 function DecisionKeyRow(props: {
   readonly environmentId: EnvironmentId;
@@ -95,7 +91,8 @@ function DecisionKeyRow(props: {
         ms: Math.round(result.value.ms),
       });
     } else {
-      setTestState({ kind: "error", message: formatErrorMessage(result.cause) });
+      const squashed = Cause.squash(result.cause);
+      setTestState({ kind: "error", message: thrownErrorMessage(squashed) ?? String(squashed) });
     }
   };
 
@@ -184,7 +181,7 @@ function DecisionEngineSettingsBody(props: { readonly environmentId: Environment
       <SettingsSection id="decision-engine-engine" title={gt`Decision Engine`}>
         <SettingsRow
           title={gt`Primary engine`}
-          description={gt`Structured noul, choice, and score classification. Jev falls back to Gemini automatically when both keys are set.`}
+          description={gt`Answers yes/no, multiple-choice, and scored questions for T3 Code features. Jev switches to Gemini when it runs out of quota, if both keys are set.`}
           control={
             <Select
               value={settings.engine}

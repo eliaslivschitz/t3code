@@ -15654,7 +15654,7 @@
   "f81ff09cfd61f32f": "Gemini",
   "9d452f13f59e9e73": "Decision Engine",
   "2fb2e5f2f61f2eca": "기본 엔진",
-  "d90e5877dfee6e99": "구조화된 noul, choice, score 분류. 두 키가 모두 설정되어 있으면 Jev가 자동으로 Gemini로 대체됩니다.",
+  "4d44420b41a4b6ad": "T3 Code 기능을 위해 예/아니오, 객관식, 점수형 질문에 답합니다. 두 키가 모두 설정되어 있으면 Jev 할당량이 소진될 때 Gemini로 전환됩니다.",
   "0a9da88de55937b9": "API 키",
   "4de7d68e6266afac": "이 환경의 시크릿 저장소에 저장되며 Jev 또는 Gemini로 직접 전송됩니다.",
   "5d0049730d9679bb": "Jev API 키",

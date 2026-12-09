@@ -17,7 +17,8 @@ import {
 
 import { gitOptional } from "./git.ts";
 import type { TopGitApprovalKind } from "./records.ts";
-import type { DecisionAskFn, DecisionQuestion } from "./topGitDecisionClient.ts";
+import type { DecisionEngineQuestion } from "@t3tools/contracts";
+import type { DecisionAskFn } from "./topGitDecisionClient.ts";
 import {
   hasActiveTopGitIntakePreview,
   isTopGitIntakePreviewCancelled,
@@ -426,7 +427,10 @@ function buildTriagePrompt(
   }[],
   candidateTopics: readonly TopGitIntakeSplitTopic[],
   instructions = "",
-): { readonly state: string; readonly questions: Readonly<Record<string, DecisionQuestion>> } {
+): {
+  readonly state: string;
+  readonly questions: Readonly<Record<string, DecisionEngineQuestion>>;
+} {
   const openLines =
     openTasks.length === 0
       ? ["(none)"]
@@ -470,7 +474,7 @@ function buildTriagePrompt(
       `Follow-up, amendment, status update, or overlapping work that belongs to open task ${task.id} (${task.title}).`;
   }
 
-  const questions: Record<string, DecisionQuestion> = {
+  const questions: Record<string, DecisionEngineQuestion> = {
     routing: {
       type: "choice",
       instructions:

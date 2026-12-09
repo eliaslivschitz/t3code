@@ -14,7 +14,7 @@ export const DECISION_ENGINE_LIMITS = {
   scoreLevels: 20,
 } as const;
 
-export const DECISION_ENGINE_FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const DECISION_ENGINE_FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 export const DecisionEngineName = Schema.Literals(["jev", "gemini"]);
 export type DecisionEngineName = typeof DecisionEngineName.Type;

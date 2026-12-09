@@ -174,7 +174,7 @@ describe("topGitDecisionClient", () => {
         { state: "a".repeat(100_001), questions: { ok: { type: "noul", instructions: "ok?" } } },
         new AbortController().signal,
       ),
-    ).rejects.toThrow(/exceeds/);
+    ).rejects.toThrow(/100000/);
     expect(called).toBe(false);
   });
 });
