@@ -40,7 +40,6 @@ describe("magicComposer client helpers", () => {
 
   it("sends each routed task to its destination and records it as a work item there", async () => {
     const calls: string[] = [];
-    const workItemHomes: string[] = [];
     let id = 0;
     const opus = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus-5-5" };
     const result = await applyMagicRoutePlan({
@@ -101,9 +100,6 @@ describe("magicComposer client helpers", () => {
         calls.push(`fork ${input.sourceThreadId}->${input.targetThreadId}`);
         return AsyncResult.success(undefined);
       },
-      createWorkItem: async ({ input }) => {
-        workItemHomes.push(input.home?._tag === "thread" ? input.home.threadId : "?");
-      },
     });
 
     assert.deepStrictEqual(calls.toSorted(), [
@@ -118,7 +114,6 @@ describe("magicComposer client helpers", () => {
       result.failedTasks.map((task) => task.id),
       ["4"],
     );
-    assert.deepStrictEqual(workItemHomes.toSorted(), ["clinic", "id-2", "t3-drafts"]);
   });
 
   it("debounces live-fill, drops stale responses, and respects explicit picks", async () => {

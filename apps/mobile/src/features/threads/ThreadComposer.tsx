@@ -678,9 +678,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         magicRoute.propose({ tasks: routeTasks, auto: assessed.autoApply === true, followUp });
         return;
       }
-      if (assessed?.reason === "stays_here" && assessed.tasks !== undefined) {
-        magicRoute.recordStaying(assessed.tasks);
-      }
     }
     const stillSendable = () => {
       const draft = getComposerDraftSnapshot(composerDraftKey);

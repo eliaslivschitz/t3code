@@ -18,7 +18,6 @@ import { Button } from "../../components/ui/Button";
 import { useProjects } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { workItemEnvironment } from "../../state/workItems";
 
 export interface MagicDraftRoute {
   readonly tasks: ReadonlyArray<MagicComposerRouteTask>;
@@ -31,7 +30,7 @@ export interface MagicRouteProposal<F> {
   readonly followUp: F;
 }
 
-/** Holds a routing plan, runs it on Route or after the undo window, and records work items. */
+/** Holds a routing plan and runs it on Route or after the undo window. */
 export function useMagicRoute<F>(input: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -43,7 +42,6 @@ export function useMagicRoute<F>(input: {
 }) {
   const startTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: true });
   const forkThread = useAtomCommand(threadEnvironment.forkThreadAtLatest, { reportFailure: true });
-  const createWorkItem = useAtomCommand(workItemEnvironment.create, { reportFailure: false });
   const [proposal, setProposal] = useState<MagicRouteProposal<F> | null>(null);
   const [routing, setRouting] = useState(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -73,7 +71,6 @@ export function useMagicRoute<F>(input: {
       tasks,
       startTurn,
       forkThread,
-      createWorkItem,
     });
 
   const apply = (current: MagicRouteProposal<F>) => {
@@ -118,7 +115,6 @@ export function useMagicRoute<F>(input: {
       clearTimer();
       setProposal(null);
     },
-    recordStaying: (tasks: ReadonlyArray<MagicComposerRouteTask>) => void run(tasks),
   };
 }
 

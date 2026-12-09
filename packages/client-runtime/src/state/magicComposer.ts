@@ -11,7 +11,6 @@ import {
   type ProjectId,
   type ProviderInteractionMode,
   type RuntimeMode,
-  type WorkItemCreateInput,
 } from "@t3tools/contracts";
 import { shouldSkipMagicAssess } from "@t3tools/shared/magicComposer";
 import * as DateTime from "effect/DateTime";
@@ -90,8 +89,7 @@ export interface ApplyMagicRoutePlanResult {
 
 /**
  * Runs a routing plan: each task leaving the current thread is sent to an open thread,
- * a fork of the current thread, or a new thread, then recorded as a work item in the
- * thread it went to. Work items are best effort; a failed send is returned so its text
+ * a fork of the current thread, or a new thread. A failed send is returned so its text
  * goes back into the draft instead of being lost.
  */
 export async function applyMagicRoutePlan<E>(input: {
@@ -112,10 +110,6 @@ export async function applyMagicRoutePlan<E>(input: {
     readonly environmentId: EnvironmentId;
     readonly input: ForkSideChatInput;
   }) => Promise<AtomCommandResult<unknown, E>>;
-  readonly createWorkItem: (request: {
-    readonly environmentId: EnvironmentId;
-    readonly input: WorkItemCreateInput;
-  }) => Promise<unknown>;
   readonly newId?: () => string;
   readonly createdAt?: string;
 }): Promise<ApplyMagicRoutePlanResult> {
@@ -204,26 +198,12 @@ export async function applyMagicRoutePlan<E>(input: {
     input.tasks.map(async (task) => ({ task, threadId: await sendTask(task) })),
   );
 
-  const failedTasks: MagicComposerRouteTask[] = [];
-  let launchedCount = 0;
-  for (const { task, threadId } of outcomes) {
-    if (threadId === null) {
-      failedTasks.push(task);
-      continue;
-    }
-    if (task.destination._tag !== "here") launchedCount += 1;
-    void input
-      .createWorkItem({
-        environmentId: input.environmentId,
-        input: {
-          title: task.title,
-          ...(task.text !== task.title ? { notes: task.text } : {}),
-          home: { _tag: "thread", threadId },
-          creationSource: input.creationSource,
-        },
-      })
-      .catch(() => undefined);
-  }
+  const failedTasks = outcomes
+    .filter((outcome) => outcome.threadId === null)
+    .map((outcome) => outcome.task);
+  const launchedCount = outcomes.filter(
+    (outcome) => outcome.threadId !== null && outcome.task.destination._tag !== "here",
+  ).length;
 
   const hereText = input.tasks
     .filter((task) => task.destination._tag === "here")

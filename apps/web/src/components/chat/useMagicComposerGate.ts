@@ -27,7 +27,6 @@ import { serverEnvironment } from "../../state/server";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import { workItemEnvironment } from "../../state/workItems";
 
 export interface MagicComposerRouteProposal {
   readonly tasks: ReadonlyArray<MagicComposerRouteTask>;
@@ -61,9 +60,6 @@ export function useMagicComposerGate(input: {
   const runFork = useOrchestrationCommand(threadEnvironment.forkThreadAtLatest, {
     reportFailure: true,
   });
-  const runCreateWorkItem = useOrchestrationCommand(workItemEnvironment.create, {
-    reportFailure: false,
-  });
 
   const [assessing, setAssessing] = useState(false);
   const [routing, setRouting] = useState(false);
@@ -88,24 +84,6 @@ export function useMagicComposerGate(input: {
     }
   };
 
-  const recordWorkItems = (tasks: ReadonlyArray<MagicComposerRouteTask>) => {
-    if (!input.modelSelection) return;
-    void applyMagicRoutePlan({
-      environmentId: input.environmentId,
-      creationSource: "web",
-      source: {
-        threadId: input.threadId,
-        modelSelection: input.modelSelection,
-        runtimeMode: input.runtimeMode,
-        interactionMode: input.interactionMode,
-      },
-      tasks,
-      startTurn: runStartTurn,
-      forkThread: runFork,
-      createWorkItem: runCreateWorkItem,
-    });
-  };
-
   const applyRoute = (current: MagicComposerRouteProposal) => {
     clearAutoTimer();
     if (routing || !input.modelSelection) return;
@@ -122,7 +100,6 @@ export function useMagicComposerGate(input: {
       tasks: current.tasks,
       startTurn: runStartTurn,
       forkThread: runFork,
-      createWorkItem: runCreateWorkItem,
     })
       .then((result) => {
         setProposal(null);
@@ -141,7 +118,6 @@ export function useMagicComposerGate(input: {
     clearAutoTimer();
     setProposal(next);
     if (next.auto) {
-      // @effect-diagnostics-next-line globalTimers:off - Undo window for a UI action, outside an Effect runtime.
       autoTimerRef.current = setTimeout(() => applyRoute(next), MAGIC_ROUTE_UNDO_MS);
     }
   };
@@ -193,9 +169,6 @@ export function useMagicComposerGate(input: {
         return;
       }
       proceedSend();
-      if (result?.reason === "stays_here" && result.tasks !== undefined) {
-        recordWorkItems(result.tasks);
-      }
     });
 
     return true;
