@@ -33,6 +33,7 @@ import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import { MAX_PROJECT_TOPICS } from "@t3tools/shared/projectThreadTopics";
+import * as ServerConfig from "../config.ts";
 import * as ProjectTopics from "./ProjectTopics.ts";
 
 type Generate = TextGeneration.TextGeneration["Service"]["generateTranscriptionPostProcessing"];
@@ -136,7 +137,12 @@ const layerTopics = (
   );
   return ProjectTopics.layer.pipe(
     Layer.provide(
-      Layer.mergeAll(layerFakes, ServerSettings.layerTest(), SecureRandom.layerWebCrypto),
+      Layer.mergeAll(
+        layerFakes,
+        ServerSettings.layerTest(),
+        SecureRandom.layerWebCrypto,
+        ServerConfig.layerTest(process.cwd(), { prefix: "t3-project-topics-" }),
+      ),
     ),
     Layer.provideMerge(Layer.merge(Sqlite.layerMemory, NodeServices.layer)),
   );
@@ -1288,7 +1294,7 @@ it.effect("a failed write is reported even when the thread has since moved or go
   }).pipe(Effect.provide(layerTopics([], null, failAfter({ s1: "delete", w1: "move" })))),
 );
 
-it.effect("rename spells a merge as the open threads do, never as archived ones", () =>
+it.effect("rename spells a merge as the open threads do and respells archived ones to match", () =>
   Effect.gen(function* () {
     const { tagsOf } = yield* seed([
       { id: "w1", title: "Web", tags: ["topic:Web"] },
@@ -1310,7 +1316,7 @@ it.effect("rename spells a merge as the open threads do, never as archived ones"
     assert.deepStrictEqual(yield* topics.list({ projectId }), {
       topics: [{ name: "frontend", threads: 2 }],
     });
-    assert.deepStrictEqual(yield* tagsOf("w1", "a1"), [["topic:frontend"], ["topic:FRONTEND"]]);
+    assert.deepStrictEqual(yield* tagsOf("w1", "a1"), [["topic:frontend"], ["topic:frontend"]]);
   }).pipe(Effect.provide(layerTopics([], null))),
 );
 

@@ -3711,6 +3711,7 @@ it.layer(layerLegacyImportTest)("OrchestrationV2 legacy import", (it) => {
               ServerSettings.layerTest(),
               SecureRandom.layerWebCrypto,
               NodeServices.layer,
+              layerServerConfig.pipe(Layer.provide(NodeServices.layer)),
             ),
           ),
         ),

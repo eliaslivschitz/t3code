@@ -10,7 +10,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { emptyBbHistory } from "./bbHistory.ts";
 import { readImportedProjectHistory } from "./bbProjectImport.ts";
-import { topicTagColumn } from "../project/threadTopicSql.ts";
+import { listedThread, topicTagColumn } from "../project/threadTopicSql.ts";
 
 import type { UsageContribution } from "./usageAggregation.ts";
 import { totalTokens } from "@t3tools/provider-core/server/usage";
@@ -214,7 +214,7 @@ export const readProjectDashboard = Effect.fn("UsageService.readProjectDashboard
       SELECT t.thread_id AS threadId, t.title, ${topicTagColumn(sql)} AS topicTag,
         t.updated_at AS updatedAt, t.archived_at AS archivedAt,
         json_extract(t.payload_json,'$.settledOverride') = 'settled' AS settled
-      FROM orchestration_v2_projection_threads t WHERE ${selected}
+      FROM orchestration_v2_projection_threads t WHERE ${selected} AND ${listedThread(sql)}
       ORDER BY t.updated_at DESC, t.thread_id`;
     // Rolled-back and archived work still incurred usage. A fork's inherited history is
     // referenced by the UI, while each provider turn has exactly one owning thread here.

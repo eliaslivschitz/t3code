@@ -25,6 +25,8 @@ it.effect(
       yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json='{"tags":["Android"],"settledOverride":"settled"}' WHERE thread_id='one'`;
       yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json='{"tags":["topic:Old","release","topic:Android"]}' WHERE thread_id='two'`;
       yield* thread("foreign", "other", null);
+      yield* thread("helper", projectId, null);
+      yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json='{"lineage":{"relationshipToParent":"subagent"},"tags":["topic:Android"]}' WHERE thread_id='helper'`;
       const message = (
         id: string,
         thread: string,

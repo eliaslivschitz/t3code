@@ -35,6 +35,11 @@ function row(
     pendingGuestMessageCount?: number;
     settledOverride?: "settled" | "active" | null;
     source?: { tags: string[] };
+    lineage?: {
+      parentThreadId: null;
+      relationshipToParent: "subagent" | null;
+      rootThreadId: ThreadId;
+    };
   } = {},
 ) {
   return {
@@ -125,6 +130,13 @@ it("lists every project thread immediately and keeps a remote-only history row",
       }),
       row("other-project", "Elsewhere", { projectId: "other" }),
       row("gone", "Deleted", { deletedAt: "2026-01-01T00:00:00.000Z" }),
+      row("helper", "Subagent", {
+        lineage: {
+          parentThreadId: null,
+          relationshipToParent: "subagent",
+          rootThreadId: ThreadId.make("live"),
+        },
+      }),
       row("guest", "Logo", { pendingGuestMessageCount: 2, updatedAt: "2026-04-01T00:00:00.000Z" }),
     ],
     "local",

@@ -35,6 +35,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -44,6 +45,7 @@ import {
   narrowToCeiling,
 } from "../orchestration-v2/DispatchModeLimit.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import { ServerConfig } from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import { hasTopic, listedThread, topicTagColumn } from "./threadTopicSql.ts";
@@ -315,6 +317,8 @@ const make = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const random = yield* SecureRandom.SecureRandom;
   const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const { providerStatusCacheDir } = yield* ServerConfig;
   const settings = yield* ServerSettings.ServerSettingsService;
   const textGeneration = yield* Effect.serviceOption(TextGeneration.TextGeneration);
   const serviceScope = yield* Effect.scope;
@@ -562,8 +566,9 @@ const make = Effect.gen(function* () {
     existing: ReadonlyArray<string>,
   ) {
     const modelSelection = (yield* settings.getSettings).textGenerationModelSelection;
-    // Providers run in a working directory; sorting titles must not read a checkout.
-    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-topics-" });
+    // Sorting titles must not read a checkout, and Claude Code keeps an entry per cwd it runs in.
+    const cwd = path.join(providerStatusCacheDir, "project-topics");
+    yield* fileSystem.makeDirectory(cwd, { recursive: true });
     const reply = yield* generator.generateTranscriptionPostProcessing({
       cwd,
       modelSelection,
@@ -741,9 +746,21 @@ const make = Effect.gen(function* () {
           threadTopicKey(target) === fromKey ? target : yield* existingSpelling(projectId, target);
         // A stray space or a second topic tag is a change too: each thread ends with one tag.
         const changing = moving.filter((row) => !hasOnlyTopic(row.tags, name));
+        // A merge also respells the target's other threads, archived ones included, so the
+        // dashboard heading never disagrees with `list`.
+        const nameKey = threadTopicKey(name);
+        const respelling =
+          nameKey === fromKey
+            ? []
+            : rows.filter(
+                (row) =>
+                  row.topic !== null &&
+                  threadTopicKey(row.topic) === nameKey &&
+                  !hasOnlyTopic(row.tags, name),
+              );
         // Refuse before the first write, so a caller never leaves the topic half renamed.
         const limit = yield* callerLimit;
-        for (const { threadId, runtimeMode, interactionMode } of changing) {
+        for (const { threadId, runtimeMode, interactionMode } of [...changing, ...respelling]) {
           const exceeded =
             limit === undefined
               ? undefined
@@ -760,6 +777,10 @@ const make = Effect.gen(function* () {
         const written = yield* writeEach(
           projectId,
           changing.map((row) => ({ threadId: row.threadId, topic: name, from: row.topic })),
+        );
+        yield* writeEach(
+          projectId,
+          respelling.map((row) => ({ threadId: row.threadId, topic: name, from: row.topic })),
         );
         return { topic: name, moved: written.length, skipped: changing.length - written.length };
       }),

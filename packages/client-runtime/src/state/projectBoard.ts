@@ -1,4 +1,9 @@
-import { ThreadId, threadTopicFromTags, type ProjectDashboard } from "@t3tools/contracts";
+import {
+  isListedThreadLineage,
+  ThreadId,
+  threadTopicFromTags,
+  type ProjectDashboard,
+} from "@t3tools/contracts";
 import { projectThreadLane, type ProjectThreadMark } from "@t3tools/shared/projectThreadLane";
 
 import { isThreadWorking } from "./threadInbox.ts";
@@ -26,6 +31,7 @@ type ProjectBoardShell = Pick<
       | "remoteWorking"
       | "pullRequests"
       | "issues"
+      | "lineage"
     >
   > & {
     readonly environmentId: string;
@@ -91,6 +97,7 @@ function projectBoard(
   for (const thread of threads) {
     if (
       thread.deletedAt ||
+      (thread.lineage && !isListedThreadLineage(thread.lineage)) ||
       thread.environmentId !== environmentId ||
       thread.projectId !== projectId
     ) {
