@@ -885,10 +885,14 @@ const readThreadTools = [
       "Read what the coding agent in this thread is doing right now: its status, current step, what it waits for, and its latest finished reply. Call it for any question about status, progress, results or what happens next, before answering.",
   },
   {
-    name: "search_visible_thread",
+    name: "ask_thread",
     description:
-      "Search the thread's messages as they are now, for earlier discussion. Use distinctive words in the thread's own language. An empty query returns the latest messages.",
-    parameters: { type: "OBJECT", properties: { query: { type: "STRING" } }, required: ["query"] },
+      "Answer a question about what was decided or said earlier in this thread. Pass the caller's question. Speak the tool's answer. If it says the thread does not contain the answer, say so.",
+    parameters: {
+      type: "OBJECT",
+      properties: { question: { type: "STRING" } },
+      required: ["question"],
+    },
   },
 ] as const;
 
@@ -942,6 +946,20 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
       success: Schema.Struct({
         token: Schema.String,
         threadSearch: Schema.optionalKey(Schema.Boolean),
+      }),
+      error: EnvironmentScopedOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("askThread", "/api/voice/thread/ask", {
+      headers: OptionalBearerHeaders,
+      payload: Schema.Struct({
+        threadId: ThreadId,
+        question: TrimmedNonEmptyString.check(Schema.isMaxLength(500)),
+        language: Schema.optional(Schema.String.check(Schema.isMaxLength(32))),
+      }),
+      success: Schema.Struct({
+        answer: Schema.String.check(Schema.isMaxLength(500)),
       }),
       error: EnvironmentScopedOperationErrors,
     }).middleware(EnvironmentAuthenticatedAuth),

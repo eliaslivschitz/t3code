@@ -1222,6 +1222,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 {!isGeminiLiveIdle || (props.canOperateThread && !isVoiceInputPresented) ? (
                   <GeminiLiveComposerControl
                     thread={props.selectedThread.title}
+                    threadId={props.selectedThread.id}
                     readLiveThread={props.readLiveThread}
                     onSendMessage={props.onLiveMessage}
                     onStopThread={props.onLiveStop}

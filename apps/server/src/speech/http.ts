@@ -14,6 +14,7 @@ import {
   TextGenerationError,
 } from "@t3tools/contracts";
 import * as ByteSize from "effect/ByteSize";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -33,6 +34,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as SpeechDraftCorrection from "./draftCorrection.ts";
 import * as SpeechPostProcessing from "./postProcessing.ts";
 import { mintGeminiLiveToken, listGeminiLiveVoices } from "./geminiLive.ts";
+import * as LiveThreadAsk from "./liveThreadAsk.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
 import * as HexService from "./hex/HexService.ts";
 import * as SpeechService from "./SpeechService.ts";
@@ -117,6 +119,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
     const voices = yield* Effect.cachedWithTTL(listGeminiLiveVoices(), (exit) =>
       Exit.isSuccess(exit) ? "1 hour" : 0,
     );
+    const threadAsk = yield* LiveThreadAsk.LiveThreadAsk;
     return handlers
       .handle(
         "geminiLiveVoices",
@@ -136,13 +139,30 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         }),
       )
       .handle(
+        "askThread",
+        Effect.fn("environment.voice.askThread")(function* (args) {
+          yield* guard(args.endpoint.name);
+          yield* Effect.annotateCurrentSpan({ threadId: args.payload.threadId });
+          return yield* threadAsk.answer(args.payload).pipe(
+            Effect.map((answer) => ({ answer })),
+            Effect.catchTags({
+              LiveThreadAskNotFoundError: () =>
+                Effect.succeed({ answer: "The thread was not found." }),
+              LiveThreadAskError: (error) => failEnvironmentInternal("internal_error", error),
+            }),
+          );
+        }),
+      )
+      .handle(
         "openaiRealtimeToken",
         Effect.fn("environment.voice.openaiRealtimeToken")(function* (args) {
           yield* guard(args.endpoint.name);
           const token = yield* cloud
             .mintRealtimeToken()
             .pipe(Effect.catch(() => failEnvironmentInternal("internal_error")));
-          return { token, threadSearch: args.query.threadSearch === "1" };
+          // ask_thread answers with the Gemini key, so an OpenAI-only server must not offer it.
+          const gemini = yield* Config.Redacted("GEMINI_API_KEY").pipe(Effect.option);
+          return { token, threadSearch: args.query.threadSearch === "1" && Option.isSome(gemini) };
         }),
       )
       .handle(

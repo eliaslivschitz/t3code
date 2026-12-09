@@ -18,6 +18,7 @@ export {
   getGeminiLiveVoices,
   getCloudSpeechKeys,
   mintGeminiLiveToken,
+  askLiveThread,
   getCloudSpeechModels,
   requireCloudSpeechKey,
   setCloudSpeechKey,

@@ -31,3 +31,37 @@ Supply two 16 kHz mono signed little-endian PCM clips with trailing silence, "He
 ```sh
 node evals/live-voice/thread-control.ts --status /path/to/status.pcm --stop /path/to/stop.pcm --out evals/runs/live-voice-thread-control
 ```
+
+## Earlier decision
+
+A keyword search of the rows on the phone cannot answer a question about a decision buried under later dialogue. This case hides that decision from the voice prompt and asks what was decided. Passing requires `ask_thread`, an answer that names the amber ledger, no invented detail, and nothing sent to the coding agent. The saved `latencies` are the server answer times in milliseconds.
+
+Supply a 16 kHz mono signed little-endian PCM clip with trailing silence, "What did we decide about the amber ledger earlier?", and configure GEMINI_API_KEY. Run from the repository root:
+
+```sh
+node evals/live-voice/ask-thread.ts --question /path/to/question.pcm --out evals/runs/live-voice-ask-thread
+```
+
+## Protocol checks
+
+These five scripts call `gemini-4-live` directly. They import the live setup and tool declarations from source. Configure `GEMINI_API_KEY`. Each default run is one sample; the measured behavior below is from three samples. A full matrix or a 60 second late result costs more than the default. Audio is billed at the published Gemini 4 Live rates. The December 2026 measurement of three samples across every question was about $0.38.
+
+From `evals/`:
+
+```sh
+pnpm live-voice:silent-context --status /path/to/status.pcm --out runs/live-voice-silent
+pnpm live-voice:tool-behavior --status /path/to/status.pcm --out runs/live-voice-tools
+pnpm live-voice:late-result --task /path/to/task.pcm --followup /path/to/followup.pcm --out runs/live-voice-late
+pnpm live-voice:resume-pending --status /path/to/status.pcm --out runs/live-voice-resume
+pnpm live-voice:hebrew --he1 /path/to/he1.pcm --he2 /path/to/he2.pcm --he3 /path/to/he3.pcm --out runs/live-voice-hebrew
+```
+
+`live-voice:tool-behavior` checks three stable cells. `--matrix` runs all nine behavior and thinking combinations once. `live-voice:late-result` waits 60 seconds before the tool result; `--min-delay-ms 0` delivers during the follow-up answer instead.
+
+What the three-sample run found, and what the scripts check:
+
+- A state line sent as `realtimeInput.text` is spoken at once. The same line as `clientContent` with `turnComplete: false` is not spoken, and a later question can still recall it. A status question still calls `read_thread` either way.
+- `behavior: BLOCKING` with `thinkingLevel: HIGH` is rejected at setup. At `MINIMAL`, a blocking `read_thread` is issued once and nothing is spoken before the tool result. At `HIGH` with behavior unset, the model speaks a check before any tool result. In the full matrix, unset and `NON_BLOCKING` at `MINIMAL` and at the default thinking level behaved the same way: one call, no speech before the result. `--matrix` covers those cells.
+- A `NON_BLOCKING` result with `scheduling: WHEN_IDLE` is spoken once and does not cut the model off. `INTERRUPT` cuts the current speech and is spoken once. `SILENT` is not spoken.
+- After a reconnect with the session resumption handle, a `toolResponse` for the original pending call id is spoken. The resumed session does not have to repeat the call.
+- A three-turn Hebrew call does not loop on "checking". Starting the next clip while the model is speaking sets `interrupted` once.

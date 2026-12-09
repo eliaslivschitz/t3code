@@ -13,6 +13,7 @@ import type {
   SpeechTranscriptionOptions,
   EnvironmentDraftCorrectionRequest,
   SpeechPostProcessingOptions,
+  ThreadId,
 } from "@t3tools/contracts";
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
@@ -99,6 +100,28 @@ export const mintGeminiLiveToken = (
     method: "POST",
     path: (urls) => urls[endpoint]({ query }),
     run: ({ client, headers }) => client[endpoint]({ headers, query }),
+  });
+};
+
+export const askLiveThread = (
+  prepared: PreparedConnection,
+  threadId: ThreadId,
+  question: string,
+  language?: string,
+) => {
+  const spoken = language?.trim().slice(0, 32);
+  const payload = {
+    threadId,
+    question: question.trim().slice(0, 500),
+    ...(spoken ? { language: spoken } : {}),
+  };
+  return request({
+    group: "voice",
+    prepared,
+    method: "POST",
+    timeoutMs: 15_000,
+    path: (urls) => urls.askThread(),
+    run: ({ client, headers }) => client.askThread({ headers, payload }),
   });
 };
 

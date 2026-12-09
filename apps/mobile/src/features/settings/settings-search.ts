@@ -72,7 +72,6 @@ const SETTINGS_SEARCH_TERMS = {
     msg("Gemini Live"),
     msg("ChatGPT Live"),
     msg("Voice"),
-    msg("Thinking level"),
     msg("Proactive vision"),
     msg("Call history on this device"),
     msg("Call startup context"),

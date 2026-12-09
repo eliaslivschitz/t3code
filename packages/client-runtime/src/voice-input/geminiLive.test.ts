@@ -5,6 +5,8 @@ import {
   liveNotebook,
   type LiveCallRecord,
 } from "./geminiLiveHistory.ts";
+import { buildOpenAIRealtimeSetup } from "./openaiRealtime.ts";
+import type { LiveThreadState } from "./liveThreadFeed.ts";
 import { visibleLiveMessage } from "./geminiLiveVisibleThread.ts";
 import { GEMINI_LIVE_MODEL } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
@@ -106,7 +108,10 @@ it("builds the constrained socket url and the shared setup message", () => {
   expect(buildGeminiLiveSetupMessage()).toEqual({
     setup: {
       model: GEMINI_LIVE_MODEL,
-      generationConfig: { responseModalities: ["AUDIO"] },
+      generationConfig: {
+        responseModalities: ["AUDIO"],
+        thinkingConfig: { thinkingLevel: "MINIMAL" },
+      },
       contextWindowCompression: { slidingWindow: {} },
       sessionResumption: {},
     },
@@ -520,9 +525,17 @@ it("combines earlier machine histories with new device calls and shares preferen
   data.set("t3.gemini-live.call/corrupt", "{}");
   const book = liveNotebook(storage);
   expect(book.preferences().voice).toBe("Kore");
-  book.savePreferences({ ...book.preferences(), thinking: "HIGH" });
+  data.set(
+    "t3.gemini-live.preferences",
+    JSON.stringify({ voice: "Puck", thinking: "HIGH", patience: "patient" }),
+  );
+  const loaded = liveNotebook(storage).preferences();
+  expect(loaded.voice).toBe("Puck");
+  expect(loaded.patience).toBe("patient");
+  expect(loaded).not.toHaveProperty("thinking");
+  book.savePreferences(loaded);
+  expect(JSON.parse(data.get("t3.gemini-live.preferences")!)).not.toHaveProperty("thinking");
   book.saveCall({ ...call, started: 3 });
-  expect(liveNotebook(storage).preferences().thinking).toBe("HIGH");
   expect(book.calls().map((record) => record.started)).toEqual([3, 2, 1]);
   const cost = liveCallTotals(call).usd!;
   expect(liveHistoryCost(book.calls())).toEqual({
@@ -539,19 +552,21 @@ it("combines earlier machine histories with new device calls and shares preferen
   unsubscribe();
 });
 
-it("starts in the current thread with bounded recent context and searches the older visible rows", () => {
+it("starts in the current thread with bounded recent context and asks the server about earlier rows", async () => {
   const rows = [
     "user: early zebra decision",
     ...Array.from({ length: 20 }, (_, i) => "assistant: " + i + "x".repeat(1300)),
     "user: current question",
   ];
   const onRecord = vi.fn();
+  const askThread = vi.fn(async () => "The early decision was zebra.");
   const { socket, session } = start({
     live: {
       onRecord,
       thread: "Release plan",
       allowThreadSearch: true,
       visibleThread: rows,
+      askThread,
       preferences: { ...defaultLivePreferences, instructions: "Respond in Hebrew." },
     },
   });
@@ -559,97 +574,111 @@ it("starts in the current thread with bounded recent context and searches the ol
   const setup = JSON.parse(socket.sent[0]!).setup;
   expect(setup.tools[0].functionDeclarations.map((tool: { name: string }) => tool.name)).toEqual([
     "read_thread",
-    "search_visible_thread",
+    "ask_thread",
   ]);
+  const guidance = setup.systemInstruction.parts
+    .map((part: { text: string }) => part.text)
+    .join("\n");
+  expect(guidance).toContain("ask_thread");
+  expect(guidance).not.toContain("search_visible_thread");
+  expect(guidance).not.toContain("promise");
   expect(setup.systemInstruction.parts[0].text).toBe("Respond in Hebrew.");
   const context = JSON.parse(setup.systemInstruction.parts.at(-1).text);
   expect(context.title).toBe("Release plan");
-  expect(context.recent.at(-1)).toBe("user: current question");
+  expect(context.recent).toEqual([rows.at(-2), "user: current question"]);
   expect(context.recent).not.toContain(rows[0]);
-  expect(context.recent.join("\n").length).toBeLessThanOrEqual(12000);
+  expect(context.recent.join("\n").length).toBeLessThanOrEqual(3000);
+  expect(setup.generationConfig.thinkingConfig).toEqual({ thinkingLevel: "MINIMAL" });
   const conversation = buildGeminiLiveSetupMessage({
     visibleThread: [
       "assistant: Verify the cobalt badge before delivery.",
       ...Array.from({ length: 14 }, () => "Build output ".repeat(100)),
     ],
   }).setup.systemInstruction;
-  expect(JSON.parse(conversation!.parts.at(-1)!.text).recent).toContain(
+  expect(JSON.parse(conversation!.parts.at(-1)!.text).recent).toEqual([
     "assistant: Verify the cobalt badge before delivery.",
-  );
+  ]);
   socket.receive({
     toolCall: {
-      functionCalls: [
-        { id: "look", name: "search_visible_thread", args: { query: "EARLY zebra" } },
-      ],
+      functionCalls: [{ id: "look", name: "ask_thread", args: { question: "EARLY zebra" } }],
     },
   });
-  expect(JSON.parse(socket.sent.at(-1)!).toolResponse.functionResponses[0].response).toEqual({
-    success: true,
-    matches: [rows[0]],
+  await vi.waitFor(() => {
+    expect(JSON.parse(socket.sent.at(-1)!).toolResponse.functionResponses[0].response).toEqual({
+      success: true,
+      answer: "The early decision was zebra.",
+    });
   });
-  socket.receive({
-    toolCall: {
-      functionCalls: [{ id: "recent", name: "search_visible_thread", args: { query: "" } }],
-    },
-  });
-  expect(JSON.parse(socket.sent.at(-1)!).toolResponse.functionResponses[0].response).toEqual({
-    success: true,
-    matches: context.recent,
-  });
+  expect(askThread).toHaveBeenCalledExactlyOnceWith("EARLY zebra");
   session.close();
   expect(onRecord.mock.calls[0]?.[0].threadSearch).toEqual({
     offered: true,
-    attempts: [
-      { at: expect.any(Number), matches: 1 },
-      { at: expect.any(Number), matches: context.recent.length },
-    ],
+    attempts: [{ at: expect.any(Number), matches: 1 }],
   });
 });
 
-it.each([
-  ["מה הפעולה הבאה?", "אבדוק מה הסטטוס."],
-  ["מה הסטֹאטוס?", "תן לי רגע לבדוק."],
-  ["מה הפעולה הבאה?", "בדוק את המצב עבורך."],
-  ["מה הפעולה הבאה?", "Revisaré el estado actual de las pruebas ahora mismo."],
-  ["What's next?", "Let me check the thread."],
-])("completes a stalled thread lookup once after %s", (question, promise) => {
+it("shares the last exchange with ChatGPT Live and caps it around 3k characters", () => {
+  const agentNow: LiveThreadState = {
+    status: "running",
+    runId: "r",
+    userMessageId: "m",
+    runningFor: 4,
+    step: "Ran vp test",
+    waitingFor: null,
+    waitingId: null,
+    reply: null,
+    queued: 0,
+  };
+  const older = "assistant: " + "a".repeat(1800);
+  const newer = "user: " + "b".repeat(1800);
+  const rows = ["user: early zebra decision", older, "Checked file " + "z".repeat(4000), newer];
+  const options = {
+    thread: "Release plan",
+    visibleThread: rows,
+    preferences: defaultLivePreferences,
+    threadFeed: { read: () => agentNow, subscribe: () => {} },
+  };
+  const google = buildGeminiLiveSetupMessage(options).setup;
+  const context = JSON.parse(google.systemInstruction!.parts.at(-1)!.text);
+  expect(google.generationConfig.thinkingConfig).toEqual({ thinkingLevel: "MINIMAL" });
+  expect(context.title).toBe("Release plan");
+  expect(context.agentNow).toEqual(agentNow);
+  expect(context.recent).toEqual([older.slice(-(3000 - newer.length - 1)), newer]);
+  expect(context.recent.join("\n").length).toBeLessThanOrEqual(3000);
+  expect(JSON.stringify(context)).not.toContain("early zebra");
+  const openai = buildOpenAIRealtimeSetup({ ...options, provider: "openai" }, google).session;
+  expect(openai.instructions).toContain(JSON.stringify(context));
+  const filled = "user: " + "c".repeat(4000);
+  const longReply = JSON.parse(
+    buildGeminiLiveSetupMessage({
+      visibleThread: [older, filled],
+    }).setup.systemInstruction!.parts.at(-1)!.text,
+  ).recent;
+  expect(longReply).toEqual([older.slice(-1000), filled.slice(-1999)]);
+});
+
+it("leaves a spoken promise to check to the model instead of answering for it", () => {
   const onSendMessage = vi.fn(async () => {});
-  const onRecord = vi.fn();
   const { socket, session } = start({
     live: {
       visibleThread: ["assistant: Verify the staging badge."],
       allowThreadSearch: true,
       onSendMessage,
-      onRecord,
     },
   });
   ready(session, socket);
-  socket.receive({ serverContent: { inputTranscription: { text: question } } });
-  socket.receive({ serverContent: { outputTranscription: { text: promise }, turnComplete: true } });
-  expect(JSON.parse(socket.sent.at(-1)!).realtimeInput.text).toContain("Verify the staging badge.");
   const sent = socket.sent.length;
-  socket.receive({ serverContent: { outputTranscription: { text: promise }, turnComplete: true } });
+  socket.receive({ serverContent: { inputTranscription: { text: "מה הסטטוס?" } } });
+  socket.receive({
+    serverContent: { outputTranscription: { text: "אבדוק מה הסטטוס." }, turnComplete: true },
+  });
   expect(socket.sent).toHaveLength(sent);
   socket.receive({
     toolCall: {
-      functionCalls: [
-        { id: "spurious", name: "send_thread_message", args: { text: "Verify the staging badge" } },
-      ],
+      functionCalls: [{ id: "send", name: "send_thread_message", args: { text: "Verify it" } }],
     },
   });
-  expect(onSendMessage).not.toHaveBeenCalled();
-  socket.receive({ serverContent: { inputTranscription: { text: question } } });
-  socket.receive({
-    toolCall: {
-      functionCalls: [{ id: "lookup", name: "search_visible_thread", args: { query: "badge" } }],
-    },
-  });
-  const afterLookup = socket.sent.length;
-  socket.receive({ serverContent: { outputTranscription: { text: promise }, turnComplete: true } });
-  expect(socket.sent).toHaveLength(afterLookup);
-  session.close();
-  expect(onRecord.mock.calls[0]?.[0].threadSearch.attempts).toHaveLength(2);
-  expect(onRecord.mock.calls[0]?.[0].threadSearch.attempts[0].source).toBe("client_recovery");
+  expect(onSendMessage).toHaveBeenCalledOnce();
 });
 
 it("keeps collapsed prompt bodies and context chip payloads outside the model's readable history", () => {
@@ -696,7 +725,7 @@ it("keeps recent thread context without asking an older host for an ungranted se
   ]);
   socket.receive({
     toolCall: {
-      functionCalls: [{ id: "look", name: "search_visible_thread", args: { query: "request" } }],
+      functionCalls: [{ id: "look", name: "ask_thread", args: { question: "request" } }],
     },
   });
   expect(JSON.parse(socket.sent.at(-1)!).toolResponse.functionResponses[0].response).toEqual({
@@ -717,6 +746,7 @@ it("negotiates Realtime, streams 24 kHz PCM and JPEG, and acknowledges a tool ba
       provider: "openai",
       allowThreadSearch: true,
       visibleThread: ["orchid 78139"],
+      askThread: async () => "orchid 78139",
       onSendMessage: send,
     },
   });
@@ -749,8 +779,8 @@ it("negotiates Realtime, streams 24 kHz PCM and JPEG, and acknowledges a tool ba
         {
           type: "function_call",
           call_id: "1",
-          name: "search_visible_thread",
-          arguments: '{"query":"orchid"}',
+          name: "ask_thread",
+          arguments: '{"question":"orchid"}',
         },
         {
           type: "function_call",
@@ -764,7 +794,9 @@ it("negotiates Realtime, streams 24 kHz PCM and JPEG, and acknowledges a tool ba
   socket.receive(done);
   socket.receive(done);
   expect(send).toHaveBeenCalledExactlyOnceWith("78139");
-  expect(JSON.parse(socket.sent.at(-1)!).item.output).toContain("orchid 78139");
+  await vi.waitFor(() => {
+    expect(JSON.parse(socket.sent.at(-1)!).item.output).toContain("orchid 78139");
+  });
   receipt.resolve();
   await receipt.promise;
   expect(JSON.parse(socket.sent.at(-2)!).item.output).toContain("accepted_by_thread");

@@ -4407,6 +4407,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     <GeminiLiveButton
                       key={`gemini-live:${composerDraftTargetKey}`}
                       thread={activeThread?.title ?? ""}
+                      threadId={activeThreadId ?? undefined}
                       readLiveThread={props.readLiveThread}
                       threadFeed={liveThreadFeed}
                       onSendMessage={onLiveMessage}

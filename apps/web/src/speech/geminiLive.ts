@@ -1,6 +1,7 @@
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import {
   GEMINI_LIVE_VIDEO_FRAME_INTERVAL_MS,
+  askLiveThread,
   createGeminiLiveProtocolSession,
   mintGeminiLiveToken,
   type LiveCallOptions,
@@ -109,8 +110,18 @@ export async function openGeminiLive(
       );
     const { token, threadSearch } = await mint();
     signal.throwIfAborted();
+    const threadId = options.threadId;
     session = createGeminiLiveProtocolSession({
       ...options,
+      askThread:
+        options.askThread ??
+        (threadId === undefined
+          ? undefined
+          : (question) =>
+              runEnvironmentSpeech(
+                askLiveThread(prepared, threadId, question, options.preferences?.language),
+                { signal },
+              ).then((result) => result.answer)),
       allowThreadSearch: threadSearch === true,
       mintToken: () => mint().then((next) => next.token),
       token,
