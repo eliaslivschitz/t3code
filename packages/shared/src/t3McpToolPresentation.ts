@@ -60,6 +60,7 @@ export type T3McpToolSummaryAction =
   | "work-item-complete"
   | "work-item-cancel"
   | "work-item-update"
+  | "work-item-submit"
   | "theme-read"
   | "theme-set"
   | "attachment-prepare"
@@ -377,6 +378,7 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   t3_work_items_read: tool(["Read", "Reading", "Read", "a task"], "work-item-read"),
   t3_work_items_create: tool(["Create", "Creating", "Created", "a task"], "work-item-create"),
   t3_work_items_update: tool(["Update", "Updating", "Updated", "a task"], "work-item-update"),
+  t3_work_items_submit: tool(["Submit", "Submitting", "Submitted", "a task"], "work-item-submit"),
   t3_submit_output: tool(["Submit", "Submitting", "Submitted", "the result"], "thread-send"),
   t3_queue_list: tool(["List", "Listing", "Listed", "queued messages"], "queue-list"),
   t3_queue_read: tool(["Read", "Reading", "Read", "a queued message"], "queue-read"),

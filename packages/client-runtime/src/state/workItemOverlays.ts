@@ -302,6 +302,8 @@ export function buildOptimisticWorkItemSummary(
     createdAt: nowIso,
     updatedAt: nowIso,
     completedAt: closed ? nowIso : null,
+    activeThreadId: null,
+    review: null,
   };
 }
 

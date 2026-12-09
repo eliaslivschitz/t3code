@@ -27,21 +27,6 @@ describe("work-items-bridge", () => {
     expect(
       parseWorkItemsPageAction(
         JSON.stringify({
-          kind: "create",
-          environmentId: "env-1",
-          title: "Ship Phase 1B",
-          home: { _tag: "project", projectId: "proj-1" },
-        }),
-      ),
-    ).toEqual({
-      kind: "create",
-      environmentId: "env-1",
-      title: "Ship Phase 1B",
-      home: { _tag: "project", projectId: "proj-1" },
-    });
-    expect(
-      parseWorkItemsPageAction(
-        JSON.stringify({
           kind: "toggle",
           environmentId: "env-1",
           id: "wi-1",
@@ -64,6 +49,19 @@ describe("work-items-bridge", () => {
         JSON.stringify({ kind: "restore", environmentId: "env-1", id: "wi-1" }),
       ),
     ).toEqual({ kind: "restore", environmentId: "env-1", id: "wi-1" });
+    expect(
+      parseWorkItemsPageAction(
+        JSON.stringify({ kind: "expand", environmentId: "env-1", id: "wi-1" }),
+      ),
+    ).toEqual({ kind: "expand", environmentId: "env-1", id: "wi-1" });
+    expect(parseWorkItemsPageAction(JSON.stringify({ kind: "collapse" }))).toEqual({
+      kind: "collapse",
+    });
+    expect(
+      parseWorkItemsPageAction(
+        JSON.stringify({ kind: "openThread", environmentId: "env-1", threadId: "thread-1" }),
+      ),
+    ).toEqual({ kind: "openThread", environmentId: "env-1", threadId: "thread-1" });
   });
 
   it("rejects malformed or invalid actions", () => {
@@ -74,18 +72,8 @@ describe("work-items-bridge", () => {
         JSON.stringify({
           kind: "create",
           environmentId: "env-1",
-          title: "",
+          title: "Ship Phase 1B",
           home: { _tag: "environment" },
-        }),
-      ),
-    ).toBeNull();
-    expect(
-      parseWorkItemsPageAction(
-        JSON.stringify({
-          kind: "create",
-          environmentId: "env-1",
-          title: "x",
-          home: { _tag: "project" },
         }),
       ),
     ).toBeNull();
@@ -96,6 +84,9 @@ describe("work-items-bridge", () => {
     ).toBeNull();
     expect(
       parseWorkItemsPageAction(JSON.stringify({ kind: "delete", environmentId: "", id: "wi-1" })),
+    ).toBeNull();
+    expect(
+      parseWorkItemsPageAction(JSON.stringify({ kind: "openThread", environmentId: "env-1" })),
     ).toBeNull();
   });
 });

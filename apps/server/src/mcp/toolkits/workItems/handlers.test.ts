@@ -2,6 +2,8 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
+  type DecisionEngineDecideResult,
+  DecisionEngineError,
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
@@ -17,6 +19,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { McpSchema } from "effect/ai";
 
 import * as ServerConfig from "../../../config.ts";
+import * as DecisionEngine from "../../../decisionEngine/DecisionEngine.ts";
 import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
 import * as WorkItemService from "../../../workItems/WorkItemService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -46,11 +49,14 @@ const baseThreadScope: McpInvocationContext.McpInvocationScope = {
   issuedAt: 0,
 };
 
-const makeLayer = (scope: Partial<McpInvocationContext.McpInvocationScope> = {}) =>
+const makeLayer = (
+  scope: Partial<McpInvocationContext.McpInvocationScope> = {},
+  decisionEngine: Layer.Layer<DecisionEngine.DecisionEngine> | undefined = undefined,
+) =>
   McpToolAccess.HandlersLayer.layer(WorkItemHandlers.layer).pipe(
     Layer.provideMerge(
       Layer.mergeAll(
-        WorkItemService.layer,
+        WorkItemService.layer.pipe(Layer.provide(decisionEngine ?? Layer.empty)),
         McpToolAccessTestkit.liveThreadsLayer,
         Layer.succeed(McpInvocationContext.McpInvocationContext, {
           ...baseThreadScope,
@@ -286,7 +292,7 @@ it.effect(
       const updated = (yield* callTool({
         action: "update",
         id: created.item.id,
-        status: "done",
+        status: "in_progress",
         expectedRevision: created.item.revision,
       })) as {
         readonly item: {
@@ -295,7 +301,7 @@ it.effect(
           readonly homeLabel: string;
         };
       };
-      expect(updated.item.status).toBe("done");
+      expect(updated.item.status).toBe("in_progress");
       expect(updated.item.revision).toBe(2);
       expect(updated.item.homeLabel).toBe("Caller Thread");
       expect("notes" in updated.item).toBe(false);
@@ -437,3 +443,134 @@ it.effect(
       }
     }),
 );
+
+const completionDecision = (noul: number, gap: string): DecisionEngineDecideResult => ({
+  engine: "gemini",
+  model: "judge-model",
+  ms: 5,
+  answers: {
+    complete: { type: "noul", noul, confidence: 0.9 },
+    gap: { type: "choice", choice: gap, probabilities: { [gap]: 0.9 }, confidence: 0.9 },
+  },
+});
+
+it.effect("refuses agent done, judges submit, and reports verdict, gap, and next step", () => {
+  let next: DecisionEngineDecideResult | undefined;
+  const engine = Layer.succeed(DecisionEngine.DecisionEngine, {
+    decide: () =>
+      next === undefined
+        ? Effect.fail(new DecisionEngineError({ reason: "not_configured", message: "no key" }))
+        : Effect.succeed(next),
+  });
+  return Effect.gen(function* () {
+    yield* seedCallerThread;
+    const created = (yield* callTool({ action: "create", title: "Fix CSV export" })) as {
+      readonly item: { readonly id: WorkItemId };
+    };
+    const id = created.item.id;
+
+    for (const input of [
+      { action: "update", id, status: "done" },
+      { action: "create", title: "Already finished", status: "done" },
+    ]) {
+      const refused = yield* callTool(input);
+      expect(refused).toMatchObject({ _tag: "OrchestratorMcpFailure", code: "invalid_request" });
+      expect((refused as { readonly message: string }).message).toContain("`submit`");
+    }
+    expect(yield* callTool({ action: "submit", id })).toMatchObject({
+      _tag: "OrchestratorMcpFailure",
+      code: "invalid_request",
+    });
+
+    next = completionDecision(0.1, "no_evidence");
+    const rejected = (yield* callTool({ action: "submit", id, summary: "Done." })) as Record<
+      string,
+      unknown
+    > & { readonly item: { readonly status: string } };
+    expect(rejected).toMatchObject({ verdict: "rejected", gap: "no_evidence" });
+    expect(rejected.item.status).toBe("in_progress");
+    expect(rejected.next).toContain("does not say how the work was verified");
+
+    next = undefined;
+    const ownerCheck = (yield* callTool({ action: "submit", id, summary: "Done, tested." })) as {
+      readonly verdict: string;
+      readonly next: string;
+    };
+    expect(ownerCheck.verdict).toBe("needs_owner");
+    expect(ownerCheck.next).toContain("until the user confirms");
+    expect(ownerCheck.next).not.toContain("no key");
+
+    next = completionDecision(0.95, "complete");
+    const accepted = (yield* callTool({
+      action: "submit",
+      id,
+      summary: "Formatter emits ISO UTC; csv.test.ts passes.",
+    })) as { readonly verdict: string; readonly item: { readonly status: string } };
+    expect(accepted.verdict).toBe("accepted");
+    expect(accepted.item.status).toBe("done");
+
+    const read = (yield* callTool({ action: "read", id })) as {
+      readonly item: {
+        readonly review: { readonly verdict: string } | null;
+        readonly verifications: ReadonlyArray<{ readonly threadId: string | null }>;
+      };
+    };
+    expect(read.item.review?.verdict).toBe("accepted");
+    expect(read.item.verifications).toHaveLength(3);
+    expect(read.item.verifications[0]?.threadId).toBe(callerThreadId);
+
+    const canceled = (yield* callTool({ action: "create", title: "Dropped idea" })) as {
+      readonly item: { readonly id: WorkItemId };
+    };
+    yield* callTool({ action: "update", id: canceled.item.id, status: "canceled" });
+    expect(
+      yield* callTool({ action: "submit", id: canceled.item.id, summary: "Did it anyway." }),
+    ).toMatchObject({ _tag: "OrchestratorMcpFailure", code: "invalid_request" });
+  }).pipe(Effect.provide(makeLayer({}, engine)));
+});
+
+it.effect("says plainly when create matched an existing task instead of creating one", () => {
+  let next: DecisionEngineDecideResult | undefined;
+  const engine = Layer.succeed(DecisionEngine.DecisionEngine, {
+    decide: () =>
+      next === undefined
+        ? Effect.fail(new DecisionEngineError({ reason: "not_configured", message: "no key" }))
+        : Effect.succeed(next),
+  });
+  return Effect.gen(function* () {
+    yield* seedCallerThread;
+    const first = (yield* callTool({ action: "create", title: "Fix CSV export" })) as unknown as {
+      readonly created: boolean;
+      readonly item: { readonly id: WorkItemId };
+    };
+    expect(first.created).toBe(true);
+
+    next = {
+      engine: "gemini",
+      model: "judge-model",
+      ms: 5,
+      answers: {
+        duplicate: {
+          type: "choice",
+          choice: first.item.id,
+          probabilities: { [first.item.id]: 0.95, new: 0.05 },
+          confidence: 0.9,
+        },
+      },
+    };
+    const again = (yield* callTool({
+      action: "create",
+      title: "Repair the CSV export",
+    })) as unknown as {
+      readonly created: boolean;
+      readonly duplicateOf: string;
+      readonly next: string;
+      readonly item: { readonly id: WorkItemId };
+    };
+    expect(again.created).toBe(false);
+    expect(again.duplicateOf).toBe(first.item.id);
+    expect(again.item.id).toBe(first.item.id);
+    expect(again.next).toContain(`matched existing task ${first.item.id}`);
+    expect(again.next).toContain("No new task was created");
+  }).pipe(Effect.provide(makeLayer({}, engine)));
+});

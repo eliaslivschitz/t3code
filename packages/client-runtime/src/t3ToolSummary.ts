@@ -107,7 +107,32 @@ export function t3ToolOutcomeLabel(
 ): string | undefined {
   if (action === "work-item-create") {
     const title = readWorkItemTitle(call);
+    if (readResult(call.output).data?.duplicateOf !== undefined) {
+      return title === undefined
+        ? resolve(msg("Found an existing task"))
+        : resolve(msg`Found existing task “${{ title }}”`);
+    }
     return title === undefined ? undefined : resolve(msg`Created task “${{ title }}”`);
+  }
+  if (action === "work-item-submit") {
+    const title = readWorkItemTitle(call);
+    const verdict = readResult(call.output).data?.verdict;
+    if (verdict === "accepted") {
+      return title === undefined
+        ? resolve(msg("Completed a task"))
+        : resolve(msg`Completed “${{ title }}”`);
+    }
+    if (verdict === "rejected") {
+      return title === undefined
+        ? resolve(msg("Task not accepted yet"))
+        : resolve(msg`“${{ title }}” not accepted yet`);
+    }
+    if (verdict === "needs_owner") {
+      return title === undefined
+        ? resolve(msg("Task waiting for your confirmation"))
+        : resolve(msg`“${{ title }}” waiting for your confirmation`);
+    }
+    return undefined;
   }
   if (action === "work-item-complete") {
     const title = readWorkItemTitle(call);
@@ -1668,6 +1693,29 @@ export function summarizeT3ToolCalls(
               {
                 one: part`Tried to cancel ${{ count }} task`,
                 other: part`Tried to cancel ${{ count }} tasks`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "work-item-submit": {
+      const count = countEntities(selected.map(workItemEntityKey));
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Submitted ${{ count }} task`,
+                other: part`Submitted ${{ count }} tasks`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to submit ${{ count }} task`,
+                other: part`Tried to submit ${{ count }} tasks`,
               },
             )}`,
           );

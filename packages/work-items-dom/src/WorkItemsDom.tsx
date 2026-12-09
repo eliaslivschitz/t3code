@@ -1,30 +1,46 @@
-import type { EnvironmentId, WorkItemHome, WorkItemId, WorkItemStatus } from "@t3tools/contracts";
-import { useRef, useState, type FormEvent } from "react";
+import type {
+  EnvironmentId,
+  ThreadId,
+  WorkItemId,
+  WorkItemStatus,
+  WorkItemVerification,
+} from "@t3tools/contracts";
+import { useState } from "react";
 
 import {
-  WORK_ITEM_TITLE_MAX_LENGTH,
   buildWorkItemsBoard,
-  isValidWorkItemTitle,
+  formatVerificationProbability,
+  judgeRejectedLabel,
   nextToggleStatus,
+  verificationGapLabel,
+  verificationVerdictLabel,
+  workingThreadStateLabel,
   type WorkItemFilter,
+  type WorkItemsDetailState,
   type WorkItemsEnvironmentInput,
   type WorkItemsProjectRef,
   type WorkItemsThreadRef,
   type WorkItemsTreeRow,
 } from "./workItemsViewModel.ts";
 
-export type { WorkItemFilter, WorkItemsEnvironmentInput, WorkItemsProjectRef, WorkItemsThreadRef };
+export type {
+  WorkItemFilter,
+  WorkItemsDetailState,
+  WorkItemsEnvironmentInput,
+  WorkItemsProjectRef,
+  WorkItemsThreadRef,
+};
+
+export interface WorkItemsExpandedRef {
+  readonly environmentId: EnvironmentId;
+  readonly id: WorkItemId;
+}
 
 export interface WorkItemsUndoState {
   readonly environmentId: EnvironmentId;
   readonly id: WorkItemId;
   readonly title: string;
   readonly removedCount: number;
-}
-
-export interface WorkItemsRestoreDraft {
-  readonly id: number;
-  readonly title: string;
 }
 
 export interface WorkItemsDomProps {
@@ -36,13 +52,7 @@ export interface WorkItemsDomProps {
   readonly totalCount: number;
   readonly actionError?: string | null | undefined;
   readonly lastDeleted?: WorkItemsUndoState | null | undefined;
-  readonly restoreDraft?: WorkItemsRestoreDraft | null | undefined;
   readonly showHeading?: boolean | undefined;
-  readonly onCreate: (input: {
-    readonly environmentId: EnvironmentId;
-    readonly title: string;
-    readonly home: WorkItemHome;
-  }) => void;
   readonly onToggleStatus: (input: {
     readonly environmentId: EnvironmentId;
     readonly id: WorkItemId;
@@ -58,6 +68,94 @@ export interface WorkItemsDomProps {
   readonly onDismissUndo?: (() => void) | undefined;
   readonly onDismissActionError?: (() => void) | undefined;
   readonly onRetry?: (() => void) | undefined;
+  readonly onOpenThread?:
+    | ((input: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId }) => void)
+    | undefined;
+  /** The one task whose verification history is open; the host loads its detail. */
+  readonly expanded?: WorkItemsExpandedRef | null | undefined;
+  readonly expandedDetail?: WorkItemsDetailState | null | undefined;
+  readonly onToggleExpanded?: ((input: WorkItemsExpandedRef | null) => void) | undefined;
+}
+
+// Claims longer than this get a Show more toggle over the 3-line clamp.
+const LONG_CLAIM_CHARS = 180;
+
+const verificationTimeFormat = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+
+function formatVerificationTime(iso: string): string {
+  const millis = Date.parse(iso);
+  return Number.isNaN(millis) ? iso : verificationTimeFormat.format(millis);
+}
+
+function VerificationEntry({ verification }: { readonly verification: WorkItemVerification }) {
+  const [showFullClaim, setShowFullClaim] = useState(false);
+  const probability = formatVerificationProbability(verification.probability);
+  const claim = verification.claim.trim();
+  const long = claim.length > LONG_CLAIM_CHARS || claim.split("\n").length > 3;
+  return (
+    <li className="wi-verification">
+      <div className="wi-verification-meta">
+        <span className={`wi-verdict wi-verdict-${verification.verdict}`}>
+          {verificationVerdictLabel(verification.verdict)}
+        </span>
+        {verification.gap !== null ? (
+          <span className="wi-verification-gap">{verificationGapLabel(verification.gap)}</span>
+        ) : null}
+        {probability !== null ? (
+          <span className="wi-tabular">{probability} likely done</span>
+        ) : null}
+        <time className="wi-verification-time" dateTime={verification.createdAt}>
+          {formatVerificationTime(verification.createdAt)}
+        </time>
+      </div>
+      {claim.length > 0 ? (
+        <>
+          <p className={showFullClaim ? "wi-claim" : "wi-claim wi-claim-clamped"} dir="auto">
+            {claim}
+          </p>
+          {long ? (
+            <button
+              type="button"
+              className="wi-link-btn"
+              aria-expanded={showFullClaim}
+              onClick={() => setShowFullClaim((value) => !value)}
+            >
+              {showFullClaim ? "Show less" : "Show more"}
+            </button>
+          ) : null}
+        </>
+      ) : null}
+    </li>
+  );
+}
+
+function VerificationHistory({
+  detail,
+  regionId,
+}: {
+  readonly detail: WorkItemsDetailState | null | undefined;
+  readonly regionId: string;
+}) {
+  return (
+    <div className="wi-verifications" id={regionId} role="region" aria-label="Verification history">
+      {detail == null || (detail.isPending && detail.verifications.length === 0) ? (
+        <p className="wi-verifications-hint">Loading verification history…</p>
+      ) : detail.error !== null && detail.verifications.length === 0 ? (
+        <p className="wi-verifications-hint wi-verifications-error">{detail.error}</p>
+      ) : detail.verifications.length === 0 ? (
+        <p className="wi-verifications-hint">No verifications yet.</p>
+      ) : (
+        <ol className="wi-verification-list">
+          {detail.verifications.map((verification) => (
+            <VerificationEntry key={verification.id} verification={verification} />
+          ))}
+        </ol>
+      )}
+    </div>
+  );
 }
 
 function StatusGlyph({ status }: { readonly status: WorkItemStatus }) {
@@ -119,28 +217,55 @@ function TrashGlyph() {
   );
 }
 
-function TaskRowNode({
-  row,
-  depth,
-  confirmDeleteKey,
-  onRequestConfirmDelete,
-  onCancelConfirmDelete,
-  onToggleStatus,
-  onDelete,
-}: {
-  readonly row: WorkItemsTreeRow;
-  readonly depth: number;
+interface TaskRowHandlers {
   readonly confirmDeleteKey: string | null;
   readonly onRequestConfirmDelete: (key: string) => void;
   readonly onCancelConfirmDelete: () => void;
   readonly onToggleStatus: WorkItemsDomProps["onToggleStatus"];
   readonly onDelete: WorkItemsDomProps["onDelete"];
+  readonly onOpenThread: WorkItemsDomProps["onOpenThread"];
+  readonly expanded: WorkItemsExpandedRef | null | undefined;
+  readonly expandedDetail: WorkItemsDetailState | null | undefined;
+  readonly onToggleExpanded: WorkItemsDomProps["onToggleExpanded"];
+}
+
+function TaskRowNode({
+  row,
+  depth,
+  handlers,
+}: {
+  readonly row: WorkItemsTreeRow;
+  readonly depth: number;
+  readonly handlers: TaskRowHandlers;
 }) {
+  const {
+    confirmDeleteKey,
+    onRequestConfirmDelete,
+    onCancelConfirmDelete,
+    onToggleStatus,
+    onDelete,
+    onOpenThread,
+    expanded,
+    expandedDetail,
+    onToggleExpanded,
+  } = handlers;
   const rowKey = `${row.environmentId}:${row.item.id}`;
   const confirming = confirmDeleteKey === rowKey;
   const nextStatus = nextToggleStatus(row.item.status);
   const toggleLabel = row.isClosed ? `Reopen ${row.item.title}` : `Mark ${row.item.title} done`;
   const subtaskCount = row.item.children.total;
+  const canShowHistory = row.item.review !== null && onToggleExpanded !== undefined;
+  const historyOpen =
+    canShowHistory && expanded?.environmentId === row.environmentId && expanded.id === row.item.id;
+  const historyRegionId = `wi-history-${rowKey}`;
+  const showMeta =
+    row.item.status === "in_progress" ||
+    row.item.status === "canceled" ||
+    subtaskCount > 0 ||
+    row.item.origin.createdBy === "agent" ||
+    row.workingThread !== null ||
+    row.review !== null ||
+    canShowHistory;
 
   return (
     <li className={depth > 0 ? "wi-item wi-item-nested" : "wi-item"}>
@@ -173,13 +298,47 @@ function TaskRowNode({
           <span className="wi-row-title" dir="auto">
             {row.item.title}
           </span>
-          {row.item.status === "in_progress" ||
-          row.item.status === "canceled" ||
-          subtaskCount > 0 ||
-          row.item.origin.createdBy === "agent" ? (
+          {showMeta ? (
             <div className="wi-row-meta">
-              {row.item.status === "in_progress" ? (
+              {row.review?.kind === "awaiting_confirmation" ? (
+                <span className="wi-badge wi-badge-attention">Awaiting your confirmation</span>
+              ) : row.item.status === "in_progress" ? (
                 <span className="wi-badge wi-badge-progress">In progress</span>
+              ) : null}
+              {row.workingThread !== null ? (
+                <span className="wi-working-thread">
+                  {onOpenThread ? (
+                    <button
+                      type="button"
+                      className="wi-link-btn wi-working-thread-title"
+                      dir="auto"
+                      aria-label={`Open thread ${row.workingThread.title}`}
+                      onClick={() => {
+                        const thread = row.workingThread;
+                        if (thread === null) return;
+                        onOpenThread({ environmentId: row.environmentId, threadId: thread.id });
+                      }}
+                    >
+                      {row.workingThread.title}
+                    </button>
+                  ) : (
+                    <span className="wi-working-thread-title" dir="auto">
+                      {row.workingThread.title}
+                    </span>
+                  )}
+                  <span
+                    className={
+                      row.workingThread.running
+                        ? "wi-run-state wi-run-state-running"
+                        : "wi-run-state"
+                    }
+                  >
+                    {workingThreadStateLabel(row.workingThread.running)}
+                  </span>
+                </span>
+              ) : null}
+              {row.review?.kind === "judge_rejected" ? (
+                <span className="wi-judge-hint">{judgeRejectedLabel(row.review.gap)}</span>
               ) : null}
               {row.item.status === "canceled" ? <span className="wi-badge">Canceled</span> : null}
               {subtaskCount > 0 ? (
@@ -190,7 +349,43 @@ function TaskRowNode({
               {row.item.origin.createdBy === "agent" ? (
                 <span className="wi-badge">Agent</span>
               ) : null}
+              {canShowHistory ? (
+                <button
+                  type="button"
+                  className="wi-link-btn"
+                  aria-expanded={historyOpen}
+                  aria-controls={historyOpen ? historyRegionId : undefined}
+                  onClick={() =>
+                    onToggleExpanded?.(
+                      historyOpen ? null : { environmentId: row.environmentId, id: row.item.id },
+                    )
+                  }
+                >
+                  {historyOpen ? "Hide verifications" : "Verifications"}
+                </button>
+              ) : null}
             </div>
+          ) : null}
+          {row.review?.kind === "awaiting_confirmation" && row.canWrite ? (
+            <div className="wi-row-actions">
+              <button
+                type="button"
+                className="wi-btn wi-btn-primary"
+                aria-label={`Confirm ${row.item.title} done`}
+                onClick={() =>
+                  onToggleStatus({
+                    environmentId: row.environmentId,
+                    id: row.item.id,
+                    status: "done",
+                  })
+                }
+              >
+                Confirm done
+              </button>
+            </div>
+          ) : null}
+          {historyOpen ? (
+            <VerificationHistory detail={expandedDetail} regionId={historyRegionId} />
           ) : null}
         </div>
 
@@ -249,11 +444,7 @@ function TaskRowNode({
               key={`${child.environmentId}:${child.item.id}`}
               row={child}
               depth={depth + 1}
-              confirmDeleteKey={confirmDeleteKey}
-              onRequestConfirmDelete={onRequestConfirmDelete}
-              onCancelConfirmDelete={onCancelConfirmDelete}
-              onToggleStatus={onToggleStatus}
-              onDelete={onDelete}
+              handlers={handlers}
             />
           ))}
         </ul>
@@ -264,84 +455,34 @@ function TaskRowNode({
 
 export function WorkItemsDom(props: WorkItemsDomProps) {
   const [filter, setFilter] = useState<WorkItemFilter>("open");
-  const [draftTitle, setDraftTitle] = useState("");
-  const [seenRestoreId, setSeenRestoreId] = useState(0);
-  const [selectedHomeKey, setSelectedHomeKey] = useState<string>("");
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  if (props.restoreDraft && props.restoreDraft.id !== seenRestoreId) {
-    setSeenRestoreId(props.restoreDraft.id);
-    if (draftTitle.trim().length === 0) {
-      setDraftTitle(props.restoreDraft.title);
-    }
-  }
 
   const board = buildWorkItemsBoard(props.environments, filter);
-  const activeHomeOption =
-    board.homeOptions.find((option) => option.key === selectedHomeKey) ?? board.homeOptions[0];
-  const trimmedDraft = draftTitle.trim();
-  const canSubmit = activeHomeOption !== undefined && isValidWorkItemTitle(draftTitle);
-
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!canSubmit || activeHomeOption === undefined) return;
-    props.onCreate({
-      environmentId: activeHomeOption.environmentId,
-      title: trimmedDraft,
-      home: activeHomeOption.home,
-    });
-    setDraftTitle("");
-    setConfirmDeleteKey(null);
-    if (filter === "done") {
-      setFilter("open");
-    }
-    inputRef.current?.focus();
-  };
-
   const shownCount = props.environments.reduce((sum, env) => sum + env.items.length, 0);
   const errorMessage = props.actionError || props.error;
+  const rowHandlers: TaskRowHandlers = {
+    confirmDeleteKey,
+    onRequestConfirmDelete: setConfirmDeleteKey,
+    onCancelConfirmDelete: () => setConfirmDeleteKey(null),
+    onToggleStatus: props.onToggleStatus,
+    onDelete: props.onDelete,
+    onOpenThread: props.onOpenThread,
+    expanded: props.expanded,
+    expandedDetail: props.expandedDetail,
+    onToggleExpanded: props.onToggleExpanded,
+  };
 
   return (
     <div className="t3-work-items">
       {props.showHeading ? (
         <header className="wi-header">
           <h1>Tasks</h1>
-          <span className="wi-summary wi-tabular">{board.counts.open} open</span>
+          <span className="wi-summary wi-tabular">
+            {board.counts.toConfirm > 0
+              ? `${board.counts.open} open · ${board.counts.toConfirm} to confirm`
+              : `${board.counts.open} open`}
+          </span>
         </header>
-      ) : null}
-
-      {board.homeOptions.length > 0 ? (
-        <form className="wi-composer" onSubmit={handleSubmit}>
-          <input
-            ref={inputRef}
-            type="text"
-            dir="auto"
-            className="wi-input"
-            placeholder="Add a task…"
-            aria-label="New task title"
-            maxLength={WORK_ITEM_TITLE_MAX_LENGTH}
-            value={draftTitle}
-            onChange={(event) => setDraftTitle(event.target.value)}
-          />
-          {board.homeOptions.length > 1 ? (
-            <select
-              className="wi-select"
-              aria-label="Task destination"
-              value={activeHomeOption?.key ?? ""}
-              onChange={(event) => setSelectedHomeKey(event.target.value)}
-            >
-              {board.homeOptions.map((option) => (
-                <option key={option.key} value={option.key}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          ) : null}
-          <button type="submit" className="wi-btn wi-btn-primary" disabled={!canSubmit}>
-            Add
-          </button>
-        </form>
       ) : null}
 
       <div className="wi-toolbar">
@@ -368,6 +509,11 @@ export function WorkItemsDom(props: WorkItemsDomProps) {
             </button>
           ))}
         </div>
+        {board.counts.toConfirm > 0 ? (
+          <span className="wi-to-confirm wi-tabular" role="status">
+            {board.counts.toConfirm} awaiting your confirmation
+          </span>
+        ) : null}
         {props.truncated ? (
           <span className="wi-truncated wi-tabular">
             Showing {shownCount} of {props.totalCount}
@@ -488,9 +634,7 @@ export function WorkItemsDom(props: WorkItemsDomProps) {
           ) : (
             <>
               <p className="wi-empty-title">No tasks yet</p>
-              <p className="wi-empty-hint">
-                Add one above, or ask an agent in any thread to track a task for you.
-              </p>
+              <p className="wi-empty-hint">Ask an agent in any thread to track a task for you.</p>
             </>
           )}
         </div>
@@ -522,11 +666,7 @@ export function WorkItemsDom(props: WorkItemsDomProps) {
                     key={`${row.environmentId}:${row.item.id}`}
                     row={row}
                     depth={0}
-                    confirmDeleteKey={confirmDeleteKey}
-                    onRequestConfirmDelete={setConfirmDeleteKey}
-                    onCancelConfirmDelete={() => setConfirmDeleteKey(null)}
-                    onToggleStatus={props.onToggleStatus}
-                    onDelete={props.onDelete}
+                    handlers={rowHandlers}
                   />
                 ))}
               </ul>

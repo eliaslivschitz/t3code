@@ -2,6 +2,9 @@ import {
   IsoDateTime,
   WS_METHODS,
   type EnvironmentId,
+  type ProjectId,
+  type ScopedThreadRef,
+  type ThreadId,
   type WorkItemCreateInput,
   type WorkItemDetail,
   type WorkItemGetResult,
@@ -9,6 +12,7 @@ import {
   type WorkItemSubscribeInput,
   type WorkItemSummary,
   type WorkItemUpdateInput,
+  type WorkItemVerification,
 } from "@t3tools/contracts";
 import type * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -20,6 +24,7 @@ import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
+import { threadRuntimeIsActive, type EnvironmentThreadShell } from "./models.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { subscribeDynamic } from "../rpc/client.ts";
 import {
@@ -611,5 +616,152 @@ export function createMergedWorkItemListAtoms<E>(
         }
       }
     },
+  };
+}
+
+/** What task rows need from the thread working on a task: a name, and whether it is running now. */
+export interface WorkItemThreadRef {
+  readonly id: ThreadId;
+  readonly title: string;
+  readonly projectId: ProjectId;
+  readonly running: boolean;
+}
+
+export function workItemThreadRefFromShell(
+  shell: Pick<EnvironmentThreadShell, "id" | "title" | "projectId" | "runtime">,
+): WorkItemThreadRef {
+  return {
+    id: shell.id,
+    title: shell.title,
+    projectId: shell.projectId,
+    running: threadRuntimeIsActive(shell.runtime),
+  };
+}
+
+function sameThreadRefs(
+  left: ReadonlyArray<WorkItemThreadRef>,
+  right: ReadonlyArray<WorkItemThreadRef>,
+): boolean {
+  if (left.length !== right.length) return false;
+  return left.every((ref, index) => {
+    const other = right[index];
+    return (
+      other !== undefined &&
+      ref.id === other.id &&
+      ref.title === other.title &&
+      ref.projectId === other.projectId &&
+      ref.running === other.running
+    );
+  });
+}
+
+/**
+ * Thread refs for just the threads a task list names, so a thread-scoped list reads a few shells
+ * instead of every shell, and re-renders only when a name or running state changes.
+ */
+export function createWorkItemThreadRefsAtoms(
+  quietThreadShellAtom: (ref: ScopedThreadRef) => Atom.Atom<EnvironmentThreadShell | null>,
+) {
+  const empty = Atom.make<ReadonlyArray<WorkItemThreadRef>>([]).pipe(
+    Atom.withLabel("work-items:thread-refs:empty"),
+  );
+  const family = Atom.family((key: string) => {
+    let previous: ReadonlyArray<WorkItemThreadRef> = [];
+    return Atom.make((get) => {
+      const [environmentId, threadIds] = JSON.parse(key) as [EnvironmentId, Array<ThreadId>];
+      const next: Array<WorkItemThreadRef> = [];
+      for (const threadId of threadIds) {
+        const shell = get(quietThreadShellAtom({ environmentId, threadId }));
+        if (shell !== null) next.push(workItemThreadRefFromShell(shell));
+      }
+      if (sameThreadRefs(previous, next)) return previous;
+      previous = next;
+      return next;
+    }).pipe(Atom.withLabel(`work-items:thread-refs:${key}`));
+  });
+  return (environmentId: EnvironmentId, threadIds: Iterable<ThreadId>) => {
+    const ids = [...new Set(threadIds)].sort();
+    return ids.length === 0 ? empty : family(JSON.stringify([environmentId, ids]));
+  };
+}
+
+/** Threads named as a task's working thread, for resolving titles and running state. */
+export function collectActiveWorkItemThreadIds(
+  items: ReadonlyArray<Pick<WorkItemSummary, "status" | "activeThreadId">>,
+): Array<ThreadId> {
+  const ids: Array<ThreadId> = [];
+  for (const item of items) {
+    if (item.status === "in_progress" && item.activeThreadId !== null)
+      ids.push(item.activeThreadId);
+  }
+  return ids;
+}
+
+export interface WorkItemDetailView {
+  readonly verifications: ReadonlyArray<WorkItemVerification>;
+  readonly isPending: boolean;
+  readonly error: string | null;
+  /** The live feed shows a newer revision or review than this detail; refetch it. */
+  readonly stale: boolean;
+}
+
+const EMPTY_VERIFICATIONS: ReadonlyArray<WorkItemVerification> = [];
+
+export function workItemDetailView<E>(
+  result: AsyncResult.AsyncResult<WorkItemGetResult, E>,
+  summary: Pick<WorkItemSummary, "revision" | "review"> | undefined,
+  formatError: (cause: Cause.Cause<E>) => string,
+): WorkItemDetailView {
+  const value = Option.getOrUndefined(AsyncResult.value(result));
+  const item = value?.item;
+  return {
+    verifications: item?.verifications ?? EMPTY_VERIFICATIONS,
+    isPending: result._tag === "Initial" || (result.waiting && item === undefined),
+    error: result._tag === "Failure" ? formatError(result.cause) : null,
+    stale:
+      item !== undefined &&
+      summary !== undefined &&
+      !result.waiting &&
+      (summary.revision > item.revision ||
+        (summary.revision === item.revision &&
+          (summary.review?.at ?? null) !== (item.review?.at ?? null))),
+  };
+}
+
+const NO_WORK_ITEM_DETAIL_ATOM = Atom.make(AsyncResult.initial<WorkItemGetResult, unknown>()).pipe(
+  Atom.withLabel("work-items:detail:none"),
+);
+
+/**
+ * Builds the `useWorkItemDetail` hook both apps use. The React hooks are passed in so this package
+ * stays free of React; each app supplies its own atom registry and error formatter.
+ */
+export function createUseWorkItemDetail<R, E>(options: {
+  readonly workItemEnvironment: ReturnType<typeof createWorkItemEnvironmentAtoms<R, E>>;
+  readonly formatError: (cause: Cause.Cause<unknown>) => string;
+  readonly registry: Pick<AtomRegistry.AtomRegistry, "refresh">;
+  readonly useAtomValue: <A>(atom: Atom.Atom<A>) => A;
+  readonly useEffect: (effect: () => void, deps: ReadonlyArray<unknown>) => void;
+}) {
+  const { workItemEnvironment, formatError, registry, useAtomValue, useEffect } = options;
+  /** Detail (verification history) of one task, refetched when its live summary moves past it. */
+  return function useWorkItemDetail(
+    target: { readonly environmentId: EnvironmentId; readonly id: WorkItemId } | null,
+    summary: WorkItemSummary | undefined,
+  ): WorkItemDetailView | null {
+    const atom: Atom.Atom<AsyncResult.AsyncResult<WorkItemGetResult, unknown>> =
+      target === null
+        ? NO_WORK_ITEM_DETAIL_ATOM
+        : workItemEnvironment.detail({
+            environmentId: target.environmentId,
+            input: { id: target.id },
+          });
+    const result = useAtomValue(atom);
+    const view = workItemDetailView(result, summary, formatError);
+    // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refetch server detail once the live feed shows a newer revision or review for the open task
+    useEffect(() => {
+      if (target !== null && view.stale) registry.refresh(atom);
+    }, [atom, target, view.stale]);
+    return target === null ? null : view;
   };
 }

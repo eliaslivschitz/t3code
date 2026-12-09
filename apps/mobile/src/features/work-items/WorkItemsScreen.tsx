@@ -1,17 +1,18 @@
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
+import { workItemThreadRefFromShell } from "@t3tools/client-runtime/state/work-items";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   EnvironmentId,
+  ThreadId,
   WorkItemId,
-  type ThreadId,
   type WorkItemSummary,
 } from "@t3tools/contracts";
 import workItemsHtml from "@t3tools/mobile-work-items";
 import type {
   WorkItemsEnvironmentInput,
+  WorkItemsExpandedRef,
   WorkItemsProjectRef,
-  WorkItemsRestoreDraft,
   WorkItemsThreadRef,
   WorkItemsUndoState,
 } from "@t3tools/work-items-dom";
@@ -28,6 +29,7 @@ import { formatEnvironmentQueryError } from "../../state/query";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
+  useWorkItemDetail,
   useWorkItemList,
   workItemEnvironment,
   type WorkItemListTarget,
@@ -37,6 +39,7 @@ import { useCompactWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceT
 import { useWorkspaceTabControls } from "../layout/workspace/WorkspaceTabsContext";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
+import { useOpenThread } from "../threads/thread-inspector-navigation";
 import {
   isWorkItemsPageUrl,
   parseWorkItemsPageAction,
@@ -89,19 +92,18 @@ export function WorkItemsScreen() {
   }
 
   const list = useWorkItemList(targets);
-  const createTask = useAtomCommand(workItemEnvironment.create, "create task");
   const updateTask = useAtomCommand(workItemEnvironment.update, "update task");
   const removeTask = useAtomCommand(workItemEnvironment.remove, "delete task");
   const restoreTask = useAtomCommand(workItemEnvironment.restore, "restore task");
 
   const [actionError, setActionError] = useState<string | null>(null);
   const [lastDeleted, setLastDeleted] = useState<WorkItemsUndoState | null>(null);
-  const [restoreDraft, setRestoreDraft] = useState<WorkItemsRestoreDraft | null>(null);
+  const [expanded, setExpanded] = useState<WorkItemsExpandedRef | null>(null);
+  const openThread = useOpenThread();
   const [generation, setGeneration] = useState(0);
 
   const webViewRef = useRef<WebView<object>>(null);
   const documentReady = useRef(false);
-  const restoreSeqRef = useRef(0);
 
   const labelByEnvironment = new Map<EnvironmentId, string>();
   for (const env of workspaceEnvironments) {
@@ -117,9 +119,16 @@ export function WorkItemsScreen() {
       if (item.home._tag === "thread") {
         threadIds.add(item.home.threadId);
       }
+      if (item.activeThreadId !== null) threadIds.add(item.activeThreadId);
     }
     referencedThreadsByEnvironment.set(environmentId, threadIds);
   }
+  const expandedSummary =
+    expanded === null
+      ? undefined
+      : itemsByEnvironment.get(expanded.environmentId)?.find((item) => item.id === expanded.id);
+  const visibleExpanded = expandedSummary === undefined ? null : expanded;
+  const expandedDetail = useWorkItemDetail(visibleExpanded, expandedSummary);
 
   const projectsByEnvironment = new Map<EnvironmentId, Array<WorkItemsProjectRef>>();
   for (const project of projects) {
@@ -134,11 +143,7 @@ export function WorkItemsScreen() {
   for (const thread of threadShells) {
     if (!referencedThreadsByEnvironment.get(thread.environmentId)?.has(thread.id)) continue;
     const bucket = threadsByEnvironment.get(thread.environmentId);
-    const ref: WorkItemsThreadRef = {
-      id: thread.id,
-      title: thread.title,
-      projectId: thread.projectId,
-    };
+    const ref: WorkItemsThreadRef = workItemThreadRefFromShell(thread);
     if (bucket) bucket.push(ref);
     else threadsByEnvironment.set(thread.environmentId, [ref]);
   }
@@ -175,7 +180,8 @@ export function WorkItemsScreen() {
       totalCount: list.totalCount,
       actionError,
       lastDeleted,
-      restoreDraft,
+      expanded: visibleExpanded,
+      expandedDetail,
     },
     theme,
     fontSize: appearance.baseFontSize,
@@ -197,11 +203,6 @@ export function WorkItemsScreen() {
     setGeneration((current) => current + 1);
   };
 
-  const restoreDraftTitle = (title: string) => {
-    restoreSeqRef.current += 1;
-    setRestoreDraft({ id: restoreSeqRef.current, title });
-  };
-
   const handleAction = (action: WorkItemsPageAction) => {
     switch (action.kind) {
       case "ready":
@@ -216,29 +217,21 @@ export function WorkItemsScreen() {
       case "dismissActionError":
         setActionError(null);
         return;
-      case "create": {
-        const environmentId = EnvironmentId.make(action.environmentId);
-        if (!writableIds.has(environmentId)) {
-          setActionError(READ_ONLY_ERROR_MESSAGE);
-          restoreDraftTitle(action.title);
-          return;
-        }
-        setActionError(null);
-        void createTask({
-          environmentId,
-          input: {
-            title: action.title,
-            home: action.home,
-            creationSource: "mobile",
-          },
-        }).then((result) => {
-          if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-            setActionError(formatEnvironmentQueryError(result.cause));
-            restoreDraftTitle(action.title);
-          }
+      case "collapse":
+        setExpanded(null);
+        return;
+      case "expand":
+        setExpanded({
+          environmentId: EnvironmentId.make(action.environmentId),
+          id: WorkItemId.make(action.id),
         });
         return;
-      }
+      case "openThread":
+        openThread({
+          environmentId: EnvironmentId.make(action.environmentId),
+          threadId: ThreadId.make(action.threadId),
+        });
+        return;
       case "toggle": {
         const environmentId = EnvironmentId.make(action.environmentId);
         if (!writableIds.has(environmentId)) {

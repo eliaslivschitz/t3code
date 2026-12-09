@@ -1,9 +1,12 @@
 import {
+  type DecisionEngineDecideInput,
+  type DecisionEngineDecideResult,
   IsoDateTime,
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
   ProjectId,
   ThreadId,
+  WORK_ITEM_CLAIM_MAX_LENGTH,
   type WorkItemCreateInput,
   type WorkItemDeleteInput,
   type WorkItemDeleteResult,
@@ -29,6 +32,9 @@ import {
   type WorkItemSubscribeScope,
   type WorkItemSummary,
   type WorkItemUpdateInput,
+  type WorkItemVerification,
+  type WorkItemVerificationGap,
+  type WorkItemVerificationVerdict,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -37,7 +43,9 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Duration from "effect/Duration";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
@@ -47,7 +55,18 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
+import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
+import { makeTaskDecisionsEnabled } from "./taskDecisions.ts";
 import { scratchFolderRoot } from "../project/scratchFolderRoot.ts";
+import {
+  buildCompletionRequest,
+  buildDuplicateRequest,
+  judgeCompletion,
+  MAX_DUPLICATE_CANDIDATES,
+  MAX_JUDGE_USER_MESSAGES,
+  pickDuplicate,
+  usableDuplicateCandidates,
+} from "./workItemJudge.ts";
 import {
   computeWorkItemScopeDelta,
   isClosedWorkItemStatus,
@@ -61,6 +80,36 @@ import {
 
 export interface WorkItemServiceCreateInput extends Omit<WorkItemCreateInput, "creationSource"> {
   readonly origin?: WorkItemOrigin | undefined;
+  /** Thread acting on the task (MCP call from a thread); becomes `activeThreadId` when in_progress. */
+  readonly actingThreadId?: ThreadId | undefined;
+}
+
+export interface WorkItemServiceUpdateInput extends WorkItemUpdateInput {
+  /** Thread acting on the task (MCP call from a thread); becomes `activeThreadId` when set in_progress. */
+  readonly actingThreadId?: ThreadId | undefined;
+}
+
+export interface WorkItemStartFromThreadInput {
+  readonly ids: ReadonlyArray<WorkItemId>;
+  readonly threadId: ThreadId;
+}
+
+export interface WorkItemSubmitCompletionInput {
+  readonly id: WorkItemId;
+  readonly claim: string;
+  readonly threadId: ThreadId | null;
+}
+
+export interface WorkItemSubmitCompletionResult {
+  readonly verdict: WorkItemVerificationVerdict;
+  readonly gap: WorkItemVerificationGap | null;
+  readonly item: WorkItemDetail;
+}
+
+export interface WorkItemCreateDedupedResult {
+  readonly item: WorkItemDetail;
+  /** True when an existing open task covered the same work and nothing was created. */
+  readonly duplicate: boolean;
 }
 
 export interface WorkItemListInput {
@@ -100,6 +149,10 @@ const BROADCAST_UPSERT_CHUNK_SIZE = 100;
 export const WORK_ITEM_SUBSCRIBE_SNAPSHOT_LIMIT = 1_000;
 /** Per-snapshot JSON byte cap so large environments never send unbounded payloads on subscribe. */
 export const WORK_ITEM_SUBSCRIBE_SNAPSHOT_MAX_BYTES = 128 * 1024;
+const MAX_DETAIL_VERIFICATIONS = 20;
+const OPEN_FOR_THREAD_LIMIT = 50;
+const COMPLETION_JUDGE_TIMEOUT_MS = 15_000;
+const DUPLICATE_JUDGE_TIMEOUT_MS = 10_000;
 
 interface PendingWorkItemBatch {
   readonly seq: number;
@@ -139,11 +192,28 @@ interface WorkItemDbRow {
   readonly created_at: string;
   readonly updated_at: string;
   readonly completed_at: string | null;
+  readonly active_thread_id: string | null;
+  readonly review_verdict: string | null;
+  readonly review_gap: string | null;
+  readonly review_at: string | null;
   readonly candidate_project_id: string | null;
   readonly candidate_project_workspace_root: string | null;
   readonly candidate_project_deleted_at: string | null;
   readonly children_total: number;
   readonly children_closed: number;
+}
+
+interface WorkItemVerificationDbRow {
+  readonly id: string;
+  readonly work_item_id: string;
+  readonly verdict: string;
+  readonly gap: string | null;
+  readonly claim: string;
+  readonly probability: number | null;
+  readonly engine: string | null;
+  readonly model: string | null;
+  readonly thread_id: string | null;
+  readonly created_at: string;
 }
 
 const isWorkItemDomainError = Schema.is(WorkItemError);
@@ -214,8 +284,24 @@ export class WorkItemService extends Context.Service<
     readonly get: (input: WorkItemGetInput) => Effect.Effect<WorkItemGetResult, WorkItemError>;
     readonly list: (input?: WorkItemListInput) => Effect.Effect<WorkItemListResult, WorkItemError>;
     readonly update: (
-      input: WorkItemUpdateInput,
+      input: WorkItemServiceUpdateInput,
     ) => Effect.Effect<WorkItemMutationResult, WorkItemError>;
+    /** todo → in_progress and claims each task for the thread; closed tasks and unknown ids are skipped. */
+    readonly startFromThread: (
+      input: WorkItemStartFromThreadInput,
+    ) => Effect.Effect<void, WorkItemError>;
+    /** Open tasks homed in or created from the thread, in_progress first (max 50). */
+    readonly listOpenForThread: (
+      threadId: ThreadId,
+    ) => Effect.Effect<ReadonlyArray<WorkItemSummary>, WorkItemError>;
+    /** Agent completion claim judged by the clean-context Decision Engine; only `accepted` closes it. */
+    readonly submitCompletion: (
+      input: WorkItemSubmitCompletionInput,
+    ) => Effect.Effect<WorkItemSubmitCompletionResult, WorkItemError>;
+    /** Agent create that returns an existing open task instead when the judge calls it a duplicate. */
+    readonly createDeduped: (
+      input: WorkItemServiceCreateInput,
+    ) => Effect.Effect<WorkItemCreateDedupedResult, WorkItemError>;
     readonly delete: (
       input: WorkItemDeleteInput,
     ) => Effect.Effect<WorkItemDeleteResult, WorkItemError>;
@@ -241,6 +327,11 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const random = yield* SecureRandom.SecureRandom;
   const platform = yield* HostProcess.Platform;
+  // Optional so hosts and tests without the judge still build; every judge path falls back safely.
+  const decisionEngine = Option.getOrUndefined(
+    yield* Effect.serviceOption(DecisionEngine.DecisionEngine),
+  );
+  const taskDecisionsEnabled = yield* makeTaskDecisionsEnabled;
   // Unbounded (never sliding) so scoped subscribers never drop a remove/upsert transition.
   const pendingBatches = yield* Queue.unbounded<PendingWorkItemBatch>();
   const changes = yield* PubSub.unbounded<WorkItemChangeBatch>();
@@ -351,13 +442,110 @@ const make = Effect.gen(function* () {
       createdAt: IsoDateTime.make(row.created_at),
       updatedAt: IsoDateTime.make(row.updated_at),
       completedAt: row.completed_at === null ? null : IsoDateTime.make(row.completed_at),
+      activeThreadId: row.active_thread_id === null ? null : ThreadId.make(row.active_thread_id),
+      review:
+        row.review_verdict === null || row.review_at === null
+          ? null
+          : {
+              verdict: row.review_verdict as WorkItemVerificationVerdict,
+              gap: row.review_gap as WorkItemVerificationGap | null,
+              at: IsoDateTime.make(row.review_at),
+            },
     };
   };
 
-  const rowToDetail = (row: WorkItemDbRow, scratchKeys: ReadonlySet<string>): WorkItemDetail => ({
+  const rowToDetail = (
+    row: WorkItemDbRow,
+    scratchKeys: ReadonlySet<string>,
+    verifications: ReadonlyArray<WorkItemVerification> = [],
+  ): WorkItemDetail => ({
     ...rowToSummary(row, scratchKeys),
     notes: row.notes,
+    verifications,
   });
+
+  const queryVerifications = Effect.fnUntraced(function* (ids: ReadonlyArray<WorkItemId>) {
+    const byItem = new Map<WorkItemId, Array<WorkItemVerification>>();
+    if (ids.length === 0) return byItem;
+    const rows = yield* sql<WorkItemVerificationDbRow>`
+      SELECT id, work_item_id, verdict, gap, claim, probability, engine, model, thread_id, created_at
+      FROM (
+        SELECT
+          v.*,
+          ROW_NUMBER() OVER (
+            PARTITION BY v.work_item_id ORDER BY v.created_at DESC, v.rowid DESC
+          ) AS rank
+        FROM work_item_verifications v
+        WHERE v.work_item_id IN ${sql.in(ids)}
+      )
+      WHERE rank <= ${MAX_DETAIL_VERIFICATIONS}
+      ORDER BY work_item_id, rank
+    `;
+    for (const row of rows) {
+      const itemId = WorkItemId.make(row.work_item_id);
+      const list = byItem.get(itemId) ?? [];
+      list.push({
+        id: row.id,
+        verdict: row.verdict as WorkItemVerificationVerdict,
+        gap: row.gap as WorkItemVerificationGap | null,
+        claim: row.claim,
+        probability: row.probability,
+        engine: row.engine,
+        model: row.model,
+        threadId: row.thread_id === null ? null : ThreadId.make(row.thread_id),
+        createdAt: IsoDateTime.make(row.created_at),
+      });
+      byItem.set(itemId, list);
+    }
+    return byItem;
+  });
+
+  const insertVerificationInTx = (workItemId: WorkItemId, verification: WorkItemVerification) =>
+    sql`
+      INSERT OR IGNORE INTO work_item_verifications (
+        id, work_item_id, verdict, gap, claim, probability, engine, model, thread_id, created_at
+      )
+      VALUES (
+        ${verification.id},
+        ${workItemId},
+        ${verification.verdict},
+        ${verification.gap},
+        ${verification.claim},
+        ${verification.probability},
+        ${verification.engine},
+        ${verification.model},
+        ${verification.threadId},
+        ${verification.createdAt}
+      )
+    `;
+
+  // Any judge failure (not configured, timeout, bad answer) yields undefined; callers fall back.
+  const decideSafely = (request: DecisionEngineDecideInput, timeoutMs: number, purpose: string) =>
+    decisionEngine === undefined
+      ? Effect.undefined
+      : Effect.flatMap(taskDecisionsEnabled, (enabled) =>
+          enabled ? decideWith(decisionEngine, request, timeoutMs, purpose) : Effect.undefined,
+        );
+  const decideWith = (
+    engine: DecisionEngine.DecisionEngineShape,
+    request: DecisionEngineDecideInput,
+    timeoutMs: number,
+    purpose: string,
+  ) =>
+    engine.decide(request).pipe(
+      Effect.timeout(Duration.millis(timeoutMs)),
+      Effect.map((decision): DecisionEngineDecideResult | undefined => decision),
+      Effect.catch((error) =>
+        Effect.logWarning("Work item judge unavailable", {
+          purpose,
+          error: error._tag,
+          ...("reason" in error && error.reason !== undefined ? { reason: error.reason } : {}),
+        }).pipe(Effect.as(undefined)),
+      ),
+      Effect.catchDefect((defect) =>
+        Effect.logWarning("Work item judge failed", { purpose, defect }).pipe(Effect.as(undefined)),
+      ),
+    );
 
   const resolveListHomeLabel = (
     summary: Pick<WorkItemSummary, "home">,
@@ -386,6 +574,10 @@ const make = Effect.gen(function* () {
     w.created_at,
     w.updated_at,
     w.completed_at,
+    w.active_thread_id,
+    w.review_verdict,
+    w.review_gap,
+    w.review_at,
     COALESCE(w.home_project_id, t.project_id) AS candidate_project_id,
     p.workspace_root AS candidate_project_workspace_root,
     p.deleted_at AS candidate_project_deleted_at
@@ -412,7 +604,8 @@ const make = Effect.gen(function* () {
     const row = rows[0];
     if (row === undefined) return undefined;
     const scratchKeys = yield* readScratchKeys();
-    return rowToDetail(row, scratchKeys);
+    const verifications = yield* queryVerifications([id]);
+    return rowToDetail(row, scratchKeys, verifications.get(id));
   });
 
   const fetchSummaryRowsByIds = Effect.fnUntraced(function* (ids: ReadonlyArray<WorkItemId>) {
@@ -1061,7 +1254,8 @@ const make = Effect.gen(function* () {
               created_at,
               updated_at,
               updated_seq,
-              completed_at
+              completed_at,
+              active_thread_id
             )
             VALUES (
               ${generatedId},
@@ -1080,7 +1274,8 @@ const make = Effect.gen(function* () {
               ${nowIso},
               ${nowIso},
               ${writeSeqValue},
-              ${completedAt}
+              ${completedAt},
+              ${status === "in_progress" ? (input.actingThreadId ?? null) : null}
             )
           `;
 
@@ -1495,11 +1690,18 @@ const make = Effect.gen(function* () {
             previousCompletedAt: existing.completedAt,
             nowIso,
           });
+          const nextActiveThreadId =
+            nextStatus !== "in_progress"
+              ? null
+              : input.status === "in_progress" && input.actingThreadId !== undefined
+                ? input.actingThreadId
+                : existing.activeThreadId;
           if (
             nextTitle === existing.title &&
             nextNotes === existing.notes &&
             nextStatus === existing.status &&
             nextCompletedAt === existing.completedAt &&
+            nextActiveThreadId === existing.activeThreadId &&
             homesEqual(nextHome, existing.home) &&
             !parentChanged &&
             nextSortKey === existing.sortKey &&
@@ -1513,6 +1715,9 @@ const make = Effect.gen(function* () {
           }
 
           const homeColumns = encodeHomeColumns(nextHome);
+          // A review describes one claim on one stretch of work; any status change ends it,
+          // so a reopened task can't resurface an old "awaiting your confirmation".
+          const clearReview = nextStatus !== existing.status;
 
           const updateSeq = nextWriteSeq();
           yield* sql`
@@ -1529,7 +1734,11 @@ const make = Effect.gen(function* () {
               revision = revision + 1,
               updated_at = ${nowIso},
               updated_seq = ${updateSeq},
-              completed_at = ${nextCompletedAt}
+              completed_at = ${nextCompletedAt},
+              active_thread_id = ${nextActiveThreadId},
+              review_verdict = CASE WHEN ${clearReview ? 1 : 0} = 1 THEN NULL ELSE review_verdict END,
+              review_gap = CASE WHEN ${clearReview ? 1 : 0} = 1 THEN NULL ELSE review_gap END,
+              review_at = CASE WHEN ${clearReview ? 1 : 0} = 1 THEN NULL ELSE review_at END
             WHERE id = ${input.id}
           `;
 
@@ -1644,7 +1853,12 @@ const make = Effect.gen(function* () {
             ORDER BY s.depth ASC, w.sort_key ASC, w.id ASC
           `;
           const scratchKeys = yield* readScratchKeys();
-          const removedItems = subtreeRows.map((row) => rowToDetail(row, scratchKeys));
+          const verifications = yield* queryVerifications(
+            subtreeRows.map((row) => WorkItemId.make(row.id)),
+          );
+          const removedItems = subtreeRows.map((row) =>
+            rowToDetail(row, scratchKeys, verifications.get(WorkItemId.make(row.id))),
+          );
           const removedIds = removedItems.map((item) => item.id);
           yield* sql`DELETE FROM work_items WHERE id = ${input.id}`;
           const parentId = target.parent_id === null ? null : WorkItemId.make(target.parent_id);
@@ -1795,7 +2009,11 @@ const make = Effect.gen(function* () {
                 created_at,
                 updated_at,
                 updated_seq,
-                completed_at
+                completed_at,
+                active_thread_id,
+                review_verdict,
+                review_gap,
+                review_at
               )
               VALUES (
                 ${entry.id},
@@ -1814,9 +2032,16 @@ const make = Effect.gen(function* () {
                 ${entry.createdAt},
                 ${entry.updatedAt},
                 ${writeSeqValue},
-                ${completedAt}
+                ${completedAt},
+                ${entry.status === "in_progress" ? entry.activeThreadId : null},
+                ${entry.review?.verdict ?? null},
+                ${entry.review?.gap ?? null},
+                ${entry.review?.at ?? null}
               )
             `;
+            for (const verification of entry.verifications) {
+              yield* insertVerificationInTx(entry.id, verification);
+            }
             restoredIds.push(entry.id);
             changedIds.add(entry.id);
             if (resolvedParentId !== null) {
@@ -2185,11 +2410,286 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  const startFromThread: WorkItemService["Service"]["startFromThread"] = Effect.fn(
+    "WorkItemService.startFromThread",
+  )(
+    function* (input) {
+      const ids = [...new Set(input.ids)];
+      if (ids.length === 0) return;
+      const nowIso = DateTime.formatIso(yield* DateTime.now);
+      yield* commitAndPublish(
+        Effect.gen(function* () {
+          const rows = yield* sql<{
+            readonly id: string;
+            readonly status: string;
+            readonly active_thread_id: string | null;
+          }>`
+            SELECT id, status, active_thread_id
+            FROM work_items
+            WHERE id IN ${sql.in(ids)}
+          `;
+          const changedIds: Array<WorkItemId> = [];
+          for (const row of rows) {
+            const claims =
+              row.status === "todo" ||
+              (row.status === "in_progress" && row.active_thread_id !== input.threadId);
+            if (!claims) continue;
+            const seq = nextWriteSeq();
+            yield* sql`
+              UPDATE work_items
+              SET
+                status = 'in_progress',
+                active_thread_id = ${input.threadId},
+                revision = revision + 1,
+                updated_at = ${nowIso},
+                updated_seq = ${seq}
+              WHERE id = ${row.id}
+            `;
+            changedIds.push(WorkItemId.make(row.id));
+          }
+          return { result: undefined, changedIds, removedIds: [] as ReadonlyArray<WorkItemId> };
+        }),
+      );
+    },
+    Effect.mapError(mapOperationError("update")),
+  );
+
+  const listOpenForThread: WorkItemService["Service"]["listOpenForThread"] = Effect.fn(
+    "WorkItemService.listOpenForThread",
+  )(
+    function* (threadId) {
+      const rows = yield* sql<{ readonly id: string }>`
+        SELECT id
+        FROM work_items
+        WHERE (home_thread_id = ${threadId} OR origin_thread_id = ${threadId})
+          AND status IN ('todo', 'in_progress')
+        ORDER BY
+          CASE WHEN status = 'in_progress' THEN 0 ELSE 1 END ASC,
+          created_at ASC,
+          id ASC
+        LIMIT ${OPEN_FOR_THREAD_LIMIT}
+      `.pipe(NodeSqliteClient.readOnly);
+      const ids = rows.map((row) => WorkItemId.make(row.id));
+      const byId = yield* fetchSummariesByIds(ids);
+      return ids.flatMap((id) => {
+        const summary = byId.get(id);
+        return summary === undefined ? [] : [summary];
+      });
+    },
+    Effect.mapError(mapOperationError("list")),
+  );
+
+  const readRecentUserMessages = (threadId: ThreadId) =>
+    sql<{ readonly text: unknown }>`
+      SELECT json_extract(payload_json, '$.text') AS text
+      FROM orchestration_v2_projection_messages
+      WHERE thread_id = ${threadId}
+        AND role = 'user'
+        AND json_valid(payload_json)
+      ORDER BY created_at DESC, message_id DESC
+      LIMIT ${MAX_JUDGE_USER_MESSAGES}
+    `.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.map((rows) =>
+        rows
+          .flatMap((row) =>
+            typeof row.text === "string" && row.text.trim().length > 0 ? [row.text] : [],
+          )
+          .reverse(),
+      ),
+      Effect.orElseSucceed((): ReadonlyArray<string> => []),
+    );
+
+  const submitCompletion: WorkItemService["Service"]["submitCompletion"] = Effect.fn(
+    "WorkItemService.submitCompletion",
+  )(
+    function* (input) {
+      const existing = yield* queryDetailById(input.id).pipe(NodeSqliteClient.readOnly);
+      if (existing === undefined) {
+        return yield* new WorkItemNotFoundError({ id: input.id });
+      }
+      if (existing.status === "done") {
+        return { verdict: "accepted" as const, gap: null, item: existing };
+      }
+      if (existing.status === "canceled") {
+        return { verdict: "rejected" as const, gap: null, item: existing };
+      }
+      const claim = input.claim.trim().slice(0, WORK_ITEM_CLAIM_MAX_LENGTH);
+      const userMessages =
+        input.threadId === null ? [] : yield* readRecentUserMessages(input.threadId);
+      const decision = yield* decideSafely(
+        buildCompletionRequest({
+          title: existing.title,
+          notes: existing.notes,
+          userMessages,
+          claim,
+        }),
+        COMPLETION_JUDGE_TIMEOUT_MS,
+        "completion",
+      );
+      const judgement =
+        decision === undefined
+          ? { verdict: "needs_owner" as const, gap: null, probability: null }
+          : judgeCompletion(decision);
+      const verificationId = yield* random.uuidV4();
+      const nowIso = DateTime.formatIso(yield* DateTime.now);
+      const item = yield* commitAndPublish(
+        Effect.gen(function* () {
+          const current = yield* queryDetailById(input.id);
+          if (current === undefined) {
+            return yield* new WorkItemNotFoundError({ id: input.id });
+          }
+          // The owner may have closed it while the judge ran; a closed task stays closed and keeps
+          // its review, so only the history records this late verdict.
+          const closed = isClosedWorkItemStatus(current.status);
+          const nextStatus: WorkItemStatus = closed
+            ? current.status
+            : judgement.verdict === "accepted"
+              ? "done"
+              : "in_progress";
+          const completedAt = resolveWorkItemCompletedAt({
+            previousStatus: current.status,
+            nextStatus,
+            previousCompletedAt: current.completedAt,
+            nowIso,
+          });
+          const activeThreadId =
+            nextStatus !== "in_progress"
+              ? null
+              : current.status === "in_progress"
+                ? (current.activeThreadId ?? input.threadId)
+                : input.threadId;
+          const review = closed
+            ? {
+                verdict: current.review?.verdict ?? null,
+                gap: current.review?.gap ?? null,
+                at: current.review?.at ?? null,
+              }
+            : { verdict: judgement.verdict, gap: judgement.gap, at: nowIso };
+          yield* insertVerificationInTx(input.id, {
+            id: verificationId,
+            verdict: judgement.verdict,
+            gap: judgement.gap,
+            claim,
+            probability: judgement.probability,
+            engine: decision?.engine ?? null,
+            model: decision?.model ?? null,
+            threadId: input.threadId,
+            createdAt: IsoDateTime.make(nowIso),
+          });
+          const seq = nextWriteSeq();
+          yield* sql`
+            UPDATE work_items
+            SET
+              status = ${nextStatus},
+              completed_at = ${completedAt},
+              active_thread_id = ${activeThreadId},
+              review_verdict = ${review.verdict},
+              review_gap = ${review.gap},
+              review_at = ${review.at},
+              revision = revision + 1,
+              updated_at = ${nowIso},
+              updated_seq = ${seq}
+            WHERE id = ${input.id}
+          `;
+          const updated = yield* queryDetailById(input.id);
+          if (updated === undefined) {
+            return yield* new WorkItemNotFoundError({ id: input.id });
+          }
+          const parentCountsChanged =
+            current.parentId !== null &&
+            isClosedWorkItemStatus(current.status) !== isClosedWorkItemStatus(nextStatus);
+          return {
+            result: updated,
+            changedIds: [
+              input.id,
+              ...(parentCountsChanged && current.parentId !== null ? [current.parentId] : []),
+            ],
+            removedIds: [] as ReadonlyArray<WorkItemId>,
+          };
+        }),
+      );
+      // Report what the task ended as, which differs from the judge only if the owner closed it meanwhile.
+      if (item.status === "done") return { verdict: "accepted" as const, gap: null, item };
+      if (item.status === "canceled") return { verdict: "rejected" as const, gap: null, item };
+      return { verdict: judgement.verdict, gap: judgement.gap, item };
+    },
+    (effect, input) => effect.pipe(Effect.mapError(mapOperationError("update", input.id))),
+  );
+
+  const readDuplicateCandidates = Effect.fnUntraced(function* (input: WorkItemServiceCreateInput) {
+    let home = input.home;
+    if (home === undefined && input.parentId != null) {
+      const parentRows = yield* sql<{
+        readonly home_kind: string;
+        readonly home_project_id: string | null;
+        readonly home_thread_id: string | null;
+      }>`
+        SELECT home_kind, home_project_id, home_thread_id
+        FROM work_items
+        WHERE id = ${input.parentId}
+        LIMIT 1
+      `;
+      if (parentRows[0] === undefined) return [];
+      home = decodeHomeRow(parentRows[0]);
+    }
+    const resolvedHome: WorkItemHome = home ?? { _tag: "environment" };
+    const homeCondition =
+      resolvedHome._tag === "thread"
+        ? sql`(home_thread_id = ${resolvedHome.threadId} OR origin_thread_id = ${resolvedHome.threadId})`
+        : resolvedHome._tag === "project"
+          ? sql`(home_kind = 'project' AND home_project_id = ${resolvedHome.projectId})`
+          : sql`home_kind = 'environment'`;
+    const rows = yield* sql<{ readonly id: string; readonly title: string }>`
+      SELECT id, title
+      FROM work_items
+      WHERE ${homeCondition}
+        AND status IN ('todo', 'in_progress')
+      ORDER BY updated_at DESC, updated_seq DESC, id DESC
+      LIMIT ${MAX_DUPLICATE_CANDIDATES}
+    `;
+    return usableDuplicateCandidates(
+      rows.map((row) => ({ id: WorkItemId.make(row.id), title: row.title })),
+    );
+  });
+
+  const createDeduped: WorkItemService["Service"]["createDeduped"] = Effect.fn(
+    "WorkItemService.createDeduped",
+  )(
+    function* (input) {
+      if (decisionEngine !== undefined && input.id === undefined) {
+        const candidates = yield* readDuplicateCandidates(input).pipe(NodeSqliteClient.readOnly);
+        if (candidates.length > 0) {
+          const decision = yield* decideSafely(
+            buildDuplicateRequest({ title: input.title, notes: input.notes ?? "", candidates }),
+            DUPLICATE_JUDGE_TIMEOUT_MS,
+            "duplicate",
+          );
+          const duplicateId =
+            decision === undefined ? undefined : pickDuplicate(decision, candidates);
+          if (duplicateId !== undefined) {
+            const existing = yield* queryDetailById(duplicateId).pipe(NodeSqliteClient.readOnly);
+            if (existing !== undefined && !isClosedWorkItemStatus(existing.status)) {
+              return { item: existing, duplicate: true };
+            }
+          }
+        }
+      }
+      const { item } = yield* create(input);
+      return { item, duplicate: false };
+    },
+    (effect, input) => effect.pipe(Effect.mapError(mapOperationError("create", input.id))),
+  );
+
   return WorkItemService.of({
     create,
+    createDeduped,
     get,
     list,
     update,
+    startFromThread,
+    listOpenForThread,
+    submitCompletion,
     delete: remove,
     restore,
     subscribe,

@@ -1974,6 +1974,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           engine: "jev",
           jevKey: SECRET_REDACTED,
           geminiKey: SECRET_REDACTED,
+          taskTracking: true,
         });
         assert.equal(legacy.sourceControlHosts.bitbucket?.accessToken, SECRET_REDACTED);
         assert.equal(legacy.usageLimitSources[hub]?.managementKey, SECRET_REDACTED);
@@ -2024,6 +2025,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           engine: "jev",
           jevKey: usageReference,
           geminiKey: "literal-decision-fixture",
+          taskTracking: true,
         });
         assert.deepEqual(echoed.easDeviceHosts[0]?.accessToken, easReference);
         assert.deepEqual(echoed.simlockDeviceHosts[0]?.agentToken, simlockReference);

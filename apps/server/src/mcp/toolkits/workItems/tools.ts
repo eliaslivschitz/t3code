@@ -3,6 +3,7 @@ import {
   OrchestratorMcpFailure,
   ProjectId,
   ThreadId,
+  WORK_ITEM_CLAIM_MAX_LENGTH,
   WORK_ITEM_TITLE_MAX_LENGTH,
   WorkItemChildrenCount,
   WorkItemDetail,
@@ -12,6 +13,8 @@ import {
   WorkItemRevision,
   WorkItemStatus,
   WorkItemTitle,
+  WorkItemVerificationGap,
+  WorkItemVerificationVerdict,
 } from "@t3tools/contracts";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as Schema from "effect/Schema";
@@ -59,6 +62,12 @@ const McpWorkItemTitleInput = Schema.String.check(
 ).annotate({
   description: "Single-line task title (max 240 chars).",
 });
+const McpWorkItemSummaryInput = Schema.String.check(
+  Schema.isMinLength(1),
+  Schema.isMaxLength(WORK_ITEM_CLAIM_MAX_LENGTH),
+).annotate({
+  description: "For submit: what you did and how you verified it.",
+});
 const McpProjectIdInput = Schema.String.check(Schema.isMinLength(1)).annotate({
   description: "Filter list to tasks in a project and its threads.",
 });
@@ -87,9 +96,9 @@ const McpWorkItemMutationItem = Schema.Struct({
 
 const WorkItemsTool = Tool.make("t3_work_items", {
   description:
-    "User tasks, to-dos, backlog, and follow-ups across T3 Code (not scheduled tasks or your per-turn coding plan; use built-in todo/plan tools for that). Actions: list (optional scope/home/projectId/status/parentId/limit, default 25; home lists return manual depth-first order, pass parentId null for top-level only; parentId lists return manual child order; cross-list queries return recent open-first order; rows include homeLabel, 1-based sibling position, order/totalCount/truncated), read (by id, returns full metadata and notes), create (title required; defaults home to this thread unless home/parentId set; returns compact row), update (id + title/notes/status/home/parentId/expectedRevision; moving home moves same-home subtasks; pass parentId null to un-nest; returns compact row). No delete; set status to canceled.",
+    "User tasks, to-dos, backlog, and follow-ups across T3 Code (not scheduled tasks or your per-turn coding plan; use built-in todo/plan tools for that). Actions: list (optional scope/home/projectId/status/parentId/limit, default 25; home lists return manual depth-first order, pass parentId null for top-level only; parentId lists return manual child order; cross-list queries return recent open-first order; rows include homeLabel, 1-based sibling position, order/totalCount/truncated), read (by id, returns full metadata and notes), create (title required; defaults home to this thread unless home/parentId set; returns compact row, or an existing duplicate), update (id + title/notes/status/home/parentId/expectedRevision; moving home moves same-home subtasks; pass parentId null to un-nest; returns compact row; you cannot set status done), submit (finished a task: id + summary; a reviewer marks it done or returns verdict and gap so you can continue). No delete; set status to canceled.",
   parameters: Schema.Struct({
-    action: Schema.Literals([...WORK_ITEM_READ_ACTIONS, "create", "update"]),
+    action: Schema.Literals([...WORK_ITEM_READ_ACTIONS, "create", "update", "submit"]),
     id: Schema.optional(McpWorkItemIdInput),
     title: Schema.optional(McpWorkItemTitleInput),
     notes: Schema.optional(WorkItemNotes),
@@ -97,6 +106,7 @@ const WorkItemsTool = Tool.make("t3_work_items", {
     home: Schema.optional(McpWorkItemHomeInput),
     parentId: Schema.optional(McpWorkItemParentIdInput),
     expectedRevision: Schema.optional(WorkItemRevision),
+    summary: Schema.optional(McpWorkItemSummaryInput),
     scope: Schema.optional(McpWorkItemScopeInput),
     projectId: Schema.optional(McpProjectIdInput),
     limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 }))),
@@ -107,6 +117,11 @@ const WorkItemsTool = Tool.make("t3_work_items", {
     totalCount: Schema.optional(NonNegativeInt),
     truncated: Schema.optional(Schema.Boolean),
     order: Schema.optional(Schema.Literals(["manual", "recent"])),
+    verdict: Schema.optional(WorkItemVerificationVerdict),
+    gap: Schema.optional(Schema.NullOr(WorkItemVerificationGap)),
+    created: Schema.optional(Schema.Boolean),
+    duplicateOf: Schema.optional(WorkItemId),
+    next: Schema.optional(Schema.String),
   }),
   failure: OrchestratorMcpFailure,
   failureMode: "return" as const,

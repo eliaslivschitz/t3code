@@ -1,8 +1,9 @@
-import { ProjectId, ThreadId, type WorkItemHome, type WorkItemStatus } from "@t3tools/contracts";
+import type { WorkItemStatus } from "@t3tools/contracts";
 import type { HtmlRenderTheme } from "@t3tools/shared/htmlRender";
 import type {
+  WorkItemsDetailState,
   WorkItemsEnvironmentInput,
-  WorkItemsRestoreDraft,
+  WorkItemsExpandedRef,
   WorkItemsUndoState,
 } from "@t3tools/work-items-dom";
 
@@ -22,7 +23,8 @@ export interface WorkItemsPagePayload {
   readonly totalCount: number;
   readonly actionError: string | null;
   readonly lastDeleted: WorkItemsUndoState | null;
-  readonly restoreDraft: WorkItemsRestoreDraft | null;
+  readonly expanded: WorkItemsExpandedRef | null;
+  readonly expandedDetail: WorkItemsDetailState | null;
 }
 
 export interface WorkItemsPageState {
@@ -39,19 +41,16 @@ export type WorkItemsPageAction =
   | { readonly kind: "dismissUndo" }
   | { readonly kind: "dismissActionError" }
   | {
-      readonly kind: "create";
-      readonly environmentId: string;
-      readonly title: string;
-      readonly home: WorkItemHome;
-    }
-  | {
       readonly kind: "toggle";
       readonly environmentId: string;
       readonly id: string;
       readonly status: WorkItemStatus;
     }
   | { readonly kind: "delete"; readonly environmentId: string; readonly id: string }
-  | { readonly kind: "restore"; readonly environmentId: string; readonly id: string };
+  | { readonly kind: "restore"; readonly environmentId: string; readonly id: string }
+  | { readonly kind: "expand"; readonly environmentId: string; readonly id: string }
+  | { readonly kind: "collapse" }
+  | { readonly kind: "openThread"; readonly environmentId: string; readonly threadId: string };
 
 const VALID_STATUSES: ReadonlySet<string> = new Set<WorkItemStatus>([
   "todo",
@@ -62,26 +61,6 @@ const VALID_STATUSES: ReadonlySet<string> = new Set<WorkItemStatus>([
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.length > 0;
-}
-
-function parseWorkItemHome(value: unknown): WorkItemHome | null {
-  if (typeof value !== "object" || value === null || !("_tag" in value)) return null;
-  switch (value._tag) {
-    case "environment":
-      return { _tag: "environment" };
-    case "project": {
-      const candidate = value as { projectId?: unknown };
-      if (!isNonEmptyString(candidate.projectId)) return null;
-      return { _tag: "project", projectId: ProjectId.make(candidate.projectId) };
-    }
-    case "thread": {
-      const candidate = value as { threadId?: unknown };
-      if (!isNonEmptyString(candidate.threadId)) return null;
-      return { _tag: "thread", threadId: ThreadId.make(candidate.threadId) };
-    }
-    default:
-      return null;
-  }
 }
 
 export function parseWorkItemsPageAction(raw: string): WorkItemsPageAction | null {
@@ -98,23 +77,8 @@ export function parseWorkItemsPageAction(raw: string): WorkItemsPageAction | nul
     case "retry":
     case "dismissUndo":
     case "dismissActionError":
+    case "collapse":
       return { kind: record.kind };
-    case "create": {
-      const home = parseWorkItemHome(record.home);
-      if (
-        !isNonEmptyString(record.environmentId) ||
-        !isNonEmptyString(record.title) ||
-        home === null
-      ) {
-        return null;
-      }
-      return {
-        kind: "create",
-        environmentId: record.environmentId,
-        title: record.title,
-        home,
-      };
-    }
     case "toggle":
       if (
         !isNonEmptyString(record.environmentId) ||
@@ -130,8 +94,18 @@ export function parseWorkItemsPageAction(raw: string): WorkItemsPageAction | nul
         id: record.id,
         status: record.status as WorkItemStatus,
       };
+    case "openThread":
+      if (!isNonEmptyString(record.environmentId) || !isNonEmptyString(record.threadId)) {
+        return null;
+      }
+      return {
+        kind: "openThread",
+        environmentId: record.environmentId,
+        threadId: record.threadId,
+      };
     case "delete":
     case "restore":
+    case "expand":
       if (!isNonEmptyString(record.environmentId) || !isNonEmptyString(record.id)) {
         return null;
       }

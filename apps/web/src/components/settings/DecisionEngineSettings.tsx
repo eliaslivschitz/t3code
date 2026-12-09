@@ -19,6 +19,7 @@ import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Switch } from "../ui/switch";
 import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
@@ -203,6 +204,23 @@ function DecisionEngineSettingsBody(props: { readonly environmentId: Environment
                 <SelectItem value="gemini">{gt`Gemini`}</SelectItem>
               </SelectPopup>
             </Select>
+          }
+        />
+        <SettingsRow
+          title={gt`Use for task tracking`}
+          description={gt`Marks the tasks a new message is about as in progress, checks agents' "I finished this" claims, and catches duplicate tasks. Sends the message and task text to the engine. When off, tasks wait for your confirmation instead.`}
+          control={
+            <Switch
+              checked={settings.taskTracking}
+              disabled={!canWrite}
+              aria-label={gt`Use for task tracking`}
+              onCheckedChange={(checked) => {
+                void updateSettings({
+                  environmentId,
+                  input: { patch: { decisionEngine: { taskTracking: Boolean(checked) } } },
+                });
+              }}
+            />
           }
         />
       </SettingsSection>

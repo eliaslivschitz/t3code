@@ -81,11 +81,16 @@ const sampleSummary = {
   createdAt: IsoDateTime.make("2026-06-01T00:00:00.000Z"),
   updatedAt: IsoDateTime.make("2026-06-01T00:00:00.000Z"),
   completedAt: null,
+  activeThreadId: null,
+  review: null,
 };
 
 describe("workItem contracts", () => {
   it("round-trips summaries, details, inputs, scopes, homes, and placements", () => {
     expect(encodeSummary(decodeSummary(sampleSummary))).toEqual(sampleSummary);
+    const { activeThreadId: _activeThreadId, review: _review, ...legacySummary } = sampleSummary;
+    expect(decodeSummary(legacySummary)).toEqual(sampleSummary);
+    expect(decodeDetail({ ...legacySummary, notes: "" }).verifications).toEqual([]);
     expect(decodeDetail({ ...sampleSummary, notes: "Body" }).notes).toBe("Body");
     expect(decodeStatus("in_progress")).toBe("in_progress");
     expect(decodeHome({ _tag: "environment" })).toEqual({ _tag: "environment" });
@@ -122,7 +127,7 @@ describe("workItem contracts", () => {
       decodeDeleteResult({ removedIds: ["wi:1"], removedItems: [{ ...sampleSummary, notes: "" }] }),
     ).toEqual({
       removedIds: [WorkItemId.make("wi:1")],
-      removedItems: [{ ...sampleSummary, notes: "" }],
+      removedItems: [{ ...sampleSummary, notes: "", verifications: [] }],
     });
   });
 

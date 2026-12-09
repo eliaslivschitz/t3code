@@ -40,15 +40,6 @@ window.updateWorkItemsPage = ({ page, theme, fontSize, locale, bottomInset }) =>
       totalCount={page.totalCount}
       actionError={page.actionError}
       lastDeleted={page.lastDeleted}
-      restoreDraft={page.restoreDraft}
-      onCreate={(input) =>
-        send({
-          kind: "create",
-          environmentId: input.environmentId,
-          title: input.title,
-          home: input.home,
-        })
-      }
       onToggleStatus={(input) =>
         send({
           kind: "toggle",
@@ -74,6 +65,18 @@ window.updateWorkItemsPage = ({ page, theme, fontSize, locale, bottomInset }) =>
       onDismissUndo={() => send({ kind: "dismissUndo" })}
       onDismissActionError={() => send({ kind: "dismissActionError" })}
       onRetry={() => send({ kind: "retry" })}
+      onOpenThread={(input) =>
+        send({ kind: "openThread", environmentId: input.environmentId, threadId: input.threadId })
+      }
+      expanded={page.expanded}
+      expandedDetail={page.expandedDetail}
+      onToggleExpanded={(input) =>
+        send(
+          input === null
+            ? { kind: "collapse" }
+            : { kind: "expand", environmentId: input.environmentId, id: input.id },
+        )
+      }
     />,
   );
 };
