@@ -842,9 +842,14 @@ describe("ContinuityMemoryService (Phases 1-2 acceptance)", () => {
         try {
           let createSessionCalls = 0;
           const seenPeers: Array<unknown> = [];
+          const seenSearchQueries: Array<unknown> = [];
 
           const fakeConnection = {
             callTool: (tool: string, args: Record<string, unknown>) => {
+              if (tool === "search") {
+                seenSearchQueries.push(args.query);
+                return Effect.succeed({ isError: false, content: [{ text: "[]" }] });
+              }
               if (tool === "create_session") {
                 createSessionCalls += 1;
                 seenPeers.push(args.peers);
@@ -911,6 +916,16 @@ describe("ContinuityMemoryService (Phases 1-2 acceptance)", () => {
               ["alice_dev"],
               "alice_dev",
               "alice_dev",
+            ]);
+
+            // Recall strips punctuation, deduplicates keywords, and caps at 16 words for FTS.
+            yield* honcho.recall(
+              "מה הקוד של: המטע הכחול?! (blue-orchard/v2) one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen",
+              8,
+            );
+            yield* honcho.recall("?! ... ---", 8);
+            expect(seenSearchQueries).toEqual([
+              "מה הקוד של המטע הכחול blue orchard v2 one two three four five six seven eight",
             ]);
           }).pipe(Effect.provide(adaptersLayer));
         } finally {
