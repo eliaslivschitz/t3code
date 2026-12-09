@@ -443,10 +443,19 @@ function topicRows(topic: string) {
 }
 
 it("caps a long topic and shows the rest from its own Show more", async () => {
-  const threads = Array.from({ length: 45 }, (_, index) =>
-    dashboardThread("batch-" + index, "Batch row " + index, "2024-01-01T00:00:00.000Z", "Batch"),
-  );
-  await using screen = await render(renderDashboard(threads));
+  const records = (topic: string, count: number) =>
+    Array.from({ length: count }, (_, index) =>
+      dashboardThread(
+        `bb:${topic}${index}`,
+        `${topic} ${index}`,
+        "2024-01-02T00:00:00Z",
+        topic,
+        "bb",
+      ),
+    );
+  const live = dashboardThread("live", "Batch live", "2024-01-01T00:00:00.000Z", "Batch");
+  const marks = { live: { state: "settled" as const, note: null } };
+  await using screen = await render(renderDashboard([...records("Batch", 44), live], { marks }));
   await expect.element(screen.getByRole("button", { name: "All topics" })).not.toBeInTheDocument();
   await expect
     .element(screen.getByRole("button", { name: "Batch" }))
@@ -454,6 +463,45 @@ it("caps a long topic and shows the rest from its own Show more", async () => {
   expect(screen.container.querySelectorAll(".pd-thread").length).toBe(40);
   await screen.getByRole("button", { name: /Show more/ }).click();
   expect(screen.container.querySelectorAll(".pd-thread").length).toBe(45);
+  // BB records have nothing to focus, so focus skips to the first revealed row that does.
+  await expect.element(screen.getByRole("link", { name: "Batch live" })).toHaveFocus();
+  await screen.rerender(renderDashboard(records("Archive", 45)));
+  await screen.getByRole("button", { name: /Show more/ }).click();
+  // With none, it lands on the topic's own toggle rather than the page.
+  await expect.element(screen.getByRole("button", { name: "Archive", exact: true })).toHaveFocus();
+});
+
+it("lets a lane or topic choice lapse once nothing is left in it", async () => {
+  const threads = [
+    dashboardThread("billing", "Billing notes", "2026-02-01T00:00:00.000Z", "Billing"),
+    dashboardThread("android", "Android layout", "2026-01-01T00:00:00.000Z", "Android"),
+  ];
+  const waiting = { billing: { state: "input" as const, note: null } };
+  await using screen = await render(renderDashboard(threads, { marks: waiting }));
+  const android = screen.getByRole("link", { name: "Android layout" });
+  await screen.getByRole("button", { name: /Needs you/ }).click();
+  await expect.element(android).not.toBeInTheDocument();
+  await screen.rerender(renderDashboard(threads, { marks: {} }));
+  await expect.element(android).toBeVisible();
+  // A new thread needing the reader does not narrow the list again on its own.
+  await screen.rerender(renderDashboard(threads, { marks: waiting }));
+  await expect.element(android).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "All 2", exact: true }))
+    .toHaveAttribute("aria-pressed", "true");
+  const billingChip = [
+    ...screen.container.querySelectorAll<HTMLButtonElement>(".pd-topic-nav button"),
+  ].find((button) => button.textContent?.includes("Billing"));
+  billingChip?.click();
+  await expect.element(android).not.toBeInTheDocument();
+  const search = screen.getByRole("searchbox", { name: "Search threads" });
+  await search.fill("android");
+  await expect.element(android).toBeVisible();
+  await search.fill("");
+  await expect.element(android).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "All topics" }))
+    .toHaveAttribute("aria-pressed", "true");
 });
 
 it("opens a collapsed topic when the search matches a thread inside it", async () => {

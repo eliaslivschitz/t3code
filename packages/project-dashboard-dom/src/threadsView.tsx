@@ -618,14 +618,18 @@ function TopicSection({
   const trigger = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
+  const toggleButton = useRef<HTMLButtonElement>(null);
   const revealedFrom = useRef<number | null>(null);
   useCloseOnOutsidePress(renaming ? `rename:${topic}` : null, root, trigger, setEditor);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- when "Show more" revealed the last rows and left, focus moves to the first of them
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- when "Show more" revealed the last rows and left, focus moves to the first of them that takes focus, else to the topic
   useEffect(() => {
     const from = revealedFrom.current;
     revealedFrom.current = null;
     if (from === null || hidden > 0) return;
-    list.current?.children[from]?.querySelector<HTMLElement>("a[href], button")?.focus();
+    const revealed = list.current?.querySelector<HTMLElement>(
+      `:scope > :nth-child(n + ${from + 1}) :is(a[href], button)`,
+    );
+    (revealed ?? toggleButton.current)?.focus();
   }, [hidden]);
   const counts = { needsYou: 0, working: 0, open: 0, done: 0 };
   for (const thread of threads) counts[projectThreadLane(thread, marks?.[thread.threadId])] += 1;
@@ -655,6 +659,7 @@ function TopicSection({
         <div className="pd-topic-head">
           <h3>
             <button
+              ref={toggleButton}
               type="button"
               className="pd-topic-toggle"
               aria-expanded={open}
@@ -854,6 +859,9 @@ export function ProjectThreadBrowser({
       topicIndex,
     ],
   );
+  // A lane or topic left with nothing to show lapses, so it never narrows the list again unasked.
+  if (lane !== model.visibleLane) setLane(model.visibleLane);
+  if (topicFocus !== model.focused) setTopicFocus(model.focused);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scroll the topic the reader chose into view once it is marked current
   useEffect(() => {
     if (model.focused === undefined) return;
