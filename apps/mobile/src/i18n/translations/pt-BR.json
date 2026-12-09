@@ -10394,7 +10394,7 @@
   "e05b22cf49853aba": "Add Honcho or Lobu in MCP servers to sync workspace memory.",
   "1bb3944cf8fd2c4b": "Lobu",
   "9d0218f5115cf03c": "Honcho",
-  "3ec6e1729d9fbff4": "Keeps a copy of each saved memory and searches it on recall.",
+  "8d0126700b8a1ee3": "Keeps a copy of each saved memory and searches it on recall. Forgetting a memory hides it in T3 Code, while the copy already sent to Honcho stays there.",
   "2d34c1901a6b83ba": "Stores each saved memory. An edited memory replaces the older one.",
   "05fac5d02583f029": "Recent activity",
   "56d3f4a265db57b9": "Refreshing…",

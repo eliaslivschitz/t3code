@@ -139,7 +139,7 @@ function EnvironmentMemorySection({
                 label={service === "lobu" ? gt`Lobu` : gt`Honcho`}
                 description={
                   service === "honcho"
-                    ? gt`Keeps a copy of each saved memory and searches it on recall.`
+                    ? gt`Keeps a copy of each saved memory and searches it on recall. Forgetting a memory hides it in T3 Code, while the copy already sent to Honcho stays there.`
                     : gt`Stores each saved memory. An edited memory replaces the older one.`
                 }
                 detail={availabilityLabel(resolveMcpServerAvailability(entry))}

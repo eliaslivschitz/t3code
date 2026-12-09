@@ -17155,7 +17155,7 @@
   "717bb68f63e9f156": "Adds your saved preferences, decisions and notes to new turns in any thread, project or provider, and saves new ones from the messages you send.",
   "0435e09d9a1efee0": "No memory engines configured.",
   "1b5c0e80c109b689": "Add a Honcho or Lobu MCP server in MCP servers to sync and recall workspace memory alongside local continuity memory.",
-  "3ec6e1729d9fbff4": "Keeps a copy of each saved memory and searches it on recall.",
+  "8d0126700b8a1ee3": "Keeps a copy of each saved memory and searches it on recall. Forgetting a memory hides it in T3 Code, while the copy already sent to Honcho stays there.",
   "2d34c1901a6b83ba": "Stores each saved memory. An edited memory replaces the older one.",
   "be22b91ac30f6149": ["Inspect ", ["name"]],
   "eef4b5b684e570ce": [
