@@ -236,7 +236,6 @@ export function ProjectDashboardView({
                 ),
             }
           : {})}
-        searchHotkey
         onRefresh={result.refresh}
         onOpenSettings={() => setSettingsOpen(true)}
         icon={<ProjectFavicon project={project} className="mt-1 size-8" />}

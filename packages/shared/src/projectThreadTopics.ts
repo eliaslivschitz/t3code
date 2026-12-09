@@ -3,7 +3,6 @@ import {
   compareProjectThreads,
   projectThreadLane,
   topicAttentionRank,
-  type ProjectThreadLane,
   type ProjectThreadMark,
 } from "./projectThreadLane.ts";
 
@@ -267,7 +266,7 @@ export const PROJECT_THREAD_ROW_BUDGET = 40;
 export const PROJECT_THREAD_ROW_STEP = 40;
 /** Past either size a project opens only topics with unfinished or new threads. */
 const PROJECT_FOLD_AFTER_THREADS = 60;
-export const PROJECT_FOLD_AFTER_TOPICS = 6;
+const PROJECT_FOLD_AFTER_TOPICS = 6;
 /** Rows each open topic shows at most before the shared budget goes to the leading topics. */
 const PROJECT_TOPIC_ROW_FLOOR = 5;
 
@@ -281,47 +280,25 @@ export function showMoreTopicRows(extra: TopicExtraRows, key: string): TopicExtr
   return { ...extra, [key]: shown + PROJECT_THREAD_ROW_STEP };
 }
 
-/**
- * Topics the reader opened or closed. Toggles made while browsing hold until changed; toggles
- * made under a search, lane or focused topic hold only for that same filter, so a topic closed
- * earlier never hides a later match or the topic the reader just chose.
- */
-export interface TopicSectionToggles {
-  readonly browsing: Readonly<Record<string, boolean>>;
-  readonly filter: string | null;
-  readonly filtered: Readonly<Record<string, boolean>>;
-}
+/** Topics the reader opened or closed, keyed like {@link TopicSectionView.key}. */
+export type TopicSectionToggles = Readonly<Record<string, boolean>>;
 
-export const NO_TOPIC_TOGGLES: TopicSectionToggles = { browsing: {}, filter: null, filtered: {} };
+export const NO_TOPIC_TOGGLES: TopicSectionToggles = {};
 
 export function toggleTopicSection(
   toggles: TopicSectionToggles,
-  filterKey: string | null,
   key: string,
   open: boolean,
 ): TopicSectionToggles {
-  if (filterKey === null) return { ...toggles, browsing: { ...toggles.browsing, [key]: open } };
-  const filtered = toggles.filter === filterKey ? toggles.filtered : {};
-  return { ...toggles, filter: filterKey, filtered: { ...filtered, [key]: open } };
+  return { ...toggles, [key]: open };
 }
 
-/** Whether a topic is open, and whether the reader opened it, which gives it its own rows. */
-function topicSectionOpen(
-  toggles: TopicSectionToggles,
-  key: string,
-  folded: boolean,
-  filterKey: string | null,
-): { readonly open: boolean; readonly opened: boolean } {
-  const chosen =
-    filterKey === null
-      ? toggles.browsing
-      : toggles.filter === filterKey
-        ? toggles.filtered
-        : undefined;
-  const toggle = chosen && Object.hasOwn(chosen, key) ? chosen[key] : undefined;
-  if (toggle !== undefined) return { open: toggle, opened: toggle };
-  // A search, lane or focus opens every topic it shows.
-  return { open: filterKey !== null || !folded, opened: false };
+/** Opens or closes every topic listed, as "Expand all" and "Collapse all" do. */
+export function toggleAllTopicSections(
+  sections: readonly { readonly key: string }[],
+  open: boolean,
+): TopicSectionToggles {
+  return Object.fromEntries(sections.map((section) => [section.key, open]));
 }
 
 /**
@@ -370,104 +347,56 @@ export interface TopicSectionView<T> {
   readonly key: string;
 }
 
-export interface TopicBrowserModel<T> {
-  readonly laneCounts: Record<"all" | ProjectThreadLane, number>;
-  readonly visibleLane: "all" | ProjectThreadLane;
-  readonly order: readonly (string | null)[];
-  readonly focused: string | null | undefined;
-  readonly navigation: readonly { readonly topic: string | null; readonly count: number }[];
-  readonly sections: readonly TopicSectionView<T>[];
-  readonly showNavigator: boolean;
-  /** Null while nothing filters the list; pass it to {@link toggleTopicSection}. */
-  readonly filterKey: string | null;
-}
-
 export function presentTopicBrowser<T extends ListedThread>(input: {
   readonly threads: readonly T[];
   readonly marks: Readonly<Record<string, ProjectThreadMark>> | undefined;
-  readonly query: string;
   readonly locale: string;
-  readonly lane: "all" | ProjectThreadLane;
   readonly topicIndex: ReadonlyMap<string, string>;
   readonly toggles: TopicSectionToggles;
   readonly extraRows: TopicExtraRows;
-  readonly topicFocus: string | null | undefined;
   /** The visit baseline; a topic with a thread updated since then counts as one to look at. */
   readonly lastVisitedAt?: string | null | undefined;
-}): TopicBrowserModel<T> {
-  const { threads, marks, locale, topicIndex } = input;
-  const laneCounts = { all: threads.length, needsYou: 0, working: 0, open: 0, done: 0 };
-  for (const thread of threads) {
-    laneCounts[projectThreadLane(thread, marks?.[thread.threadId])] += 1;
-  }
-  const visibleLane = input.lane !== "all" && laneCounts[input.lane] === 0 ? "all" : input.lane;
-  const search = input.query.trim().toLocaleLowerCase(locale);
-  const sortRows = (rows: readonly T[]) =>
-    [...rows].sort((left, right) => compareProjectThreads(left, right, marks));
-  const rank = (rows: readonly T[]) => topicAttentionRank(rows, marks);
-  const topicCount = groupVisibleThreads(threads, topicIndex).length;
-  const filtered = threads.filter((thread) => {
-    const threadLane = projectThreadLane(thread, marks?.[thread.threadId]);
-    return (
-      (visibleLane === "all" || threadLane === visibleLane) &&
-      (!search || thread.title.toLocaleLowerCase(locale).includes(search))
-    );
-  });
+}): readonly TopicSectionView<T>[] {
+  const { threads, marks, locale, topicIndex, toggles } = input;
   const ordered = orderTopicGroups(
-    groupVisibleThreads(filtered, topicIndex).map(
-      ([topic, rows]) => [topic, sortRows(rows)] as [string | null, T[]],
+    groupVisibleThreads(threads, topicIndex).map(
+      ([topic, rows]) =>
+        [topic, [...rows].sort((left, right) => compareProjectThreads(left, right, marks))] as [
+          string | null,
+          T[],
+        ],
     ),
-    rank,
+    (rows) => topicAttentionRank(rows, marks),
     locale,
   );
-  const order = ordered.map(([topic]) => topic);
-  const focused =
-    input.topicFocus !== undefined && ordered.some(([topic]) => topic === input.topicFocus)
-      ? input.topicFocus
-      : undefined;
-  const filterKey =
-    search !== "" || visibleLane !== "all" || focused !== undefined
-      ? JSON.stringify({ lane: visibleLane, search, focus: focused })
-      : null;
-  const showingAll = focused === undefined;
-  const visible = showingAll ? ordered : ordered.filter(([topic]) => topic === focused);
   const fold =
-    showingAll &&
-    (threads.length > PROJECT_FOLD_AFTER_THREADS || topicCount > PROJECT_FOLD_AFTER_TOPICS);
+    threads.length > PROJECT_FOLD_AFTER_THREADS || ordered.length > PROJECT_FOLD_AFTER_TOPICS;
   const visitedAt = input.lastVisitedAt ? Date.parse(input.lastVisitedAt) : Number.NaN;
   const wantsLook = (rows: readonly T[]) =>
     rows.some((thread) => {
       const lane = projectThreadLane(thread, marks?.[thread.threadId]);
       return lane !== "done" || Date.parse(thread.updatedAt) > visitedAt;
     });
-  const opened = visible.map(([topic, rows]) => ({
-    topic,
-    threads: rows,
-    key: topicKeyOf(topic),
-    ...topicSectionOpen(input.toggles, topicKeyOf(topic), fold && !wantsLook(rows), filterKey),
-  }));
+  const sections = ordered.map(([topic, rows]) => {
+    const key = topicKeyOf(topic);
+    const toggle = Object.hasOwn(toggles, key) ? toggles[key] : undefined;
+    // A topic the reader opened gets rows of its own instead of a share of the budget.
+    const open = toggle ?? !(fold && !wantsLook(rows));
+    return { topic, threads: rows, key, open, opened: toggle === true };
+  });
   const limits = allocateTopicRows(
-    opened.map((section) => ({ ...section, rows: section.threads.length })),
+    sections.map((section) => ({ ...section, rows: section.threads.length })),
     input.extraRows,
   );
-  return {
-    laneCounts,
-    visibleLane,
-    order,
-    focused,
-    navigation: ordered.map(([topic, rows]) => ({ topic, count: rows.length })),
-    sections: opened.map((section, index) => {
-      const limit = limits[index] ?? 0;
-      return {
-        topic: section.topic,
-        threads: section.threads,
-        open: section.open,
-        limit,
-        hidden: section.open ? section.threads.length - limit : 0,
-        key: section.key,
-      };
-    }),
-    showNavigator: ordered.length > 1,
-    filterKey,
-  };
+  return sections.map((section, index) => {
+    const limit = limits[index] ?? 0;
+    return {
+      topic: section.topic,
+      threads: section.threads,
+      open: section.open,
+      limit,
+      hidden: section.open ? section.threads.length - limit : 0,
+      key: section.key,
+    };
+  });
 }

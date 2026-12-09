@@ -18,6 +18,7 @@ import {
   NO_TOPIC_TOGGLES,
   presentTopicBrowser,
   showMoreTopicRows,
+  toggleAllTopicSections,
   toggleTopicSection,
 } from "@t3tools/shared/projectThreadTopics";
 import { formatRelativeActivity, threadsSinceVisit } from "@t3tools/shared/projectVisit";
@@ -177,28 +178,6 @@ function closeOnEscape(
   event.stopPropagation();
   setEditor(null);
   trigger.current?.focus();
-}
-
-function useThreadSearchHotkey(enabled: boolean, field: RefObject<HTMLInputElement | null>) {
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps slash-to-search bound to this field while the page is mounted
-  useEffect(() => {
-    if (!enabled || typeof window === "undefined") return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
-      if (event.key !== "/") return;
-      const target = event.target;
-      if (target instanceof HTMLElement) {
-        if (target.isContentEditable || target.closest("input, textarea, select")) return;
-      } else if (target instanceof Element && target.closest("input, textarea, select")) {
-        return;
-      }
-      if (document.querySelector("dialog[open], [role='dialog'][data-open]")) return;
-      event.preventDefault();
-      field.current?.focus();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [enabled, field]);
 }
 
 function SinceBucket({
@@ -572,7 +551,6 @@ function TopicSection({
   relative,
   now,
   expanded,
-  current,
   editor,
   setEditor,
   renderLink,
@@ -597,7 +575,6 @@ function TopicSection({
   readonly relative: Intl.RelativeTimeFormat;
   readonly now: number;
   readonly expanded: string | null;
-  readonly current: boolean;
   readonly editor: TopicEditor;
   readonly setEditor: SetEditor;
   readonly renderLink: ThreadLink;
@@ -646,11 +623,7 @@ function TopicSection({
     trigger.current?.focus();
   }
   return (
-    <section
-      className="pd-topic"
-      data-topic-current={current ? "true" : undefined}
-      data-topic={topic ?? ""}
-    >
+    <section className="pd-topic" data-topic={topic ?? ""}>
       <div
         className="pd-topic-editor"
         ref={root}
@@ -798,7 +771,6 @@ export function ProjectThreadBrowser({
   organizingTopics = false,
   onMoveThread,
   onRenameTopic,
-  searchHotkey = false,
   lastVisitedAt,
 }: {
   readonly threads: readonly DashboardThread[];
@@ -812,63 +784,32 @@ export function ProjectThreadBrowser({
   readonly organizingTopics?: boolean | undefined;
   readonly onMoveThread?: ((threadId: string, topic: string | null) => void) | undefined;
   readonly onRenameTopic?: ((from: string, to: string) => void) | undefined;
-  readonly searchHotkey?: boolean;
   readonly lastVisitedAt?: string | null | undefined;
 }) {
-  const searchRef = useRef<HTMLInputElement>(null);
-  const topicRoot = useRef<HTMLDivElement>(null);
-  const [query, setQuery] = useState("");
-  const [lane, setLane] = useState<ProjectThreadLane | "all">("all");
   const [expanded, setExpanded] = useState<string | null>(null);
-  const [topicFocus, setTopicFocus] = useState<string | null | undefined>(undefined);
   const [toggles, setToggles] = useState(NO_TOPIC_TOGGLES);
   const [editor, setEditor] = useState<TopicEditor>(null);
   const [extraRows, setExtraRows] = useState(NO_EXTRA_TOPIC_ROWS);
   const now = useCoarseNow();
   const visitedAt = lastVisitedAt ? Date.parse(lastVisitedAt) : Number.NaN;
-  useThreadSearchHotkey(searchHotkey, searchRef);
   const topicIndex = useMemo(() => indexThreadTopics(threads), [threads]);
   const topicNames = useMemo(() => {
     const names = new Set(topicIndex.values());
     return [...names].sort((left, right) => left.localeCompare(right, locale));
   }, [locale, topicIndex]);
-  const model = useMemo(
+  const sections = useMemo(
     () =>
       presentTopicBrowser({
         threads,
         marks,
-        query,
         locale,
-        lane,
         topicIndex,
         toggles,
         extraRows,
-        topicFocus,
         lastVisitedAt,
       }),
-    [
-      extraRows,
-      lane,
-      lastVisitedAt,
-      locale,
-      marks,
-      query,
-      threads,
-      toggles,
-      topicFocus,
-      topicIndex,
-    ],
+    [extraRows, lastVisitedAt, locale, marks, threads, toggles, topicIndex],
   );
-  // A lane or topic left with nothing to show lapses, so it never narrows the list again unasked.
-  if (lane !== model.visibleLane) setLane(model.visibleLane);
-  if (topicFocus !== model.focused) setTopicFocus(model.focused);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scroll the topic the reader chose into view once it is marked current
-  useEffect(() => {
-    if (model.focused === undefined) return;
-    topicRoot.current
-      ?.querySelector<HTMLElement>("[data-topic-current='true']")
-      ?.scrollIntoView({ block: "nearest" });
-  }, [model.focused]);
   const absolute = useMemo(
     () => new Intl.DateTimeFormat(locale, { dateStyle: "medium" }),
     [locale],
@@ -877,9 +818,6 @@ export function ProjectThreadBrowser({
     () => new Intl.RelativeTimeFormat(locale, { numeric: "auto" }),
     [locale],
   );
-  function chooseTopic(topic: string | null) {
-    setTopicFocus(topicFocus === topic ? undefined : topic);
-  }
   // Stable, so a memoized row the minute tick reaches keeps its props.
   const toggle = useCallback(
     (threadId: string, open: boolean) => {
@@ -907,115 +845,56 @@ export function ProjectThreadBrowser({
           </button>
         )}
       </div>
-      {threads.length > 0 && (
-        <div className="pd-toolbar">
-          <div className="pd-lanes" role="group" aria-label={labels.threadLane}>
-            {(
-              [
-                ["all", labels.allThreads],
-                ["needsYou", labels.needsYou],
-                ["working", labels.working],
-                ["open", labels.openLane],
-                ["done", labels.done],
-              ] as const
-            ).map(([id, label]) =>
-              id !== "all" && model.laneCounts[id] === 0 ? null : (
-                <button
-                  key={id}
-                  type="button"
-                  className="pd-chip"
-                  aria-pressed={model.visibleLane === id}
-                  onClick={() => setLane(id)}
-                >
-                  {label} <b>{model.laneCounts[id].toLocaleString(locale)}</b>
-                </button>
-              ),
-            )}
-          </div>
-          <input
-            ref={searchRef}
-            type="search"
-            value={query}
-            autoComplete="off"
-            aria-label={labels.threadSearch}
-            placeholder={labels.threadSearch}
-            onChange={(event) => setQuery(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.key !== "Escape" || !query) return;
-              event.preventDefault();
-              event.stopPropagation();
-              setQuery("");
-            }}
-          />
+      {sections.length > 1 && (
+        <div className="pd-topic-tools">
+          <button
+            type="button"
+            className="pd-text-button"
+            disabled={sections.every((section) => section.open)}
+            onClick={() => setToggles(toggleAllTopicSections(sections, true))}
+          >
+            {labels.expandAllTopics}
+          </button>
+          <button
+            type="button"
+            className="pd-text-button"
+            disabled={sections.every((section) => !section.open)}
+            onClick={() => setToggles(toggleAllTopicSections(sections, false))}
+          >
+            {labels.collapseAllTopics}
+          </button>
         </div>
       )}
       {threads.length > 0 && (
-        <div className="pd-topic-layout" ref={topicRoot}>
-          {model.showNavigator && (
-            <nav className="pd-topic-nav" aria-label={labels.topics}>
-              <button
-                type="button"
-                className="pd-chip"
-                aria-pressed={model.focused === undefined}
-                onClick={() => setTopicFocus(undefined)}
-              >
-                {labels.allTopics}
-              </button>
-              {model.navigation.map((item) => {
-                const name = item.topic ?? labels.other;
-                return (
-                  <button
-                    key={item.topic ?? ""}
-                    type="button"
-                    className="pd-chip"
-                    aria-pressed={model.focused === item.topic}
-                    onClick={() => chooseTopic(item.topic)}
-                  >
-                    <span dir="auto">{name}</span> <b>{item.count.toLocaleString(locale)}</b>
-                  </button>
-                );
-              })}
-            </nav>
-          )}
-          <div className="pd-topic-list">
-            {model.sections.length ? (
-              model.sections.map((section) => (
-                <TopicSection
-                  key={section.key}
-                  topic={section.topic}
-                  threads={section.threads}
-                  limit={section.limit}
-                  hidden={section.hidden}
-                  open={section.open}
-                  topicNames={topicNames}
-                  marks={marks}
-                  visitedAt={visitedAt}
-                  locale={locale}
-                  labels={labels}
-                  absolute={absolute}
-                  relative={relative}
-                  now={now}
-                  expanded={expanded}
-                  current={model.focused !== undefined}
-                  editor={editor}
-                  setEditor={setEditor}
-                  renderLink={renderLink}
-                  renderThreadPreview={renderThreadPreview}
-                  onExpandThread={toggle}
-                  onMoveThread={onMoveThread}
-                  onRenameTopic={onRenameTopic}
-                  onToggle={() =>
-                    setToggles(
-                      toggleTopicSection(toggles, model.filterKey, section.key, !section.open),
-                    )
-                  }
-                  onShowMore={() => setExtraRows(showMoreTopicRows(extraRows, section.key))}
-                />
-              ))
-            ) : (
-              <p className="pd-empty">{threads.length ? labels.noMatches : labels.noThreads}</p>
-            )}
-          </div>
+        <div className="pd-topic-list">
+          {sections.map((section) => (
+            <TopicSection
+              key={section.key}
+              topic={section.topic}
+              threads={section.threads}
+              limit={section.limit}
+              hidden={section.hidden}
+              open={section.open}
+              topicNames={topicNames}
+              marks={marks}
+              visitedAt={visitedAt}
+              locale={locale}
+              labels={labels}
+              absolute={absolute}
+              relative={relative}
+              now={now}
+              expanded={expanded}
+              editor={editor}
+              setEditor={setEditor}
+              renderLink={renderLink}
+              renderThreadPreview={renderThreadPreview}
+              onExpandThread={toggle}
+              onMoveThread={onMoveThread}
+              onRenameTopic={onRenameTopic}
+              onToggle={() => setToggles(toggleTopicSection(toggles, section.key, !section.open))}
+              onShowMore={() => setExtraRows(showMoreTopicRows(extraRows, section.key))}
+            />
+          ))}
         </div>
       )}
       {!threads.length && <p className="pd-empty">{labels.noThreads}</p>}

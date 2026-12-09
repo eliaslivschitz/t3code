@@ -35,6 +35,7 @@ import {
   NO_TOPIC_TOGGLES,
   presentTopicBrowser,
   showMoreTopicRows,
+  toggleAllTopicSections,
   toggleTopicSection,
 } from "@t3tools/shared/projectThreadTopics";
 import { formatRelativeActivity, threadsSinceVisit } from "@t3tools/shared/projectVisit";
@@ -45,7 +46,6 @@ import {
   Alert,
   AppState,
   Pressable,
-  ScrollView,
   View,
   type TextInputInstance,
 } from "react-native";
@@ -53,7 +53,6 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { cn } from "../../lib/cn";
 import { AppText } from "../../components/ui/AppText";
-import { Chip } from "../../components/ui/Chip";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { useAtomValue } from "@effect/atom-react";
 import { projectEnvironment } from "../../state/projects";
@@ -568,45 +567,28 @@ function Dashboard({
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
   );
   const [selected, setSelected] = useState<ThreadId | null>(null);
-  const [lane, setLane] = useState<"all" | ProjectThreadLane>("all");
-  const [threadQuery, setThreadQuery] = useState("");
-  const [topicFocus, setTopicFocus] = useState<string | null | undefined>(undefined);
+  const [liveOpen, setLiveOpen] = useState(true);
   const [toggles, setToggles] = useState(NO_TOPIC_TOGGLES);
   const [extraRows, setExtraRows] = useState(NO_EXTRA_TOPIC_ROWS);
   const [sinceLimits, setSinceLimits] = useState<Record<string, number>>({});
-  const threadSearch = useRef<TextInputInstance | null>(null);
   const shells = useQuietThreadShells();
   const presented = useMemo(
     () => presentedProjectDashboard(shells, environmentId, projectId, dashboard.data ?? null),
     [shells, environmentId, projectId, dashboard.data],
   );
   const topics = useMemo(() => indexThreadTopics(presented.data.threads), [presented.data.threads]);
-  const model = useMemo(
+  const sections = useMemo(
     () =>
       presentTopicBrowser({
         threads: presented.data.threads,
         marks: presented.marks,
-        query: threadQuery,
         locale,
-        lane,
         topicIndex: topics,
         toggles,
         extraRows,
-        topicFocus,
         lastVisitedAt,
       }),
-    [
-      extraRows,
-      lane,
-      lastVisitedAt,
-      locale,
-      presented.data.threads,
-      presented.marks,
-      threadQuery,
-      toggles,
-      topicFocus,
-      topics,
-    ],
+    [extraRows, lastVisitedAt, locale, presented.data.threads, presented.marks, toggles, topics],
   );
   const since = useMemo(
     () =>
@@ -621,9 +603,6 @@ function Dashboard({
   );
   // Every hook runs above this line: React Compiler caches a derivation only when no hook
   // call separates it from its later uses (docs/internals/10_web-ui.md).
-  // A lane or topic left with nothing to show lapses, so it never narrows the list again unasked.
-  if (lane !== model.visibleLane) setLane(model.visibleLane);
-  if (topicFocus !== model.focused) setTopicFocus(model.focused);
   const liveSettled = connected && dashboard.isSuccess && !dashboard.isPending;
   const labels = projectDashboardLabels(m);
   const counts = projectCountLabels(m);
@@ -762,24 +741,43 @@ function Dashboard({
             </ListSection>
           ) : null}
           {liveThreads.length > 0 ? (
-            <ListSection title={labels.activeNow}>
-              {liveThreads.map((thread) => {
-                const state =
-                  thread.state === "working"
-                    ? labels.working
-                    : thread.state === "input"
-                      ? labels.input
-                      : labels.approval;
-                return (
-                  <ListActionRow
-                    key={thread.id}
-                    label={thread.title}
-                    description={state}
-                    accessibilityLabel={`${isolateText(thread.title)}, ${state}`}
-                    onPress={() => openThread(thread.id)}
+            <ListSection
+              title={labels.activeNow}
+              trailing={
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={labels.activeNow}
+                  accessibilityState={{ expanded: liveOpen }}
+                  onPress={() => setLiveOpen(!liveOpen)}
+                  className="size-11 items-center justify-center active:opacity-70"
+                >
+                  <SymbolView
+                    name={liveOpen ? "chevron.up" : "chevron.down"}
+                    size={15}
+                    tintColorClassName="accent-icon-muted"
                   />
-                );
-              })}
+                </Pressable>
+              }
+            >
+              {liveOpen
+                ? liveThreads.map((thread) => {
+                    const state =
+                      thread.state === "working"
+                        ? labels.working
+                        : thread.state === "input"
+                          ? labels.input
+                          : labels.approval;
+                    return (
+                      <ListActionRow
+                        key={thread.id}
+                        label={thread.title}
+                        description={state}
+                        accessibilityLabel={`${isolateText(thread.title)}, ${state}`}
+                        onPress={() => openThread(thread.id)}
+                      />
+                    );
+                  })
+                : null}
             </ListSection>
           ) : null}
           {since ? (
@@ -829,74 +827,6 @@ function Dashboard({
               })}
             </ListSection>
           ) : null}
-          {presented.data.threads.length > 0 ? (
-            <View className="gap-3">
-              <View className="px-4">
-                <SearchField
-                  autoFocus={false}
-                  inputRef={threadSearch}
-                  accessibilityLabel={labels.threadSearch}
-                  clearAccessibilityLabel={gt`Clear search`}
-                  placeholder={labels.threadSearch}
-                  value={threadQuery}
-                  onChangeText={setThreadQuery}
-                />
-              </View>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                <View className="flex-row gap-2 px-4">
-                  <Chip
-                    label={labels.allThreads}
-                    detail={model.laneCounts.all.toLocaleString(locale)}
-                    selected={model.visibleLane === "all"}
-                    onPress={() => setLane("all")}
-                  />
-                  {(
-                    [
-                      ["needsYou", labels.needsYou],
-                      ["working", labels.working],
-                      ["open", labels.openLane],
-                      ["done", labels.done],
-                    ] as const
-                  ).map(([id, label]) =>
-                    model.laneCounts[id] === 0 ? null : (
-                      <Chip
-                        key={id}
-                        label={label}
-                        detail={model.laneCounts[id].toLocaleString(locale)}
-                        selected={model.visibleLane === id}
-                        onPress={() => setLane(id)}
-                      />
-                    ),
-                  )}
-                </View>
-              </ScrollView>
-              {model.showNavigator ? (
-                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                  <View className="flex-row gap-2 px-4">
-                    <Chip
-                      label={labels.allTopics}
-                      selected={model.focused === undefined}
-                      onPress={() => setTopicFocus(undefined)}
-                    />
-                    {model.navigation.map((item) => {
-                      const name = item.topic ?? labels.other;
-                      return (
-                        <Chip
-                          key={item.topic ?? ""}
-                          label={name}
-                          detail={item.count.toLocaleString(locale)}
-                          selected={model.focused === item.topic}
-                          onPress={() =>
-                            setTopicFocus(topicFocus === item.topic ? undefined : item.topic)
-                          }
-                        />
-                      );
-                    })}
-                  </View>
-                </ScrollView>
-              ) : null}
-            </View>
-          ) : null}
           <ListSection title={labels.threads}>
             {canEditTopics && presented.data.threads.length > 0 ? (
               <ListActionRow
@@ -907,16 +837,27 @@ function Dashboard({
                 }
               />
             ) : null}
+            {sections.length > 1 ? (
+              <>
+                <ListActionRow
+                  label={labels.expandAllTopics}
+                  disabled={sections.every((section) => section.open)}
+                  onPress={() => setToggles(toggleAllTopicSections(sections, true))}
+                />
+                <ListActionRow
+                  label={labels.collapseAllTopics}
+                  disabled={sections.every((section) => !section.open)}
+                  onPress={() => setToggles(toggleAllTopicSections(sections, false))}
+                />
+              </>
+            ) : null}
             {presented.data.threads.length === 0 ? (
               <Notice>{labels.noThreads}</Notice>
-            ) : model.sections.length === 0 ? (
-              <Notice>{labels.noMatches}</Notice>
             ) : (
-              model.sections.map((section) => {
+              sections.map((section) => {
                 const { topic, threads, open, limit, hidden, key } = section;
                 const name = topic ?? labels.other;
-                const toggle = () =>
-                  setToggles(toggleTopicSection(toggles, model.filterKey, key, !open));
+                const toggle = () => setToggles(toggleTopicSection(toggles, key, !open));
                 const laneCounts = { needsYou: 0, working: 0, open: 0, done: 0 };
                 for (const thread of threads) {
                   laneCounts[projectThreadLane(thread, presented.marks[thread.threadId])] += 1;

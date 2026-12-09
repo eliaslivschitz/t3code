@@ -79,7 +79,6 @@ window.updateProjectPage = ({ page, theme, fontSize, locale, bottomInset }, data
   root.render(
     <ProjectDashboardDom
       {...page.content}
-      searchHotkey
       onOrganizeTopics={actions?.organize ? () => send({ kind: "organizeTopics" }) : undefined}
       onMoveThread={
         actions?.move
