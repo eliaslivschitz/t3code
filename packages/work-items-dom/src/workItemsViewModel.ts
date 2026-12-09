@@ -11,29 +11,6 @@ import type {
   WorkItemSummary,
 } from "@t3tools/contracts";
 
-export const WORK_ITEM_TITLE_MAX_LENGTH = 240;
-
-const WORK_ITEM_TITLE_DISALLOWED_CONTROLS = /[\u2028\u2029\u202A-\u202E\u2066-\u2069]/;
-const WORK_ITEM_TITLE_INVISIBLE_OR_COMBINING =
-  /[\u00AD\u115F\u1160\u180E\u200B-\u200F\u2060-\u2065\u2800\u3164\uFEFF\p{M}]/gu;
-
-function hasAsciiControlChar(value: string): boolean {
-  for (let index = 0; index < value.length; index += 1) {
-    const code = value.charCodeAt(index);
-    if (code <= 0x1f || code === 0x7f) return true;
-  }
-  return false;
-}
-
-export function isValidWorkItemTitle(raw: string): boolean {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0 || trimmed.length > WORK_ITEM_TITLE_MAX_LENGTH) return false;
-  if (hasAsciiControlChar(trimmed) || WORK_ITEM_TITLE_DISALLOWED_CONTROLS.test(trimmed)) {
-    return false;
-  }
-  return trimmed.replace(WORK_ITEM_TITLE_INVISIBLE_OR_COMBINING, "").trim().length > 0;
-}
-
 export type WorkItemFilter = "open" | "all" | "done";
 
 export interface WorkItemsProjectRef {
@@ -54,13 +31,6 @@ export interface WorkItemsEnvironmentInput {
   readonly items: ReadonlyArray<WorkItemSummary>;
   readonly projects: ReadonlyArray<WorkItemsProjectRef>;
   readonly threads: ReadonlyArray<WorkItemsThreadRef>;
-}
-
-export interface WorkItemsHomeOption {
-  readonly key: string;
-  readonly environmentId: EnvironmentId;
-  readonly home: WorkItemHome;
-  readonly label: string;
 }
 
 export interface WorkItemsTreeRow {
@@ -86,7 +56,6 @@ export interface WorkItemsSectionView {
 
 export interface WorkItemsBoardModel {
   readonly sections: ReadonlyArray<WorkItemsSectionView>;
-  readonly homeOptions: ReadonlyArray<WorkItemsHomeOption>;
   readonly counts: {
     readonly open: number;
     readonly done: number;
@@ -163,11 +132,8 @@ export function buildWorkItemsBoard(
   filter: WorkItemFilter,
 ): WorkItemsBoardModel {
   const showEnvironmentLabel = environments.length > 1;
-  const writableEnvironments = environments.filter((env) => env.canWrite);
-  const showEnvOnHomeOptions = writableEnvironments.length > 1;
 
   const sections: Array<WorkItemsSectionView> = [];
-  const homeOptions: Array<WorkItemsHomeOption> = [];
   let openCount = 0;
   let doneCount = 0;
 
@@ -179,24 +145,6 @@ export function buildWorkItemsBoard(
     const threadById = new Map<ThreadId, WorkItemsThreadRef>();
     for (const thread of env.threads) {
       threadById.set(thread.id, thread);
-    }
-
-    if (env.canWrite) {
-      const envPrefix = showEnvOnHomeOptions ? `${env.environmentLabel} · ` : "";
-      homeOptions.push({
-        key: `${env.environmentId}::environment`,
-        environmentId: env.environmentId,
-        home: { _tag: "environment" },
-        label: `${envPrefix}General`,
-      });
-      for (const project of env.projects) {
-        homeOptions.push({
-          key: `${env.environmentId}::project::${project.id}`,
-          environmentId: env.environmentId,
-          home: { _tag: "project", projectId: project.id },
-          label: `${envPrefix}${projectTitleById.get(project.id) ?? project.id}`,
-        });
-      }
     }
 
     for (const item of env.items) {
@@ -244,7 +192,6 @@ export function buildWorkItemsBoard(
 
   return {
     sections,
-    homeOptions,
     counts: {
       open: openCount,
       done: doneCount,

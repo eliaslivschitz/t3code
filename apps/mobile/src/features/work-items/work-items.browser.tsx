@@ -40,15 +40,6 @@ window.updateWorkItemsPage = ({ page, theme, fontSize, locale, bottomInset }) =>
       totalCount={page.totalCount}
       actionError={page.actionError}
       lastDeleted={page.lastDeleted}
-      restoreDraft={page.restoreDraft}
-      onCreate={(input) =>
-        send({
-          kind: "create",
-          environmentId: input.environmentId,
-          title: input.title,
-          home: input.home,
-        })
-      }
       onToggleStatus={(input) =>
         send({
           kind: "toggle",

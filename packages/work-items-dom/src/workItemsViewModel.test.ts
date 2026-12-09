@@ -11,7 +11,6 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   buildWorkItemsBoard,
   isClosedStatus,
-  isValidWorkItemTitle,
   nextToggleStatus,
   type WorkItemsEnvironmentInput,
 } from "./workItemsViewModel.ts";
@@ -37,17 +36,6 @@ const makeItem = (
 });
 
 describe("workItemsViewModel", () => {
-  it("validates titles consistently with WorkItemTitle rules", () => {
-    expect(isValidWorkItemTitle("Ship Phase 1B")).toBe(true);
-    expect(isValidWorkItemTitle("לבדוק את מסך המשימות")).toBe(true);
-    expect(isValidWorkItemTitle("   ")).toBe(false);
-    expect(isValidWorkItemTitle("line1\tline2")).toBe(false);
-    expect(isValidWorkItemTitle("line1\nline2")).toBe(false);
-    expect(isValidWorkItemTitle("\u200B\uFEFF")).toBe(false);
-    expect(isValidWorkItemTitle("abc\u202Edef")).toBe(false);
-    expect(isValidWorkItemTitle("a".repeat(241))).toBe(false);
-  });
-
   it("toggles open statuses to done and closed statuses back to todo", () => {
     expect(isClosedStatus("todo")).toBe(false);
     expect(isClosedStatus("in_progress")).toBe(false);
@@ -115,7 +103,6 @@ describe("workItemsViewModel", () => {
       children: [{ item: { id: WorkItemId.make("wi:child-open") }, dimmedContext: false }],
     });
     expect(openBoard.sections[2]?.projectBadge).toBe("Alpha");
-    expect(openBoard.homeOptions.map((option) => option.label)).toEqual(["General", "Alpha"]);
 
     const doneBoard = buildWorkItemsBoard([env], "done");
     expect(doneBoard.sections.map((section) => section.label)).toEqual(["General", "Alpha"]);
@@ -125,7 +112,7 @@ describe("workItemsViewModel", () => {
     expect(doneBoard.sections[1]?.roots[0]?.children).toEqual([]);
   });
 
-  it("prefixes home options and section badges when multiple environments are connected", () => {
+  it("prefixes section badges when multiple environments are connected", () => {
     const envA = EnvironmentId.make("env:a");
     const envB = EnvironmentId.make("env:b");
     const board = buildWorkItemsBoard(
@@ -151,7 +138,6 @@ describe("workItemsViewModel", () => {
     );
 
     expect(board.sections.map((section) => section.environmentLabel)).toEqual(["Desktop", "VPS"]);
-    expect(board.homeOptions.map((option) => option.label)).toEqual(["General"]);
     expect(board.sections[1]?.roots[0]?.canWrite).toBe(false);
   });
 });

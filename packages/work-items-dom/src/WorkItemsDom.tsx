@@ -1,10 +1,8 @@
-import type { EnvironmentId, WorkItemHome, WorkItemId, WorkItemStatus } from "@t3tools/contracts";
-import { useRef, useState, type FormEvent } from "react";
+import type { EnvironmentId, WorkItemId, WorkItemStatus } from "@t3tools/contracts";
+import { useState } from "react";
 
 import {
-  WORK_ITEM_TITLE_MAX_LENGTH,
   buildWorkItemsBoard,
-  isValidWorkItemTitle,
   nextToggleStatus,
   type WorkItemFilter,
   type WorkItemsEnvironmentInput,
@@ -22,11 +20,6 @@ export interface WorkItemsUndoState {
   readonly removedCount: number;
 }
 
-export interface WorkItemsRestoreDraft {
-  readonly id: number;
-  readonly title: string;
-}
-
 export interface WorkItemsDomProps {
   readonly environments: ReadonlyArray<WorkItemsEnvironmentInput>;
   readonly connectedWithoutReadAccess?: boolean | undefined;
@@ -36,13 +29,7 @@ export interface WorkItemsDomProps {
   readonly totalCount: number;
   readonly actionError?: string | null | undefined;
   readonly lastDeleted?: WorkItemsUndoState | null | undefined;
-  readonly restoreDraft?: WorkItemsRestoreDraft | null | undefined;
   readonly showHeading?: boolean | undefined;
-  readonly onCreate: (input: {
-    readonly environmentId: EnvironmentId;
-    readonly title: string;
-    readonly home: WorkItemHome;
-  }) => void;
   readonly onToggleStatus: (input: {
     readonly environmentId: EnvironmentId;
     readonly id: WorkItemId;
@@ -264,41 +251,9 @@ function TaskRowNode({
 
 export function WorkItemsDom(props: WorkItemsDomProps) {
   const [filter, setFilter] = useState<WorkItemFilter>("open");
-  const [draftTitle, setDraftTitle] = useState("");
-  const [seenRestoreId, setSeenRestoreId] = useState(0);
-  const [selectedHomeKey, setSelectedHomeKey] = useState<string>("");
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  if (props.restoreDraft && props.restoreDraft.id !== seenRestoreId) {
-    setSeenRestoreId(props.restoreDraft.id);
-    if (draftTitle.trim().length === 0) {
-      setDraftTitle(props.restoreDraft.title);
-    }
-  }
 
   const board = buildWorkItemsBoard(props.environments, filter);
-  const activeHomeOption =
-    board.homeOptions.find((option) => option.key === selectedHomeKey) ?? board.homeOptions[0];
-  const trimmedDraft = draftTitle.trim();
-  const canSubmit = activeHomeOption !== undefined && isValidWorkItemTitle(draftTitle);
-
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!canSubmit || activeHomeOption === undefined) return;
-    props.onCreate({
-      environmentId: activeHomeOption.environmentId,
-      title: trimmedDraft,
-      home: activeHomeOption.home,
-    });
-    setDraftTitle("");
-    setConfirmDeleteKey(null);
-    if (filter === "done") {
-      setFilter("open");
-    }
-    inputRef.current?.focus();
-  };
-
   const shownCount = props.environments.reduce((sum, env) => sum + env.items.length, 0);
   const errorMessage = props.actionError || props.error;
 
@@ -309,39 +264,6 @@ export function WorkItemsDom(props: WorkItemsDomProps) {
           <h1>Tasks</h1>
           <span className="wi-summary wi-tabular">{board.counts.open} open</span>
         </header>
-      ) : null}
-
-      {board.homeOptions.length > 0 ? (
-        <form className="wi-composer" onSubmit={handleSubmit}>
-          <input
-            ref={inputRef}
-            type="text"
-            dir="auto"
-            className="wi-input"
-            placeholder="Add a task…"
-            aria-label="New task title"
-            maxLength={WORK_ITEM_TITLE_MAX_LENGTH}
-            value={draftTitle}
-            onChange={(event) => setDraftTitle(event.target.value)}
-          />
-          {board.homeOptions.length > 1 ? (
-            <select
-              className="wi-select"
-              aria-label="Task destination"
-              value={activeHomeOption?.key ?? ""}
-              onChange={(event) => setSelectedHomeKey(event.target.value)}
-            >
-              {board.homeOptions.map((option) => (
-                <option key={option.key} value={option.key}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          ) : null}
-          <button type="submit" className="wi-btn wi-btn-primary" disabled={!canSubmit}>
-            Add
-          </button>
-        </form>
       ) : null}
 
       <div className="wi-toolbar">
@@ -488,9 +410,7 @@ export function WorkItemsDom(props: WorkItemsDomProps) {
           ) : (
             <>
               <p className="wi-empty-title">No tasks yet</p>
-              <p className="wi-empty-hint">
-                Add one above, or ask an agent in any thread to track a task for you.
-              </p>
+              <p className="wi-empty-hint">Ask an agent in any thread to track a task for you.</p>
             </>
           )}
         </div>

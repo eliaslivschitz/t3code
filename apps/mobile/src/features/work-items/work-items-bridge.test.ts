@@ -27,21 +27,6 @@ describe("work-items-bridge", () => {
     expect(
       parseWorkItemsPageAction(
         JSON.stringify({
-          kind: "create",
-          environmentId: "env-1",
-          title: "Ship Phase 1B",
-          home: { _tag: "project", projectId: "proj-1" },
-        }),
-      ),
-    ).toEqual({
-      kind: "create",
-      environmentId: "env-1",
-      title: "Ship Phase 1B",
-      home: { _tag: "project", projectId: "proj-1" },
-    });
-    expect(
-      parseWorkItemsPageAction(
-        JSON.stringify({
           kind: "toggle",
           environmentId: "env-1",
           id: "wi-1",
@@ -74,18 +59,8 @@ describe("work-items-bridge", () => {
         JSON.stringify({
           kind: "create",
           environmentId: "env-1",
-          title: "",
+          title: "Ship Phase 1B",
           home: { _tag: "environment" },
-        }),
-      ),
-    ).toBeNull();
-    expect(
-      parseWorkItemsPageAction(
-        JSON.stringify({
-          kind: "create",
-          environmentId: "env-1",
-          title: "x",
-          home: { _tag: "project" },
         }),
       ),
     ).toBeNull();

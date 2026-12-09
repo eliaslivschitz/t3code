@@ -172,6 +172,7 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
 
 import { render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import { updateClientSettings } from "../../hooks/useSettings";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { PopoverCreateHandle } from "../ui/popover";
 import { ChatCanvasContext } from "./ChatCanvasContext";
@@ -201,6 +202,7 @@ function setup(input: {
   pullRequests?: ThreadPullRequestLink[];
   configLoaded?: boolean;
   hasServerThread?: boolean;
+  gitActions?: boolean;
   repo?: { currentBranch: string; refs: readonly VcsRef[] };
   draftId?: DraftId;
 }) {
@@ -209,6 +211,7 @@ function setup(input: {
   state.folder = input.folder;
   state.pullRequests = input.pullRequests ?? [];
   state.hasServerThread = input.hasServerThread ?? true;
+  updateClientSettings({ threadDetailsItems: input.gitActions ? { gitActions: true } : {} });
   state.statusAtom = input.repo
     ? Atom.make(
         AsyncResult.success({
@@ -244,6 +247,7 @@ function setup(input: {
     anchor: { current: anchor },
     handle: PopoverCreateHandle(),
     [Symbol.dispose]: () => {
+      updateClientSettings({ threadDetailsItems: {} });
       if (input.draftId) useComposerDraftStore.getState().clearDraftThread(input.draftId);
       anchor.remove();
     },
@@ -348,6 +352,7 @@ it("offers no git controls in a No project thread, but shows its linked pull req
     workspaceRoot: SCRATCH_ROOT,
     folder: `${SCRATCH_ROOT}/thread`,
     pullRequests: [linkedPullRequest],
+    gitActions: true,
   });
   await using _screen = await render(<Panel fixture={fixture} />);
   await expect.element(page.getByText("#27513")).toBeVisible();
@@ -378,6 +383,7 @@ it("shows a linked pull request in a folder that is not a git repository", async
     workspaceRoot: "/work/plain",
     folder: "/work/plain",
     pullRequests: [linkedPullRequest],
+    gitActions: true,
   });
   await using _screen = await render(<Panel fixture={fixture} />);
   await expect.element(page.getByRole("region", { name: "Workspace" })).toBeVisible();
@@ -385,11 +391,26 @@ it("shows a linked pull request in a folder that is not a git repository", async
   await expect.element(page.getByRole("button", { name: "Initialize Git" })).toBeVisible();
 });
 
+it("hides Git actions by default until enabled in thread details settings", async () => {
+  using fixture = setup({
+    workspaceRoot: "/work/plain",
+    folder: "/work/plain",
+    pullRequests: [linkedPullRequest],
+  });
+  await using _screen = await render(<Panel fixture={fixture} />);
+  await expect.element(page.getByRole("region", { name: "Workspace" })).toBeVisible();
+  await expect.element(page.getByText("#27513")).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Initialize Git" }))
+    .not.toBeInTheDocument();
+});
+
 it("offers no Initialize Git before the server config says where No project lives", async () => {
   using fixture = setup({
     workspaceRoot: SCRATCH_ROOT,
     folder: `${SCRATCH_ROOT}/thread`,
     configLoaded: false,
+    gitActions: true,
   });
   await using _screen = await render(<Panel fixture={fixture} />);
   await expect.element(page.getByRole("region", { name: "Workspace" })).toBeVisible();

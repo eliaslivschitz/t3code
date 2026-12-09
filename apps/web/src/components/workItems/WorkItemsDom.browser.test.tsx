@@ -52,8 +52,7 @@ function makeItem(input: {
   };
 }
 
-it("renders grouped tasks and creates a task in a chosen home", async () => {
-  const onCreate = vi.fn();
+it("renders grouped tasks without a manual task-creation input", async () => {
   const onToggleStatus = vi.fn();
   const onDelete = vi.fn();
 
@@ -90,7 +89,6 @@ it("renders grouped tasks and creates a task in a chosen home", async () => {
       error={null}
       truncated={false}
       totalCount={3}
-      onCreate={onCreate}
       onToggleStatus={onToggleStatus}
       onDelete={onDelete}
     />,
@@ -102,19 +100,8 @@ it("renders grouped tasks and creates a task in a chosen home", async () => {
   await expect.element(screen.getByText("Buy milk")).toBeVisible();
   await expect.element(screen.getByText("Ship Phase 1B")).toBeVisible();
   await expect.element(screen.getByText("Fix flaky test")).toBeVisible();
-
-  await userEvent.selectOptions(
-    screen.getByRole("combobox", { name: "Task destination" }),
-    `${ENV_ID}::project::${PROJECT_A}`,
-  );
-  await userEvent.fill(screen.getByRole("textbox", { name: "New task title" }), "Write docs");
-  await userEvent.click(screen.getByRole("button", { name: "Add" }));
-
-  expect(onCreate).toHaveBeenCalledWith({
-    environmentId: ENV_ID,
-    title: "Write docs",
-    home: { _tag: "project", projectId: PROJECT_A },
-  });
+  await expect.element(screen.getByRole("textbox")).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "Add" })).not.toBeInTheDocument();
 });
 
 it("toggles status, confirms parent deletion, and supports Undo restore", async () => {
@@ -165,7 +152,6 @@ it("toggles status, confirms parent deletion, and supports Undo restore", async 
         title: "Removed note",
         removedCount: 1,
       }}
-      onCreate={vi.fn()}
       onToggleStatus={onToggleStatus}
       onDelete={onDelete}
       onRestore={onRestore}
@@ -233,16 +219,12 @@ it("hides write controls on read-only environments", async () => {
       error={null}
       truncated={false}
       totalCount={1}
-      onCreate={vi.fn()}
       onToggleStatus={vi.fn()}
       onDelete={vi.fn()}
     />,
   );
 
   await expect.element(screen.getByText("Inspect logs")).toBeVisible();
-  await expect
-    .element(screen.getByRole("textbox", { name: "New task title" }))
-    .not.toBeInTheDocument();
   await expect
     .element(screen.getByRole("button", { name: "Mark Inspect logs done" }))
     .toBeDisabled();
@@ -251,8 +233,7 @@ it("hides write controls on read-only environments", async () => {
     .not.toBeInTheDocument();
 });
 
-it("rejects invisible titles and restores draft text on failed create", async () => {
-  const onCreate = vi.fn();
+it("shows agent-directed empty guidance when no tasks exist", async () => {
   await using screen = await render(
     <WorkItemsDom
       environments={[
@@ -269,18 +250,14 @@ it("rejects invisible titles and restores draft text on failed create", async ()
       error={null}
       truncated={false}
       totalCount={0}
-      restoreDraft={{ id: 1, title: "Saved draft" }}
-      onCreate={onCreate}
       onToggleStatus={vi.fn()}
       onDelete={vi.fn()}
     />,
   );
 
-  const input = screen.getByRole("textbox", { name: "New task title" });
-  await expect.element(input).toHaveValue("Saved draft");
-
-  await userEvent.clear(input);
-  await userEvent.fill(input, "\u200B\uFEFF");
-  await expect.element(screen.getByRole("button", { name: "Add" })).toBeDisabled();
-  expect(onCreate).not.toHaveBeenCalled();
+  await expect.element(screen.getByText("No tasks yet")).toBeVisible();
+  await expect
+    .element(screen.getByText("Ask an agent in any thread to track a task for you."))
+    .toBeVisible();
+  await expect.element(screen.getByRole("textbox")).not.toBeInTheDocument();
 });

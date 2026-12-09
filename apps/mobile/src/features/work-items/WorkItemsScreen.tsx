@@ -11,7 +11,6 @@ import workItemsHtml from "@t3tools/mobile-work-items";
 import type {
   WorkItemsEnvironmentInput,
   WorkItemsProjectRef,
-  WorkItemsRestoreDraft,
   WorkItemsThreadRef,
   WorkItemsUndoState,
 } from "@t3tools/work-items-dom";
@@ -89,19 +88,16 @@ export function WorkItemsScreen() {
   }
 
   const list = useWorkItemList(targets);
-  const createTask = useAtomCommand(workItemEnvironment.create, "create task");
   const updateTask = useAtomCommand(workItemEnvironment.update, "update task");
   const removeTask = useAtomCommand(workItemEnvironment.remove, "delete task");
   const restoreTask = useAtomCommand(workItemEnvironment.restore, "restore task");
 
   const [actionError, setActionError] = useState<string | null>(null);
   const [lastDeleted, setLastDeleted] = useState<WorkItemsUndoState | null>(null);
-  const [restoreDraft, setRestoreDraft] = useState<WorkItemsRestoreDraft | null>(null);
   const [generation, setGeneration] = useState(0);
 
   const webViewRef = useRef<WebView<object>>(null);
   const documentReady = useRef(false);
-  const restoreSeqRef = useRef(0);
 
   const labelByEnvironment = new Map<EnvironmentId, string>();
   for (const env of workspaceEnvironments) {
@@ -175,7 +171,6 @@ export function WorkItemsScreen() {
       totalCount: list.totalCount,
       actionError,
       lastDeleted,
-      restoreDraft,
     },
     theme,
     fontSize: appearance.baseFontSize,
@@ -197,11 +192,6 @@ export function WorkItemsScreen() {
     setGeneration((current) => current + 1);
   };
 
-  const restoreDraftTitle = (title: string) => {
-    restoreSeqRef.current += 1;
-    setRestoreDraft({ id: restoreSeqRef.current, title });
-  };
-
   const handleAction = (action: WorkItemsPageAction) => {
     switch (action.kind) {
       case "ready":
@@ -216,29 +206,6 @@ export function WorkItemsScreen() {
       case "dismissActionError":
         setActionError(null);
         return;
-      case "create": {
-        const environmentId = EnvironmentId.make(action.environmentId);
-        if (!writableIds.has(environmentId)) {
-          setActionError(READ_ONLY_ERROR_MESSAGE);
-          restoreDraftTitle(action.title);
-          return;
-        }
-        setActionError(null);
-        void createTask({
-          environmentId,
-          input: {
-            title: action.title,
-            home: action.home,
-            creationSource: "mobile",
-          },
-        }).then((result) => {
-          if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-            setActionError(formatEnvironmentQueryError(result.cause));
-            restoreDraftTitle(action.title);
-          }
-        });
-        return;
-      }
       case "toggle": {
         const environmentId = EnvironmentId.make(action.environmentId);
         if (!writableIds.has(environmentId)) {

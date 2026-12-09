@@ -1,10 +1,6 @@
-import { ProjectId, ThreadId, type WorkItemHome, type WorkItemStatus } from "@t3tools/contracts";
+import type { WorkItemStatus } from "@t3tools/contracts";
 import type { HtmlRenderTheme } from "@t3tools/shared/htmlRender";
-import type {
-  WorkItemsEnvironmentInput,
-  WorkItemsRestoreDraft,
-  WorkItemsUndoState,
-} from "@t3tools/work-items-dom";
+import type { WorkItemsEnvironmentInput, WorkItemsUndoState } from "@t3tools/work-items-dom";
 
 export const workItemsPageOrigin = "https://work-items.invalid";
 
@@ -22,7 +18,6 @@ export interface WorkItemsPagePayload {
   readonly totalCount: number;
   readonly actionError: string | null;
   readonly lastDeleted: WorkItemsUndoState | null;
-  readonly restoreDraft: WorkItemsRestoreDraft | null;
 }
 
 export interface WorkItemsPageState {
@@ -38,12 +33,6 @@ export type WorkItemsPageAction =
   | { readonly kind: "retry" }
   | { readonly kind: "dismissUndo" }
   | { readonly kind: "dismissActionError" }
-  | {
-      readonly kind: "create";
-      readonly environmentId: string;
-      readonly title: string;
-      readonly home: WorkItemHome;
-    }
   | {
       readonly kind: "toggle";
       readonly environmentId: string;
@@ -64,26 +53,6 @@ function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.length > 0;
 }
 
-function parseWorkItemHome(value: unknown): WorkItemHome | null {
-  if (typeof value !== "object" || value === null || !("_tag" in value)) return null;
-  switch (value._tag) {
-    case "environment":
-      return { _tag: "environment" };
-    case "project": {
-      const candidate = value as { projectId?: unknown };
-      if (!isNonEmptyString(candidate.projectId)) return null;
-      return { _tag: "project", projectId: ProjectId.make(candidate.projectId) };
-    }
-    case "thread": {
-      const candidate = value as { threadId?: unknown };
-      if (!isNonEmptyString(candidate.threadId)) return null;
-      return { _tag: "thread", threadId: ThreadId.make(candidate.threadId) };
-    }
-    default:
-      return null;
-  }
-}
-
 export function parseWorkItemsPageAction(raw: string): WorkItemsPageAction | null {
   let message: unknown;
   try {
@@ -99,22 +68,6 @@ export function parseWorkItemsPageAction(raw: string): WorkItemsPageAction | nul
     case "dismissUndo":
     case "dismissActionError":
       return { kind: record.kind };
-    case "create": {
-      const home = parseWorkItemHome(record.home);
-      if (
-        !isNonEmptyString(record.environmentId) ||
-        !isNonEmptyString(record.title) ||
-        home === null
-      ) {
-        return null;
-      }
-      return {
-        kind: "create",
-        environmentId: record.environmentId,
-        title: record.title,
-        home,
-      };
-    }
     case "toggle":
       if (
         !isNonEmptyString(record.environmentId) ||

@@ -10,12 +10,11 @@ import {
   WorkItemsDom,
   type WorkItemsEnvironmentInput,
   type WorkItemsProjectRef,
-  type WorkItemsRestoreDraft,
   type WorkItemsThreadRef,
   type WorkItemsUndoState,
 } from "@t3tools/work-items-dom";
 import "@t3tools/work-items-dom/style.css";
-import { useRef, useState } from "react";
+import { useState } from "react";
 
 import { isElectron } from "../../env";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
@@ -57,15 +56,12 @@ export function WorkItemsPage() {
   }
 
   const list = useWorkItemList(targets);
-  const createTask = useOrchestrationCommand(workItemEnvironment.create, "create task");
   const updateTask = useOrchestrationCommand(workItemEnvironment.update, "update task");
   const removeTask = useOrchestrationCommand(workItemEnvironment.remove, "delete task");
   const restoreTask = useOrchestrationCommand(workItemEnvironment.restore, "restore task");
 
   const [actionError, setActionError] = useState<string | null>(null);
   const [lastDeleted, setLastDeleted] = useState<WorkItemsUndoState | null>(null);
-  const [restoreDraft, setRestoreDraft] = useState<WorkItemsRestoreDraft | null>(null);
-  const restoreSeqRef = useRef(0);
 
   const labelByEnvironment = new Map<EnvironmentId, string>();
   for (const identity of identities) {
@@ -115,24 +111,6 @@ export function WorkItemsPage() {
     projects: projectsByEnvironment.get(environmentId) ?? [],
     threads: threadsByEnvironment.get(environmentId) ?? [],
   }));
-
-  const handleCreate: Parameters<typeof WorkItemsDom>[0]["onCreate"] = (input) => {
-    setActionError(null);
-    void createTask({
-      environmentId: input.environmentId,
-      input: {
-        title: input.title,
-        home: input.home,
-        creationSource: "web",
-      },
-    }).then((result) => {
-      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-        setActionError(formatEnvironmentQueryError(result.cause));
-        restoreSeqRef.current += 1;
-        setRestoreDraft({ id: restoreSeqRef.current, title: input.title });
-      }
-    });
-  };
 
   const handleToggleStatus: Parameters<typeof WorkItemsDom>[0]["onToggleStatus"] = (input) => {
     setActionError(null);
@@ -211,8 +189,6 @@ export function WorkItemsPage() {
             totalCount={list.totalCount}
             actionError={actionError}
             lastDeleted={lastDeleted}
-            restoreDraft={restoreDraft}
-            onCreate={handleCreate}
             onToggleStatus={handleToggleStatus}
             onDelete={handleDelete}
             onRestore={handleRestore}
