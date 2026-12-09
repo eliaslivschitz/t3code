@@ -236,6 +236,11 @@ export class GeminiLiveMobileSession {
           run.playback.clear();
           void this.deps.flushAudio().catch(() => {});
         },
+        onFlushPlayback: () => {
+          if (this.run !== run) return;
+          if (!run.playback.dropCueAudio()) return;
+          run.playback.hold(this.deps.flushAudio().catch(() => {}));
+        },
         onClose: (failed) => this.end(run, failed ? "connection_failed" : null),
       });
     } catch {

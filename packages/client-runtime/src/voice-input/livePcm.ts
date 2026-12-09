@@ -7,6 +7,8 @@ export type GeminiLiveAudioFrame = {
   readonly bytes: Uint8Array;
   readonly pcm16: Int16Array;
   readonly sampleRate: number;
+  /** Local wait cue. Playback drops it when model audio or a flush arrives. */
+  readonly cue?: boolean;
 };
 
 export function encodePcm16Base64(pcm: Int16Array | Uint8Array): string {

@@ -8,6 +8,7 @@ import {
 import { buildOpenAIRealtimeSetup } from "./openaiRealtime.ts";
 import type { LiveThreadState } from "./liveThreadFeed.ts";
 import { visibleLiveMessage } from "./geminiLiveVisibleThread.ts";
+import { LIVE_WAIT_CUE_DELAY_MS } from "./liveWaitCue.ts";
 import { GEMINI_LIVE_MODEL } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import {
@@ -71,10 +72,12 @@ function start(options?: {
   readonly signal?: AbortSignal;
   readonly now?: () => number;
   readonly bufferedAmount?: number;
+  readonly onFlushPlayback?: () => void;
 }) {
   const onReady = vi.fn();
   const onAudio = vi.fn<(frame: GeminiLiveAudioFrame) => void>();
   const onInterrupted = vi.fn();
+  const onFlushPlayback = vi.fn();
   const onClose = vi.fn<(failed: boolean) => void>();
   const session = createGeminiLiveProtocolSession({
     ...options?.live,
@@ -84,13 +87,17 @@ function start(options?: {
     onReady,
     onAudioPcm16: onAudio,
     onInterrupted,
+    onFlushPlayback: () => {
+      onFlushPlayback();
+      options?.onFlushPlayback?.();
+    },
     onClose,
     WebSocket: FakeSocket as unknown as GeminiLiveSocketConstructor,
   });
   const socket = FakeSocket.last;
   if (!socket) throw new Error("socket was not created");
   if (options && "bufferedAmount" in options) socket.bufferedAmount = options.bufferedAmount;
-  return { session, socket, onReady, onAudio, onInterrupted, onClose };
+  return { session, socket, onReady, onAudio, onInterrupted, onFlushPlayback, onClose };
 }
 
 function ready(session: GeminiLiveProtocolSession, socket: FakeSocket) {
@@ -580,7 +587,34 @@ it("starts in the current thread with bounded recent context and asks the server
     .map((part: { text: string }) => part.text)
     .join("\n");
   expect(guidance).toContain("ask_thread");
+  expect(guidance).toContain("Never say the filler without calling the tool");
+  expect(guidance).toContain("call read_thread without speaking first");
+  expect(
+    setup.tools[0].functionDeclarations.find((tool: { name: string }) => tool.name === "ask_thread")
+      .description,
+  ).toContain("never the filler without the call");
+  expect(
+    setup.tools[0].functionDeclarations.find(
+      (tool: { name: string }) => tool.name === "read_thread",
+    ).description,
+  ).not.toContain("filler");
   expect(guidance).not.toContain("search_visible_thread");
+  const openai = buildOpenAIRealtimeSetup(
+    {
+      onRecord,
+      thread: "Release plan",
+      allowThreadSearch: true,
+      visibleThread: rows,
+      askThread,
+      preferences: { ...defaultLivePreferences, instructions: "Respond in Hebrew." },
+      provider: "openai",
+    },
+    setup,
+  ).session;
+  expect(openai.instructions).toContain("Never say the filler without calling the tool");
+  expect(openai.tools.find((tool) => tool.name === "ask_thread")?.description).toContain(
+    "never the filler without the call",
+  );
   expect(guidance).not.toContain("promise");
   expect(setup.systemInstruction.parts[0].text).toBe("Respond in Hebrew.");
   const context = JSON.parse(setup.systemInstruction.parts.at(-1).text);
@@ -914,3 +948,83 @@ it.each(["gemini", "openai"] as const)(
     expect(socket.sent.join("")).not.toContain("late result");
   },
 );
+
+it("does not play a wait cue for a read_thread that answers immediately", async () => {
+  vi.useFakeTimers();
+  try {
+    const { session, socket, onAudio } = start({
+      live: {
+        allowThreadSearch: true,
+        visibleThread: ["assistant: The cobalt badge is staged."],
+      },
+    });
+    ready(session, socket);
+    socket.receive({ toolCall: { functionCalls: [{ id: "look", name: "read_thread" }] } });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(onAudio).not.toHaveBeenCalled();
+    session.close();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("plays a wait cue while ask_thread is pending, then stops it for model audio, barge-in, and the answer", async () => {
+  vi.useFakeTimers();
+  try {
+    let resolveAsk: (answer: string) => void = () => {};
+    const order: string[] = [];
+    const { session, socket, onAudio, onFlushPlayback, onInterrupted } = start({
+      live: {
+        allowThreadSearch: true,
+        visibleThread: ["user: hi"],
+        askThread: () =>
+          new Promise<string>((resolve) => {
+            resolveAsk = resolve;
+          }),
+      },
+    });
+    ready(session, socket);
+    onAudio.mockImplementation((frame) => {
+      order.push(frame.cue ? "cue" : "model");
+    });
+    socket.receive({
+      toolCall: {
+        functionCalls: [{ id: "look", name: "ask_thread", args: { question: "earlier" } }],
+      },
+    });
+    await vi.advanceTimersByTimeAsync(LIVE_WAIT_CUE_DELAY_MS - 1);
+    expect(order).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(order).toEqual(["cue"]);
+    socket.receive({
+      serverContent: {
+        modelTurn: {
+          parts: [
+            {
+              inlineData: {
+                mimeType: "audio/pcm;rate=24000",
+                data: encodePcm16Base64(new Int16Array(24_000)),
+              },
+            },
+          ],
+        },
+      },
+    });
+    expect(onFlushPlayback).toHaveBeenCalledOnce();
+    expect(order).toEqual(["cue", "model"]);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(order).toEqual(["cue", "model"]);
+    socket.receive({ serverContent: { interrupted: true } });
+    expect(onInterrupted).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(order).toEqual(["cue", "model"]);
+    resolveAsk("The early decision was zebra.");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(JSON.parse(socket.sent.at(-1)!).toolResponse.functionResponses[0].response.answer).toBe(
+      "The early decision was zebra.",
+    );
+    session.close();
+  } finally {
+    vi.useRealTimers();
+  }
+});
