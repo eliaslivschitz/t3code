@@ -80,6 +80,31 @@ export type ProjectPageAction =
   | { readonly kind: "moveThread"; readonly threadId: string; readonly topic: string | null }
   | { readonly kind: "renameTopic"; readonly from: string; readonly to: string };
 
+export function dispatchProjectTopicAction(
+  action: ProjectPageAction,
+  canEdit: boolean,
+  commands: {
+    readonly organize: () => void;
+    readonly move: (threadId: string, topic: string | null) => void;
+    readonly rename: (from: string, to: string) => void;
+  },
+) {
+  if (!canEdit) return;
+  switch (action.kind) {
+    case "organizeTopics":
+      commands.organize();
+      return;
+    case "moveThread":
+      commands.move(action.threadId, action.topic);
+      return;
+    case "renameTopic":
+      commands.rename(action.from, action.to);
+      return;
+    default:
+      return;
+  }
+}
+
 export function parseProjectPageAction(raw: string): ProjectPageAction | null {
   let message: unknown;
   try {

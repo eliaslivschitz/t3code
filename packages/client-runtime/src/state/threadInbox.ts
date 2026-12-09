@@ -44,9 +44,11 @@ export function projectNeedsAttention(thread: {
   readonly hasActionableProposedPlan?: boolean;
 }) {
   if (thread.archivedAt || thread.deletedAt) return false;
+  // Approvals and questions still need a person. A settled thread's plan or guest note does not,
+  // matching the dashboard lane, which treats settled as done before those notes.
+  if (thread.hasPendingApprovals === true || thread.hasPendingUserInput === true) return true;
+  if (thread.settledOverride === "settled") return false;
   return (
-    thread.hasPendingApprovals === true ||
-    thread.hasPendingUserInput === true ||
     (thread.pendingGuestMessageCount ?? 0) > 0 ||
     (thread.interactionMode === "plan" && thread.hasActionableProposedPlan === true)
   );

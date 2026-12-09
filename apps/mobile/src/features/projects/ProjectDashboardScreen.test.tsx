@@ -9,10 +9,23 @@ import {
   ProjectPickerDirectory,
 } from "./ProjectDashboardScreen";
 
-const { dispatch, readPreview, selectTab } = vi.hoisted(() => ({
+// The real project atoms import the native connection runtime, which this jsdom file does not load.
+vi.mock("../../state/projects", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    projectEnvironment: {
+      organizingTopics: () => Atom.make(false),
+      organizeTopics: { label: "organize" },
+      setThreadTopic: { label: "move" },
+      renameTopic: { label: "rename" },
+    },
+  };
+});
+const { dispatch, readPreview, selectTab, visit } = vi.hoisted(() => ({
   dispatch: vi.fn(),
   readPreview: vi.fn(() => ({ data: { sessions: [] } })),
   selectTab: vi.fn(),
+  visit: vi.fn(() => null as string | null),
 }));
 function body({ children }: { children?: ReactNode }) {
   return children;
@@ -31,15 +44,18 @@ vi.mock("react-native", () => ({
 vi.mock("../../components/ui/Chip", () => ({
   Chip: ({
     label,
+    detail,
     onPress,
     selected,
   }: {
     label: string;
+    detail?: string;
     onPress?: () => void;
     selected?: boolean;
   }) => (
     <button aria-pressed={selected || undefined} onClick={onPress}>
       {label}
+      {detail}
     </button>
   ),
 }));
@@ -48,7 +64,10 @@ vi.mock("../../components/ProjectFavicon", () => ({ ProjectFavicon: () => null }
 vi.mock("../layout/workspace/useSelectWorkspaceTab", () => ({
   useSelectWorkspaceTab: () => selectTab,
 }));
-vi.mock("./projectVisitStore", () => ({ stampMobileProjectVisit: () => null }));
+vi.mock("./projectVisitStore", () => ({
+  beginMobileProjectVisit: () => visit(),
+  useFinishMobileProjectVisit: () => undefined,
+}));
 vi.mock("./ProjectOpenWaMcpSection", () => ({
   ProjectSettingsSheet: ({ open }: { open: boolean }) => (open ? <div>Settings sheet</div> : null),
 }));
@@ -82,7 +101,14 @@ vi.mock("../../components/ui/ListRowLayout", () => ({
     </>
   ),
 }));
-vi.mock("../../components/ui/ListSection", () => ({ ListSection: body }));
+vi.mock("../../components/ui/ListSection", () => ({
+  ListSection: ({ title, children }: { title?: string; children?: ReactNode }) => (
+    <>
+      {title}
+      {children}
+    </>
+  ),
+}));
 vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: body }));
 let fieldChange: (value: string) => void;
 vi.mock("../../components/ui/SearchField", () => ({
@@ -158,10 +184,18 @@ vi.mock("../../state/server", () => ({
               title: "BB archive",
               source: "bb",
               archivedAt: null,
+              updatedAt: "2026-08-01T00:00:00.000Z",
               usage,
               hours,
             },
-            { threadId: "thread", title: "Selected thread", archivedAt: null, usage, hours },
+            {
+              threadId: "thread",
+              title: "Selected thread",
+              archivedAt: null,
+              updatedAt: "2026-08-02T00:00:00.000Z",
+              usage,
+              hours,
+            },
           ],
         },
       };
@@ -210,6 +244,31 @@ it("hides usage metrics, opens project settings behind the gear action, and open
       params: { environmentId: "remote", threadId: "thread" },
     });
   } finally {
+    await act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("shows the since-visit strip when this session still has an earlier stamp", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  visit.mockReturnValue("2026-01-01T00:00:00.000Z");
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    await act(() =>
+      root.render(
+        <ProjectDashboardScreen
+          route={{ params: { environmentId: "remote", projectId: "project" } }}
+        />,
+      ),
+    );
+    expect(container.textContent).toContain("Since your last visit");
+    expect(container.textContent).toContain("Updated");
+    expect(container.textContent).toContain("Selected thread");
+    const lanes = [...container.querySelectorAll("button")].map((node) => node.textContent);
+    expect(lanes.some((label) => label?.startsWith("Open") && label.includes("1"))).toBe(true);
+  } finally {
+    visit.mockReturnValue(null);
     await act(() => root.unmount());
     vi.unstubAllGlobals();
   }

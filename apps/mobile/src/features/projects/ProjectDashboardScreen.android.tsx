@@ -23,7 +23,8 @@ import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { stampMobileProjectVisit } from "./projectVisitStore";
+import { beginMobileProjectVisit, useFinishMobileProjectVisit } from "./projectVisitStore";
+import { newestSeenUpdatedAt } from "@t3tools/shared/projectVisit";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { projectFaviconUrlAtom } from "../../state/assets";
 import { environmentProjects, projectEnvironment } from "../../state/projects";
@@ -49,6 +50,7 @@ import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { startScheduledTaskEditor } from "../settings/scheduled-task-editor-state";
 import { editDraft } from "../settings/scheduledTaskDraft";
 import {
+  dispatchProjectTopicAction,
   parseProjectPageAction,
   isProjectPageUrl,
   projectPageOrigin,
@@ -415,7 +417,14 @@ function Dashboard({
   );
   const labels = projectDashboardLabels(m);
   const projectKey = scopedProjectKey(scopeProjectRef(environmentId, projectId));
-  const [lastVisitedAt] = useState(() => stampMobileProjectVisit(projectKey));
+  const [lastVisitedAt] = useState(() => beginMobileProjectVisit(projectKey));
+  const remoteReady = Boolean(dashboard.data) && !dashboard.error;
+  useFinishMobileProjectVisit(
+    projectKey,
+    remoteReady
+      ? newestSeenUpdatedAt(presented.data.threads.map((thread) => thread.updatedAt))
+      : null,
+  );
   const canEditTopics =
     useEnvironmentScope(environmentId, AuthOrchestrationOperateScope) && connected;
   const organizingTopics = useAtomValue(
@@ -515,21 +524,22 @@ function Dashboard({
                 navigation.dispatch(StackActions.push("SettingsArchive"));
               break;
             case "organizeTopics":
-              if (canEditTopics) void organizeTopics({ environmentId, input: { projectId } });
-              break;
             case "moveThread":
-              if (canEditTopics)
-                void setThreadTopic({
-                  environmentId,
-                  input: { threadId: ThreadId.make(action.threadId), topic: action.topic },
-                });
-              break;
             case "renameTopic":
-              if (canEditTopics)
-                void renameTopic({
-                  environmentId,
-                  input: { projectId, from: action.from, to: action.to },
-                });
+              dispatchProjectTopicAction(action, canEditTopics, {
+                organize: () => {
+                  void organizeTopics({ environmentId, input: { projectId } });
+                },
+                move: (threadId, topic) => {
+                  void setThreadTopic({
+                    environmentId,
+                    input: { threadId: ThreadId.make(threadId), topic },
+                  });
+                },
+                rename: (from, to) => {
+                  void renameTopic({ environmentId, input: { projectId, from, to } });
+                },
+              });
               break;
             case "task": {
               const task = tasks.find((t) => t.id === action.taskId);

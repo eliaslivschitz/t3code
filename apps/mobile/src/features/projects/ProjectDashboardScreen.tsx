@@ -1,3 +1,5 @@
+// @effect-diagnostics globalDate:off -- Relative labels follow the viewer's clock on a one-minute tick.
+// @effect-diagnostics globalTimers:off -- That tick is a timer, not an Effect clock.
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
   AuthOrchestrationOperateScope,
@@ -10,20 +12,25 @@ import {
   matchProjectWhatsAppChat,
   presentedProjectDashboard,
 } from "@t3tools/client-runtime/state/project-board";
-import { projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
+import { fillLabel, projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import {
   projectThreadLane,
   type ProjectThreadLane,
   type ProjectThreadMark,
 } from "@t3tools/shared/projectThreadLane";
 import {
-  groupVisibleThreads,
   indexThreadTopics,
-  orderTopicGroups,
+  presentTopicBrowser,
+  PROJECT_THREAD_ROW_BUDGET,
+  PROJECT_THREAD_ROW_STEP,
 } from "@t3tools/shared/projectThreadTopics";
-import { formatRelativeActivity, threadsSinceVisit } from "@t3tools/shared/projectVisit";
+import {
+  formatRelativeActivity,
+  newestSeenUpdatedAt,
+  threadsSinceVisit,
+} from "@t3tools/shared/projectVisit";
 import { useGT, useLocale, useMessages } from "gt-react-native";
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ActionSheetIOS,
   Alert,
@@ -60,7 +67,7 @@ import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { ProjectSettingsSheet } from "./ProjectOpenWaMcpSection";
 
-import { stampMobileProjectVisit } from "./projectVisitStore";
+import { beginMobileProjectVisit, useFinishMobileProjectVisit } from "./projectVisitStore";
 import { useProjectDirectoryToolbar } from "./useProjectDirectoryToolbar";
 
 const LANE_BAR: Record<ProjectThreadLane, string> = {
@@ -69,6 +76,16 @@ const LANE_BAR: Record<ProjectThreadLane, string> = {
   open: "bg-foreground/35",
   done: "bg-foreground/15",
 };
+
+function useMinuteNow() {
+  const [now, setNow] = useState(() => Date.now());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- relative labels follow the clock once a minute, not on every frame
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
+}
 
 function changedSince(updatedAt: string, visitedAt: number) {
   const updated = Date.parse(updatedAt);
@@ -113,12 +130,13 @@ function directorySignals(
       }
     | undefined,
   locale: string,
+  now: number,
 ) {
   return {
     count: activity?.threadCount ?? 0,
     active: activity?.activeCount ?? 0,
     waiting: activity?.waitingCount ?? 0,
-    relative: formatRelativeActivity(activity?.lastActiveAt ?? createdAt, locale),
+    relative: formatRelativeActivity(activity?.lastActiveAt ?? createdAt, locale, now),
   };
 }
 
@@ -229,6 +247,7 @@ export function ProjectDirectoryScreen() {
   const { environments, isReady } = useEnvironments();
   const activity = projectDirectoryActivity(useQuietThreadShells());
   const labels = projectDashboardLabels(useMessages());
+  const now = useMinuteNow();
   const { query, sort, menus, search } = useProjectDirectoryToolbar(labels);
   const [searchOpen, setSearchOpen] = useState(false);
   const inputRef = useRef<TextInputInstance>(null);
@@ -309,6 +328,7 @@ export function ProjectDirectoryScreen() {
                 project.createdAt,
                 activity.get(scopedProjectKey(scopeProjectRef(environmentId, project.id))),
                 locale,
+                now,
               );
               return (
                 <ProjectDirectoryRow
@@ -319,16 +339,28 @@ export function ProjectDirectoryScreen() {
                   meta={
                     <View className="flex-row flex-wrap gap-x-3 gap-y-1">
                       <AppText textRole="caption" className="text-foreground-muted">
-                        {labels.threads} {signals.count.toLocaleString(locale)}
+                        {fillLabel(
+                          labels.threadCountLabel,
+                          "{count}",
+                          signals.count.toLocaleString(locale),
+                        )}
                       </AppText>
                       {signals.waiting > 0 ? (
                         <AppText textRole="caption">
-                          {labels.needsYou} {signals.waiting.toLocaleString(locale)}
+                          {fillLabel(
+                            labels.needsYouCount,
+                            "{count}",
+                            signals.waiting.toLocaleString(locale),
+                          )}
                         </AppText>
                       ) : null}
                       {signals.active > 0 ? (
                         <AppText textRole="caption">
-                          {labels.activeNow} {signals.active.toLocaleString(locale)}
+                          {fillLabel(
+                            labels.activeNowCount,
+                            "{count}",
+                            signals.active.toLocaleString(locale),
+                          )}
                         </AppText>
                       ) : null}
                     </View>
@@ -438,7 +470,8 @@ function Dashboard({
   const selectTab = useSelectWorkspaceTab();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const projectKey = scopedProjectKey(scopeProjectRef(environmentId, projectId));
-  const [lastVisitedAt] = useState(() => stampMobileProjectVisit(projectKey));
+  const [lastVisitedAt] = useState(() => beginMobileProjectVisit(projectKey));
+  const now = useMinuteNow();
   const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
   const { data: session, hasError: sessionError } = useEnvironmentSessionState(environmentId);
   const canReadWhatsApp = useEnvironmentScope(environmentId, AuthWhatsAppReadScope);
@@ -522,9 +555,9 @@ function Dashboard({
   const [selected, setSelected] = useState<ThreadId | null>(null);
   const [lane, setLane] = useState<"all" | ProjectThreadLane>("all");
   const [threadQuery, setThreadQuery] = useState("");
-  const [pageByTopic, setPageByTopic] = useState<Record<string, number>>({});
   const [topicFocus, setTopicFocus] = useState<string | null | undefined>(undefined);
-  const [topicOpen, setTopicOpen] = useState<Record<string, boolean>>({});
+  const [overrides, setOverrides] = useState<Record<string, boolean>>({});
+  const [rowBudget, setRowBudget] = useState(PROJECT_THREAD_ROW_BUDGET);
   const [sinceLimits, setSinceLimits] = useState<Record<string, number>>({});
   const threadSearch = useRef<TextInputInstance | null>(null);
   const shells = useQuietThreadShells();
@@ -538,32 +571,42 @@ function Dashboard({
   );
   const showWhatsApp = Boolean(client || (canReadWhatsApp && account.data));
   const topics = useMemo(() => indexThreadTopics(presented.data.threads), [presented.data.threads]);
+  const remoteReady = Boolean(dashboard.data) && !dashboard.error;
+  useFinishMobileProjectVisit(
+    projectKey,
+    remoteReady
+      ? newestSeenUpdatedAt(presented.data.threads.map((thread) => thread.updatedAt))
+      : null,
+  );
   const since = lastVisitedAt
     ? threadsSinceVisit(presented.data.threads, presented.marks, lastVisitedAt)
     : null;
   const visitedAt = lastVisitedAt ? Date.parse(lastVisitedAt) : Number.NaN;
-  const laneCounts = {
-    all: presented.data.threads.length,
-    needsYou: 0,
-    working: 0,
-    open: 0,
-    done: 0,
-  };
-  for (const thread of presented.data.threads) {
-    laneCounts[projectThreadLane(thread, presented.marks[thread.threadId])] += 1;
-  }
-  const visibleLane = lane !== "all" && laneCounts[lane] === 0 ? "all" : lane;
-  const needle = threadQuery.trim().toLocaleLowerCase(locale);
-  const filteredThreads = presented.data.threads.filter((thread) => {
-    const threadLane = projectThreadLane(thread, presented.marks[thread.threadId]);
-    return (
-      (visibleLane === "all" || threadLane === visibleLane) &&
-      (!needle || thread.title.toLocaleLowerCase(locale).includes(needle))
-    );
-  });
-  const grouped = orderTopicGroups(groupVisibleThreads(filteredThreads, topics));
-  const showingAll = topicFocus === undefined;
-  const visibleGroups = showingAll ? grouped : grouped.filter(([topic]) => topic === topicFocus);
+  const model = useMemo(
+    () =>
+      presentTopicBrowser({
+        threads: presented.data.threads,
+        marks: presented.marks,
+        query: threadQuery,
+        locale,
+        lane,
+        topicIndex: topics,
+        overrides,
+        rowBudget,
+        topicFocus,
+      }),
+    [
+      lane,
+      locale,
+      overrides,
+      presented.data.threads,
+      presented.marks,
+      rowBudget,
+      threadQuery,
+      topicFocus,
+      topics,
+    ],
+  );
   return (
     <>
       <SettingsScreen
@@ -695,7 +738,8 @@ function Dashboard({
                 <View className="flex-row gap-2 px-4">
                   <Chip
                     label={labels.allThreads}
-                    selected={visibleLane === "all"}
+                    detail={model.laneCounts.all.toLocaleString(locale)}
+                    selected={model.visibleLane === "all"}
                     onPress={() => setLane("all")}
                   />
                   {(
@@ -706,35 +750,37 @@ function Dashboard({
                       ["done", labels.done],
                     ] as const
                   ).map(([id, label]) =>
-                    laneCounts[id] === 0 ? null : (
+                    model.laneCounts[id] === 0 ? null : (
                       <Chip
                         key={id}
                         label={label}
-                        accessibilityLabel={`${label} ${laneCounts[id].toLocaleString(locale)}`}
-                        selected={visibleLane === id}
+                        detail={model.laneCounts[id].toLocaleString(locale)}
+                        selected={model.visibleLane === id}
                         onPress={() => setLane(id)}
                       />
                     ),
                   )}
                 </View>
               </ScrollView>
-              {grouped.length > 1 ? (
+              {model.showNavigator ? (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false}>
                   <View className="flex-row gap-2 px-4">
                     <Chip
                       label={labels.allTopics}
-                      selected={showingAll}
+                      selected={model.focused === undefined}
                       onPress={() => setTopicFocus(undefined)}
                     />
-                    {grouped.map(([topic, rows]) => {
-                      const name = topic ?? labels.other;
+                    {model.navigation.map((item) => {
+                      const name = item.topic ?? labels.other;
                       return (
                         <Chip
-                          key={JSON.stringify(topic)}
+                          key={item.topic ?? ""}
                           label={name}
-                          accessibilityLabel={`${name} ${rows.length.toLocaleString(locale)}`}
-                          selected={!showingAll && topicFocus === topic}
-                          onPress={() => setTopicFocus(topicFocus === topic ? undefined : topic)}
+                          detail={item.count.toLocaleString(locale)}
+                          selected={model.focused === item.topic}
+                          onPress={() =>
+                            setTopicFocus(topicFocus === item.topic ? undefined : item.topic)
+                          }
                         />
                       );
                     })}
@@ -753,25 +799,15 @@ function Dashboard({
             ) : null}
             {presented.data.threads.length === 0 ? (
               <Notice>{labels.noThreads}</Notice>
-            ) : visibleGroups.length === 0 ? (
+            ) : model.sections.length === 0 ? (
               <Notice>{labels.noMatches}</Notice>
             ) : (
-              visibleGroups.map(([topic, threads]) => {
-                const key = JSON.stringify(topic);
-                const cap = pageByTopic[key] ?? 12;
+              model.sections.map((section) => {
+                const { topic, threads, open, limit, key } = section;
                 const counts = { needsYou: 0, working: 0, open: 0, done: 0 };
                 for (const thread of threads) {
                   counts[projectThreadLane(thread, presented.marks[thread.threadId])] += 1;
                 }
-                const interesting = threads.some((thread) => {
-                  const threadLane = projectThreadLane(thread, presented.marks[thread.threadId]);
-                  return (
-                    threadLane === "needsYou" ||
-                    threadLane === "working" ||
-                    changedSince(thread.updatedAt, visitedAt)
-                  );
-                });
-                const open = topicOpen[key] ?? !(showingAll && !interesting && threads.length > 8);
                 const legend = (
                   [
                     ["needsYou", labels.needsYou],
@@ -780,12 +816,15 @@ function Dashboard({
                     ["done", labels.done],
                   ] as const
                 ).filter(([id]) => counts[id] > 0);
+                const topicNames = model.navigation.flatMap((item) =>
+                  item.topic === null ? [] : [item.topic],
+                );
                 return (
                   <View key={key}>
                     <Pressable
                       accessibilityRole="button"
                       accessibilityState={{ expanded: open }}
-                      onPress={() => setTopicOpen({ ...topicOpen, [key]: !open })}
+                      onPress={() => setOverrides({ ...overrides, [key]: !open })}
                       {...(canEditTopics && topic !== null
                         ? {
                             accessibilityHint: labels.renameTopic,
@@ -802,6 +841,7 @@ function Dashboard({
                       className="min-h-11 flex-row items-center gap-2 px-4 py-2"
                     >
                       <AppText
+                        accessibilityRole="header"
                         textRole="headline"
                         className="min-w-0 flex-1"
                         style={{ writingDirection: "auto" }}
@@ -832,10 +872,10 @@ function Dashboard({
                         </View>
                       </View>
                     ) : null}
-                    {open
-                      ? threads.slice(0, cap).map((thread) => {
+                    {open && limit > 0
+                      ? threads.slice(0, limit).map((thread) => {
                           const mark = presented.marks[thread.threadId];
-                          const when = formatRelativeActivity(thread.updatedAt, locale);
+                          const when = formatRelativeActivity(thread.updatedAt, locale, now);
                           const fresh = changedSince(thread.updatedAt, visitedAt);
                           return (
                             <View key={thread.threadId} className="border-t border-border-subtle">
@@ -870,13 +910,7 @@ function Dashboard({
                                     <ListActionRow
                                       label={labels.moveToTopic}
                                       onPress={() =>
-                                        chooseTopic(
-                                          thread.threadId,
-                                          topic,
-                                          grouped.flatMap(([name]) =>
-                                            name === null ? [] : [name],
-                                          ),
-                                        )
+                                        chooseTopic(thread.threadId, topic, topicNames)
                                       }
                                     />
                                   ) : null}
@@ -890,16 +924,17 @@ function Dashboard({
                           );
                         })
                       : null}
-                    {open && threads.length > cap ? (
-                      <ListActionRow
-                        label={labels.more}
-                        onPress={() => setPageByTopic({ ...pageByTopic, [key]: cap + 40 })}
-                      />
-                    ) : null}
                   </View>
                 );
               })
             )}
+            {model.hiddenRows > 0 ? (
+              <ListActionRow
+                label={labels.more}
+                detail={model.hiddenRows.toLocaleString(locale)}
+                onPress={() => setRowBudget(rowBudget + PROJECT_THREAD_ROW_STEP)}
+              />
+            ) : null}
           </ListSection>
         </Content>
       </SettingsScreen>

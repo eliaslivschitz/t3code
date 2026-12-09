@@ -389,8 +389,7 @@
   padding: 0.15rem;
   gap: 0.12rem;
 }
-.pd-switch button,
-.pd-thread-controls :is(select, input) {
+.pd-switch button {
   font: inherit;
   color: inherit;
 }
@@ -555,25 +554,6 @@
   background: var(--pd-ink);
   border-radius: inherit;
 }
-.pd-thread-controls {
-  display: flex;
-  gap: 0.5rem;
-  flex-wrap: wrap;
-  margin-block: 0.55rem 0.9rem;
-}
-.pd-thread-controls :is(select, input) {
-  background: var(--pd-paper);
-  border: 1px solid var(--pd-border);
-  border-radius: 0.4rem;
-  min-height: 2.2rem;
-  max-width: 100%;
-  padding: 0.28rem 0.55rem;
-  font-size: 0.8rem;
-}
-.pd-thread-controls input {
-  flex: 1 1 10rem;
-  min-width: 0;
-}
 .pd-dashboard .pd-thread-line {
   display: flex;
   align-items: flex-start;
@@ -657,12 +637,6 @@
     grid-column: 1/-1;
     width: 100%;
     margin-top: 0.22rem;
-  }
-  .pd-thread-controls input {
-    flex-basis: 100%;
-  }
-  .pd-thread-controls select {
-    flex: 1;
   }
 }
 
@@ -1053,25 +1027,8 @@
   outline: 2px solid var(--ring, Highlight);
   outline-offset: 2px;
 }
-.pd-pip {
-  flex: none;
-  width: 0.45rem;
-  height: 0.45rem;
-  margin-top: 0.42rem;
-  border-radius: 50%;
-  background: var(--pd-muted);
-}
-.pd-pip[data-lane="needsYou"] {
-  background: var(--chart-4, #a37537);
-}
-.pd-pip[data-lane="working"] {
-  background: var(--chart-2, #3e877e);
-}
-.pd-pip[data-lane="open"] {
-  background: var(--chart-1, #5973ab);
-}
-.pd-pip[data-lane="done"] {
-  background: color-mix(in srgb, var(--pd-muted) 70%, var(--pd-border));
+.pd-thread[data-fresh="true"] .pd-thread-name :is(.pd-thread-link, strong) {
+  font-weight: 700;
 }
 .pd-thread[data-lane="done"] .pd-thread-title :is(strong, .pd-thread-link) {
   color: var(--pd-muted);
@@ -1335,14 +1292,6 @@
 }
 .pd-thread-meta time {
   font-variant-numeric: tabular-nums;
-}
-.pd-fresh {
-  flex: none;
-  width: 0.45rem;
-  height: 0.45rem;
-  border-radius: 50%;
-  background: var(--pd-ink, var(--chart-1, #5973ab));
-  transform: translateY(0.05rem);
 }
 .pd-sr {
   position: absolute;

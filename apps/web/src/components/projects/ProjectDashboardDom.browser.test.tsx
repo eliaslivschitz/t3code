@@ -348,8 +348,8 @@ it("groups topics, records a move or rename, and summarizes what changed since t
     />,
   );
   expect([...document.querySelectorAll(".pd-topic-name")].map((node) => node.textContent)).toEqual([
-    "Billing",
     "Android",
+    "Billing",
     "Other",
   ]);
   await expect
@@ -387,16 +387,16 @@ it("groups topics, records a move or rename, and summarizes what changed since t
   await expect.element(screen.getByRole("link", { name: "Old note" })).toBeVisible();
 });
 
-it("keeps a long topic folded until it is opened, then pages the rows", async () => {
-  const threads = Array.from({ length: 20 }, (_, index) => ({
-    ...dashboardThread("batch-" + index, "Batch row " + index, "2024-01-01T00:00:00.000Z", "Batch"),
-    archivedAt: "2024-02-01T00:00:00.000Z",
-  }));
-  await using screen = await render(
+function renderDashboard(
+  threads: ReturnType<typeof dashboardThread>[],
+  extras: { readonly searchHotkey?: boolean } = {},
+) {
+  return (
     <ProjectDashboardDom
       title="Workspace"
       workspaceRoot="/workspace"
       environmentLabel="Local"
+      searchHotkey={extras.searchHotkey}
       data={{ usage: quietUsage, hours: quietHours, threads }}
       tasks={[]}
       taskStatus={null}
@@ -414,15 +414,104 @@ it("keeps a long topic folded until it is opened, then pages the rows", async ()
           {children}
         </a>
       )}
-    />,
+    />
   );
-  const toggle = screen.getByRole("button", { name: "Batch" });
-  await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
-  expect(document.querySelectorAll(".pd-thread").length).toBe(0);
-  await toggle.click();
-  expect(document.querySelectorAll(".pd-thread").length).toBe(12);
+}
+
+it("keeps one row budget and folds topics only when there are many of them", async () => {
+  const threads = Array.from({ length: 45 }, (_, index) =>
+    dashboardThread("batch-" + index, "Batch row " + index, "2024-01-01T00:00:00.000Z", "Batch"),
+  );
+  await using screen = await render(renderDashboard(threads));
+  await expect.element(screen.getByRole("button", { name: "All topics" })).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("button", { name: "Batch" }))
+    .toHaveAttribute("aria-expanded", "true");
+  expect(screen.container.querySelectorAll(".pd-thread").length).toBe(40);
   await screen.getByRole("button", { name: /Show more/ }).click();
-  expect(document.querySelectorAll(".pd-thread").length).toBe(20);
+  expect(screen.container.querySelectorAll(".pd-thread").length).toBe(45);
+});
+
+it("opens a collapsed topic when the search matches a thread inside it", async () => {
+  const threads = [
+    dashboardThread("zebra", "Zebra unique", "2024-01-01T00:00:00.000Z", "Zebra"),
+    ...Array.from({ length: 10 }, (_, index) =>
+      dashboardThread(
+        "quiet-" + index,
+        "Quiet " + index,
+        "2024-01-02T00:00:00.000Z",
+        "Quiet " + index,
+      ),
+    ),
+  ];
+  await using screen = await render(renderDashboard(threads));
+  const zebra = screen.getByRole("button", { name: "Zebra" });
+  await expect.element(zebra).toHaveAttribute("aria-expanded", "false");
+  await expect.element(screen.getByRole("link", { name: "Zebra unique" })).not.toBeInTheDocument();
+  await screen.getByRole("searchbox", { name: "Search threads" }).fill("zebra");
+  await expect.element(zebra).toHaveAttribute("aria-expanded", "true");
+  await expect.element(screen.getByRole("link", { name: "Zebra unique" })).toBeVisible();
+});
+
+it("leaves the topic list in place when the selected topic disappears", async () => {
+  const billing = dashboardThread(
+    "billing",
+    "Billing notes",
+    "2026-08-01T00:00:00.000Z",
+    "Billing",
+  );
+  const other = dashboardThread("other", "Open question", "2026-09-01T00:00:00.000Z");
+  await using screen = await render(renderDashboard([billing, other]));
+  const billingChip = [...screen.container.querySelectorAll(".pd-topic-nav button")].find(
+    (button) => button.textContent?.includes("Billing"),
+  );
+  billingChip?.click();
+  await expect.element(screen.getByRole("link", { name: "Open question" })).not.toBeInTheDocument();
+  await screen.rerender(renderDashboard([other]));
+  await expect.element(screen.getByText("No matching threads.")).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("link", { name: "Open question" })).toBeVisible();
+});
+
+it("ignores slash while typing and still opens search from a shifted slash", async () => {
+  await using screen = await render(
+    <>
+      <input aria-label="Notes" />
+      <div contentEditable="true" role="textbox" aria-label="Draft" />
+      <dialog />
+      {renderDashboard(
+        [dashboardThread("one", "Only thread", "2026-01-01T00:00:00.000Z", "Notes")],
+        { searchHotkey: true },
+      )}
+    </>,
+  );
+  const search = screen.getByRole("searchbox", { name: "Search threads" });
+  const notes = screen.getByRole("textbox", { name: "Notes" });
+  notes
+    .element()
+    .dispatchEvent(new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true }));
+  await expect.element(search).not.toHaveFocus();
+  screen
+    .getByRole("textbox", { name: "Draft" })
+    .element()
+    .dispatchEvent(new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true }));
+  await expect.element(search).not.toHaveFocus();
+  const blocked = new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true });
+  blocked.preventDefault();
+  document.body.dispatchEvent(blocked);
+  await expect.element(search).not.toHaveFocus();
+  document.body.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "/", shiftKey: true, bubbles: true, cancelable: true }),
+  );
+  await expect.element(search).toHaveFocus();
+  search.element().blur();
+  const dialog = document.createElement("dialog");
+  dialog.open = true;
+  document.body.append(dialog);
+  document.body.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true }),
+  );
+  await expect.element(search).not.toHaveFocus();
+  dialog.remove();
 });
 
 it("shows an empty project without search or topic controls", async () => {
