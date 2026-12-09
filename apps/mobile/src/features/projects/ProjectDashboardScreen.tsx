@@ -46,7 +46,7 @@ import {
   threadsSinceVisit,
 } from "@t3tools/shared/projectVisit";
 import { useGT, useLocale, useMessages } from "gt-react-native";
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { ActionSheetIOS, Alert, Pressable, View, type TextInputInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
@@ -507,35 +507,26 @@ function Dashboard({
   const [extraRows, setExtraRows] = useState(NO_EXTRA_TOPIC_ROWS);
   const [sinceLimits, setSinceLimits] = useState<Record<string, number>>({});
   const shells = useQuietThreadShells();
-  const presented = useMemo(
-    () => presentedProjectDashboard(shells, environmentId, projectId, dashboard.data ?? null),
-    [shells, environmentId, projectId, dashboard.data],
+  const presented = presentedProjectDashboard(
+    shells,
+    environmentId,
+    projectId,
+    dashboard.data ?? null,
   );
-  const topics = useMemo(() => indexThreadTopics(presented.data.threads), [presented.data.threads]);
-  const sections = useMemo(
-    () =>
-      presentTopicBrowser({
-        threads: presented.data.threads,
-        marks: presented.marks,
-        locale,
-        topicIndex: topics,
-        toggles,
-        extraRows,
-        lastVisitedAt,
-      }),
-    [extraRows, lastVisitedAt, locale, presented.data.threads, presented.marks, toggles, topics],
-  );
-  const since = useMemo(
-    () =>
-      lastVisitedAt
-        ? threadsSinceVisit(presented.data.threads, presented.marks, lastVisitedAt)
-        : null,
-    [lastVisitedAt, presented.data.threads, presented.marks],
-  );
-  const topicNames = useMemo(
-    () => [...new Set(topics.values())].sort((a, b) => a.localeCompare(b, locale)),
-    [locale, topics],
-  );
+  const topics = indexThreadTopics(presented.data.threads);
+  const sections = presentTopicBrowser({
+    threads: presented.data.threads,
+    marks: presented.marks,
+    locale,
+    topicIndex: topics,
+    toggles,
+    extraRows,
+    lastVisitedAt,
+  });
+  const since = lastVisitedAt
+    ? threadsSinceVisit(presented.data.threads, presented.marks, lastVisitedAt)
+    : null;
+  const topicNames = [...new Set(topics.values())].sort((a, b) => a.localeCompare(b, locale));
   // Every hook runs above this line: React Compiler caches a derivation only when no hook
   // call separates it from its later uses (docs/internals/10_web-ui.md).
   const liveSettled = connected && dashboard.isSuccess && !dashboard.isPending;
