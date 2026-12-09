@@ -193,7 +193,7 @@ export function threadTopicInput(raw: unknown): string | null {
  * Wraps user text in Unicode first-strong isolates, so a Hebrew title inside an English
  * accessible name (or the reverse) keeps its own direction and leaves the words around it alone.
  */
-export const isolateText = (text: string) => `⁨${text}⁩`;
+export const isolateText = (text: string) => `\u2068${text}\u2069`;
 
 /** Substitute one slot of user text in a label resolved before the value was known. */
 export function fillLabel(template: string, token: string, value: string) {

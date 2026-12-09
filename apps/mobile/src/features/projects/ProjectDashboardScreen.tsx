@@ -656,8 +656,16 @@ function Dashboard({
           onPress: (value?: string) => {
             if (!value?.trim()) return;
             const name = threadTopicInput(value);
-            if (name) onSubmit(name);
-            else Alert.alert(heading, labels.topicNameInvalid);
+            if (name) return onSubmit(name);
+            // The prompt has already closed; OK reopens it with what the reader typed.
+            Alert.alert(heading, labels.topicNameInvalid, [
+              {
+                text: gt`OK`,
+                onPress: () => {
+                  promptTopic(heading, confirm, value, onSubmit);
+                },
+              },
+            ]);
           },
         },
       ],

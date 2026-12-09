@@ -451,7 +451,7 @@ it("renames a topic from its own button, refuses names the server rejects, and h
       container.querySelector('button[aria-label^="Rename topic"][aria-label*="Other"]'),
     ).toBeNull();
     const renameButton = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Rename topic ⁨Billing⁩"]',
+      'button[aria-label="Rename topic \u2068Billing\u2069"]',
     );
     expect(renameButton?.textContent).toBe("Rename");
     const toggle = container.querySelector<HTMLButtonElement>('button[aria-label="Billing"]');
@@ -464,13 +464,24 @@ it("renames a topic from its own button, refuses names the server rejects, and h
       ReadonlyArray<{ onPress?: (value?: string) => void }>,
     ];
     const confirm = actions[1]!.onPress!;
-    await act(() => confirm("x".repeat(THREAD_TOPIC_MAX_LENGTH + 1)));
-    await act(() => confirm("two\u0007bell"));
-    expect(alert).toHaveBeenCalledTimes(2);
+    const tooLong = "x".repeat(THREAD_TOPIC_MAX_LENGTH + 1);
+    await act(() => confirm(tooLong));
     expect(alert).toHaveBeenLastCalledWith(
       "Rename topic",
       "Enter a topic name of up to 58 characters on one line.",
+      [expect.objectContaining({ text: "OK" })],
     );
+    const [, , buttons] = alert.mock.lastCall as unknown as [
+      string,
+      string,
+      ReadonlyArray<{ onPress?: () => void }>,
+    ];
+    // OK reopens the prompt with what the reader typed, so the draft is not lost.
+    await act(() => buttons[0]!.onPress!());
+    expect(prompt).toHaveBeenCalledTimes(2);
+    expect(prompt.mock.lastCall?.[4]).toBe(tooLong);
+    await act(() => confirm("two\u0007bell"));
+    expect(alert).toHaveBeenCalledTimes(2);
     expect(rename).not.toHaveBeenCalled();
     await act(() => confirm("   "));
     expect(alert).toHaveBeenCalledTimes(2);

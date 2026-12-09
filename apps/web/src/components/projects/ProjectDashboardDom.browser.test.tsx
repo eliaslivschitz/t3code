@@ -393,7 +393,7 @@ it("groups topics, records a move or rename, and summarizes what changed since t
 
 /** An accessible name whose user text sits inside Unicode isolates. */
 function isolated(prefix: string, text: string) {
-  return `${prefix} ⁨${text}⁩`;
+  return `${prefix} \u2068${text}\u2069`;
 }
 
 function renderDashboard(

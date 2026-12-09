@@ -36,8 +36,10 @@ it("counts in whole messages so each language can pluralize", () => {
 
 it("isolates user text inside a filled accessible name", () => {
   const labels = projectDashboardLabels(mFallback);
-  expect(fillLabel(labels.renameTopicLabel, "{topic}", "חיפוש")).toBe("Rename topic ⁨חיפוש⁩");
-  expect(fillLabel("{a} and {a}", "{a}", "$&")).toBe("⁨$&⁩ and ⁨$&⁩");
+  expect(fillLabel(labels.renameTopicLabel, "{topic}", "חיפוש")).toBe(
+    "Rename topic \u2068חיפוש\u2069",
+  );
+  expect(fillLabel("{a} and {a}", "{a}", "$&")).toBe("\u2068$&\u2069 and \u2068$&\u2069");
   expect(labels.topicNameInvalid).toBe(
     `Enter a topic name of up to ${THREAD_TOPIC_MAX_LENGTH} characters on one line.`,
   );
