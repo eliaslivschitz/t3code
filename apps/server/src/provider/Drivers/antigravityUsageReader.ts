@@ -514,7 +514,7 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
     }
   };
   const visited = new Set<string>();
-  const readFile = Effect.fn("readAntigravityUsage.readFile")(function* (path: string) {
+  const readFile = Effect.fnUntraced(function* (path: string) {
     const canonical = yield* fileSystem.realPath(path);
     if (visited.has(canonical)) return null;
     visited.add(canonical);

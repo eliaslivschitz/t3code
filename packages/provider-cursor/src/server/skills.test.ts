@@ -111,7 +111,7 @@ describe("Cursor skills", () => {
         ]);
         expect(
           (yield* probeCursorSkills(workspace, { HOME: userHome }).pipe(Effect.result))._tag,
-        ).toBe("Failure");
+        ).toBe("Success");
       }),
     ));
 
@@ -339,6 +339,45 @@ describe("Cursor skills", () => {
         }),
       ),
   );
+
+  it("skips a skills root checked out as a file instead of failing discovery", async () =>
+    await runNode(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const userHome = yield* fileSystem.makeTempDirectoryScoped({
+          directory: NodeOS.tmpdir(),
+          prefix: "cursor-skills-home-",
+        });
+        const workspace = yield* fileSystem
+          .makeTempDirectoryScoped({
+            directory: NodeOS.tmpdir(),
+            prefix: "cursor-skills-workspace-",
+          })
+          .pipe(Effect.flatMap((directory) => fileSystem.realPath(directory)));
+        const agentsRoot = path.join(workspace, ".agents", "skills");
+        yield* fileSystem.makeDirectory(path.join(agentsRoot, "review"), { recursive: true });
+        yield* fileSystem.writeFileString(
+          path.join(agentsRoot, "review", "SKILL.md"),
+          "---\n---\n",
+        );
+        // Git with core.symlinks=false writes the link target as the file's contents.
+        yield* fileSystem.makeDirectory(path.join(workspace, ".claude"));
+        yield* fileSystem.writeFileString(
+          path.join(workspace, ".claude", "skills"),
+          "../.agents/skills",
+        );
+
+        expect(yield* probeCursorSkills(workspace, { HOME: userHome })).toEqual([
+          {
+            name: "review",
+            path: path.join(agentsRoot, "review", "SKILL.md"),
+            scope: "project",
+            enabled: true,
+          },
+        ]);
+      }),
+    ));
 
   it("rewrites only discovered skill mentions into Cursor slash invocations", () => {
     expect(hasCursorSkillMention("use $Review_Pr:V2 here")).toBe(true);

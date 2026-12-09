@@ -50,12 +50,12 @@ class CursorSkillsProbeError extends Schema.TaggedError<CursorSkillsProbeError>(
   }
 }
 
-const isSymlinkLoop = ({ reason }: PlatformError.PlatformError) =>
+const isBadResource = ({ reason }: PlatformError.PlatformError, code: string) =>
   reason._tag === "BadResource" &&
   typeof reason.cause === "object" &&
   reason.cause !== null &&
   "code" in reason.cause &&
-  reason.cause.code === "ELOOP";
+  reason.cause.code === code;
 
 const orUndefined = <A, R>(
   effect: Effect.Effect<A, PlatformError.PlatformError, R>,
@@ -65,8 +65,13 @@ const orUndefined = <A, R>(
     Effect.map((value): A | undefined => value),
     Effect.catchTags({
       PlatformError: (error) => {
-        // A symlink loop (ELOOP, mapped to BadResource) resolves nowhere, like a dangling link.
-        const unresolved = error.reason._tag === "NotFound" || isSymlinkLoop(error);
+        // A symlink loop (ELOOP) resolves nowhere, like a dangling link. A file where a folder
+        // is expected (ENOTDIR) holds no skills: Git without core.symlinks checks a symlinked
+        // `.claude/skills` out as a text file.
+        const unresolved =
+          error.reason._tag === "NotFound" ||
+          isBadResource(error, "ELOOP") ||
+          isBadResource(error, "ENOTDIR");
         if (!unresolved && budget) budget.incomplete = true;
         return Effect.void.pipe(Effect.as(undefined));
       },
