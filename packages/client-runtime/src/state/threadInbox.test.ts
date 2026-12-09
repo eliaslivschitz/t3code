@@ -48,6 +48,16 @@ it("counts a thread as waiting on you only while it still needs a person", () =>
   expect(projectNeedsAttention({ settledOverride: "settled", hasPendingApprovals: true })).toBe(
     true,
   );
+  expect(
+    projectNeedsAttention({
+      settledOverride: "settled",
+      interactionMode: "plan",
+      hasActionableProposedPlan: true,
+    }),
+  ).toBe(false);
+  expect(projectNeedsAttention({ settledOverride: "settled", pendingGuestMessageCount: 2 })).toBe(
+    false,
+  );
 });
 
 it("counts threads that need you apart from ones still working", () => {

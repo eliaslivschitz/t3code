@@ -1,14 +1,17 @@
+// @effect-diagnostics globalDate:off -- Relative labels follow the viewer's clock on a one-minute tick.
+// @effect-diagnostics globalTimers:off -- That tick is a timer, not an Effect clock.
 import type { ProjectDashboard } from "@t3tools/contracts";
-import type { ProjectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
+import { fillLabel, type ProjectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import {
   projectThreadLane,
   type ProjectThreadLane,
   type ProjectThreadMark,
 } from "@t3tools/shared/projectThreadLane";
 import {
-  groupVisibleThreads,
   indexThreadTopics,
-  orderTopicGroups,
+  presentTopicBrowser,
+  PROJECT_THREAD_ROW_BUDGET,
+  PROJECT_THREAD_ROW_STEP,
 } from "@t3tools/shared/projectThreadTopics";
 import { formatRelativeActivity, threadsSinceVisit } from "@t3tools/shared/projectVisit";
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
@@ -19,16 +22,6 @@ type ThreadLink = (
   children: ReactNode,
   className: string,
 ) => ReactNode;
-
-const TOPIC_PAGE = 12;
-const TOPIC_STEP = 40;
-const OPEN_WITHOUT_FOLDING = 8;
-const LANE_ORDER: Record<ProjectThreadLane, number> = {
-  needsYou: 0,
-  working: 1,
-  open: 2,
-  done: 3,
-};
 
 function stateWord(mark: ProjectThreadMark | undefined, labels: ProjectDashboardLabels) {
   switch (mark?.state) {
@@ -79,23 +72,14 @@ function changedSince(updatedAt: string, visitedAt: number) {
   return Number.isFinite(updated) && updated > visitedAt;
 }
 
-function compareThreads(
-  left: DashboardThread,
-  right: DashboardThread,
-  marks: Readonly<Record<string, ProjectThreadMark>> | undefined,
-) {
-  const lane =
-    LANE_ORDER[projectThreadLane(left, marks?.[left.threadId])] -
-    LANE_ORDER[projectThreadLane(right, marks?.[right.threadId])];
-  return (
-    lane ||
-    right.updatedAt.localeCompare(left.updatedAt) ||
-    left.threadId.localeCompare(right.threadId)
-  );
-}
-
-function LanePip({ lane }: { readonly lane: ProjectThreadLane }) {
-  return <span className="pd-pip" data-lane={lane} aria-hidden />;
+export function useCoarseNow(intervalMs = 60_000) {
+  const [now, setNow] = useState(() => Date.now());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- relative labels follow the clock once a minute, not on every frame
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), intervalMs);
+    return () => window.clearInterval(timer);
+  }, [intervalMs]);
+  return now;
 }
 
 function useThreadSearchHotkey(enabled: boolean, field: RefObject<HTMLInputElement | null>) {
@@ -103,17 +87,15 @@ function useThreadSearchHotkey(enabled: boolean, field: RefObject<HTMLInputEleme
   useEffect(() => {
     if (!enabled || typeof window === "undefined") return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) {
-        return;
-      }
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.key !== "/") return;
       const target = event.target;
-      const owner = target instanceof Element ? target : null;
-      if (
-        owner?.closest("input, textarea, select, [contenteditable='true'], dialog, [role='dialog']")
-      ) {
+      if (target instanceof HTMLElement) {
+        if (target.isContentEditable || target.closest("input, textarea, select")) return;
+      } else if (target instanceof Element && target.closest("input, textarea, select")) {
         return;
       }
-      if (document.querySelector("dialog[open], [role='dialog']")) return;
+      if (document.querySelector("dialog[open], [role='dialog'][data-open]")) return;
       event.preventDefault();
       field.current?.focus();
     };
@@ -234,7 +216,7 @@ function MoveTopic({
 }) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
-  const name = `${labels.moveToTopic} ${thread.title}`;
+  const name = fillLabel(labels.moveThreadLabel, "{title}", thread.title);
   return (
     <div className="pd-move">
       <button
@@ -255,7 +237,7 @@ function MoveTopic({
                 type="button"
                 className="pd-chip"
                 dir="auto"
-                aria-label={`${labels.moveThread} ${entry}`}
+                aria-label={fillLabel(labels.moveToTopicLabel, "{topic}", entry)}
                 aria-pressed={entry === topic}
                 onClick={() => {
                   if (entry !== topic) onMoveThread(thread.threadId, entry);
@@ -268,7 +250,7 @@ function MoveTopic({
             <button
               type="button"
               className="pd-chip"
-              aria-label={`${labels.moveThread} ${labels.other}`}
+              aria-label={fillLabel(labels.moveToTopicLabel, "{topic}", labels.other)}
               aria-pressed={topic === null}
               onClick={() => {
                 if (topic !== null) onMoveThread(thread.threadId, null);
@@ -317,6 +299,7 @@ function ThreadRow({
   labels,
   absolute,
   relative,
+  now,
   expanded,
   renderLink,
   renderThreadPreview,
@@ -332,6 +315,7 @@ function ThreadRow({
   readonly labels: ProjectDashboardLabels;
   readonly absolute: Intl.DateTimeFormat;
   readonly relative: Intl.RelativeTimeFormat;
+  readonly now: number;
   readonly expanded: boolean;
   readonly renderLink: ThreadLink;
   readonly renderThreadPreview?: ((threadId: string) => ReactNode) | undefined;
@@ -340,7 +324,7 @@ function ThreadRow({
 }) {
   const historical = thread.source === "bb";
   const lane = projectThreadLane(thread, mark);
-  const when = formatRelativeActivity(thread.updatedAt, locale, undefined, relative);
+  const when = formatRelativeActivity(thread.updatedAt, locale, now, relative);
   const dated = Number.isFinite(Date.parse(thread.updatedAt))
     ? absolute.format(Date.parse(thread.updatedAt))
     : thread.updatedAt;
@@ -349,19 +333,13 @@ function ThreadRow({
   const canExpand = !historical && !thread.archivedAt && Boolean(renderThreadPreview);
   const title = (
     <>
-      {fresh && (
-        <>
-          <span className="pd-fresh" aria-hidden />
-          <span className="pd-sr">{labels.updatedSinceVisit}</span>
-        </>
-      )}
+      {fresh ? <span className="pd-sr">{labels.updatedSinceVisit}</span> : null}
       <span dir="auto">{thread.title}</span>
     </>
   );
   return (
     <li className="pd-thread" data-lane={lane} data-fresh={fresh ? "true" : undefined}>
       <div className="pd-thread-line">
-        <LanePip lane={lane} />
         <div className="pd-thread-title">
           <span className="pd-thread-name">
             {historical ? (
@@ -402,7 +380,7 @@ function ThreadRow({
           <button
             type="button"
             className="pd-expand"
-            aria-label={`${labels.threadDetails} · ${thread.title}`}
+            aria-label={fillLabel(labels.threadDetailsLabel, "{title}", thread.title)}
             aria-expanded={expanded}
             onClick={() => onExpandThread?.(thread.threadId)}
           >
@@ -420,6 +398,8 @@ function ThreadRow({
 function TopicSection({
   topic,
   threads,
+  limit,
+  open,
   topicNames,
   marks,
   visitedAt,
@@ -427,17 +407,20 @@ function TopicSection({
   labels,
   absolute,
   relative,
+  now,
   expanded,
-  folded,
   current,
   renderLink,
   renderThreadPreview,
   onExpandThread,
   onMoveThread,
   onRenameTopic,
+  onToggle,
 }: {
   readonly topic: string | null;
   readonly threads: readonly DashboardThread[];
+  readonly limit: number;
+  readonly open: boolean;
   readonly topicNames: readonly string[];
   readonly marks: Readonly<Record<string, ProjectThreadMark>> | undefined;
   readonly visitedAt: number;
@@ -445,18 +428,17 @@ function TopicSection({
   readonly labels: ProjectDashboardLabels;
   readonly absolute: Intl.DateTimeFormat;
   readonly relative: Intl.RelativeTimeFormat;
+  readonly now: number;
   readonly expanded: string | null;
-  readonly folded: boolean;
   readonly current: boolean;
   readonly renderLink: ThreadLink;
   readonly renderThreadPreview?: ((threadId: string) => ReactNode) | undefined;
   readonly onExpandThread?: ((threadId: string) => void) | undefined;
   readonly onMoveThread?: ((threadId: string, topic: string | null) => void) | undefined;
   readonly onRenameTopic?: ((from: string, to: string) => void) | undefined;
+  readonly onToggle: () => void;
 }) {
   const name = topic ?? labels.other;
-  const [open, setOpen] = useState(!folded);
-  const [limit, setLimit] = useState(TOPIC_PAGE);
   const [renaming, setRenaming] = useState(false);
   const [draft, setDraft] = useState(topic ?? "");
   const counts = { needsYou: 0, working: 0, open: 0, done: 0 };
@@ -514,7 +496,7 @@ function TopicSection({
               type="button"
               className="pd-topic-toggle"
               aria-expanded={open}
-              onClick={() => setOpen(!open)}
+              onClick={onToggle}
             >
               <i className="pd-chevron" aria-hidden />
               <span className="pd-topic-name" dir="auto">
@@ -528,7 +510,7 @@ function TopicSection({
           <button
             type="button"
             className="pd-text-button"
-            aria-label={`${labels.renameTopic} ${topic}`}
+            aria-label={fillLabel(labels.renameTopicLabel, "{topic}", topic)}
             onClick={() => {
               setDraft(topic);
               setRenaming(true);
@@ -556,44 +538,30 @@ function TopicSection({
           </p>
         </>
       )}
-      {open &&
-        (threads.length ? (
-          <>
-            <ul className="pd-rows pd-thread-list">
-              {threads.slice(0, limit).map((thread) => (
-                <ThreadRow
-                  key={thread.threadId}
-                  thread={thread}
-                  topic={topic}
-                  topicNames={topicNames}
-                  mark={marks?.[thread.threadId]}
-                  fresh={changedSince(thread.updatedAt, visitedAt)}
-                  locale={locale}
-                  labels={labels}
-                  absolute={absolute}
-                  relative={relative}
-                  expanded={expanded === thread.threadId}
-                  renderLink={renderLink}
-                  renderThreadPreview={renderThreadPreview}
-                  onExpandThread={onExpandThread}
-                  onMoveThread={onMoveThread}
-                />
-              ))}
-            </ul>
-            {threads.length > limit && (
-              <button
-                type="button"
-                className="pd-more"
-                onClick={() => setLimit(limit + TOPIC_STEP)}
-              >
-                {labels.more}
-                <b>{(threads.length - limit).toLocaleString(locale)}</b>
-              </button>
-            )}
-          </>
-        ) : (
-          <p className="pd-empty">{labels.noMatches}</p>
-        ))}
+      {open && limit > 0 && (
+        <ul className="pd-rows pd-thread-list">
+          {threads.slice(0, limit).map((thread) => (
+            <ThreadRow
+              key={thread.threadId}
+              thread={thread}
+              topic={topic}
+              topicNames={topicNames}
+              mark={marks?.[thread.threadId]}
+              fresh={changedSince(thread.updatedAt, visitedAt)}
+              locale={locale}
+              labels={labels}
+              absolute={absolute}
+              relative={relative}
+              now={now}
+              expanded={expanded === thread.threadId}
+              renderLink={renderLink}
+              renderThreadPreview={renderThreadPreview}
+              onExpandThread={onExpandThread}
+              onMoveThread={onMoveThread}
+            />
+          ))}
+        </ul>
+      )}
     </section>
   );
 }
@@ -633,26 +601,38 @@ export function ProjectThreadBrowser({
   const [lane, setLane] = useState<ProjectThreadLane | "all">("all");
   const [expanded, setExpanded] = useState<string | null>(null);
   const [topicFocus, setTopicFocus] = useState<string | null | undefined>(undefined);
+  const [overrides, setOverrides] = useState<Record<string, boolean>>({});
+  const [rowBudget, setRowBudget] = useState(PROJECT_THREAD_ROW_BUDGET);
+  const now = useCoarseNow();
   const visitedAt = lastVisitedAt ? Date.parse(lastVisitedAt) : Number.NaN;
   useThreadSearchHotkey(searchHotkey, searchRef);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scroll the topic the reader chose into view once it is marked current
-  useEffect(() => {
-    if (topicFocus === undefined) return;
-    topicRoot.current
-      ?.querySelector<HTMLElement>("[data-topic-current='true']")
-      ?.scrollIntoView({ block: "nearest" });
-  }, [topicFocus]);
   const topicIndex = useMemo(() => indexThreadTopics(threads), [threads]);
   const topicNames = useMemo(() => {
     const names = new Set(topicIndex.values());
     return [...names].sort((left, right) => left.localeCompare(right, locale));
   }, [locale, topicIndex]);
-  const lanes = useMemo(() => {
-    const counts = { all: threads.length, needsYou: 0, working: 0, open: 0, done: 0 };
-    for (const thread of threads) counts[projectThreadLane(thread, marks?.[thread.threadId])] += 1;
-    return counts;
-  }, [marks, threads]);
-  const visibleLane = lane !== "all" && lanes[lane] === 0 ? "all" : lane;
+  const model = useMemo(
+    () =>
+      presentTopicBrowser({
+        threads,
+        marks,
+        query,
+        locale,
+        lane,
+        topicIndex,
+        overrides,
+        rowBudget,
+        topicFocus,
+      }),
+    [lane, locale, marks, overrides, query, rowBudget, threads, topicFocus, topicIndex],
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scroll the topic the reader chose into view once it is marked current
+  useEffect(() => {
+    if (model.focused === undefined) return;
+    topicRoot.current
+      ?.querySelector<HTMLElement>("[data-topic-current='true']")
+      ?.scrollIntoView({ block: "nearest" });
+  }, [model.focused]);
   const absolute = useMemo(
     () => new Intl.DateTimeFormat(locale, { dateStyle: "medium" }),
     [locale],
@@ -661,22 +641,6 @@ export function ProjectThreadBrowser({
     () => new Intl.RelativeTimeFormat(locale, { numeric: "auto" }),
     [locale],
   );
-  const groups = useMemo(() => {
-    const search = query.trim().toLocaleLowerCase(locale);
-    const filtered = threads.filter((thread) => {
-      const threadLane = projectThreadLane(thread, marks?.[thread.threadId]);
-      return (
-        (visibleLane === "all" || threadLane === visibleLane) &&
-        (!search || thread.title.toLocaleLowerCase(locale).includes(search))
-      );
-    });
-    return orderTopicGroups(groupVisibleThreads(filtered, topicIndex)).map(([topic, rows]) => {
-      const ordered = [...rows].sort((left, right) => compareThreads(left, right, marks));
-      return [topic, ordered] as [string | null, DashboardThread[]];
-    });
-  }, [locale, marks, query, threads, topicIndex, visibleLane]);
-  const showingAll = topicFocus === undefined;
-  const visible = showingAll ? groups : groups.filter(([topic]) => topic === topicFocus);
   function chooseTopic(topic: string | null) {
     setTopicFocus(topicFocus === topic ? undefined : topic);
   }
@@ -715,16 +679,16 @@ export function ProjectThreadBrowser({
                 ["done", labels.done],
               ] as const
             ).map(([id, label]) =>
-              id !== "all" && lanes[id] === 0 ? null : (
+              id !== "all" && model.laneCounts[id] === 0 ? null : (
                 <button
                   key={id}
                   type="button"
                   className="pd-chip"
-                  aria-pressed={visibleLane === id}
+                  aria-pressed={model.visibleLane === id}
                   onClick={() => setLane(id)}
                 >
                   {label}
-                  <b>{lanes[id].toLocaleString(locale)}</b>
+                  <b>{model.laneCounts[id].toLocaleString(locale)}</b>
                 </button>
               ),
             )}
@@ -748,68 +712,75 @@ export function ProjectThreadBrowser({
       )}
       {threads.length > 0 && (
         <div className="pd-topic-layout" ref={topicRoot}>
-          <nav className="pd-topic-nav" aria-label={labels.topics}>
-            <button
-              type="button"
-              className="pd-chip"
-              aria-pressed={showingAll}
-              onClick={() => setTopicFocus(undefined)}
-            >
-              {labels.allTopics}
-            </button>
-            {groups.map(([topic, rows]) => {
-              const name = topic ?? labels.other;
-              return (
-                <button
-                  key={JSON.stringify(topic)}
-                  type="button"
-                  className="pd-chip"
-                  dir="auto"
-                  aria-pressed={!showingAll && topicFocus === topic}
-                  onClick={() => chooseTopic(topic)}
-                >
-                  <span>{name}</span>
-                  <b>{rows.length.toLocaleString(locale)}</b>
-                </button>
-              );
-            })}
-          </nav>
-          <div className="pd-topic-list">
-            {visible.length ? (
-              visible.map(([topic, rows]) => {
-                const interesting = rows.some((thread) => {
-                  const threadLane = projectThreadLane(thread, marks?.[thread.threadId]);
-                  return (
-                    threadLane === "needsYou" ||
-                    threadLane === "working" ||
-                    changedSince(thread.updatedAt, visitedAt)
-                  );
-                });
+          {model.showNavigator && (
+            <nav className="pd-topic-nav" aria-label={labels.topics}>
+              <button
+                type="button"
+                className="pd-chip"
+                aria-pressed={model.focused === undefined}
+                onClick={() => setTopicFocus(undefined)}
+              >
+                {labels.allTopics}
+              </button>
+              {model.navigation.map((item) => {
+                const name = item.topic ?? labels.other;
                 return (
-                  <TopicSection
-                    key={JSON.stringify([topic, showingAll])}
-                    topic={topic}
-                    threads={rows}
-                    topicNames={topicNames}
-                    marks={marks}
-                    visitedAt={visitedAt}
-                    locale={locale}
-                    labels={labels}
-                    absolute={absolute}
-                    relative={relative}
-                    expanded={expanded}
-                    folded={showingAll && !interesting && rows.length > OPEN_WITHOUT_FOLDING}
-                    current={!showingAll}
-                    renderLink={renderLink}
-                    renderThreadPreview={renderThreadPreview}
-                    onExpandThread={toggle}
-                    onMoveThread={onMoveThread}
-                    onRenameTopic={onRenameTopic}
-                  />
+                  <button
+                    key={item.topic ?? ""}
+                    type="button"
+                    className="pd-chip"
+                    dir="auto"
+                    aria-pressed={model.focused === item.topic}
+                    onClick={() => chooseTopic(item.topic)}
+                  >
+                    <span>{name}</span>
+                    <b>{item.count.toLocaleString(locale)}</b>
+                  </button>
                 );
-              })
+              })}
+            </nav>
+          )}
+          <div className="pd-topic-list">
+            {model.sections.length ? (
+              model.sections.map((section) => (
+                <TopicSection
+                  key={section.key}
+                  topic={section.topic}
+                  threads={section.threads}
+                  limit={section.limit}
+                  open={section.open}
+                  topicNames={topicNames}
+                  marks={marks}
+                  visitedAt={visitedAt}
+                  locale={locale}
+                  labels={labels}
+                  absolute={absolute}
+                  relative={relative}
+                  now={now}
+                  expanded={expanded}
+                  current={model.focused !== undefined}
+                  renderLink={renderLink}
+                  renderThreadPreview={renderThreadPreview}
+                  onExpandThread={toggle}
+                  onMoveThread={onMoveThread}
+                  onRenameTopic={onRenameTopic}
+                  onToggle={() =>
+                    setOverrides((current) => ({ ...current, [section.key]: !section.open }))
+                  }
+                />
+              ))
             ) : (
               <p className="pd-empty">{threads.length ? labels.noMatches : labels.noThreads}</p>
+            )}
+            {model.hiddenRows > 0 && (
+              <button
+                type="button"
+                className="pd-more"
+                onClick={() => setRowBudget(rowBudget + PROJECT_THREAD_ROW_STEP)}
+              >
+                {labels.more}
+                <b>{model.hiddenRows.toLocaleString(locale)}</b>
+              </button>
             )}
           </div>
         </div>

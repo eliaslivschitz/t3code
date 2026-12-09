@@ -66,27 +66,71 @@ export interface ProjectVisitStorage {
   setItem(key: string, value: string): void;
 }
 
-function projectVisitKey(projectKey: string) {
-  return `t3.projectVisit.${projectKey}`;
+const PERSIST_PREFIX = "t3.projectVisit.";
+const SESSION_PREFIX = "t3.projectVisit.session.";
+
+function validStamp(raw: string | null): string | null {
+  return raw !== null && Number.isFinite(Date.parse(raw)) ? raw : null;
 }
 
-export function stampProjectVisit(
-  storage: ProjectVisitStorage,
-  projectKey: string,
-  now = new Date().toISOString(),
-): string | null {
-  const key = projectVisitKey(projectKey);
-  let previous: string | null = null;
+function readStamp(storage: ProjectVisitStorage, key: string): string | null {
   try {
-    const raw = storage.getItem(key);
-    if (typeof raw === "string" && Number.isFinite(Date.parse(raw))) previous = raw;
+    return validStamp(storage.getItem(key));
   } catch {
-    previous = null;
+    return null;
   }
+}
+
+/**
+ * The comparison baseline for this app session. The first call reads the stamp
+ * persisted on a previous leave; later calls keep that baseline even after a leave
+ * writes a newer stamp, so a remount in the same session does not rebase the strip.
+ */
+export function beginProjectVisit(
+  persistent: ProjectVisitStorage,
+  session: ProjectVisitStorage,
+  projectKey: string,
+): string | null {
+  const sessionKey = SESSION_PREFIX + projectKey;
   try {
-    storage.setItem(key, now);
+    const raw = session.getItem(sessionKey);
+    if (raw !== null) return validStamp(raw);
   } catch {
-    // Keep the last successful stamp when this visit cannot be stored.
+    // Session storage can be blocked; the durable stamp still starts this view.
+  }
+  const previous = readStamp(persistent, PERSIST_PREFIX + projectKey);
+  try {
+    session.setItem(sessionKey, previous ?? "");
+  } catch {
+    // This call still returns the baseline when the session cannot remember it.
   }
   return previous;
+}
+
+/** Persist the newest server time the reader actually saw. A failed load passes null. */
+export function finishProjectVisit(
+  persistent: ProjectVisitStorage,
+  projectKey: string,
+  seenAt: string | null,
+): void {
+  const stamp = validStamp(seenAt);
+  if (!stamp) return;
+  try {
+    persistent.setItem(PERSIST_PREFIX + projectKey, stamp);
+  } catch {
+    // Keep the previous stamp when this leave cannot be stored.
+  }
+}
+
+/** Newest server `updatedAt` on screen, so the stamp does not depend on the client clock. */
+export function newestSeenUpdatedAt(updatedAts: readonly string[]): string | null {
+  let best: string | null = null;
+  let bestMs = Number.NEGATIVE_INFINITY;
+  for (const at of updatedAts) {
+    const ms = Date.parse(at);
+    if (!Number.isFinite(ms) || ms < bestMs) continue;
+    best = at;
+    bestMs = ms;
+  }
+  return best;
 }

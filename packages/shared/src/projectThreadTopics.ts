@@ -1,7 +1,21 @@
-﻿type Thread = {
+﻿import {
+  compareProjectThreads,
+  projectThreadLane,
+  topicAttentionRank,
+  type ProjectThreadLane,
+  type ProjectThreadMark,
+} from "./projectThreadLane.ts";
+
+type Thread = {
   readonly threadId: string;
   readonly title: string;
   readonly topic?: string | null | undefined;
+};
+
+type ListedThread = Thread & {
+  readonly updatedAt: string;
+  readonly archivedAt: string | null;
+  readonly source?: "bb" | "t3" | undefined;
 };
 
 /** Topics a project shows at most, counting the ones already stored. */
@@ -138,8 +152,9 @@ export function groupVisibleThreads<T extends Thread>(
   return [...groups];
 }
 
-export function orderTopicGroups<T extends { readonly updatedAt?: string }>(
+export function orderTopicGroups<T>(
   groups: ReadonlyArray<readonly [string | null, readonly T[]]>,
+  rank: (threads: readonly T[]) => number = () => 0,
 ): Array<[string | null, readonly T[]]> {
   const named: Array<[string, readonly T[]]> = [];
   let other: readonly T[] | null = null;
@@ -147,11 +162,129 @@ export function orderTopicGroups<T extends { readonly updatedAt?: string }>(
     if (topic === null) other = threads;
     else named.push([topic, threads]);
   }
-  const latest = (threads: readonly T[]) =>
-    threads.reduce((max, thread) => {
-      const at = thread.updatedAt ?? "";
-      return at > max ? at : max;
-    }, "");
-  named.sort((a, b) => latest(b[1]).localeCompare(latest(a[1])) || a[0].localeCompare(b[0]));
+  named.sort((a, b) => rank(a[1]) - rank(b[1]) || a[0].localeCompare(b[0]));
   return other ? [...named, [null, other]] : named;
+}
+
+export const PROJECT_THREAD_ROW_BUDGET = 40;
+export const PROJECT_THREAD_ROW_STEP = 40;
+export const PROJECT_TOPIC_FOLD_AFTER = 10;
+
+function topicSectionOpen(override: boolean | null, folded: boolean, filtering: boolean): boolean {
+  return override ?? (!folded || filtering);
+}
+
+function allocateTopicRows(
+  openLengths: readonly number[],
+  budget: number,
+): { readonly limits: number[]; readonly hidden: number } {
+  let remaining = Math.max(0, budget);
+  let hidden = 0;
+  const limits = openLengths.map((length) => {
+    const shown = Math.min(Math.max(0, length), remaining);
+    remaining -= shown;
+    hidden += Math.max(0, length) - shown;
+    return shown;
+  });
+  return { limits, hidden };
+}
+
+function topicKeyOf(topic: string | null) {
+  return topic ?? "";
+}
+
+export interface TopicSectionView<T> {
+  readonly topic: string | null;
+  readonly threads: readonly T[];
+  readonly open: boolean;
+  readonly limit: number;
+  readonly key: string;
+}
+
+export interface TopicBrowserModel<T> {
+  readonly laneCounts: Record<"all" | ProjectThreadLane, number>;
+  readonly visibleLane: "all" | ProjectThreadLane;
+  readonly order: readonly (string | null)[];
+  readonly focused: string | null | undefined;
+  readonly navigation: readonly { readonly topic: string | null; readonly count: number }[];
+  readonly sections: readonly TopicSectionView<T>[];
+  readonly hiddenRows: number;
+  readonly showNavigator: boolean;
+}
+
+export function presentTopicBrowser<T extends ListedThread>(input: {
+  readonly threads: readonly T[];
+  readonly marks: Readonly<Record<string, ProjectThreadMark>> | undefined;
+  readonly query: string;
+  readonly locale: string;
+  readonly lane: "all" | ProjectThreadLane;
+  readonly topicIndex: ReadonlyMap<string, string>;
+  readonly overrides: Readonly<Record<string, boolean>>;
+  readonly rowBudget: number;
+  readonly topicFocus: string | null | undefined;
+}): TopicBrowserModel<T> {
+  const { threads, marks, locale, topicIndex } = input;
+  const laneCounts = { all: threads.length, needsYou: 0, working: 0, open: 0, done: 0 };
+  for (const thread of threads) {
+    laneCounts[projectThreadLane(thread, marks?.[thread.threadId])] += 1;
+  }
+  const visibleLane = input.lane !== "all" && laneCounts[input.lane] === 0 ? "all" : input.lane;
+  const search = input.query.trim().toLocaleLowerCase(locale);
+  const filtering = search !== "" || visibleLane !== "all";
+  const sortRows = (rows: readonly T[]) =>
+    [...rows].sort((left, right) => compareProjectThreads(left, right, marks));
+  const rank = (rows: readonly T[]) => topicAttentionRank(rows, marks);
+  const topicCount = groupVisibleThreads(threads, topicIndex).length;
+  const filtered = threads.filter((thread) => {
+    const threadLane = projectThreadLane(thread, marks?.[thread.threadId]);
+    return (
+      (visibleLane === "all" || threadLane === visibleLane) &&
+      (!search || thread.title.toLocaleLowerCase(locale).includes(search))
+    );
+  });
+  const ordered = orderTopicGroups(
+    groupVisibleThreads(filtered, topicIndex).map(
+      ([topic, rows]) => [topic, sortRows(rows)] as [string | null, T[]],
+    ),
+    rank,
+  );
+  const order = ordered.map(([topic]) => topic);
+  const focused =
+    input.topicFocus !== undefined && ordered.some(([topic]) => topic === input.topicFocus)
+      ? input.topicFocus
+      : undefined;
+  const showingAll = focused === undefined;
+  const visible = showingAll ? ordered : ordered.filter(([topic]) => topic === focused);
+  const fold = showingAll && topicCount > PROJECT_TOPIC_FOLD_AFTER;
+  const opened = visible.map(([topic, rows]) => ({
+    topic,
+    threads: rows,
+    open: topicSectionOpen(
+      Object.hasOwn(input.overrides, topicKeyOf(topic))
+        ? input.overrides[topicKeyOf(topic)]!
+        : null,
+      fold,
+      filtering,
+    ),
+  }));
+  const allocated = allocateTopicRows(
+    opened.map((section) => (section.open ? section.threads.length : 0)),
+    input.rowBudget,
+  );
+  return {
+    laneCounts,
+    visibleLane,
+    order,
+    focused,
+    navigation: ordered.map(([topic, rows]) => ({ topic, count: rows.length })),
+    sections: opened.map((section, index) => ({
+      topic: section.topic,
+      threads: section.threads,
+      open: section.open,
+      limit: allocated.limits[index] ?? 0,
+      key: topicKeyOf(section.topic),
+    })),
+    hiddenRows: allocated.hidden,
+    showNavigator: ordered.length > 1,
+  };
 }

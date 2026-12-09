@@ -15,10 +15,15 @@ import {
 } from "@t3tools/contracts";
 import { ProjectDashboardDom } from "@t3tools/project-dashboard-dom";
 import { projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
-import { stampProjectVisit } from "@t3tools/shared/projectVisit";
+import {
+  beginProjectVisit,
+  finishProjectVisit,
+  newestSeenUpdatedAt,
+  type ProjectVisitStorage,
+} from "@t3tools/shared/projectVisit";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT, useLocale, useMessages } from "gt-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useEnvironment } from "../../state/environments";
 import { projectEnvironment } from "../../state/projects";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -30,20 +35,14 @@ import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../
 import { ProjectOpenWaMcpSection } from "./ProjectOpenWaMcpSection";
 import { ProjectPreview, ThreadPreviewLookup } from "./ProjectPreview";
 
-function readWebProjectVisit(projectKey: string) {
-  try {
-    return stampProjectVisit(
-      {
-        getItem: (key) => window.localStorage.getItem(key),
-        setItem: (key, value) => {
-          window.localStorage.setItem(key, value);
-        },
-      },
-      projectKey,
-    );
-  } catch {
-    return null;
-  }
+function webVisitStorage(area: "local" | "session"): ProjectVisitStorage {
+  const store = area === "local" ? window.localStorage : window.sessionStorage;
+  return {
+    getItem: (key) => store.getItem(key),
+    setItem: (key, value) => {
+      store.setItem(key, value);
+    },
+  };
 }
 
 export function ProjectDashboardView({
@@ -104,7 +103,39 @@ export function ProjectDashboardView({
   const client = matchProjectWhatsAppChat(project.title, chats.data ?? []);
   const showWhatsApp = Boolean(connected && canReadWhatsApp && account.data);
   const projectKey = scopedProjectKey(scopeProjectRef(project.environmentId, project.id));
-  const [lastVisitedAt] = useState(() => readWebProjectVisit(projectKey));
+  const [lastVisitedAt] = useState(() => {
+    try {
+      return beginProjectVisit(webVisitStorage("local"), webVisitStorage("session"), projectKey);
+    } catch {
+      return null;
+    }
+  });
+  const remoteReady = Boolean(result.data) && !result.error;
+  const seenAt = remoteReady
+    ? newestSeenUpdatedAt(presented.data.threads.map((thread) => thread.updatedAt))
+    : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records the visit when the page hides or unmounts, after the dashboard loaded
+  useEffect(() => {
+    const key = projectKey;
+    const stamp = seenAt;
+    const persist = () => {
+      try {
+        finishProjectVisit(webVisitStorage("local"), key, stamp);
+      } catch {
+        // Leave the previous stamp when storage is blocked.
+      }
+    };
+    const onHide = () => {
+      if (document.visibilityState === "hidden") persist();
+    };
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", persist);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", persist);
+      persist();
+    };
+  }, [projectKey, seenAt]);
   const canEditTopics =
     useEnvironmentScope(environmentId, AuthOrchestrationOperateScope) && connected;
   const organizingTopics = useAtomValue(

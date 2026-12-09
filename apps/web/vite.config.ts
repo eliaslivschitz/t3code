@@ -375,8 +375,7 @@ export default defineConfig(({ command, mode }) => {
       bundledDev,
     },
     server: {
-      // Node may listen on IPv6-only localhost; Chromium on Windows then never reaches it.
-      host: mode === "test" ? "127.0.0.1" : host,
+      host,
       port,
       strictPort: true,
       allowedHosts,

@@ -4,6 +4,9 @@ import {
   indexThreadTopics,
   MAX_PROJECT_TOPICS,
   orderTopicGroups,
+  presentTopicBrowser,
+  PROJECT_THREAD_ROW_BUDGET,
+  PROJECT_TOPIC_FOLD_AFTER,
 } from "./projectThreadTopics.ts";
 
 const grouped = (titles: Array<string | { title: string; topic: string }>) => {
@@ -40,13 +43,25 @@ it("keeps topics stable while filtering and paginating mixed historical and tagg
   expect(groupVisibleThreads([rows[3]!], topics)[0]?.[0]).toBe("חיפוש");
 });
 
-it("puts the latest topic first and Other last", () => {
+it("orders topics by attention rank, then name, and keeps Other last", () => {
+  const groups = orderTopicGroups(
+    [
+      [null, [{ rank: 0 }]],
+      ["Zebra", [{ rank: 2 }]],
+      ["Alpha", [{ rank: 0 }]],
+      ["Middle", [{ rank: 1 }]],
+    ],
+    (rows) => rows[0]?.rank ?? 0,
+  );
+  expect(groups.map(([topic]) => topic)).toEqual(["Alpha", "Middle", "Zebra", null]);
+});
+
+it("does not move a topic because a thread inside it updated", () => {
   const groups = orderTopicGroups([
-    [null, [{ updatedAt: "2026-08-01T00:00:00.000Z" }]],
-    ["Older", [{ updatedAt: "2026-01-01T00:00:00.000Z" }]],
-    ["Newer", [{ updatedAt: "2026-07-01T00:00:00.000Z" }]],
+    ["Beta", [{ updatedAt: "2026-01-01T00:00:00.000Z" }]],
+    ["Alpha", [{ updatedAt: "2026-08-01T00:00:00.000Z" }]],
   ]);
-  expect(groups.map(([topic]) => topic)).toEqual(["Newer", "Older", null]);
+  expect(groups.map(([topic]) => topic)).toEqual(["Alpha", "Beta"]);
 });
 
 it.each([
@@ -98,4 +113,121 @@ it("guesses no more topics than a project shows, largest first", () => {
   expect(topics.filter((topic) => topic !== null)).toHaveLength(MAX_PROJECT_TOPICS);
   expect(topics.slice(0, 3)).toEqual(["Area0", "Area1", "Area2"]);
   expect(topics).toContain(null);
+});
+
+const listed = (
+  threadId: string,
+  title: string,
+  updatedAt: string,
+  archivedAt: string | null = null,
+) => ({ threadId, title, updatedAt, archivedAt });
+
+it("caps open rows once, folds a long topic list, and opens a collapsed topic for a search hit", () => {
+  const many = Array.from({ length: 50 }, (_, index) =>
+    listed("row-" + index, "Row " + index, "2026-01-01T00:00:00.000Z"),
+  );
+  const oneTopic = new Map(many.map((thread) => [thread.threadId, "Batch"]));
+  const capped = presentTopicBrowser({
+    threads: many,
+    marks: undefined,
+    query: "",
+    locale: "en",
+    lane: "all",
+    topicIndex: oneTopic,
+    overrides: {},
+    rowBudget: PROJECT_THREAD_ROW_BUDGET,
+    topicFocus: undefined,
+  });
+  expect(capped.showNavigator).toBe(false);
+  expect(capped.sections[0]).toMatchObject({ open: true, limit: PROJECT_THREAD_ROW_BUDGET });
+  expect(capped.hiddenRows).toBe(10);
+
+  const topics = Array.from({ length: PROJECT_TOPIC_FOLD_AFTER + 1 }, (_, index) =>
+    listed(
+      "topic-" + index,
+      index === 3 ? "Zebra unique" : "Quiet " + index,
+      "2026-01-0" + ((index % 9) + 1),
+    ),
+  );
+  const index = new Map(topics.map((thread, position) => [thread.threadId, "Topic " + position]));
+  const folded = presentTopicBrowser({
+    threads: topics,
+    marks: undefined,
+    query: "",
+    locale: "en",
+    lane: "all",
+    topicIndex: index,
+    overrides: {},
+    rowBudget: PROJECT_THREAD_ROW_BUDGET,
+    topicFocus: undefined,
+  });
+  expect(folded.sections.every((section) => !section.open)).toBe(true);
+  expect(folded.hiddenRows).toBe(0);
+  const found = presentTopicBrowser({
+    threads: topics,
+    marks: undefined,
+    query: "zebra",
+    locale: "en",
+    lane: "all",
+    topicIndex: index,
+    overrides: {},
+    rowBudget: PROJECT_THREAD_ROW_BUDGET,
+    topicFocus: undefined,
+  });
+  expect(found.sections).toHaveLength(1);
+  expect(found.sections[0]).toMatchObject({ open: true, topic: "Topic 3" });
+  const held = presentTopicBrowser({
+    threads: topics,
+    marks: undefined,
+    query: "zebra",
+    locale: "en",
+    lane: "all",
+    topicIndex: index,
+    overrides: { "Topic 3": false },
+    rowBudget: PROJECT_THREAD_ROW_BUDGET,
+    topicFocus: undefined,
+  });
+  expect(held.sections[0]?.open).toBe(false);
+});
+
+it("drops a selected topic that is no longer visible and orders attention before name", () => {
+  const threads = [
+    listed("needs", "Needs a look", "2026-01-01T00:00:00.000Z"),
+    listed("quiet", "Quiet note", "2026-08-01T00:00:00.000Z"),
+  ];
+  const index = new Map<string, string>([
+    ["needs", "Beta"],
+    ["quiet", "Alpha"],
+  ]);
+  const marks = { needs: { state: "input" as const, note: null } };
+  const first = presentTopicBrowser({
+    threads,
+    marks,
+    query: "",
+    locale: "en",
+    lane: "all",
+    topicIndex: index,
+    overrides: {},
+    rowBudget: 40,
+    topicFocus: "Missing",
+  });
+  expect(first.focused).toBeUndefined();
+  expect(first.navigation.map((item) => item.topic)).toEqual(["Beta", "Alpha"]);
+  expect(first.sections[0]?.threads.map((thread) => thread.threadId)).toEqual(["needs"]);
+  const held = presentTopicBrowser({
+    threads: [
+      listed("needs", "Needs a look", "2026-01-01T00:00:00.000Z"),
+      listed("quiet", "Quiet note", "2026-09-01T00:00:00.000Z"),
+    ],
+    marks: undefined,
+    query: "",
+    locale: "en",
+    lane: "all",
+    topicIndex: index,
+    overrides: {},
+    rowBudget: 40,
+    topicFocus: "Beta",
+  });
+  expect(held.focused).toBe("Beta");
+  expect(held.navigation.map((item) => item.topic)).toEqual(["Alpha", "Beta"]);
 });

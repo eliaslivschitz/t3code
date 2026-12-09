@@ -110,12 +110,42 @@ export function projectDashboardLabels(resolve: M) {
     topicName: resolve(msg("Topic name")),
     newTopic: resolve(msg("New topic")),
     moveThread: resolve(msg({ context: "verb, change a thread's topic" })`Move`),
+    moveThreadLabel: resolve(
+      msg({
+        context: "accessible name for moving one named thread",
+      })`Move to topic… ${{ title: "{title}" }}`,
+    ),
+    moveToTopicLabel: resolve(
+      msg({
+        context: "accessible name, move the thread into this topic",
+      })`Move ${{ topic: "{topic}" }}`,
+    ),
+    renameTopicLabel: resolve(
+      msg({
+        context: "accessible name for renaming one topic",
+      })`Rename topic ${{ topic: "{topic}" }}`,
+    ),
+    threadDetailsLabel: resolve(
+      msg({
+        context: "accessible name for the thread details disclosure",
+      })`Thread details · ${{ title: "{title}" }}`,
+    ),
+    needsYouCount: resolve(
+      msg({ context: "count of threads that need the user" })`Needs you ${{ count: "{count}" }}`,
+    ),
+    activeNowCount: resolve(
+      msg({ context: "count of threads working now" })`Active now ${{ count: "{count}" }}`,
+    ),
+    threadCountLabel: resolve(
+      msg({ context: "count of threads in a project" })`Threads ${{ count: "{count}" }}`,
+    ),
+    whatsAppUnread: resolve(msg`WhatsApp · Unread ${{ count: "{count}" }}`),
     rename: resolve(msg({ context: "verb, change a topic name" })`Rename`),
     cancel: resolve(msg("Cancel")),
     sinceLastVisit: resolve(msg("Since your last visit")),
     finishedSince: resolve(msg({ context: "threads finished since the last visit" })`Finished`),
     waitingOnYou: resolve(msg("Waiting on you")),
-    newSince: resolve(msg({ context: "threads added since the last visit" })`New`),
+    newSince: resolve(msg({ context: "threads that changed since the last visit" })`Updated`),
     updatedSinceVisit: resolve(msg({ context: "thread changed since the last visit" })`Updated`),
     topics: resolve(msg({ context: "thread topic navigator" })`Topics`),
     allTopics: resolve(msg("All topics")),
@@ -123,3 +153,8 @@ export function projectDashboardLabels(resolve: M) {
 }
 
 export type ProjectDashboardLabels = ReturnType<typeof projectDashboardLabels>;
+
+/** Substitute one slot in a label resolved before the value was known. */
+export function fillLabel(template: string, token: string, value: string) {
+  return template.replaceAll(token, () => value);
+}

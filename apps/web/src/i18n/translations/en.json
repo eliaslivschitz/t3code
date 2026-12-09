@@ -5510,7 +5510,6 @@
   "8c97d7fc6e82e14d": "Since your last visit",
   "5e4ce140e81e2139": "Finished",
   "26ea1bc60a71e117": "Waiting on you",
-  "dc28b6aae0c7ad40": "New",
   "6e2257b5734785b0": "Updated",
   "55fe75cd48007aed": "Topics",
   "447cd2be540e6bb4": "All topics",
@@ -22538,5 +22537,14 @@
   "8a7fde7c3ead39fc": "Review guide ready",
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
-  "f105ebba00bd4f07": "Could not start a review guide"
+  "f105ebba00bd4f07": "Could not start a review guide",
+  "b3f2dfb2df0c31d0": ["Move to topic… ", ["title"]],
+  "5b20d0d78009806a": ["Move ", ["topic"]],
+  "53ef7181b13b94e0": ["Rename topic ", ["topic"]],
+  "dadbdd2f7ccd6fc0": ["Thread details · ", ["title"]],
+  "2c5a0d581b22ce16": ["Needs you ", ["count"]],
+  "a0db8dc7a01064de": ["Active now ", ["count"]],
+  "80c87b9d08e1690c": ["Threads ", ["count"]],
+  "72881ced55361916": ["WhatsApp · Unread ", ["count"]],
+  "931bae7ff30b5b69": "Updated"
 }

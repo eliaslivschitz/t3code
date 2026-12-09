@@ -1,5 +1,10 @@
-﻿import { expect, it } from "vite-plus/test";
-import { isProjectPageUrl, parseProjectPageAction, projectPageOrigin } from "./project-page-bridge";
+﻿import { expect, it, vi } from "vite-plus/test";
+import {
+  dispatchProjectTopicAction,
+  isProjectPageUrl,
+  parseProjectPageAction,
+  projectPageOrigin,
+} from "./project-page-bridge";
 
 it("accepts both WebView forms of the local document origin and rejects other documents", () => {
   expect(isProjectPageUrl(projectPageOrigin)).toBe(true);
@@ -13,6 +18,34 @@ it("accepts both WebView forms of the local document origin and rejects other do
   ]) {
     expect(isProjectPageUrl(value)).toBe(false);
   }
+});
+
+it("dispatches organize, move, and rename to the project commands", () => {
+  const organize = vi.fn();
+  const move = vi.fn();
+  const rename = vi.fn();
+  const commands = { organize, move, rename };
+  dispatchProjectTopicAction({ kind: "organizeTopics" }, true, commands);
+  dispatchProjectTopicAction(
+    { kind: "moveThread", threadId: "thread-1", topic: "Billing" },
+    true,
+    commands,
+  );
+  dispatchProjectTopicAction(
+    { kind: "moveThread", threadId: "thread-1", topic: null },
+    true,
+    commands,
+  );
+  dispatchProjectTopicAction(
+    { kind: "renameTopic", from: "Billing", to: "Payments" },
+    true,
+    commands,
+  );
+  dispatchProjectTopicAction({ kind: "organizeTopics" }, false, commands);
+  expect(organize).toHaveBeenCalledOnce();
+  expect(move).toHaveBeenNthCalledWith(1, "thread-1", "Billing");
+  expect(move).toHaveBeenNthCalledWith(2, "thread-1", null);
+  expect(rename).toHaveBeenCalledWith("Billing", "Payments");
 });
 
 it("only accepts recognized project actions with appropriate identifiers", () => {
