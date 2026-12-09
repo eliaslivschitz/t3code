@@ -77,3 +77,56 @@ export function newTakeId(): string {
   const random = Math.random().toString(36).slice(2, 10);
   return `take-${Date.now().toString(36)}-${random}`;
 }
+
+/** Resolutions the lens records, sharpest first, each with the frame rates it offers. */
+export function formatOptions(
+  lens: CameraLens,
+): ReadonlyArray<{ readonly shortSide: number; readonly fps: ReadonlyArray<number> }> {
+  const byResolution = new Map<number, Set<number>>();
+  for (const mode of lens.modes) {
+    const shortSide = Math.min(mode.width, mode.height);
+    const rates = byResolution.get(shortSide) ?? new Set<number>();
+    rates.add(mode.fps);
+    byResolution.set(shortSide, rates);
+  }
+  return [...byResolution.entries()]
+    .sort(([left], [right]) => right - left)
+    .map(([shortSide, rates]) => ({ shortSide, fps: [...rates].sort((a, b) => a - b) }));
+}
+
+/** The mode for a resolution and frame rate, keeping the frame rate when the resolution lacks it. */
+export function modeFor(lens: CameraLens, shortSide: number, fps: number): CameraMode | undefined {
+  const atResolution = lens.modes.filter((mode) => Math.min(mode.width, mode.height) === shortSide);
+  return (
+    atResolution.find((mode) => mode.fps === fps) ??
+    [...atResolution].sort((a, b) => Math.abs(a.fps - fps) - Math.abs(b.fps - fps))[0]
+  );
+}
+
+export function resolutionLabel(shortSide: number): string {
+  return shortSide >= 2160 ? "4K" : `${shortSide}p`;
+}
+
+/** Exposure compensation as photographers write it: "+0.7", "0", "−1.3". */
+export function formatEv(ev: number, evStep: number): string {
+  const stops = Math.round(ev * evStep * 10) / 10;
+  if (stops === 0) return "0";
+  return stops > 0 ? `+${stops.toFixed(1)}` : `−${Math.abs(stops).toFixed(1)}`;
+}
+
+export function formatZoom(zoom: number): string {
+  const rounded = Math.round(zoom * 10) / 10;
+  return `${Number.isInteger(rounded) ? rounded.toFixed(0) : rounded.toFixed(1)}×`;
+}
+
+/** The exposure step under a point on the slider, 0 at the left edge and 1 at the right. */
+export function evAtFraction(fraction: number, evMin: number, evMax: number): number {
+  "worklet";
+  const clamped = Math.min(1, Math.max(0, fraction));
+  return Math.round(evMin + clamped * (evMax - evMin));
+}
+
+export function fractionOfEv(ev: number, evMin: number, evMax: number): number {
+  "worklet";
+  return evMax === evMin ? 0.5 : (ev - evMin) / (evMax - evMin);
+}

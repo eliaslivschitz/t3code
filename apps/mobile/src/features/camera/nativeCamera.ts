@@ -118,6 +118,8 @@ interface T3CameraModule {
   stopRecording(): Promise<LocalCameraTake | null>;
   listTakes(): Promise<LocalCameraTake[]>;
   deleteTake(takeId: string): Promise<void>;
+  /** A cached poster frame as a file URI; null while the take is still recording. */
+  takeThumbnail(takeId: string): Promise<string | null>;
   hashTake(takeId: string): Promise<string>;
   uploadTake(takeId: string, url: string, offset: number): Promise<UploadState>;
   addListener(event: "onCameraStatus", listener: (status: CameraStatus) => void): EventSubscription;

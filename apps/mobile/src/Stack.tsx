@@ -772,7 +772,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
     CameraTakes: createNativeStackScreen({
       screen: CameraTakesScreen,
       linking: "camera/takes",
-      options: pageRoute({ header: "solid" }),
+      options: immersiveRoute(),
     }),
     ProjectDashboard: createNativeStackScreen({
       screen: ProjectDashboardScreen,
