@@ -1399,6 +1399,21 @@
   min-width: 0;
   align-items: center;
 }
+.pd-field-error {
+  flex: 1 0 100%;
+  margin: 0;
+  color: var(--destructive, #bb3333);
+  font-size: 0.85rem;
+  text-wrap: pretty;
+}
+/* Out of the flex flow while empty, yet still in the tree so the alert announces its text. */
+.pd-field-error:empty {
+  position: absolute;
+}
+.t3-projects .pd-topic > .pd-more {
+  justify-self: start;
+  margin-top: 0.15rem;
+}
 .pd-empty,
 .pd-muted {
   text-wrap: pretty;

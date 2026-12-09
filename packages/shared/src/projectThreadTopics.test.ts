@@ -9,10 +9,13 @@ import {
   NO_TOPIC_TOGGLES,
   orderTopicGroups,
   presentTopicBrowser,
+  NO_EXTRA_TOPIC_ROWS,
+  PROJECT_FOLD_AFTER_TOPICS,
   PROJECT_THREAD_ROW_BUDGET,
-  PROJECT_TOPIC_FOLD_AFTER,
-  PROJECT_TOPIC_ROW_FLOOR,
+  PROJECT_THREAD_ROW_STEP,
+  showMoreTopicRows,
   toggleTopicSection,
+  type TopicExtraRows,
   type TopicSectionToggles,
 } from "./projectThreadTopics.ts";
 
@@ -231,129 +234,138 @@ const listed = (
   archivedAt: string | null = null,
 ) => ({ threadId, title, updatedAt, archivedAt });
 
-it("caps open rows once, folds a long topic list, and opens a collapsed topic for a search hit", () => {
-  const many = Array.from({ length: 50 }, (_, index) =>
-    listed("row-" + index, "Row " + index, "2026-01-01T00:00:00.000Z"),
-  );
-  const oneTopic = new Map(many.map((thread) => [thread.threadId, "Batch"]));
-  const capped = presentTopicBrowser({
-    threads: many,
-    marks: undefined,
-    query: "",
+const rowsOf = (topic: string, count: number, updatedAt = "2026-01-01T00:00:00.000Z") =>
+  Array.from({ length: count }, (_, at) => listed(`${topic}-${at}`, `${topic} ${at}`, updatedAt));
+
+function browse(
+  threads: ReturnType<typeof listed>[],
+  options: {
+    readonly marks?: Record<string, { state: "input" | "working"; note: null }>;
+    readonly query?: string;
+    readonly toggles?: TopicSectionToggles;
+    readonly extraRows?: TopicExtraRows;
+    readonly lastVisitedAt?: string;
+  } = {},
+) {
+  return presentTopicBrowser({
+    threads,
+    marks: options.marks,
+    query: options.query ?? "",
     locale: "en",
     lane: "all",
-    topicIndex: oneTopic,
-    toggles: NO_TOPIC_TOGGLES,
-    rowBudget: PROJECT_THREAD_ROW_BUDGET,
+    topicIndex: new Map(threads.map((thread) => [thread.threadId, thread.title.split(" ")[0]!])),
+    toggles: options.toggles ?? NO_TOPIC_TOGGLES,
+    extraRows: options.extraRows ?? NO_EXTRA_TOPIC_ROWS,
     topicFocus: undefined,
+    lastVisitedAt: options.lastVisitedAt,
   });
-  expect(capped.showNavigator).toBe(false);
-  expect(capped.sections[0]).toMatchObject({ open: true, limit: PROJECT_THREAD_ROW_BUDGET });
-  expect(capped.hiddenRows).toBe(10);
+}
 
-  const topics = Array.from({ length: PROJECT_TOPIC_FOLD_AFTER + 1 }, (_, index) =>
+const limits = (model: ReturnType<typeof browse>) =>
+  Object.fromEntries(model.sections.map((section) => [section.key, section.limit]));
+const hidden = (model: ReturnType<typeof browse>) =>
+  Object.fromEntries(model.sections.map((section) => [section.key, section.hidden]));
+const painted = (model: ReturnType<typeof browse>) =>
+  model.sections.reduce((sum, section) => sum + section.limit, 0);
+
+it("caps a small project's rows and lets each topic show its own rest", () => {
+  const one = browse(rowsOf("Batch", 50));
+  expect(one.showNavigator).toBe(false);
+  expect(one.sections[0]).toMatchObject({
+    open: true,
+    limit: PROJECT_THREAD_ROW_BUDGET,
+    hidden: 10,
+  });
+
+  // Every topic opens with an even floor, and the rest of the budget goes to the leading one.
+  const threads = [...rowsOf("Alpha", 30), ...rowsOf("Beta", 20), ...rowsOf("Gamma", 3)];
+  const first = browse(threads);
+  expect(limits(first)).toEqual({ Alpha: 30, Beta: 7, Gamma: 3 });
+  expect(hidden(first)).toEqual({ Alpha: 0, Beta: 13, Gamma: 0 });
+  expect(painted(first)).toBe(PROJECT_THREAD_ROW_BUDGET);
+  // "Show more" on Beta feeds Beta, not the topic above it.
+  const more = browse(threads, { extraRows: showMoreTopicRows(NO_EXTRA_TOPIC_ROWS, "Beta") });
+  expect(limits(more)).toEqual({ Alpha: 30, Beta: 20, Gamma: 3 });
+  expect(showMoreTopicRows({ Beta: 40 }, "Beta")).toEqual({ Beta: 40 + PROJECT_THREAD_ROW_STEP });
+  // A topic named like an Object key is still just a topic.
+  expect(showMoreTopicRows(NO_EXTRA_TOPIC_ROWS, "constructor")).toEqual({ constructor: 40 });
+});
+
+it("opens only the topics with something to look at in a large project", () => {
+  const names = ["Alpha", "Beta", "Gamma", "Delta", "Echo", "Foxtrot", "Golf"];
+  const threads = names.flatMap((name) => rowsOf(name, 20));
+  const quiet = browse(threads);
+  expect(quiet.sections.every((section) => !section.open && section.hidden === 0)).toBe(true);
+
+  const visited = "2026-03-01T00:00:00.000Z";
+  const updated = listed("Golf-new", "Golf new", "2026-04-01T00:00:00.000Z");
+  const busy = browse([...threads, updated], {
+    marks: { "Beta-3": { state: "input", note: null }, "Echo-0": { state: "working", note: null } },
+    lastVisitedAt: visited,
+  });
+  expect(busy.sections.filter((section) => section.open).map((section) => section.key)).toEqual([
+    "Beta",
+    "Echo",
+    "Golf",
+  ]);
+  expect(painted(busy)).toBeLessThanOrEqual(PROJECT_THREAD_ROW_BUDGET);
+  expect(busy.sections.every((section) => !section.open || section.limit > 0)).toBe(true);
+
+  // The reader opening a quiet topic gives it rows of its own.
+  const alpha = browse(threads, {
+    toggles: toggleTopicSection(NO_TOPIC_TOGGLES, null, "Alpha", true),
+  });
+  expect(limits(alpha).Alpha).toBe(20);
+});
+
+it("keeps first paint inside the budget when every topic needs a look", () => {
+  const names = ["A1", "B2", "C3", "D4", "E5", "F6", "G7", "H8", "I9"];
+  const threads = names.flatMap((name) => rowsOf(name, 15));
+  const marks = Object.fromEntries(
+    names.map((name) => [`${name}-0`, { state: "working" as const, note: null }]),
+  );
+  const model = browse(threads, { marks });
+  expect(model.sections.every((section) => section.open && section.limit > 0)).toBe(true);
+  expect(painted(model)).toBe(PROJECT_THREAD_ROW_BUDGET);
+});
+
+it("folds past the topic count and opens a collapsed topic for a search hit", () => {
+  const threads = Array.from({ length: PROJECT_FOLD_AFTER_TOPICS + 1 }, (_, index) =>
     listed(
       "topic-" + index,
       index === 3 ? "Zebra unique" : "Quiet " + index,
       "2026-01-0" + ((index % 9) + 1),
     ),
   );
-  const index = new Map(topics.map((thread, position) => [thread.threadId, "Topic " + position]));
-  const folded = presentTopicBrowser({
-    threads: topics,
-    marks: undefined,
-    query: "",
-    locale: "en",
-    lane: "all",
-    topicIndex: index,
-    toggles: NO_TOPIC_TOGGLES,
-    rowBudget: PROJECT_THREAD_ROW_BUDGET,
-    topicFocus: undefined,
-  });
-  expect(folded.sections.every((section) => !section.open)).toBe(true);
-  expect(folded.hiddenRows).toBe(0);
-  const found = presentTopicBrowser({
-    threads: topics,
-    marks: undefined,
-    query: "zebra",
-    locale: "en",
-    lane: "all",
-    topicIndex: index,
-    toggles: NO_TOPIC_TOGGLES,
-    rowBudget: PROJECT_THREAD_ROW_BUDGET,
-    topicFocus: undefined,
-  });
-  expect(found.sections).toHaveLength(1);
-  expect(found.sections[0]).toMatchObject({ open: true, topic: "Topic 3" });
-  const search = (toggles: TopicSectionToggles) =>
-    presentTopicBrowser({
-      threads: topics,
-      marks: undefined,
-      query: "zebra",
-      locale: "en",
-      lane: "all",
-      topicIndex: index,
-      toggles,
-      rowBudget: PROJECT_THREAD_ROW_BUDGET,
-      topicFocus: undefined,
-    });
-  // Closed while browsing, before the search: the match still shows.
-  const closedEarlier = toggleTopicSection(NO_TOPIC_TOGGLES, null, "Topic 3", false);
-  expect(search(closedEarlier).sections[0]).toMatchObject({ open: true, limit: 1 });
-  // Closed under this same search: the reader's choice holds.
-  const closedNow = toggleTopicSection(closedEarlier, found.filterKey, "Topic 3", false);
-  expect(search(closedNow).sections[0]?.open).toBe(false);
-  // A different search drops that choice again.
-  const other = presentTopicBrowser({
-    threads: topics,
-    marks: undefined,
-    query: "zebra u",
-    locale: "en",
-    lane: "all",
-    topicIndex: index,
-    toggles: closedNow,
-    rowBudget: PROJECT_THREAD_ROW_BUDGET,
-    topicFocus: undefined,
-  });
-  expect(other.sections[0]?.open).toBe(true);
-  expect(found.filterKey).not.toBe(other.filterKey);
-  expect(folded.filterKey).toBeNull();
-});
-
-it("never opens a topic empty and lets a topic the reader opened show every row", () => {
-  const rows = (topic: string, count: number) =>
-    Array.from({ length: count }, (_, at) =>
-      listed(`${topic}-${at}`, `${topic} ${at}`, "2026-01-01T00:00:00.000Z"),
-    );
-  const threads = [...rows("Alpha", 60), ...rows("Beta", 30), ...rows("Gamma", 3)];
-  const index = new Map(threads.map((thread) => [thread.threadId, thread.title.split(" ")[0]!]));
-  const view = (toggles: TopicSectionToggles, rowBudget = PROJECT_THREAD_ROW_BUDGET) =>
+  const index = new Map(threads.map((thread, position) => [thread.threadId, "Topic " + position]));
+  const view = (query: string, toggles: TopicSectionToggles) =>
     presentTopicBrowser({
       threads,
       marks: undefined,
-      query: "",
+      query,
       locale: "en",
       lane: "all",
       topicIndex: index,
       toggles,
-      rowBudget,
+      extraRows: NO_EXTRA_TOPIC_ROWS,
       topicFocus: undefined,
     });
-  const limits = (model: ReturnType<typeof view>) =>
-    Object.fromEntries(model.sections.map((section) => [section.key, section.limit]));
-  // Alpha spends the shared budget; the others still show their first rows.
-  const first = view(NO_TOPIC_TOGGLES);
-  expect(limits(first)).toEqual({ Alpha: 40, Beta: PROJECT_TOPIC_ROW_FLOOR, Gamma: 3 });
-  expect(first.hiddenRows).toBe(20 + 25);
-  expect(first.sections.every((section) => !section.open || section.limit > 0)).toBe(true);
-  // Closing and reopening Beta is an explicit open: all 30 rows, outside the budget.
-  const closed = toggleTopicSection(NO_TOPIC_TOGGLES, null, "Beta", false);
-  expect(limits(view(closed))).toEqual({ Alpha: 40, Beta: 0, Gamma: 3 });
-  const reopened = view(toggleTopicSection(closed, null, "Beta", true));
-  expect(limits(reopened)).toEqual({ Alpha: 40, Beta: 30, Gamma: 3 });
-  expect(reopened.hiddenRows).toBe(20);
-  // A spent budget still gives every open topic its floor.
-  expect(limits(view(NO_TOPIC_TOGGLES, 0))).toEqual({ Alpha: 5, Beta: 5, Gamma: 3 });
+  const folded = view("", NO_TOPIC_TOGGLES);
+  expect(folded.sections.every((section) => !section.open)).toBe(true);
+  expect(folded.filterKey).toBeNull();
+  const found = view("zebra", NO_TOPIC_TOGGLES);
+  expect(found.sections).toHaveLength(1);
+  expect(found.sections[0]).toMatchObject({ open: true, topic: "Topic 3" });
+  // Closed while browsing, before the search: the match still shows.
+  const closedEarlier = toggleTopicSection(NO_TOPIC_TOGGLES, null, "Topic 3", false);
+  expect(view("zebra", closedEarlier).sections[0]).toMatchObject({ open: true, limit: 1 });
+  // Closed under this same search: the reader's choice holds.
+  const closedNow = toggleTopicSection(closedEarlier, found.filterKey, "Topic 3", false);
+  expect(view("zebra", closedNow).sections[0]?.open).toBe(false);
+  // A different search drops that choice again.
+  const other = view("zebra u", closedNow);
+  expect(other.sections[0]?.open).toBe(true);
+  expect(found.filterKey).not.toBe(other.filterKey);
 });
 
 it("drops a selected topic that is no longer visible and orders attention before name", () => {
@@ -374,7 +386,7 @@ it("drops a selected topic that is no longer visible and orders attention before
     lane: "all",
     topicIndex: index,
     toggles: NO_TOPIC_TOGGLES,
-    rowBudget: 40,
+    extraRows: NO_EXTRA_TOPIC_ROWS,
     topicFocus: "Missing",
   });
   expect(first.focused).toBeUndefined();
@@ -391,7 +403,7 @@ it("drops a selected topic that is no longer visible and orders attention before
     lane: "all",
     topicIndex: index,
     toggles: NO_TOPIC_TOGGLES,
-    rowBudget: 40,
+    extraRows: NO_EXTRA_TOPIC_ROWS,
     topicFocus: "Beta",
   });
   expect(held.focused).toBe("Beta");

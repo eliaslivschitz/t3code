@@ -10,15 +10,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 
-const sessionBox = new Map<string, string>();
-
-const sessionStorage: ProjectVisitStorage = {
-  getItem: (key) => sessionBox.get(key) ?? null,
-  setItem: (key, value) => {
-    sessionBox.set(key, value);
-  },
-};
-
 const persistentStorage: ProjectVisitStorage = {
   getItem: (key) => {
     try {
@@ -40,7 +31,7 @@ function recordMobileVisit(projectKey: string, seenAt: string | null) {
 export function useMobileProjectVisitBaseline(projectKey: string): string | null {
   const [lastVisitedAt] = useState(() => {
     try {
-      return beginProjectVisit(persistentStorage, sessionStorage, projectKey, Date.now());
+      return beginProjectVisit(persistentStorage, projectKey, Date.now());
     } catch {
       return null;
     }
@@ -62,14 +53,18 @@ export function MobileProjectVisitRecorder({
   readonly seen: readonly { readonly updatedAt: string }[] | null;
 }) {
   const latest = useRef<string | null>(null);
-  const seenAt = seen ? newestSeenUpdatedAt(seen.map((thread) => thread.updatedAt)) : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the newest settled stamp for the leave listeners; the first one is stored right away
   useEffect(() => {
+    if (seen === null) return;
+    const seenAt = newestSeenUpdatedAt(
+      seen.map((thread) => thread.updatedAt),
+      Date.now(),
+    );
     if (seenAt === null) return;
     const first = latest.current === null;
     latest.current = seenAt;
     if (first) recordMobileVisit(projectKey, seenAt);
-  }, [projectKey, seenAt]);
+  }, [projectKey, seen]);
   useFocusEffect(
     useCallback(() => {
       return () => recordMobileVisit(projectKey, latest.current);

@@ -3,7 +3,9 @@ import * as Schema from "effect/Schema";
 import { mFallback } from "gt-i18n";
 import { expect, it } from "vite-plus/test";
 import {
+  fillLabel,
   projectCountLabels,
+  projectDashboardLabels,
   THREAD_TOPIC_MAX_LENGTH,
   threadTopicInput,
 } from "./projectDashboardCopy.ts";
@@ -30,4 +32,13 @@ it("counts in whole messages so each language can pluralize", () => {
   expect(counts.needsYou(1)).toBe("1 needs you");
   expect(counts.needsYou(2)).toBe("2 need you");
   expect(counts.unread(1)).toBe("1 unread message");
+});
+
+it("isolates user text inside a filled accessible name", () => {
+  const labels = projectDashboardLabels(mFallback);
+  expect(fillLabel(labels.renameTopicLabel, "{topic}", "חיפוש")).toBe("Rename topic ⁨חיפוש⁩");
+  expect(fillLabel("{a} and {a}", "{a}", "$&")).toBe("⁨$&⁩ and ⁨$&⁩");
+  expect(labels.topicNameInvalid).toBe(
+    `Enter a topic name of up to ${THREAD_TOPIC_MAX_LENGTH} characters on one line.`,
+  );
 });

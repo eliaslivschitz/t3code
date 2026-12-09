@@ -238,11 +238,25 @@ export function orderTopicGroups<T>(
   return other ? [...named, [null, other]] : named;
 }
 
+/** Rows the open topics share on first paint. */
 export const PROJECT_THREAD_ROW_BUDGET = 40;
+/** Rows one "Show more" adds to its own topic. */
 export const PROJECT_THREAD_ROW_STEP = 40;
-export const PROJECT_TOPIC_FOLD_AFTER = 10;
-/** Rows an open topic shows even after the shared budget is spent, so open never means empty. */
-export const PROJECT_TOPIC_ROW_FLOOR = 5;
+/** Past either size a project opens only the topics with something to look at. */
+const PROJECT_FOLD_AFTER_THREADS = 60;
+export const PROJECT_FOLD_AFTER_TOPICS = 6;
+/** Rows each open topic shows at most before the shared budget goes to the leading topics. */
+const PROJECT_TOPIC_ROW_FLOOR = 5;
+
+/** Rows each topic gained from its own "Show more", keyed like {@link TopicSectionView.key}. */
+export type TopicExtraRows = Readonly<Record<string, number>>;
+
+export const NO_EXTRA_TOPIC_ROWS: TopicExtraRows = {};
+
+export function showMoreTopicRows(extra: TopicExtraRows, key: string): TopicExtraRows {
+  const shown = Object.hasOwn(extra, key) ? extra[key]! : 0;
+  return { ...extra, [key]: shown + PROJECT_THREAD_ROW_STEP };
+}
 
 /**
  * Topics the reader opened or closed. Toggles made while browsing hold until changed; toggles
@@ -268,7 +282,7 @@ export function toggleTopicSection(
   return { ...toggles, filter: filterKey, filtered: { ...filtered, [key]: open } };
 }
 
-/** Whether a topic is open, and whether the reader opened it, which lifts its row cap. */
+/** Whether a topic is open, and whether the reader opened it, which gives it its own rows. */
 function topicSectionOpen(
   toggles: TopicSectionToggles,
   key: string,
@@ -288,26 +302,35 @@ function topicSectionOpen(
 }
 
 /**
- * Open topics share one row budget in order. Each still shows its first
- * {@link PROJECT_TOPIC_ROW_FLOOR} rows, and a topic the reader opened shows all of its rows
- * without drawing on the budget.
+ * Open topics share {@link PROJECT_THREAD_ROW_BUDGET}: each shows an even floor of at most
+ * {@link PROJECT_TOPIC_ROW_FLOOR} rows, and the rest goes to the leading topics in order. A topic
+ * the reader opened gets a budget of its own. "Show more" adds rows to its own topic only.
  */
 function allocateTopicRows(
-  sections: readonly { readonly open: boolean; readonly opened: boolean; readonly rows: number }[],
-  budget: number,
-): { readonly limits: number[]; readonly hidden: number } {
-  let remaining = Math.max(0, budget);
-  let hidden = 0;
-  const limits = sections.map(({ open, opened, rows }) => {
-    const length = Math.max(0, rows);
+  sections: readonly {
+    readonly key: string;
+    readonly open: boolean;
+    readonly opened: boolean;
+    readonly rows: number;
+  }[],
+  extra: TopicExtraRows,
+): number[] {
+  const shared = sections.filter((section) => section.open && !section.opened);
+  const floor = Math.max(
+    1,
+    Math.min(PROJECT_TOPIC_ROW_FLOOR, Math.floor(PROJECT_THREAD_ROW_BUDGET / (shared.length || 1))),
+  );
+  let remaining = PROJECT_THREAD_ROW_BUDGET;
+  for (const section of shared) remaining -= Math.min(section.rows, floor);
+  return sections.map(({ key, open, opened, rows }) => {
     if (!open) return 0;
-    if (opened) return length;
-    const shown = Math.max(Math.min(length, PROJECT_TOPIC_ROW_FLOOR), Math.min(length, remaining));
-    remaining = Math.max(0, remaining - shown);
-    hidden += length - shown;
-    return shown;
+    const more = Object.hasOwn(extra, key) ? Math.max(0, extra[key]!) : 0;
+    if (opened) return Math.min(rows, PROJECT_THREAD_ROW_BUDGET + more);
+    const base = Math.min(rows, floor);
+    const granted = Math.min(rows - base, Math.max(0, remaining));
+    remaining -= granted;
+    return Math.min(rows, base + granted + more);
   });
-  return { limits, hidden };
 }
 
 function topicKeyOf(topic: string | null) {
@@ -319,6 +342,8 @@ export interface TopicSectionView<T> {
   readonly threads: readonly T[];
   readonly open: boolean;
   readonly limit: number;
+  /** Rows of an open topic past its limit, which its own "Show more" reveals. */
+  readonly hidden: number;
   readonly key: string;
 }
 
@@ -329,7 +354,6 @@ export interface TopicBrowserModel<T> {
   readonly focused: string | null | undefined;
   readonly navigation: readonly { readonly topic: string | null; readonly count: number }[];
   readonly sections: readonly TopicSectionView<T>[];
-  readonly hiddenRows: number;
   readonly showNavigator: boolean;
   /** Null while nothing filters the list; pass it to {@link toggleTopicSection}. */
   readonly filterKey: string | null;
@@ -343,8 +367,10 @@ export function presentTopicBrowser<T extends ListedThread>(input: {
   readonly lane: "all" | ProjectThreadLane;
   readonly topicIndex: ReadonlyMap<string, string>;
   readonly toggles: TopicSectionToggles;
-  readonly rowBudget: number;
+  readonly extraRows: TopicExtraRows;
   readonly topicFocus: string | null | undefined;
+  /** The visit baseline; a topic with a thread updated since then counts as one to look at. */
+  readonly lastVisitedAt?: string | null | undefined;
 }): TopicBrowserModel<T> {
   const { threads, marks, locale, topicIndex } = input;
   const laneCounts = { all: threads.length, needsYou: 0, working: 0, open: 0, done: 0 };
@@ -378,15 +404,24 @@ export function presentTopicBrowser<T extends ListedThread>(input: {
       : undefined;
   const showingAll = focused === undefined;
   const visible = showingAll ? ordered : ordered.filter(([topic]) => topic === focused);
-  const fold = showingAll && topicCount > PROJECT_TOPIC_FOLD_AFTER;
+  const fold =
+    showingAll &&
+    (threads.length > PROJECT_FOLD_AFTER_THREADS || topicCount > PROJECT_FOLD_AFTER_TOPICS);
+  const visitedAt = input.lastVisitedAt ? Date.parse(input.lastVisitedAt) : Number.NaN;
+  const wantsLook = (rows: readonly T[]) =>
+    rows.some((thread) => {
+      const lane = projectThreadLane(thread, marks?.[thread.threadId]);
+      return lane === "needsYou" || lane === "working" || Date.parse(thread.updatedAt) > visitedAt;
+    });
   const opened = visible.map(([topic, rows]) => ({
     topic,
     threads: rows,
-    ...topicSectionOpen(input.toggles, topicKeyOf(topic), fold, filterKey),
+    key: topicKeyOf(topic),
+    ...topicSectionOpen(input.toggles, topicKeyOf(topic), fold && !wantsLook(rows), filterKey),
   }));
-  const allocated = allocateTopicRows(
+  const limits = allocateTopicRows(
     opened.map((section) => ({ ...section, rows: section.threads.length })),
-    input.rowBudget,
+    input.extraRows,
   );
   return {
     laneCounts,
@@ -394,14 +429,17 @@ export function presentTopicBrowser<T extends ListedThread>(input: {
     order,
     focused,
     navigation: ordered.map(([topic, rows]) => ({ topic, count: rows.length })),
-    sections: opened.map((section, index) => ({
-      topic: section.topic,
-      threads: section.threads,
-      open: section.open,
-      limit: allocated.limits[index] ?? 0,
-      key: topicKeyOf(section.topic),
-    })),
-    hiddenRows: allocated.hidden,
+    sections: opened.map((section, index) => {
+      const limit = limits[index] ?? 0;
+      return {
+        topic: section.topic,
+        threads: section.threads,
+        open: section.open,
+        limit,
+        hidden: section.open ? section.threads.length - limit : 0,
+        key: section.key,
+      };
+    }),
     showNavigator: ordered.length > 1,
     filterKey,
   };

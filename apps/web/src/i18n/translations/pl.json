@@ -6303,6 +6303,7 @@
   "7f497684d621ec9c": ["Przenieś do ", ["topic"]],
   "53ef7181b13b94e0": ["Zmień nazwę tematu ", ["topic"]],
   "dadbdd2f7ccd6fc0": ["Szczegóły wątku · ", ["title"]],
+  "ab626e45580ce7fe": ["Wpisz nazwę tematu w jednej linii, maksymalnie ", ["count"], " znaków."],
   "579c59aa934610ac": "Zmień nazwę",
   "744985ab3a0d1e4e": "Anuluj",
   "8c97d7fc6e82e14d": "Od ostatniej wizyty",

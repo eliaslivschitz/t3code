@@ -5669,6 +5669,11 @@
   "7f497684d621ec9c": ["Nach ", ["topic"], " verschieben"],
   "53ef7181b13b94e0": ["Thema ", ["topic"], " umbenennen"],
   "dadbdd2f7ccd6fc0": ["Threaddetails · ", ["title"]],
+  "ab626e45580ce7fe": [
+    "Gib einen Themennamen mit höchstens ",
+    ["count"],
+    " Zeichen in einer Zeile ein."
+  ],
   "579c59aa934610ac": "Umbenennen",
   "744985ab3a0d1e4e": "Abbrechen",
   "8c97d7fc6e82e14d": "Seit deinem letzten Besuch",
@@ -8064,7 +8069,6 @@
   "c4955b010c0c6a0a": "Disconnected",
   "6fd0f498207bb2dc": "Keine Browservorschau geöffnet.",
   "f2587a60a650b7ba": "Browservorschau öffnen",
-  "d0993caf7be3b76c": ["Verwende eine Zeile mit höchstens ", ["count"], " Zeichen."],
   "f01e41a7616837cf": "Could not save MCP server settings.",
   "cbd886a9eb4918dc": "MCP URL",
   "d5a3446bf933a52e": "Zugriffsschlüssel",

@@ -5608,6 +5608,11 @@
   "7f497684d621ec9c": ["Mover a ", ["topic"]],
   "53ef7181b13b94e0": ["Renombrar el tema ", ["topic"]],
   "dadbdd2f7ccd6fc0": ["Detalles del hilo · ", ["title"]],
+  "ab626e45580ce7fe": [
+    "Escribe un nombre del tema de hasta ",
+    ["count"],
+    " caracteres en una sola línea."
+  ],
   "579c59aa934610ac": "Renombrar",
   "744985ab3a0d1e4e": "Cancelar",
   "8c97d7fc6e82e14d": "Desde tu última visita",

@@ -5579,6 +5579,7 @@
   "7f497684d621ec9c": ["Flytta till ", ["topic"]],
   "53ef7181b13b94e0": ["Byt namn på ämnet ", ["topic"]],
   "dadbdd2f7ccd6fc0": ["Tråddetaljer · ", ["title"]],
+  "ab626e45580ce7fe": ["Ange ett ämnesnamn på högst ", ["count"], " tecken på en rad."],
   "579c59aa934610ac": "Byt namn",
   "744985ab3a0d1e4e": "Avbryt",
   "8c97d7fc6e82e14d": "Sedan ditt senaste besök",

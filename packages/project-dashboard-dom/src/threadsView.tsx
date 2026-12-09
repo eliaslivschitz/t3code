@@ -14,15 +14,18 @@ import {
 } from "@t3tools/shared/projectThreadLane";
 import {
   indexThreadTopics,
+  NO_EXTRA_TOPIC_ROWS,
   NO_TOPIC_TOGGLES,
   presentTopicBrowser,
-  PROJECT_THREAD_ROW_BUDGET,
-  PROJECT_THREAD_ROW_STEP,
+  showMoreTopicRows,
   toggleTopicSection,
 } from "@t3tools/shared/projectThreadTopics";
 import { formatRelativeActivity, threadsSinceVisit } from "@t3tools/shared/projectVisit";
 import {
+  memo,
+  useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -123,26 +126,45 @@ type TopicEditor = `move:${string}` | `rename:${string}` | null;
 
 type SetEditor = Dispatch<SetStateAction<TopicEditor>>;
 
+/** What a click can land on and focus; a click anywhere else drops focus to the body. */
+const CLICK_FOCUSABLE =
+  "a[href], button, input, select, textarea, summary, label, [tabindex], [contenteditable]";
+
 /**
- * Closes `editor` (this panel's key, or null while it is shut) on a click outside `root`.
+ * Closes `editor` (this panel's key, or null while it is shut) on a click outside `root`, and
+ * hands focus back to `trigger` unless the click landed on something that takes focus.
  * Click, not pointerdown: the panel sits inline, so closing on press would shift the rows
  * below before the click lands. Another editor opened by that click stays open.
  */
 function useCloseOnOutsidePress(
   editor: TopicEditor,
   root: RefObject<HTMLElement | null>,
+  trigger: RefObject<HTMLButtonElement | null>,
   setEditor: SetEditor,
 ) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a click outside the open editor closes it, like any popover
   useEffect(() => {
     if (editor === null) return;
     const onClick = (event: MouseEvent) => {
-      if (event.target instanceof Node && root.current?.contains(event.target)) return;
+      const target = event.target;
+      if (target instanceof Node && root.current?.contains(target)) return;
       setEditor((current) => (current === editor ? null : current));
+      if (!(target instanceof Element && target.closest(CLICK_FOCUSABLE))) {
+        trigger.current?.focus();
+      }
     };
     document.addEventListener("click", onClick);
     return () => document.removeEventListener("click", onClick);
-  }, [editor, root, setEditor]);
+  }, [editor, root, setEditor, trigger]);
+}
+
+/** Announced when it fills; kept mounted while empty so screen readers already track it. */
+function FieldError({ id, message }: { readonly id: string; readonly message: string | null }) {
+  return (
+    <p id={id} className="pd-field-error" role="alert">
+      {message}
+    </p>
+  );
 }
 
 function closeOnEscape(
@@ -330,13 +352,17 @@ function MoveTopic({
   readonly onMoveThread: (threadId: string, topic: string | null) => void;
 }) {
   const [draft, setDraft] = useState("");
+  const [invalid, setInvalid] = useState(false);
+  const errorId = useId();
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  useCloseOnOutsidePress(open ? `move:${thread.threadId}` : null, root, setEditor);
+  const field = useRef<HTMLInputElement>(null);
+  useCloseOnOutsidePress(open ? `move:${thread.threadId}` : null, root, trigger, setEditor);
   const name = fillLabel(labels.moveThreadLabel, "{title}", thread.title);
   function move(next: string | null) {
     if (next !== topic) onMoveThread(thread.threadId, next);
     setDraft("");
+    setInvalid(false);
     setEditor(null);
     trigger.current?.focus();
   }
@@ -352,18 +378,22 @@ function MoveTopic({
         className="pd-icon-button pd-quiet"
         aria-expanded={open}
         aria-label={name}
-        onClick={() => setEditor(open ? null : `move:${thread.threadId}`)}
+        onClick={() => {
+          setInvalid(false);
+          setEditor(open ? null : `move:${thread.threadId}`);
+        }}
       >
         <MoveIcon />
       </button>
       {open && (
         <div className="pd-move-panel" role="group" aria-label={name}>
           <div className="pd-move-topics">
-            {topicNames.map((entry) => (
+            {topicNames.map((entry, index) => (
               <button
                 key={entry}
                 type="button"
                 className="pd-chip"
+                autoFocus={index === 0}
                 dir="auto"
                 aria-label={fillLabel(labels.moveToTopicLabel, "{topic}", entry)}
                 aria-pressed={entry === topic}
@@ -375,6 +405,7 @@ function MoveTopic({
             <button
               type="button"
               className="pd-chip"
+              autoFocus={topicNames.length === 0}
               aria-label={fillLabel(labels.moveToTopicLabel, "{topic}", labels.other)}
               aria-pressed={topic === null}
               onClick={() => move(null)}
@@ -387,20 +418,29 @@ function MoveTopic({
             onSubmit={(event) => {
               event.preventDefault();
               const next = threadTopicInput(draft);
-              if (next) move(next);
+              if (next) return move(next);
+              setInvalid(true);
+              field.current?.focus();
             }}
           >
             <input
+              ref={field}
               value={draft}
               dir="auto"
               maxLength={THREAD_TOPIC_MAX_LENGTH}
               aria-label={labels.newTopic}
+              aria-invalid={invalid || undefined}
+              aria-describedby={invalid ? errorId : undefined}
               placeholder={labels.newTopic}
-              onChange={(event) => setDraft(event.currentTarget.value)}
+              onChange={(event) => {
+                setDraft(event.currentTarget.value);
+                setInvalid(false);
+              }}
             />
             <button type="submit" className="pd-text-button">
               {labels.moveThread}
             </button>
+            <FieldError id={errorId} message={invalid ? labels.topicNameInvalid : null} />
           </form>
         </div>
       )}
@@ -408,7 +448,8 @@ function MoveTopic({
   );
 }
 
-function ThreadRow({
+/** Memoized so the minute tick re-renders only rows whose relative time changed. */
+const ThreadRow = memo(function ThreadRow({
   thread,
   topic,
   topicNames,
@@ -416,8 +457,7 @@ function ThreadRow({
   fresh,
   labels,
   absolute,
-  relative,
-  now,
+  when,
   expanded,
   moving,
   setEditor,
@@ -433,19 +473,17 @@ function ThreadRow({
   readonly fresh: boolean;
   readonly labels: ProjectDashboardLabels;
   readonly absolute: Intl.DateTimeFormat;
-  readonly relative: Intl.RelativeTimeFormat;
-  readonly now: number;
+  readonly when: string | null;
   readonly expanded: boolean;
   readonly moving: boolean;
   readonly setEditor: SetEditor;
   readonly renderLink: ThreadLink;
   readonly renderThreadPreview?: ((threadId: string) => ReactNode) | undefined;
-  readonly onExpandThread?: ((threadId: string) => void) | undefined;
+  readonly onExpandThread?: ((threadId: string, open: boolean) => void) | undefined;
   readonly onMoveThread?: ((threadId: string, topic: string | null) => void) | undefined;
 }) {
   const historical = thread.source === "bb";
   const lane = projectThreadLane(thread, mark);
-  const when = formatRelativeActivity(thread.updatedAt, now, relative);
   const dated = Number.isFinite(Date.parse(thread.updatedAt))
     ? absolute.format(Date.parse(thread.updatedAt))
     : thread.updatedAt;
@@ -506,7 +544,7 @@ function ThreadRow({
             className="pd-expand"
             aria-label={fillLabel(labels.threadDetailsLabel, "{title}", thread.title)}
             aria-expanded={expanded}
-            onClick={() => onExpandThread?.(thread.threadId)}
+            onClick={() => onExpandThread?.(thread.threadId, !expanded)}
           >
             <i className="pd-chevron" aria-hidden />
           </button>
@@ -517,12 +555,13 @@ function ThreadRow({
       )}
     </li>
   );
-}
+});
 
 function TopicSection({
   topic,
   threads,
   limit,
+  hidden,
   open,
   topicNames,
   marks,
@@ -542,10 +581,12 @@ function TopicSection({
   onMoveThread,
   onRenameTopic,
   onToggle,
+  onShowMore,
 }: {
   readonly topic: string | null;
   readonly threads: readonly DashboardThread[];
   readonly limit: number;
+  readonly hidden: number;
   readonly open: boolean;
   readonly topicNames: readonly string[];
   readonly marks: Readonly<Record<string, ProjectThreadMark>> | undefined;
@@ -561,17 +602,31 @@ function TopicSection({
   readonly setEditor: SetEditor;
   readonly renderLink: ThreadLink;
   readonly renderThreadPreview?: ((threadId: string) => ReactNode) | undefined;
-  readonly onExpandThread?: ((threadId: string) => void) | undefined;
+  readonly onExpandThread?: ((threadId: string, open: boolean) => void) | undefined;
   readonly onMoveThread?: ((threadId: string, topic: string | null) => void) | undefined;
   readonly onRenameTopic?: ((from: string, to: string) => void) | undefined;
   readonly onToggle: () => void;
+  readonly onShowMore: () => void;
 }) {
   const name = topic ?? labels.other;
   const renaming = topic !== null && editor === `rename:${topic}`;
   const [draft, setDraft] = useState(topic ?? "");
+  const [invalid, setInvalid] = useState(false);
+  const nameId = useId();
+  const errorId = useId();
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  useCloseOnOutsidePress(renaming ? `rename:${topic}` : null, root, setEditor);
+  const field = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  const revealedFrom = useRef<number | null>(null);
+  useCloseOnOutsidePress(renaming ? `rename:${topic}` : null, root, trigger, setEditor);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- when "Show more" revealed the last rows and left, focus moves to the first of them
+  useEffect(() => {
+    const from = revealedFrom.current;
+    revealedFrom.current = null;
+    if (from === null || hidden > 0) return;
+    list.current?.children[from]?.querySelector<HTMLElement>("a[href], button")?.focus();
+  }, [hidden]);
   const counts = { needsYou: 0, working: 0, open: 0, done: 0 };
   for (const thread of threads) counts[projectThreadLane(thread, marks?.[thread.threadId])] += 1;
   const legend = (
@@ -606,7 +661,7 @@ function TopicSection({
               onClick={onToggle}
             >
               <i className="pd-chevron" aria-hidden />
-              <span className="pd-topic-name" dir="auto">
+              <span className="pd-topic-name" id={nameId} dir="auto">
                 {name}
               </span>
             </button>
@@ -621,6 +676,7 @@ function TopicSection({
               aria-label={fillLabel(labels.renameTopicLabel, "{topic}", topic)}
               onClick={() => {
                 setDraft(topic);
+                setInvalid(false);
                 setEditor(renaming ? null : `rename:${topic}`);
               }}
             >
@@ -634,17 +690,28 @@ function TopicSection({
             onSubmit={(event) => {
               event.preventDefault();
               const next = threadTopicInput(draft);
-              if (next && topic !== null && next !== topic) onRenameTopic?.(topic, next);
+              if (next === null) {
+                setInvalid(true);
+                field.current?.focus();
+                return;
+              }
+              if (topic !== null && next !== topic) onRenameTopic?.(topic, next);
               finishRename();
             }}
           >
             <input
+              ref={field}
               autoFocus
               value={draft}
               dir="auto"
               maxLength={THREAD_TOPIC_MAX_LENGTH}
               aria-label={labels.topicName}
-              onChange={(event) => setDraft(event.currentTarget.value)}
+              aria-invalid={invalid || undefined}
+              aria-describedby={invalid ? errorId : undefined}
+              onChange={(event) => {
+                setDraft(event.currentTarget.value);
+                setInvalid(false);
+              }}
             />
             <button type="submit" className="pd-text-button">
               {labels.rename}
@@ -652,6 +719,7 @@ function TopicSection({
             <button type="button" className="pd-text-button" onClick={finishRename}>
               {labels.cancel}
             </button>
+            <FieldError id={errorId} message={invalid ? labels.topicNameInvalid : null} />
           </form>
         )}
       </div>
@@ -673,7 +741,7 @@ function TopicSection({
         </>
       )}
       {open && limit > 0 && (
-        <ul className="pd-rows pd-thread-list">
+        <ul className="pd-rows pd-thread-list" ref={list}>
           {threads.slice(0, limit).map((thread) => (
             <ThreadRow
               key={thread.threadId}
@@ -684,8 +752,7 @@ function TopicSection({
               fresh={changedSince(thread.updatedAt, visitedAt)}
               labels={labels}
               absolute={absolute}
-              relative={relative}
-              now={now}
+              when={formatRelativeActivity(thread.updatedAt, now, relative)}
               expanded={expanded === thread.threadId}
               moving={editor === `move:${thread.threadId}`}
               setEditor={setEditor}
@@ -696,6 +763,19 @@ function TopicSection({
             />
           ))}
         </ul>
+      )}
+      {open && hidden > 0 && (
+        <button
+          type="button"
+          className="pd-more"
+          aria-describedby={nameId}
+          onClick={() => {
+            revealedFrom.current = limit;
+            onShowMore();
+          }}
+        >
+          {labels.more} <b>{hidden.toLocaleString(locale)}</b>
+        </button>
       )}
     </section>
   );
@@ -738,7 +818,7 @@ export function ProjectThreadBrowser({
   const [topicFocus, setTopicFocus] = useState<string | null | undefined>(undefined);
   const [toggles, setToggles] = useState(NO_TOPIC_TOGGLES);
   const [editor, setEditor] = useState<TopicEditor>(null);
-  const [rowBudget, setRowBudget] = useState(PROJECT_THREAD_ROW_BUDGET);
+  const [extraRows, setExtraRows] = useState(NO_EXTRA_TOPIC_ROWS);
   const now = useCoarseNow();
   const visitedAt = lastVisitedAt ? Date.parse(lastVisitedAt) : Number.NaN;
   useThreadSearchHotkey(searchHotkey, searchRef);
@@ -757,10 +837,22 @@ export function ProjectThreadBrowser({
         lane,
         topicIndex,
         toggles,
-        rowBudget,
+        extraRows,
         topicFocus,
+        lastVisitedAt,
       }),
-    [lane, locale, marks, query, rowBudget, threads, toggles, topicFocus, topicIndex],
+    [
+      extraRows,
+      lane,
+      lastVisitedAt,
+      locale,
+      marks,
+      query,
+      threads,
+      toggles,
+      topicFocus,
+      topicIndex,
+    ],
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scroll the topic the reader chose into view once it is marked current
   useEffect(() => {
@@ -780,11 +872,15 @@ export function ProjectThreadBrowser({
   function chooseTopic(topic: string | null) {
     setTopicFocus(topicFocus === topic ? undefined : topic);
   }
-  function toggle(threadId: string) {
-    const next = expanded === threadId ? null : threadId;
-    setExpanded(next);
-    onExpandThread?.(next);
-  }
+  // Stable, so a memoized row the minute tick reaches keeps its props.
+  const toggle = useCallback(
+    (threadId: string, open: boolean) => {
+      const next = open ? threadId : null;
+      setExpanded(next);
+      onExpandThread?.(next);
+    },
+    [onExpandThread],
+  );
   return (
     <section className="pd-threads">
       <div className="pd-section-head">
@@ -881,6 +977,7 @@ export function ProjectThreadBrowser({
                   topic={section.topic}
                   threads={section.threads}
                   limit={section.limit}
+                  hidden={section.hidden}
                   open={section.open}
                   topicNames={topicNames}
                   marks={marks}
@@ -904,19 +1001,11 @@ export function ProjectThreadBrowser({
                       toggleTopicSection(toggles, model.filterKey, section.key, !section.open),
                     )
                   }
+                  onShowMore={() => setExtraRows(showMoreTopicRows(extraRows, section.key))}
                 />
               ))
             ) : (
               <p className="pd-empty">{threads.length ? labels.noMatches : labels.noThreads}</p>
-            )}
-            {model.hiddenRows > 0 && (
-              <button
-                type="button"
-                className="pd-more"
-                onClick={() => setRowBudget(rowBudget + PROJECT_THREAD_ROW_STEP)}
-              >
-                {labels.more} <b>{model.hiddenRows.toLocaleString(locale)}</b>
-              </button>
             )}
           </div>
         </div>

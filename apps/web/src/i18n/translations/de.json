@@ -5669,6 +5669,11 @@
   "7f497684d621ec9c": ["Nach ", ["topic"], " verschieben"],
   "53ef7181b13b94e0": ["Thema ", ["topic"], " umbenennen"],
   "dadbdd2f7ccd6fc0": ["Threaddetails · ", ["title"]],
+  "ab626e45580ce7fe": [
+    "Gib einen Themennamen mit höchstens ",
+    ["count"],
+    " Zeichen in einer Zeile ein."
+  ],
   "579c59aa934610ac": "Umbenennen",
   "744985ab3a0d1e4e": "Abbrechen",
   "8c97d7fc6e82e14d": "Seit deinem letzten Besuch",

@@ -5614,6 +5614,11 @@
   "7f497684d621ec9c": ["Mover para ", ["topic"]],
   "53ef7181b13b94e0": ["Renomear o tópico ", ["topic"]],
   "dadbdd2f7ccd6fc0": ["Detalhes da thread · ", ["title"]],
+  "ab626e45580ce7fe": [
+    "Digite um nome do tópico de até ",
+    ["count"],
+    " caracteres em uma única linha."
+  ],
   "579c59aa934610ac": "Renomear",
   "744985ab3a0d1e4e": "Cancelar",
   "8c97d7fc6e82e14d": "Desde sua última visita",

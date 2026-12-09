@@ -67,81 +67,87 @@ export interface ProjectVisitStorage {
 }
 
 const PERSIST_PREFIX = "t3.projectVisit.";
-const SESSION_PREFIX = "t3.projectVisit.session.";
 
 /** A return this soon after leaving (a hop into a thread and back) keeps the visit's baseline. */
 export const PROJECT_VISIT_HOP_MS = 30 * 60_000;
 
+/** A server stamp further ahead of the reader's clock is skew or a bad row, never what they saw. */
+export const PROJECT_VISIT_SKEW_MS = 10 * 60_000;
+
 interface ProjectVisitRecord {
   /** Newest server `updatedAt` the reader saw. */
   readonly seenAt: string | null;
+  /** What the current visit compares against; undefined in records from older builds. */
+  readonly baseline: string | null | undefined;
   /** Client clock when the reader last left or settled the page. */
   readonly leftAt: number | null;
 }
 
+const EMPTY_RECORD: ProjectVisitRecord = { seenAt: null, baseline: undefined, leftAt: null };
+
 function validStamp(raw: unknown): string | null {
   return typeof raw === "string" && Number.isFinite(Date.parse(raw)) ? raw : null;
 }
+
+const aheadOf = (stamp: string, now: number) => Date.parse(stamp) > now + PROJECT_VISIT_SKEW_MS;
 
 function readRecord(storage: ProjectVisitStorage, key: string): ProjectVisitRecord {
   let raw: string | null;
   try {
     raw = storage.getItem(key);
   } catch {
-    return { seenAt: null, leftAt: null };
+    return EMPTY_RECORD;
   }
-  if (raw === null) return { seenAt: null, leftAt: null };
-  // Before the record held both values it was the bare stamp.
+  if (raw === null) return EMPTY_RECORD;
+  // Before the record held several values it was the bare stamp.
   const bare = validStamp(raw);
-  if (bare) return { seenAt: bare, leftAt: null };
+  if (bare) return { ...EMPTY_RECORD, seenAt: bare };
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null) return { seenAt: null, leftAt: null };
+    if (typeof parsed !== "object" || parsed === null) return EMPTY_RECORD;
     const leftAt = "leftAt" in parsed ? parsed.leftAt : null;
     return {
       seenAt: "seenAt" in parsed ? validStamp(parsed.seenAt) : null,
+      baseline: "baseline" in parsed ? validStamp(parsed.baseline) : undefined,
       leftAt: typeof leftAt === "number" && Number.isFinite(leftAt) ? leftAt : null,
     };
   } catch {
-    return { seenAt: null, leftAt: null };
+    return EMPTY_RECORD;
+  }
+}
+
+function writeRecord(storage: ProjectVisitStorage, key: string, record: ProjectVisitRecord) {
+  try {
+    storage.setItem(key, JSON.stringify(record));
+  } catch {
+    // Keep the previous record when this one cannot be stored.
   }
 }
 
 /**
  * The baseline "since your last visit" compares against. A return within
- * {@link PROJECT_VISIT_HOP_MS} of leaving keeps the baseline this session already chose, so a
- * hop into a thread does not empty the strip; any other start rebases on the stamp the last
- * visit stored, which is null on a first visit.
+ * {@link PROJECT_VISIT_HOP_MS} of leaving keeps the baseline stored with the visit, so a hop
+ * into a thread, a reload or a killed app does not empty the strip; any other start rebases on
+ * the stamp the last visit stored, which is null on a first visit.
  */
 export function beginProjectVisit(
   persistent: ProjectVisitStorage,
-  session: ProjectVisitStorage,
   projectKey: string,
   now: number,
 ): string | null {
-  const record = readRecord(persistent, PERSIST_PREFIX + projectKey);
-  const sessionKey = SESSION_PREFIX + projectKey;
+  const key = PERSIST_PREFIX + projectKey;
+  const record = readRecord(persistent, key);
   const hop =
     record.leftAt !== null && now >= record.leftAt && now - record.leftAt < PROJECT_VISIT_HOP_MS;
-  if (hop) {
-    try {
-      const raw = session.getItem(sessionKey);
-      if (raw !== null) return validStamp(raw);
-    } catch {
-      // Without the session's baseline the stored stamp starts this visit.
-    }
-  }
-  try {
-    session.setItem(sessionKey, record.seenAt ?? "");
-  } catch {
-    // This call still returns the baseline when the session cannot remember it.
-  }
+  if (hop && record.baseline !== undefined) return record.baseline;
+  writeRecord(persistent, key, { ...record, baseline: record.seenAt });
   return record.seenAt;
 }
 
 /**
  * Store what the reader saw. Pass only a stamp from a settled live load; null records nothing.
- * The stored stamp never moves back, so a stale tab or an older load cannot undo a newer visit.
+ * The stored stamp never moves back, so a stale tab or an older load cannot undo a newer visit,
+ * except past a stamp from the future, which would otherwise hide every later change.
  */
 export function recordProjectVisit(
   persistent: ProjectVisitStorage,
@@ -150,24 +156,33 @@ export function recordProjectVisit(
   now: number,
 ): void {
   const stamp = validStamp(seenAt);
-  if (!stamp) return;
+  if (!stamp || aheadOf(stamp, now)) return;
   const key = PERSIST_PREFIX + projectKey;
-  const previous = readRecord(persistent, key).seenAt;
-  const newest = previous !== null && Date.parse(previous) > Date.parse(stamp) ? previous : stamp;
-  try {
-    persistent.setItem(key, JSON.stringify({ seenAt: newest, leftAt: now }));
-  } catch {
-    // Keep the previous record when this one cannot be stored.
-  }
+  const previous = readRecord(persistent, key);
+  const kept =
+    previous.seenAt !== null &&
+    !aheadOf(previous.seenAt, now) &&
+    Date.parse(previous.seenAt) > Date.parse(stamp)
+      ? previous.seenAt
+      : stamp;
+  writeRecord(persistent, key, { seenAt: kept, baseline: previous.baseline, leftAt: now });
 }
 
-/** Newest server `updatedAt` on screen, so the stamp does not depend on the client clock. */
-export function newestSeenUpdatedAt(updatedAts: readonly string[]): string | null {
+/**
+ * Newest server `updatedAt` on screen, so the stamp follows the server's clock. Stamps more
+ * than {@link PROJECT_VISIT_SKEW_MS} ahead of `receivedAt`, the client clock when the load
+ * arrived, are skipped.
+ */
+export function newestSeenUpdatedAt(
+  updatedAts: readonly string[],
+  receivedAt: number,
+): string | null {
+  const limit = receivedAt + PROJECT_VISIT_SKEW_MS;
   let best: string | null = null;
   let bestMs = Number.NEGATIVE_INFINITY;
   for (const at of updatedAts) {
     const ms = Date.parse(at);
-    if (!Number.isFinite(ms) || ms < bestMs) continue;
+    if (!Number.isFinite(ms) || ms < bestMs || ms > limit) continue;
     best = at;
     bestMs = ms;
   }

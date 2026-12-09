@@ -4,6 +4,7 @@ import {
   formatRelativeActivity,
   newestSeenUpdatedAt,
   PROJECT_VISIT_HOP_MS,
+  PROJECT_VISIT_SKEW_MS,
   recordProjectVisit,
   threadsSinceVisit,
   type ProjectVisitStorage,
@@ -64,36 +65,40 @@ const T0 = Date.parse("2026-12-01T09:00:00.000Z");
 
 it("hides the strip on a first visit and keeps that through a short hop", () => {
   const persistent = memory();
-  const session = memory();
-  expect(beginProjectVisit(persistent, session, KEY, T0)).toBeNull();
+  expect(beginProjectVisit(persistent, KEY, T0)).toBeNull();
   recordProjectVisit(persistent, KEY, JUNE, T0 + 60_000);
   // Back from a thread five minutes later: still the same visit, still nothing to compare.
-  expect(beginProjectVisit(persistent, session, KEY, T0 + 6 * 60_000)).toBeNull();
+  expect(beginProjectVisit(persistent, KEY, T0 + 6 * 60_000)).toBeNull();
 });
 
-it("rebases on the stored stamp after a long absence or in a new session", () => {
+it("rebases on the stored stamp only after a real leave", () => {
   const persistent = memory();
-  const session = memory();
-  expect(beginProjectVisit(persistent, session, KEY, T0)).toBeNull();
+  expect(beginProjectVisit(persistent, KEY, T0)).toBeNull();
   recordProjectVisit(persistent, KEY, MAY, T0);
-  // The old model pinned the first session's empty baseline for the whole app session.
-  expect(beginProjectVisit(persistent, session, KEY, T0 + PROJECT_VISIT_HOP_MS)).toBe(MAY);
+  expect(beginProjectVisit(persistent, KEY, T0 + PROJECT_VISIT_HOP_MS)).toBe(MAY);
   recordProjectVisit(persistent, KEY, JUNE, T0 + PROJECT_VISIT_HOP_MS + 1_000);
   // A hop back keeps May, the baseline this visit started with.
-  expect(beginProjectVisit(persistent, session, KEY, T0 + PROJECT_VISIT_HOP_MS + 2_000)).toBe(MAY);
-  // A fresh session (new tab, relaunched app) has no baseline of its own.
-  expect(beginProjectVisit(persistent, memory(), KEY, T0 + PROJECT_VISIT_HOP_MS + 3_000)).toBe(
-    JUNE,
-  );
+  expect(beginProjectVisit(persistent, KEY, T0 + PROJECT_VISIT_HOP_MS + 2_000)).toBe(MAY);
+  recordProjectVisit(persistent, KEY, JUNE, T0 + PROJECT_VISIT_HOP_MS + 3_000);
+  expect(beginProjectVisit(persistent, KEY, T0 + 2 * PROJECT_VISIT_HOP_MS + 3_000)).toBe(JUNE);
+});
+
+it("keeps the baseline when the app dies after the first settled load inside the hop", () => {
+  const persistent = memory();
+  recordProjectVisit(persistent, KEY, MAY, T0);
+  expect(beginProjectVisit(persistent, KEY, T0 + PROJECT_VISIT_HOP_MS)).toBe(MAY);
+  // The first settled load stores June at once; then the OS kills the app.
+  recordProjectVisit(persistent, KEY, JUNE, T0 + PROJECT_VISIT_HOP_MS + 1_000);
+  // The relaunched app has only the persistent record to go on.
+  expect(beginProjectVisit(persistent, KEY, T0 + PROJECT_VISIT_HOP_MS + 5 * 60_000)).toBe(MAY);
 });
 
 it("rebases when the clock moved backwards since leaving", () => {
   const persistent = memory();
-  const session = memory();
   recordProjectVisit(persistent, KEY, MAY, T0);
-  expect(beginProjectVisit(persistent, session, KEY, T0 + 1_000)).toBe(MAY);
+  expect(beginProjectVisit(persistent, KEY, T0 + 1_000)).toBe(MAY);
   recordProjectVisit(persistent, KEY, JUNE, T0 + 2_000);
-  expect(beginProjectVisit(persistent, session, KEY, T0 - 1_000)).toBe(JUNE);
+  expect(beginProjectVisit(persistent, KEY, T0 - 1_000)).toBe(JUNE);
 });
 
 it("never moves the stored stamp back and ignores loads that saw nothing", () => {
@@ -108,17 +113,36 @@ it("never moves the stored stamp back and ignores loads that saw nothing", () =>
   });
 });
 
-it("reads the bare stamp older builds stored and survives garbage or blocked storage", () => {
+it("lets no stamp from the future hold the visit stamp", () => {
+  const persistent = memory();
+  // T0 is 09:00; the skew allowance ends at 09:10.
+  const future = "2026-12-01T09:11:00.000Z";
+  expect(Date.parse(future)).toBeGreaterThan(T0 + PROJECT_VISIT_SKEW_MS);
+  recordProjectVisit(persistent, KEY, future, T0);
+  expect(persistent.box.has("t3.projectVisit." + KEY)).toBe(false);
+  // A record an older build poisoned gives way to the next honest stamp.
+  persistent.box.set("t3.projectVisit." + KEY, JSON.stringify({ seenAt: future, leftAt: T0 }));
+  recordProjectVisit(persistent, KEY, JUNE, T0 + 1_000);
+  expect(JSON.parse(persistent.box.get("t3.projectVisit." + KEY)!).seenAt).toBe(JUNE);
+  const nearlyNow = "2026-12-01T09:01:00.000Z";
+  expect(newestSeenUpdatedAt([MAY, future, nearlyNow], T0)).toBe(nearlyNow);
+  expect(newestSeenUpdatedAt([future], T0)).toBeNull();
+});
+
+it("reads the stamp older builds stored and survives garbage or blocked storage", () => {
   const persistent = memory();
   persistent.box.set("t3.projectVisit." + KEY, MAY);
-  expect(beginProjectVisit(persistent, memory(), KEY, T0)).toBe(MAY);
+  expect(beginProjectVisit(persistent, KEY, T0)).toBe(MAY);
   recordProjectVisit(persistent, KEY, "2026-01-01T00:00:00.000Z", T0);
   expect(JSON.parse(persistent.box.get("t3.projectVisit." + KEY)!).seenAt).toBe(MAY);
+  // A record from before the baseline was stored rebases even inside the hop.
+  persistent.box.set("t3.projectVisit." + KEY, JSON.stringify({ seenAt: JUNE, leftAt: T0 }));
+  expect(beginProjectVisit(persistent, KEY, T0 + 1_000)).toBe(JUNE);
 
   persistent.box.set("t3.projectVisit." + KEY, "garbage");
-  expect(beginProjectVisit(persistent, memory(), KEY, T0)).toBeNull();
+  expect(beginProjectVisit(persistent, KEY, T0)).toBeNull();
   persistent.box.set("t3.projectVisit." + KEY, JSON.stringify({ seenAt: 4, leftAt: "x" }));
-  expect(beginProjectVisit(persistent, memory(), KEY, T0)).toBeNull();
+  expect(beginProjectVisit(persistent, KEY, T0)).toBeNull();
   const broken: ProjectVisitStorage = {
     getItem: () => {
       throw new Error("denied");
@@ -127,14 +151,14 @@ it("reads the bare stamp older builds stored and survives garbage or blocked sto
       throw new Error("denied");
     },
   };
-  expect(beginProjectVisit(broken, broken, KEY, T0)).toBeNull();
+  expect(beginProjectVisit(broken, KEY, T0)).toBeNull();
   recordProjectVisit(broken, KEY, JUNE, T0);
 });
 
 it("picks the newest server updatedAt the reader saw", () => {
-  expect(newestSeenUpdatedAt(["2026-01-01T00:00:00.000Z", "bad", "2026-06-01T00:00:00.000Z"])).toBe(
-    "2026-06-01T00:00:00.000Z",
-  );
-  expect(newestSeenUpdatedAt([])).toBeNull();
-  expect(newestSeenUpdatedAt(["nope"])).toBeNull();
+  expect(
+    newestSeenUpdatedAt(["2026-01-01T00:00:00.000Z", "bad", "2026-06-01T00:00:00.000Z"], T0),
+  ).toBe("2026-06-01T00:00:00.000Z");
+  expect(newestSeenUpdatedAt([], T0)).toBeNull();
+  expect(newestSeenUpdatedAt(["nope"], T0)).toBeNull();
 });

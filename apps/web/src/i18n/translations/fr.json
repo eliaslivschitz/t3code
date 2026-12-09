@@ -5637,6 +5637,11 @@
   "7f497684d621ec9c": ["Déplacer vers ", ["topic"]],
   "53ef7181b13b94e0": ["Renommer le sujet ", ["topic"]],
   "dadbdd2f7ccd6fc0": ["Détails du fil · ", ["title"]],
+  "ab626e45580ce7fe": [
+    "Saisissez un nom du sujet de ",
+    ["count"],
+    " caractères au maximum, sur une seule ligne."
+  ],
   "579c59aa934610ac": "Renommer",
   "744985ab3a0d1e4e": "Annuler",
   "8c97d7fc6e82e14d": "Depuis votre dernière visite",

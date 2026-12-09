@@ -5608,6 +5608,11 @@
   "7f497684d621ec9c": ["Mover a ", ["topic"]],
   "53ef7181b13b94e0": ["Renombrar el tema ", ["topic"]],
   "dadbdd2f7ccd6fc0": ["Detalles del hilo · ", ["title"]],
+  "ab626e45580ce7fe": [
+    "Escribe un nombre del tema de hasta ",
+    ["count"],
+    " caracteres en una sola línea."
+  ],
   "579c59aa934610ac": "Renombrar",
   "744985ab3a0d1e4e": "Cancelar",
   "8c97d7fc6e82e14d": "Desde tu última visita",
@@ -7996,7 +8001,6 @@
   "c4955b010c0c6a0a": "Disconnected",
   "6fd0f498207bb2dc": "No hay vistas previas abiertas.",
   "f2587a60a650b7ba": "Abrir vista previa del navegador",
-  "d0993caf7be3b76c": ["Usa una sola línea de hasta ", ["count"], " caracteres."],
   "f01e41a7616837cf": "Could not save MCP server settings.",
   "cbd886a9eb4918dc": "MCP URL",
   "d5a3446bf933a52e": "Clave de acceso",
