@@ -9701,10 +9701,10 @@
   "bcd0ace52472725c": "This MCP server is no longer configured.",
   "c94387592b92788c": "Approve access in your browser. It then opens a localhost page that won't load on your phone: copy that page's address and paste it below.",
   "7da822d64807d99d": "Continuity memory",
-  "1278027ed34587b7": [
-    "Recalls personal context across threads, projects, and providers on ",
+  "2522d87e65e74dce": [
+    "Adds your saved preferences, decisions and notes to new turns in any thread, project or provider on ",
     ["environment"],
-    " and extracts durable preferences in the background."
+    ", and saves new ones from the messages you send."
   ],
   "1695d66ba7668b59": "Automatic continuity memory",
   "c80319200408e76c": "Extraction model",
@@ -9715,13 +9715,13 @@
   "e05b22cf49853aba": "Add Honcho or Lobu in MCP servers to sync workspace memory.",
   "1bb3944cf8fd2c4b": "Lobu",
   "9d0218f5115cf03c": "Honcho",
-  "bf596ea34bfd54fc": "Session archive, representations, and peer dreaming.",
-  "a249b9cfeaf04804": "Structured episodic memory records.",
+  "3ec6e1729d9fbff4": "Keeps a copy of each saved memory and searches it on recall.",
+  "2d34c1901a6b83ba": "Stores each saved memory. An edited memory replaces the older one.",
   "05fac5d02583f029": "Recent activity",
   "56d3f4a265db57b9": "Refreshing…",
   "1b3dd7723a7bc6d4": "Refresh activity",
   "6780ad7a70f5fd9d": "Effective extraction model",
-  "baae238d32303934": "Not set",
+  "74bcf3831b0faee7": "Auto (most available usage)",
   "4fe5d12820a64879": "Backend sync",
   "00754e99f9e657fa": [
     "Honcho: ",
@@ -9742,7 +9742,6 @@
   "4d02a15432fc70ba": "Recall",
   "3f55d7978a6484e9": "Extract",
   "48c78cce17d78f46": [["ms"], " ms"],
-  "74bcf3831b0faee7": "Auto (most available usage)",
   "c2714f974f2eb761": "Picks the simplest available model from the provider with the most remaining usage.",
   "0e718003d2ec41f4": "Connect an environment to configure continuity memory and memory engines.",
   "0114abfec0c2416c": "ワークスペースのメモリ",
@@ -9752,7 +9751,6 @@
   "574f651042027221": "最近のメモリ",
   "3aef3e23b3189773": "最新セッションのメッセージ",
   "6a1f280b5afd3872": "まだ記録がありません",
-  "f3a444c5f73803d2": "Honcho API · Swagger UI",
   "594e7e2af13a8e52": "スマートフォンでは有効なセクションの最初の 4 つが表示され、Android タブレットのレールでは有効なセクションがすべて表示されます。残りのセクションは設定の上部に表示されます。非表示のセクションはここにのみ表示されます。設定は常に最後になります。このデバイスに保存されます。",
   "da0dc475b7661db3": "設定を含めてセクションが 6 つになると、タブをカスタマイズできるようになります。",
   "55e1dbf06069a49a": "タブの順序",

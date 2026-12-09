@@ -64,16 +64,12 @@ export function SettingsMemoryService({
   const setAvailability = async (next: McpServerAvailabilityMode) => {
     if (!allowed || saving || !entry || entryLocked) return;
     setSaving(true);
-    try {
-      await update({
-        environmentId,
-        input: {
-          patch: buildEnvironmentMcpServerAvailabilityPatch(service, entry, next),
-        },
-      });
-    } finally {
-      setSaving(false);
-    }
+    await update({
+      environmentId,
+      input: {
+        patch: buildEnvironmentMcpServerAvailabilityPatch(service, entry, next),
+      },
+    }).finally(() => setSaving(false));
   };
 
   const settingsLink = entry ? resolveMcpServerSettingsLink(service, entry) : null;
