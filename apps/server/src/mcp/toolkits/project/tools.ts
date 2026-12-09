@@ -25,6 +25,11 @@ import {
   SourceControlCloneRepositoryResult,
   OrchestratorMcpThreadImportInput,
   OrchestratorMcpThreadImportResult,
+  ProjectTopicRenameResult,
+  ProjectTopicsListResult,
+  ProjectTopicsOrganizeResult,
+  ThreadTopic,
+  ThreadTopicSetResult,
 } from "@t3tools/contracts";
 import * as FileSystem from "effect/FileSystem";
 import * as DocumentText from "../../../provider/DocumentText.ts";
@@ -41,6 +46,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as ProjectService from "../../../project/ProjectService.ts";
+import * as ProjectTopics from "../../../project/ProjectTopics.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -90,6 +96,39 @@ const ProjectDashboardTool = Tool.make("t3_project_dashboard", {
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
+const ProjectTopicsTool = Tool.make("t3_project_topics", {
+  ...shared,
+  description:
+    "Topics are the sections a project's dashboard groups threads under. Names match ignoring case and spacing.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    action: Schema.Literals(["list", "organize", "set", "rename"]).annotate({
+      description: `list: topics and thread counts. organize: put the newest ${ProjectTopics.MAX_ORGANIZED_THREADS} unarchived threads without a topic into 1-3 word topics, reusing existing ones; never moves a thread that has one. set: one thread's topic. rename: every listed thread, archived too.`,
+    }),
+    projectId: Schema.optional(
+      ProjectId.annotate({
+        description:
+          "list, organize, rename: default this thread's project. set: only checks the thread is in it.",
+      }),
+    ),
+    threadId: Schema.optional(ThreadId.annotate({ description: "set. Default: this thread." })),
+    topic: Schema.optional(
+      Schema.NullOr(ThreadTopic).annotate({ description: "set. null clears it." }),
+    ),
+    from: Schema.optional(ThreadTopic.annotate({ description: "rename: the current name." })),
+    to: Schema.optional(
+      ThreadTopic.annotate({ description: "rename: the new name; an existing one merges." }),
+    ),
+  }),
+  success: Schema.Union([
+    ProjectTopicsListResult,
+    ProjectTopicsOrganizeResult,
+    // Before set's `{ topic }`, which would match a rename result and drop its counts.
+    ProjectTopicRenameResult,
+    ThreadTopicSetResult,
+  ]),
+  dependencies: [...shared.dependencies, ProjectTopics.ProjectTopics],
+}).annotate(Tool.Destructive, true);
 const ProjectReadTool = Tool.make("t3_project_read", {
   ...shared,
   description: "Read one project: workspace and saved scripts.",
@@ -241,6 +280,7 @@ export const ProjectToolkit = Toolkit.make(
   ThreadImportTool,
   ProjectListTool,
   ProjectDashboardTool,
+  ProjectTopicsTool,
   ProjectReadTool,
   ProjectCreateTool,
   ProjectUpdateTool,

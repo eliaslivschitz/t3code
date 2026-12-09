@@ -5,6 +5,9 @@ import { cn } from "../../lib/cn";
 import { AppText } from "./AppText";
 import { SymbolView, type AppSymbolName } from "./AppSymbol";
 
+// Labels often hold user text, such as a Hebrew thread title in an English list.
+const NATURAL_DIRECTION = { writingDirection: "auto" } as const;
+
 export interface ListRowContentProps {
   readonly icon?: AppSymbolName;
   /** Drawn in the icon column for marks a single symbol can't express. */
@@ -27,7 +30,10 @@ export function ListRowLayout({
   disabled,
   accessory,
   tone = "default",
-}: ListRowContentProps & { readonly accessory?: ReactNode; readonly tone?: "default" | "danger" }) {
+}: ListRowContentProps & {
+  readonly accessory?: ReactNode;
+  readonly tone?: "default" | "danger" | "muted";
+}) {
   const { fontScale } = useWindowDimensions();
   const stackDetail = fontScale >= 1.5;
   return (
@@ -54,12 +60,19 @@ export function ListRowLayout({
       <View className="min-w-0 flex-1 gap-1">
         <AppText
           textRole="body"
-          className={tone === "danger" ? "text-danger-foreground" : "text-foreground"}
+          className={
+            tone === "danger"
+              ? "text-danger-foreground"
+              : tone === "muted"
+                ? "text-foreground-muted"
+                : "text-foreground"
+          }
+          style={NATURAL_DIRECTION}
         >
           {label}
         </AppText>
         {description ? (
-          <AppText textRole="footnote" className="text-foreground-muted">
+          <AppText textRole="footnote" className="text-foreground-muted" style={NATURAL_DIRECTION}>
             {description}
           </AppText>
         ) : null}

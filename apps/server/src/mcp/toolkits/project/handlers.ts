@@ -25,6 +25,7 @@ import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as Project from "../../../project/ProjectService.ts";
+import * as ProjectTopics from "../../../project/ProjectTopics.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
@@ -54,6 +55,26 @@ import { newCommandId, readCaller, resolveProjectId, unavailable } from "../../t
 import { ProjectToolkit } from "./tools.ts";
 
 const isAboveCeilingError = Schema.is(OrchestratorRuntimeModeAboveCeilingError);
+
+const topicsFailureCodes = {
+  ProjectTopicsProjectNotFoundError: "invalid_request",
+  ProjectTopicsThreadNotFoundError: "thread_not_found",
+  ProjectTopicsThreadNotInProjectError: "invalid_request",
+  ProjectTopicsInvalidNameError: "invalid_request",
+  ProjectTopicsTopicNotFoundError: "invalid_request",
+  ProjectTopicsReadError: "orchestration_error",
+  ProjectTopicsWriteError: "orchestration_error",
+} as const;
+const topicsFailure = (error: ProjectTopics.ProjectTopicsError) =>
+  new OrchestratorMcpFailure({
+    code:
+      error._tag !== "ProjectTopicsAboveModeLimitError"
+        ? topicsFailureCodes[error._tag]
+        : error.exceeded === "runtime"
+          ? "runtime_mode_escalation_denied"
+          : "interaction_mode_escalation_denied",
+    message: error.message,
+  });
 
 function projectFailure(error: Project.ProjectServiceError) {
   if (error._tag === "ProjectOperationError") return unavailable();
@@ -678,6 +699,61 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         nextCursor: end < dashboard.threads.length ? end : null,
       };
     }),
+  ),
+  t3_project_topics: McpToolAccess.either(
+    (input) => input.action === "list",
+    McpToolAccess.reads((input) =>
+      Effect.gen(function* () {
+        const projectId = yield* resolveProjectId(yield* readCaller(), input.projectId);
+        const topics = yield* ProjectTopics.ProjectTopics;
+        return yield* topics.list({ projectId }).pipe(Effect.mapError(topicsFailure));
+      }),
+    ),
+    McpToolAccess.either(
+      (input) => input.action === "set",
+      McpToolAccess.writesThreads(
+        (input) => [input.threadId],
+        (input) =>
+          Effect.gen(function* () {
+            if (input.topic === undefined)
+              return yield* new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: "set needs `topic`; pass null to clear it.",
+              });
+            const context = yield* readCaller();
+            const threadId = input.threadId ?? context.caller?.id;
+            if (threadId === undefined)
+              return yield* new OrchestratorMcpFailure({
+                code: "target_required",
+                message: "Pass threadId: this MCP client is not running inside a T3 thread.",
+              });
+            const topics = yield* ProjectTopics.ProjectTopics;
+            return yield* topics
+              .setThreadTopic({
+                threadId,
+                topic: input.topic,
+                ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
+              })
+              .pipe(Effect.mapError(topicsFailure));
+          }),
+      ),
+      McpToolAccess.writesProjectThreads("change the topics of a project's threads", (input) =>
+        Effect.gen(function* () {
+          const projectId = yield* resolveProjectId(yield* readCaller(), input.projectId);
+          const topics = yield* ProjectTopics.ProjectTopics;
+          if (input.action === "organize")
+            return yield* topics.organize({ projectId }).pipe(Effect.mapError(topicsFailure));
+          if (input.from === undefined || input.to === undefined)
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: "rename needs `from` and `to`.",
+            });
+          return yield* topics
+            .renameTopic({ projectId, from: input.from, to: input.to })
+            .pipe(Effect.mapError(topicsFailure));
+        }),
+      ),
+    ),
   ),
   t3_project_read: McpToolAccess.reads((input) =>
     Effect.gen(function* () {

@@ -5498,6 +5498,67 @@
   "fc237d3746300004": "Guest messages waiting",
   "babcd4b974e6ebd8": "Open pull request",
   "20a54f22f3abdeb1": "Linked issue",
+  "9c538a6200a04c7b": "Organize into topics",
+  "0fc7d6bf50194d16": "Organizing topics…",
+  "882f835011d46ec4": "Move to topic…",
+  "c29ec2de3a12ef89": "Rename topic",
+  "03e4fbcef0214307": "Topic name",
+  "a2be1b2b273dc571": "New topic",
+  "e86c47bd7e69f4b7": "Move",
+  "b3f2dfb2df0c31d0": ["Move to topic… ", ["title"]],
+  "7f497684d621ec9c": ["Move to ", ["topic"]],
+  "53ef7181b13b94e0": ["Rename topic ", ["topic"]],
+  "dadbdd2f7ccd6fc0": ["Thread details · ", ["title"]],
+  "ab626e45580ce7fe": ["Enter a topic name of up to ", ["count"], " characters on one line."],
+  "579c59aa934610ac": "Rename",
+  "744985ab3a0d1e4e": "Cancel",
+  "8c97d7fc6e82e14d": "Since your last visit",
+  "5e4ce140e81e2139": "Finished",
+  "26ea1bc60a71e117": "Waiting on you",
+  "931bae7ff30b5b69": "Updated",
+  "6e2257b5734785b0": "Updated",
+  "55fe75cd48007aed": "Topics",
+  "447cd2be540e6bb4": "All topics",
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ]
+  ],
+  "eb61a3b5f74c6a29": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " needs you"],
+        "other": [["count"], " need you"]
+      }
+    ]
+  ],
+  "13957a109431f14f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " active now"],
+        "other": [["count"], " active now"]
+      }
+    ]
+  ],
+  "740e3a543e1188e9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " unread message"],
+        "other": [["count"], " unread messages"]
+      }
+    ]
+  ],
   "b6696b946a92478c": [["name"], " (setup, on settle)"],
   "28876a1af0f91aaf": [["name"], " (setup)"],
   "88cabe9d3d76aa3c": [["name"], " (on settle)"],
@@ -5627,6 +5688,10 @@
   "5d0073f8f89c6872": "Launch a project thread",
   "4409a4deca3eda41": "List projects",
   "f9e808763f69d497": "Read a project",
+  "dfda06afb190c2e6": "Organize project topics",
+  "917e16f916623250": "List project topics",
+  "d24906b2095a20f9": "Move a thread to a topic",
+  "f13cab6877a0bac5": "Rename a project topic",
   "ad8c5f05f0abd6e4": "Register a project",
   "84ec642b2291157b": "Update a project",
   "c275e8272e382a4b": "Delete a project",
@@ -7244,7 +7309,6 @@
   "0456cc6a5159b7f9": "Open Sharing & access",
   "5f1f54e42cd5b57a": "Previous worktree",
   "68b22e747355ffc4": ["Cloning ", ["name"]],
-  "744985ab3a0d1e4e": "Cancel",
   "60bbf444f2350154": "Failed to cancel clone",
   "ca12aec1c4a4dc0d": ["Cloned ", ["name"]],
   "a268d27673dea311": "Open project",

@@ -6214,27 +6214,96 @@
   "ad3347dced159180": "Dzienny przedział obejmuje czas od pierwszego polecenia do ostatniej wiadomości każdego dnia.",
   "65a94b5efa2def44": "Nakładające się okresy aktywności wątków z danego dnia są liczone tylko raz.",
   "4d79859f17bd5845": "Przerwa ponad 30 minut między poleceniami rozpoczyna nową sesję. Wliczane są odpowiedzi udzielone w zbliżonym czasie.",
-  "aa287520b2dcf644": "Conversation",
+  "aa287520b2dcf644": "Rozmowa",
   "3d57efc5e941cd4b": "Wątki",
   "512c0fd8ae5f4b68": "Zarchiwizowany",
-  "8e4718c779c60cce": "Settled",
+  "8e4718c779c60cce": "Rozwiązane",
   "3ed9c97f8d57c3ee": "Szczegóły wątku",
   "7e0a7c804df9d394": "Brak wątków.",
   "c269e209043238c5": "Pokaż więcej",
-  "4b4347a583a51a97": "Needs you",
-  "0ad4aee87aa4697a": "All",
-  "64caac5b7f93541e": "Open",
-  "113ad15c1b69b21a": "Done",
+  "4b4347a583a51a97": "Potrzebuje Ciebie",
+  "0ad4aee87aa4697a": "Wszystkie",
+  "64caac5b7f93541e": "Otwarte",
+  "113ad15c1b69b21a": "Gotowe",
   "f90f0350d232b28f": "Filtruj wątki",
-  "c347e6643bb67eae": "Usage loads in the background.",
+  "c347e6643bb67eae": "Użycie wczytuje się w tle.",
   "3b6ebe5a82709b9b": "WhatsApp",
-  "b47627c5c97af468": "WhatsApp chats",
-  "48ac658eee08010e": "Project settings",
-  "33db9717f03232b4": "Unread",
-  "2d84f2abd5fe5225": "Plan ready",
-  "fc237d3746300004": "Guest messages waiting",
-  "babcd4b974e6ebd8": "Open pull request",
-  "20a54f22f3abdeb1": "Linked issue",
+  "b47627c5c97af468": "Czaty WhatsApp",
+  "48ac658eee08010e": "Ustawienia projektu",
+  "33db9717f03232b4": "Nieprzeczytane",
+  "2d84f2abd5fe5225": "Plan gotowy",
+  "fc237d3746300004": "Wiadomości gości czekają",
+  "babcd4b974e6ebd8": "Otwarty pull request",
+  "20a54f22f3abdeb1": "Powiązane zgłoszenie",
+  "9c538a6200a04c7b": "Uporządkuj w tematy",
+  "0fc7d6bf50194d16": "Porządkowanie tematów…",
+  "882f835011d46ec4": "Przenieś do tematu…",
+  "c29ec2de3a12ef89": "Zmień nazwę tematu",
+  "03e4fbcef0214307": "Nazwa tematu",
+  "a2be1b2b273dc571": "Nowy temat",
+  "e86c47bd7e69f4b7": "Przenieś",
+  "b3f2dfb2df0c31d0": ["Przenieś do tematu… ", ["title"]],
+  "7f497684d621ec9c": ["Przenieś do ", ["topic"]],
+  "53ef7181b13b94e0": ["Zmień nazwę tematu ", ["topic"]],
+  "dadbdd2f7ccd6fc0": ["Szczegóły wątku · ", ["title"]],
+  "ab626e45580ce7fe": ["Wpisz nazwę tematu w jednej linii, maksymalnie ", ["count"], " znaków."],
+  "579c59aa934610ac": "Zmień nazwę",
+  "744985ab3a0d1e4e": "Anuluj",
+  "8c97d7fc6e82e14d": "Od ostatniej wizyty",
+  "5e4ce140e81e2139": "Zakończone",
+  "26ea1bc60a71e117": "Czeka na ciebie",
+  "931bae7ff30b5b69": "Zaktualizowano",
+  "6e2257b5734785b0": "Zaktualizowano",
+  "55fe75cd48007aed": "Tematy",
+  "447cd2be540e6bb4": "Wszystkie tematy",
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " wątki"],
+        "many": [["count"], " wątków"],
+        "one": [["count"], " wątek"],
+        "other": [["count"], " wątku"]
+      }
+    ]
+  ],
+  "eb61a3b5f74c6a29": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " potrzebują Ciebie"],
+        "many": [["count"], " potrzebuje Ciebie"],
+        "one": [["count"], " potrzebuje Ciebie"],
+        "other": [["count"], " potrzebuje Ciebie"]
+      }
+    ]
+  ],
+  "13957a109431f14f": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " aktywne teraz"],
+        "many": [["count"], " aktywnych teraz"],
+        "one": [["count"], " aktywny teraz"],
+        "other": [["count"], " aktywnych teraz"]
+      }
+    ]
+  ],
+  "740e3a543e1188e9": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " nieprzeczytane wiadomości"],
+        "many": [["count"], " nieprzeczytanych wiadomości"],
+        "one": [["count"], " nieprzeczytana wiadomość"],
+        "other": [["count"], " nieprzeczytanej wiadomości"]
+      }
+    ]
+  ],
   "b6696b946a92478c": [["name"], " (konfiguracja, przy dokończeniu)"],
   "28876a1af0f91aaf": [["name"], " (konfiguracja)"],
   "88cabe9d3d76aa3c": [["name"], " (przy dokończeniu)"],
@@ -6364,6 +6433,10 @@
   "5d0073f8f89c6872": "Uruchom wątek projektu",
   "4409a4deca3eda41": "Wyświetl listę projektów",
   "f9e808763f69d497": "Przeczytaj projekt",
+  "dfda06afb190c2e6": "Zorganizuj tematy projektu",
+  "917e16f916623250": "Wyświetl listę tematów projektu",
+  "d24906b2095a20f9": "Przenieś wątek do tematu",
+  "f13cab6877a0bac5": "Zmień nazwę tematu projektu",
   "ad8c5f05f0abd6e4": "Zarejestruj projekt",
   "84ec642b2291157b": "Zaktualizuj projekt",
   "c275e8272e382a4b": "Usuń projekt",
@@ -7458,7 +7531,6 @@
   "25ea9413fd563724": "Nie udało się sparować ze środowiskiem.",
   "795f6b613f378165": "Usuń",
   "c90db88f9421b5ae": ["Otwórz ", ["account"]],
-  "744985ab3a0d1e4e": "Anuluj",
   "819a868b666b7c22": "Usunąć z tego urządzenia?",
   "76f6f402837b10f8": [
     "Zapomnij ",
@@ -7598,18 +7670,6 @@
         "many": [["count"], " wymaga uwagi"],
         "one": [["count"], " wymaga uwagi"],
         "other": [["count"], " wymaga uwagi"]
-      }
-    ]
-  ],
-  "eb61a3b5f74c6a29": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " potrzebują Ciebie"],
-        "many": [["count"], " potrzebuje Ciebie"],
-        "one": [["count"], " potrzebuje Ciebie"],
-        "other": [["count"], " potrzebuje Ciebie"]
       }
     ]
   ],
@@ -8904,10 +8964,6 @@
   "c4955b010c0c6a0a": "Disconnected",
   "6fd0f498207bb2dc": "Brak otwartego podglądu przeglądarki.",
   "f2587a60a650b7ba": "Otwórz podgląd przeglądarki",
-  "93302dcd848d50d7": ["Unread ", ["count"]],
-  "4fe2e7eaec4b8f59": "Wczytywanie zadań…",
-  "a856c8aadc52ce1a": "Brak zadań w tym projekcie.",
-  "e96b6ca6fef4cdcf": "Pokaż więcej wątków",
   "f01e41a7616837cf": "Could not save MCP server settings.",
   "cbd886a9eb4918dc": "MCP URL",
   "d5a3446bf933a52e": "Klucz dostępu",
@@ -11662,6 +11718,7 @@
   "a38658ac69f74ec8": "Nie udało się zaktualizować zadania",
   "6ae5ca29f022cd56": "Nie udało się usunąć zadania",
   "788414c42b1badd7": "Nie ma jeszcze zaplanowanych zadań.",
+  "a856c8aadc52ce1a": "Brak zadań w tym projekcie.",
   "381a989d1c911bf6": ["Edytuj ", ["title"]],
   "fa68c8daf15dc314": [["schedule"], " · Wstrzymane"],
   "c7679da7fa17d936": [["schedule"], " · ", ["nextRun"]],

@@ -1,4 +1,5 @@
-import { msg, type M } from "gt-i18n";
+import { THREAD_TOPIC_TAG_PREFIX } from "@t3tools/contracts";
+import { msg, part, plural, type M } from "gt-i18n";
 
 export function projectDashboardLabels(resolve: M) {
   return {
@@ -103,7 +104,98 @@ export function projectDashboardLabels(resolve: M) {
     guestWaiting: resolve(msg("Guest messages waiting")),
     openPullRequest: resolve(msg("Open pull request")),
     linkedIssue: resolve(msg("Linked issue")),
+    organizeTopics: resolve(msg("Organize into topics")),
+    organizingTopics: resolve(msg("Organizing topics…")),
+    moveToTopic: resolve(msg("Move to topic…")),
+    renameTopic: resolve(msg("Rename topic")),
+    topicName: resolve(msg("Topic name")),
+    newTopic: resolve(msg("New topic")),
+    moveThread: resolve(msg({ context: "verb, change a thread's topic" })`Move`),
+    moveThreadLabel: resolve(
+      msg({
+        context: "accessible name for moving one named thread",
+      })`Move to topic… ${{ title: "{title}" }}`,
+    ),
+    moveToTopicLabel: resolve(
+      msg({
+        context: "accessible name, move the thread into this topic",
+      })`Move to ${{ topic: "{topic}" }}`,
+    ),
+    renameTopicLabel: resolve(
+      msg({
+        context: "accessible name for renaming one topic",
+      })`Rename topic ${{ topic: "{topic}" }}`,
+    ),
+    threadDetailsLabel: resolve(
+      msg({
+        context: "accessible name for the thread details disclosure",
+      })`Thread details · ${{ title: "{title}" }}`,
+    ),
+    topicNameInvalid: resolve(
+      msg`Enter a topic name of up to ${{ count: THREAD_TOPIC_MAX_LENGTH }} characters on one line.`,
+    ),
+    rename: resolve(msg({ context: "verb, change a topic name" })`Rename`),
+    cancel: resolve(msg("Cancel")),
+    sinceLastVisit: resolve(msg("Since your last visit")),
+    finishedSince: resolve(msg({ context: "threads finished since the last visit" })`Finished`),
+    waitingOnYou: resolve(msg("Waiting on you")),
+    newSince: resolve(msg({ context: "threads that changed since the last visit" })`Updated`),
+    updatedSinceVisit: resolve(msg({ context: "thread changed since the last visit" })`Updated`),
+    topics: resolve(msg({ context: "thread topic navigator" })`Topics`),
+    allTopics: resolve(msg("All topics")),
   };
 }
 
 export type ProjectDashboardLabels = ReturnType<typeof projectDashboardLabels>;
+
+/** Counted labels; clients resolve them per item and hand the strings to the page. */
+export function projectCountLabels(resolve: M) {
+  return {
+    threads: (count: number) =>
+      resolve(
+        msg`${plural({ count }, { one: part`${{ count }} thread`, other: part`${{ count }} threads` })}`,
+      ),
+    needsYou: (count: number) =>
+      resolve(
+        msg`${plural(
+          { count },
+          { one: part`${{ count }} needs you`, other: part`${{ count }} need you` },
+        )}`,
+      ),
+    activeNow: (count: number) =>
+      resolve(
+        msg`${plural(
+          { count },
+          { one: part`${{ count }} active now`, other: part`${{ count }} active now` },
+        )}`,
+      ),
+    unread: (count: number) =>
+      resolve(
+        msg`${plural(
+          { count },
+          { one: part`${{ count }} unread message`, other: part`${{ count }} unread messages` },
+        )}`,
+      ),
+  };
+}
+
+/** The longest name `ThreadTopic` in contracts accepts: a 64-character tag minus `topic:`. */
+export const THREAD_TOPIC_MAX_LENGTH = 64 - THREAD_TOPIC_TAG_PREFIX.length;
+
+/** A typed topic name, trimmed, or null when the server would reject it. */
+export function threadTopicInput(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const name = raw.trim();
+  return name && name.length <= THREAD_TOPIC_MAX_LENGTH && !/\p{Cc}/u.test(name) ? name : null;
+}
+
+/**
+ * Wraps user text in Unicode first-strong isolates, so a Hebrew title inside an English
+ * accessible name (or the reverse) keeps its own direction and leaves the words around it alone.
+ */
+export const isolateText = (text: string) => `\u2068${text}\u2069`;
+
+/** Substitute one slot of user text in a label resolved before the value was known. */
+export function fillLabel(template: string, token: string, value: string) {
+  return template.replaceAll(token, () => isolateText(value));
+}

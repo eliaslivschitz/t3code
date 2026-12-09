@@ -255,6 +255,29 @@ export const writesThreads = <P, A, E, R>(
     () => writingCaller,
   );
 
+/**
+ * Changes threads of a project that the call picks as it runs, such as every thread with one
+ * topic, and may spend the owner's model on it. Like other project changes it needs the
+ * broadest modes a thread may run in here, and a fenced link is refused; the handler leaves out
+ * threads above the caller's modes. `what` follows "can" or "cannot".
+ */
+export const writesProjectThreads = <P, A, E, R>(
+  what: string,
+  handle: (params: P) => Effect.Effect<A, E, R>,
+) => {
+  const check = orchestratingCaller.pipe(
+    Effect.tap((caller) => assertNotLinked(caller, what)),
+    Effect.tap((caller) => assertBroadestAccess(caller, what)),
+  );
+  return declare(
+    (params: P) =>
+      Effect.flatMap(check, (caller) =>
+        handle(params).pipe(Effect.provideService(DispatchModeLimit, caller.limits)),
+      ),
+    () => check,
+  );
+};
+
 const escalationDenied = (refusal: DispatchModeRefusal) =>
   new OrchestratorMcpFailure({
     code:

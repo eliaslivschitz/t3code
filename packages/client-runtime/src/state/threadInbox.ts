@@ -33,10 +33,31 @@ export function isThreadWorking(thread: WorkingThreadInput): boolean {
   return !(thread.interactionMode === "plan" && thread.hasActionableProposedPlan && runSettled);
 }
 
+export function projectNeedsAttention(thread: {
+  readonly archivedAt?: string | null;
+  readonly deletedAt?: string | null;
+  readonly settledOverride?: "settled" | "active" | null;
+  readonly hasPendingApprovals?: boolean;
+  readonly hasPendingUserInput?: boolean;
+  readonly pendingGuestMessageCount?: number;
+  readonly interactionMode?: string;
+  readonly hasActionableProposedPlan?: boolean;
+}) {
+  if (thread.archivedAt || thread.deletedAt) return false;
+  // Approvals and questions still need a person. A settled thread's plan or guest note does not,
+  // matching the dashboard lane, which treats settled as done before those notes.
+  if (thread.hasPendingApprovals === true || thread.hasPendingUserInput === true) return true;
+  if (thread.settledOverride === "settled") return false;
+  return (
+    (thread.pendingGuestMessageCount ?? 0) > 0 ||
+    (thread.interactionMode === "plan" && thread.hasActionableProposedPlan === true)
+  );
+}
+
 export function projectDirectoryActivity(threads: readonly EnvironmentThreadShell[]) {
   const projects = new Map<
     string,
-    { threadCount: number; activeCount: number; lastActiveAt: string }
+    { threadCount: number; activeCount: number; waitingCount: number; lastActiveAt: string }
   >();
   for (const thread of threads) {
     if (thread.deletedAt) continue;
@@ -44,10 +65,12 @@ export function projectDirectoryActivity(threads: readonly EnvironmentThreadShel
     const activity = projects.get(key) ?? {
       threadCount: 0,
       activeCount: 0,
+      waitingCount: 0,
       lastActiveAt: thread.updatedAt,
     };
     activity.threadCount += 1;
     if (!thread.archivedAt && isThreadWorking(thread)) activity.activeCount += 1;
+    if (projectNeedsAttention(thread)) activity.waitingCount += 1;
     if (thread.updatedAt > activity.lastActiveAt) activity.lastActiveAt = thread.updatedAt;
     projects.set(key, activity);
   }

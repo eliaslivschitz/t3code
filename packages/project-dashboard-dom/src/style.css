@@ -138,8 +138,17 @@
   flex: none;
 }
 .t3-projects details[open] > summary .pd-chevron,
-.pd-expand[aria-expanded="true"] .pd-chevron {
+.pd-expand[aria-expanded="true"] .pd-chevron,
+.pd-topic-toggle[aria-expanded="true"] .pd-chevron {
   transform: rotate(135deg);
+}
+:dir(rtl) .pd-chevron {
+  transform: rotate(-45deg);
+}
+:dir(rtl) .t3-projects details[open] > summary .pd-chevron,
+:dir(rtl) .pd-expand[aria-expanded="true"] .pd-chevron,
+:dir(rtl) .pd-topic-toggle[aria-expanded="true"] .pd-chevron {
+  transform: rotate(-135deg);
 }
 .pd-usage {
   border-block: 1px solid var(--pd-border);
@@ -209,6 +218,17 @@
 }
 .pd-thread {
   padding-block: 0.625rem;
+  padding-inline-start: 0.55rem;
+  border-inline-start: 2px solid transparent;
+}
+.pd-thread[data-lane="needsYou"] {
+  border-inline-start-color: var(--chart-4, #a37537);
+}
+.pd-thread[data-lane="working"] {
+  border-inline-start-color: var(--chart-2, #3e877e);
+}
+.pd-thread[data-lane="open"] {
+  border-inline-start-color: var(--chart-1, #5973ab);
 }
 .pd-thread-details {
   padding-inline-start: 1.25rem;
@@ -264,7 +284,8 @@
   }
 }
 @media (pointer: coarse) {
-  .t3-projects :is(.pd-refresh, .pd-expand, .pd-more, .pd-project-link, .pd-task-link) {
+  .t3-projects
+    :is(.pd-more, .pd-project-link, .pd-task-link, .pd-chip, .pd-text-button, .pd-topic-toggle) {
     min-height: 2.75rem;
   }
 }
@@ -281,9 +302,12 @@
   gap: 0.9rem;
 }
 .pd-dashboard h1 {
-  font-size: clamp(1.5rem, 3vw, 2.25rem);
-  line-height: 1.12;
-  letter-spacing: -0.04em;
+  font-size: clamp(1.375rem, 2.4vw, 1.75rem);
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 .pd-dashboard .pd-title small {
   display: block;
@@ -356,8 +380,7 @@
   padding: 0.15rem;
   gap: 0.12rem;
 }
-.pd-switch button,
-.pd-thread-controls :is(select, input) {
+.pd-switch button {
   font: inherit;
   color: inherit;
 }
@@ -522,36 +545,19 @@
   background: var(--pd-ink);
   border-radius: inherit;
 }
-.pd-thread-controls {
-  display: flex;
-  gap: 0.5rem;
-  flex-wrap: wrap;
-  margin-block: 0.55rem 0.9rem;
-}
-.pd-thread-controls :is(select, input) {
-  background: var(--pd-paper);
-  border: 1px solid var(--pd-border);
-  border-radius: 0.4rem;
-  min-height: 2.2rem;
-  max-width: 100%;
-  padding: 0.28rem 0.55rem;
-  font-size: 0.8rem;
-}
-.pd-thread-controls input {
-  flex: 1 1 10rem;
-  min-width: 0;
-}
 .pd-dashboard .pd-thread-line {
   display: flex;
-  align-items: center;
-  gap: 0.65rem;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.65rem;
 }
 .pd-dashboard .pd-thread-title {
   flex: 1;
   min-width: 0;
+  max-width: 100%;
   align-items: start;
   display: grid;
-  justify-content: start;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.15rem;
 }
 .pd-thread-amount {
@@ -622,12 +628,6 @@
     grid-column: 1/-1;
     width: 100%;
     margin-top: 0.22rem;
-  }
-  .pd-thread-controls input {
-    flex-basis: 100%;
-  }
-  .pd-thread-controls select {
-    flex: 1;
   }
 }
 
@@ -739,13 +739,13 @@
   justify-content: start;
   gap: 0.7rem;
   padding: 1.1rem;
-  border: 1px solid color-mix(in srgb, var(--pd-tone) 14%, var(--pd-border));
+  border: 1px solid var(--pd-border);
   border-radius: 0.8rem;
-  background: color-mix(in srgb, var(--pd-tone) 4%, var(--pd-paper));
+  background: var(--pd-paper);
 }
 .pd-board .pd-project-link:hover {
-  background: color-mix(in srgb, var(--pd-tone) 10%, var(--pd-paper));
-  border-color: var(--pd-tone);
+  background: color-mix(in srgb, var(--pd-tone) 8%, var(--pd-paper));
+  border-color: color-mix(in srgb, var(--pd-tone) 55%, var(--pd-border));
 }
 .pd-board .pd-project-link:focus-visible {
   outline: 2px solid var(--ring, Highlight);
@@ -794,11 +794,16 @@
   cursor: default;
 }
 .pd-tile-title {
-  font-size: 1.1rem;
-  font-weight: 620;
-  line-height: 1.25;
-  letter-spacing: -0.02em;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: 1.05rem;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
   overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 .pd-tile-stats {
   margin-block-start: auto;
@@ -826,19 +831,32 @@
 .pd-tile-stats b,
 .pd-tile-stats time {
   font-size: 0.83rem;
-  font-weight: 550;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
-.pd-running {
+.pd-running,
+.pd-waiting {
   display: inline-flex;
   align-items: center;
   gap: 0.32rem;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
-.pd-running::before {
+.pd-running::before,
+.pd-waiting::before {
   content: "";
+  flex: none;
   width: 0.4rem;
   height: 0.4rem;
   border-radius: 50%;
   background: var(--success, var(--chart-2, #3e877e));
+}
+.pd-waiting {
+  font-weight: 600;
+  color: var(--foreground, CanvasText);
+}
+.pd-waiting::before {
+  background: var(--chart-4, #a37537);
 }
 .pd-dashboard .pd-title small {
   margin: 0 0 0.16rem;
@@ -954,12 +972,15 @@
   display: flex;
   flex-wrap: wrap;
   gap: 0.35rem;
+  min-width: 0;
   margin: 0 0 0.85rem;
 }
-.pd-lanes button {
+.pd-chip {
   display: inline-flex;
   align-items: baseline;
   gap: 0.35rem;
+  min-width: 0;
+  max-width: 100%;
   min-height: 2.25rem;
   padding: 0.2rem 0.7rem;
   border: 1px solid var(--pd-border);
@@ -967,36 +988,38 @@
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: 0.78rem;
+  font-size: 0.8125rem;
+  line-height: 1.3;
+  text-align: start;
   cursor: pointer;
 }
-.pd-lanes button b {
+.pd-chip > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pd-chip b {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
-.pd-lanes button:hover {
+.pd-chip:hover {
   background: var(--pd-hover);
 }
-.pd-lanes button[aria-pressed="true"] {
+.pd-chip[aria-pressed="true"] {
   background: var(--foreground, CanvasText);
   color: var(--background, Canvas);
   border-color: transparent;
 }
-.pd-lanes button[aria-pressed="true"]:hover {
+.pd-chip[aria-pressed="true"]:hover {
   background: var(--foreground, CanvasText);
 }
-.pd-lanes button:focus-visible {
+.pd-chip:focus-visible {
   outline: 2px solid var(--ring, Highlight);
   outline-offset: 2px;
 }
-.pd-check {
-  flex: none;
-  width: 1.05rem;
-  height: 1.05rem;
-  color: var(--pd-muted);
-}
-.pd-check[data-done="true"] {
-  color: var(--foreground, CanvasText);
+.pd-thread[data-fresh="true"] .pd-thread-name :is(.pd-thread-link, strong) {
+  font-weight: 700;
 }
 .pd-thread[data-lane="done"] .pd-thread-title :is(strong, .pd-thread-link) {
   color: var(--pd-muted);
@@ -1044,9 +1067,435 @@
   }
 }
 
-.pd-thread-topic h3 {
-  margin: 1rem 0 0.375rem;
-  font-size: 0.875rem;
-  font-weight: 600;
+.pd-heading {
+  flex-wrap: wrap;
+}
+.pd-group-heading span {
+  min-width: 0;
   overflow-wrap: anywhere;
+}
+.pd-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  min-width: 0;
+  max-width: 100%;
+}
+.pd-toolbar .pd-lanes {
+  flex: 1 1 auto;
+  margin: 0;
+}
+.pd-toolbar input,
+.pd-rename input,
+.pd-move-panel input {
+  flex: 1 1 12rem;
+  min-width: min(100%, 12rem);
+  max-width: 100%;
+  min-height: 2.5rem;
+  border: 1px solid var(--pd-border);
+  border-radius: 0.45rem;
+  background: var(--pd-paper, Canvas);
+  color: inherit;
+  font: inherit;
+  font-size: max(1rem, 16px);
+  line-height: 1.4;
+  padding: 0.35rem 0.6rem;
+}
+.pd-topic-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.85rem;
+  min-width: 0;
+}
+.pd-topic-nav {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 0.35rem;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  padding-block-end: 0.15rem;
+  padding-inline-end: 0.25rem;
+  scroll-padding-inline: 0.25rem;
+}
+.pd-topic-nav .pd-chip {
+  flex: 0 0 auto;
+  max-width: 12rem;
+}
+.pd-topic-list {
+  min-width: 0;
+}
+.pd-topic {
+  display: grid;
+  gap: 0.4rem;
+  min-width: 0;
+  scroll-margin-block-start: 0.75rem;
+}
+.pd-topic + .pd-topic {
+  margin-block-start: 1.15rem;
+}
+.pd-topic-editor {
+  display: grid;
+  gap: 0.4rem;
+  min-width: 0;
+}
+.pd-topic-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.6rem;
+  min-width: 0;
+}
+.pd-topic-head h3 {
+  flex: 1 1 8rem;
+  min-width: 0;
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.pd-topic-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  width: 100%;
+  min-height: 2.25rem;
+  padding: 0.1rem 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: start;
+  cursor: pointer;
+}
+.pd-topic-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.pd-topic-count {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.pd-topic-bar {
+  display: flex;
+  height: 0.28rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--pd-border);
+  gap: 1px;
+}
+.pd-topic-bar i,
+.pd-topic-legend i {
+  display: block;
+  min-width: 2px;
+  background: var(--pd-muted);
+}
+.pd-topic-bar i {
+  height: 100%;
+}
+.pd-topic-legend i {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+}
+.pd-topic-bar i[data-lane="needsYou"],
+.pd-topic-legend i[data-lane="needsYou"] {
+  background: var(--chart-4, #a37537);
+}
+.pd-topic-bar i[data-lane="working"],
+.pd-topic-legend i[data-lane="working"] {
+  background: var(--chart-2, #3e877e);
+}
+.pd-topic-bar i[data-lane="open"],
+.pd-topic-legend i[data-lane="open"] {
+  background: var(--chart-1, #5973ab);
+}
+.pd-topic-bar i[data-lane="done"],
+.pd-topic-legend i[data-lane="done"] {
+  background: color-mix(in srgb, var(--pd-muted) 70%, var(--pd-border));
+}
+.pd-topic-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+  margin: 0;
+  color: var(--pd-muted);
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+.pd-topic-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+.pd-topic-legend b {
+  color: var(--foreground, CanvasText);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.pd-text-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 2.25rem;
+  padding: 0.2rem 0.7rem;
+  border: 1px solid var(--pd-border);
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.8125rem;
+  line-height: 1.3;
+  cursor: pointer;
+}
+.pd-text-button b {
+  font-variant-numeric: tabular-nums;
+}
+.pd-text-button:hover {
+  background: var(--pd-hover);
+}
+.pd-text-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.pd-thread-name {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  min-width: 0;
+}
+.pd-thread-name :is(.pd-thread-link, strong) {
+  min-width: 0;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+/* A Hebrew title starts at its own edge, like the sidebar, without flipping the row. */
+.pd-thread-name :is(.pd-thread-link, strong) {
+  flex: 1 1 auto;
+}
+.pd-thread-name span[dir="auto"] {
+  display: block;
+  text-align: start;
+}
+.pd-thread-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.7rem;
+  align-items: baseline;
+  color: var(--pd-muted);
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+.pd-thread-meta > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pd-thread-meta time {
+  font-variant-numeric: tabular-nums;
+}
+.pd-sr {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+.pd-since {
+  display: grid;
+  gap: 0.7rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--pd-border);
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, var(--pd-ink, var(--chart-1, #5973ab)) 5%, transparent);
+}
+.pd-since h2 {
+  margin: 0;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.pd-since-bucket {
+  display: grid;
+  gap: 0.35rem;
+}
+.pd-since-label {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  color: var(--pd-muted);
+  font-size: 0.75rem;
+}
+.pd-since-label b,
+.pd-since-links b {
+  color: var(--foreground, CanvasText);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.pd-since-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.85rem;
+  align-items: baseline;
+}
+.pd-since-item {
+  flex: 1 1 14rem;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.pd-since-link {
+  color: inherit;
+  font-weight: 500;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  text-underline-offset: 0.15em;
+}
+.pd-move {
+  min-width: 0;
+}
+.pd-move-panel {
+  display: grid;
+  gap: 0.45rem;
+  margin-block-start: 0.4rem;
+  padding: 0.55rem;
+  border: 1px solid var(--pd-border);
+  border-radius: 0.65rem;
+  background: var(--pd-paper, Canvas);
+}
+.pd-move-topics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  max-height: 12rem;
+  overflow: auto;
+}
+.pd-rename {
+  display: flex;
+  flex: 1 1 12rem;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  min-width: 0;
+  align-items: center;
+}
+.pd-field-error {
+  flex: 1 0 100%;
+  margin: 0;
+  color: var(--destructive, #bb3333);
+  font-size: 0.85rem;
+  text-wrap: pretty;
+}
+/* Out of the flex flow while empty, yet still in the tree so the alert announces its text. */
+.pd-field-error:empty {
+  position: absolute;
+}
+.t3-projects .pd-topic > .pd-more {
+  justify-self: start;
+  margin-top: 0.15rem;
+}
+.pd-empty,
+.pd-muted {
+  text-wrap: pretty;
+}
+@container (min-width: 52rem) {
+  .pd-topic-layout {
+    grid-template-columns: minmax(9rem, 14rem) minmax(0, 1fr);
+    gap: 1.25rem;
+    align-items: start;
+  }
+  .pd-topic-nav {
+    position: sticky;
+    top: 0.5rem;
+    flex-direction: column;
+    align-items: stretch;
+    max-height: min(70dvh, 40rem);
+    overflow: auto;
+  }
+  .pd-topic-nav .pd-chip {
+    flex: 1 1 auto;
+    width: 100%;
+    max-width: 100%;
+    justify-content: space-between;
+  }
+  .pd-topic-nav .pd-chip > span {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+.pd-icon-button {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: var(--pd-muted);
+  cursor: pointer;
+}
+.pd-icon-button:hover,
+.pd-icon-button[aria-expanded="true"] {
+  background: var(--pd-hover);
+  color: var(--foreground, CanvasText);
+}
+.pd-icon-button:focus-visible {
+  outline: 2px solid var(--ring, Highlight);
+  outline-offset: 1px;
+}
+/* Edit controls stay out of the reading path until the row or header is pointed at. */
+@media (hover: hover) {
+  .pd-quiet:not([aria-expanded="true"]) {
+    opacity: 0;
+  }
+  .pd-thread:hover .pd-quiet,
+  .pd-thread:focus-within .pd-quiet,
+  .pd-topic-head:hover .pd-quiet,
+  .pd-topic-head:focus-within .pd-quiet,
+  .pd-quiet:focus-visible {
+    opacity: 1;
+  }
+}
+@container (min-width: 52rem) {
+  .pd-topic-nav {
+    gap: 0.1rem;
+  }
+  .pd-topic-nav .pd-chip {
+    min-height: 2rem;
+    border-color: transparent;
+    background: transparent;
+  }
+  .pd-topic-nav .pd-chip:hover {
+    background: var(--pd-hover);
+  }
+  .pd-topic-nav .pd-chip[aria-pressed="true"] {
+    border-color: transparent;
+    background: var(--pd-hover);
+    color: var(--foreground, CanvasText);
+    font-weight: 600;
+  }
+  .pd-topic-nav .pd-chip b {
+    color: var(--pd-muted);
+    font-weight: 500;
+  }
+}
+/* Last, so a finger-sized target outranks the compact sizes set above. */
+@media (pointer: coarse) {
+  .t3-projects :is(.pd-refresh, .pd-expand, .pd-icon-button) {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
 }

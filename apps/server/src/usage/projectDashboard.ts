@@ -1,10 +1,16 @@
-﻿import { ThreadId, UsageReadError, type ProjectDashboardInput } from "@t3tools/contracts";
+﻿import {
+  ThreadId,
+  threadTopicFromTags,
+  UsageReadError,
+  type ProjectDashboardInput,
+} from "@t3tools/contracts";
 import { calculateDevHours } from "@t3tools/shared/devHours";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { emptyBbHistory } from "./bbHistory.ts";
 import { readImportedProjectHistory } from "./bbProjectImport.ts";
+import { listedThread, topicTagColumn } from "../project/threadTopicSql.ts";
 
 import type { UsageContribution } from "./usageAggregation.ts";
 import { totalTokens } from "@t3tools/provider-core/server/usage";
@@ -200,14 +206,15 @@ export const readProjectDashboard = Effect.fn("UsageService.readProjectDashboard
     const threads = yield* sql<{
       threadId: string;
       title: string;
-      topic: string | null;
+      topicTag: string | null;
       updatedAt: string;
       archivedAt: string | null;
+      settled: number | null;
     }>`
-      SELECT t.thread_id AS threadId, t.title,
-        CASE WHEN json_type(t.payload_json,'$.tags[0]') = 'text' THEN json_extract(t.payload_json,'$.tags[0]') END AS topic,
-        t.updated_at AS updatedAt, t.archived_at AS archivedAt
-      FROM orchestration_v2_projection_threads t WHERE ${selected}
+      SELECT t.thread_id AS threadId, t.title, ${topicTagColumn(sql)} AS topicTag,
+        t.updated_at AS updatedAt, t.archived_at AS archivedAt,
+        json_extract(t.payload_json,'$.settledOverride') = 'settled' AS settled
+      FROM orchestration_v2_projection_threads t WHERE ${selected} AND ${listedThread(sql)}
       ORDER BY t.updated_at DESC, t.thread_id`;
     // Rolled-back and archived work still incurred usage. A fork's inherited history is
     // referenced by the UI, while each provider turn has exactly one owning thread here.
@@ -363,7 +370,15 @@ export const readProjectDashboard = Effect.fn("UsageService.readProjectDashboard
     days: hours.days,
     usage: usage.project,
     hours: hours.project,
-    threads: [...data.threads.map((t) => ({ ...t, source: "t3" as const })), ...rows]
+    threads: [
+      ...data.threads.map(({ topicTag, settled, ...t }) => ({
+        ...t,
+        source: "t3" as const,
+        settled: settled === 1,
+        topic: threadTopicFromTags(topicTag === null ? [] : [topicTag]),
+      })),
+      ...rows,
+    ]
       .sort(
         (a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.threadId.localeCompare(b.threadId),
       )

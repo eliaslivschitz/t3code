@@ -62,6 +62,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { createAttachmentId } from "../attachmentStore.ts";
@@ -73,6 +74,7 @@ import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
+import * as ProjectTopics from "../project/ProjectTopics.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistryTestkit from "../mcp/McpSessionRegistry.testkit.ts";
 import * as ModelManifest from "../provider/ModelManifest.ts";
@@ -84,6 +86,7 @@ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import { ROLLBACK_FAILED_MESSAGE } from "./CheckpointRollbackService.ts";
+import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -3604,6 +3607,117 @@ it.layer(layerLegacyImportTest)("OrchestrationV2 legacy import", (it) => {
       assert.isNotNull(projectionAfterRetry.thread.archivedAt);
     }),
   );
+
+  it.effect("sets and renames topics on imported threads without loading their transcripts", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const importer = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const topics = yield* ProjectTopics.ProjectTopics;
+      const projectId = ProjectId.make("runtime-layer-topics-project");
+      const first = ThreadId.make("runtime-layer-topics-a");
+      const second = ThreadId.make("runtime-layer-topics-b");
+      const threadIds = [first, second];
+      const at = "2026-01-01T00:00:00.000Z";
+
+      yield* sql`
+        INSERT INTO projection_projects (
+          project_id, title, workspace_root, default_model_selection_json, scripts_json,
+          created_at, updated_at, deleted_at
+        ) VALUES (
+          ${projectId}, 'Topics', '/tmp/runtime-layer-topics', NULL, '[]', ${at}, ${at}, NULL
+        )
+      `;
+      for (const threadId of threadIds) {
+        yield* sql`
+          INSERT INTO projection_threads (
+            thread_id, project_id, title, model_selection_json, runtime_mode, interaction_mode,
+            branch, worktree_path, latest_turn_id, created_at, updated_at, archived_at,
+            settled_override, settled_at, deleted_at
+          ) VALUES (
+            ${threadId}, ${projectId}, 'Imported', '{"instanceId":"codex","model":"gpt-5.4"}',
+            'full-access', 'default', NULL, NULL, NULL, ${at}, ${at}, NULL, NULL, NULL, NULL
+          )
+        `;
+        yield* sql`
+          INSERT INTO projection_thread_messages (
+            message_id, thread_id, turn_id, role, text, attachments_json, is_streaming,
+            created_at, updated_at
+          ) VALUES (${`message:${threadId}`}, ${threadId}, NULL, 'user', 'Imported', '[]', 0, ${at}, ${at})
+        `;
+      }
+      yield* importer.reconcileShells;
+      const pendingTranscripts = () =>
+        sql<{ threadId: string }>`
+          SELECT thread_id AS threadId FROM orchestration_v2_legacy_imports
+          WHERE thread_id IN ${sql.in(threadIds)} AND transcript_imported_at IS NULL
+          ORDER BY thread_id
+        `.pipe(Effect.map((rows) => rows.map((row) => row.threadId)));
+      assert.deepStrictEqual(yield* pendingTranscripts(), threadIds);
+
+      assert.deepStrictEqual(yield* topics.setThreadTopic({ threadId: first, topic: "Billing" }), {
+        topic: "Billing",
+      });
+      assert.deepStrictEqual(
+        yield* topics.setThreadTopic({ threadId: second, topic: "billing." }),
+        { topic: "Billing" },
+      );
+      assert.deepStrictEqual(yield* topics.list({ projectId }), {
+        topics: [{ name: "Billing", threads: 2 }],
+      });
+      assert.deepStrictEqual(
+        yield* topics.renameTopic({ projectId, from: "BILLING", to: "Invoices" }),
+        { topic: "Invoices", moved: 2, skipped: 0 },
+      );
+      for (const threadId of threadIds) {
+        const { thread } = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepStrictEqual(thread.tags, ["topic:Invoices"]);
+      }
+
+      // A stale expectation reaches the caller as the orchestrator's refusal, not a dispatch fault.
+      const refused = yield* Effect.flip(
+        threadManagement.dispatch({
+          type: "thread.topic.set",
+          commandId: CommandId.make("runtime-layer-topics-stale"),
+          threadId: first,
+          topic: "Payments",
+          expectedProjectId: projectId,
+          expectedTopic: "Billing",
+        }),
+      );
+      assert.instanceOf(refused, Orchestrator.OrchestratorTopicPreconditionError);
+      yield* threadManagement.dispatch({
+        type: "thread.tag.set",
+        commandId: CommandId.make("runtime-layer-topics-tag"),
+        threadId: second,
+        tag: "pinned",
+        tagged: true,
+      });
+      assert.deepStrictEqual(yield* pendingTranscripts(), threadIds);
+
+      // The transcripts were still waiting, not lost: reading a thread loads its own.
+      const projection = yield* threadManagement.getThreadProjection(first);
+      assert.deepStrictEqual(
+        projection.messages.map((message) => message.text),
+        ["Imported"],
+      );
+      assert.deepStrictEqual(yield* pendingTranscripts(), [second]);
+    }).pipe(
+      Effect.provide(
+        ProjectTopics.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              ServerSettings.layerTest(),
+              SecureRandom.layerWebCrypto,
+              NodeServices.layer,
+              layerServerConfig.pipe(Layer.provide(NodeServices.layer)),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 });
 
 const writeHtmlRenderRun = Effect.fn("test.writeHtmlRenderRun")(function* (input: {
@@ -4175,6 +4289,115 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.equal(projection.thread.modelSelection.model, "gpt-5.5");
       assert.isNotNull(projection.thread.archivedAt);
       assert.isNotNull(projection.thread.deletedAt);
+    }),
+  );
+
+  it.effect("sets a thread's topic in one event while its project and topic are as expected", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("runtime-topic-thread");
+      const projectId = ProjectId.make("runtime-topic-project");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("runtime-topic-create"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        projectId,
+        title: "Topic thread",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      for (const tag of ["topic:Old", "pinned", "topic: Web "])
+        yield* orchestrator.dispatch({
+          type: "thread.tag.set",
+          commandId: CommandId.make(`runtime-topic-tag-${tag}`),
+          threadId,
+          tag,
+          tagged: true,
+        });
+      const before = (yield* orchestrator.getThreadProjection(threadId)).thread;
+      const storedTags = () =>
+        orchestrator
+          .getThreadProjection(threadId)
+          .pipe(Effect.map((projection) => projection.thread.tags ?? []));
+      const setTopic = (
+        step: string,
+        fields: {
+          readonly topic: string | null;
+          readonly expectedProjectId?: ProjectId;
+          readonly expectedTopic?: string | null;
+        },
+      ) =>
+        orchestrator.dispatch({
+          type: "thread.topic.set",
+          commandId: CommandId.make(`runtime-topic-set-${step}`),
+          threadId,
+          expectedProjectId: projectId,
+          ...fields,
+        });
+
+      for (const [step, fields, reason] of [
+        [
+          "other-project",
+          { topic: "Frontend", expectedProjectId: ProjectId.make("elsewhere") },
+          "moved",
+        ],
+        ["other-topic", { topic: "Frontend", expectedTopic: "Backend" }, "changed"],
+        ["has-topic", { topic: "Frontend", expectedTopic: null }, "changed"],
+      ] as const) {
+        const refused = yield* Effect.flip(setTopic(step, fields));
+        if (refused._tag !== "OrchestratorTopicPreconditionError")
+          return assert.fail(`${step}: ${refused._tag}`);
+        assert.strictEqual(refused.reason, reason, step);
+        assert.strictEqual(
+          refused.actualProjectId,
+          reason === "moved" ? projectId : undefined,
+          step,
+        );
+        assert.deepEqual(yield* storedTags(), ["topic:Old", "pinned", "topic: Web "], step);
+      }
+      const raised = yield* Effect.flip(
+        setTopic("above-limit", { topic: "Frontend" }).pipe(
+          Effect.provideService(DispatchModeLimit, {
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+          }),
+        ),
+      );
+      assert.instanceOf(raised, Orchestrator.OrchestratorThreadAboveModeLimitError);
+      assert.deepEqual(yield* storedTags(), ["topic:Old", "pinned", "topic: Web "]);
+
+      // The current topic is the last one; it matches however it is cased or spaced. A refusal
+      // records no receipt, so the refused command id runs once the thread is as it expects.
+      const renamed = yield* setTopic("other-topic", { topic: "Frontend", expectedTopic: "web" });
+      assert.deepEqual(
+        renamed.storedEvents.map((stored) => stored.event.type),
+        ["thread.tags-updated"],
+      );
+      assert.deepEqual(yield* storedTags(), ["pinned", "topic:Frontend"]);
+      yield* setTopic("clear", { topic: null });
+      assert.deepEqual(yield* storedTags(), ["pinned"]);
+      yield* setTopic("fill", { topic: "Search", expectedTopic: null });
+      assert.deepEqual(yield* storedTags(), ["pinned", "topic:Search"]);
+      const after = (yield* orchestrator.getThreadProjection(threadId)).thread;
+      // A topic is not activity, so the thread keeps its place in thread lists.
+      assert.equal(
+        DateTime.toEpochMillis(after.updatedAt),
+        DateTime.toEpochMillis(before.updatedAt),
+      );
+
+      yield* orchestrator.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("runtime-topic-delete"),
+        threadId,
+      });
+      const deleted = yield* Effect.flip(setTopic("deleted", { topic: "Gone" }));
+      if (deleted._tag !== "OrchestratorTopicPreconditionError") return assert.fail(deleted._tag);
+      assert.strictEqual(deleted.reason, "deleted");
     }),
   );
 

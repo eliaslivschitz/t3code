@@ -5547,27 +5547,88 @@
   "ad3347dced159180": "Det dagliga tidsspannet mäts från dagens första prompt till dess sista meddelande.",
   "65a94b5efa2def44": "Överlappande aktivitet i olika trådar räknas bara en gång per dag.",
   "4d79859f17bd5845": "En paus på mer än 30 minuter mellan promptar startar en ny session. Närliggande svar räknas med.",
-  "aa287520b2dcf644": "Conversation",
+  "aa287520b2dcf644": "Konversation",
   "3d57efc5e941cd4b": "Trådar",
   "512c0fd8ae5f4b68": "Arkiverad",
-  "8e4718c779c60cce": "Settled",
+  "8e4718c779c60cce": "Löst",
   "3ed9c97f8d57c3ee": "Tråddetaljer",
   "7e0a7c804df9d394": "Inga trådar ännu.",
   "c269e209043238c5": "Visa mer",
-  "4b4347a583a51a97": "Needs you",
-  "0ad4aee87aa4697a": "All",
-  "64caac5b7f93541e": "Open",
-  "113ad15c1b69b21a": "Done",
-  "f90f0350d232b28f": "Filter threads",
-  "c347e6643bb67eae": "Usage loads in the background.",
+  "4b4347a583a51a97": "Behöver dig",
+  "0ad4aee87aa4697a": "Alla",
+  "64caac5b7f93541e": "Öppna",
+  "113ad15c1b69b21a": "Klara",
+  "f90f0350d232b28f": "Filtrera trådar",
+  "c347e6643bb67eae": "Användningen laddas i bakgrunden.",
   "3b6ebe5a82709b9b": "WhatsApp",
-  "b47627c5c97af468": "WhatsApp chats",
+  "b47627c5c97af468": "WhatsApp-chattar",
   "48ac658eee08010e": "Projektinställningar",
-  "33db9717f03232b4": "Unread",
-  "2d84f2abd5fe5225": "Plan ready",
-  "fc237d3746300004": "Guest messages waiting",
-  "babcd4b974e6ebd8": "Open pull request",
-  "20a54f22f3abdeb1": "Linked issue",
+  "33db9717f03232b4": "Olästa",
+  "2d84f2abd5fe5225": "Plan klar",
+  "fc237d3746300004": "Gästmeddelanden väntar",
+  "babcd4b974e6ebd8": "Öppen pull request",
+  "20a54f22f3abdeb1": "Länkat ärende",
+  "9c538a6200a04c7b": "Ordna i ämnen",
+  "0fc7d6bf50194d16": "Ordnar ämnen…",
+  "882f835011d46ec4": "Flytta till ämne…",
+  "c29ec2de3a12ef89": "Byt namn på ämne",
+  "03e4fbcef0214307": "Ämnesnamn",
+  "a2be1b2b273dc571": "Nytt ämne",
+  "e86c47bd7e69f4b7": "Flytta",
+  "b3f2dfb2df0c31d0": ["Flytta till ämne… ", ["title"]],
+  "7f497684d621ec9c": ["Flytta till ", ["topic"]],
+  "53ef7181b13b94e0": ["Byt namn på ämnet ", ["topic"]],
+  "dadbdd2f7ccd6fc0": ["Tråddetaljer · ", ["title"]],
+  "ab626e45580ce7fe": ["Ange ett ämnesnamn på högst ", ["count"], " tecken på en rad."],
+  "579c59aa934610ac": "Byt namn",
+  "744985ab3a0d1e4e": "Avbryt",
+  "8c97d7fc6e82e14d": "Sedan ditt senaste besök",
+  "5e4ce140e81e2139": "Klart",
+  "26ea1bc60a71e117": "Väntar på dig",
+  "931bae7ff30b5b69": "Uppdaterad",
+  "6e2257b5734785b0": "Uppdaterad",
+  "55fe75cd48007aed": "Ämnen",
+  "447cd2be540e6bb4": "Alla ämnen",
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tråd"],
+        "other": [["count"], " trådar"]
+      }
+    ]
+  ],
+  "eb61a3b5f74c6a29": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " behöver dig"],
+        "other": [["count"], " behöver dig"]
+      }
+    ]
+  ],
+  "13957a109431f14f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aktiv nu"],
+        "other": [["count"], " aktiva nu"]
+      }
+    ]
+  ],
+  "740e3a543e1188e9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " oläst meddelande"],
+        "other": [["count"], " olästa meddelanden"]
+      }
+    ]
+  ],
   "b6696b946a92478c": [["name"], " (installation, när klar)"],
   "28876a1af0f91aaf": [["name"], " (installation)"],
   "88cabe9d3d76aa3c": [["name"], " (när klar)"],
@@ -5697,6 +5758,10 @@
   "5d0073f8f89c6872": "Starta en projekttråd",
   "4409a4deca3eda41": "Lista projekt",
   "f9e808763f69d497": "Läs ett projekt",
+  "dfda06afb190c2e6": "Organisera projektets ämnen",
+  "917e16f916623250": "Lista projektets ämnen",
+  "d24906b2095a20f9": "Flytta en tråd till ett ämne",
+  "f13cab6877a0bac5": "Byt namn på ett projektämne",
   "ad8c5f05f0abd6e4": "Registrera ett projekt",
   "84ec642b2291157b": "Uppdatera ett projekt",
   "c275e8272e382a4b": "Ta bort ett projekt",
@@ -7336,7 +7401,6 @@
   "0456cc6a5159b7f9": "Öppna Delning och åtkomst",
   "5f1f54e42cd5b57a": "Föregående worktree",
   "68b22e747355ffc4": ["Klonar ", ["name"]],
-  "744985ab3a0d1e4e": "Avbryt",
   "60bbf444f2350154": "Det gick inte att avbryta kloningen",
   "ca12aec1c4a4dc0d": ["Klonade ", ["name"]],
   "a268d27673dea311": "Öppna projekt",

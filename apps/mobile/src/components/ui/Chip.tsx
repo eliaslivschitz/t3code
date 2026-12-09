@@ -22,6 +22,7 @@ export function Chip(props: {
   readonly colorScheme?: "light" | "dark";
   readonly onPress?: () => void;
   readonly accessibilityLabel?: string;
+  readonly detail?: string;
   readonly disabled?: boolean;
 }) {
   const small = props.size === "small";
@@ -47,6 +48,14 @@ export function Chip(props: {
       >
         {props.label}
       </AppText>
+      {props.detail ? (
+        <AppText
+          textRole={small ? "caption" : "footnote"}
+          className={props.selected ? "text-primary-foreground" : "text-foreground-muted"}
+        >
+          {props.detail}
+        </AppText>
+      ) : null}
       {props.trailingIcon ? (
         <SymbolView name={props.trailingIcon} size={11} tintColorClassName={iconColor} />
       ) : null}
@@ -75,7 +84,11 @@ export function Chip(props: {
   return props.onPress ? (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={props.accessibilityLabel ?? props.label}
+      {...(props.accessibilityLabel
+        ? { accessibilityLabel: props.accessibilityLabel }
+        : props.detail
+          ? {}
+          : { accessibilityLabel: props.label })}
       accessibilityState={{ selected: props.selected, disabled: Boolean(props.disabled) }}
       disabled={props.disabled}
       onPress={props.onPress}

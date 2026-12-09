@@ -68,6 +68,10 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.pullRequestsGenerateReviewGuide]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectsCreateFromThread]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadsMoveWorkspace]: AuthOrchestrationOperateScope,
+  // Organizing runs a model on this environment's providers; all three retag threads.
+  [WS_METHODS.projectsOrganizeTopics]: AuthOrchestrationOperateScope,
+  [WS_METHODS.projectsRenameTopic]: AuthOrchestrationOperateScope,
+  [WS_METHODS.threadsSetTopic]: AuthOrchestrationOperateScope,
   [WS_METHODS.sourceControlCloneRepository]: AuthSourceControlWriteScope,
   [WS_METHODS.sourceControlPublishRepository]: AuthSourceControlWriteScope,
   [WS_METHODS.sourceControlStar]: AuthSourceControlWriteScope,

@@ -123,12 +123,52 @@ export function createProjectEnvironmentAtoms<R, E>(
           : fileMetadata.rememberFile(input.cwd, result, isCurrent),
       ),
   });
-  const projectConcurrency = {
+  const projectKey = ({
+    environmentId,
+    input,
+  }: {
+    environmentId: string;
+    input: { projectId: string };
+  }) => JSON.stringify([environmentId, input.projectId]);
+  const projectConcurrency = { mode: "serial" as const, key: projectKey };
+  // Organize and rename of one project run in order, apart from the project's other commands.
+  // A serial key only orders commands that share a scheduler.
+  const topicsScheduler = createAtomCommandScheduler();
+  const topicsConcurrency = {
     mode: "serial" as const,
-    key: ({ environmentId, input }: { environmentId: string; input: { projectId: string } }) =>
-      JSON.stringify([environmentId, input.projectId]),
+    key: (target: { environmentId: string; input: { projectId: string } }) =>
+      `${projectKey(target)}:topics`,
   };
+  const organizingTopicsFamily = Atom.family((key: string) =>
+    Atom.make(false).pipe(Atom.withLabel(`environment-data:projects:organizing-topics:${key}`)),
+  );
   return {
+    /** Whether this client is organizing the project's topics now. */
+    organizingTopics: (ref: ScopedProjectRef) =>
+      organizingTopicsFamily(projectKey({ environmentId: ref.environmentId, input: ref })),
+    organizeTopics: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:organize-topics",
+      tag: WS_METHODS.projectsOrganizeTopics,
+      scheduler: topicsScheduler,
+      concurrency: topicsConcurrency,
+      onStart: (target, registry) => registry.set(organizingTopicsFamily(projectKey(target)), true),
+      onSettled: (target, registry) =>
+        Effect.sync(() => registry.set(organizingTopicsFamily(projectKey(target)), false)),
+    }),
+    renameTopic: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:rename-topic",
+      tag: WS_METHODS.projectsRenameTopic,
+      scheduler: topicsScheduler,
+      concurrency: topicsConcurrency,
+    }),
+    setThreadTopic: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:threads:set-topic",
+      tag: WS_METHODS.threadsSetTopic,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) => `${environmentId}:${input.threadId}`,
+      },
+    }),
     fileMetadata: fileMetadata.metadata,
     fileMetadataThread: fileMetadata.retainThread,
     invalidateFileMetadata: createEnvironmentCommand(runtime, {

@@ -499,6 +499,14 @@ import {
 import { UsagePricing, UsageReadError, UsageSummary, UsageSummaryInput } from "./usage.ts";
 import { ProjectDashboard, ProjectDashboardInput } from "./projectDashboard.ts";
 import {
+  ProjectTopicRenameInput,
+  ProjectTopicRenameResult,
+  ProjectTopicsOrganizeInput,
+  ProjectTopicsOrganizeResult,
+  ThreadTopicSetInput,
+  ThreadTopicSetResult,
+} from "./projectTopics.ts";
+import {
   StorageCleanupReport,
   DatabaseReclaimError,
   DatabaseStorageStatus,
@@ -586,6 +594,9 @@ export const WS_METHODS = {
   projectsCreateNew: "projects.createNew",
   projectsCreateFromThread: "projects.createFromThread",
   threadsMoveWorkspace: "threads.moveWorkspace",
+  projectsOrganizeTopics: "projects.organizeTopics",
+  projectsRenameTopic: "projects.renameTopic",
+  threadsSetTopic: "threads.setTopic",
 
   shellOpenInEditor: "shell.openInEditor",
 
@@ -1959,6 +1970,24 @@ const WsThreadsMoveWorkspaceRpc = Rpc.make(WS_METHODS.threadsMoveWorkspace, {
   error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
 });
 
+const WsProjectsOrganizeTopicsRpc = Rpc.make(WS_METHODS.projectsOrganizeTopics, {
+  payload: ProjectTopicsOrganizeInput,
+  success: ProjectTopicsOrganizeResult,
+  error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectsRenameTopicRpc = Rpc.make(WS_METHODS.projectsRenameTopic, {
+  payload: ProjectTopicRenameInput,
+  success: ProjectTopicRenameResult,
+  error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
+});
+
+const WsThreadsSetTopicRpc = Rpc.make(WS_METHODS.threadsSetTopic, {
+  payload: ThreadTopicSetInput,
+  success: ThreadTopicSetResult,
+  error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
+});
+
 const WsShellOpenInEditorRpc = Rpc.make(WS_METHODS.shellOpenInEditor, {
   payload: LaunchEditorInput,
   error: Schema.Union([ExternalLauncherError, EnvironmentAuthorizationError]),
@@ -3152,6 +3181,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsCreateNewRpc,
   WsProjectsCreateFromThreadRpc,
   WsThreadsMoveWorkspaceRpc,
+  WsProjectsOrganizeTopicsRpc,
+  WsProjectsRenameTopicRpc,
+  WsThreadsSetTopicRpc,
   WsProjectsWriteFileRpc,
   WsProjectsMutateRpc,
   WsShellOpenInEditorRpc,

@@ -1,6 +1,7 @@
 ﻿import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { THREAD_TOPIC_MAX_LENGTH } from "@t3tools/shared/projectDashboardCopy";
 import { expect, it, vi } from "vite-plus/test";
 import type { AppBarProps } from "../../components/ui/AppBar.types";
 import {
@@ -9,28 +10,128 @@ import {
   ProjectPickerDirectory,
 } from "./ProjectDashboardScreen";
 
-const { dispatch, readPreview, selectTab } = vi.hoisted(() => ({
+// The real project atoms import the native connection runtime, which this jsdom file does not load.
+vi.mock("../../state/projects", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    projectEnvironment: {
+      organizingTopics: () => Atom.make(false),
+      organizeTopics: { label: "organize" },
+      setThreadTopic: { label: "move" },
+      renameTopic: { label: "rename" },
+    },
+  };
+});
+const {
+  dispatch,
+  readPreview,
+  selectTab,
+  visit,
+  scopes,
+  prompt,
+  alert,
+  sheet,
+  rename,
+  editTask,
+  scheduled,
+} = vi.hoisted(() => ({
   dispatch: vi.fn(),
   readPreview: vi.fn(() => ({ data: { sessions: [] } })),
   selectTab: vi.fn(),
+  visit: vi.fn(() => null as string | null),
+  scopes: { operate: false },
+  prompt: vi.fn(),
+  alert: vi.fn(),
+  sheet: vi.fn(),
+  rename: vi.fn(() => Promise.resolve()),
+  editTask: vi.fn(),
+  scheduled: {
+    tasks: [] as Array<{ id: string; title: string; projectId: string; enabled: boolean }>,
+  },
 }));
 function body({ children }: { children?: ReactNode }) {
   return children;
 }
 vi.mock("@react-navigation/native", () => ({
   useNavigation: () => ({ dispatch }),
+  useIsFocused: () => true,
   StackActions: { push: (name: string, params: unknown) => ({ name, params }) },
 }));
 vi.mock("react-native", () => ({
   View: body,
-  Pressable: ({ children, onPress }: { children: ReactNode; onPress: () => void }) => (
-    <button onClick={onPress}>{children}</button>
+  ScrollView: body,
+  // React Native hands a press to the innermost pressable only.
+  Pressable: ({
+    children,
+    onPress,
+    accessible,
+    accessibilityLabel,
+  }: {
+    children: ReactNode;
+    onPress: () => void;
+    accessible?: boolean;
+    accessibilityLabel?: string;
+  }) =>
+    accessible === false ? (
+      <div onClick={onPress}>{children}</div>
+    ) : (
+      <button
+        aria-label={accessibilityLabel}
+        onClick={(event) => {
+          event.stopPropagation();
+          onPress();
+        }}
+      >
+        {children}
+      </button>
+    ),
+  AppState: { currentState: "active", addEventListener: () => ({ remove: () => undefined }) },
+  Alert: { prompt, alert },
+  ActionSheetIOS: { showActionSheetWithOptions: sheet },
+}));
+vi.mock("../../state/workspace", () => ({
+  useWorkspaceState: () => ({
+    environments: [
+      { environmentId: "remote", environmentLabel: "Remote box", connectionState: "connected" },
+    ],
+  }),
+}));
+vi.mock("../settings/scheduled-task-editor-state", () => ({
+  startScheduledTaskEditor: editTask,
+}));
+vi.mock("../settings/scheduledTaskDraft", () => ({
+  editDraft: (task: { id: string }) => ({ task }),
+}));
+vi.mock("../../state/use-atom-command", () => ({
+  useAtomCommand: (command: { label: string }) =>
+    command.label === "rename" ? rename : () => Promise.resolve(),
+}));
+vi.mock("../../components/ui/Chip", () => ({
+  Chip: ({
+    label,
+    detail,
+    onPress,
+    selected,
+  }: {
+    label: string;
+    detail?: string;
+    onPress?: () => void;
+    selected?: boolean;
+  }) => (
+    <button aria-pressed={selected || undefined} onClick={onPress}>
+      {label}
+      {detail}
+    </button>
   ),
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 vi.mock("../../components/ProjectFavicon", () => ({ ProjectFavicon: () => null }));
 vi.mock("../layout/workspace/useSelectWorkspaceTab", () => ({
   useSelectWorkspaceTab: () => selectTab,
+}));
+vi.mock("./projectVisitStore", () => ({
+  useMobileProjectVisitBaseline: () => visit(),
+  MobileProjectVisitRecorder: () => null,
 }));
 vi.mock("./ProjectOpenWaMcpSection", () => ({
   ProjectSettingsSheet: ({ open }: { open: boolean }) => (open ? <div>Settings sheet</div> : null),
@@ -44,28 +145,53 @@ vi.mock("../../components/ui/ListActionRow", () => ({
   ListActionRow: ({
     label,
     description,
+    detail,
+    accessibilityLabel,
     disabled,
     onPress,
   }: {
     label: string;
     description?: string;
+    detail?: string;
+    accessibilityLabel?: string;
     disabled?: boolean;
     onPress: () => void;
   }) => (
-    <button data-description={description} disabled={disabled} onClick={onPress}>
+    <button
+      data-description={description}
+      aria-label={accessibilityLabel}
+      disabled={disabled}
+      onClick={onPress}
+    >
       {label}
+      {detail}
     </button>
   ),
 }));
 vi.mock("../../components/ui/ListRowLayout", () => ({
-  ListRowLayout: ({ label, description }: { label: string; description?: string }) => (
-    <>
+  ListRowLayout: ({
+    label,
+    description,
+    detail,
+  }: {
+    label: string;
+    description?: string;
+    detail?: string;
+  }) => (
+    <span data-row={label} data-description={description} data-detail={detail}>
       {label}
       {description}
+    </span>
+  ),
+}));
+vi.mock("../../components/ui/ListSection", () => ({
+  ListSection: ({ title, children }: { title?: string; children?: ReactNode }) => (
+    <>
+      {title}
+      {children}
     </>
   ),
 }));
-vi.mock("../../components/ui/ListSection", () => ({ ListSection: body }));
 vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: body }));
 let fieldChange: (value: string) => void;
 vi.mock("../../components/ui/SearchField", () => ({
@@ -110,7 +236,8 @@ vi.mock("../../state/session", () => ({
   useEnvironmentSessionState: () => ({
     data: { authenticated: true, sessionId: "device-session" },
   }),
-  useEnvironmentScope: () => false,
+  useEnvironmentScope: (_: string, scope: string) =>
+    scope === "orchestration:operate" && scopes.operate,
 }));
 vi.mock("../../state/server", () => ({
   serverEnvironment: {
@@ -141,15 +268,33 @@ vi.mock("../../state/server", () => ({
               title: "BB archive",
               source: "bb",
               archivedAt: null,
+              updatedAt: "2026-08-01T00:00:00.000Z",
               usage,
               hours,
             },
-            { threadId: "thread", title: "Selected thread", archivedAt: null, usage, hours },
+            {
+              threadId: "thread",
+              title: "Selected thread",
+              topic: "Billing",
+              archivedAt: null,
+              updatedAt: "2026-08-02T00:00:00.000Z",
+              usage,
+              hours,
+            },
+            {
+              threadId: "archived",
+              title: "Archived thread",
+              topic: "Billing",
+              archivedAt: "2026-07-02T00:00:00.000Z",
+              updatedAt: "2026-07-02T00:00:00.000Z",
+              usage,
+              hours,
+            },
           ],
         },
       };
     },
-    scheduledTasksLive: () => ({ data: { tasks: [] } }),
+    scheduledTasksLive: () => ({ data: scheduled }),
   },
 }));
 
@@ -179,9 +324,14 @@ it("hides usage metrics, opens project settings behind the gear action, and open
     await act(() => directoryBar.actions?.[0]?.onPress());
     expect(container.textContent).toContain("Settings sheet");
     expect(readPreview).not.toHaveBeenCalled();
-    await press("BB archive");
-    expect(readPreview).not.toHaveBeenCalled();
-    expect(container.textContent).not.toContain("Open thread");
+    // A BB record is a plain row: nothing to expand, open or preview.
+    const bb = container.querySelector('[data-row="BB archive"]');
+    expect(bb?.closest("button")).toBeNull();
+    expect(bb?.getAttribute("data-description")).toContain("Done");
+    // Status reads under the title, never pinned across from it.
+    const live = container.querySelector('[data-row="Selected thread"]');
+    expect(live?.getAttribute("data-detail")).toBeNull();
+    expect(live?.getAttribute("data-description")).toContain("Open");
     await press("Selected thread");
     expect(readPreview).toHaveBeenCalledWith({
       environmentId: "remote",
@@ -192,7 +342,43 @@ it("hides usage metrics, opens project settings behind the gear action, and open
       name: "Thread",
       params: { environmentId: "remote", threadId: "thread" },
     });
+    // An archived thread still opens, but never asks for a browser preview.
+    await press("Archived thread");
+    await press("Open thread");
+    expect(dispatch).toHaveBeenLastCalledWith({
+      name: "Thread",
+      params: { environmentId: "remote", threadId: "archived" },
+    });
+    expect(readPreview).not.toHaveBeenCalledWith({
+      environmentId: "remote",
+      input: { threadId: "archived" },
+    });
   } finally {
+    await act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("shows the since-visit strip when this session still has an earlier stamp", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  visit.mockReturnValue("2026-01-01T00:00:00.000Z");
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    await act(() =>
+      root.render(
+        <ProjectDashboardScreen
+          route={{ params: { environmentId: "remote", projectId: "project" } }}
+        />,
+      ),
+    );
+    expect(container.textContent).toContain("Since your last visit");
+    expect(container.textContent).toContain("Updated");
+    expect(container.textContent).toContain("Selected thread");
+    const lanes = [...container.querySelectorAll("button")].map((node) => node.textContent);
+    expect(lanes.some((label) => label?.startsWith("Open") && label.includes("1"))).toBe(true);
+  } finally {
+    visit.mockReturnValue(null);
     await act(() => root.unmount());
     vi.unstubAllGlobals();
   }
@@ -262,6 +448,105 @@ it("filters and orders project rows from the directory app bar", async () => {
     expect(container.querySelector("input")).toBeNull();
     expect(titles()).toEqual(["Alpha", "Zulu"]);
   } finally {
+    await act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("renames a topic from its own button, refuses names the server rejects, and hides empty tasks", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  scopes.operate = true;
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    await act(() =>
+      root.render(
+        <ProjectDashboardScreen
+          route={{ params: { environmentId: "remote", projectId: "project" } }}
+        />,
+      ),
+    );
+    expect(container.textContent).not.toContain("Scheduled tasks");
+    expect(
+      container.querySelector('button[aria-label^="Rename topic"][aria-label*="Other"]'),
+    ).toBeNull();
+    const renameButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Rename topic \u2068Billing\u2069"]',
+    );
+    expect(renameButton?.textContent).toBe("Rename");
+    const toggle = container.querySelector<HTMLButtonElement>('button[aria-label="Billing"]');
+    expect(toggle?.contains(renameButton)).toBe(false);
+    await act(() => renameButton!.click());
+    expect(prompt).toHaveBeenCalledOnce();
+    const [, , actions] = prompt.mock.calls[0] as unknown as [
+      string,
+      undefined,
+      ReadonlyArray<{ onPress?: (value?: string) => void }>,
+    ];
+    const confirm = actions[1]!.onPress!;
+    const tooLong = "x".repeat(THREAD_TOPIC_MAX_LENGTH + 1);
+    await act(() => confirm(tooLong));
+    expect(alert).toHaveBeenLastCalledWith(
+      "Rename topic",
+      "Enter a topic name of up to 58 characters on one line.",
+      [expect.objectContaining({ text: "OK" })],
+    );
+    const [, , buttons] = alert.mock.lastCall as unknown as [
+      string,
+      string,
+      ReadonlyArray<{ onPress?: () => void }>,
+    ];
+    // OK reopens the prompt with what the reader typed, so the draft is not lost.
+    await act(() => buttons[0]!.onPress!());
+    expect(prompt).toHaveBeenCalledTimes(2);
+    expect(prompt.mock.lastCall?.[4]).toBe(tooLong);
+    await act(() => confirm("two\u0007bell"));
+    expect(alert).toHaveBeenCalledTimes(2);
+    expect(rename).not.toHaveBeenCalled();
+    await act(() => confirm("   "));
+    expect(alert).toHaveBeenCalledTimes(2);
+    await act(() => confirm("  Payments "));
+    expect(rename).toHaveBeenCalledWith({
+      environmentId: "remote",
+      input: { projectId: "project", from: "Billing", to: "Payments" },
+    });
+  } finally {
+    scopes.operate = false;
+    await act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("opens a project's scheduled task in the task editor", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  scheduled.tasks = [
+    { id: "task-1", title: "Nightly digest", projectId: "project", enabled: false },
+    { id: "task-2", title: "Elsewhere", projectId: "other", enabled: true },
+  ];
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    await act(() =>
+      root.render(
+        <ProjectDashboardScreen
+          route={{ params: { environmentId: "remote", projectId: "project" } }}
+        />,
+      ),
+    );
+    expect(container.textContent).not.toContain("Elsewhere");
+    const task = [...container.querySelectorAll("button")].find(
+      (node) => node.textContent === "Nightly digest",
+    );
+    expect(task?.getAttribute("data-description")).toBe("Paused");
+    await act(() => task!.click());
+    expect(editTask).toHaveBeenCalledWith({
+      environmentId: "remote",
+      environmentLabel: "Remote box",
+      draft: { task: scheduled.tasks[0] },
+    });
+    expect(dispatch).toHaveBeenLastCalledWith({ name: "SettingsScheduledTaskEdit" });
+  } finally {
+    scheduled.tasks = [];
     await act(() => root.unmount());
     vi.unstubAllGlobals();
   }

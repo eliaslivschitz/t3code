@@ -50,7 +50,7 @@ import {
 import { AuthMcpClientAccess } from "./auth.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
-import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
+import { StoredThreadTags, ThreadTag, ThreadTopic } from "./threadTags.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
 import { ThreadToolOverrides } from "./agentTools.ts";
 import {
@@ -4019,6 +4019,19 @@ const OrchestrationV2InternalCommand = Schema.Union([
     worktreePath: Schema.NullOr(TrimmedNonEmptyString),
     expectedProjectId: ProjectId,
     expectedWorktreePath: Schema.NullOr(TrimmedNonEmptyString),
+  }),
+  /**
+   * Replaces every `topic:` tag of the thread with one for `topic`, or none, in one event.
+   * Refuses a thread no longer in `expectedProjectId`, and, given `expectedTopic`, one whose
+   * topic no longer matches it by `threadTopicKey` (null: one that has a topic).
+   */
+  Schema.Struct({
+    type: Schema.Literal("thread.topic.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    topic: Schema.NullOr(ThreadTopic),
+    expectedProjectId: ProjectId,
+    expectedTopic: Schema.optional(Schema.NullOr(ThreadTopic)),
   }),
   /** Moves a thread to a project rooted at the folder it already works in, so its cwd never changes. */
   Schema.Struct({

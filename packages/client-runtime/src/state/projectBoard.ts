@@ -1,4 +1,9 @@
-import { ThreadId, type ProjectDashboard } from "@t3tools/contracts";
+import {
+  isListedThreadLineage,
+  ThreadId,
+  threadTopicFromTags,
+  type ProjectDashboard,
+} from "@t3tools/contracts";
 import { projectThreadLane, type ProjectThreadMark } from "@t3tools/shared/projectThreadLane";
 
 import { isThreadWorking } from "./threadInbox.ts";
@@ -26,11 +31,13 @@ type ProjectBoardShell = Pick<
       | "remoteWorking"
       | "pullRequests"
       | "issues"
+      | "lineage"
     >
   > & {
     readonly environmentId: string;
     readonly id: string;
     readonly projectId: string;
+    readonly source?: { readonly tags?: ReadonlyArray<string> | undefined };
   };
 
 export interface ProjectBoardThread {
@@ -38,12 +45,16 @@ export interface ProjectBoardThread {
   readonly title: string;
   readonly updatedAt: string;
   readonly archivedAt: string | null;
+  /** Undefined when the shell does not carry its tags. */
+  readonly topic: string | null | undefined;
   readonly mark: ProjectThreadMark;
 }
 
 export interface ProjectBoard {
   readonly threads: readonly ProjectBoardThread[];
   readonly counts: Record<"needsYou" | "working" | "open" | "done", number>;
+  /** Threads of this project whose loaded shell is deleted. */
+  readonly deleted: ReadonlySet<string>;
 }
 
 function openPullRequest(thread: ProjectBoardShell) {
@@ -85,12 +96,12 @@ function projectBoard(
   projectId: string,
 ): ProjectBoard {
   const rows: ProjectBoardThread[] = [];
+  const deleted = new Set<string>();
   for (const thread of threads) {
-    if (
-      thread.deletedAt ||
-      thread.environmentId !== environmentId ||
-      thread.projectId !== projectId
-    ) {
+    if (thread.environmentId !== environmentId || thread.projectId !== projectId) continue;
+    if (thread.lineage && !isListedThreadLineage(thread.lineage)) continue;
+    if (thread.deletedAt) {
+      deleted.add(thread.id);
       continue;
     }
     rows.push({
@@ -98,6 +109,7 @@ function projectBoard(
       title: thread.title,
       updatedAt: thread.updatedAt,
       archivedAt: thread.archivedAt,
+      topic: thread.source && threadTopicFromTags(thread.source.tags),
       mark: markOf(thread),
     });
   }
@@ -107,7 +119,7 @@ function projectBoard(
   );
   const counts = { needsYou: 0, working: 0, open: 0, done: 0 };
   for (const row of rows) counts[projectThreadLane(row, row.mark)] += 1;
-  return { threads: rows, counts };
+  return { threads: rows, counts, deleted };
 }
 
 function projectBoardMarks(board: ProjectBoard): Record<string, ProjectThreadMark> {
@@ -147,6 +159,7 @@ function localProjectDashboard(board: ProjectBoard): ProjectDashboard {
       threadId: ThreadId.make(thread.id),
       source: "t3" as const,
       title: thread.title,
+      topic: thread.topic,
       updatedAt: thread.updatedAt,
       archivedAt: thread.archivedAt,
       usage,
@@ -155,16 +168,46 @@ function localProjectDashboard(board: ProjectBoard): ProjectDashboard {
   };
 }
 
+// A loaded shell follows every rename, archive, topic change and delete as it streams in; the
+// snapshot may be older. A shell missing from the list may just be unloaded, so its row stays.
 function mergeProjectDashboard(
   local: ProjectDashboard,
   remote: ProjectDashboard | null,
+  deleted: ReadonlySet<string>,
 ): ProjectDashboard {
   if (!remote) return local;
+  const live = new Map(local.threads.map((thread) => [thread.threadId, thread]));
   const seen = new Set(remote.threads.map((thread) => thread.threadId));
-  return {
-    ...remote,
-    threads: [...remote.threads, ...local.threads.filter((thread) => !seen.has(thread.threadId))],
-  };
+  const threads: ProjectDashboard["threads"][number][] = [];
+  for (const thread of remote.threads) {
+    if (deleted.has(thread.threadId)) continue;
+    const shell = live.get(thread.threadId);
+    if (!shell) {
+      threads.push(thread);
+      continue;
+    }
+    const topic =
+      shell.topic === undefined || shell.topic === (thread.topic ?? null)
+        ? thread.topic
+        : shell.topic;
+    // A streaming thread's quiet shell holds its `updatedAt` back.
+    const updatedAt =
+      Date.parse(shell.updatedAt) > Date.parse(thread.updatedAt)
+        ? shell.updatedAt
+        : thread.updatedAt;
+    const same =
+      topic === thread.topic &&
+      updatedAt === thread.updatedAt &&
+      shell.title === thread.title &&
+      shell.archivedAt === thread.archivedAt;
+    threads.push(
+      same
+        ? thread
+        : { ...thread, title: shell.title, updatedAt, archivedAt: shell.archivedAt, topic },
+    );
+  }
+  for (const thread of local.threads) if (!seen.has(thread.threadId)) threads.push(thread);
+  return { ...remote, threads };
 }
 
 export function presentedProjectDashboard(
@@ -174,12 +217,15 @@ export function presentedProjectDashboard(
   remote: ProjectDashboard | null,
 ) {
   const board = projectBoard(threads, environmentId, projectId);
-  return {
-    board,
-    marks: projectBoardMarks(board),
-    data: mergeProjectDashboard(localProjectDashboard(board), remote),
-    detailPending: remote === null,
-  };
+  const marks = projectBoardMarks(board);
+  const data = mergeProjectDashboard(localProjectDashboard(board), remote, board.deleted);
+  // Shell snapshots omit older settled threads; a loaded shell's live mark still wins.
+  for (const thread of data.threads) {
+    if (thread.settled && !(thread.threadId in marks)) {
+      marks[thread.threadId] = { state: "settled", note: null };
+    }
+  }
+  return { board, marks, data, detailPending: remote === null };
 }
 
 export interface ProjectClientCard {

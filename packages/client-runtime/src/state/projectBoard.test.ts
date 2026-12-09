@@ -34,6 +34,12 @@ function row(
     hasPendingApprovals?: boolean;
     pendingGuestMessageCount?: number;
     settledOverride?: "settled" | "active" | null;
+    source?: { tags: string[] };
+    lineage?: {
+      parentThreadId: null;
+      relationshipToParent: "subagent" | null;
+      rootThreadId: ThreadId;
+    };
   } = {},
 ) {
   return {
@@ -70,6 +76,7 @@ it("lists every project thread immediately and keeps a remote-only history row",
         threadId: ThreadId.make("live"),
         source: "t3" as const,
         title: "Live from the server",
+        topic: "Old topic",
         updatedAt: "2026-04-02T00:00:00.000Z",
         archivedAt: null,
         usage: {
@@ -123,6 +130,13 @@ it("lists every project thread immediately and keeps a remote-only history row",
       }),
       row("other-project", "Elsewhere", { projectId: "other" }),
       row("gone", "Deleted", { deletedAt: "2026-01-01T00:00:00.000Z" }),
+      row("helper", "Subagent", {
+        lineage: {
+          parentThreadId: null,
+          relationshipToParent: "subagent",
+          rootThreadId: ThreadId.make("live"),
+        },
+      }),
       row("guest", "Logo", { pendingGuestMessageCount: 2, updatedAt: "2026-04-01T00:00:00.000Z" }),
     ],
     "local",
@@ -140,18 +154,86 @@ it("lists every project thread immediately and keeps a remote-only history row",
   expect(waiting.marks.guest).toMatchObject({ note: "guest" });
 
   const ready = presentedProjectDashboard(
-    [row("live", "Homepage"), row("only-local", "Unsynced")],
+    [
+      row("live", "Homepage", {
+        source: { tags: ["private", "topic:Web"] },
+        updatedAt: "2026-04-03T00:00:00.000Z",
+        archivedAt: "2026-04-03T00:00:00.000Z",
+      }),
+      row("only-local", "Unsynced", { source: { tags: ["private"] } }),
+    ],
     "local",
     "beingyou",
     remote,
   );
   expect(ready.detailPending).toBe(false);
-  expect(ready.data.threads.map((thread) => thread.threadId)).toEqual([
-    "live",
-    "bb:old",
-    "only-local",
+  // A moved, renamed or archived thread's streamed shell wins over the dashboard snapshot.
+  expect(ready.data.threads.map((thread) => [thread.threadId, thread.topic])).toEqual([
+    ["live", "Web"],
+    ["bb:old", undefined],
+    ["only-local", null],
   ]);
+  expect(ready.data.threads[0]).toMatchObject({
+    title: "Homepage",
+    updatedAt: "2026-04-03T00:00:00.000Z",
+    archivedAt: "2026-04-03T00:00:00.000Z",
+    usage: { totalTokens: 5 },
+  });
+  expect(
+    presentedProjectDashboard([row("live", "Homepage")], "local", "beingyou", remote).data
+      .threads[0]?.topic,
+  ).toBe("Old topic");
   expect(ready.data.usage.totalTokens).toBe(5);
+});
+
+it("marks a settled thread the shell snapshot left out, lets a loaded shell win, and drops a deleted one", () => {
+  const thread = (threadId: string) => ({
+    threadId: ThreadId.make(threadId),
+    source: "t3" as const,
+    title: threadId,
+    updatedAt: "2026-04-02T00:00:00.000Z",
+    archivedAt: null,
+    settled: true,
+    usage: {
+      totalTokens: 0,
+      inputTokens: null,
+      outputTokens: null,
+      cachedInputTokens: null,
+      cacheCreationTokens: null,
+      reasoningTokens: null,
+      totalTurns: 0,
+      measuredTurns: 0,
+      completeTurns: 0,
+      pricedTurns: 0,
+      costUsd: null,
+      reportedCostUsd: null,
+      estimatedCostUsd: null,
+    },
+    hours: { dailySpanMs: 0, threadUnionMs: 0, sessionMs: 0, messageCount: 0 },
+  });
+  const remote = {
+    usage: thread("x").usage,
+    hours: thread("x").hours,
+    threads: [thread("reopened"), thread("older"), thread("deleted"), thread("elsewhere")],
+  } satisfies ProjectDashboard;
+  const { marks, data } = presentedProjectDashboard(
+    [
+      row("reopened", "Reopened", { settledOverride: "active" }),
+      row("deleted", "Deleted", { deletedAt: "2026-04-03T00:00:00.000Z" }),
+      row("elsewhere", "Elsewhere", {
+        deletedAt: "2026-04-03T00:00:00.000Z",
+        projectId: "other",
+      }),
+    ],
+    "local",
+    "beingyou",
+    remote,
+  );
+  expect(marks.older).toEqual({ state: "settled", note: null });
+  expect(marks.reopened).toMatchObject({ state: "open" });
+  // A shell the snapshot left out keeps its row; one deleted from this project drops it.
+  expect(data.threads.map((thread) => thread.threadId)).toEqual(["reopened", "older", "elsewhere"]);
+  expect(marks.deleted).toBeUndefined();
 });
 
 it("matches a WhatsApp chat by the project name and ignores an ambiguous list", () => {
