@@ -1,5 +1,4 @@
-// @effect-diagnostics globalDate:off -- Relative labels follow the viewer's clock on a one-minute tick.
-// @effect-diagnostics globalTimers:off -- That tick is a timer, not an Effect clock.
+import { minuteTick } from "@t3tools/client-runtime/clock";
 import type { ProjectDashboard } from "@t3tools/contracts";
 import {
   fillLabel,
@@ -30,6 +29,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type Dispatch,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
@@ -93,33 +93,14 @@ function changedSince(updatedAt: string, visitedAt: number) {
   return Number.isFinite(updated) && updated > visitedAt;
 }
 
-/** The clock for relative labels: one tick a minute while the page is visible, none while hidden. */
-export function useCoarseNow(intervalMs = 60_000) {
-  const [now, setNow] = useState(() => Date.now());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- relative labels follow the clock once a minute, and stop while the page is hidden
-  useEffect(() => {
-    let timer: number | undefined;
-    const tick = () => setNow(Date.now());
-    const start = () => {
-      if (timer === undefined) timer = window.setInterval(tick, intervalMs);
-    };
-    const stop = () => {
-      window.clearInterval(timer);
-      timer = undefined;
-    };
-    const onVisibility = () => {
-      if (document.visibilityState === "hidden") return stop();
-      tick();
-      start();
-    };
-    if (document.visibilityState !== "hidden") start();
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      stop();
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [intervalMs]);
-  return now;
+/** The clock for relative labels: epoch ms floored to the minute, shared with the rest of the app. */
+export function useCoarseNow() {
+  const minute = useSyncExternalStore(
+    minuteTick.subscribe,
+    minuteTick.getSnapshot,
+    minuteTick.getSnapshot,
+  );
+  return Date.parse(`${minute}:00Z`);
 }
 
 /** One topic editor is open at a time: a thread's move panel or a topic's rename form. */

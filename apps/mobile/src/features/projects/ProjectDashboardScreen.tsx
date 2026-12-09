@@ -1,5 +1,3 @@
-// @effect-diagnostics globalDate:off -- Relative labels follow the viewer's clock on a one-minute tick.
-// @effect-diagnostics globalTimers:off -- That tick is a timer, not an Effect clock.
 import {
   StackActions,
   useIsFocused,
@@ -44,7 +42,6 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ActionSheetIOS,
   Alert,
-  AppState,
   Pressable,
   View,
   type TextInputInstance,
@@ -52,6 +49,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { cn } from "../../lib/cn";
+import { useNowMinuteMs } from "../../lib/clock";
 import { AppText } from "../../components/ui/AppText";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { useAtomValue } from "@effect/atom-react";
@@ -92,33 +90,6 @@ const LANE_BAR: Record<ProjectThreadLane, string> = {
   open: "bg-foreground/35",
   done: "bg-foreground/15",
 };
-
-/** The screen's one clock: a tick a minute while it is focused and the app is in front. */
-function useMinuteNow() {
-  const focused = useIsFocused();
-  const [foreground, setForeground] = useState(() => AppState.currentState === "active");
-  const [now, setNow] = useState(() => Date.now());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the app in and out of the foreground
-  useEffect(() => {
-    const subscription = AppState.addEventListener("change", (state) =>
-      setForeground(state === "active"),
-    );
-    return () => subscription.remove();
-  }, []);
-  const running = focused && foreground;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- relative labels tick once a minute, and catch up at once on return
-  useEffect(() => {
-    if (!running) return;
-    const tick = () => setNow(Date.now());
-    const resume = setTimeout(tick, 0);
-    const timer = setInterval(tick, 60_000);
-    return () => {
-      clearTimeout(resume);
-      clearInterval(timer);
-    };
-  }, [running]);
-  return now;
-}
 
 function changedSince(updatedAt: string, visitedAt: number) {
   const updated = Date.parse(updatedAt);
@@ -301,7 +272,7 @@ export function ProjectDirectoryScreen() {
   const projects = useProjects();
   const { environments, isReady } = useEnvironments();
   const shells = useQuietThreadShells();
-  const now = useMinuteNow();
+  const now = useNowMinuteMs(useIsFocused());
   const [searchOpen, setSearchOpen] = useState(false);
   const inputRef = useRef<TextInputInstance>(null);
   const labels = projectDashboardLabels(m);
@@ -524,7 +495,7 @@ function Dashboard({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const projectKey = scopedProjectKey(scopeProjectRef(environmentId, projectId));
   const lastVisitedAt = useMobileProjectVisitBaseline(projectKey);
-  const now = useMinuteNow();
+  const now = useNowMinuteMs(useIsFocused());
   const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
   const { environments } = useWorkspaceState();
   const connected =
