@@ -373,9 +373,9 @@ it("groups topics, records a move or rename, and summarizes what changed since t
   await expect.element(screen.getByRole("heading", { name: "Android" })).toBeVisible();
   await screen.getByRole("button", { name: "All topics" }).click();
   await screen.getByRole("button", { name: /Move to topic.*Billing notes/ }).click();
-  await screen.getByRole("button", { name: "Move to Android" }).click();
+  await screen.getByRole("button", { name: isolated("Move to", "Android") }).click();
   expect(onMove).toHaveBeenCalledWith(ThreadId.make("billing"), "Android");
-  await screen.getByRole("button", { name: "Rename topic Billing" }).click();
+  await screen.getByRole("button", { name: isolated("Rename topic", "Billing") }).click();
   await screen.getByRole("textbox", { name: "Topic name" }).fill("Payments");
   await screen.getByRole("button", { name: "Rename", exact: true }).click();
   expect(onRename).toHaveBeenCalledWith("Billing", "Payments");
@@ -391,12 +391,17 @@ it("groups topics, records a move or rename, and summarizes what changed since t
   await expect.element(screen.getByRole("link", { name: "Old note" })).toBeVisible();
 });
 
+/** An accessible name whose user text sits inside Unicode isolates. */
+function isolated(prefix: string, text: string) {
+  return `${prefix} \u2068${text}\u2069`;
+}
+
 function renderDashboard(
   threads: ReturnType<typeof dashboardThread>[],
   extras: Partial<
     Pick<
       ComponentProps<typeof ProjectDashboardDom>,
-      "searchHotkey" | "onMoveThread" | "onRenameTopic" | "locale"
+      "searchHotkey" | "onMoveThread" | "onRenameTopic" | "locale" | "marks" | "lastVisitedAt"
     >
   > = {},
 ) {
@@ -431,7 +436,7 @@ function topicRows(topic: string) {
   return document.querySelectorAll(`section[data-topic="${topic}"] .pd-thread`).length;
 }
 
-it("keeps one row budget and folds topics only when there are many of them", async () => {
+it("caps a long topic and shows the rest from its own Show more", async () => {
   const threads = Array.from({ length: 45 }, (_, index) =>
     dashboardThread("batch-" + index, "Batch row " + index, "2024-01-01T00:00:00.000Z", "Batch"),
   );
@@ -486,25 +491,52 @@ it("lets a search open a topic the reader closed, and a close under that search 
   await expect.element(zebra).toHaveAttribute("aria-expanded", "false");
 });
 
-it("never opens a topic empty, and shows every row of a topic the reader opens", async () => {
+it("gives every open topic its own Show more instead of feeding the first topic", async () => {
   const rows = (topic: string, count: number) =>
     Array.from({ length: count }, (_, at) =>
       dashboardThread(`${topic}-${at}`, `${topic} ${at}`, "2026-01-01T00:00:00.000Z", topic),
     );
   await using screen = await render(
-    renderDashboard([...rows("Alpha", 60), ...rows("Beta", 30), ...rows("Gamma", 3)]),
+    renderDashboard([...rows("Alpha", 30), ...rows("Beta", 20), ...rows("Gamma", 3)]),
   );
-  expect([topicRows("Alpha"), topicRows("Beta"), topicRows("Gamma")]).toEqual([40, 5, 3]);
-  expect(screen.getByRole("button", { name: /Show more/ }).element().textContent).toBe(
-    "Show more 45",
-  );
+  expect([topicRows("Alpha"), topicRows("Beta"), topicRows("Gamma")]).toEqual([30, 7, 3]);
+  const more = screen.getByRole("button", { name: /Show more/ });
+  expect(more.element().textContent).toBe("Show more 13");
+  expect(more.element().closest("section")?.getAttribute("data-topic")).toBe("Beta");
+  await more.click();
+  expect([topicRows("Alpha"), topicRows("Beta"), topicRows("Gamma")]).toEqual([30, 20, 3]);
+  // The button left with the last rows; focus went to the first row it revealed.
+  const betaLinks = document.querySelectorAll('section[data-topic="Beta"] .pd-thread-link');
+  expect(document.activeElement).toBe(betaLinks[7]);
   const beta = screen.getByRole("button", { name: "Beta", exact: true });
   await beta.click();
   await expect.element(beta).toHaveAttribute("aria-expanded", "false");
   expect(topicRows("Beta")).toBe(0);
-  await beta.click();
-  await expect.element(beta).toHaveAttribute("aria-expanded", "true");
-  expect([topicRows("Alpha"), topicRows("Beta"), topicRows("Gamma")]).toEqual([40, 30, 3]);
+});
+
+it("opens only the topics that need a look in a large project", async () => {
+  const names = ["Alpha", "Beta", "Gamma", "Delta", "Echo", "Foxtrot", "Golf"];
+  const threads = names.flatMap((topic) =>
+    Array.from({ length: 12 }, (_, at) =>
+      dashboardThread(`${topic}-${at}`, `${topic} ${at}`, "2026-01-01T00:00:00.000Z", topic),
+    ),
+  );
+  threads.push(dashboardThread("Golf-new", "Golf new", "2026-04-01T00:00:00.000Z", "Golf"));
+  await using screen = await render(
+    renderDashboard(threads, {
+      marks: { "Beta-3": { state: "input", note: null } },
+      lastVisitedAt: "2026-03-01T00:00:00.000Z",
+    }),
+  );
+  const open = [...document.querySelectorAll<HTMLElement>("section.pd-topic")]
+    .filter((section) => section.querySelector(".pd-thread"))
+    .map((section) => section.dataset.topic);
+  expect(open).toEqual(["Beta", "Golf"]);
+  expect(screen.container.querySelectorAll(".pd-thread").length).toBeLessThanOrEqual(40);
+  const alpha = screen.getByRole("button", { name: "Alpha", exact: true });
+  await expect.element(alpha).toHaveAttribute("aria-expanded", "false");
+  await alpha.click();
+  expect(topicRows("Alpha")).toBe(12);
 });
 
 it("offers Move only on live threads, never on BB records", async () => {
@@ -542,25 +574,73 @@ it("keeps one topic editor open at a time and returns focus when it closes", asy
   const panel = screen.getByRole("group", { name: /Move to topic.*Billing notes/ });
   await billing.click();
   await expect.element(panel).toBeVisible();
+  // Opening moves focus to the first topic in the panel.
+  expect(document.activeElement?.textContent).toBe("Android");
+  expect(panel.element().contains(document.activeElement)).toBe(true);
   await userEvent.keyboard("{Escape}");
   await expect.element(panel).not.toBeInTheDocument();
   await expect.element(billing).toHaveFocus();
   await billing.click();
   await expect.element(panel).toBeVisible();
+  // A click on nothing focusable closes the panel and hands focus back to its trigger.
   document.body.click();
   await expect.element(panel).not.toBeInTheDocument();
+  expect(document.activeElement).toBe(billing.element());
   await billing.click();
   await android.click();
   await expect.element(billing).toHaveAttribute("aria-expanded", "false");
   await expect.element(android).toHaveAttribute("aria-expanded", "true");
-  const rename = screen.getByRole("button", { name: "Rename topic Billing" });
+  const rename = screen.getByRole("button", { name: isolated("Rename topic", "Billing") });
   await rename.click();
   await expect.element(android).toHaveAttribute("aria-expanded", "false");
   const field = screen.getByRole("textbox", { name: "Topic name" });
   await expect.element(field).toHaveFocus();
+  // Clicking the page closes the rename form and returns focus to its pencil.
+  screen.container.querySelector<HTMLElement>(".pd-thread-meta")?.click();
+  await expect.element(field).not.toBeInTheDocument();
+  expect(document.activeElement).toBe(rename.element());
+  await rename.click();
   await userEvent.keyboard("{Escape}");
   await expect.element(field).not.toBeInTheDocument();
   await expect.element(rename).toHaveFocus();
+  expect(onMove).not.toHaveBeenCalled();
+});
+
+it("keeps a topic name the server would refuse in its field with an error", async () => {
+  const onMove = vi.fn();
+  const onRename = vi.fn();
+  await using screen = await render(
+    renderDashboard(
+      [
+        dashboardThread("billing", "Billing notes", "2026-02-01T00:00:00.000Z", "Billing"),
+        dashboardThread("android", "Android layout", "2026-01-01T00:00:00.000Z", "Android"),
+      ],
+      { onMoveThread: onMove, onRenameTopic: onRename },
+    ),
+  );
+  const message = "Enter a topic name of up to 58 characters on one line.";
+  await screen.getByRole("button", { name: isolated("Rename topic", "Billing") }).click();
+  const field = screen.getByRole("textbox", { name: "Topic name" });
+  await field.fill("   ");
+  await screen.getByRole("button", { name: "Rename", exact: true }).click();
+  await expect.element(field).toBeVisible();
+  await expect.element(field).toHaveAttribute("aria-invalid", "true");
+  await expect.element(field).toHaveAccessibleDescription(message);
+  await expect.element(screen.getByRole("alert")).toHaveTextContent(message);
+  expect(onRename).not.toHaveBeenCalled();
+  await field.fill("Payments");
+  await expect.element(field).not.toHaveAttribute("aria-invalid");
+  await screen.getByRole("button", { name: "Rename", exact: true }).click();
+  expect(onRename).toHaveBeenCalledWith("Billing", "Payments");
+  await expect.element(field).not.toBeInTheDocument();
+
+  await screen.getByRole("button", { name: /Move to topic.*Billing notes/ }).click();
+  const fresh = screen.getByRole("textbox", { name: "New topic" });
+  await fresh.fill("two\tlines");
+  await screen.getByRole("button", { name: "Move", exact: true }).click();
+  await expect.element(fresh).toHaveValue("two\tlines");
+  await expect.element(fresh).toHaveFocus();
+  await expect.element(fresh).toHaveAccessibleDescription(message);
   expect(onMove).not.toHaveBeenCalled();
 });
 

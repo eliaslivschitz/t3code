@@ -35,19 +35,18 @@ import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../
 import { ProjectOpenWaMcpSection } from "./ProjectOpenWaMcpSection";
 import { ProjectPreview, ThreadPreviewLookup } from "./ProjectPreview";
 
-function webVisitStorage(area: "local" | "session"): ProjectVisitStorage {
-  const store = area === "local" ? window.localStorage : window.sessionStorage;
+function webVisitStorage(): ProjectVisitStorage {
   return {
-    getItem: (key) => store.getItem(key),
+    getItem: (key) => window.localStorage.getItem(key),
     setItem: (key, value) => {
-      store.setItem(key, value);
+      window.localStorage.setItem(key, value);
     },
   };
 }
 
 function recordWebVisit(projectKey: string, seenAt: string | null) {
   try {
-    recordProjectVisit(webVisitStorage("local"), projectKey, seenAt, Date.now());
+    recordProjectVisit(webVisitStorage(), projectKey, seenAt, Date.now());
   } catch {
     // Leave the previous stamp when storage is blocked.
   }
@@ -57,12 +56,7 @@ function recordWebVisit(projectKey: string, seenAt: string | null) {
 function useProjectVisitBaseline(projectKey: string) {
   const [lastVisitedAt] = useState(() => {
     try {
-      return beginProjectVisit(
-        webVisitStorage("local"),
-        webVisitStorage("session"),
-        projectKey,
-        Date.now(),
-      );
+      return beginProjectVisit(webVisitStorage(), projectKey, Date.now());
     } catch {
       return null;
     }
@@ -83,14 +77,18 @@ function ProjectVisitRecorder({
   seen: readonly { readonly updatedAt: string }[] | null;
 }) {
   const latest = useRef<string | null>(null);
-  const seenAt = seen ? newestSeenUpdatedAt(seen.map((thread) => thread.updatedAt)) : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the newest settled stamp for the leave listeners; the first one is stored right away
   useEffect(() => {
+    if (seen === null) return;
+    const seenAt = newestSeenUpdatedAt(
+      seen.map((thread) => thread.updatedAt),
+      Date.now(),
+    );
     if (seenAt === null) return;
     const first = latest.current === null;
     latest.current = seenAt;
     if (first) recordWebVisit(projectKey, seenAt);
-  }, [projectKey, seenAt]);
+  }, [projectKey, seen]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records the visit when the page hides or unmounts
   useEffect(() => {
     const persist = () => recordWebVisit(projectKey, latest.current);

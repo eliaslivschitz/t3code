@@ -22,18 +22,33 @@ vi.mock("../../state/projects", async () => {
     },
   };
 });
-const { dispatch, readPreview, selectTab, visit, scopes, prompt, alert, sheet, rename } =
-  vi.hoisted(() => ({
-    dispatch: vi.fn(),
-    readPreview: vi.fn(() => ({ data: { sessions: [] } })),
-    selectTab: vi.fn(),
-    visit: vi.fn(() => null as string | null),
-    scopes: { operate: false },
-    prompt: vi.fn(),
-    alert: vi.fn(),
-    sheet: vi.fn(),
-    rename: vi.fn(() => Promise.resolve()),
-  }));
+const {
+  dispatch,
+  readPreview,
+  selectTab,
+  visit,
+  scopes,
+  prompt,
+  alert,
+  sheet,
+  rename,
+  editTask,
+  scheduled,
+} = vi.hoisted(() => ({
+  dispatch: vi.fn(),
+  readPreview: vi.fn(() => ({ data: { sessions: [] } })),
+  selectTab: vi.fn(),
+  visit: vi.fn(() => null as string | null),
+  scopes: { operate: false },
+  prompt: vi.fn(),
+  alert: vi.fn(),
+  sheet: vi.fn(),
+  rename: vi.fn(() => Promise.resolve()),
+  editTask: vi.fn(),
+  scheduled: {
+    tasks: [] as Array<{ id: string; title: string; projectId: string; enabled: boolean }>,
+  },
+}));
 function body({ children }: { children?: ReactNode }) {
   return children;
 }
@@ -76,8 +91,16 @@ vi.mock("react-native", () => ({
 }));
 vi.mock("../../state/workspace", () => ({
   useWorkspaceState: () => ({
-    environments: [{ environmentId: "remote", connectionState: "connected" }],
+    environments: [
+      { environmentId: "remote", environmentLabel: "Remote box", connectionState: "connected" },
+    ],
   }),
+}));
+vi.mock("../settings/scheduled-task-editor-state", () => ({
+  startScheduledTaskEditor: editTask,
+}));
+vi.mock("../settings/scheduledTaskDraft", () => ({
+  editDraft: (task: { id: string }) => ({ task }),
 }));
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: (command: { label: string }) =>
@@ -122,25 +145,43 @@ vi.mock("../../components/ui/ListActionRow", () => ({
   ListActionRow: ({
     label,
     description,
+    detail,
+    accessibilityLabel,
     disabled,
     onPress,
   }: {
     label: string;
     description?: string;
+    detail?: string;
+    accessibilityLabel?: string;
     disabled?: boolean;
     onPress: () => void;
   }) => (
-    <button data-description={description} disabled={disabled} onClick={onPress}>
+    <button
+      data-description={description}
+      aria-label={accessibilityLabel}
+      disabled={disabled}
+      onClick={onPress}
+    >
       {label}
+      {detail}
     </button>
   ),
 }));
 vi.mock("../../components/ui/ListRowLayout", () => ({
-  ListRowLayout: ({ label, description }: { label: string; description?: string }) => (
-    <>
+  ListRowLayout: ({
+    label,
+    description,
+    detail,
+  }: {
+    label: string;
+    description?: string;
+    detail?: string;
+  }) => (
+    <span data-row={label} data-description={description} data-detail={detail}>
       {label}
       {description}
-    </>
+    </span>
   ),
 }));
 vi.mock("../../components/ui/ListSection", () => ({
@@ -244,7 +285,7 @@ vi.mock("../../state/server", () => ({
         },
       };
     },
-    scheduledTasksLive: () => ({ data: { tasks: [] } }),
+    scheduledTasksLive: () => ({ data: scheduled }),
   },
 }));
 
@@ -274,9 +315,14 @@ it("hides usage metrics, opens project settings behind the gear action, and open
     await act(() => directoryBar.actions?.[0]?.onPress());
     expect(container.textContent).toContain("Settings sheet");
     expect(readPreview).not.toHaveBeenCalled();
-    await press("BB archive");
-    expect(readPreview).not.toHaveBeenCalled();
-    expect(container.textContent).not.toContain("Open thread");
+    // A BB record is a plain row: nothing to expand, open or preview.
+    const bb = container.querySelector('[data-row="BB archive"]');
+    expect(bb?.closest("button")).toBeNull();
+    expect(bb?.getAttribute("data-description")).toContain("Done");
+    // Status reads under the title, never pinned across from it.
+    const live = container.querySelector('[data-row="Selected thread"]');
+    expect(live?.getAttribute("data-detail")).toBeNull();
+    expect(live?.getAttribute("data-description")).toContain("Open");
     await press("Selected thread");
     expect(readPreview).toHaveBeenCalledWith({
       environmentId: "remote",
@@ -401,9 +447,11 @@ it("renames a topic from its own button, refuses names the server rejects, and h
       ),
     );
     expect(container.textContent).not.toContain("Scheduled tasks");
-    expect(container.querySelector('button[aria-label="Rename topic Other"]')).toBeNull();
+    expect(
+      container.querySelector('button[aria-label^="Rename topic"][aria-label*="Other"]'),
+    ).toBeNull();
     const renameButton = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Rename topic Billing"]',
+      'button[aria-label="Rename topic \u2068Billing\u2069"]',
     );
     expect(renameButton?.textContent).toBe("Rename");
     const toggle = container.querySelector<HTMLButtonElement>('button[aria-label="Billing"]');
@@ -416,7 +464,22 @@ it("renames a topic from its own button, refuses names the server rejects, and h
       ReadonlyArray<{ onPress?: (value?: string) => void }>,
     ];
     const confirm = actions[1]!.onPress!;
-    await act(() => confirm("x".repeat(THREAD_TOPIC_MAX_LENGTH + 1)));
+    const tooLong = "x".repeat(THREAD_TOPIC_MAX_LENGTH + 1);
+    await act(() => confirm(tooLong));
+    expect(alert).toHaveBeenLastCalledWith(
+      "Rename topic",
+      "Enter a topic name of up to 58 characters on one line.",
+      [expect.objectContaining({ text: "OK" })],
+    );
+    const [, , buttons] = alert.mock.lastCall as unknown as [
+      string,
+      string,
+      ReadonlyArray<{ onPress?: () => void }>,
+    ];
+    // OK reopens the prompt with what the reader typed, so the draft is not lost.
+    await act(() => buttons[0]!.onPress!());
+    expect(prompt).toHaveBeenCalledTimes(2);
+    expect(prompt.mock.lastCall?.[4]).toBe(tooLong);
     await act(() => confirm("two\u0007bell"));
     expect(alert).toHaveBeenCalledTimes(2);
     expect(rename).not.toHaveBeenCalled();
@@ -429,6 +492,41 @@ it("renames a topic from its own button, refuses names the server rejects, and h
     });
   } finally {
     scopes.operate = false;
+    await act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("opens a project's scheduled task in the task editor", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  scheduled.tasks = [
+    { id: "task-1", title: "Nightly digest", projectId: "project", enabled: false },
+    { id: "task-2", title: "Elsewhere", projectId: "other", enabled: true },
+  ];
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    await act(() =>
+      root.render(
+        <ProjectDashboardScreen
+          route={{ params: { environmentId: "remote", projectId: "project" } }}
+        />,
+      ),
+    );
+    expect(container.textContent).not.toContain("Elsewhere");
+    const task = [...container.querySelectorAll("button")].find(
+      (node) => node.textContent === "Nightly digest",
+    );
+    expect(task?.getAttribute("data-description")).toBe("Paused");
+    await act(() => task!.click());
+    expect(editTask).toHaveBeenCalledWith({
+      environmentId: "remote",
+      environmentLabel: "Remote box",
+      draft: { task: scheduled.tasks[0] },
+    });
+    expect(dispatch).toHaveBeenLastCalledWith({ name: "SettingsScheduledTaskEdit" });
+  } finally {
+    scheduled.tasks = [];
     await act(() => root.unmount());
     vi.unstubAllGlobals();
   }

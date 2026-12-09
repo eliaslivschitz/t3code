@@ -5637,6 +5637,11 @@
   "7f497684d621ec9c": ["Déplacer vers ", ["topic"]],
   "53ef7181b13b94e0": ["Renommer le sujet ", ["topic"]],
   "dadbdd2f7ccd6fc0": ["Détails du fil · ", ["title"]],
+  "ab626e45580ce7fe": [
+    "Saisissez un nom du sujet de ",
+    ["count"],
+    " caractères au maximum, sur une seule ligne."
+  ],
   "579c59aa934610ac": "Renommer",
   "744985ab3a0d1e4e": "Annuler",
   "8c97d7fc6e82e14d": "Depuis votre dernière visite",
@@ -8037,7 +8042,6 @@
   "c4955b010c0c6a0a": "Disconnected",
   "6fd0f498207bb2dc": "Aucun aperçu de navigateur ouvert.",
   "f2587a60a650b7ba": "Ouvrir l’aperçu du navigateur",
-  "d0993caf7be3b76c": ["Utilisez une seule ligne de ", ["count"], " caractères au maximum."],
   "f01e41a7616837cf": "Could not save MCP server settings.",
   "cbd886a9eb4918dc": "MCP URL",
   "d5a3446bf933a52e": "Clé d’accès",

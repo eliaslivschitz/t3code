@@ -131,6 +131,9 @@ export function projectDashboardLabels(resolve: M) {
         context: "accessible name for the thread details disclosure",
       })`Thread details · ${{ title: "{title}" }}`,
     ),
+    topicNameInvalid: resolve(
+      msg`Enter a topic name of up to ${{ count: THREAD_TOPIC_MAX_LENGTH }} characters on one line.`,
+    ),
     rename: resolve(msg({ context: "verb, change a topic name" })`Rename`),
     cancel: resolve(msg("Cancel")),
     sinceLastVisit: resolve(msg("Since your last visit")),
@@ -186,7 +189,13 @@ export function threadTopicInput(raw: unknown): string | null {
   return name && name.length <= THREAD_TOPIC_MAX_LENGTH && !/\p{Cc}/u.test(name) ? name : null;
 }
 
-/** Substitute one slot in a label resolved before the value was known. */
+/**
+ * Wraps user text in Unicode first-strong isolates, so a Hebrew title inside an English
+ * accessible name (or the reverse) keeps its own direction and leaves the words around it alone.
+ */
+export const isolateText = (text: string) => `\u2068${text}\u2069`;
+
+/** Substitute one slot of user text in a label resolved before the value was known. */
 export function fillLabel(template: string, token: string, value: string) {
-  return template.replaceAll(token, () => value);
+  return template.replaceAll(token, () => isolateText(value));
 }
