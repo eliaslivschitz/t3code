@@ -5,7 +5,8 @@ import {
   type MagicComposerAssessInput,
   type MagicComposerAssessResult,
   type MagicComposerDraftFill,
-  type MagicComposerOperationError,
+  type MagicComposerImportBbResult,
+  MagicComposerOperationError,
   type MagicComposerSegment,
   type ModelSelection,
   type ProjectId,
@@ -23,6 +24,7 @@ import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { defaultBbDatabasePath, planBbImport, readBbMagicComposeStore } from "./bbImport.ts";
 import { extractCandidateSegments } from "./segments.ts";
 
 const ASSESS_TIMEOUT_MS = 2_500;
@@ -113,6 +115,11 @@ export class MagicComposer extends Context.Service<
     readonly assess: (
       input: MagicComposerAssessInput,
     ) => Effect.Effect<MagicComposerAssessResult, MagicComposerOperationError>;
+    /** One-time copy of BB Magic Compose's rotation, notes and instructions into these settings. */
+    readonly importFromBb: () => Effect.Effect<
+      MagicComposerImportBbResult,
+      MagicComposerOperationError
+    >;
   }
 >()("t3/magicComposer/MagicComposer") {}
 
@@ -318,6 +325,50 @@ const make = Effect.fn("MagicComposer.make")(function* () {
         return yield* assessExisting(input.text, dryRun, startedAt);
       }
       return yield* assessNew(input.text, input.target, dryRun, startedAt);
+    }),
+    importFromBb: Effect.fn("MagicComposer.importFromBb")(function* () {
+      const store = yield* Effect.try({
+        try: () => readBbMagicComposeStore(defaultBbDatabasePath()),
+        catch: () =>
+          new MagicComposerOperationError({
+            message: "BB Magic Compose settings were not found on this machine.",
+          }),
+      });
+      const [providers, projects, settings] = yield* Effect.all(
+        [
+          providerRegistry.getProviders.pipe(Effect.orElseSucceed(() => [])),
+          projectStore.listShells().pipe(Effect.orElseSucceed(() => [])),
+          settingsService.getSettings,
+        ],
+        { concurrency: "unbounded" },
+      ).pipe(
+        Effect.mapError(
+          () => new MagicComposerOperationError({ message: "Settings are unavailable." }),
+        ),
+      );
+      const plan = planBbImport({
+        store,
+        providers,
+        projects,
+        currentSystemProjectIds: settings.magicComposer.systemProjectIds,
+      });
+      if (Object.keys(plan.patch).length > 0) {
+        yield* settingsService
+          .updateSettings({ magicComposer: plan.patch })
+          .pipe(
+            Effect.mapError(
+              () => new MagicComposerOperationError({ message: "Saving the import failed." }),
+            ),
+          );
+      }
+      return {
+        imported: {
+          rotation: plan.importedRotation,
+          instructions: plan.importedInstructions,
+          systemProject: plan.systemProject,
+        },
+        skipped: plan.skipped,
+      };
     }),
   });
 });

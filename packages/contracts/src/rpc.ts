@@ -10,6 +10,7 @@ import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
 import {
   MagicComposerAssessInput,
   MagicComposerAssessResult,
+  MagicComposerImportBbResult,
   MagicComposerOperationError,
 } from "./magicComposer.ts";
 import {
@@ -820,6 +821,7 @@ export const WS_METHODS = {
   topGitUnlinkThreads: "topGit.unlinkThreads",
 
   magicComposerAssess: "magicComposer.assess",
+  magicComposerImportBb: "magicComposer.importBb",
 
   // Issue tracking methods
   issuesList: "issues.list",
@@ -2980,6 +2982,12 @@ const WsMagicComposerAssessRpc = Rpc.make(WS_METHODS.magicComposerAssess, {
   error: Schema.Union([MagicComposerOperationError, EnvironmentAuthorizationError]),
 });
 
+const WsMagicComposerImportBbRpc = Rpc.make(WS_METHODS.magicComposerImportBb, {
+  payload: Schema.Struct({}),
+  success: MagicComposerImportBbResult,
+  error: Schema.Union([MagicComposerOperationError, EnvironmentAuthorizationError]),
+});
+
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
   "t3/contracts/RpcScopeAuthorization",
   { error: EnvironmentAuthorizationError },
@@ -3288,4 +3296,5 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
   WsMagicComposerAssessRpc,
+  WsMagicComposerImportBbRpc,
 ).middleware(RpcScopeAuthorization);

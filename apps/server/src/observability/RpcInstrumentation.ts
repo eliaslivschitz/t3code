@@ -187,6 +187,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.topGitLinkThreads]: "pull-requests",
   [WS_METHODS.topGitUnlinkThreads]: "pull-requests",
   [WS_METHODS.magicComposerAssess]: "orchestration",
+  [WS_METHODS.magicComposerImportBb]: "settings",
   [WS_METHODS.issuesList]: "issues",
   [WS_METHODS.issuesDetail]: "issues",
   [WS_METHODS.issuesComments]: "issues",

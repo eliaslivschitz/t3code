@@ -563,24 +563,7 @@ export function applyServerSettingsPatch(
     magicComposer:
       patch.magicComposer === undefined
         ? current.magicComposer
-        : {
-            enabled:
-              patch.magicComposer.enabled !== undefined
-                ? patch.magicComposer.enabled
-                : current.magicComposer.enabled,
-            newThreadEnabled:
-              patch.magicComposer.newThreadEnabled !== undefined
-                ? patch.magicComposer.newThreadEnabled
-                : current.magicComposer.newThreadEnabled,
-            minConfidence:
-              patch.magicComposer.minConfidence !== undefined
-                ? patch.magicComposer.minConfidence
-                : current.magicComposer.minConfidence,
-            instructions:
-              patch.magicComposer.instructions !== undefined
-                ? patch.magicComposer.instructions
-                : current.magicComposer.instructions,
-          },
+        : { ...current.magicComposer, ...patch.magicComposer },
     topGit:
       topGitPatch === undefined
         ? current.topGit

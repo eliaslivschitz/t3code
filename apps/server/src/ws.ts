@@ -3322,6 +3322,7 @@ export const layerWsRpc = (
         [WS_METHODS.pullRequestsSetLabels]: (input) =>
           withPullRequestViewer(input, pullRequests.setLabels(input)),
         [WS_METHODS.magicComposerAssess]: (input) => magicComposer.assess(input),
+        [WS_METHODS.magicComposerImportBb]: () => magicComposer.importFromBb(),
         [WS_METHODS.topGitGraph]: (input) =>
           TopGitGraphService.getTopGitGraph(input).pipe(
             Effect.provideService(FeatureFlags.FeatureFlags, featureFlags),

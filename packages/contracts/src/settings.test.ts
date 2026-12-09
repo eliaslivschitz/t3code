@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 
 import { AuthProvidersManageScope, AuthSettingsWriteScope } from "./auth.ts";
 import { type CommandId, ProjectId } from "./baseSchemas.ts";
+import { DEFAULT_MAGIC_COMPOSER_SETTINGS } from "./magicComposer.ts";
 import {
   ProviderDriverKind,
   ProviderInstanceEnvironment,
@@ -600,12 +601,7 @@ describe("Magic Composer server settings", () => {
       path: "",
       personalView: false,
     });
-    expect(defaults.magicComposer).toEqual({
-      enabled: false,
-      newThreadEnabled: false,
-      minConfidence: 0.7,
-      instructions: "",
-    });
+    expect(defaults.magicComposer).toEqual(DEFAULT_MAGIC_COMPOSER_SETTINGS);
 
     // Legacy stored `splitMode: "off"` decodes as disabled so the split check never silently re-enables.
     expect(
@@ -645,5 +641,21 @@ describe("Magic Composer server settings", () => {
         magicComposer: { enabled: true },
       }),
     ).toEqual([AuthSettingsWriteScope]);
+  });
+
+  it("round-trips a model rotation with notes through a sparse settings.json write", () => {
+    const rotation = [
+      { instanceId: "codex", model: "gpt-6.2-sol", note: "Go-to coding model.", effort: "low" },
+      { instanceId: "claudeAgent", model: "claude-opus-5-5", note: "", effort: null },
+    ];
+    const decoded = decodeServerSettings({
+      magicComposer: { modelRotation: rotation, systemProjectIds: ["project-t3"] },
+    }).magicComposer;
+    expect(decoded.modelRotation).toEqual(rotation);
+    expect(decoded.systemProjectIds).toEqual(["project-t3"]);
+    expect(decoded.allowedEfforts).toEqual(DEFAULT_MAGIC_COMPOSER_SETTINGS.allowedEfforts);
+    expect(encodeUnknownServerSettings({ magicComposer: { modelRotation: rotation } })).toEqual({
+      magicComposer: { modelRotation: rotation },
+    });
   });
 });

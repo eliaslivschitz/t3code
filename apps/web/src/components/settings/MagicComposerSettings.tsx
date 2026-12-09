@@ -18,6 +18,7 @@ import { Button } from "../ui/button";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
 import { Textarea } from "../ui/textarea";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
+import { MagicComposerRoutingSettings } from "./MagicComposerRoutingSettings";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { useSettingsScope } from "./SettingsScopeContext";
 import {
@@ -43,11 +44,14 @@ function formatErrorMessage(cause: Cause.Cause<unknown>): string {
 function MagicComposerInstructionsField({
   value,
   onSave,
+  label,
+  placeholder,
 }: {
   readonly value: string;
   readonly onSave: (next: string) => void;
+  readonly label: string;
+  readonly placeholder: string;
 }) {
-  const gt = useGT();
   const [draft, setDraft] = useState(value);
   const [prevValue, setPrevValue] = useState(value);
   if (prevValue !== value) {
@@ -59,10 +63,10 @@ function MagicComposerInstructionsField({
   return (
     <div className="space-y-2 px-4 pb-3">
       <Textarea
-        aria-label={gt`Routing instructions`}
+        aria-label={label}
         rows={4}
         maxLength={MAGIC_COMPOSER_INSTRUCTIONS_MAX_CHARS}
-        placeholder={gt`Optional guidance for the Decision Engine, e.g. "Keep quick questions in the same thread. Split independent features or bug fixes into separate threads."`}
+        placeholder={placeholder}
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
       />
@@ -191,6 +195,8 @@ export function MagicComposerSettings() {
 
   const minPercent = Math.round(mc.minConfidence * 100);
   const defaultMinPercent = Math.round(DEFAULT_MAGIC_COMPOSER_SETTINGS.minConfidence * 100);
+  const autoPercent = Math.round(mc.autoConfidence * 100);
+  const defaultAutoPercent = Math.round(DEFAULT_MAGIC_COMPOSER_SETTINGS.autoConfidence * 100);
 
   return (
     <SettingsPageContainer>
@@ -266,14 +272,83 @@ export function MagicComposerSettings() {
         <SettingsRow
           serverScoped
           settingKeys={["magicComposer"]}
+          {...searchableSetting("magic-composer-auto-confidence")}
+          description={gt`At or above this confidence, routing runs on its own with a few seconds to undo. Below it, you confirm first.`}
+          resetAction={
+            autoPercent !== defaultAutoPercent ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset automatic routing confidence to default`}
+                onClick={() =>
+                  updateMc({ autoConfidence: DEFAULT_MAGIC_COMPOSER_SETTINGS.autoConfidence })
+                }
+              />
+            ) : null
+          }
+          control={
+            <NumberField
+              min={50}
+              max={99}
+              step={1}
+              format={NO_GROUPING}
+              value={autoPercent}
+              onValueCommitted={(next) => {
+                if (typeof next !== "number" || !Number.isFinite(next)) return;
+                updateMc({ autoConfidence: Math.min(99, Math.max(50, Math.round(next))) / 100 });
+              }}
+            >
+              <NumberFieldGroup className="w-20">
+                <NumberFieldInput
+                  aria-label={gt`Automatic routing confidence (%)`}
+                  onKeyDown={commitNumberFieldOnEnter}
+                />
+              </NumberFieldGroup>
+            </NumberField>
+          }
+        />
+
+        <SettingsRow
+          serverScoped
+          settingKeys={["magicComposer"]}
           {...searchableSetting("magic-composer-instructions")}
           description={gt`Custom guidance passed to the Decision Engine for both split checks and draft fill.`}
         />
         <MagicComposerInstructionsField
+          label={gt`Routing instructions`}
+          placeholder={gt`Optional guidance for the Decision Engine, e.g. "Keep quick questions in the same thread. Split independent features or bug fixes into separate threads."`}
           value={mc.instructions}
           onSave={(next) => updateMc({ instructions: next })}
         />
+
+        <SettingsRow
+          serverScoped
+          settingKeys={["magicComposer"]}
+          {...searchableSetting("magic-composer-project-instructions")}
+          description={gt`Which project owns which kind of work.`}
+        />
+        <MagicComposerInstructionsField
+          label={gt`Project instructions`}
+          placeholder={gt`e.g. "Bugs in T3 Code itself go to the T3 project, even when found while working on another project."`}
+          value={mc.projectInstructions}
+          onSave={(next) => updateMc({ projectInstructions: next })}
+        />
+
+        <SettingsRow
+          serverScoped
+          settingKeys={["magicComposer"]}
+          {...searchableSetting("magic-composer-model-instructions")}
+          description={gt`How to pick a model and effort for a new thread.`}
+        />
+        <MagicComposerInstructionsField
+          label={gt`Model instructions`}
+          placeholder={gt`e.g. "Implementation and debugging go to a strong coding model at medium effort."`}
+          value={mc.modelInstructions}
+          onSave={(next) => updateMc({ modelInstructions: next })}
+        />
       </SettingsSection>
+
+      {environmentId !== null ? (
+        <MagicComposerRoutingSettings environmentId={environmentId} mc={mc} updateMc={updateMc} />
+      ) : null}
 
       {environmentId !== null ? <TryItSection environmentId={environmentId} /> : null}
     </SettingsPageContainer>

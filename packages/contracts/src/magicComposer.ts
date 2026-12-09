@@ -1,27 +1,86 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
-import { ProjectId, ThreadId } from "./baseSchemas.ts";
+import { ProjectId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
+import { ProviderInstanceId } from "./providerInstance.ts";
 
 export const MAGIC_COMPOSER_INSTRUCTIONS_MAX_CHARS = 4_000;
+export const MAGIC_COMPOSER_NOTE_MAX_CHARS = 600;
+export const MAGIC_COMPOSER_MAX_ROTATION_ENTRIES = 64;
+export const MAGIC_COMPOSER_MAX_SYSTEM_PROJECTS = 8;
+
+/** `ultra` and `ultracode` are run modes that cost far more than a reasoning level, so they are opt-in. */
+export const MAGIC_COMPOSER_EFFORT_LEVELS = [
+  "none",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+  "ultra",
+  "ultracode",
+] as const;
+const DEFAULT_MAGIC_COMPOSER_EFFORTS: ReadonlyArray<string> = [
+  "none",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+];
+
+const Instructions = Schema.String.check(Schema.isMaxLength(MAGIC_COMPOSER_INSTRUCTIONS_MAX_CHARS));
+const Confidence = Schema.Finite.check(
+  Schema.isGreaterThanOrEqualTo(0.5),
+  Schema.isLessThanOrEqualTo(0.99),
+);
+
+export const MagicComposerRotationEntry = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  model: TrimmedNonEmptyString,
+  /** The user's "when to use this model" note, sent to the Decision Engine. */
+  note: Schema.String.check(Schema.isMaxLength(MAGIC_COMPOSER_NOTE_MAX_CHARS)),
+  /** Used when the model offers no effort choice within `allowedEfforts`. */
+  effort: Schema.NullOr(TrimmedNonEmptyString),
+});
+export type MagicComposerRotationEntry = typeof MagicComposerRotationEntry.Type;
+
+const ModelRotation = Schema.Array(MagicComposerRotationEntry).check(
+  Schema.isMaxLength(MAGIC_COMPOSER_MAX_ROTATION_ENTRIES),
+);
+const SystemProjectIds = Schema.Array(ProjectId).check(
+  Schema.isMaxLength(MAGIC_COMPOSER_MAX_SYSTEM_PROJECTS),
+);
+const AllowedEfforts = Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(16));
 
 export const DEFAULT_MAGIC_COMPOSER_SETTINGS = {
   enabled: false,
   newThreadEnabled: false,
   minConfidence: 0.7,
+  autoConfidence: 0.85,
   instructions: "",
-} as const;
+  projectInstructions: "",
+  modelInstructions: "",
+  systemProjectIds: [] as ReadonlyArray<ProjectId>,
+  modelRotation: [] as ReadonlyArray<MagicComposerRotationEntry>,
+  allowedEfforts: DEFAULT_MAGIC_COMPOSER_EFFORTS,
+};
 
 const MagicComposerSettingsFields = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   newThreadEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  minConfidence: Schema.Finite.check(
-    Schema.isGreaterThanOrEqualTo(0.5),
-    Schema.isLessThanOrEqualTo(0.95),
-  ).pipe(Schema.withDecodingDefault(Effect.succeed(0.7))),
-  instructions: Schema.String.check(Schema.isMaxLength(MAGIC_COMPOSER_INSTRUCTIONS_MAX_CHARS)).pipe(
-    Schema.withDecodingDefault(Effect.succeed("")),
+  minConfidence: Confidence.pipe(Schema.withDecodingDefault(Effect.succeed(0.7))),
+  /** At or above this, a routing plan runs on its own behind an undo chip. */
+  autoConfidence: Confidence.pipe(Schema.withDecodingDefault(Effect.succeed(0.85))),
+  instructions: Instructions.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  projectInstructions: Instructions.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  modelInstructions: Instructions.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  /** Projects any thread may hand work to, such as T3 Code itself for bugs found while working elsewhere. */
+  systemProjectIds: SystemProjectIds.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  modelRotation: ModelRotation.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  allowedEfforts: AllowedEfforts.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_MAGIC_COMPOSER_EFFORTS)),
   ),
 });
 
@@ -30,7 +89,13 @@ const MagicComposerSettingsInput = Schema.Struct({
   newThreadEnabled: Schema.optional(Schema.Boolean),
   splitMode: Schema.optional(Schema.String),
   minConfidence: Schema.optional(Schema.Finite),
+  autoConfidence: Schema.optional(Schema.Finite),
   instructions: Schema.optional(Schema.String),
+  projectInstructions: Schema.optional(Schema.String),
+  modelInstructions: Schema.optional(Schema.String),
+  systemProjectIds: Schema.optional(Schema.Array(Schema.String)),
+  modelRotation: Schema.optional(Schema.toEncoded(ModelRotation)),
+  allowedEfforts: Schema.optional(Schema.Array(Schema.String)),
 });
 
 // Decode into the defaulted struct (not `Schema.toType(...)`) so sparse writes
@@ -52,14 +117,27 @@ export type MagicComposerSettings = typeof MagicComposerSettings.Type;
 export const MagicComposerSettingsPatch = Schema.Struct({
   enabled: Schema.optionalKey(Schema.Boolean),
   newThreadEnabled: Schema.optionalKey(Schema.Boolean),
-  minConfidence: Schema.optionalKey(
-    Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0.5), Schema.isLessThanOrEqualTo(0.95)),
-  ),
-  instructions: Schema.optionalKey(
-    Schema.String.check(Schema.isMaxLength(MAGIC_COMPOSER_INSTRUCTIONS_MAX_CHARS)),
-  ),
+  minConfidence: Schema.optionalKey(Confidence),
+  autoConfidence: Schema.optionalKey(Confidence),
+  instructions: Schema.optionalKey(Instructions),
+  projectInstructions: Schema.optionalKey(Instructions),
+  modelInstructions: Schema.optionalKey(Instructions),
+  systemProjectIds: Schema.optionalKey(SystemProjectIds),
+  modelRotation: Schema.optionalKey(ModelRotation),
+  allowedEfforts: Schema.optionalKey(AllowedEfforts),
 });
 export type MagicComposerSettingsPatch = typeof MagicComposerSettingsPatch.Type;
+
+export const MagicComposerImportBbResult = Schema.Struct({
+  imported: Schema.Struct({
+    rotation: Schema.Number,
+    instructions: Schema.Number,
+    systemProject: Schema.Boolean,
+  }),
+  /** BB rotation rows whose provider or model has no match on this environment. */
+  skipped: Schema.Array(Schema.String),
+});
+export type MagicComposerImportBbResult = typeof MagicComposerImportBbResult.Type;
 
 export const MagicComposerEnvMode = Schema.Literals(["local", "worktree"]);
 export type MagicComposerEnvMode = typeof MagicComposerEnvMode.Type;

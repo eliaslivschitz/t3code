@@ -197,6 +197,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.pullRequestsLabelCandidates]: AuthOrchestrationReadScope,
   [WS_METHODS.topGitGraph]: AuthOrchestrationReadScope,
   [WS_METHODS.magicComposerAssess]: AuthOrchestrationOperateScope,
+  [WS_METHODS.magicComposerImportBb]: AuthSettingsWriteScope,
   [WS_METHODS.sourceControlLookupRepository]: AuthOrchestrationReadScope,
   [WS_METHODS.sourceControlAppAccess]: AuthOrchestrationReadScope,
   [WS_METHODS.sourceControlStarred]: AuthOrchestrationReadScope,

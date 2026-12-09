@@ -235,5 +235,9 @@ export function createMagicComposerEnvironmentAtoms<R, E>(
       label: "environment-data:magic-composer:assess",
       tag: WS_METHODS.magicComposerAssess,
     }),
+    importBb: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:magic-composer:import-bb",
+      tag: WS_METHODS.magicComposerImportBb,
+    }),
   };
 }
