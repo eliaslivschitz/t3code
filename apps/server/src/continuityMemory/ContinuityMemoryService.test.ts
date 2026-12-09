@@ -1,5 +1,6 @@
 import { it } from "@effect/vitest";
 import { CommandId, MessageId, ProjectId, ServerSettings, ThreadId } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -461,6 +462,46 @@ describe("ContinuityMemoryService (Phases 1-2 acceptance)", () => {
       yield* mem.syncPending();
       expect(uploaded).toHaveLength(1);
     }).pipe(Effect.provide(makeHarness({ enabled: true, adapters: [honcho] })));
+  });
+
+  it.live("runs a forget enqueued while a sync pass is uploading", () => {
+    const forgotRemoteIds: Array<string | null> = [];
+    return Effect.gen(function* () {
+      const uploading = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const forgotten = yield* Deferred.make<void>();
+      const honcho: MemoryBackendAdapter.MemoryBackendAdapter = {
+        backend: "honcho",
+        recall: () => Effect.succeed([]),
+        upsert: (item) =>
+          Deferred.succeed(uploading, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.as({ remoteId: `honcho:${item.id}` }),
+          ),
+        forget: (_item, remoteId) =>
+          Effect.sync(() => forgotRemoteIds.push(remoteId)).pipe(
+            Effect.andThen(Deferred.succeed(forgotten, undefined)),
+          ),
+      };
+      yield* Effect.gen(function* () {
+        yield* runMigrations();
+        const mem = yield* ContinuityMemoryService.ContinuityMemoryService;
+        const saved = yield* mem.remember({
+          text: "a note taken back mid-upload",
+          kind: "note",
+          originRef: "t3:mcp:thr_midsync",
+          projectId: null,
+        });
+        yield* Deferred.await(uploading);
+        yield* mem.forget({ idOrSourceRef: saved.id });
+        // Let the forget's sync trigger run while the first pass still holds the upload.
+        yield* Effect.yieldNow;
+        yield* Deferred.succeed(release, undefined);
+
+        yield* Deferred.await(forgotten).pipe(Effect.timeout("2 seconds"));
+        expect(forgotRemoteIds).toEqual([`honcho:${saved.id}`]);
+      }).pipe(Effect.provide(makeHarness({ enabled: true, adapters: [honcho] })));
+    });
   });
 
   it.effect("forgets the last synced version when a newer one never synced", () => {

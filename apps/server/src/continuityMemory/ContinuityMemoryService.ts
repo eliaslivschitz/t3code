@@ -223,7 +223,8 @@ export const makeLayer = (
         >(),
       );
       const extractionsSettled = yield* SubscriptionRef.make(0);
-      const syncRunning = yield* Ref.make(false);
+      // "rerun" records a trigger that arrived mid-pass; nothing else would wake the sync for it.
+      const syncState = yield* Ref.make<"idle" | "running" | "rerun">("idle");
 
       const clearRecallCache = Ref.set(recallCacheRef, new Map());
 
@@ -464,13 +465,14 @@ export const makeLayer = (
         "ContinuityMemoryService.syncPending",
       )(function* () {
         if (Option.isNone(adaptersOpt) || adaptersOpt.value.all.length === 0) return;
-        const currentSettings = yield* readSettings;
-        if (currentSettings?.enableContinuityMemory !== true) return;
-        const acquired = yield* Ref.modify(syncRunning, (running) =>
-          running ? [false, true] : [true, true],
+        if (!(yield* isEnabled)) return;
+        const acquired = yield* Ref.modify(syncState, (state) =>
+          state === "idle" ? [true, "running" as const] : [false, "rerun" as const],
         );
         if (!acquired) return;
-        yield* Effect.gen(function* () {
+        const syncPass = Effect.gen(function* () {
+          const currentSettings = yield* readSettings;
+          if (currentSettings?.enableContinuityMemory !== true) return;
           const ts = yield* nowIso;
           const due = yield* sql<SyncRow>`
             SELECT
@@ -515,7 +517,14 @@ export const makeLayer = (
             (rows) => Effect.forEach(rows, syncOneRow, { discard: true }),
             { concurrency: "unbounded", discard: true },
           );
-        }).pipe(Effect.ensuring(Ref.set(syncRunning, false)));
+        });
+        const finishPass = Ref.modify(syncState, (state) =>
+          state === "rerun" ? [true, "running" as const] : [false, "idle" as const],
+        );
+        yield* Effect.gen(function* () {
+          do yield* syncPass;
+          while (yield* finishPass);
+        }).pipe(Effect.onError(() => Ref.set(syncState, "idle")));
       });
 
       const triggerBackgroundSync = syncPending().pipe(
