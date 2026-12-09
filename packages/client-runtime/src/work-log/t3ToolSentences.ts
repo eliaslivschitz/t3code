@@ -1940,4 +1940,89 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
         )}`,
     },
   ],
+  [
+    "Manage\nManaging\nManaged\ntasks",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Managing tasks",
+            completed: "Managed tasks",
+            failed: "Failed to manage tasks",
+            declined: "Declined to manage tasks",
+            stopped: "Stopped managing tasks",
+            other: "Managing tasks",
+          },
+        )}`,
+    },
+  ],
+  [
+    "List\nListing\nListed\ntasks",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Listing tasks",
+            completed: "Listed tasks",
+            failed: "Failed to list tasks",
+            declined: "Declined to list tasks",
+            stopped: "Stopped listing tasks",
+            other: "Listing tasks",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Read\nReading\nRead\na task",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Reading a task",
+            completed: "Read a task",
+            failed: "Failed to read a task",
+            declined: "Declined to read a task",
+            stopped: "Stopped reading a task",
+            other: "Reading a task",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Create\nCreating\nCreated\na task",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Creating a task",
+            completed: "Created a task",
+            failed: "Failed to create a task",
+            declined: "Declined to create a task",
+            stopped: "Stopped creating a task",
+            other: "Creating a task",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Update\nUpdating\nUpdated\na task",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Updating a task",
+            completed: "Updated a task",
+            failed: "Failed to update a task",
+            declined: "Declined to update a task",
+            stopped: "Stopped updating a task",
+            other: "Updating a task",
+          },
+        )}`,
+    },
+  ],
 ]);

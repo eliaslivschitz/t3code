@@ -75,6 +75,7 @@ export * from "./usage.ts";
 export * from "./projectDashboard.ts";
 export * from "./whatsapp.ts";
 export * from "./scheduledTask.ts";
+export * from "./workItem.ts";
 export * from "./milestones.ts";
 export * from "./workflow.ts";
 export * from "./worktreeMcp.ts";

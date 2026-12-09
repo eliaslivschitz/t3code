@@ -73,6 +73,7 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
+import * as WorkItemService from "../workItems/WorkItemService.ts";
 
 export const layerEventInfrastructure = Layer.mergeAll(
   OrchestrationEventStore.layer,
@@ -124,6 +125,7 @@ export const layerProjectService = ProjectService.layer.pipe(
       layerEventSink,
       IdAllocator.layer,
       layerLegacyV1ThreadImporterProvided,
+      WorkItemService.layer,
     ),
   ),
 );
@@ -376,6 +378,7 @@ const layerThreadWorkspaceServiceProvided = ThreadWorkspaceService.layer.pipe(
       layerManagedProjectFoldersProvided,
       layerThreadManagementProvided,
       layerScheduledTaskProvided,
+      WorkItemService.layer,
     ).pipe(Layer.provideMerge(layerProjectService)),
   ),
 );
@@ -470,6 +473,8 @@ export const layerProduction = Layer.mergeAll(
   layerThreadLaunchProvided,
   layerThreadImportProvided,
   layerScheduledTaskProvided,
+  // Same layer reference provided to layerProjectService and ResourceCleanupService so one PubSub is shared.
+  WorkItemService.layer,
   layerWorkflowsProvided,
   layerThreadWorkspaceServiceProvided,
   layerProjectTopicsProvided,
@@ -492,7 +497,11 @@ export const layerProduction = Layer.mergeAll(
   layerAgentSessionImporterProvided,
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),
 ).pipe(
-  Layer.provide(ResourceCleanupService.layer.pipe(Layer.provide(layerScheduledTaskProvided))),
+  Layer.provide(
+    ResourceCleanupService.layer.pipe(
+      Layer.provide(Layer.merge(layerScheduledTaskProvided, WorkItemService.layer)),
+    ),
+  ),
   Layer.provideMerge(layerProjectService),
   Layer.provide(Scheduler.layer),
   Layer.provideMerge(layerEventInfrastructure),

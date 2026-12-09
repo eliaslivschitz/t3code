@@ -2,7 +2,7 @@ import { expect } from "e2e";
 
 import { test, WEB } from "./t3.ts";
 
-test("Agent tasks follows the German language setting", WEB, async ({ t3, app, screen }) => {
+test("Agent plan follows the German language setting", WEB, async ({ t3, app, screen }) => {
   await t3.project("demo");
   await t3.open("/settings/general");
   await screen.getByLabel("Language", { exact: true }).tap({ timeout: 120_000 });
@@ -14,8 +14,8 @@ test("Agent tasks follows the German language setting", WEB, async ({ t3, app, s
   await screen.getByText("In Thread-Details anzeigen", { exact: true }).waitFor();
 
   await app.screenshot("german-thread-details-options");
-  await expect(screen.getByRole("menuitemcheckbox", "Agent tasks", { exact: true })).toHaveCount(0);
+  await expect(screen.getByRole("menuitemcheckbox", "Agent plan", { exact: true })).toHaveCount(0);
   await expect(
-    screen.getByRole("menuitemcheckbox", "Aufgaben des Agenten", { exact: true }),
+    screen.getByRole("menuitemcheckbox", "Plan des Agenten", { exact: true }),
   ).toHaveCount(1);
 });

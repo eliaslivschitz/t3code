@@ -62,6 +62,11 @@ interface CompactToolOutput {
   guides?: Array<{ outcome: "started" | "running" | "failed" }>;
   checks?: Array<{ rerun: boolean }>;
   sentMessage?: string;
+  item?: {
+    id: string;
+    title?: string;
+    status?: "todo" | "in_progress" | "done" | "canceled";
+  };
 }
 
 function readResult(value: unknown, budget: ResultReadBudget, depth = 0): ResultEnvelope {
@@ -151,10 +156,12 @@ export function compactDynamicToolOutput(
   value: unknown,
   toolName?: string | null,
 ): CompactToolOutput | undefined {
-  const readsThread = resolveT3McpToolId(toolName) === "t3_thread_read";
+  const toolId = resolveT3McpToolId(toolName);
+  const readsThread = toolId === "t3_thread_read";
+  const isWorkItems = toolId === "t3_work_items";
   const budget: ResultReadBudget = {
-    // Thread-read pages can exceed the generic envelope budget before JSON escaping.
-    remainingBytes: readsThread ? 128 * 1024 : MAX_PARSED_BYTES,
+    // Thread-read pages and work-item details with long notes can exceed the generic envelope budget before compaction.
+    remainingBytes: readsThread || isWorkItems ? 128 * 1024 : MAX_PARSED_BYTES,
     remainingNodes: MAX_ENVELOPE_NODES,
     exceeded: false,
   };
@@ -208,6 +215,25 @@ export function compactDynamicToolOutput(
         }
       }
     }
+    if (isWorkItems && !result.failed && Predicate.isObject(data.item)) {
+      const workItemId = boundedId(data.item.id);
+      if (workItemId !== undefined) {
+        const rawTitle = typeof data.item.title === "string" ? data.item.title.trim() : "";
+        const title = rawTitle.length > 0 ? rawTitle.slice(0, 240) : undefined;
+        const status =
+          data.item.status === "todo" ||
+          data.item.status === "in_progress" ||
+          data.item.status === "done" ||
+          data.item.status === "canceled"
+            ? data.item.status
+            : undefined;
+        output.item = {
+          id: workItemId,
+          ...(title === undefined ? {} : { title }),
+          ...(status === undefined ? {} : { status }),
+        };
+      }
+    }
 
     if (Array.isArray(data.threads)) {
       let complete = data.threads.length <= MAX_THREADS;
@@ -254,6 +280,9 @@ export function compactDynamicToolOutput(
   if (oversized()) delete output[MCP_APP_OUTPUT_KEY];
   if (readsThread && output.thread && oversized()) {
     output.thread = { threadId: output.thread.threadId };
+  }
+  if (isWorkItems && output.item && oversized()) {
+    output.item = { id: output.item.id };
   }
   return Object.keys(output).length === 0 ? undefined : output;
 }

@@ -545,6 +545,20 @@ import {
   ScheduledTaskUpsertInput,
   ScheduledTaskMutationResult,
 } from "./scheduledTask.ts";
+import {
+  WorkItemCreateInput,
+  WorkItemDeleteInput,
+  WorkItemDeleteResult,
+  WorkItemRestoreInput,
+  WorkItemRestoreResult,
+  WorkItemError,
+  WorkItemFeedEvent,
+  WorkItemGetInput,
+  WorkItemGetResult,
+  WorkItemMutationResult,
+  WorkItemSubscribeInput,
+  WorkItemUpdateInput,
+} from "./workItem.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
 import {
@@ -774,6 +788,13 @@ export const WS_METHODS = {
   guestShareCreate: "guestShare.create",
   scheduledTasksListWebhookDeliveries: "scheduledTasks.listWebhookDeliveries",
   scheduledTasksGetWebhookDelivery: "scheduledTasks.getWebhookDelivery",
+
+  workItemsSubscribe: "workItems.subscribe",
+  workItemsGet: "workItems.get",
+  workItemsCreate: "workItems.create",
+  workItemsUpdate: "workItems.update",
+  workItemsDelete: "workItems.delete",
+  workItemsRestore: "workItems.restore",
 
   cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
   cloudInstallRelayClient: "cloud.installRelayClient",
@@ -2912,6 +2933,43 @@ const WsScheduledTasksGetWebhookDeliveryRpc = Rpc.make(
   },
 );
 
+const WsWorkItemsSubscribeRpc = Rpc.make(WS_METHODS.workItemsSubscribe, {
+  payload: WorkItemSubscribeInput,
+  success: WorkItemFeedEvent,
+  error: Schema.Union([WorkItemError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsWorkItemsGetRpc = Rpc.make(WS_METHODS.workItemsGet, {
+  payload: WorkItemGetInput,
+  success: WorkItemGetResult,
+  error: Schema.Union([WorkItemError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkItemsCreateRpc = Rpc.make(WS_METHODS.workItemsCreate, {
+  payload: WorkItemCreateInput,
+  success: WorkItemMutationResult,
+  error: Schema.Union([WorkItemError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkItemsUpdateRpc = Rpc.make(WS_METHODS.workItemsUpdate, {
+  payload: WorkItemUpdateInput,
+  success: WorkItemMutationResult,
+  error: Schema.Union([WorkItemError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkItemsDeleteRpc = Rpc.make(WS_METHODS.workItemsDelete, {
+  payload: WorkItemDeleteInput,
+  success: WorkItemDeleteResult,
+  error: Schema.Union([WorkItemError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkItemsRestoreRpc = Rpc.make(WS_METHODS.workItemsRestore, {
+  payload: WorkItemRestoreInput,
+  success: WorkItemRestoreResult,
+  error: Schema.Union([WorkItemError, EnvironmentAuthorizationError]),
+});
+
 const WsSubscribeAuthAccessRpc = Rpc.make(WS_METHODS.subscribeAuthAccess, {
   payload: Schema.Struct({}),
   success: AuthAccessStreamEvent,
@@ -3071,6 +3129,12 @@ export const WsRpcGroup = RpcGroup.make(
   WsAgentFeedbackAnswerRequestRpc,
   WsScheduledTasksListWebhookDeliveriesRpc,
   WsScheduledTasksGetWebhookDeliveryRpc,
+  WsWorkItemsSubscribeRpc,
+  WsWorkItemsGetRpc,
+  WsWorkItemsCreateRpc,
+  WsWorkItemsUpdateRpc,
+  WsWorkItemsDeleteRpc,
+  WsWorkItemsRestoreRpc,
   WsServerReportClientActivityRpc,
   WsCloudGetRelayClientStatusRpc,
   WsCloudInstallRelayClientRpc,

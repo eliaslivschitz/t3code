@@ -474,6 +474,14 @@
   "a5d0450a81e31cfa": "Collez le secret",
   "5b9acf8a434c232e": "Enregistré de façon sécurisée et gardé privé",
   "383ec0d25615ca90": ["Utilisez une référence 1Password comme ", ["example"], "."],
+  "dbba514f107e555f": ["Tâche « ", ["title"], " » créée"],
+  "826fe4b88f935159": "Tâche marquée comme terminée",
+  "e0037a32176ae267": ["« ", ["title"], " » marquée comme terminée"],
+  "f23cb0096bf207f6": "Tâche annulée",
+  "af012246ad5f69c7": ["Tâche « ", ["title"], " » annulée"],
+  "ed358fef2aa0015c": "Tâche démarrée",
+  "3173ca8804361b1a": ["Tâche « ", ["title"], " » démarrée"],
+  "6a31aecdf69de2ce": ["Tâche « ", ["title"], " » mise à jour"],
   "449bdf8b5897d197": [
     [
       "count",
@@ -1661,6 +1669,98 @@
           ["count"],
           " fois"
         ]
+      }
+    ]
+  ],
+  "8efc3caa814b97e5": "Tâches consultées",
+  "f51625c3e5e4908c": "Tentative de consultation des tâches",
+  "7d3067619f17638d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tâches consultées ", ["count"], " fois"],
+        "other": ["Tâches consultées ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "57cfd7dfdc3469ab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de consultation des tâches (", ["count"], " fois)"],
+        "other": ["Tentative de consultation des tâches (", ["count"], " fois)"]
+      }
+    ]
+  ],
+  "0b22b5d69a0ea345": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tâche créée"],
+        "other": [["count"], " tâches créées"]
+      }
+    ]
+  ],
+  "d10c7b1a2761a58c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de création de ", ["count"], " tâche"],
+        "other": ["Tentative de création de ", ["count"], " tâches"]
+      }
+    ]
+  ],
+  "f759e9c5b945be79": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tâche terminée"],
+        "other": [["count"], " tâches terminées"]
+      }
+    ]
+  ],
+  "6326d8da7b929913": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de terminer ", ["count"], " tâche"],
+        "other": ["Tentative de terminer ", ["count"], " tâches"]
+      }
+    ]
+  ],
+  "05d901f1f4bf9d9b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tâche annulée"],
+        "other": [["count"], " tâches annulées"]
+      }
+    ]
+  ],
+  "7338a144e8995f20": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tâche mise à jour"],
+        "other": [["count"], " tâches mises à jour"]
+      }
+    ]
+  ],
+  "3aa73c678b78ea14": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de mise à jour de ", ["count"], " tâche"],
+        "other": ["Tentative de mise à jour de ", ["count"], " tâches"]
       }
     ]
   ],
@@ -5472,6 +5572,76 @@
         "inProgress": "Envoi d’un message",
         "other": "Envoi d’un message",
         "stopped": "Arrêt de l’envoi d’un message"
+      }
+    ]
+  ],
+  "0fea0c75c22c650d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Tâches gérées",
+        "declined": "Gestion des tâches refusée",
+        "failed": "Échec de la gestion des tâches",
+        "inProgress": "Gestion des tâches",
+        "other": "Gestion des tâches",
+        "stopped": "Gestion des tâches interrompue"
+      }
+    ]
+  ],
+  "45b6f686693606b8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Tâches listées",
+        "declined": "Listage des tâches refusé",
+        "failed": "Échec du listage des tâches",
+        "inProgress": "Listage des tâches",
+        "other": "Listage des tâches",
+        "stopped": "Listage des tâches interrompu"
+      }
+    ]
+  ],
+  "db282fec553bbade": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Tâche consultée",
+        "declined": "Lecture de la tâche refusée",
+        "failed": "Échec de la lecture de la tâche",
+        "inProgress": "Lecture d’une tâche",
+        "other": "Lecture d’une tâche",
+        "stopped": "Lecture d’une tâche interrompue"
+      }
+    ]
+  ],
+  "7560159da9ba3999": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Tâche créée",
+        "declined": "Création de la tâche refusée",
+        "failed": "Échec de la création de la tâche",
+        "inProgress": "Création d’une tâche",
+        "other": "Création d’une tâche",
+        "stopped": "Création d’une tâche interrompue"
+      }
+    ]
+  ],
+  "18fbd92dad228e15": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Tâche mise à jour",
+        "declined": "Mise à jour de la tâche refusée",
+        "failed": "Échec de la mise à jour de la tâche",
+        "inProgress": "Mise à jour d’une tâche",
+        "other": "Mise à jour d’une tâche",
+        "stopped": "Mise à jour d’une tâche interrompue"
       }
     ]
   ],
@@ -10614,7 +10784,7 @@
   "89b47ad6c14843e3": "Serveurs",
   "bc3eb65b3b8e1dd9": "Lignée",
   "f3867dc4375508d8": "Discussions annexes",
-  "ae019410a77801db": "Tâches de l’agent",
+  "d60ce1b8b2f07096": "Plan de l’agent",
   "f70dcd91536eb023": "Fenêtre de contexte",
   "8adb8d5bf0dd8021": "Charge de la machine",
   "65ffeb57c792abf4": "Lignée et discussions annexes",
@@ -10791,10 +10961,15 @@
   "1cbc8b5db51b4c77": "Fusionner",
   "9f6da3c4955bdd3a": "Non commencé",
   "8e87a705b94895b2": "En cours",
-  "923f23c203c37117": "Tâches",
   "4cfac1a091aae90a": "Tout est terminé",
-  "89ff0ce41685e2e8": ["Replier les tâches, ", ["done"], " sur ", ["total"], " terminées"],
-  "fded5ecafb4a8e2c": ["Déplier les tâches, ", ["done"], " sur ", ["total"], " terminées"],
+  "239bc0f794369a0c": ["Réduire le plan de l’agent, ", ["done"], " sur ", ["total"], " terminées"],
+  "cebe418937a589c9": [
+    "Développer le plan de l’agent, ",
+    ["done"],
+    " sur ",
+    ["total"],
+    " terminées"
+  ],
   "b00acc791a8e0a29": "En avance sur le rythme",
   "552e139c0166cffe": "Dans le rythme",
   "e9a32d3bc6c4b17d": "En dessous du rythme",

@@ -469,6 +469,14 @@
   "a5d0450a81e31cfa": "Cole o segredo",
   "5b9acf8a434c232e": "Salvo com segurança e mantido privado",
   "383ec0d25615ca90": ["Use uma referência do 1Password como ", ["example"], "."],
+  "dbba514f107e555f": ["Tarefa “", ["title"], "” criada"],
+  "826fe4b88f935159": "Tarefa marcada como concluída",
+  "e0037a32176ae267": ["“", ["title"], "” marcada como concluída"],
+  "f23cb0096bf207f6": "Tarefa cancelada",
+  "af012246ad5f69c7": ["Tarefa “", ["title"], "” cancelada"],
+  "ed358fef2aa0015c": "Tarefa iniciada",
+  "3173ca8804361b1a": ["Tarefa “", ["title"], "” iniciada"],
+  "6a31aecdf69de2ce": ["Tarefa “", ["title"], "” atualizada"],
   "449bdf8b5897d197": [
     [
       "count",
@@ -1648,6 +1656,98 @@
       {
         "one": ["Tentou atualizar as preferências do ambiente ", ["count"], " vez"],
         "other": ["Tentou atualizar as preferências do ambiente ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "8efc3caa814b97e5": "Tarefas verificadas",
+  "f51625c3e5e4908c": "Tentou verificar tarefas",
+  "7d3067619f17638d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tarefas verificadas ", ["count"], " vez"],
+        "other": ["Tarefas verificadas ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "57cfd7dfdc3469ab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou verificar tarefas ", ["count"], " vez"],
+        "other": ["Tentou verificar tarefas ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "0b22b5d69a0ea345": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Criou ", ["count"], " tarefa"],
+        "other": ["Criou ", ["count"], " tarefas"]
+      }
+    ]
+  ],
+  "d10c7b1a2761a58c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou criar ", ["count"], " tarefa"],
+        "other": ["Tentou criar ", ["count"], " tarefas"]
+      }
+    ]
+  ],
+  "f759e9c5b945be79": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Concluiu ", ["count"], " tarefa"],
+        "other": ["Concluiu ", ["count"], " tarefas"]
+      }
+    ]
+  ],
+  "6326d8da7b929913": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou concluir ", ["count"], " tarefa"],
+        "other": ["Tentou concluir ", ["count"], " tarefas"]
+      }
+    ]
+  ],
+  "05d901f1f4bf9d9b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Cancelou ", ["count"], " tarefa"],
+        "other": ["Cancelou ", ["count"], " tarefas"]
+      }
+    ]
+  ],
+  "7338a144e8995f20": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Atualizou ", ["count"], " tarefa"],
+        "other": ["Atualizou ", ["count"], " tarefas"]
+      }
+    ]
+  ],
+  "3aa73c678b78ea14": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou atualizar ", ["count"], " tarefa"],
+        "other": ["Tentou atualizar ", ["count"], " tarefas"]
       }
     ]
   ],
@@ -5449,6 +5549,76 @@
         "inProgress": "Enviando uma mensagem",
         "other": "Enviando uma mensagem",
         "stopped": "Parou de enviar uma mensagem"
+      }
+    ]
+  ],
+  "0fea0c75c22c650d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Tarefas gerenciadas",
+        "declined": "Recusou gerenciar tarefas",
+        "failed": "Falha ao gerenciar tarefas",
+        "inProgress": "Gerenciando tarefas",
+        "other": "Gerenciando tarefas",
+        "stopped": "Parou de gerenciar tarefas"
+      }
+    ]
+  ],
+  "45b6f686693606b8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Tarefas listadas",
+        "declined": "Recusou listar tarefas",
+        "failed": "Falha ao listar tarefas",
+        "inProgress": "Listando tarefas",
+        "other": "Listando tarefas",
+        "stopped": "Parou de listar tarefas"
+      }
+    ]
+  ],
+  "db282fec553bbade": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Tarefa lida",
+        "declined": "Recusou ler uma tarefa",
+        "failed": "Falha ao ler a tarefa",
+        "inProgress": "Lendo uma tarefa",
+        "other": "Lendo uma tarefa",
+        "stopped": "Parou de ler a tarefa"
+      }
+    ]
+  ],
+  "7560159da9ba3999": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Tarefa criada",
+        "declined": "Recusou criar uma tarefa",
+        "failed": "Falha ao criar a tarefa",
+        "inProgress": "Criando uma tarefa",
+        "other": "Criando uma tarefa",
+        "stopped": "Parou de criar a tarefa"
+      }
+    ]
+  ],
+  "18fbd92dad228e15": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Tarefa atualizada",
+        "declined": "Recusou atualizar uma tarefa",
+        "failed": "Falha ao atualizar a tarefa",
+        "inProgress": "Atualizando uma tarefa",
+        "other": "Atualizando uma tarefa",
+        "stopped": "Parou de atualizar a tarefa"
       }
     ]
   ],
@@ -10577,7 +10747,7 @@
   "89b47ad6c14843e3": "Servidores",
   "bc3eb65b3b8e1dd9": "Linhagem",
   "f3867dc4375508d8": "Chats paralelos",
-  "ae019410a77801db": "Tarefas do agente",
+  "d60ce1b8b2f07096": "Plano do agente",
   "f70dcd91536eb023": "Janela de contexto",
   "8adb8d5bf0dd8021": "Carga da máquina",
   "65ffeb57c792abf4": "Linhagem e conversas paralelas",
@@ -10754,10 +10924,9 @@
   "1cbc8b5db51b4c77": "Mesclar",
   "9f6da3c4955bdd3a": "Não iniciada",
   "8e87a705b94895b2": "Em andamento",
-  "923f23c203c37117": "Tarefas",
   "4cfac1a091aae90a": "Tudo concluído",
-  "89ff0ce41685e2e8": ["Recolher tarefas, ", ["done"], " de ", ["total"], " concluídas"],
-  "fded5ecafb4a8e2c": ["Expandir tarefas, ", ["done"], " de ", ["total"], " concluídas"],
+  "239bc0f794369a0c": ["Recolher plano do agente, ", ["done"], " de ", ["total"], " concluídas"],
+  "cebe418937a589c9": ["Expandir plano do agente, ", ["done"], " de ", ["total"], " concluídas"],
   "b00acc791a8e0a29": "Acima do ritmo",
   "552e139c0166cffe": "No ritmo",
   "e9a32d3bc6c4b17d": "Abaixo do ritmo",

@@ -27,10 +27,16 @@ export interface ListedTool {
   readonly inputSchema?: unknown;
 }
 
+export const SearchKeywords = Context.Reference<ReadonlyArray<string>>(
+  "t3/mcp/McpToolExposure/SearchKeywords",
+  { defaultValue: () => [] },
+);
+
 export interface SearchableTool {
   readonly name: string;
   readonly description: string;
   readonly inputSchema: unknown;
+  readonly keywords?: ReadonlyArray<string> | undefined;
   readonly isEnabled?: () => boolean;
 }
 
@@ -52,16 +58,25 @@ export class McpToolExposure extends Context.Service<
 >()("t3/mcp/McpToolExposure") {}
 
 const score = (
-  tool: Pick<SearchableTool, "name" | "description">,
+  tool: Pick<SearchableTool, "name" | "description" | "keywords">,
   terms: ReadonlyArray<string>,
+  query: string,
 ) => {
   const name = tool.name.toLowerCase();
   const description = tool.description.toLowerCase();
+  const keywords = (tool.keywords ?? []).map((keyword) => keyword.toLowerCase());
+  const normalizedQuery = query.toLowerCase();
   let total = 0;
   for (const term of terms) {
     if (term === name) total += 100;
+    else if (keywords.includes(term)) total += 4;
     else if (name.includes(term)) total += 3;
     else if (description.includes(term)) total += 1;
+  }
+  for (const keyword of keywords) {
+    if ((keyword.includes(" ") || keyword.includes("-")) && normalizedQuery.includes(keyword)) {
+      total += 6;
+    }
   }
   return total;
 };
@@ -108,7 +123,7 @@ export const make = (
             tool.name !== TOOL_CALL &&
             (tool.isEnabled === undefined || tool.isEnabled()),
         )
-        .map((tool) => ({ tool, score: score(tool, terms) }))
+        .map((tool) => ({ tool, score: score(tool, terms, query) }))
         .filter((match) => match.score > 0)
         .sort((a, b) => b.score - a.score)
         .slice(0, MAX_RESULTS)
