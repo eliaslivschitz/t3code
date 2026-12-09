@@ -21,6 +21,7 @@ export class DeliveryQueueError extends Schema.TaggedError<DeliveryQueueError>()
 
 const DeliveryState = Schema.Literals([
   "queued",
+  "queued_on_mailbox",
   "delivered",
   "installed",
   "ota_activated",
@@ -45,7 +46,9 @@ export const DeliveryItem = Schema.Struct({
   attempts: Schema.Int,
   lastError: Schema.optional(Schema.String),
   clientId: Schema.optional(Schema.String),
+  mailboxJobId: Schema.optional(Schema.String),
   queuedAt: Schema.NonEmptyString,
+  mailboxQueuedAt: Schema.optional(Schema.NonEmptyString),
   deliveredAt: Schema.optional(Schema.NonEmptyString),
   installedAt: Schema.optional(Schema.NonEmptyString),
   otaActivatedAt: Schema.optional(Schema.NonEmptyString),
@@ -69,9 +72,16 @@ const ConnectedAndroidDevice = Schema.Struct({
   clientId: Schema.String,
   deviceName: Schema.String,
   appVariant: Schema.String,
+  source: Schema.optional(Schema.String),
   capabilities: Schema.optional(Schema.Array(Schema.String)),
 });
 export type ConnectedAndroidDevice = typeof ConnectedAndroidDevice.Type;
+
+const MailboxQueuedPushResult = Schema.Struct({
+  queued: Schema.Literal(true),
+  jobId: Schema.optional(Schema.String),
+});
+const decodeMailboxQueuedPushResult = Schema.decodeUnknownOption(MailboxQueuedPushResult);
 
 const AndroidDevicesResult = Schema.Struct({
   devices: Schema.Array(ConnectedAndroidDevice),
@@ -282,26 +292,44 @@ function selectTargetDevice(
   return devices.find((d) => d.appVariant === "plus");
 }
 
+function isMailboxEligibleItem(item: DeliveryItem): boolean {
+  return item.kind === "ota" || item.variant === "plus";
+}
+
 const pushSingleItem = Effect.fn("pushSingleItem")(function* (
   bridge: AndroidBridgeClient,
   clientId: string,
   item: DeliveryItem,
 ) {
   if (item.kind === "ota") {
-    yield* bridge.pushFile({
+    const result = yield* bridge.pushFile({
       clientId,
       localPath: item.artifactPath,
       updateTarget: item.variant,
     });
-    return;
+    const mailboxQueued = decodeMailboxQueuedPushResult(result);
+    if (Option.isSome(mailboxQueued)) {
+      return {
+        status: "queued_on_mailbox" as const,
+        ...(mailboxQueued.value.jobId ? { mailboxJobId: mailboxQueued.value.jobId } : {}),
+      };
+    }
+    return { status: "delivered" as const };
   }
   if (item.variant === "plus") {
-    yield* bridge.pushFile({
+    const result = yield* bridge.pushFile({
       clientId,
       localPath: item.artifactPath,
       install: true,
     });
-    return;
+    const mailboxQueued = decodeMailboxQueuedPushResult(result);
+    if (Option.isSome(mailboxQueued)) {
+      return {
+        status: "queued_on_mailbox" as const,
+        ...(mailboxQueued.value.jobId ? { mailboxJobId: mailboxQueued.value.jobId } : {}),
+      };
+    }
+    return { status: "delivered" as const };
   }
   const shortSha = item.sourceSha.slice(0, 10);
   const vcPart = item.versionCode ? `-vc${item.versionCode}` : "";
@@ -320,6 +348,7 @@ const pushSingleItem = Effect.fn("pushSingleItem")(function* (
       sha256: item.artifactSha256,
     },
   });
+  return { status: "delivered" as const };
 });
 
 export const drainDeliveryQueue = Effect.fn("drainDeliveryQueue")(function* (options: {
@@ -345,7 +374,17 @@ export const drainDeliveryQueue = Effect.fn("drainDeliveryQueue")(function* (opt
       const devices = yield* options.bridge.listDevices.pipe(
         Effect.orElseSucceed(() => [] as ReadonlyArray<ConnectedAndroidDevice>),
       );
-      const target = selectTargetDevice(devices, options.preferredClientId);
+      const liveTarget = selectTargetDevice(
+        devices.filter((device) => device.source !== "mailbox"),
+        options.preferredClientId,
+      );
+      const mailboxTarget = liveTarget
+        ? undefined
+        : selectTargetDevice(
+            devices.filter((device) => device.source === "mailbox"),
+            options.preferredClientId,
+          );
+      const target = liveTarget ?? mailboxTarget;
       if (!target) {
         return {
           deviceConnected: false,
@@ -354,15 +393,22 @@ export const drainDeliveryQueue = Effect.fn("drainDeliveryQueue")(function* (opt
         };
       }
 
+      const mailboxOnly = liveTarget === undefined;
       const delivered: Array<string> = [];
+      const queuedOnMailbox: Array<string> = [];
       const updatedItems: Array<DeliveryItem> = [];
       for (const item of queue.items) {
         if (item.state !== "queued") {
           updatedItems.push(item);
           continue;
         }
+        // Two-step Lite APK delivery needs a live WebSocket for phonePath + installApk; leave queued while offline.
+        if (mailboxOnly && !isMailboxEligibleItem(item)) {
+          updatedItems.push(item);
+          continue;
+        }
         const outcome = yield* pushSingleItem(options.bridge, target.clientId, item).pipe(
-          Effect.as({ ok: true as const }),
+          Effect.map((result) => ({ ok: true as const, result })),
           Effect.catch((error) =>
             Effect.succeed({
               ok: false as const,
@@ -372,15 +418,32 @@ export const drainDeliveryQueue = Effect.fn("drainDeliveryQueue")(function* (opt
         );
         if (outcome.ok) {
           const now = DateTime.formatIso(yield* DateTime.now);
-          delivered.push(item.jobId);
-          updatedItems.push({
-            ...item,
-            state: "delivered",
-            attempts: item.attempts + 1,
-            clientId: target.clientId,
-            deliveredAt: now,
-            lastError: undefined,
-          });
+          if (mailboxOnly || outcome.result.status === "queued_on_mailbox") {
+            queuedOnMailbox.push(item.jobId);
+            const mailboxJobId =
+              outcome.result.status === "queued_on_mailbox"
+                ? outcome.result.mailboxJobId
+                : undefined;
+            updatedItems.push({
+              ...item,
+              state: "queued_on_mailbox",
+              attempts: item.attempts + 1,
+              clientId: target.clientId,
+              mailboxQueuedAt: now,
+              ...(mailboxJobId ? { mailboxJobId } : {}),
+              lastError: undefined,
+            });
+          } else {
+            delivered.push(item.jobId);
+            updatedItems.push({
+              ...item,
+              state: "delivered",
+              attempts: item.attempts + 1,
+              clientId: target.clientId,
+              deliveredAt: now,
+              lastError: undefined,
+            });
+          }
         } else {
           updatedItems.push({
             ...item,
@@ -391,7 +454,15 @@ export const drainDeliveryQueue = Effect.fn("drainDeliveryQueue")(function* (opt
       }
       yield* writeQueueFile(queuePath, { version: 1, items: updatedItems });
       const remaining = updatedItems.filter((item) => item.state === "queued").length;
-      return { deviceConnected: true, clientId: target.clientId, delivered, remaining };
+      const deviceConnected =
+        !mailboxOnly && (delivered.length > 0 || queuedOnMailbox.length === 0);
+      return {
+        deviceConnected,
+        clientId: target.clientId,
+        delivered,
+        ...(queuedOnMailbox.length > 0 ? { queuedOnMailbox } : {}),
+        remaining,
+      };
     }),
   );
 });

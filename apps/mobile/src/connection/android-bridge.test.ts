@@ -292,18 +292,26 @@ describe("mobile Android bridge", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.live("revokes when native mailbox status omits enabled", () =>
+  it.live("does not revoke when native mailbox status omits enabled", () =>
     Effect.gen(function* () {
       const environmentId = EnvironmentId.make("android-mailbox-missing-enabled");
       const entries = yield* SubscriptionRef.make(new Map([[environmentId, {}]]));
       const rpcCalls: Array<{ readonly envId: EnvironmentId; readonly call: unknown }> = [];
+      const enrolledResult = {
+        enrollmentId: "enr-missing-enabled",
+        mailboxToken: "tok-missing-enabled",
+        baseUrl: "https://host.t3.codes",
+        environmentId,
+        clientId: "t3plus-fold-missing-enabled",
+        expiresAt: "2027-01-01T00:00:00.000Z",
+      };
       getAndroidMailboxStatus.mockResolvedValue({ enrollments: [] });
       const registry = EnvironmentRegistry.EnvironmentRegistry.of({
         entries,
         followStream: () => Stream.concat(Stream.succeed({ _tag: "connected" }), Stream.never),
         run: (envId: EnvironmentId, call: unknown) => {
           rpcCalls.push({ envId, call });
-          return Effect.succeed({ revokedCount: 1 });
+          return Effect.succeed(enrolledResult);
         },
       } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
       const secureStorage = MobileSecureStorage.MobileSecureStorage.of({
@@ -322,16 +330,25 @@ describe("mobile Android bridge", () => {
 
       yield* Effect.promise(() =>
         vi.waitFor(() => {
-          expect(rpcCalls).toContainEqual({
-            envId: environmentId,
-            call: {
-              method: WS_METHODS.phoneBridgeMailboxRevoke,
-              payload: { clientId: "t3plus-fold-missing-enabled" },
-            },
-          });
+          expect(saveAndroidMailboxEnrollment).toHaveBeenCalledWith(enrolledResult);
         }),
       );
-      expect(saveAndroidMailboxEnrollment).not.toHaveBeenCalled();
+      expect(rpcCalls).not.toContainEqual({
+        envId: environmentId,
+        call: expect.objectContaining({
+          method: WS_METHODS.phoneBridgeMailboxRevoke,
+        }),
+      });
+      expect(rpcCalls).toContainEqual({
+        envId: environmentId,
+        call: {
+          method: WS_METHODS.phoneBridgeMailboxEnroll,
+          payload: expect.objectContaining({
+            clientId: "t3plus-fold-missing-enabled",
+            appVariant: "plus",
+          }),
+        },
+      });
     }).pipe(Effect.scoped),
   );
 });

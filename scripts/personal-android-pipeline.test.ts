@@ -432,6 +432,7 @@ it.live(
           clientId: "t3plus-fold8",
           deviceName: "samsung SM-F971B",
           appVariant: "plus",
+          source: "ws",
           capabilities: ["files", "installApk"],
         },
       ]);
@@ -449,5 +450,132 @@ it.live(
         .pipe(Effect.flip);
       expect(pushError).toBeInstanceOf(DeliveryQueueError);
       expect(pushError.message).toContain("Target Android device is offline");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "records queued_on_mailbox with deviceConnected:false for offline mailbox devices and { queued: true } push fallbacks",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const stateDir = yield* fs.makeTempDirectoryScoped();
+
+      yield* enqueueDeliveryItem(stateDir, {
+        jobId: `${SHA_1}:plus`,
+        sourceSha: SHA_1,
+        variant: "plus",
+        package: "com.t3tools.t3code",
+        kind: "ota",
+        artifactPath: "C:/artifacts/plus.t3update",
+        artifactSha256: ARTIFACT_SHA,
+        runtimeVersion: "rt-1",
+        updateCertificate: CERT_FP,
+        updateId: "upd-1",
+      });
+      yield* enqueueDeliveryItem(stateDir, {
+        jobId: `${SHA_1}:lite`,
+        sourceSha: SHA_1,
+        variant: "lite",
+        package: "local.t3.lite",
+        kind: "apk",
+        artifactPath: "C:/artifacts/lite.apk",
+        artifactSha256: ARTIFACT_SHA,
+        runtimeVersion: "rt-lite-1",
+        updateCertificate: CERT_FP,
+        versionCode: 24,
+      });
+
+      const actCalls: Array<unknown> = [];
+      const mailboxOnlyBridge: AndroidBridgeClient = {
+        listDevices: Effect.succeed([
+          {
+            clientId: "fold8-client",
+            deviceName: "Fold 8",
+            appVariant: "plus",
+            source: "mailbox",
+          },
+        ]),
+        pushFile: () => Effect.succeed({ queued: true, jobId: "mb-job-1" }),
+        act: (input) =>
+          Effect.sync(() => {
+            actCalls.push(input);
+            return { ok: true };
+          }),
+      };
+
+      const mailboxDrain = yield* drainDeliveryQueue({ stateDir, bridge: mailboxOnlyBridge });
+      expect(mailboxDrain).toEqual({
+        deviceConnected: false,
+        clientId: "fold8-client",
+        delivered: [],
+        queuedOnMailbox: [`${SHA_1}:plus`],
+        remaining: 1,
+      });
+      expect(actCalls).toHaveLength(0);
+
+      const afterMailboxDrain = yield* getDeliveryQueueStatus(stateDir);
+      expect(
+        afterMailboxDrain.items.map((item) => [item.jobId, item.state, item.mailboxJobId]),
+      ).toEqual([
+        [`${SHA_1}:plus`, "queued_on_mailbox", "mb-job-1"],
+        [`${SHA_1}:lite`, "queued", undefined],
+      ]);
+      expect(afterMailboxDrain.items[0]!.deliveredAt).toBeUndefined();
+
+      // Live WS device whose pushFile falls back to host mailbox ({ queued: true }) also records queued_on_mailbox.
+      const fallbackStateDir = yield* fs.makeTempDirectoryScoped();
+      yield* enqueueDeliveryItem(fallbackStateDir, {
+        jobId: `${SHA_2}:plus`,
+        sourceSha: SHA_2,
+        variant: "plus",
+        package: "com.t3tools.t3code",
+        kind: "apk",
+        artifactPath: "C:/artifacts/plus.apk",
+        artifactSha256: ARTIFACT_SHA,
+        runtimeVersion: "rt-2",
+        updateCertificate: CERT_FP,
+        versionCode: 43,
+      });
+      const fallbackBridge: AndroidBridgeClient = {
+        listDevices: Effect.succeed([
+          {
+            clientId: "fold8-client",
+            deviceName: "Fold 8",
+            appVariant: "plus",
+            source: "ws",
+          },
+        ]),
+        pushFile: () => Effect.succeed({ queued: true, jobId: "mb-job-2" }),
+        act: () => Effect.succeed({ ok: true }),
+      };
+
+      const fallbackDrain = yield* drainDeliveryQueue({
+        stateDir: fallbackStateDir,
+        bridge: fallbackBridge,
+      });
+      expect(fallbackDrain).toEqual({
+        deviceConnected: false,
+        clientId: "fold8-client",
+        delivered: [],
+        queuedOnMailbox: [`${SHA_2}:plus`],
+        remaining: 0,
+      });
+
+      const afterFallback = yield* getDeliveryQueueStatus(fallbackStateDir);
+      expect(afterFallback.items[0]).toMatchObject({
+        jobId: `${SHA_2}:plus`,
+        state: "queued_on_mailbox",
+        mailboxJobId: "mb-job-2",
+      });
+      expect(afterFallback.items[0]!.deliveredAt).toBeUndefined();
+
+      // Confirming installed from queued_on_mailbox still works cleanly.
+      yield* confirmDeliveryState({
+        stateDir: fallbackStateDir,
+        jobId: `${SHA_2}:plus`,
+        state: "installed",
+      });
+      const afterConfirm = yield* getDeliveryQueueStatus(fallbackStateDir);
+      expect(afterConfirm.items[0]!.state).toBe("installed");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
