@@ -91,7 +91,8 @@ function validStamp(raw: unknown): string | null {
 
 const aheadOf = (stamp: string, now: number) => Date.parse(stamp) > now + PROJECT_VISIT_SKEW_MS;
 
-function readRecord(storage: ProjectVisitStorage, key: string): ProjectVisitRecord {
+/** Stored stamps from the future, which older builds could write, read as none. */
+function readRecord(storage: ProjectVisitStorage, key: string, now: number): ProjectVisitRecord {
   let raw: string | null;
   try {
     raw = storage.getItem(key);
@@ -99,16 +100,19 @@ function readRecord(storage: ProjectVisitStorage, key: string): ProjectVisitReco
     return EMPTY_RECORD;
   }
   if (raw === null) return EMPTY_RECORD;
+  const stamp = (value: unknown) => {
+    const valid = validStamp(value);
+    return valid !== null && aheadOf(valid, now) ? null : valid;
+  };
   // Before the record held several values it was the bare stamp.
-  const bare = validStamp(raw);
-  if (bare) return { ...EMPTY_RECORD, seenAt: bare };
+  if (validStamp(raw)) return { ...EMPTY_RECORD, seenAt: stamp(raw) };
   try {
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== "object" || parsed === null) return EMPTY_RECORD;
     const leftAt = "leftAt" in parsed ? parsed.leftAt : null;
     return {
-      seenAt: "seenAt" in parsed ? validStamp(parsed.seenAt) : null,
-      baseline: "baseline" in parsed ? validStamp(parsed.baseline) : undefined,
+      seenAt: "seenAt" in parsed ? stamp(parsed.seenAt) : null,
+      baseline: "baseline" in parsed ? stamp(parsed.baseline) : undefined,
       leftAt: typeof leftAt === "number" && Number.isFinite(leftAt) ? leftAt : null,
     };
   } catch {
@@ -136,7 +140,7 @@ export function beginProjectVisit(
   now: number,
 ): string | null {
   const key = PERSIST_PREFIX + projectKey;
-  const record = readRecord(persistent, key);
+  const record = readRecord(persistent, key, now);
   const hop =
     record.leftAt !== null && now >= record.leftAt && now - record.leftAt < PROJECT_VISIT_HOP_MS;
   if (hop && record.baseline !== undefined) return record.baseline;
@@ -158,11 +162,9 @@ export function recordProjectVisit(
   const stamp = validStamp(seenAt);
   if (!stamp || aheadOf(stamp, now)) return;
   const key = PERSIST_PREFIX + projectKey;
-  const previous = readRecord(persistent, key);
+  const previous = readRecord(persistent, key, now);
   const kept =
-    previous.seenAt !== null &&
-    !aheadOf(previous.seenAt, now) &&
-    Date.parse(previous.seenAt) > Date.parse(stamp)
+    previous.seenAt !== null && Date.parse(previous.seenAt) > Date.parse(stamp)
       ? previous.seenAt
       : stamp;
   writeRecord(persistent, key, { seenAt: kept, baseline: previous.baseline, leftAt: now });
