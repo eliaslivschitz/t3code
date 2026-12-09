@@ -1,12 +1,16 @@
 import type {
   CommandId,
+  ContinuityMemoryDiagnosticEvent,
+  ContinuityMemoryDiagnostics,
   MessageId,
   OrchestrationV2AppThread,
   ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
+import { resolveContinuityMemoryExtractionModelSelection } from "@t3tools/shared/serverSettings";
 import type { ProviderAdapterV2AppContextEntry } from "@t3tools/provider-core/server/appContextPrompt";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -41,8 +45,15 @@ import {
 
 const CONTINUITY_APP_CONTEXT_KEY = "t3_memory";
 const EXTRACTION_WAIT_TIMEOUT_MS = 2_000;
-const BACKEND_RECALL_TIMEOUT_MS = 1_000;
+const BACKEND_RECALL_TIMEOUT_MS = 4_500;
+const BACKEND_RECALL_COOLDOWN_MS = 60_000;
+const RECALL_CACHE_TTL_MS = 30_000;
+const MAX_RECALL_CACHE_ENTRIES = 32;
 const MAX_SYNC_ATTEMPTS = 10;
+const MAX_DIAGNOSTIC_EVENTS = 25;
+const MAX_DIAGNOSTIC_ACTIVE_ITEMS = 12;
+const MAX_LOCAL_ITEMS_PER_TURN = 500;
+const SAFE_MEMORY_ID_PREFIX_RE = /^mem_[0-9a-f-]{4,}$/i;
 
 export type MemoryTurnStatus = "injected" | "no_match" | "partial_failure" | "disabled";
 
@@ -78,11 +89,19 @@ export interface ContinuityMemoryStatus {
 export class ContinuityMemoryError extends Schema.TaggedError<ContinuityMemoryError>()(
   "ContinuityMemoryError",
   {
-    code: Schema.Literals(["invalid_input", "not_found", "storage_error", "extraction_error"]),
+    code: Schema.Literals([
+      "invalid_input",
+      "disabled",
+      "not_found",
+      "storage_error",
+      "extraction_error",
+    ]),
     message: Schema.String,
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}
+
+const isContinuityMemoryError = Schema.is(ContinuityMemoryError);
 
 export interface ContinuityMemoryServiceShape {
   readonly contextForTurn: (input: {
@@ -111,6 +130,7 @@ export interface ContinuityMemoryServiceShape {
   readonly status: (
     threadId: ThreadId | null,
   ) => Effect.Effect<ContinuityMemoryStatus, ContinuityMemoryError>;
+  readonly diagnostics: () => Effect.Effect<ContinuityMemoryDiagnostics, ContinuityMemoryError>;
   readonly extract: (input: {
     readonly threadId: ThreadId;
     readonly messageId: MessageId;
@@ -170,6 +190,8 @@ const mapRow = (row: MemoryItemRow): LocalMemoryItem => ({
 export interface ContinuityMemoryOptions {
   readonly extractionWaitTimeoutMs?: number | undefined;
   readonly backendRecallTimeoutMs?: number | undefined;
+  readonly backendRecallCooldownMs?: number | undefined;
+  readonly recallCacheTtlMs?: number | undefined;
 }
 
 export const makeLayer = (
@@ -187,22 +209,52 @@ export const makeLayer = (
 
       const extractionWaitMs = options.extractionWaitTimeoutMs ?? EXTRACTION_WAIT_TIMEOUT_MS;
       const recallTimeoutMs = options.backendRecallTimeoutMs ?? BACKEND_RECALL_TIMEOUT_MS;
+      const recallCooldownMs = options.backendRecallCooldownMs ?? BACKEND_RECALL_COOLDOWN_MS;
+      const recallCacheTtlMs = options.recallCacheTtlMs ?? RECALL_CACHE_TTL_MS;
 
       const lastTurnByThread = yield* Ref.make(
         new Map<ThreadId, NonNullable<ContinuityMemoryStatus["lastTurn"]>>(),
       );
+      const recentEventsRef = yield* Ref.make<ReadonlyArray<ContinuityMemoryDiagnosticEvent>>([]);
+      const backendCooldownUntilRef = yield* Ref.make(new Map<MemoryBackendId, number>());
+      const recallCacheRef = yield* Ref.make(
+        new Map<
+          string,
+          { readonly expiresAt: number; readonly candidates: ReadonlyArray<RecallCandidate> }
+        >(),
+      );
       const extractionsSettled = yield* SubscriptionRef.make(0);
       const syncRunning = yield* Ref.make(false);
 
+      const clearRecallCache = Ref.set(recallCacheRef, new Map());
+
       const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
 
-      const isEnabled = Effect.gen(function* () {
-        if (Option.isNone(serverSettings)) return false;
-        const settings = yield* serverSettings.value.getSettings.pipe(
-          Effect.orElseSucceed(() => null),
-        );
-        return settings?.enableContinuityMemory === true;
+      const readSettings = Effect.gen(function* () {
+        if (Option.isNone(serverSettings)) return null;
+        return yield* serverSettings.value.getSettings.pipe(Effect.orElseSucceed(() => null));
       });
+
+      const isEnabled = Effect.map(readSettings, (s) => s?.enableContinuityMemory === true);
+
+      const isBackendEnabledInSettings = (
+        settings: Effect.Success<typeof readSettings>,
+        backend: MemoryBackendId,
+      ): boolean => {
+        const entry = settings?.mcpServers?.[backend];
+        if (entry === undefined) return true;
+        return entry.enabled === true || entry.onDemand === true;
+      };
+
+      const recordDiagnosticEvent = Effect.fn("ContinuityMemoryService.recordDiagnosticEvent")(
+        function* (event: Omit<ContinuityMemoryDiagnosticEvent, "id" | "at">) {
+          const id = `evt_${yield* randomUuidV4}`;
+          const at = yield* nowIso;
+          yield* Ref.update(recentEventsRef, (list) =>
+            [{ id, at, ...event }, ...list].slice(0, MAX_DIAGNOSTIC_EVENTS),
+          );
+        },
+      );
 
       const recordLastTurn = (
         threadId: ThreadId,
@@ -222,6 +274,7 @@ export const makeLayer = (
         SELECT id, source_ref, version, kind, text, text_key, project_id, status, created_at
         FROM memory_items
         ORDER BY created_at DESC
+        LIMIT ${MAX_LOCAL_ITEMS_PER_TURN}
       `.pipe(
         Effect.map((rows) => rows.map(mapRow)),
         Effect.mapError(
@@ -259,6 +312,23 @@ export const makeLayer = (
         if (Option.isNone(adaptersOpt)) return;
         const adapter = adaptersOpt.value.all.find((a) => a.backend === row.backend);
         if (adapter === undefined) return;
+        if (row.op === "upsert" && row.status === "forgotten") {
+          // Never upload an item that was forgotten before its initial sync ran.
+          yield* sql`
+            DELETE FROM memory_sync
+            WHERE item_id = ${row.item_id} AND backend = ${row.backend} AND op = 'upsert'
+          `.pipe(
+            Effect.tapError((cause) =>
+              Effect.logWarning("ContinuityMemory failed to drop forgotten pending upsert", {
+                itemId: row.item_id,
+                backend: row.backend,
+                cause,
+              }),
+            ),
+            Effect.ignore,
+          );
+          return;
+        }
         const item: LocalMemoryItem = {
           id: row.item_id,
           sourceRef: row.source_ref,
@@ -281,7 +351,16 @@ export const makeLayer = (
             FROM memory_sync
             WHERE item_id = ${row.supersedes_id} AND backend = 'lobu' AND op = 'upsert'
             LIMIT 1
-          `.pipe(Effect.orElseSucceed(() => []));
+          `.pipe(
+            Effect.tapError((cause) =>
+              Effect.logWarning("ContinuityMemory failed to read predecessor sync row", {
+                itemId: row.item_id,
+                supersedesId: row.supersedes_id,
+                cause,
+              }),
+            ),
+            Effect.orElseSucceed(() => []),
+          );
           const pred = predRows[0];
           if (pred !== undefined && pred.state === "pending") {
             // Defer until predecessor completes so supersedes_event_id stays ordered.
@@ -293,11 +372,25 @@ export const makeLayer = (
         let targetRemoteId: string | null = null;
         if (row.op === "forget") {
           const prev = yield* sql<{ readonly remote_id: string | null }>`
-            SELECT remote_id
-            FROM memory_sync
-            WHERE item_id = ${row.item_id} AND backend = ${row.backend} AND op = 'upsert' AND state = 'done'
+            SELECT ms.remote_id
+            FROM memory_sync ms
+            JOIN memory_items mi ON mi.id = ms.item_id
+            WHERE mi.source_ref = ${row.source_ref}
+              AND ms.backend = ${row.backend}
+              AND ms.op = 'upsert'
+              AND ms.state = 'done'
+            ORDER BY mi.version DESC
             LIMIT 1
-          `.pipe(Effect.orElseSucceed(() => []));
+          `.pipe(
+            Effect.tapError((cause) =>
+              Effect.logWarning("ContinuityMemory failed to read prior remote_id for forget", {
+                itemId: row.item_id,
+                backend: row.backend,
+                cause,
+              }),
+            ),
+            Effect.orElseSucceed(() => []),
+          );
           targetRemoteId = prev[0]?.remote_id ?? null;
         }
 
@@ -340,6 +433,8 @@ export const makeLayer = (
         "ContinuityMemoryService.syncPending",
       )(function* () {
         if (Option.isNone(adaptersOpt) || adaptersOpt.value.all.length === 0) return;
+        const currentSettings = yield* readSettings;
+        if (currentSettings?.enableContinuityMemory !== true) return;
         const acquired = yield* Ref.modify(syncRunning, (running) =>
           running ? [false, true] : [true, true],
         );
@@ -366,11 +461,19 @@ export const makeLayer = (
             WHERE ms.state = 'pending' AND ms.next_attempt_at <= ${ts}
             ORDER BY mi.created_at ASC, mi.version ASC
             LIMIT 32
-          `.pipe(Effect.orElseSucceed(() => []));
+          `.pipe(
+            Effect.tapError((cause) =>
+              Effect.logWarning("ContinuityMemory failed to query pending memory_sync rows", {
+                cause,
+              }),
+            ),
+            Effect.orElseSucceed(() => []),
+          );
           if (due.length === 0) return;
 
           const byBackend = new Map<MemoryBackendId, SyncRow[]>();
           for (const row of due) {
+            if (!isBackendEnabledInSettings(currentSettings, row.backend)) continue;
             const list = byBackend.get(row.backend) ?? [];
             list.push(row);
             byBackend.set(row.backend, list);
@@ -406,6 +509,12 @@ export const makeLayer = (
       const remember: ContinuityMemoryServiceShape["remember"] = Effect.fn(
         "ContinuityMemoryService.remember",
       )(function* (input) {
+        if (!(yield* isEnabled)) {
+          return yield* new ContinuityMemoryError({
+            code: "disabled",
+            message: "Continuity memory is disabled in Settings.",
+          });
+        }
         const cleaned = input.text.trim();
         if (cleaned.length === 0 || cleaned.length > 2_000) {
           return yield* new ContinuityMemoryError({
@@ -502,6 +611,7 @@ export const makeLayer = (
             ),
           );
 
+        yield* clearRecallCache;
         yield* triggerBackgroundSync;
         return saved;
       });
@@ -520,14 +630,33 @@ export const makeLayer = (
         const result = yield* sql
           .withTransaction(
             Effect.gen(function* () {
-              const found = yield* sql<MemoryItemRow>`
+              const exact = yield* sql<MemoryItemRow>`
                 SELECT id, source_ref, version, kind, text, text_key, project_id, status, created_at
                 FROM memory_items
-                WHERE id = ${key} OR source_ref = ${key} OR id LIKE ${`${key}%`}
+                WHERE id = ${key} OR source_ref = ${key}
                 ORDER BY version DESC
                 LIMIT 1
               `;
-              const row = found[0];
+              let row = exact[0];
+              if (row === undefined && SAFE_MEMORY_ID_PREFIX_RE.test(key)) {
+                // Allow unambiguous mem_<hex> prefixes (shown in injected memory tags) without LIKE wildcards.
+                const prefixed = yield* sql<MemoryItemRow>`
+                  SELECT id, source_ref, version, kind, text, text_key, project_id, status, created_at
+                  FROM memory_items
+                  WHERE instr(id, ${key}) = 1
+                  ORDER BY version DESC
+                  LIMIT 20
+                `;
+                const distinctSources = new Set(prefixed.map((candidate) => candidate.source_ref));
+                if (distinctSources.size > 1) {
+                  return yield* new ContinuityMemoryError({
+                    code: "invalid_input",
+                    message:
+                      "Ambiguous memory id prefix; provide the full memory id or source_ref.",
+                  });
+                }
+                row = prefixed[0];
+              }
               if (row === undefined) {
                 return { forgotten: false, sourceRef: null };
               }
@@ -536,22 +665,49 @@ export const makeLayer = (
                 SET status = 'forgotten'
                 WHERE source_ref = ${row.source_ref}
               `;
-              yield* enqueueSyncRows(row.id, "forget", ts);
+              // Cancel any unsent upserts for this lineage so forgotten text is never uploaded.
+              yield* sql`
+                DELETE FROM memory_sync
+                WHERE op = 'upsert'
+                  AND state = 'pending'
+                  AND item_id IN (
+                    SELECT id FROM memory_items WHERE source_ref = ${row.source_ref}
+                  )
+              `;
+              const syncedBackends = yield* sql<{ readonly backend: MemoryBackendId }>`
+                SELECT DISTINCT backend
+                FROM memory_sync
+                WHERE op = 'upsert'
+                  AND state = 'done'
+                  AND item_id IN (
+                    SELECT id FROM memory_items WHERE source_ref = ${row.source_ref}
+                  )
+              `;
+              for (const { backend } of syncedBackends) {
+                yield* sql`
+                  INSERT OR IGNORE INTO memory_sync (
+                    item_id, backend, op, state, attempts, remote_id, last_error, next_attempt_at, updated_at
+                  )
+                  VALUES (${row.id}, ${backend}, 'forget', 'pending', 0, NULL, NULL, ${ts}, ${ts})
+                `;
+              }
               return { forgotten: true, sourceRef: row.source_ref };
             }),
           )
           .pipe(
-            Effect.mapError(
-              (cause) =>
-                new ContinuityMemoryError({
-                  code: "storage_error",
-                  message: "Failed to forget memory item.",
-                  cause,
-                }),
+            Effect.mapError((cause) =>
+              isContinuityMemoryError(cause)
+                ? cause
+                : new ContinuityMemoryError({
+                    code: "storage_error",
+                    message: "Failed to forget memory item.",
+                    cause,
+                  }),
             ),
           );
 
         if (result.forgotten) {
+          yield* clearRecallCache;
           yield* triggerBackgroundSync;
         }
         return result;
@@ -607,7 +763,9 @@ export const makeLayer = (
       const contextForTurn: ContinuityMemoryServiceShape["contextForTurn"] = Effect.fn(
         "ContinuityMemoryService.contextForTurn",
       )(function* (input) {
-        const enabled = yield* isEnabled;
+        const startedAt = yield* Clock.currentTimeMillis;
+        const currentSettings = yield* readSettings;
+        const enabled = currentSettings?.enableContinuityMemory === true;
         if (!enabled) {
           const res: MemoryTurnContext = {
             status: "disabled",
@@ -670,7 +828,14 @@ export const makeLayer = (
         })();
         const currentProjectId = resolvedThread?.projectId ?? null;
 
-        const allLocal = yield* listAllLocalItems.pipe(Effect.orElseSucceed(() => []));
+        const allLocal = yield* listAllLocalItems.pipe(
+          Effect.tapError((cause) =>
+            Effect.logWarning("ContinuityMemory failed to read local memory_items on turn", {
+              cause,
+            }),
+          ),
+          Effect.orElseSucceed(() => []),
+        );
         const activeLocal = allLocal.filter((item) => item.status === "active");
         const queryTokens = tokenizeForMatch(queryText);
 
@@ -711,26 +876,99 @@ export const makeLayer = (
         }
 
         // Parallel equal-class recall from Honcho and Lobu with strict per-backend timeout.
-        const remoteAdapters = Option.isSome(adaptersOpt) ? adaptersOpt.value.all : [];
+        // Skip any backend explicitly turned off in settings so intentional off-state isn't reported as a failure.
+        const remoteAdapters = (Option.isSome(adaptersOpt) ? adaptersOpt.value.all : []).filter(
+          (adapter) => isBackendEnabledInSettings(currentSettings, adapter.backend),
+        );
         const failedBackends: MemoryBackendId[] = [];
+        const failureReasons: string[] = [];
         const remoteCandidates: RecallCandidate[] = [];
 
         if (remoteAdapters.length > 0 && queryText.length > 0) {
-          const results = yield* Effect.forEach(
-            remoteAdapters,
-            (adapter) =>
-              adapter.recall(queryText, 8).pipe(
-                Effect.timeoutOption(Duration.millis(recallTimeoutMs)),
-                Effect.result,
-                Effect.map((outcome) => ({ backend: adapter.backend, outcome })),
-              ),
-            { concurrency: "unbounded" },
-          );
-          for (const { backend, outcome } of results) {
-            if (outcome._tag === "Failure" || Option.isNone(outcome.success)) {
-              failedBackends.push(backend);
-            } else {
-              remoteCandidates.push(...outcome.success.value);
+          const recallNow = yield* Clock.currentTimeMillis;
+          const normalizedCacheQuery = normalizeMemoryTextKey(queryText).slice(0, 200);
+          const cooldownMap = yield* Ref.get(backendCooldownUntilRef);
+          const cacheMap = yield* Ref.get(recallCacheRef);
+          const adaptersToQuery: Array<MemoryBackendAdapter.MemoryBackendAdapter> = [];
+
+          for (const adapter of remoteAdapters) {
+            const cacheKey = `${adapter.backend}:${normalizedCacheQuery}`;
+            const cached = recallCacheTtlMs > 0 ? cacheMap.get(cacheKey) : undefined;
+            if (cached !== undefined && cached.expiresAt > recallNow) {
+              remoteCandidates.push(...cached.candidates);
+              continue;
+            }
+            const cooldownUntil =
+              recallCooldownMs > 0 ? cooldownMap.get(adapter.backend) : undefined;
+            if (cooldownUntil !== undefined && cooldownUntil > recallNow) {
+              const remainingSec = Math.max(1, Math.ceil((cooldownUntil - recallNow) / 1_000));
+              failedBackends.push(adapter.backend);
+              failureReasons.push(`${adapter.backend}: cooldown (${remainingSec}s)`);
+              continue;
+            }
+            adaptersToQuery.push(adapter);
+          }
+
+          if (adaptersToQuery.length > 0) {
+            const results = yield* Effect.forEach(
+              adaptersToQuery,
+              (adapter) =>
+                adapter.recall(queryText, 8).pipe(
+                  Effect.timeoutOption(Duration.millis(recallTimeoutMs)),
+                  Effect.result,
+                  Effect.map((outcome) => ({ backend: adapter.backend, outcome })),
+                ),
+              { concurrency: "unbounded" },
+            );
+            const finishedNow = yield* Clock.currentTimeMillis;
+            for (const { backend, outcome } of results) {
+              if (outcome._tag === "Failure") {
+                failedBackends.push(backend);
+                failureReasons.push(`${backend}: ${outcome.failure.message.slice(0, 120)}`);
+                if (recallCooldownMs > 0) {
+                  yield* Ref.update(backendCooldownUntilRef, (prev) => {
+                    const next = new Map(prev);
+                    next.set(backend, finishedNow + recallCooldownMs);
+                    return next;
+                  });
+                }
+              } else if (Option.isNone(outcome.success)) {
+                failedBackends.push(backend);
+                failureReasons.push(`${backend}: timeout (${recallTimeoutMs}ms)`);
+                if (recallCooldownMs > 0) {
+                  yield* Ref.update(backendCooldownUntilRef, (prev) => {
+                    const next = new Map(prev);
+                    next.set(backend, finishedNow + recallCooldownMs);
+                    return next;
+                  });
+                }
+              } else {
+                const candidates = outcome.success.value;
+                remoteCandidates.push(...candidates);
+                if (recallCooldownMs > 0) {
+                  yield* Ref.update(backendCooldownUntilRef, (prev) => {
+                    if (!prev.has(backend)) return prev;
+                    const next = new Map(prev);
+                    next.delete(backend);
+                    return next;
+                  });
+                }
+                if (recallCacheTtlMs > 0) {
+                  const cacheKey = `${backend}:${normalizedCacheQuery}`;
+                  yield* Ref.update(recallCacheRef, (prev) => {
+                    const next = new Map(prev);
+                    if (next.size >= MAX_RECALL_CACHE_ENTRIES) {
+                      const oldest = next.keys().next().value;
+                      if (oldest !== undefined) next.delete(oldest);
+                    }
+                    next.set(cacheKey, {
+                      expiresAt: finishedNow + recallCacheTtlMs,
+                      candidates,
+                    });
+                    return next;
+                  });
+                }
+              }
             }
           }
         }
@@ -772,6 +1010,37 @@ export const makeLayer = (
           injectedIds: res.injectedIds,
           bytes: res.bytes,
         });
+        const sourceCounts = new Map<string, number>();
+        for (const item of formatted.included) {
+          for (const backend of item.backends) {
+            sourceCounts.set(backend, (sourceCounts.get(backend) ?? 0) + 1);
+          }
+        }
+        const sourceSummary = [...sourceCounts.entries()].map(([k, v]) => `${k}:${v}`).join(", ");
+        const detailParts: string[] = [];
+        if (formatted.included.length > 0) {
+          detailParts.push(
+            `${formatted.included.length} item${formatted.included.length === 1 ? "" : "s"} (${formatted.bytes} B)${sourceSummary ? ` · ${sourceSummary}` : ""}`,
+          );
+        } else {
+          detailParts.push("No matching memories");
+        }
+        if (timedOutExtraction) {
+          detailParts.push(`extraction wait timed out (${extractionWaitMs}ms)`);
+        }
+        if (failureReasons.length > 0) {
+          detailParts.push(failureReasons.join("; "));
+        }
+        yield* recordDiagnosticEvent({
+          kind: "recall",
+          status: res.status,
+          durationMs: Math.max(0, (yield* Clock.currentTimeMillis) - startedAt),
+          itemCount: formatted.included.length,
+          bytes: formatted.bytes,
+          failedBackends: res.failedBackends,
+          model: null,
+          detail: detailParts.join(" · "),
+        });
         return res;
       });
 
@@ -804,22 +1073,55 @@ export const makeLayer = (
           if (cleaned.length === 0) return;
 
           const activeItems = yield* listActive();
-          const ops = yield* extractorOpt.value
-            .extract({
-              messageText: cleaned,
-              activeItems,
-              cwd: process.cwd(),
-            })
-            .pipe(
-              Effect.mapError(
-                (cause) =>
-                  new ContinuityMemoryError({
-                    code: "extraction_error",
-                    message: cause.message,
-                    cause,
-                  }),
-              ),
-            );
+          const extractStartedAt = yield* Clock.currentTimeMillis;
+          const currentSettings = yield* readSettings;
+          const pinnedModel = currentSettings?.continuityMemoryExtractionModelSelection ?? null;
+          const fallbackModel =
+            currentSettings !== null
+              ? resolveContinuityMemoryExtractionModelSelection(currentSettings)
+              : null;
+          const modelLabel =
+            pinnedModel !== null
+              ? `${pinnedModel.instanceId}/${pinnedModel.model}`
+              : fallbackModel !== null
+                ? `${fallbackModel.instanceId}/${fallbackModel.model}`
+                : null;
+          const extractOutcome = yield* (
+            extractorOpt.value.extractWithMeta !== undefined
+              ? extractorOpt.value.extractWithMeta({
+                  messageText: cleaned,
+                  activeItems,
+                  cwd: process.cwd(),
+                })
+              : extractorOpt.value
+                  .extract({
+                    messageText: cleaned,
+                    activeItems,
+                    cwd: process.cwd(),
+                  })
+                  .pipe(Effect.map((ops) => ({ ops, model: modelLabel })))
+          ).pipe(Effect.result);
+
+          if (extractOutcome._tag === "Failure") {
+            const err = new ContinuityMemoryError({
+              code: "extraction_error",
+              message: extractOutcome.failure.message,
+              cause: extractOutcome.failure,
+            });
+            yield* recordDiagnosticEvent({
+              kind: "extract",
+              status: "error",
+              durationMs: Math.max(0, (yield* Clock.currentTimeMillis) - extractStartedAt),
+              itemCount: 0,
+              bytes: 0,
+              failedBackends: [],
+              model: modelLabel,
+              detail: extractOutcome.failure.message.slice(0, 200),
+            });
+            return yield* err;
+          }
+          const ops = extractOutcome.success.ops;
+          const executedModel = extractOutcome.success.model ?? modelLabel;
 
           // Re-check guest share before committing extracted memories.
           const latestThread = yield* projectionStore.value
@@ -828,10 +1130,14 @@ export const makeLayer = (
           if (isGuestOrSubagentThread(latestThread)) return;
 
           const activeById = new Map(activeItems.map((item) => [item.id, item]));
+          let appliedCount = 0;
+          const appliedSummaries: string[] = [];
           for (const op of ops) {
             if (op.op === "forget") {
               if (op.targetId && activeById.has(op.targetId)) {
                 yield* forget({ idOrSourceRef: op.targetId }).pipe(Effect.ignore);
+                appliedCount += 1;
+                appliedSummaries.push(`forget ${op.kind}`);
               }
               continue;
             }
@@ -847,7 +1153,22 @@ export const makeLayer = (
                 ? { sourceRef: target.sourceRef }
                 : {}),
             }).pipe(Effect.ignore);
+            appliedCount += 1;
+            appliedSummaries.push(`${op.op} ${op.kind}`);
           }
+          yield* recordDiagnosticEvent({
+            kind: "extract",
+            status: appliedCount > 0 ? "extracted" : "no_ops",
+            durationMs: Math.max(0, (yield* Clock.currentTimeMillis) - extractStartedAt),
+            itemCount: appliedCount,
+            bytes: 0,
+            failedBackends: [],
+            model: executedModel,
+            detail:
+              appliedCount > 0
+                ? appliedSummaries.slice(0, 4).join(", ")
+                : "No durable preferences or decisions",
+          });
         }).pipe(Effect.ensuring(settle));
       });
 
@@ -915,6 +1236,34 @@ export const makeLayer = (
         };
       });
 
+      const diagnostics: ContinuityMemoryServiceShape["diagnostics"] = Effect.fn(
+        "ContinuityMemoryService.diagnostics",
+      )(function* () {
+        const [summary, currentSettings, active, recentEvents] = yield* Effect.all([
+          status(null),
+          readSettings,
+          listActive(),
+          Ref.get(recentEventsRef),
+        ]);
+        const pinnedModel = currentSettings?.continuityMemoryExtractionModelSelection ?? null;
+        return {
+          enabled: summary.enabled,
+          activeCount: summary.activeCount,
+          extractionModel:
+            pinnedModel !== null
+              ? `${pinnedModel.instanceId}/${pinnedModel.model}`
+              : "Auto (most available usage)",
+          backends: summary.backends,
+          activeItems: active.slice(0, MAX_DIAGNOSTIC_ACTIVE_ITEMS).map((item) => ({
+            id: item.id,
+            kind: item.kind,
+            text: item.text,
+            createdAt: item.createdAt,
+          })),
+          recentEvents,
+        };
+      });
+
       // Kick off initial sync drain once at service startup for any pending rows.
       yield* triggerBackgroundSync;
 
@@ -924,6 +1273,7 @@ export const makeLayer = (
         forget,
         listActive,
         status,
+        diagnostics,
         extract,
         syncPending,
       });
@@ -969,6 +1319,20 @@ export const layerDisabled: Layer.Layer<ContinuityMemoryService> = Layer.succeed
           honcho: { pending: 0, done: 0, failed: 0, lastError: null },
           lobu: { pending: 0, done: 0, failed: 0, lastError: null },
         },
+      };
+    }),
+    diagnostics: Effect.fn("ContinuityMemoryService.diagnosticsDisabled")(function* () {
+      yield* Effect.void;
+      return {
+        enabled: false,
+        activeCount: 0,
+        extractionModel: null,
+        backends: {
+          honcho: { pending: 0, done: 0, failed: 0, lastError: null },
+          lobu: { pending: 0, done: 0, failed: 0, lastError: null },
+        },
+        activeItems: [],
+        recentEvents: [],
       };
     }),
     extract: Effect.fn("ContinuityMemoryService.extractDisabled")(function* () {

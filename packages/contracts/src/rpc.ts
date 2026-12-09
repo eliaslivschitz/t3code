@@ -601,6 +601,7 @@ export const WS_METHODS = {
   providerMcpSignInStart: "provider.mcpSignIn.start",
   providerMcpSignInComplete: "provider.mcpSignIn.complete",
   memoryOverview: "mcp.memoryOverview",
+  memoryDiagnostics: "mcp.memoryDiagnostics",
   mcpOAuthStatus: "mcp.oauth.status",
   mcpOAuthStart: "mcp.oauth.start",
   mcpOAuthComplete: "mcp.oauth.complete",
@@ -2096,6 +2097,62 @@ const WsMemoryOverviewRpc = Rpc.make(WS_METHODS.memoryOverview, {
   error: Schema.Union([OrchestratorMcpFailure, EnvironmentAuthorizationError]),
 });
 
+const ContinuityMemoryBackendSyncSummary = Schema.Struct({
+  pending: Schema.Number,
+  done: Schema.Number,
+  failed: Schema.Number,
+  lastError: Schema.NullOr(Schema.String),
+});
+
+export const ContinuityMemoryDiagnosticEvent = Schema.Struct({
+  id: Schema.String,
+  at: Schema.String,
+  kind: Schema.Literals(["recall", "extract"]),
+  status: Schema.Literals([
+    "injected",
+    "no_match",
+    "partial_failure",
+    "disabled",
+    "extracted",
+    "no_ops",
+    "error",
+  ]),
+  durationMs: Schema.Number,
+  itemCount: Schema.Number,
+  bytes: Schema.Number,
+  failedBackends: Schema.Array(Schema.Literals(["honcho", "lobu"])),
+  model: Schema.NullOr(Schema.String),
+  detail: Schema.String,
+});
+export type ContinuityMemoryDiagnosticEvent = typeof ContinuityMemoryDiagnosticEvent.Type;
+
+export const ContinuityMemoryActiveItem = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.Literals(["preference", "decision", "note"]),
+  text: Schema.String,
+  createdAt: Schema.String,
+});
+export type ContinuityMemoryActiveItem = typeof ContinuityMemoryActiveItem.Type;
+
+export const ContinuityMemoryDiagnostics = Schema.Struct({
+  enabled: Schema.Boolean,
+  activeCount: Schema.Number,
+  extractionModel: Schema.NullOr(Schema.String),
+  backends: Schema.Struct({
+    honcho: ContinuityMemoryBackendSyncSummary,
+    lobu: ContinuityMemoryBackendSyncSummary,
+  }),
+  activeItems: Schema.Array(ContinuityMemoryActiveItem),
+  recentEvents: Schema.Array(ContinuityMemoryDiagnosticEvent),
+});
+export type ContinuityMemoryDiagnostics = typeof ContinuityMemoryDiagnostics.Type;
+
+const WsMemoryDiagnosticsRpc = Rpc.make(WS_METHODS.memoryDiagnostics, {
+  payload: Schema.Struct({}),
+  success: ContinuityMemoryDiagnostics,
+  error: Schema.Union([OrchestratorMcpFailure, EnvironmentAuthorizationError]),
+});
+
 const WsMcpOAuthStatusRpc = Rpc.make(WS_METHODS.mcpOAuthStatus, {
   payload: McpServerOAuthStatusInput,
   success: McpServerOAuthStatusResult,
@@ -3086,6 +3143,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProviderMcpSignInStartRpc,
   WsProviderMcpSignInCompleteRpc,
   WsMemoryOverviewRpc,
+  WsMemoryDiagnosticsRpc,
   WsMcpOAuthStatusRpc,
   WsMcpOAuthStartRpc,
   WsMcpOAuthCompleteRpc,

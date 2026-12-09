@@ -13,7 +13,12 @@ import { ContinuityMemoryToolkit } from "./tools.ts";
 
 const mapMemoryError = (error: ContinuityMemoryService.ContinuityMemoryError) =>
   new OrchestratorMcpFailure({
-    code: error.code === "invalid_input" ? "invalid_request" : "orchestration_error",
+    code:
+      error.code === "invalid_input"
+        ? "invalid_request"
+        : error.code === "disabled"
+          ? "capability_denied"
+          : "orchestration_error",
     message: error.message,
   });
 

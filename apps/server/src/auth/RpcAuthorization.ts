@@ -86,6 +86,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.providerMcpSignInStart]: AuthProvidersManageScope,
   [WS_METHODS.providerMcpSignInComplete]: AuthProvidersManageScope,
   [WS_METHODS.memoryOverview]: AuthProvidersManageScope,
+  [WS_METHODS.memoryDiagnostics]: AuthProvidersManageScope,
   [WS_METHODS.mcpOAuthStatus]: AuthOrchestrationReadScope,
   [WS_METHODS.mcpOAuthStart]: AuthProvidersManageScope,
   [WS_METHODS.mcpOAuthComplete]: AuthProvidersManageScope,

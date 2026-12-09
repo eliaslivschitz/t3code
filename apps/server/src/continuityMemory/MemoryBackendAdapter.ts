@@ -46,8 +46,17 @@ export class MemoryBackendAdapters extends Context.Service<
 >()("t3/continuityMemory/MemoryBackendAdapter/MemoryBackendAdapters") {}
 
 const HONCHO_CONTINUITY_SESSION_ID = "t3-continuity";
-const HONCHO_OWNER_PEER_ID = "elias";
 const MAX_HONCHO_QUERY_CHARS = 320;
+
+const resolveHonchoOwnerPeerId = (): string => {
+  const configured =
+    process.env.HONCHO_OWNER_PEER_ID?.trim() ||
+    process.env.USER?.trim() ||
+    process.env.USERNAME?.trim() ||
+    "";
+  const normalized = configured.replace(/[^a-zA-Z0-9._-]/g, "").toLowerCase();
+  return normalized.length > 0 ? normalized : "owner";
+};
 
 const parseToolJson = (result: {
   readonly isError: boolean;
@@ -201,20 +210,31 @@ const makeHonchoAdapter = (
 
     upsert: Effect.fn("HonchoMemoryAdapter.upsert")(function* (item) {
       const t3Key = `${item.sourceRef}@${item.version}`;
+      const ownerPeerId = resolveHonchoOwnerPeerId();
       const remoteId = yield* withConnection("honcho", (conn) =>
         Effect.gen(function* () {
           if (!sessionEnsured) {
-            yield* call(conn, "upsert", "create_session", {
+            const ensureOutcome = yield* call(conn, "upsert", "create_session", {
               session_id: HONCHO_CONTINUITY_SESSION_ID,
-              peers: [HONCHO_OWNER_PEER_ID],
-            }).pipe(Effect.ignore);
-            sessionEnsured = true;
+              peers: [ownerPeerId],
+            }).pipe(Effect.result);
+            if (
+              ensureOutcome._tag === "Success" ||
+              /already exists|duplicate|409|conflict/i.test(ensureOutcome.failure.message)
+            ) {
+              sessionEnsured = true;
+            } else {
+              yield* Effect.logWarning("Honcho create_session failed; will retry on next sync", {
+                sessionId: HONCHO_CONTINUITY_SESSION_ID,
+                message: ensureOutcome.failure.message,
+              });
+            }
           }
           yield* call(conn, "upsert", "add_messages_to_session", {
             session_id: HONCHO_CONTINUITY_SESSION_ID,
             messages: [
               {
-                peer_id: HONCHO_OWNER_PEER_ID,
+                peer_id: ownerPeerId,
                 content: `[${item.kind}] ${item.text}`,
                 metadata: {
                   t3_key: t3Key,

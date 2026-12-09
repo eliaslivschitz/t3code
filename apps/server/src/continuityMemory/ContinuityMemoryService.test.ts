@@ -5,8 +5,11 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 import { describe, expect } from "vite-plus/test";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import type { ExternalMcpConnection } from "../mcp/ExternalMcpClient.ts";
+import * as OnDemandMcpServers from "../mcp/OnDemandMcpServers.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import * as ContinuityMemoryService from "./ContinuityMemoryService.ts";
@@ -31,6 +34,9 @@ const makeHarness = (options: {
   readonly adapters?: ReadonlyArray<MemoryBackendAdapter.MemoryBackendAdapter>;
   readonly extractor?: MemoryExtractor.MemoryExtractorShape;
   readonly extractionWaitTimeoutMs?: number;
+  readonly backendRecallTimeoutMs?: number;
+  readonly backendRecallCooldownMs?: number;
+  readonly recallCacheTtlMs?: number;
 }) => {
   const sqliteLayer = NodeSqliteClient.layer({ filename: ":memory:" });
   const deps = Layer.mergeAll(
@@ -46,8 +52,20 @@ const makeHarness = (options: {
   );
   return ContinuityMemoryService.makeLayer({
     extractionWaitTimeoutMs: options.extractionWaitTimeoutMs ?? 2_000,
-    backendRecallTimeoutMs: 1_000,
+    backendRecallTimeoutMs: options.backendRecallTimeoutMs ?? 1_000,
+    backendRecallCooldownMs: options.backendRecallCooldownMs ?? 0,
+    recallCacheTtlMs: options.recallCacheTtlMs ?? 0,
   }).pipe(Layer.provideMerge(deps), Layer.provideMerge(sqliteLayer));
+};
+
+const setHonchoPeerEnv = (value: string | undefined): string | undefined => {
+  const previous = process.env.HONCHO_OWNER_PEER_ID;
+  if (value === undefined) {
+    delete process.env.HONCHO_OWNER_PEER_ID;
+  } else {
+    process.env.HONCHO_OWNER_PEER_ID = value;
+  }
+  return previous;
 };
 
 describe("ContinuityMemoryService (Phases 1-2 acceptance)", () => {
@@ -358,6 +376,552 @@ describe("ContinuityMemoryService (Phases 1-2 acceptance)", () => {
       // Timed-out extraction wait degrades gracefully to partial_failure while still injecting local memory
       expect(res.status).toBe("partial_failure");
       expect(res.entry?.text).toContain("העדפה קיימת");
+
+      const diag = yield* mem.diagnostics();
+      expect(diag.enabled).toBe(true);
+      expect(diag.activeCount).toBe(1);
+      expect(diag.activeItems).toHaveLength(1);
+      expect(diag.activeItems[0]?.text).toBe("העדפה קיימת");
+      expect(diag.recentEvents.length).toBeGreaterThanOrEqual(1);
+      expect(diag.recentEvents[0]?.kind).toBe("recall");
+      expect(diag.recentEvents[0]?.status).toBe("partial_failure");
+      expect(diag.recentEvents[0]?.detail).toContain("extraction wait timed out");
     }).pipe(Effect.provide(makeHarness({ enabled: true, extractionWaitTimeoutMs: 60 }))),
+  );
+
+  it.live(
+    "skips remote backends explicitly configured Off in settings without reporting partial_failure",
+    () =>
+      Effect.gen(function* () {
+        yield* runMigrations();
+        let honchoRecallCalls = 0;
+        let lobuRecallCalls = 0;
+        const adapters = MemoryBackendAdapter.makeAdaptersFromList([
+          {
+            backend: "honcho",
+            recall: () =>
+              Effect.sync(() => {
+                honchoRecallCalls += 1;
+                return [];
+              }),
+            upsert: () => Effect.succeed({ remoteId: "h1" }),
+            forget: () => Effect.void,
+          },
+          {
+            backend: "lobu",
+            recall: () =>
+              Effect.sync(() => {
+                lobuRecallCalls += 1;
+                return [
+                  {
+                    backend: "lobu" as const,
+                    sourceRef: null,
+                    version: null,
+                    kind: "decision" as const,
+                    text: "Use Lobu episodic records for cross-thread continuity",
+                    rank: 1,
+                  },
+                ];
+              }),
+            upsert: () => Effect.succeed({ remoteId: "l1" }),
+            forget: () => Effect.void,
+          },
+        ]);
+
+        const settings = decodeServerSettings({
+          enableContinuityMemory: true,
+          mcpServers: {
+            honcho: {
+              enabled: false,
+              onDemand: false,
+              transport: { type: "http", url: "http://127.0.0.1:38945/mcp", headers: [] },
+            },
+            lobu: {
+              enabled: true,
+              transport: { type: "stdio", command: "node", args: [], env: [] },
+            },
+          },
+        });
+        const settingsLayer = Layer.succeed(ServerSettingsService.ServerSettingsService, {
+          start: Effect.void,
+          ready: Effect.void,
+          getSettings: Effect.succeed(settings),
+          updateSettings: () => Effect.succeed(settings),
+          streamChanges: Stream.empty,
+        } as unknown as ServerSettingsService.ServerSettingsService["Service"]);
+
+        const layer = ContinuityMemoryService.makeLayer().pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              settingsLayer,
+              Layer.succeed(MemoryBackendAdapter.MemoryBackendAdapters, adapters),
+            ),
+          ),
+        );
+
+        yield* Effect.gen(function* () {
+          const mem = yield* ContinuityMemoryService.ContinuityMemoryService;
+          const res = yield* mem.contextForTurn({
+            threadId: ThreadId.make("thr_off_backend"),
+            text: "continuity",
+            waitForExtraction: false,
+          });
+          expect(honchoRecallCalls).toBe(0);
+          expect(lobuRecallCalls).toBe(1);
+          expect(res.status).toBe("injected");
+          expect(res.failedBackends).toEqual([]);
+          expect(res.entry?.text).toContain("Lobu episodic records");
+        }).pipe(Effect.provide(layer));
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "forget rejects wildcards, short strings, and ambiguous prefixes while allowing unambiguous mem_<hex> prefixes",
+    () =>
+      Effect.gen(function* () {
+        yield* runMigrations();
+        const sql = yield* SqlClient.SqlClient;
+        const mem = yield* ContinuityMemoryService.ContinuityMemoryService;
+
+        const kept = yield* mem.remember({
+          text: "Prefer dark mode",
+          kind: "preference",
+          originRef: "t3:mcp:thr_safe",
+          projectId: null,
+        });
+
+        for (const unsafe of ["%", "_", "mem_%", "m", "mem_", "mem_12"]) {
+          const res = yield* mem.forget({ idOrSourceRef: unsafe });
+          expect(res).toEqual({ forgotten: false, sourceRef: null });
+        }
+        expect((yield* mem.listActive()).map((i) => i.id)).toEqual([kept.id]);
+
+        const now = "2026-12-08T10:00:00.000Z";
+        yield* sql`
+          INSERT INTO memory_items (
+            id, source_ref, version, supersedes_id, kind, text, text_key, project_id, status, origin_ref, created_at
+          ) VALUES
+            ('mem_deadbeef1111', 't3:test:src_1', 1, NULL, 'note', 'Alpha note', 'alpha note', NULL, 'active', 't3:test', ${now}),
+            ('mem_deadbeef2222', 't3:test:src_2', 1, NULL, 'note', 'Beta note', 'beta note', NULL, 'active', 't3:test', ${now})
+        `;
+
+        const ambiguous = yield* mem.forget({ idOrSourceRef: "mem_deadbeef" }).pipe(Effect.result);
+        expect(ambiguous._tag).toBe("Failure");
+        if (ambiguous._tag === "Failure") {
+          expect(ambiguous.failure.code).toBe("invalid_input");
+        }
+        expect(yield* mem.listActive()).toHaveLength(3);
+
+        const exactPrefix = yield* mem.forget({ idOrSourceRef: "mem_deadbeef11" });
+        expect(exactPrefix).toEqual({ forgotten: true, sourceRef: "t3:test:src_1" });
+        const remainingIds = (yield* mem.listActive()).map((i) => i.id);
+        expect(remainingIds).toContain("mem_deadbeef2222");
+        expect(remainingIds).not.toContain("mem_deadbeef1111");
+      }).pipe(Effect.provide(makeHarness({ enabled: true }))),
+  );
+
+  it.effect(
+    "forget before first sync never uploads forgotten text and forwards prior synced remoteId on revised lineage",
+    () =>
+      Effect.gen(function* () {
+        yield* runMigrations();
+        let lobuOffline = true;
+        const uploadedTexts: Array<string> = [];
+        const forgottenRemoteIds: Array<string | null> = [];
+
+        const lobuAdapter: MemoryBackendAdapter.MemoryBackendAdapter = {
+          backend: "lobu",
+          recall: () => Effect.succeed([]),
+          upsert: (item) =>
+            lobuOffline
+              ? Effect.fail(
+                  new MemoryBackendAdapter.MemoryBackendError({
+                    backend: "lobu",
+                    operation: "upsert",
+                    message: "Lobu temporarily offline",
+                  }),
+                )
+              : Effect.sync(() => {
+                  uploadedTexts.push(item.text);
+                  return { remoteId: String(500 + uploadedTexts.length) };
+                }),
+          forget: (_item, remoteId) =>
+            Effect.sync(() => {
+              forgottenRemoteIds.push(remoteId);
+            }),
+        };
+
+        const layer = makeHarness({ enabled: true, adapters: [lobuAdapter] });
+        yield* Effect.gen(function* () {
+          yield* runMigrations();
+          const sql = yield* SqlClient.SqlClient;
+          const mem = yield* ContinuityMemoryService.ContinuityMemoryService;
+
+          // 1. Item created while offline, forgotten before it ever syncs -> must never upload or enqueue forget.
+          const secret = yield* mem.remember({
+            text: "Sensitive text never meant to leave local SQLite",
+            kind: "note",
+            originRef: "t3:mcp:thr_priv",
+            projectId: null,
+          });
+          yield* mem.forget({ idOrSourceRef: secret.id });
+
+          // Even if a stale pending upsert row survived a race, syncPending must drop it without uploading.
+          yield* sql`
+            INSERT OR REPLACE INTO memory_sync (
+              item_id, backend, op, state, attempts, remote_id, last_error, next_attempt_at, updated_at
+            ) VALUES (
+              ${secret.id}, 'lobu', 'upsert', 'pending', 0, NULL, NULL, '1970-01-01T00:00:00.000Z', '1970-01-01T00:00:00.000Z'
+            )
+          `;
+          lobuOffline = false;
+          yield* mem.syncPending();
+
+          expect(uploadedTexts).toEqual([]);
+          expect(forgottenRemoteIds).toEqual([]);
+          const remainingSync = yield* sql<{ readonly count: number }>`
+            SELECT COUNT(*) AS count FROM memory_sync WHERE item_id = ${secret.id}
+          `;
+          expect(remainingSync[0]?.count).toBe(0);
+
+          // 2. v1 synced -> v2 saved while offline -> forget(v2) -> v2 never uploaded, v1 remoteId forgotten.
+          const v1 = yield* mem.remember({
+            text: "Initial public preference",
+            kind: "preference",
+            originRef: "t3:mcp:thr_priv",
+            projectId: null,
+          });
+          yield* mem.syncPending();
+          expect(uploadedTexts).toEqual(["Initial public preference"]);
+
+          lobuOffline = true;
+          const v2 = yield* mem.remember({
+            text: "Accidental sensitive revision",
+            kind: "preference",
+            originRef: "t3:mcp:thr_priv",
+            projectId: null,
+            sourceRef: v1.sourceRef,
+          });
+          yield* mem.forget({ idOrSourceRef: v2.id });
+
+          lobuOffline = false;
+          yield* mem.syncPending();
+          expect(uploadedTexts).toEqual(["Initial public preference"]);
+          expect(forgottenRemoteIds).toEqual(["501"]);
+        }).pipe(Effect.provide(layer));
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "Honcho adapter retries create_session after transient failures and resolves owner peer from env",
+    () =>
+      Effect.gen(function* () {
+        const previousPeer = setHonchoPeerEnv("Alice_Dev");
+        try {
+          let createSessionCalls = 0;
+          const seenPeers: Array<unknown> = [];
+
+          const fakeConnection = {
+            callTool: (tool: string, args: Record<string, unknown>) => {
+              if (tool === "create_session") {
+                createSessionCalls += 1;
+                seenPeers.push(args.peers);
+                if (createSessionCalls === 1) {
+                  return Effect.succeed({
+                    isError: true,
+                    content: [{ text: "503 service unavailable" }],
+                  });
+                }
+                return Effect.succeed({
+                  isError: true,
+                  content: [{ text: "409 session already exists" }],
+                });
+              }
+              if (tool === "add_messages_to_session") {
+                const messages = args.messages as ReadonlyArray<{ readonly peer_id: string }>;
+                seenPeers.push(messages[0]?.peer_id);
+                return Effect.succeed({ isError: false, content: [{ text: "{}" }] });
+              }
+              return Effect.succeed({ isError: false, content: [{ text: "[]" }] });
+            },
+          } as unknown as ExternalMcpConnection;
+
+          const withMemoryConnection = <A, E>(
+            _name: string,
+            run: (conn: ExternalMcpConnection) => Effect.Effect<A, E>,
+          ) => run(fakeConnection);
+
+          const fakeOnDemand = Layer.succeed(OnDemandMcpServers.OnDemandMcpServers, {
+            withMemoryConnection,
+          } as unknown as OnDemandMcpServers.OnDemandMcpServersShape);
+
+          const adaptersLayer = MemoryBackendAdapter.layer.pipe(Layer.provide(fakeOnDemand));
+          yield* Effect.gen(function* () {
+            const adapters = yield* MemoryBackendAdapter.MemoryBackendAdapters;
+            const honcho = adapters.byId("honcho");
+            const item = {
+              id: "mem_1",
+              sourceRef: "t3:test:1",
+              version: 1,
+              kind: "note" as const,
+              text: "Check retry",
+              textKey: "check retry",
+              projectId: null,
+              status: "active" as const,
+              createdAt: "2026-12-08T10:00:00.000Z",
+            };
+
+            // 1st upsert: create_session gets transient 503 -> must NOT mark sessionEnsured.
+            yield* honcho.upsert(item, null);
+            expect(createSessionCalls).toBe(1);
+
+            // 2nd upsert: retries create_session -> gets 409 already exists -> marks sessionEnsured.
+            yield* honcho.upsert({ ...item, version: 2 }, null);
+            expect(createSessionCalls).toBe(2);
+
+            // 3rd upsert: skips create_session because sessionEnsured is now true.
+            yield* honcho.upsert({ ...item, version: 3 }, null);
+            expect(createSessionCalls).toBe(2);
+
+            expect(seenPeers).toEqual([
+              ["alice_dev"],
+              "alice_dev",
+              ["alice_dev"],
+              "alice_dev",
+              "alice_dev",
+            ]);
+          }).pipe(Effect.provide(adaptersLayer));
+        } finally {
+          setHonchoPeerEnv(previousPeer);
+        }
+      }),
+  );
+
+  it.effect(
+    "remember and syncPending stop outbound writes when Continuity Memory is off or a backend is Off in settings",
+    () =>
+      Effect.gen(function* () {
+        let honchoUpserts = 0;
+        let lobuUpserts = 0;
+        const adapters: ReadonlyArray<MemoryBackendAdapter.MemoryBackendAdapter> = [
+          {
+            backend: "honcho",
+            recall: () => Effect.succeed([]),
+            upsert: () =>
+              Effect.sync(() => {
+                honchoUpserts += 1;
+                return { remoteId: "h1" };
+              }),
+            forget: () => Effect.void,
+          },
+          {
+            backend: "lobu",
+            recall: () => Effect.succeed([]),
+            upsert: () =>
+              Effect.sync(() => {
+                lobuUpserts += 1;
+                return { remoteId: "l1" };
+              }),
+            forget: () => Effect.void,
+          },
+        ];
+
+        // 1. Continuity Memory toggle OFF -> remember fails with "disabled" and syncPending uploads nothing.
+        yield* Effect.gen(function* () {
+          yield* runMigrations();
+          const sql = yield* SqlClient.SqlClient;
+          const mem = yield* ContinuityMemoryService.ContinuityMemoryService;
+          const res = yield* mem
+            .remember({
+              text: "Should not save while disabled",
+              kind: "note",
+              originRef: "t3:mcp:thr_off",
+              projectId: null,
+            })
+            .pipe(Effect.result);
+          expect(res._tag).toBe("Failure");
+          if (res._tag === "Failure") {
+            expect(res.failure.code).toBe("disabled");
+          }
+          expect(yield* mem.listActive()).toEqual([]);
+
+          yield* sql`
+            INSERT INTO memory_items (
+              id, source_ref, version, supersedes_id, kind, text, text_key, project_id, status, origin_ref, created_at
+            ) VALUES (
+              'mem_preexisting', 't3:test:pre', 1, NULL, 'note', 'Existing note', 'existing note', NULL, 'active', 't3:test', '1970-01-01T00:00:00.000Z'
+            )
+          `;
+          yield* sql`
+            INSERT INTO memory_sync (
+              item_id, backend, op, state, attempts, remote_id, last_error, next_attempt_at, updated_at
+            ) VALUES (
+              'mem_preexisting', 'honcho', 'upsert', 'pending', 0, NULL, NULL, '1970-01-01T00:00:00.000Z', '1970-01-01T00:00:00.000Z'
+            )
+          `;
+          yield* mem.syncPending();
+          expect(honchoUpserts).toBe(0);
+          expect(lobuUpserts).toBe(0);
+        }).pipe(Effect.provide(makeHarness({ enabled: false, adapters })));
+
+        // 2. Toggle ON, but Honcho explicitly Off in mcpServers -> only Lobu syncs.
+        const settings = decodeServerSettings({
+          enableContinuityMemory: true,
+          mcpServers: {
+            honcho: {
+              enabled: false,
+              onDemand: false,
+              transport: { type: "http", url: "http://127.0.0.1:38945/mcp", headers: [] },
+            },
+            lobu: {
+              enabled: true,
+              transport: { type: "stdio", command: "node", args: [], env: [] },
+            },
+          },
+        });
+        const settingsLayer = Layer.succeed(ServerSettingsService.ServerSettingsService, {
+          start: Effect.void,
+          ready: Effect.void,
+          getSettings: Effect.succeed(settings),
+          updateSettings: () => Effect.succeed(settings),
+          streamChanges: Stream.empty,
+        } as unknown as ServerSettingsService.ServerSettingsService["Service"]);
+        const selectiveLayer = ContinuityMemoryService.makeLayer().pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(
+              settingsLayer,
+              Layer.succeed(
+                MemoryBackendAdapter.MemoryBackendAdapters,
+                MemoryBackendAdapter.makeAdaptersFromList(adapters),
+              ),
+            ),
+          ),
+          Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+        );
+
+        yield* Effect.gen(function* () {
+          yield* runMigrations();
+          const mem = yield* ContinuityMemoryService.ContinuityMemoryService;
+          yield* mem.remember({
+            text: "Sync only to enabled backends",
+            kind: "preference",
+            originRef: "t3:mcp:thr_sel",
+            projectId: null,
+          });
+          yield* mem.syncPending();
+          expect(honchoUpserts).toBe(0);
+          expect(lobuUpserts).toBe(1);
+        }).pipe(Effect.provide(selectiveLayer));
+      }),
+  );
+
+  it.effect(
+    "recall cooldown skips stalled backends during backoff and recall cache deduplicates repeat queries",
+    () =>
+      Effect.gen(function* () {
+        yield* runMigrations();
+        let honchoCalls = 0;
+        let lobuCalls = 0;
+        let honchoFailing = true;
+
+        const adapters: ReadonlyArray<MemoryBackendAdapter.MemoryBackendAdapter> = [
+          {
+            backend: "honcho",
+            recall: () =>
+              Effect.sync(() => {
+                honchoCalls += 1;
+              }).pipe(
+                Effect.flatMap(() =>
+                  honchoFailing
+                    ? Effect.fail(
+                        new MemoryBackendAdapter.MemoryBackendError({
+                          backend: "honcho",
+                          operation: "recall",
+                          message: "Honcho cloud stalled",
+                        }),
+                      )
+                    : Effect.succeed([
+                        {
+                          backend: "honcho" as const,
+                          sourceRef: "t3:honcho:recovered",
+                          version: 1,
+                          kind: "note" as const,
+                          text: "Recovered Honcho hit",
+                          rank: 1,
+                        },
+                      ]),
+                ),
+              ),
+            upsert: () => Effect.succeed({ remoteId: "h1" }),
+            forget: () => Effect.void,
+          },
+          {
+            backend: "lobu",
+            recall: () =>
+              Effect.sync(() => {
+                lobuCalls += 1;
+                return [
+                  {
+                    backend: "lobu" as const,
+                    sourceRef: "t3:lobu:cached",
+                    version: 1,
+                    kind: "decision" as const,
+                    text: "Cached Lobu recall hit",
+                    rank: 1,
+                  },
+                ];
+              }),
+            upsert: () => Effect.succeed({ remoteId: "l1" }),
+            forget: () => Effect.void,
+          },
+        ];
+
+        const layer = makeHarness({
+          enabled: true,
+          adapters,
+          backendRecallCooldownMs: 60_000,
+          recallCacheTtlMs: 30_000,
+        });
+
+        yield* Effect.gen(function* () {
+          yield* runMigrations();
+          const mem = yield* ContinuityMemoryService.ContinuityMemoryService;
+
+          // Turn 1: Honcho fails (enters 60s cooldown), Lobu succeeds (cached for 30s).
+          const turn1 = yield* mem.contextForTurn({
+            threadId: ThreadId.make("thr_cb"),
+            text: "same topic query",
+            waitForExtraction: false,
+          });
+          expect(honchoCalls).toBe(1);
+          expect(lobuCalls).toBe(1);
+          expect(turn1.failedBackends).toEqual(["honcho"]);
+          expect(turn1.entry?.text).toContain("Cached Lobu recall hit");
+
+          // Turn 2 (immediate repeat): Honcho skipped (cooldown), Lobu served from cache.
+          const turn2 = yield* mem.contextForTurn({
+            threadId: ThreadId.make("thr_cb"),
+            text: "same topic query",
+            waitForExtraction: false,
+          });
+          expect(honchoCalls).toBe(1);
+          expect(lobuCalls).toBe(1);
+          expect(turn2.failedBackends).toEqual(["honcho"]);
+          expect(turn2.entry?.text).toContain("Cached Lobu recall hit");
+
+          // Advance 61s -> both cooldown and cache expire; Honcho recovers and succeeds.
+          honchoFailing = false;
+          yield* TestClock.adjust("61 seconds");
+          const turn3 = yield* mem.contextForTurn({
+            threadId: ThreadId.make("thr_cb"),
+            text: "same topic query",
+            waitForExtraction: false,
+          });
+          expect(honchoCalls).toBe(2);
+          expect(lobuCalls).toBe(2);
+          expect(turn3.failedBackends).toEqual([]);
+          expect(turn3.entry?.text).toContain("Recovered Honcho hit");
+        }).pipe(Effect.provide(layer));
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 });

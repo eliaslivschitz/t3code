@@ -22,6 +22,7 @@ import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { Sheet } from "../../components/ui/Sheet";
+import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -42,6 +43,9 @@ function EnvironmentMemorySection({
   const navigation = useNavigation();
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const allowed = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const diagnostics = useEnvironmentQuery(
+    allowed ? serverEnvironment.memoryDiagnostics({ environmentId, input: {} }) : null,
+  );
   const update = useAtomCommand(serverEnvironment.updateSettings);
   const [saving, setSaving] = useState(false);
   const [pickingModel, setPickingModel] = useState(false);
@@ -117,7 +121,7 @@ function EnvironmentMemorySection({
           description={
             isDedicatedModel
               ? `${effectiveExtraction.instanceId} · ${effectiveExtraction.model}`
-              : gt`Uses text generation model (${{ model: effectiveExtraction.model }})`
+              : gt`Auto (most available usage, simplest model)`
           }
           disabled={!allowed || extractionLocked || saving}
           onPress={() => setPickingModel(true)}
@@ -152,6 +156,93 @@ function EnvironmentMemorySection({
         )}
       </SettingsSection>
 
+      {allowed ? (
+        <SettingsSection
+          title={gt`Recent activity`}
+          footer={
+            diagnostics.data?.backends.honcho.lastError || diagnostics.data?.backends.lobu.lastError
+              ? [
+                  diagnostics.data.backends.honcho.lastError
+                    ? `Honcho: ${diagnostics.data.backends.honcho.lastError}`
+                    : null,
+                  diagnostics.data.backends.lobu.lastError
+                    ? `Lobu: ${diagnostics.data.backends.lobu.lastError}`
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join("\n")
+              : undefined
+          }
+        >
+          <ListActionRow
+            label={diagnostics.isPending ? gt`Refreshing…` : gt`Refresh activity`}
+            detail={
+              diagnostics.data
+                ? `${diagnostics.data.activeCount.toLocaleString()} active`
+                : undefined
+            }
+            disabled={diagnostics.isPending}
+            onPress={() => diagnostics.refresh()}
+          />
+          {diagnostics.error ? (
+            <View className="px-4 py-3">
+              <Text className="text-xs text-destructive">{diagnostics.error}</Text>
+            </View>
+          ) : diagnostics.data ? (
+            <>
+              <View className="gap-1 border-t border-border/60 px-4 py-3">
+                <Text className="text-xs text-foreground-muted">
+                  {gt`Effective extraction model`}
+                </Text>
+                <Text className="font-mono text-xs text-foreground">
+                  {diagnostics.data.extractionModel ?? gt`Not set`}
+                </Text>
+              </View>
+              <View className="gap-1 border-t border-border/60 px-4 py-3">
+                <Text className="text-xs text-foreground-muted">{gt`Backend sync`}</Text>
+                <Text className="text-xs text-foreground">
+                  {gt`Honcho: ${{ hDone: diagnostics.data.backends.honcho.done }} ok, ${{ hPending: diagnostics.data.backends.honcho.pending }} pending, ${{ hFailed: diagnostics.data.backends.honcho.failed }} failed. Lobu: ${{ lDone: diagnostics.data.backends.lobu.done }} ok, ${{ lPending: diagnostics.data.backends.lobu.pending }} pending, ${{ lFailed: diagnostics.data.backends.lobu.failed }} failed.`}
+                </Text>
+              </View>
+              {diagnostics.data.recentEvents.length === 0 ? (
+                <View className="border-t border-border/60 px-4 py-3">
+                  <Text className="text-xs text-foreground-muted">
+                    {gt`No recall or extraction runs recorded since the server started.`}
+                  </Text>
+                </View>
+              ) : (
+                diagnostics.data.recentEvents.slice(0, 6).map((evt) => (
+                  <View key={evt.id} className="gap-1 border-t border-border/60 px-4 py-3">
+                    <View className="flex-row items-center justify-between gap-2">
+                      <Text className="text-xs font-medium text-foreground">
+                        {`${evt.kind === "recall" ? gt`Recall` : gt`Extract`} · ${evt.status}`}
+                      </Text>
+                      <Text className="text-xs text-foreground-muted">
+                        {gt`${{ ms: Math.round(evt.durationMs) }} ms`}
+                      </Text>
+                    </View>
+                    <Text className="text-xs text-foreground-muted">{evt.detail}</Text>
+                  </View>
+                ))
+              )}
+              {diagnostics.data.activeItems.slice(0, 5).map((item) => (
+                <View
+                  key={item.id}
+                  className="flex-row items-start justify-between gap-2 border-t border-border/60 px-4 py-2.5"
+                >
+                  <Text className="flex-1 text-xs text-foreground">{item.text}</Text>
+                  <Text className="text-xs text-foreground-muted">{item.kind}</Text>
+                </View>
+              ))}
+            </>
+          ) : (
+            <View className="px-4 py-3">
+              <Text className="text-xs text-foreground-muted">{gt`Loading…`}</Text>
+            </View>
+          )}
+        </SettingsSection>
+      ) : null}
+
       {pickingModel ? (
         <Sheet title={gt`Extraction model`} onClose={() => setPickingModel(false)}>
           <ScrollView
@@ -161,8 +252,8 @@ function EnvironmentMemorySection({
             <SettingsSection>
               <ListChoiceRow
                 selected={!isDedicatedModel}
-                label={gt`Use text generation default`}
-                description={settings.textGenerationModelSelection.model}
+                label={gt`Auto (most available usage)`}
+                description={gt`Picks the simplest available model from the provider with the most remaining usage.`}
                 onPress={() => {
                   setPickingModel(false);
                   void savePatch({ continuityMemoryExtractionModelSelection: null });
