@@ -159,6 +159,7 @@ import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
+import * as CameraTakes from "./cameraTakes/CameraTakes.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import { OnDemandMcpServers } from "./mcp/OnDemandMcpServers.ts";
 import { PersonalWhatsApp } from "./whatsapp/PersonalWhatsApp.ts";
@@ -1048,6 +1049,7 @@ it.live.each([
         Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
         Layer.mock(ProviderRegistry.ProviderRegistry)({}),
         Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+        Layer.mock(CameraTakes.CameraTakes)({ mediaRoot: process.cwd() }),
         Layer.mock(ExternalLauncher.ExternalLauncher)({}),
         Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
         Layer.mock(DirectEndpoints.DirectEndpoints)({}),
@@ -1157,6 +1159,7 @@ it.effect.each([
           getProviders: Effect.succeed([]),
           streamChanges: Stream.never,
         }),
+        Layer.mock(CameraTakes.CameraTakes)({ mediaRoot: process.cwd() }),
         Layer.mock(UsageLimitSources.UsageLimitSources)({ streamChanges: Stream.make([]) }),
         Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
           resolveTargets: () =>
@@ -1422,6 +1425,7 @@ it.effect("access changes made while the snapshot loads reach the client after i
               layerUnusedConfigRpcServices,
               Layer.mock(ExternalLauncher.ExternalLauncher)({}),
               Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+              Layer.mock(CameraTakes.CameraTakes)({ mediaRoot: process.cwd() }),
               Layer.mock(UsageLimitSources.UsageLimitSources)({}),
               Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
               Layer.mock(DirectEndpoints.DirectEndpoints)({}),
@@ -1569,6 +1573,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
                 : { instanceId }) as never,
           ),
       }),
+      Layer.mock(CameraTakes.CameraTakes)({ mediaRoot: process.cwd() }),
       Layer.mock(UsageLimitSources.UsageLimitSources)({
         current: Effect.succeed([]),
         streamChanges: Stream.make([]),
@@ -1963,6 +1968,7 @@ it.effect("a missing thread worktree gets its project's skills in the cwd snapsh
           ),
         ),
       ),
+      Layer.mock(CameraTakes.CameraTakes)({ mediaRoot: process.cwd() }),
       Layer.mock(UsageLimitSources.UsageLimitSources)({
         current: Effect.succeed([]),
         refresh: Deferred.succeed(sourcesStarted, undefined).pipe(
@@ -2072,6 +2078,7 @@ it.effect(
           }),
           Layer.mock(ExternalLauncher.ExternalLauncher)({}),
           Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+          Layer.mock(CameraTakes.CameraTakes)({ mediaRoot: process.cwd() }),
           Layer.mock(UsageLimitSources.UsageLimitSources)({}),
           Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
           Layer.mock(DirectEndpoints.DirectEndpoints)({}),
@@ -2163,6 +2170,7 @@ it.effect(
           Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({}),
           Layer.mock(ExternalLauncher.ExternalLauncher)({}),
           Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+          Layer.mock(CameraTakes.CameraTakes)({ mediaRoot: process.cwd() }),
           Layer.mock(UsageLimitSources.UsageLimitSources)({}),
           Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
           Layer.mock(DirectEndpoints.DirectEndpoints)({}),
@@ -2248,6 +2256,7 @@ it.effect("a git action that fails partway still refreshes the repository status
       }),
       Layer.mock(ExternalLauncher.ExternalLauncher)({}),
       Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+      Layer.mock(CameraTakes.CameraTakes)({ mediaRoot: process.cwd() }),
       Layer.mock(UsageLimitSources.UsageLimitSources)({}),
       Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
       Layer.mock(DirectEndpoints.DirectEndpoints)({}),
@@ -2328,6 +2337,7 @@ it.effect("a publish whose push fails still refreshes the new remote", () =>
       }),
       Layer.mock(ExternalLauncher.ExternalLauncher)({}),
       Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+      Layer.mock(CameraTakes.CameraTakes)({ mediaRoot: process.cwd() }),
       Layer.mock(UsageLimitSources.UsageLimitSources)({}),
       Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
       Layer.mock(DirectEndpoints.DirectEndpoints)({}),
@@ -2905,6 +2915,7 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
       Layer.fresh(layerConfigSources),
       Layer.mock(ExternalLauncher.ExternalLauncher)({}),
       Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+      Layer.mock(CameraTakes.CameraTakes)({ mediaRoot: process.cwd() }),
       Layer.mock(UsageLimitSources.UsageLimitSources)({}),
       Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
       Layer.mock(DirectEndpoints.DirectEndpoints)({}),
@@ -3103,6 +3114,7 @@ const makeWorkflowClient = Effect.fn("test.makeWorkflowClient")(function* (
     layerUnusedConfigRpcServices,
     Layer.mock(ExternalLauncher.ExternalLauncher)({}),
     Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+    Layer.mock(CameraTakes.CameraTakes)({ mediaRoot: process.cwd() }),
     Layer.mock(UsageLimitSources.UsageLimitSources)({}),
     Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
     Layer.mock(DirectEndpoints.DirectEndpoints)({}),
@@ -3168,6 +3180,7 @@ const makeAcpRegistryClient = Effect.fn("test.makeAcpRegistryClient")(function* 
     layerUnusedConfigRpcServices,
     Layer.mock(ExternalLauncher.ExternalLauncher)({}),
     Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+    Layer.mock(CameraTakes.CameraTakes)({ mediaRoot: process.cwd() }),
     Layer.mock(UsageLimitSources.UsageLimitSources)({}),
     Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
     Layer.mock(DirectEndpoints.DirectEndpoints)({}),

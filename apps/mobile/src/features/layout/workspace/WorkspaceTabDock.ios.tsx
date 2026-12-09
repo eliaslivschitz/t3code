@@ -22,7 +22,12 @@ import { useWorkspaceCompose } from "./useWorkspaceCompose";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
 import { WorkspaceAppsMenu } from "./WorkspaceAppsMenu";
 import { useWorkspaceAppsMenuAnchor } from "./useWorkspaceAppsMenuAnchor";
-import { deriveWorkspaceTabAnchorRect, type WorkspaceAppId } from "./workspace-apps-menu";
+import {
+  deriveWorkspaceTabAnchorRect,
+  isWorkspaceRouteApp,
+  workspaceAppRoute,
+  type WorkspaceAppId,
+} from "./workspace-apps-menu";
 
 const IOS_TAB_BAR_HEIGHT = 49;
 
@@ -79,8 +84,8 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
     hidden,
   );
   const handleSelectApp = (app: WorkspaceAppId) => {
-    if (app === "projects") {
-      navigation.navigate("ProjectDirectory");
+    if (isWorkspaceRouteApp(app)) {
+      navigation.navigate(workspaceAppRoute(app));
       return;
     }
     selectTab(app);

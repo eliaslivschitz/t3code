@@ -3,9 +3,9 @@ import type { MenuAction } from "@react-native-menu/menu";
 import type { VerticalHinge } from "../../../lib/layout";
 import type { WorkspaceTab } from "./workspace-tabs-state";
 
-export type WorkspaceAppId = "whatsapp" | "projects" | "usage";
+export type WorkspaceAppId = "whatsapp" | "projects" | "camera" | "usage";
 export type WorkspaceAppAnchorMode = "floating" | "bar" | "rail";
-export type WorkspaceAppIcon = "whatsapp" | "folder" | "chart.bar.xaxis";
+export type WorkspaceAppIcon = "whatsapp" | "folder" | "camera" | "chart.bar.xaxis";
 
 export interface WorkspaceAppsAnchorRect {
   readonly x: number;
@@ -35,11 +35,23 @@ const RAIL_BOTTOM_PADDING = 12;
 const RAIL_MENU_GAP = 8;
 
 export function isWorkspaceAppId(value: string): value is WorkspaceAppId {
-  return value === "whatsapp" || value === "projects" || value === "usage";
+  return value === "whatsapp" || value === "projects" || value === "camera" || value === "usage";
+}
+
+const WORKSPACE_APP_ROUTES = { projects: "ProjectDirectory", camera: "Camera" } as const;
+
+/** Apps that open a full-screen route instead of a workspace tab. */
+export function isWorkspaceRouteApp(app: WorkspaceAppId): app is keyof typeof WORKSPACE_APP_ROUTES {
+  return app in WORKSPACE_APP_ROUTES;
+}
+
+export function workspaceAppRoute(app: keyof typeof WORKSPACE_APP_ROUTES) {
+  return WORKSPACE_APP_ROUTES[app];
 }
 
 export function buildWorkspaceAppEntries(input: {
-  readonly labels: { readonly projects: string; readonly usage: string };
+  /** `camera` is set only where the native camera is built in (Android). */
+  readonly labels: { readonly projects: string; readonly usage: string; readonly camera?: string };
   readonly selectedTab: WorkspaceTab;
   readonly settingsOpen: boolean;
 }): readonly WorkspaceAppEntry[] {
@@ -56,6 +68,16 @@ export function buildWorkspaceAppEntries(input: {
       icon: "folder",
       selected: false,
     },
+    ...(input.labels.camera
+      ? [
+          {
+            id: "camera" as const,
+            title: input.labels.camera,
+            icon: "camera" as const,
+            selected: false,
+          },
+        ]
+      : []),
     {
       id: "usage",
       title: input.labels.usage,
@@ -66,7 +88,7 @@ export function buildWorkspaceAppEntries(input: {
 }
 
 export function buildWorkspaceAppMenuActions(input: {
-  readonly labels: { readonly projects: string; readonly usage: string };
+  readonly labels: { readonly projects: string; readonly usage: string; readonly camera?: string };
   readonly selectedTab: WorkspaceTab;
   readonly settingsOpen: boolean;
   readonly nativeIosMenu?: boolean;
