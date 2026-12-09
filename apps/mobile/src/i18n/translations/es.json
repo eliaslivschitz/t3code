@@ -10382,10 +10382,10 @@
   "bcd0ace52472725c": "Este servidor MCP ya no está configurado.",
   "c94387592b92788c": "Aprueba el acceso en tu navegador. Después se abrirá una página de localhost que no cargará en tu teléfono: copia la dirección de esa página y pégala abajo.",
   "7da822d64807d99d": "Memoria de continuidad",
-  "1278027ed34587b7": [
-    "Recupera el contexto personal entre hilos, proyectos y proveedores en ",
+  "2522d87e65e74dce": [
+    "Adds your saved preferences, decisions and notes to new turns in any thread, project or provider on ",
     ["environment"],
-    " y extrae preferencias duraderas en segundo plano."
+    ", and saves new ones from the messages you send."
   ],
   "1695d66ba7668b59": "Memoria de continuidad automática",
   "c80319200408e76c": "Modelo de extracción",
@@ -10396,13 +10396,13 @@
   "e05b22cf49853aba": "Añade Honcho o Lobu en Servidores MCP para sincronizar la memoria del espacio de trabajo.",
   "1bb3944cf8fd2c4b": "Lobu",
   "9d0218f5115cf03c": "Honcho",
-  "bf596ea34bfd54fc": "Archivo de sesiones, representaciones y dreaming de pares.",
-  "a249b9cfeaf04804": "Registros estructurados de memoria episódica.",
+  "3ec6e1729d9fbff4": "Keeps a copy of each saved memory and searches it on recall.",
+  "2d34c1901a6b83ba": "Stores each saved memory. An edited memory replaces the older one.",
   "05fac5d02583f029": "Recent activity",
   "56d3f4a265db57b9": "Refreshing…",
   "1b3dd7723a7bc6d4": "Refresh activity",
   "6780ad7a70f5fd9d": "Effective extraction model",
-  "baae238d32303934": "Not set",
+  "74bcf3831b0faee7": "Auto (most available usage)",
   "4fe5d12820a64879": "Backend sync",
   "00754e99f9e657fa": [
     "Honcho: ",
@@ -10423,7 +10423,6 @@
   "4d02a15432fc70ba": "Recall",
   "3f55d7978a6484e9": "Extract",
   "48c78cce17d78f46": [["ms"], " ms"],
-  "74bcf3831b0faee7": "Auto (most available usage)",
   "c2714f974f2eb761": "Picks the simplest available model from the provider with the most remaining usage.",
   "0e718003d2ec41f4": "Conecta un entorno para configurar la memoria de continuidad y los motores de memoria.",
   "0114abfec0c2416c": "Memoria del espacio de trabajo",
@@ -10433,7 +10432,6 @@
   "574f651042027221": "Recuerdos recientes",
   "3aef3e23b3189773": "Mensajes de la sesión más reciente",
   "6a1f280b5afd3872": "Aún no hay entradas",
-  "f3a444c5f73803d2": "Honcho API · Swagger UI",
   "594e7e2af13a8e52": "Los teléfonos muestran las cuatro primeras secciones activadas; las barras de las tabletas Android muestran todas las activadas. Las secciones restantes aparecen arriba en Ajustes. Las secciones ocultas solo aparecen aquí. Ajustes siempre queda al final. Se guarda en este dispositivo.",
   "da0dc475b7661db3": "La personalización de pestañas está disponible cuando hay seis secciones, incluida Ajustes.",
   "55e1dbf06069a49a": "Orden de las pestañas",
