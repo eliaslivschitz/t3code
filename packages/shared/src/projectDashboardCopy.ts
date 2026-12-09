@@ -1,5 +1,6 @@
 import { THREAD_TOPIC_TAG_PREFIX } from "@t3tools/contracts";
 import { msg, part, plural, type M } from "gt-i18n";
+import type { ProjectThreadLane, ProjectThreadMark } from "./projectThreadLane.ts";
 
 export function projectDashboardLabels(resolve: M) {
   return {
@@ -143,6 +144,50 @@ export function projectDashboardLabels(resolve: M) {
 }
 
 export type ProjectDashboardLabels = ReturnType<typeof projectDashboardLabels>;
+
+/** A live state worth naming on a thread row; null for archived, open or unmarked threads. */
+export function stateWord(mark: ProjectThreadMark | undefined, labels: ProjectDashboardLabels) {
+  switch (mark?.state) {
+    case "approval":
+      return labels.approval;
+    case "input":
+      return labels.input;
+    case "working":
+      return labels.working;
+    case "settled":
+      return labels.settled;
+    default:
+      return null;
+  }
+}
+
+export function noteWord(note: ProjectThreadMark["note"], labels: ProjectDashboardLabels) {
+  switch (note) {
+    case "plan":
+      return labels.planReady;
+    case "guest":
+      return labels.guestWaiting;
+    case "pullRequest":
+      return labels.openPullRequest;
+    case "issue":
+      return labels.linkedIssue;
+    default:
+      return null;
+  }
+}
+
+export function laneWord(lane: ProjectThreadLane, labels: ProjectDashboardLabels) {
+  switch (lane) {
+    case "needsYou":
+      return labels.needsYou;
+    case "working":
+      return labels.working;
+    case "done":
+      return labels.done;
+    case "open":
+      return labels.openLane;
+  }
+}
 
 /** Counted labels; clients resolve them per item and hand the strings to the page. */
 export function projectCountLabels(resolve: M) {

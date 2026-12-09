@@ -2,13 +2,16 @@ import { minuteTick } from "@t3tools/client-runtime/clock";
 import type { ProjectDashboard } from "@t3tools/contracts";
 import {
   fillLabel,
+  laneWord,
+  noteWord,
+  stateWord,
   THREAD_TOPIC_MAX_LENGTH,
   threadTopicInput,
   type ProjectDashboardLabels,
 } from "@t3tools/shared/projectDashboardCopy";
 import {
   projectThreadLane,
-  type ProjectThreadLane,
+  topicLaneCounts,
   type ProjectThreadMark,
 } from "@t3tools/shared/projectThreadLane";
 import {
@@ -20,7 +23,11 @@ import {
   toggleAllTopicSections,
   toggleTopicSection,
 } from "@t3tools/shared/projectThreadTopics";
-import { formatRelativeActivity, threadsSinceVisit } from "@t3tools/shared/projectVisit";
+import {
+  changedSince,
+  formatRelativeActivity,
+  threadsSinceVisit,
+} from "@t3tools/shared/projectVisit";
 import {
   memo,
   useCallback,
@@ -43,55 +50,6 @@ type ThreadLink = (
   children: ReactNode,
   className: string,
 ) => ReactNode;
-
-function stateWord(mark: ProjectThreadMark | undefined, labels: ProjectDashboardLabels) {
-  switch (mark?.state) {
-    case "approval":
-      return labels.approval;
-    case "input":
-      return labels.input;
-    case "working":
-      return labels.working;
-    case "settled":
-      return labels.settled;
-    default:
-      return null;
-  }
-}
-
-function noteWord(note: ProjectThreadMark["note"], labels: ProjectDashboardLabels) {
-  switch (note) {
-    case "plan":
-      return labels.planReady;
-    case "guest":
-      return labels.guestWaiting;
-    case "pullRequest":
-      return labels.openPullRequest;
-    case "issue":
-      return labels.linkedIssue;
-    default:
-      return null;
-  }
-}
-
-function laneWord(lane: ProjectThreadLane, labels: ProjectDashboardLabels) {
-  switch (lane) {
-    case "needsYou":
-      return labels.needsYou;
-    case "working":
-      return labels.working;
-    case "done":
-      return labels.done;
-    case "open":
-      return labels.openLane;
-  }
-}
-
-function changedSince(updatedAt: string, visitedAt: number) {
-  if (!Number.isFinite(visitedAt)) return false;
-  const updated = Date.parse(updatedAt);
-  return Number.isFinite(updated) && updated > visitedAt;
-}
 
 /** The clock for relative labels: epoch ms floored to the minute, shared with the rest of the app. */
 export function useCoarseNow() {
@@ -589,8 +547,7 @@ function TopicSection({
     );
     (revealed ?? toggleButton.current)?.focus();
   }, [hidden]);
-  const counts = { needsYou: 0, working: 0, open: 0, done: 0 };
-  for (const thread of threads) counts[projectThreadLane(thread, marks?.[thread.threadId])] += 1;
+  const counts = topicLaneCounts(threads, marks);
   const legend = (
     [
       ["needsYou", labels.needsYou],

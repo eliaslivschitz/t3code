@@ -18,12 +18,16 @@ import {
 import {
   fillLabel,
   isolateText,
+  laneWord,
+  noteWord,
   projectCountLabels,
   projectDashboardLabels,
+  stateWord,
   threadTopicInput,
 } from "@t3tools/shared/projectDashboardCopy";
 import {
   projectThreadLane,
+  topicLaneCounts,
   type ProjectThreadLane,
   type ProjectThreadMark,
 } from "@t3tools/shared/projectThreadLane";
@@ -36,16 +40,14 @@ import {
   toggleAllTopicSections,
   toggleTopicSection,
 } from "@t3tools/shared/projectThreadTopics";
-import { formatRelativeActivity, threadsSinceVisit } from "@t3tools/shared/projectVisit";
-import { useGT, useLocale, useMessages } from "gt-react-native";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  ActionSheetIOS,
-  Alert,
-  Pressable,
-  View,
-  type TextInputInstance,
-} from "react-native";
+  changedSince,
+  formatRelativeActivity,
+  threadsSinceVisit,
+} from "@t3tools/shared/projectVisit";
+import { useGT, useLocale, useMessages } from "gt-react-native";
+import { useMemo, useRef, useState, type ReactNode } from "react";
+import { ActionSheetIOS, Alert, Pressable, View, type TextInputInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { cn } from "../../lib/cn";
@@ -91,54 +93,16 @@ const LANE_BAR: Record<ProjectThreadLane, string> = {
   done: "bg-foreground/15",
 };
 
-function changedSince(updatedAt: string, visitedAt: number) {
-  const updated = Date.parse(updatedAt);
-  return Number.isFinite(visitedAt) && Number.isFinite(updated) && updated > visitedAt;
-}
-
 function threadStatusWord(
   thread: { readonly source?: "bb" | "t3" | undefined; readonly archivedAt: string | null },
   mark: ProjectThreadMark | undefined,
   labels: ReturnType<typeof projectDashboardLabels>,
 ) {
-  switch (mark?.state) {
-    case "approval":
-      return labels.approval;
-    case "input":
-      return labels.input;
-    case "working":
-      return labels.working;
-    case "settled":
-      return labels.settled;
-    case "archived":
-      return labels.archived;
-    default:
-      break;
-  }
-  if (thread.archivedAt) return labels.archived;
-  const lane = projectThreadLane(thread, mark);
-  if (lane === "needsYou") return labels.needsYou;
-  if (lane === "working") return labels.working;
-  if (lane === "open") return labels.openLane;
-  return labels.done;
-}
-
-function noteWord(
-  note: ProjectThreadMark["note"],
-  labels: ReturnType<typeof projectDashboardLabels>,
-) {
-  switch (note) {
-    case "plan":
-      return labels.planReady;
-    case "guest":
-      return labels.guestWaiting;
-    case "pullRequest":
-      return labels.openPullRequest;
-    case "issue":
-      return labels.linkedIssue;
-    default:
-      return null;
-  }
+  const archived = mark?.state === "archived" || thread.archivedAt !== null;
+  return (
+    stateWord(mark, labels) ??
+    (archived ? labels.archived : laneWord(projectThreadLane(thread, mark), labels))
+  );
 }
 
 function directorySignals(
@@ -829,10 +793,7 @@ function Dashboard({
                 const { topic, threads, open, limit, hidden, key } = section;
                 const name = topic ?? labels.other;
                 const toggle = () => setToggles(toggleTopicSection(toggles, key, !open));
-                const laneCounts = { needsYou: 0, working: 0, open: 0, done: 0 };
-                for (const thread of threads) {
-                  laneCounts[projectThreadLane(thread, presented.marks[thread.threadId])] += 1;
-                }
+                const laneCounts = topicLaneCounts(threads, presented.marks);
                 const legend = (
                   [
                     ["needsYou", labels.needsYou],
