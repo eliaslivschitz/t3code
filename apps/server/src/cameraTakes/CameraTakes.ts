@@ -132,10 +132,9 @@ const make = Effect.gen(function* () {
   const partPath = (takeId: string) => path.join(incomingDir, `${takeId}.part`);
 
   const readJournal = Effect.gen(function* () {
-    const exists = yield* fileSystem.exists(journalPath);
-    if (!exists) return [] as CameraTakeRecord[];
-    const text = yield* fileSystem.readFileString(journalPath);
     const records: CameraTakeRecord[] = [];
+    if (!(yield* fileSystem.exists(journalPath))) return records;
+    const text = yield* fileSystem.readFileString(journalPath);
     for (const line of text.split("\n")) {
       if (line.trim().length === 0) continue;
       const record = decodeRecordJson(line);
@@ -261,9 +260,12 @@ const make = Effect.gen(function* () {
   const validateToken = Effect.fn("CameraTakes.validateToken")(function* (token: string) {
     const [encodedPayload, signature, unexpected] = token.split(".");
     if (!encodedPayload || !signature || unexpected) return null;
-    const verified = yield* signer
-      .verify(encodedPayload, signature)
-      .pipe(Effect.orElseSucceed(() => false));
+    const verified = yield* signer.verify(encodedPayload, signature).pipe(
+      Effect.tapError((cause) =>
+        Effect.logError("Failed to load the camera take upload signing key.", { cause }),
+      ),
+      Effect.orElseSucceed(() => false),
+    );
     if (!verified) return null;
     const claims = decodeClaims(encodedPayload);
     if (!claims || claims.expiresAt <= (yield* Clock.currentTimeMillis)) return null;

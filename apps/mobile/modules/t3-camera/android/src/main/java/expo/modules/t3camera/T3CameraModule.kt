@@ -7,7 +7,6 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.util.concurrent.atomic.AtomicBoolean
 import androidx.annotation.RequiresApi
 
 private val SUPPORTED = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
@@ -15,8 +14,6 @@ private val SUPPORTED = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
 // Every function is reachable only when `supported` is true; JS treats the module as absent otherwise.
 @RequiresApi(Build.VERSION_CODES.Q)
 class T3CameraModule : Module() {
-  private val uploadCancelled = AtomicBoolean(false)
-
   private val awbModes = mapOf(
     "auto" to CameraMetadata.CONTROL_AWB_MODE_AUTO,
     "daylight" to CameraMetadata.CONTROL_AWB_MODE_DAYLIGHT,
@@ -35,7 +32,7 @@ class T3CameraModule : Module() {
     Name("T3Camera")
 
     // Shared storage paths, recording callbacks and thermal status all start at Android 10.
-    Constants("supported" to SUPPORTED)
+    Constant("supported") { SUPPORTED }
 
     Events("onCameraStatus", "onCameraError", "onTakeFinished", "onUploadProgress")
 
@@ -121,9 +118,8 @@ class T3CameraModule : Module() {
     }
 
     AsyncFunction("uploadTake").Coroutine { takeId: String, url: String, offset: Double ->
-      uploadCancelled.set(false)
       withContext(Dispatchers.IO) {
-        val state = engine().store.upload(takeId, url, offset.toLong(), { uploadCancelled.get() }) { sent, total ->
+        val state = engine().store.upload(takeId, url, offset.toLong()) { sent, total ->
           sendEvent(
             "onUploadProgress",
             mapOf("takeId" to takeId, "sentBytes" to sent.toDouble(), "totalBytes" to total.toDouble()),
@@ -133,10 +129,6 @@ class T3CameraModule : Module() {
       }
     }
 
-    Function("cancelUpload") { uploadCancelled.set(true) }
-
-    View(T3CameraView::class) {
-      Events("onFocusTap", "onZoom")
-    }
+    View(T3CameraView::class) {}
   }
 }

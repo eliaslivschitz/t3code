@@ -130,6 +130,17 @@ class TakeStore(private val context: Context) {
     }
   }
 
+  /**
+   * Rewrites an existing entry. Uploads and hashing hold their own copy of the entry, so a delete
+   * that lands between their steps must not be undone by their next save.
+   */
+  @Synchronized
+  private fun update(json: JSONObject) {
+    if (!File(journalDir, "${json.getString("takeId")}.json").exists()) throw TakeDeletedException()
+    save(json)
+  }
+
+  @Synchronized
   fun delete(takeId: String) {
     val json = get(takeId) ?: return
     runCatching { resolver.delete(Uri.parse(json.getString("uri")), null, null) }
@@ -151,7 +162,7 @@ class TakeStore(private val context: Context) {
     val hex = digest.digest().joinToString("") { "%02x".format(it) }
     json.put("sha256", hex)
     json.put("sizeBytes", sizeOf(Uri.parse(json.getString("uri"))))
-    save(json)
+    update(json)
     return hex
   }
 
@@ -159,7 +170,7 @@ class TakeStore(private val context: Context) {
    * Sends the take in chunks, resuming from whatever the server already has. Returns the
    * server's final state; a 409 means the server is ahead or behind and we continue from its offset.
    */
-  fun upload(takeId: String, url: String, startOffset: Long, isCancelled: () -> Boolean, onProgress: (Long, Long) -> Unit): JSONObject {
+  fun upload(takeId: String, url: String, startOffset: Long, onProgress: (Long, Long) -> Unit): JSONObject {
     val json = get(takeId) ?: error("Unknown take")
     val total = json.getLong("sizeBytes")
     var state = serverState(url) ?: JSONObject().put("receivedBytes", startOffset).put("complete", false)
@@ -167,7 +178,7 @@ class TakeStore(private val context: Context) {
     setUpload(json, "uploading", offset, null, null)
     val buffer = ByteArray(CHUNK_BYTES)
     var stalls = 0
-    while (offset < total && !isCancelled()) {
+    while (offset < total) {
       val length = open(json).use { input ->
         skipFully(input, offset)
         readUpTo(input, buffer)
@@ -249,7 +260,7 @@ class TakeStore(private val context: Context) {
     path?.let { upload.put("path", it) }
     if (error != null) upload.put("error", error) else upload.remove("error")
     json.put("upload", upload)
-    save(json)
+    update(json)
   }
 
   private fun open(json: JSONObject): InputStream =
@@ -288,3 +299,5 @@ class TakeStore(private val context: Context) {
       value.replace(Regex("[<>:\"/\\\\|?*\\u0000-\\u001f]"), "_").trim().trimEnd('.', ' ').take(80).ifBlank { "Camera" }
   }
 }
+
+class TakeDeletedException : IllegalStateException("The take was deleted from the phone.")

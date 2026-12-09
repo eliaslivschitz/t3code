@@ -17,10 +17,18 @@ import { nativeCamera } from "./nativeCamera";
 
 export const cameraTakeEnvironment = createCameraTakeEnvironmentAtoms(connectionAtomRuntime);
 
+/** Why a take did not send: this app's own codes, or a message the phone or computer wrote. */
+export type CameraUploadReason =
+  | "offline"
+  | "project-unavailable"
+  | "incomplete"
+  | "server-rejected"
+  | { readonly message: string };
+
 export type CameraUploadOutcome =
   | { readonly takeId: string; readonly status: "verified"; readonly path: string | undefined }
-  | { readonly takeId: string; readonly status: "waiting"; readonly reason: string }
-  | { readonly takeId: string; readonly status: "failed"; readonly reason: string };
+  | { readonly takeId: string; readonly status: "waiting"; readonly reason: CameraUploadReason }
+  | { readonly takeId: string; readonly status: "failed"; readonly reason: CameraUploadReason };
 
 /** Takes recorded before any project exists; they go to the first connected computer. */
 export const INBOX_PROJECT_ID = "inbox";
@@ -76,7 +84,7 @@ async function uploadTake(take: LocalCameraTake): Promise<CameraUploadOutcome> {
       return {
         takeId: take.takeId,
         status: "failed",
-        reason: error instanceof Error ? error.message : "server-rejected",
+        reason: error instanceof Error ? { message: error.message } : "server-rejected",
       };
     }
     const url = resolveAssetUrl(connection.value.httpBaseUrl, minted.value.relativeUrl);
@@ -84,12 +92,16 @@ async function uploadTake(take: LocalCameraTake): Promise<CameraUploadOutcome> {
     const state = await camera.uploadTake(take.takeId, url, minted.value.receivedBytes);
     return state.complete
       ? { takeId: take.takeId, status: "verified", path: state.path }
-      : { takeId: take.takeId, status: "waiting", reason: state.error ?? "incomplete" };
+      : {
+          takeId: take.takeId,
+          status: "waiting",
+          reason: state.error ? { message: state.error } : "incomplete",
+        };
   } catch (error) {
     return {
       takeId: take.takeId,
       status: "failed",
-      reason: error instanceof Error ? error.message : String(error),
+      reason: { message: error instanceof Error ? error.message : String(error) },
     };
   }
 }

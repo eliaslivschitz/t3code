@@ -1,3 +1,5 @@
+import type { useGT } from "gt-react-native";
+
 import type { CameraLens, CameraMode } from "./nativeCamera";
 
 export function formatTakeDuration(ms: number): string {
@@ -50,6 +52,20 @@ export function zoomPresets(lens: CameraLens): ReadonlyArray<number> {
   return [0.6, 1, 2, 3, 5].filter(
     (zoom) => zoom >= lens.zoomMin - 0.05 && zoom <= lens.zoomMax + 0.05,
   );
+}
+
+/**
+ * What a mic is called on screen. Android reports the phone's own mic as "builtin", or "unknown"
+ * before the first route callback, and names it after the phone model; people call it the phone mic.
+ */
+export function micLabel(
+  kind: string | null | undefined,
+  name: string | null | undefined,
+  gt: ReturnType<typeof useGT>,
+): string | null {
+  if (kind === "none") return null;
+  if (kind === "builtin" || kind === "unknown" || kind == null) return gt`Phone mic`;
+  return name || kind;
 }
 
 /** A meter position from 0 to 1 over the -60..0 dBFS range people actually monitor. */

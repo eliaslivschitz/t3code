@@ -16,6 +16,7 @@ import {
   formatSampleRate,
   formatTakeDuration,
   meterLevel,
+  micLabel,
   newTakeId,
   preferredMode,
   zoomPresets,
@@ -110,7 +111,7 @@ export function CameraScreen({ route }: Props) {
     ];
     void (async () => {
       if (!(await requestPermissions())) {
-        setError(gt`Camera and microphone access are needed to record.`);
+        setError(gt`Allow camera and microphone access to record.`);
         return;
       }
       const found = await camera.getCapabilities();
@@ -187,10 +188,7 @@ export function CameraScreen({ route }: Props) {
   const bluetoothVoice = routedKind === "bluetooth" || routedKind === "bluetooth-le";
   const micTone =
     audioMismatch || status?.audioSilenced ? "#ef4444" : bluetoothVoice ? "#f59e0b" : "#22c55e";
-  const micLabel =
-    routedKind === "builtin" || routedKind === "unknown" || routedKind === null
-      ? gt`Phone mic`
-      : status?.audioRoutedName || routedKind;
+  const liveMicLabel = micLabel(routedKind, status?.audioRoutedName, gt);
   const level = meterLevel(status?.peakDb ?? -120);
 
   return (
@@ -246,7 +244,7 @@ export function CameraScreen({ route }: Props) {
         <Chip onPress={() => setPanel(panel === "audio" ? "none" : "audio")} disabled={recording}>
           <AppSymbol name="mic" size={16} tintColor={micTone} />
           <AppText className="max-w-40 text-white" numberOfLines={1}>
-            {micLabel}
+            {liveMicLabel}
           </AppText>
           <AppText className="text-white/70">{formatSampleRate(status?.audioSampleRate)}</AppText>
           <View className="h-1.5 w-12 overflow-hidden rounded-full bg-white/20">
@@ -269,7 +267,7 @@ export function CameraScreen({ route }: Props) {
 
       {audioMismatch ? (
         <Banner tone="danger" top={insets.top + 104}>
-          {gt`The chosen microphone is not in this take. Recording from: ${{ device: micLabel }}`}
+          {gt`The chosen microphone is not in this take. Recording from: ${{ device: liveMicLabel ?? "" }}`}
         </Banner>
       ) : bluetoothVoice ? (
         <Banner tone="warning" top={insets.top + 104}>

@@ -2,7 +2,7 @@ import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import type { LocalCameraTake } from "@t3tools/client-runtime/state/camera-takes";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { useGT } from "gt-react-native";
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import { Alert, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -10,8 +10,19 @@ import { AppBar } from "../../components/ui/AppBar";
 import { SymbolView as AppSymbol } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
-import { formatBytes, formatMode, formatSampleRate, formatTakeDuration } from "./cameraFormat";
-import { uploadPendingTakes, type CameraUploadOutcome } from "./cameraUploads";
+import { useStableCallback } from "../../lib/useStableCallback";
+import {
+  formatBytes,
+  formatMode,
+  formatSampleRate,
+  formatTakeDuration,
+  micLabel,
+} from "./cameraFormat";
+import {
+  uploadPendingTakes,
+  type CameraUploadOutcome,
+  type CameraUploadReason,
+} from "./cameraUploads";
 import { nativeCamera } from "./nativeCamera";
 
 /** The phone's take journal: every take, where it lives, and whether the computer has it. */
@@ -24,23 +35,29 @@ export function CameraTakesScreen() {
   const [syncing, setSyncing] = useState(false);
   const [lastSync, setLastSync] = useState<ReadonlyArray<CameraUploadOutcome> | null>(null);
   const [progress, setProgress] = useState<Record<string, number>>({});
+  const [error, setError] = useState<string | null>(null);
 
-  const reload = useCallback(() => {
-    void nativeCamera?.listTakes().then(setTakes);
-  }, []);
+  const showError = (cause: unknown) =>
+    setError(cause instanceof Error ? cause.message : String(cause));
 
-  const sync = useCallback(() => {
+  const reload = () => {
+    nativeCamera?.listTakes().then(setTakes, showError);
+  };
+
+  const sync = () => {
     setSyncing(true);
+    setError(null);
     void uploadPendingTakes()
       .then(setLastSync)
       .finally(() => {
         setSyncing(false);
         reload();
       });
-  }, [reload]);
+  };
 
+  // Stable so progress events re-render the list without listing the takes again.
   useFocusEffect(
-    useCallback(() => {
+    useStableCallback(() => {
       reload();
       const subscription = nativeCamera?.addListener("onUploadProgress", (event) =>
         setProgress((current) => ({
@@ -49,7 +66,7 @@ export function CameraTakesScreen() {
         })),
       );
       return () => subscription?.remove();
-    }, [reload]),
+    }),
   );
 
   const confirmDelete = (take: LocalCameraTake) => {
@@ -65,7 +82,8 @@ export function CameraTakesScreen() {
           style: "destructive",
           onPress: () => {
             if (playing?.takeId === take.takeId) setPlaying(null);
-            void nativeCamera?.deleteTake(take.takeId).then(reload);
+            setError(null);
+            nativeCamera?.deleteTake(take.takeId).then(reload, showError);
           },
         },
       ],
@@ -105,6 +123,11 @@ export function CameraTakesScreen() {
           paddingTop: 12,
         }}
       >
+        {error ? (
+          <View className="mb-3 rounded-xl bg-red-500/15 p-3">
+            <AppText className="text-foreground">{error}</AppText>
+          </View>
+        ) : null}
         {failures.length > 0 ? (
           <View className="mb-3 rounded-xl bg-amber-500/15 p-3">
             <AppText className="text-foreground">
@@ -112,7 +135,7 @@ export function CameraTakesScreen() {
                 (outcome) => outcome.status === "waiting" && outcome.reason === "offline",
               )
                 ? gt`Not connected to the computer. Takes stay on the phone and send when it is back.`
-                : gt`Some takes did not send: ${{ reason: failures.map((outcome) => ("reason" in outcome ? outcome.reason : "")).join(", ") }}`}
+                : gt`Some takes did not send: ${{ reason: failures.map((outcome) => ("reason" in outcome ? uploadReasonText(outcome.reason, gt) : "")).join(" ") }}`}
             </AppText>
           </View>
         ) : null}
@@ -181,9 +204,7 @@ function TakeRow({
       : null,
     capture.videoCodec?.toUpperCase() ?? null,
     formatBytes(take.sizeBytes),
-    capture.audioDevice
-      ? `${capture.audioDevice} ${formatSampleRate(capture.audioSampleRate)}`
-      : null,
+    audioLabel(capture, gt),
   ].filter((part) => part !== null && part !== "");
   const status = uploadLabel(take, progress, gt);
   return (
@@ -225,6 +246,25 @@ function TakeRow({
       </Pressable>
     </Pressable>
   );
+}
+
+function audioLabel(capture: LocalCameraTake["capture"], gt: ReturnType<typeof useGT>) {
+  const mic = micLabel(capture.audioKind, capture.audioDevice, gt);
+  return mic ? `${mic} ${formatSampleRate(capture.audioSampleRate)}` : null;
+}
+
+function uploadReasonText(reason: CameraUploadReason, gt: ReturnType<typeof useGT>): string {
+  if (typeof reason !== "string") return reason.message;
+  switch (reason) {
+    case "offline":
+      return gt`The computer is not connected.`;
+    case "project-unavailable":
+      return gt`The take's project is not on a connected computer.`;
+    case "incomplete":
+      return gt`The upload stopped before the end; it resumes on the next send.`;
+    case "server-rejected":
+      return gt`The computer refused the take.`;
+  }
 }
 
 function uploadLabel(
