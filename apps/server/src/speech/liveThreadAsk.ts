@@ -16,6 +16,7 @@ const CHAR_BUDGET = 80_000;
 const MESSAGE_HEAD = 200;
 const MESSAGE_TAIL = 400;
 const ANSWER_CHARS = 400;
+const HEDGE_AFTER = "2500 millis";
 
 export class LiveThreadAskNotFoundError extends Schema.TaggedError<LiveThreadAskNotFoundError>()(
   "LiveThreadAskNotFoundError",
@@ -195,10 +196,10 @@ const make = Effect.gen(function* () {
     return rows.flatMap((row) => (row.text ? [{ role: row.role, text: row.text }] : []));
   });
 
-  const complete = Effect.fn("LiveThreadAsk.complete")(function* (prompt: string) {
-    const key = yield* Config.Redacted("GEMINI_API_KEY").pipe(
-      Effect.mapError(() => new LiveThreadAskError({ reason: "unavailable" })),
-    );
+  const complete = Effect.fn("LiveThreadAsk.complete")(function* (
+    key: Redacted.Redacted<string>,
+    prompt: string,
+  ) {
     const request = HttpClientRequest.post(
       `https://generativelanguage.googleapis.com/v1beta/models/${THREAD_ASK_MODEL}:generateContent`,
     ).pipe(
@@ -222,10 +223,13 @@ const make = Effect.gen(function* () {
     const reply = yield* decodeGeminiReply(body).pipe(
       Effect.mapError(() => new LiveThreadAskError({ reason: "model" })),
     );
-    return (reply.candidates?.[0]?.content?.parts ?? [])
+    const text = (reply.candidates?.[0]?.content?.parts ?? [])
       .flatMap((part) => (part.thought === true || !part.text ? [] : [part.text]))
       .join("")
       .trim();
+    // An empty reply is a model failure, not "the thread does not say".
+    if (!text) return yield* new LiveThreadAskError({ reason: "model" });
+    return text;
   });
 
   const answer = Effect.fn("LiveThreadAsk.answer")(function* (input: {
@@ -237,7 +241,15 @@ const make = Effect.gen(function* () {
     const rows = yield* readDialogue(input.threadId);
     const lines = threadAskLines(rows);
     if (!question || lines.length === 0) return "The thread does not say.";
-    const text = yield* complete(buildThreadQuestionPrompt(lines, question, input.language)).pipe(
+    const key = yield* Config.Redacted("GEMINI_API_KEY").pipe(
+      Effect.mapError(() => new LiveThreadAskError({ reason: "unavailable" })),
+    );
+    const prompt = buildThreadQuestionPrompt(lines, question, input.language);
+    // Most answers take about a second but a few stall past ten; a hedged second request cuts that tail.
+    const text = yield* Effect.race(
+      complete(key, prompt),
+      complete(key, prompt).pipe(Effect.delay(HEDGE_AFTER)),
+    ).pipe(
       Effect.timeoutOrElse({
         duration: "12 seconds",
         orElse: () => Effect.fail(new LiveThreadAskError({ reason: "model" })),

@@ -14,6 +14,7 @@ import {
   TextGenerationError,
 } from "@t3tools/contracts";
 import * as ByteSize from "effect/ByteSize";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -159,7 +160,9 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
           const token = yield* cloud
             .mintRealtimeToken()
             .pipe(Effect.catch(() => failEnvironmentInternal("internal_error")));
-          return { token, threadSearch: args.query.threadSearch === "1" };
+          // ask_thread answers with the Gemini key, so an OpenAI-only server must not offer it.
+          const gemini = yield* Config.Redacted("GEMINI_API_KEY").pipe(Effect.option);
+          return { token, threadSearch: args.query.threadSearch === "1" && Option.isSome(gemini) };
         }),
       )
       .handle(

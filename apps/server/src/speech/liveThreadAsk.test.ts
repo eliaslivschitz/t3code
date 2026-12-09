@@ -4,6 +4,8 @@ import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContex
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, type HttpClientRequest, HttpClientResponse } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -184,9 +186,39 @@ it.effect("reads an early decision past the recent window and reports a model fa
     assert.match(prompts[0] ?? "", /amber ledger/);
     assert.match(prompts[0] ?? "", /Ship on Friday/);
     assert.notMatch(prompts[0] ?? "", /MIDDLE-MARKER/);
-    const failed = yield* ask.answer({ threadId, question: "Again?" }).pipe(Effect.flip);
+    const pending = yield* ask
+      .answer({ threadId, question: "Again?" })
+      .pipe(Effect.flip, Effect.forkChild);
+    yield* TestClock.adjust("3 seconds");
+    const failed = yield* Fiber.join(pending);
     assert.equal(failed._tag, "LiveThreadAskError");
     if (failed._tag === "LiveThreadAskError") assert.equal(failed.reason, "model");
+    assert.equal(calls, 3);
+  }).pipe(provide(http, { GEMINI_API_KEY: "test-key" }));
+});
+
+it.effect("hedges a stalled answer and never reads an empty reply as a missing answer", () => {
+  let calls = 0;
+  const http = HttpClient.make((request) => {
+    calls += 1;
+    if (calls === 1) return Effect.never;
+    if (calls === 2) return jsonReply(request, "Keep the amber ledger.");
+    return jsonReply(request, "");
+  });
+  return Effect.gen(function* () {
+    yield* insertThread(threadId);
+    yield* insertMessage(threadId, 0, "user", "Decision: keep the amber ledger.");
+    const ask = yield* LiveThreadAsk;
+    const stalled = yield* ask
+      .answer({ threadId, question: "What did we decide?" })
+      .pipe(Effect.forkChild);
+    yield* TestClock.adjust("3 seconds");
+    assert.equal(yield* Fiber.join(stalled), "Keep the amber ledger.");
+    const empty = yield* ask
+      .answer({ threadId, question: "What did we decide?" })
+      .pipe(Effect.flip, Effect.forkChild);
+    yield* TestClock.adjust("3 seconds");
+    assert.equal((yield* Fiber.join(empty))._tag, "LiveThreadAskError");
   }).pipe(provide(http, { GEMINI_API_KEY: "test-key" }));
 });
 
