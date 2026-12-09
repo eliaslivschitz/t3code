@@ -67,6 +67,12 @@
         <item quantity="one">%1$d file</item>
         <item quantity="other">%1$d files</item>
     </plurals>
+    <string name="webapps_source_local">local</string>
+    <string name="webapps_source_web">web</string>
+    <string name="webapps_source_bundled">bundled</string>
+    <string name="notify_channel_default">T3Code+ notifications</string>
+    <string name="notify_channel_alerts">T3Code+ alerts</string>
+    <string name="notify_channel_silent">T3Code+ quiet</string>
     <string name="home_page_title">Change what T3Code+ shows on Home?</string>
     <string name="home_page_message">When you press Home, T3Code+ will show %1$s.</string>
     <string name="home_page_integrations">It can use the device integrations you allowed for T3Code+.</string>

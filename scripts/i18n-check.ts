@@ -114,13 +114,14 @@ const messageText = (message: unknown): string => {
 const branchesText = (branches: unknown) =>
   isRecord(branches) ? Object.values(branches).map(messageText).join(" ") : "";
 
-// Every plural or select branch, however deeply nested, keyed by its path.
+// Every plural or select branch, however deeply nested, keyed by its variable name or element id
+// and category rather than by position, since a translation may reorder the parts around it.
 const branchParts = (message: unknown, path: string): Array<readonly [string, string]> => {
   if (Array.isArray(message)) {
-    return message.flatMap((part, index) =>
+    return message.flatMap((part) =>
       Array.isArray(part)
-        ? branchEntries(part[2], `${path}${index}.`)
-        : branchParts(part, `${path}${index}.`),
+        ? branchEntries(part[2], `${path}${String(part[0])}.`)
+        : branchParts(part, `${path}${isRecord(part) ? String(part.i) : ""}.`),
     );
   }
   if (!isRecord(message)) return [];
@@ -169,6 +170,20 @@ export function findEnglishSeeds(
   return seeds;
 }
 
+// A catalog as committed in `ref`. Throws rather than returning an empty catalog, so a mistyped
+// ref cannot write an empty baseline.
+export function showCatalog(root: string, ref: string, file: string): Catalog {
+  const show = NodeChildProcess.spawnSync("git", ["show", `${ref}:${file}`], {
+    cwd: root,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  if (show.status !== 0) {
+    throw new Error(`git show ${ref}:${file} failed: ${show.stderr.trim() || show.error}`);
+  }
+  return JSON.parse(show.stdout);
+}
+
 const isMain =
   process.argv[1] && NodePath.resolve(process.argv[1]) === NodeURL.fileURLToPath(import.meta.url);
 
@@ -205,12 +220,7 @@ if (isMain) {
       if (baselineRef === null) {
         return JSON.parse(NodeFS.readFileSync(NodePath.join(root, dir, `${locale}.json`), "utf8"));
       }
-      const show = NodeChildProcess.spawnSync(
-        "git",
-        ["show", `${baselineRef}:${dir}/${locale}.json`],
-        { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
-      );
-      return show.status === 0 ? JSON.parse(show.stdout) : {};
+      return showCatalog(root, baselineRef, `${dir}/${locale}.json`);
     };
     const seeds = findEnglishSeeds(
       read("en"),

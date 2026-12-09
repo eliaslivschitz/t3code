@@ -69,6 +69,12 @@
         <item quantity="many">%1$d קבצים</item>
         <item quantity="other">%1$d קבצים</item>
     </plurals>
+    <string name="webapps_source_local">מקומי</string>
+    <string name="webapps_source_web">מקוון</string>
+    <string name="webapps_source_bundled">מובנה</string>
+    <string name="notify_channel_default">התראות T3Code+</string>
+    <string name="notify_channel_alerts">התראות T3Code+ חשובות</string>
+    <string name="notify_channel_silent">התראות T3Code+ שקטות</string>
     <string name="home_page_title">לשנות את מה ש-T3Code+ מציג במסך הבית?</string>
     <string name="home_page_message">בלחיצה על Home, ‏T3Code+ יציג %1$s.</string>
     <string name="home_page_integrations">הדף יוכל להשתמש בשילובי המכשיר שאישרת ל-T3Code+.</string>

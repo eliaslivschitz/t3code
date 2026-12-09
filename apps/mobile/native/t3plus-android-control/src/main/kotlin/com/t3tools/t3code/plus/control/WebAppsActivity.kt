@@ -150,10 +150,16 @@ class WebAppsActivity : Activity() {
             setTextColor(Color.WHITE)
             textSize = 16f
         })
+        val sourceLabel = when (source) {
+            "local" -> getString(R.string.webapps_source_local)
+            "web" -> getString(R.string.webapps_source_web)
+            "bundled" -> getString(R.string.webapps_source_bundled)
+            else -> source
+        }
         val detail = if (files > 0) {
-            "${app.page}  •  $source (${resources.getQuantityString(R.plurals.webapps_file_count, files, files)})"
+            "${app.page}  •  $sourceLabel (${resources.getQuantityString(R.plurals.webapps_file_count, files, files)})"
         } else {
-            "${app.page}  •  $source"
+            "${app.page}  •  $sourceLabel"
         }
         info.addView(TextView(this).apply {
             text = detail
