@@ -61,6 +61,8 @@ export const ProjectDashboard = Schema.Struct({
       topic: Schema.optional(Schema.NullOr(Schema.String)),
       updatedAt: Schema.String,
       archivedAt: Schema.NullOr(Schema.String),
+      /** Live snapshots omit older settled threads, so the dashboard carries the flag itself. */
+      settled: Schema.optional(Schema.Boolean),
       usage: ProjectDashboardUsage,
       hours: Hours,
     }),

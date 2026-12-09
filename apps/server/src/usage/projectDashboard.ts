@@ -209,9 +209,11 @@ export const readProjectDashboard = Effect.fn("UsageService.readProjectDashboard
       topicTag: string | null;
       updatedAt: string;
       archivedAt: string | null;
+      settled: number | null;
     }>`
       SELECT t.thread_id AS threadId, t.title, ${topicTagColumn(sql)} AS topicTag,
-        t.updated_at AS updatedAt, t.archived_at AS archivedAt
+        t.updated_at AS updatedAt, t.archived_at AS archivedAt,
+        json_extract(t.payload_json,'$.settledOverride') = 'settled' AS settled
       FROM orchestration_v2_projection_threads t WHERE ${selected}
       ORDER BY t.updated_at DESC, t.thread_id`;
     // Rolled-back and archived work still incurred usage. A fork's inherited history is
@@ -369,9 +371,10 @@ export const readProjectDashboard = Effect.fn("UsageService.readProjectDashboard
     usage: usage.project,
     hours: hours.project,
     threads: [
-      ...data.threads.map(({ topicTag, ...t }) => ({
+      ...data.threads.map(({ topicTag, settled, ...t }) => ({
         ...t,
         source: "t3" as const,
+        settled: settled === 1,
         topic: threadTopicFromTags(topicTag === null ? [] : [topicTag]),
       })),
       ...rows,

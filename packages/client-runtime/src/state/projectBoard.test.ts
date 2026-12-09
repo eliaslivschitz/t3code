@@ -164,6 +164,46 @@ it("lists every project thread immediately and keeps a remote-only history row",
   expect(ready.data.usage.totalTokens).toBe(5);
 });
 
+it("marks a settled thread the shell snapshot left out, but lets a loaded shell win", () => {
+  const thread = (threadId: string) => ({
+    threadId: ThreadId.make(threadId),
+    source: "t3" as const,
+    title: threadId,
+    updatedAt: "2026-04-02T00:00:00.000Z",
+    archivedAt: null,
+    settled: true,
+    usage: {
+      totalTokens: 0,
+      inputTokens: null,
+      outputTokens: null,
+      cachedInputTokens: null,
+      cacheCreationTokens: null,
+      reasoningTokens: null,
+      totalTurns: 0,
+      measuredTurns: 0,
+      completeTurns: 0,
+      pricedTurns: 0,
+      costUsd: null,
+      reportedCostUsd: null,
+      estimatedCostUsd: null,
+    },
+    hours: { dailySpanMs: 0, threadUnionMs: 0, sessionMs: 0, messageCount: 0 },
+  });
+  const remote = {
+    usage: thread("x").usage,
+    hours: thread("x").hours,
+    threads: [thread("reopened"), thread("older")],
+  } satisfies ProjectDashboard;
+  const { marks } = presentedProjectDashboard(
+    [row("reopened", "Reopened", { settledOverride: "active" })],
+    "local",
+    "beingyou",
+    remote,
+  );
+  expect(marks.older).toEqual({ state: "settled", note: null });
+  expect(marks.reopened).toMatchObject({ state: "open" });
+});
+
 it("matches a WhatsApp chat by the project name and ignores an ambiguous list", () => {
   const chats = [
     { name: "Beingyou", unreadCount: 3, lastMessage: "  The   footer is still wrong.  " },

@@ -189,9 +189,16 @@ export function presentedProjectDashboard(
   remote: ProjectDashboard | null,
 ) {
   const board = projectBoard(threads, environmentId, projectId);
+  const marks = projectBoardMarks(board);
+  // Shell snapshots omit older settled threads; a loaded shell's live mark still wins.
+  for (const thread of remote?.threads ?? []) {
+    if (thread.settled && !(thread.threadId in marks)) {
+      marks[thread.threadId] = { state: "settled", note: null };
+    }
+  }
   return {
     board,
-    marks: projectBoardMarks(board),
+    marks,
     data: mergeProjectDashboard(localProjectDashboard(board), remote),
     detailPending: remote === null,
   };
