@@ -66,3 +66,5 @@ export const generateProjectDashboard = () =>
   generateWebViewScript("projects", "Projects", "project-dashboard", true);
 export const generateThreadGraph = () =>
   generateWebViewScript("top-git", "ThreadGraph", "thread-graph", true, true);
+export const generateWorkItems = () =>
+  generateWebViewScript("work-items", "WorkItems", "work-items", true);

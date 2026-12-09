@@ -244,6 +244,34 @@ it("records no release when the diff does not touch Android", () => {
   ).toEqual({ kind: "none", reason: "no-android-surface" });
 });
 
+it("classifies packages/work-items-dom changes as Android bundle updates", () => {
+  const collected = collectPersonalAndroidRelease({
+    plus: {
+      paths: ["packages/work-items-dom/src/WorkItemsDom.tsx"],
+      receipt: receipt.plus,
+      candidate: {
+        runtime: receipt.plus.runtime,
+        updateCertificate: receipt.plus.updateCertificate,
+      },
+    },
+    lite: {
+      paths: ["packages/work-items-dom/src/WorkItemsDom.tsx"],
+      receipt: receipt.lite,
+      candidate: {
+        runtime: receipt.lite.runtime,
+        updateCertificate: receipt.lite.updateCertificate,
+      },
+    },
+  });
+  expect(collected.kind).toBe("release");
+  if (collected.kind !== "release") return;
+  expect(collected.surfaces.plus).toEqual({
+    native: [],
+    bundle: ["packages/work-items-dom/src/WorkItemsDom.tsx"],
+    unclassified: [],
+  });
+});
+
 it.effect("records concurrent retries once and rejects a different plan for the same source", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

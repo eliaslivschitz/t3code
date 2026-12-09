@@ -2,6 +2,7 @@ import { msg, type Msg } from "gt-react-native";
 
 export const NAVIGATION_TAB_ORDER = [
   "threads",
+  "tasks",
   "pullRequests",
   "issues",
   "usage",
@@ -38,6 +39,7 @@ export function navigationCustomizationAvailable(
 
 export const NAVIGATION_TAB_LABELS: Readonly<Record<NavigationTab, string | Msg>> = {
   threads: msg({ context: "navigation tab, list of chat threads" })`Threads`,
+  tasks: "Tasks",
   pullRequests: msg({ context: "navigation tab, pull requests" })`Pulls`,
   issues: msg({ context: "navigation tab, issues from an issue tracker" })`Issues`,
   workflows: msg({ context: "navigation tab, durable workflow runs" })`Workflows`,

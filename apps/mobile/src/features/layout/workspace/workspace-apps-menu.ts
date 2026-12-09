@@ -3,9 +3,9 @@ import type { MenuAction } from "@react-native-menu/menu";
 import type { VerticalHinge } from "../../../lib/layout";
 import type { WorkspaceTab } from "./workspace-tabs-state";
 
-export type WorkspaceAppId = "whatsapp" | "projects" | "camera" | "usage";
+export type WorkspaceAppId = "tasks" | "whatsapp" | "projects" | "camera" | "usage";
 export type WorkspaceAppAnchorMode = "floating" | "bar" | "rail";
-export type WorkspaceAppIcon = "whatsapp" | "folder" | "camera" | "chart.bar.xaxis";
+export type WorkspaceAppIcon = "checklist" | "whatsapp" | "folder" | "camera" | "chart.bar.xaxis";
 
 export interface WorkspaceAppsAnchorRect {
   readonly x: number;
@@ -35,7 +35,13 @@ const RAIL_BOTTOM_PADDING = 12;
 const RAIL_MENU_GAP = 8;
 
 export function isWorkspaceAppId(value: string): value is WorkspaceAppId {
-  return value === "whatsapp" || value === "projects" || value === "camera" || value === "usage";
+  return (
+    value === "tasks" ||
+    value === "whatsapp" ||
+    value === "projects" ||
+    value === "camera" ||
+    value === "usage"
+  );
 }
 
 const WORKSPACE_APP_ROUTES = { projects: "ProjectDirectory", camera: "Camera" } as const;
@@ -56,6 +62,13 @@ export function buildWorkspaceAppEntries(input: {
   readonly settingsOpen: boolean;
 }): readonly WorkspaceAppEntry[] {
   return [
+    {
+      id: "tasks",
+      // oxlint-disable-next-line t3code/no-untranslated-copy -- English-only label per owner decision
+      title: "Tasks",
+      icon: "checklist",
+      selected: !input.settingsOpen && input.selectedTab === "tasks",
+    },
     {
       id: "whatsapp",
       title: "WhatsApp",

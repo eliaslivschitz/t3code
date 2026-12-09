@@ -154,7 +154,8 @@ export function classifyAndroidReleasePath(file: string): AndroidReleaseSurface 
     fileUnder(path, "packages/client-runtime/") ||
     fileUnder(path, "packages/shared/") ||
     fileUnder(path, "packages/contracts/") ||
-    fileUnder(path, "packages/project-dashboard-dom/")
+    fileUnder(path, "packages/project-dashboard-dom/") ||
+    fileUnder(path, "packages/work-items-dom/")
   ) {
     return "bundle";
   }
