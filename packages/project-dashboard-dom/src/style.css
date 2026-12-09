@@ -1282,6 +1282,14 @@
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
+/* A Hebrew title starts at its own edge, like the sidebar, without flipping the row. */
+.pd-thread-name :is(.pd-thread-link, strong) {
+  flex: 1 1 auto;
+}
+.pd-thread-name span[dir="auto"] {
+  display: block;
+  text-align: start;
+}
 .pd-thread-meta {
   display: flex;
   flex-wrap: wrap;
@@ -1418,5 +1426,64 @@
   .pd-topic-nav .pd-chip > span {
     white-space: normal;
     overflow-wrap: anywhere;
+  }
+}
+.pd-icon-button {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: var(--pd-muted);
+  cursor: pointer;
+}
+.pd-icon-button:hover,
+.pd-icon-button[aria-expanded="true"] {
+  background: var(--pd-hover);
+  color: var(--foreground, CanvasText);
+}
+.pd-icon-button:focus-visible {
+  outline: 2px solid var(--ring, Highlight);
+  outline-offset: 1px;
+}
+/* Edit controls stay out of the reading path until the row or header is pointed at. */
+@media (hover: hover) {
+  .pd-quiet:not([aria-expanded="true"]) {
+    opacity: 0;
+  }
+  .pd-thread:hover .pd-quiet,
+  .pd-thread:focus-within .pd-quiet,
+  .pd-topic-head:hover .pd-quiet,
+  .pd-topic-head:focus-within .pd-quiet,
+  .pd-quiet:focus-visible {
+    opacity: 1;
+  }
+}
+@container (min-width: 52rem) {
+  .pd-topic-nav {
+    gap: 0.1rem;
+  }
+  .pd-topic-nav .pd-chip {
+    min-height: 2rem;
+    border-color: transparent;
+    background: transparent;
+  }
+  .pd-topic-nav .pd-chip:hover {
+    background: var(--pd-hover);
+  }
+  .pd-topic-nav .pd-chip[aria-pressed="true"] {
+    border-color: transparent;
+    background: var(--pd-hover);
+    color: var(--foreground, CanvasText);
+    font-weight: 600;
+    box-shadow: inset 2px 0 0 var(--foreground, CanvasText);
+  }
+  .pd-topic-nav .pd-chip b {
+    color: var(--pd-muted);
+    font-weight: 500;
   }
 }
