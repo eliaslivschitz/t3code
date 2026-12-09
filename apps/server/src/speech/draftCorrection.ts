@@ -1,4 +1,5 @@
 import {
+  type DecisionEngineDecideInput,
   type EnvironmentDraftCorrectionRequest,
   type ModelSelection,
   ProviderInstanceId,
@@ -12,16 +13,11 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { resolveSpeechPostProcessingModelSelection } from "@t3tools/shared/serverSettings";
 
+import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
-import {
-  createTopGitDecisionClient,
-  readTopGitDecisionKeysFromEnv,
-  type DecisionAskFn,
-  type DecisionRequest,
-} from "../topGit/topGitDecisionClient.ts";
 import { SpeechOperationError } from "./SpeechService.ts";
 
 const DraftCorrectionModelOutput = Schema.Struct({
@@ -123,7 +119,7 @@ ${buildContextSections(input)}`;
 
 function buildDraftCorrectionDecisionRequest(
   input: EnvironmentDraftCorrectionRequest,
-): DecisionRequest {
+): DecisionEngineDecideInput {
   return {
     state: buildContextSections(input),
     questions: {
@@ -153,53 +149,19 @@ export class SpeechDraftCorrection extends Context.Service<
   }
 >()("t3/speech/draftCorrection/SpeechDraftCorrection") {}
 
-export interface SpeechDraftCorrectionOptions {
-  readonly decisionAsk?: DecisionAskFn | null;
-}
-
-const make = Effect.fn("SpeechDraftCorrection.make")(function* (
-  options?: SpeechDraftCorrectionOptions,
-) {
+const make = Effect.fn("SpeechDraftCorrection.make")(function* () {
   const settingsService = yield* ServerSettings.ServerSettingsService;
   const fileSystem = yield* FileSystem.FileSystem;
   const textGeneration = yield* TextGeneration.TextGeneration;
   const textGenerators = yield* TextGenerators.TextGenerators;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
-
-  let cachedKeys: { readonly jevKey: string; readonly geminiKey: string } | null = null;
-  let cachedClient: DecisionAskFn | null = null;
-
-  const resolveDecisionAsk = (): DecisionAskFn | null => {
-    if (options?.decisionAsk !== undefined) return options.decisionAsk;
-    const keys = readTopGitDecisionKeysFromEnv();
-    if (keys.jevKey.length === 0 && keys.geminiKey.length === 0) return null;
-    if (
-      cachedClient &&
-      cachedKeys &&
-      cachedKeys.jevKey === keys.jevKey &&
-      cachedKeys.geminiKey === keys.geminiKey
-    ) {
-      return cachedClient;
-    }
-    cachedKeys = keys;
-    cachedClient = createTopGitDecisionClient({
-      jevKey: keys.jevKey,
-      geminiKey: keys.geminiKey,
-      timeoutMs: DECISION_TIMEOUT_MS,
-    });
-    return cachedClient;
-  };
+  const decisionEngine = yield* DecisionEngine.DecisionEngine;
 
   const shouldRunCorrectionModel = (
     input: EnvironmentDraftCorrectionRequest,
-  ): Effect.Effect<boolean> => {
-    const ask = resolveDecisionAsk();
-    if (!ask) return Effect.succeed(true);
-    const request = buildDraftCorrectionDecisionRequest(input);
-    return Effect.tryPromise({
-      try: (signal) => ask(request, signal),
-      catch: () => null,
-    }).pipe(
+  ): Effect.Effect<boolean> =>
+    decisionEngine.decide(buildDraftCorrectionDecisionRequest(input)).pipe(
+      Effect.timeout(DECISION_TIMEOUT_MS),
       Effect.map((result) => {
         const answer = result.answers.needs_correction;
         if (!answer || answer.type !== "noul") return true;
@@ -207,7 +169,6 @@ const make = Effect.fn("SpeechDraftCorrection.make")(function* (
       }),
       Effect.orElseSucceed(() => true),
     );
-  };
 
   return SpeechDraftCorrection.of({
     correct: Effect.fn("SpeechDraftCorrection.correct")(function* (input) {
@@ -276,7 +237,6 @@ const make = Effect.fn("SpeechDraftCorrection.make")(function* (
   });
 });
 
-export const makeLayer = (options?: SpeechDraftCorrectionOptions) =>
-  Layer.effect(SpeechDraftCorrection, make(options));
+export const makeLayer = () => Layer.effect(SpeechDraftCorrection, make());
 
 export const layer = makeLayer();

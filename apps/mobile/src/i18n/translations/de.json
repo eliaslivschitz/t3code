@@ -10150,7 +10150,7 @@
   "4bd6d5c945dae995": "Testen",
   "3f1b3e4ccabefb32": ["Funktioniert · ", ["model"], " · ", ["ms"], " ms"],
   "2fb2e5f2f61f2eca": "Primäre Engine",
-  "d90e5877dfee6e99": "Strukturierte noul-, choice- und score-Klassifizierung. Jev fällt automatisch auf Gemini zurück, wenn beide Schlüssel gesetzt sind.",
+  "4d44420b41a4b6ad": "Beantwortet Ja/Nein-, Multiple-Choice- und Bewertungsfragen für T3 Code-Funktionen. Jev wechselt bei erschöpftem Kontingent zu Gemini, wenn beide Schlüssel gesetzt sind.",
   "b6688b7578745197": "Jev (Gemini-Fallback)",
   "f81ff09cfd61f32f": "Gemini",
   "0a9da88de55937b9": "API-Schlüssel",

@@ -9965,7 +9965,7 @@
   "4bd6d5c945dae995": "Test",
   "3f1b3e4ccabefb32": ["Works · ", ["model"], " · ", ["ms"], " ms"],
   "2fb2e5f2f61f2eca": "Primary engine",
-  "d90e5877dfee6e99": "Structured noul, choice, and score classification. Jev falls back to Gemini automatically when both keys are set.",
+  "4d44420b41a4b6ad": "Answers yes/no, multiple-choice, and scored questions for T3 Code features. Jev switches to Gemini when it runs out of quota, if both keys are set.",
   "b6688b7578745197": "Jev (Gemini fallback)",
   "f81ff09cfd61f32f": "Gemini",
   "0a9da88de55937b9": "API keys",

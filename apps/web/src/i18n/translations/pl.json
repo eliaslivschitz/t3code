@@ -17903,7 +17903,7 @@
   "f81ff09cfd61f32f": "Gemini",
   "9d452f13f59e9e73": "Decision Engine",
   "2fb2e5f2f61f2eca": "Główny silnik",
-  "d90e5877dfee6e99": "Strukturalna klasyfikacja noul, choice i score. Gdy oba klucze są ustawione, Jev automatycznie przełącza się na Gemini.",
+  "4d44420b41a4b6ad": "Odpowiada na pytania tak/nie, wielokrotnego wyboru i punktowe dla funkcji T3 Code. Jev przełącza się na Gemini po wyczerpaniu limitu, jeśli oba klucze są ustawione.",
   "0a9da88de55937b9": "Klucze API",
   "4de7d68e6266afac": "Przechowywane w magazynie sekretów tego środowiska i wysyłane bezpośrednio do Jev lub Gemini.",
   "5d0049730d9679bb": "Klucz API Jev",

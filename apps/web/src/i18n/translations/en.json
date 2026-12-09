@@ -16316,7 +16316,7 @@
   "f81ff09cfd61f32f": "Gemini",
   "9d452f13f59e9e73": "Decision Engine",
   "2fb2e5f2f61f2eca": "Primary engine",
-  "d90e5877dfee6e99": "Structured noul, choice, and score classification. Jev falls back to Gemini automatically when both keys are set.",
+  "4d44420b41a4b6ad": "Answers yes/no, multiple-choice, and scored questions for T3 Code features. Jev switches to Gemini when it runs out of quota, if both keys are set.",
   "0a9da88de55937b9": "API keys",
   "4de7d68e6266afac": "Stored in this environment's secret store and sent directly to Jev or Gemini.",
   "5d0049730d9679bb": "Jev API key",

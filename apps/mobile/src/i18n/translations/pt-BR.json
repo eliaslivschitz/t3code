@@ -10132,7 +10132,7 @@
   "4bd6d5c945dae995": "Testar",
   "3f1b3e4ccabefb32": ["Funcionando · ", ["model"], " · ", ["ms"], " ms"],
   "2fb2e5f2f61f2eca": "Motor principal",
-  "d90e5877dfee6e99": "Classificação estruturada de noul, choice e score. O Jev usa o Gemini automaticamente como fallback quando ambas as chaves estão definidas.",
+  "4d44420b41a4b6ad": "Responde a perguntas de sim/não, múltipla escolha e pontuação para recursos do T3 Code. O Jev alterna para o Gemini quando a cota acaba, se ambas as chaves estiverem definidas.",
   "b6688b7578745197": "Jev (fallback Gemini)",
   "f81ff09cfd61f32f": "Gemini",
   "0a9da88de55937b9": "Chaves de API",

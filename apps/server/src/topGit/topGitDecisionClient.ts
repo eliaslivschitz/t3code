@@ -1,13 +1,9 @@
 import {
-  DECISION_ENGINE_FORBIDDEN_KEYS,
-  DECISION_ENGINE_LIMITS,
-  type DecisionChoiceQuestion,
+  DecisionEngineDecideInput,
   type DecisionEngineAnswer,
   type DecisionEngineDecideResult,
   type DecisionEngineName,
   type DecisionEngineQuestion,
-  type DecisionNoulQuestion,
-  type DecisionScoreQuestion,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
@@ -16,22 +12,16 @@ import * as Schema from "effect/Schema";
  * Reuses the exact wire protocol from `bb-plugin-decision-engine` without copying its UI or KV store.
  */
 
-export type { DecisionChoiceQuestion, DecisionNoulQuestion, DecisionScoreQuestion };
-export type DecisionQuestion = DecisionEngineQuestion;
-
 export interface DecisionRequest {
   readonly state: string;
-  readonly questions: Readonly<Record<string, DecisionQuestion>>;
+  readonly questions: Readonly<Record<string, DecisionEngineQuestion>>;
 }
-
-export type DecisionAnswer = DecisionEngineAnswer;
-export type DecisionResult = DecisionEngineDecideResult;
 
 export type DecisionAskFn = (
   request: DecisionRequest,
   signal: AbortSignal,
   options?: { readonly engine?: DecisionEngineName },
-) => Promise<DecisionResult>;
+) => Promise<DecisionEngineDecideResult>;
 
 export const JEV_DECISION_URL = "https://api.typesafe.ai/v1/systemone";
 export const GEMINI_DECISION_URL = "https://generativelanguage.googleapis.com/v1beta/decisions";
@@ -67,90 +57,22 @@ function scrub(text: string, apiKey: string): string {
   return apiKey.length > 0 ? text.split(apiKey).join("[key]") : text;
 }
 
-function validateKeyName(name: string, label: string): void {
-  if (name.length === 0 || name.length > DECISION_ENGINE_LIMITS.nameChars) {
-    throw new TopGitDecisionError({ message: `invalid ${label} name` });
-  }
-  if (DECISION_ENGINE_FORBIDDEN_KEYS.has(name)) {
-    throw new TopGitDecisionError({ message: `${label} name "${name}" is reserved` });
-  }
-}
+const validateDecideInput = Schema.decodeUnknownSync(DecisionEngineDecideInput);
 
 function validateRequest(request: DecisionRequest): void {
-  if (request.state.trim().length === 0) {
-    throw new TopGitDecisionError({ message: "missing state" });
-  }
-  if (request.state.length > DECISION_ENGINE_LIMITS.stateChars) {
+  try {
+    validateDecideInput(request);
+  } catch (error) {
     throw new TopGitDecisionError({
-      message: `state exceeds ${DECISION_ENGINE_LIMITS.stateChars} characters`,
+      message: error instanceof Error ? error.message : "invalid decision engine request",
     });
-  }
-  const names = Object.keys(request.questions);
-  if (names.length === 0) {
-    throw new TopGitDecisionError({ message: "missing questions" });
-  }
-  if (names.length > DECISION_ENGINE_LIMITS.questions) {
-    throw new TopGitDecisionError({
-      message: `too many questions (max ${DECISION_ENGINE_LIMITS.questions})`,
-    });
-  }
-  for (const name of names) {
-    validateKeyName(name, "question");
-    const question = request.questions[name];
-    if (!question || question.instructions.trim().length === 0) {
-      throw new TopGitDecisionError({ message: `missing instructions for ${name}` });
-    }
-    if (question.instructions.length > DECISION_ENGINE_LIMITS.instructionsChars) {
-      throw new TopGitDecisionError({
-        message: `instructions for ${name} exceed ${DECISION_ENGINE_LIMITS.instructionsChars} characters`,
-      });
-    }
-    if (question.type === "noul") {
-      if (
-        question.criteria &&
-        (question.criteria.true.length > DECISION_ENGINE_LIMITS.criterionChars ||
-          question.criteria.false.length > DECISION_ENGINE_LIMITS.criterionChars)
-      ) {
-        throw new TopGitDecisionError({ message: `criteria for ${name} exceed limit` });
-      }
-    } else if (question.type === "choice") {
-      const optionKeys = Object.keys(question.criteria);
-      if (optionKeys.length < 2) {
-        throw new TopGitDecisionError({ message: `choice ${name} needs at least two options` });
-      }
-      if (optionKeys.length > DECISION_ENGINE_LIMITS.choiceOptions) {
-        throw new TopGitDecisionError({
-          message: `choice ${name} exceeds ${DECISION_ENGINE_LIMITS.choiceOptions} options`,
-        });
-      }
-      for (const option of optionKeys) {
-        validateKeyName(option, `option in ${name}`);
-        if ((question.criteria[option] ?? "").length > DECISION_ENGINE_LIMITS.criterionChars) {
-          throw new TopGitDecisionError({ message: `criterion ${name}.${option} exceeds limit` });
-        }
-      }
-    } else {
-      if (question.criteria.length < 2) {
-        throw new TopGitDecisionError({ message: `score ${name} needs at least two levels` });
-      }
-      if (question.criteria.length > DECISION_ENGINE_LIMITS.scoreLevels) {
-        throw new TopGitDecisionError({
-          message: `score ${name} exceeds ${DECISION_ENGINE_LIMITS.scoreLevels} levels`,
-        });
-      }
-      for (const level of question.criteria) {
-        if (level.length > DECISION_ENGINE_LIMITS.criterionChars) {
-          throw new TopGitDecisionError({ message: `criterion in ${name} exceeds limit` });
-        }
-      }
-    }
   }
 }
 
 function readAnswers(
   json: unknown,
-  questions: Readonly<Record<string, DecisionQuestion>>,
-): Record<string, DecisionAnswer> {
+  questions: Readonly<Record<string, DecisionEngineQuestion>>,
+): Record<string, DecisionEngineAnswer> {
   if (!isRecord(json) || !isRecord(json.answers)) {
     throw new TopGitDecisionError({ message: "decision engine response has no answers" });
   }
@@ -162,7 +84,7 @@ function readAnswers(
       });
     }
   }
-  const answers: Record<string, DecisionAnswer> = {};
+  const answers: Record<string, DecisionEngineAnswer> = {};
   for (const [name, question] of Object.entries(questions)) {
     if (!Object.hasOwn(received, name)) {
       throw new TopGitDecisionError({ message: `decision engine omitted answer ${name}` });
@@ -246,7 +168,7 @@ function readAnswers(
   return answers;
 }
 
-function geminiQuestions(questions: Readonly<Record<string, DecisionQuestion>>) {
+function geminiQuestions(questions: Readonly<Record<string, DecisionEngineQuestion>>) {
   const out: Record<string, unknown> = {};
   for (const [name, question] of Object.entries(questions)) {
     if (question.type === "noul") {
@@ -291,7 +213,7 @@ async function postDecision(input: {
   readonly timeoutMs: number;
   readonly callerSignal: AbortSignal;
   readonly now: () => number;
-}): Promise<DecisionResult> {
+}): Promise<DecisionEngineDecideResult> {
   if (input.apiKey.trim().length === 0) {
     throw new TopGitDecisionError({ message: `missing ${input.engine} api key` });
   }

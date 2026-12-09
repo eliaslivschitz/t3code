@@ -16604,7 +16604,7 @@
   "f81ff09cfd61f32f": "Gemini",
   "9d452f13f59e9e73": "Decision Engine",
   "2fb2e5f2f61f2eca": "Moteur principal",
-  "d90e5877dfee6e99": "Classification structurée noul, choice et score. Jev bascule automatiquement sur Gemini lorsque les deux clés sont définies.",
+  "4d44420b41a4b6ad": "Répond aux questions oui/non, à choix multiple et notées pour les fonctionnalités de T3 Code. Jev bascule sur Gemini lorsque son quota est épuisé, si les deux clés sont configurées.",
   "0a9da88de55937b9": "Clés API",
   "4de7d68e6266afac": "Stockées dans le coffre de secrets de cet environnement et envoyées directement à Jev ou Gemini.",
   "5d0049730d9679bb": "Clé API Jev",

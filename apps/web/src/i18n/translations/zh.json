@@ -15375,7 +15375,7 @@
   "f81ff09cfd61f32f": "Gemini",
   "9d452f13f59e9e73": "Decision Engine",
   "2fb2e5f2f61f2eca": "首选引擎",
-  "d90e5877dfee6e99": "结构化 noul、choice 和 score 分类。当两个密钥都已配置时，Jev 会自动回退到 Gemini。",
+  "4d44420b41a4b6ad": "为 T3 Code 功能回答是/否、单选和评分问题。如果同时设置了两个密钥，Jev 配额用尽时会自动切换到 Gemini。",
   "0a9da88de55937b9": "API 密钥",
   "4de7d68e6266afac": "存储在此环境的密钥库中，并直接发送至 Jev 或 Gemini。",
   "5d0049730d9679bb": "Jev API 密钥",

@@ -16591,7 +16591,7 @@
   "f81ff09cfd61f32f": "Gemini",
   "9d452f13f59e9e73": "Decision Engine",
   "2fb2e5f2f61f2eca": "Primäre Engine",
-  "d90e5877dfee6e99": "Strukturierte noul-, choice- und score-Klassifizierung. Jev fällt automatisch auf Gemini zurück, wenn beide Schlüssel gesetzt sind.",
+  "4d44420b41a4b6ad": "Beantwortet Ja/Nein-, Multiple-Choice- und Bewertungsfragen für T3 Code-Funktionen. Jev wechselt bei erschöpftem Kontingent zu Gemini, wenn beide Schlüssel gesetzt sind.",
   "0a9da88de55937b9": "API-Schlüssel",
   "4de7d68e6266afac": "Im Secret-Store dieser Umgebung gespeichert und direkt an Jev oder Gemini gesendet.",
   "5d0049730d9679bb": "Jev-API-Schlüssel",
