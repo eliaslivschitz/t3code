@@ -14,7 +14,12 @@ import {
   runRanAfter,
   usageLimitBlockedRun,
 } from "@t3tools/shared/orchestrationV2ThreadError";
-import { threadIssueKeysEqual } from "@t3tools/contracts";
+import {
+  sameThreadTopic,
+  threadIssueKeysEqual,
+  threadTopicFromTags,
+  withThreadTopic,
+} from "@t3tools/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
@@ -696,6 +701,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.pin.reorder":
     case "thread.active.reorder":
     case "thread.tag.set":
+    case "thread.topic.set":
     case "thread.tool-overrides.set":
     case "thread.visit":
     case "thread.mark-unread":
@@ -4651,6 +4657,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.unpin"
           | "thread.pin.reorder"
           | "thread.tag.set"
+          | "thread.topic.set"
           | "thread.tool-overrides.set"
           | "thread.active.reorder"
           | "thread.mark-unread"
@@ -4764,6 +4771,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         commandType: command.type,
         cause: `Thread ${command.threadId} branch changed before the metadata update could be applied.`,
+      });
+    }
+    if (
+      command.type === "thread.topic.set" &&
+      (thread.projectId !== command.expectedProjectId ||
+        (command.expectedTopic !== undefined &&
+          !sameThreadTopic(threadTopicFromTags(thread.tags), command.expectedTopic)))
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Thread ${command.threadId} changed project or topic before its topic could be set.`,
       });
     }
     if (command.type === "thread.metadata.update" && command.expectedEmpty === true) {
@@ -5461,6 +5480,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : current.filter((tag) => tag !== command.tag),
           };
         }
+        case "thread.topic.set":
+          return { ...thread, tags: withThreadTopic(thread.tags ?? [], command.topic) };
         case "thread.mark-unread": {
           // Retire the wake before rewinding the visit, preserving its settlement timer.
           const snoozeExpired =
@@ -5941,6 +5962,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.active.reorder":
           return "thread.active-reordered" as const;
         case "thread.tag.set":
+        case "thread.topic.set":
           return "thread.tags-updated" as const;
         case "thread.tool-overrides.set":
           return "thread.tool-overrides-updated" as const;
@@ -16933,6 +16955,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.pin.reorder":
       case "thread.active.reorder":
       case "thread.tag.set":
+      case "thread.topic.set":
       case "thread.tool-overrides.set":
       case "thread.mark-unread":
       case "thread.pull-request.link":

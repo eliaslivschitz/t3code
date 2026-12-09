@@ -32,6 +32,12 @@ export const threadTopicTag = (topic: string) => THREAD_TOPIC_TAG_PREFIX + topic
 
 const isThreadTopicTag = (tag: string) => tag.startsWith(THREAD_TOPIC_TAG_PREFIX);
 
+/** `tags` with every topic tag replaced by one for `topic`, placed last, or by none when null. */
+export const withThreadTopic = (tags: ReadonlyArray<string>, topic: string | null) => [
+  ...tags.filter((tag) => !isThreadTopicTag(tag)),
+  ...(topic === null ? [] : [threadTopicTag(topic)]),
+];
+
 /** A tag as text to show or match on: a topic tag reads as its name. */
 export const threadTagText = (tag: string) =>
   isThreadTopicTag(tag) ? tag.slice(THREAD_TOPIC_TAG_PREFIX.length).trim() : tag;
@@ -54,6 +60,10 @@ export const cleanThreadTopic = (name: string) => {
 
 /** Two names are one topic when their keys match: case, spacing, and Unicode form don't count. */
 export const threadTopicKey = (name: string) => cleanThreadTopic(name).toLowerCase();
+
+/** Whether two topics, either of which may be none, are one topic. */
+export const sameThreadTopic = (a: string | null, b: string | null) =>
+  a === null || b === null ? a === b : threadTopicKey(a) === threadTopicKey(b);
 
 export function threadTopicFromTags(tags: ReadonlyArray<string> | null | undefined): string | null {
   if (!tags) return null;

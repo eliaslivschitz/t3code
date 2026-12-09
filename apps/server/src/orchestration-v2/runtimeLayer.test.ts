@@ -84,6 +84,7 @@ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import { ROLLBACK_FAILED_MESSAGE } from "./CheckpointRollbackService.ts";
+import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -4175,6 +4176,94 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.equal(projection.thread.modelSelection.model, "gpt-5.5");
       assert.isNotNull(projection.thread.archivedAt);
       assert.isNotNull(projection.thread.deletedAt);
+    }),
+  );
+
+  it.effect("sets a thread's topic in one event while its project and topic are as expected", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("runtime-topic-thread");
+      const projectId = ProjectId.make("runtime-topic-project");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("runtime-topic-create"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        projectId,
+        title: "Topic thread",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      for (const tag of ["topic:Old", "pinned", "topic: Web "])
+        yield* orchestrator.dispatch({
+          type: "thread.tag.set",
+          commandId: CommandId.make(`runtime-topic-tag-${tag}`),
+          threadId,
+          tag,
+          tagged: true,
+        });
+      const before = (yield* orchestrator.getThreadProjection(threadId)).thread;
+      const storedTags = () =>
+        orchestrator
+          .getThreadProjection(threadId)
+          .pipe(Effect.map((projection) => projection.thread.tags ?? []));
+      const setTopic = (
+        step: string,
+        fields: {
+          readonly topic: string | null;
+          readonly expectedProjectId?: ProjectId;
+          readonly expectedTopic?: string | null;
+        },
+      ) =>
+        orchestrator.dispatch({
+          type: "thread.topic.set",
+          commandId: CommandId.make(`runtime-topic-set-${step}`),
+          threadId,
+          expectedProjectId: projectId,
+          ...fields,
+        });
+
+      for (const [step, fields] of [
+        ["other-project", { topic: "Frontend", expectedProjectId: ProjectId.make("elsewhere") }],
+        ["other-topic", { topic: "Frontend", expectedTopic: "Backend" }],
+        ["has-topic", { topic: "Frontend", expectedTopic: null }],
+      ] as const) {
+        const refused = yield* Effect.flip(setTopic(step, fields));
+        assert.instanceOf(refused, Orchestrator.OrchestratorDispatchError, step);
+        assert.deepEqual(yield* storedTags(), ["topic:Old", "pinned", "topic: Web "], step);
+      }
+      const raised = yield* Effect.flip(
+        setTopic("above-limit", { topic: "Frontend" }).pipe(
+          Effect.provideService(DispatchModeLimit, {
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+          }),
+        ),
+      );
+      assert.instanceOf(raised, Orchestrator.OrchestratorThreadAboveModeLimitError);
+      assert.deepEqual(yield* storedTags(), ["topic:Old", "pinned", "topic: Web "]);
+
+      // The current topic is the last one; it matches however it is cased or spaced.
+      const renamed = yield* setTopic("rename", { topic: "Frontend", expectedTopic: "web" });
+      assert.deepEqual(
+        renamed.storedEvents.map((stored) => stored.event.type),
+        ["thread.tags-updated"],
+      );
+      assert.deepEqual(yield* storedTags(), ["pinned", "topic:Frontend"]);
+      yield* setTopic("clear", { topic: null });
+      assert.deepEqual(yield* storedTags(), ["pinned"]);
+      yield* setTopic("fill", { topic: "Search", expectedTopic: null });
+      assert.deepEqual(yield* storedTags(), ["pinned", "topic:Search"]);
+      const after = (yield* orchestrator.getThreadProjection(threadId)).thread;
+      // A topic is not activity, so the thread keeps its place in thread lists.
+      assert.equal(
+        DateTime.toEpochMillis(after.updatedAt),
+        DateTime.toEpochMillis(before.updatedAt),
+      );
     }),
   );
 

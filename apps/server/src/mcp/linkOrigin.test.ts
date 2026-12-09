@@ -189,10 +189,19 @@ const layerTools = Layer.mergeAll(
         organize: () =>
           Effect.succeed({ assigned: [], by: "keywords" as const, skipped: 0, remaining: 0 }),
         list: () => Effect.succeed({ topics: [{ name: "Web", threads: 2 }] }),
-        setThreadTopic: ({ threadId, topic }) =>
+        // Every live thread here is in `projectId`.
+        setThreadTopic: ({ threadId, topic, projectId: only }) =>
           threadId === "thread:gone"
             ? Effect.fail(new ProjectTopics.ProjectTopicsThreadNotFoundError({ threadId }))
-            : Effect.succeed({ topic }),
+            : only !== undefined && only !== projectId
+              ? Effect.fail(
+                  new ProjectTopics.ProjectTopicsThreadNotInProjectError({
+                    threadId,
+                    projectId: only,
+                    actual: projectId,
+                  }),
+                )
+              : Effect.succeed({ topic }),
         // `from` picks the outcome, so each error's MCP code can be checked.
         renameTopic: ({ projectId: project, from, to }) =>
           from === "Missing"

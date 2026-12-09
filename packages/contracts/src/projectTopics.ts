@@ -9,7 +9,7 @@ export const ProjectTopicsOrganizeResult = Schema.Struct({
   assigned: Schema.Array(Schema.Struct({ threadId: ThreadId, topic: ThreadTopic })),
   /** `keywords` when no text generation model could answer, so title words grouped them. */
   by: Schema.Literals(["model", "keywords"]),
-  /** Threads deleted, or raised above the caller's modes, while organize wrote. */
+  /** Threads deleted, moved, given a topic, or raised above the caller's modes while organize ran; each kept what it had. */
   skipped: NonNegativeInt,
   /** Unarchived threads the caller may change that still have no topic. */
   remaining: NonNegativeInt,
@@ -38,7 +38,7 @@ export const ProjectTopicRenameResult = Schema.Struct({
   /** The name the threads carry now, spelled as the topic merged into spells it. */
   topic: ThreadTopic,
   moved: NonNegativeInt,
-  /** Threads deleted, or raised above the caller's modes, while the rename wrote. */
+  /** Threads deleted, moved, given another topic, or raised above the caller's modes while the rename ran; each kept what it had. */
   skipped: NonNegativeInt,
 });
 export type ProjectTopicRenameResult = typeof ProjectTopicRenameResult.Type;

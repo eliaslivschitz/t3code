@@ -10,6 +10,7 @@ import {
   type ProjectTopicsOrganizeResult,
   ProviderInteractionMode,
   RuntimeMode,
+  sameThreadTopic,
   THREAD_TOPIC_TAG_PREFIX,
   ThreadId,
   ThreadTopic,
@@ -107,18 +108,36 @@ export class ProjectTopicsReadError extends Schema.TaggedError<ProjectTopicsRead
   }
 }
 
-export class ProjectTopicsWriteError extends Schema.TaggedError<ProjectTopicsWriteError>()(
-  "ProjectTopicsWriteError",
-  { threadId: ThreadId, cause: Schema.Defect() },
+export class ProjectTopicsThreadNotInProjectError extends Schema.TaggedError<ProjectTopicsThreadNotInProjectError>()(
+  "ProjectTopicsThreadNotInProjectError",
+  { threadId: ThreadId, projectId: ProjectId, actual: ProjectId },
 ) {
   override get message() {
-    return "Could not change the thread's topic.";
+    return `The thread is in project ${this.actual}, not ${this.projectId}, so no topic was changed.`;
+  }
+}
+
+/** Each thread's topic changes in one command, so the failing thread kept its topic. */
+export class ProjectTopicsWriteError extends Schema.TaggedError<ProjectTopicsWriteError>()(
+  "ProjectTopicsWriteError",
+  {
+    threadId: ThreadId,
+    /** Threads this call changed before this one failed. */
+    changed: Schema.Number,
+    cause: Schema.Defect(),
+  },
+) {
+  override get message() {
+    return this.changed === 0
+      ? `Could not change the topic of thread "${this.threadId}", so no topic was changed.`
+      : `Could not change the topic of thread "${this.threadId}" after changing it on ${this.changed} other ${this.changed === 1 ? "thread" : "threads"}; run it again to finish.`;
   }
 }
 
 export type ProjectTopicsError =
   | ProjectTopicsProjectNotFoundError
   | ProjectTopicsThreadNotFoundError
+  | ProjectTopicsThreadNotInProjectError
   | ProjectTopicsInvalidNameError
   | ProjectTopicsTopicNotFoundError
   | ProjectTopicsAboveModeLimitError
@@ -151,11 +170,16 @@ export class ProjectTopics extends Context.Service<
       ProjectTopicsListResult,
       ProjectTopicsProjectNotFoundError | ProjectTopicsReadError
     >;
+    /**
+     * Follows a thread that moves to another project before its topic is written, up to
+     * {@link MAX_SET_MOVES} times; with `projectId`, refuses one that is not in it instead.
+     */
     readonly setThreadTopic: (
-      input: ThreadTopicSetInput,
+      input: ThreadTopicSetInput & { readonly projectId?: ProjectId },
     ) => Effect.Effect<
       ThreadTopicSetResult,
       | ProjectTopicsThreadNotFoundError
+      | ProjectTopicsThreadNotInProjectError
       | ProjectTopicsInvalidNameError
       | ProjectTopicsAboveModeLimitError
       | ProjectTopicsReadError
@@ -177,6 +201,8 @@ export class ProjectTopics extends Context.Service<
 >()("t3/project/ProjectTopics") {}
 
 export const MAX_ORGANIZED_THREADS = 150;
+/** How many moves to another project `setThreadTopic` follows before it gives up. */
+export const MAX_SET_MOVES = 3;
 
 const ModelTopics = Schema.Struct({
   topics: Schema.Array(
@@ -187,8 +213,19 @@ const decodeModelTopics = Schema.decodeEffect(Schema.fromJsonString(ModelTopics)
 const decodeTopic = Schema.decodeUnknownOption(ThreadTopic);
 
 type Summary = ReturnType<typeof summarizeTopics>;
+/** What a topic write did; one that did not land changed nothing. */
+type Written =
+  | { readonly landed: true }
+  | { readonly landed: false; readonly reason: "gone" | "changed" }
+  | { readonly landed: false; readonly reason: "moved"; readonly projectId: ProjectId };
+/** One thread's new topic, written only while its topic is still `from` (null: it has none). */
+type Change = { readonly threadId: ThreadId; readonly topic: string; readonly from: string | null };
 type OpenThread = { readonly threadId: ThreadId; readonly title: string };
 type Proposed = ReadonlyArray<{ readonly name: string; readonly threads: ReadonlyArray<ThreadId> }>;
+
+/** Whether a thread's topic tags are just the one for `topic`, or none when it is null. */
+const hasOnlyTopic = (tags: ReadonlyArray<string>, topic: string | null) =>
+  topic === null ? tags.length === 0 : tags.length === 1 && tags[0] === threadTopicTag(topic);
 
 function organizePrompt(titles: ReadonlyArray<string>, existing: ReadonlyArray<string>): string {
   return [
@@ -333,25 +370,14 @@ const make = Effect.gen(function* () {
     );
   });
 
-  /** The spelling open threads of the project use most for `name`'s topic, else `name`. */
+  /** The spelling {@link list} shows for `name`'s topic in the project, else `name`. */
   const existingSpelling = Effect.fn("ProjectTopics.existingSpelling")(function* (
     projectId: ProjectId,
     name: string,
   ) {
-    // SQLite's lower() folds only ASCII; a spelling it misses still groups with this one by key.
-    const [row] = yield* sql<{ name: string }>`
-      SELECT trim(substr(j.value, ${THREAD_TOPIC_TAG_PREFIX.length + 1})) AS name
-      FROM orchestration_v2_projection_threads t, json_each(t.payload_json, '$.tags') j
-      WHERE t.project_id = ${projectId} AND t.deleted_at IS NULL AND t.archived_at IS NULL
-        AND substr(j.value, 1, ${THREAD_TOPIC_TAG_PREFIX.length}) = ${THREAD_TOPIC_TAG_PREFIX}
-        AND lower(trim(substr(j.value, ${THREAD_TOPIC_TAG_PREFIX.length + 1}))) = lower(${name})
-      GROUP BY name ORDER BY COUNT(*) DESC, name LIMIT 1`.pipe(
-      Effect.mapError((cause) => new ProjectTopicsReadError({ cause })),
-    );
-    const spelled = row === undefined ? undefined : cleanThreadTopic(row.name);
-    return spelled !== undefined && threadTopicKey(spelled) === threadTopicKey(name)
-      ? spelled
-      : name;
+    // Keys fold case in JS: SQLite's lower() folds only ASCII.
+    const key = threadTopicKey(name);
+    return (yield* readTopics(projectId)).find((topic) => topic.key === key)?.name ?? name;
   });
 
   /** Open threads of the project without a topic that the caller may change. */
@@ -436,59 +462,84 @@ const make = Effect.gen(function* () {
     }));
   });
 
-  /** A thread deleted, or raised above the caller's modes, since it was read fails as that. */
-  const setTag = Effect.fn("ProjectTopics.setTag")(function* (
+  /**
+   * Replaces the thread's topic tags in one command while it is still in `expected.projectId`
+   * and, given `expected.topic`, still has that topic. A refusal returns what changed instead.
+   */
+  const writeTopic = Effect.fn("ProjectTopics.writeTopic")(function* (
     threadId: ThreadId,
-    tag: string,
-    tagged: boolean,
+    topic: string | null,
+    expected: { readonly projectId: ProjectId; readonly topic?: string | null },
   ) {
     const commandId = CommandId.make(`project-topics:${yield* random.uuidV4()}`);
-    yield* threads.dispatch({ type: "thread.tag.set", commandId, threadId, tag, tagged }).pipe(
-      Effect.catch(
-        Effect.fnUntraced(function* (cause) {
-          if (cause._tag === "OrchestratorThreadAboveModeLimitError")
-            return yield* new ProjectTopicsAboveModeLimitError({
-              threadId,
-              runtimeMode: cause.runtimeMode,
-              interactionMode: cause.interactionMode,
-              exceeded: cause.mode,
-            });
-          if ((yield* readProjectOf(threadId)) === undefined)
-            return yield* new ProjectTopicsThreadNotFoundError({ threadId });
-          return yield* new ProjectTopicsWriteError({ threadId, cause });
-        }),
-      ),
-    );
+    return yield* threads
+      .dispatch({
+        type: "thread.topic.set",
+        commandId,
+        threadId,
+        topic,
+        expectedProjectId: expected.projectId,
+        ...(expected.topic === undefined ? {} : { expectedTopic: expected.topic }),
+      })
+      .pipe(
+        Effect.as<Written>({ landed: true }),
+        Effect.catch(
+          Effect.fnUntraced(function* (cause) {
+            if (cause._tag === "OrchestratorThreadAboveModeLimitError")
+              return yield* new ProjectTopicsAboveModeLimitError({
+                threadId,
+                runtimeMode: cause.runtimeMode,
+                interactionMode: cause.interactionMode,
+                exceeded: cause.mode,
+              });
+            const failed = new ProjectTopicsWriteError({ threadId, changed: 0, cause });
+            // The command wrote nothing, so the thread as it is now tells a refusal from a fault.
+            const [now] = yield* readTopicTags({ threadId }).pipe(Effect.mapError(() => failed));
+            if (now === undefined) return { landed: false, reason: "gone" } satisfies Written;
+            if (now.projectId !== expected.projectId)
+              return {
+                landed: false,
+                reason: "moved",
+                projectId: now.projectId,
+              } satisfies Written;
+            if (expected.topic !== undefined && !sameThreadTopic(now.topic, expected.topic))
+              return { landed: false, reason: "changed" } satisfies Written;
+            return yield* failed;
+          }),
+        ),
+      );
   });
 
-  /** Adds the new topic tag before removing the others, so the thread is never seen without one. */
-  const retag = Effect.fn("ProjectTopics.retag")(function* (
-    threadId: ThreadId,
-    tags: ReadonlyArray<string>,
-    topic: string | null,
+  /**
+   * Writes each change in order. A thread deleted, moved, given another topic, or raised above
+   * the caller's modes since it was read is left as it is and not returned.
+   */
+  const writeEach = Effect.fn("ProjectTopics.writeEach")(function* (
+    projectId: ProjectId,
+    changes: ReadonlyArray<Change>,
   ) {
-    const wanted = topic === null ? null : threadTopicTag(topic);
-    if (wanted !== null && !tags.includes(wanted)) yield* setTag(threadId, wanted, true);
-    for (const tag of new Set(tags)) if (tag !== wanted) yield* setTag(threadId, tag, false);
+    const written: Array<Change> = [];
+    for (const change of changes) {
+      const result = yield* writeTopic(change.threadId, change.topic, {
+        projectId,
+        topic: change.from,
+      }).pipe(
+        Effect.catchTags({
+          ProjectTopicsAboveModeLimitError: () => Effect.succeed({ landed: false }),
+          ProjectTopicsWriteError: (error) =>
+            Effect.fail(
+              new ProjectTopicsWriteError({
+                threadId: error.threadId,
+                changed: written.length,
+                cause: error.cause,
+              }),
+            ),
+        }),
+      );
+      if (result.landed) written.push(change);
+    }
+    return written;
   });
-
-  /** Whether a write to one of many threads landed; a thread that went away or rose is skipped. */
-  const landed = (
-    write: Effect.Effect<
-      void,
-      | ProjectTopicsThreadNotFoundError
-      | ProjectTopicsAboveModeLimitError
-      | ProjectTopicsReadError
-      | ProjectTopicsWriteError
-    >,
-  ) =>
-    write.pipe(
-      Effect.as(true),
-      Effect.catchTags({
-        ProjectTopicsThreadNotFoundError: () => Effect.succeed(false),
-        ProjectTopicsAboveModeLimitError: () => Effect.succeed(false),
-      }),
-    );
 
   const validName = (name: string) =>
     Effect.fromOption(decodeTopic(cleanThreadTopic(name))).pipe(
@@ -564,15 +615,15 @@ const make = Effect.gen(function* () {
             before.open.map((thread) => thread.threadId),
           ),
         });
-        const assigned: Array<(typeof plan.assigned)[number]> = [];
-        for (const assignment of plan.assigned) {
-          if (yield* landed(setTag(assignment.threadId, threadTopicTag(assignment.topic), true)))
-            assigned.push(assignment);
-        }
+        // Only while the thread still has no topic: organize never replaces one.
+        const written = yield* writeEach(
+          projectId,
+          plan.assigned.map((assignment) => ({ ...assignment, from: null })),
+        );
         return {
-          assigned,
+          assigned: written.map(({ threadId, topic }) => ({ threadId, topic })),
           by: plan.by,
-          skipped: plan.assigned.length - assigned.length,
+          skipped: plan.assigned.length - written.length,
           remaining: yield* countOpenThreads(projectId),
         };
       }),
@@ -617,40 +668,47 @@ const make = Effect.gen(function* () {
 
   const setThreadTopic: ProjectTopics["Service"]["setThreadTopic"] = Effect.fn(
     "ProjectTopics.setThreadTopic",
-  )(function* ({ threadId, topic }) {
+  )(function* ({ threadId, topic, projectId: only }) {
     const name = topic === null ? null : yield* validName(topic);
-    // The thread may move to another project before the lock is held; then it retries there.
-    const underLock = (
-      projectId: ProjectId,
-    ): Effect.Effect<
-      ThreadTopicSetResult,
-      | ProjectTopicsThreadNotFoundError
-      | ProjectTopicsAboveModeLimitError
-      | ProjectTopicsReadError
-      | ProjectTopicsWriteError
-    > =>
-      projectLocks
-        .withLock(
-          projectId,
-          Effect.gen(function* () {
-            const [thread] = yield* readTopicTags({ threadId });
-            if (thread === undefined)
-              return yield* new ProjectTopicsThreadNotFoundError({ threadId });
-            if (thread.projectId !== projectId) return { movedTo: thread.projectId };
-            const spelled = name === null ? null : yield* existingSpelling(projectId, name);
-            yield* retag(threadId, thread.tags, spelled);
-            return { topic: spelled };
-          }),
-        )
-        .pipe(
-          Effect.filterOrElse(
-            (result): result is ThreadTopicSetResult => !("movedTo" in result),
-            (result) => underLock(result.movedTo),
-          ),
-        );
-    const projectId = yield* readProjectOf(threadId);
-    if (projectId === undefined) return yield* new ProjectTopicsThreadNotFoundError({ threadId });
-    return yield* underLock(projectId);
+    // Each attempt spells the topic as the thread's project does, under that project's lock;
+    // the command refuses a thread that moved meanwhile, and the next attempt follows it.
+    let projectId = yield* readProjectOf(threadId);
+    for (let moves = 0; ; moves++) {
+      if (projectId === undefined) return yield* new ProjectTopicsThreadNotFoundError({ threadId });
+      if (only !== undefined && projectId !== only)
+        return yield* new ProjectTopicsThreadNotInProjectError({
+          threadId,
+          projectId: only,
+          actual: projectId,
+        });
+      if (moves > MAX_SET_MOVES)
+        return yield* new ProjectTopicsWriteError({
+          threadId,
+          changed: 0,
+          cause: `The thread moved to another project ${MAX_SET_MOVES} times while its topic was set.`,
+        });
+      const at = projectId;
+      const { spelled, written } = yield* projectLocks.withLock(
+        at,
+        Effect.gen(function* () {
+          const spelled = name === null ? null : yield* existingSpelling(at, name);
+          const [thread] = yield* readTopicTags({ threadId });
+          const written: Written =
+            thread === undefined
+              ? { landed: false, reason: "gone" }
+              : thread.projectId !== at
+                ? { landed: false, reason: "moved", projectId: thread.projectId }
+                : hasOnlyTopic(thread.tags, spelled)
+                  ? { landed: true }
+                  : yield* writeTopic(threadId, spelled, { projectId: at });
+          return { spelled, written };
+        }),
+      );
+      if (written.landed) return { topic: spelled };
+      if (written.reason !== "moved")
+        return yield* new ProjectTopicsThreadNotFoundError({ threadId });
+      projectId = written.projectId;
+    }
   });
 
   const renameTopic: ProjectTopics["Service"]["renameTopic"] = Effect.fn(
@@ -677,9 +735,7 @@ const make = Effect.gen(function* () {
                 rows.flatMap((row) => (row.topic === null ? [] : [[row.topic, 1] as const])),
               ).find((topic) => topic.key === targetKey)?.name ?? target);
         // A stray space or a second topic tag is a change too: each thread ends with one tag.
-        const changing = moving.filter(
-          (row) => row.tags.length !== 1 || row.tags[0] !== threadTopicTag(name),
-        );
+        const changing = moving.filter((row) => !hasOnlyTopic(row.tags, name));
         // Refuse before the first write, so a caller never leaves the topic half renamed.
         const limit = yield* callerLimit;
         for (const { threadId, runtimeMode, interactionMode } of changing) {
@@ -695,9 +751,12 @@ const make = Effect.gen(function* () {
               exceeded,
             });
         }
-        let moved = 0;
-        for (const row of changing) if (yield* landed(retag(row.threadId, row.tags, name))) moved++;
-        return { topic: name, moved, skipped: changing.length - moved };
+        // Only while each thread's topic is still the one read here.
+        const written = yield* writeEach(
+          projectId,
+          changing.map((row) => ({ threadId: row.threadId, topic: name, from: row.topic })),
+        );
+        return { topic: name, moved: written.length, skipped: changing.length - written.length };
       }),
     );
   });
