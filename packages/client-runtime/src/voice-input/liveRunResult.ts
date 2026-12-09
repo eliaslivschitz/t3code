@@ -6,12 +6,16 @@ import type {
 } from "@t3tools/contracts";
 import type { Atom, AtomRegistry } from "effect/reactivity";
 import { visibleLiveMessage } from "./geminiLiveVisibleThread.ts";
+import { terminalRunStatus } from "../state/models.ts";
 
 export type LiveRunResult = { status: OrchestrationV2Run["status"]; text: string };
-export type LiveRunReceipt = (
+export type LiveRunReceipt = ((
   publish: (result: LiveRunResult) => void,
   signal: AbortSignal,
-) => void;
+) => void) & {
+  /** Lets a call tell its own runs from runs started elsewhere. */
+  readonly messageId?: string;
+};
 
 export function liveRunReceipt<
   T extends {
@@ -22,17 +26,12 @@ export function liveRunReceipt<
     };
   } | null,
 >(registry: AtomRegistry.AtomRegistry, atom: Atom.Atom<T>, messageId: MessageId): LiveRunReceipt {
-  return (publish, signal) => {
+  const receipt: LiveRunReceipt = (publish, signal) => {
     if (signal.aborted) return;
     const observe = (thread: T) => {
       const projection = thread?.projection;
       const run = projection?.runs.find((r) => r.userMessageId === messageId);
-      if (
-        !projection ||
-        !run ||
-        !["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(run.status)
-      )
-        return;
+      if (!projection || !run || !terminalRunStatus(run.status)) return;
       const final = projection.messages.findLast(
         (m) =>
           m.runId === run.id &&
@@ -53,4 +52,5 @@ export function liveRunReceipt<
     signal.addEventListener("abort", stop, { once: true });
     observe(registry.get(atom));
   };
+  return Object.assign(receipt, { messageId });
 }

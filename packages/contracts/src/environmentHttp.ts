@@ -859,34 +859,43 @@ export class EnvironmentVoiceBodyLimit extends HttpApiMiddleware.Service<Environ
   { error: EnvironmentRequestInvalidError },
 ) {}
 
-const GEMINI_LIVE_THREAD_TOOLS = [
+// Gemini rejects an OBJECT schema with no properties, so tools without arguments omit `parameters`.
+const operateThreadTools = [
   {
-    functionDeclarations: [
-      {
-        name: "send_thread_message",
-        description:
-          "Send the requested text as a user message in the current T3 Code thread when the user asks. Report success only after the tool succeeds.",
-        parameters: {
-          type: "OBJECT",
-          properties: { text: { type: "STRING" } },
-          required: ["text"],
-        },
-      },
-    ],
+    name: "send_thread_message",
+    description:
+      "Give the coding agent in this T3 Code thread new work, only when the caller clearly asks for work to be done. Use the caller's own words. Never for a question about status or progress. Report success only after the tool succeeds.",
+    parameters: {
+      type: "OBJECT",
+      properties: { text: { type: "STRING" } },
+      required: ["text"],
+    },
+  },
+  {
+    name: "stop_thread",
+    description:
+      "Stop the coding agent's running work in this thread, only when the caller asks to stop, cancel or halt it.",
   },
 ] as const;
 
-const searchVisibleThread = {
-  name: "search_visible_thread",
-  description:
-    "Search the readable rows of the current thread as they appeared at the start of this call. Use this for earlier discussion before asking the user to repeat it.",
-  parameters: { type: "OBJECT", properties: { query: { type: "STRING" } }, required: ["query"] },
-} as const;
+const readThreadTools = [
+  {
+    name: "read_thread",
+    description:
+      "Read what the coding agent in this thread is doing right now: its status, current step, what it waits for, and its latest finished reply. Call it for any question about status, progress, results or what happens next, before answering.",
+  },
+  {
+    name: "search_visible_thread",
+    description:
+      "Search the thread's messages as they are now, for earlier discussion. Use distinctive words in the thread's own language. An empty query returns the latest messages.",
+    parameters: { type: "OBJECT", properties: { query: { type: "STRING" } }, required: ["query"] },
+  },
+] as const;
 
 export function geminiLiveThreadTools(send: boolean, search: boolean) {
   const functionDeclarations = [
-    ...(send ? GEMINI_LIVE_THREAD_TOOLS[0].functionDeclarations : []),
-    ...(search ? [searchVisibleThread] : []),
+    ...(send ? operateThreadTools : []),
+    ...(search ? readThreadTools : []),
   ];
   return functionDeclarations.length ? [{ functionDeclarations }] : undefined;
 }

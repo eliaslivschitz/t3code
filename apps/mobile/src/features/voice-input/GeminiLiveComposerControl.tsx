@@ -1,4 +1,9 @@
-import { liveProviderNames } from "@t3tools/client-runtime/voice-input";
+import {
+  liveCaptionStatus,
+  liveCaptionStatusText,
+  liveProviderNames,
+  type LiveCaptionsStore,
+} from "@t3tools/client-runtime/voice-input";
 import { useAtomValue } from "@effect/atom-react";
 import { useIsFocused } from "@react-navigation/native";
 import type { ReactNode } from "react";
@@ -6,7 +11,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { CameraView } from "expo-camera";
 import { File } from "expo-file-system";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Linking, Pressable, View } from "react-native";
 
@@ -113,6 +118,8 @@ export function GeminiLiveComposerControl(props: {
     | import("@t3tools/client-runtime/voice-input").LiveThreadReader
     | undefined;
   readonly onSendMessage?: import("@t3tools/client-runtime/voice-input").LiveCallOptions["onSendMessage"];
+  readonly onStopThread?: import("@t3tools/client-runtime/voice-input").LiveCallOptions["onStopThread"];
+  readonly threadFeed?: import("@t3tools/client-runtime/voice-input").LiveThreadFeed | undefined;
   readonly size?: "regular" | "large";
   readonly disabled?: boolean;
 }) {
@@ -169,10 +176,13 @@ export function GeminiLiveComposerControl(props: {
         void session.start(prepared.value, {
           thread: props.thread,
           visibleThread: props.readLiveThread?.(),
+          readVisibleThread: props.readLiveThread,
+          threadFeed: props.threadFeed,
           provider,
           preferences: book.preferences(provider),
           onRecord: book.saveCall,
           onSendMessage: props.onSendMessage,
+          onStopThread: props.onStopThread,
           onLevel: (speaker, level) => {
             clearTimeout(reset.current[speaker]);
             setLevels((old) => ({ ...old, [speaker]: level }));
@@ -406,5 +416,45 @@ export function GeminiLiveCallPanel(props: {
         </Pressable>
       </View>
     );
-  return errorRow;
+  if (errorRow || !snapshot.captions || snapshot.phase === "idle") return errorRow;
+  return (
+    <LiveCaptionsRow
+      captions={snapshot.captions}
+      provider={liveProviderNames[snapshot.provider ?? "gemini"]}
+    />
+  );
+}
+
+function LiveCaptionsRow(props: {
+  readonly captions: LiveCaptionsStore;
+  readonly provider: string;
+}) {
+  const gt = useGT();
+  const resolve = useMessages();
+  const { provider } = props;
+  const captions = useSyncExternalStore(props.captions.subscribe, props.captions.get);
+  const status = liveCaptionStatus(captions);
+  const description = liveCaptionStatusText(status, resolve);
+  return (
+    <View accessibilityLiveRegion="polite" className="min-w-0 gap-0.5 px-4 py-2">
+      {description ? (
+        <Text numberOfLines={1} className="text-xs text-foreground-muted">
+          {description}
+        </Text>
+      ) : null}
+      <Text numberOfLines={2} className="text-sm text-foreground">
+        {captions.speaker === null ? (
+          <Text className="text-foreground-muted">{gt`Listening…`}</Text>
+        ) : (
+          <>
+            <Text className="font-t3-bold">
+              {captions.speaker === "user" ? gt`You` : provider}
+              {": "}
+            </Text>
+            {captions.text}
+          </>
+        )}
+      </Text>
+    </View>
+  );
 }

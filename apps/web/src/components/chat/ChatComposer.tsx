@@ -140,6 +140,7 @@ import { ComposerBanner } from "./ComposerBanner";
 import { ComposerSurface } from "./ComposerSurface";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
+import { liveCaptionsBannerItem } from "./liveCaptionsBanner";
 import {
   attachmentsToReleaseOnUploadCapabilityLoss,
   classifyComposerAttachmentFile,
@@ -513,6 +514,8 @@ export interface ChatComposerProps {
 
   readLiveThread?: import("@t3tools/client-runtime/voice-input").LiveThreadReader | undefined;
   onLiveMessage?: import("@t3tools/client-runtime/voice-input").LiveCallOptions["onSendMessage"];
+  onLiveStop?: import("@t3tools/client-runtime/voice-input").LiveCallOptions["onStopThread"];
+  liveThreadFeed?: import("@t3tools/client-runtime/voice-input").LiveThreadFeed | undefined;
   onCompactContext: () => void;
   onSend: (
     e?: { preventDefault: () => void },
@@ -635,6 +638,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onPageScrollRelease,
     onCompactContext,
     onLiveMessage,
+    onLiveStop,
+    liveThreadFeed,
     onSend,
     onSteerNextQueuedMessage,
     captureDetachedSend,
@@ -2042,6 +2047,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const [geminiLivePhase, setGeminiLivePhase] = useState<GeminiLivePhase>("idle");
   const geminiLiveActive = geminiLivePhase !== "idle";
+  const [liveCaptions, setLiveCaptions] = useState<{
+    captions: import("@t3tools/client-runtime/voice-input").LiveCaptionsStore;
+    provider: string;
+  } | null>(null);
   const baseDictationDisabled =
     !canOperateThread ||
     environmentUnavailable !== null ||
@@ -2953,12 +2962,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         },
       ]
     : [];
+  const liveBannerItems: readonly ComposerBannerStackItem[] =
+    liveCaptions && geminiLiveActive
+      ? [liveCaptionsBannerItem(liveCaptions.captions, liveCaptions.provider)]
+      : [];
   const bannerItems: readonly ComposerBannerStackItem[] =
     runtimeModeCeilingDenial === undefined || activePendingProgress
-      ? [...props.bannerItems, ...replyBannerItems]
+      ? [...props.bannerItems, ...replyBannerItems, ...liveBannerItems]
       : [
           ...props.bannerItems,
           ...replyBannerItems,
+          ...liveBannerItems,
           {
             id: "managed-runtime-mode",
             variant: "warning",
@@ -4394,7 +4408,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       key={`gemini-live:${composerDraftTargetKey}`}
                       thread={activeThread?.title ?? ""}
                       readLiveThread={props.readLiveThread}
+                      threadFeed={liveThreadFeed}
                       onSendMessage={onLiveMessage}
+                      onStopThread={onLiveStop}
+                      onCaptions={(captions, provider) =>
+                        setLiveCaptions(captions ? { captions, provider } : null)
+                      }
                       prepared={preparedConnection.value}
                       disabled={voiceInputActive || baseDictationDisabled}
                       onPhaseChange={setGeminiLivePhase}

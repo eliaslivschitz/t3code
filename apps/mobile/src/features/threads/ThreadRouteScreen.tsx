@@ -108,7 +108,7 @@ import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/th
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { liveRunReceipt } from "@t3tools/client-runtime/voice-input";
+import { liveRunReceipt, liveThreadFeed } from "@t3tools/client-runtime/voice-input";
 import { threadErrorText } from "@t3tools/client-runtime/state/threads";
 import { useProjects } from "../../state/entities";
 import {
@@ -1447,6 +1447,28 @@ function ThreadRouteContent(
         onResumeQueue={composer.canResume && missingWorkspace === null ? handleResumeQueue : null}
         onSendMessage={composer.onSendMessage}
         offersSideChat={composer.sideChatUnavailableReason === null}
+        liveThreadFeed={
+          selectedThreadCreation === null
+            ? liveThreadFeed(
+                appAtomRegistry,
+                environmentThreadDetails.quietThreadAtom({
+                  environmentId: selectedThread.environmentId,
+                  threadId: selectedThread.id,
+                }),
+              )
+            : undefined
+        }
+        onLiveStop={
+          selectedThreadCreation === null
+            ? async () => {
+                const result = await interruptThreadTurn({
+                  environmentId: selectedThread.environmentId,
+                  input: { threadId: selectedThread.id },
+                });
+                if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+              }
+            : undefined
+        }
         onLiveMessage={
           selectedThreadCreation === null && !missingWorkspace
             ? async (text) => {

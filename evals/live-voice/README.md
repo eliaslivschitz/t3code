@@ -21,3 +21,13 @@ Supply a 16 kHz mono signed little-endian PCM clip asking "So, what's the status
 ```sh
 node evals/live-voice/next-action.ts --question /path/to/question.pcm --out evals/runs/live-voice-next-action
 ```
+
+## Thread control
+
+A call used to send status questions and "stop" to the coding agent as new messages. This case gives the call a running thread and plays two clips: one asks what the agent is doing, one asks to stop it. Passing requires the status answer to come from `read_thread` and mention the running tests with nothing sent, and the stop request to call `stop_thread` once with nothing sent.
+
+Supply two 16 kHz mono signed little-endian PCM clips with trailing silence, "Hey, what is the agent doing right now?" and "Stop the agent now, please.", and configure GEMINI_API_KEY. Run from the repository root:
+
+```sh
+node evals/live-voice/thread-control.ts --status /path/to/status.pcm --stop /path/to/stop.pcm --out evals/runs/live-voice-thread-control
+```

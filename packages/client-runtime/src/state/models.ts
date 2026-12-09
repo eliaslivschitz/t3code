@@ -263,7 +263,7 @@ function nullableIso(value: DateTime.Utc | null): string | null {
   return value === null ? null : iso(value);
 }
 
-function terminalRunStatus(status: OrchestrationV2RunStatus): boolean {
+export function terminalRunStatus(status: OrchestrationV2RunStatus): boolean {
   return (
     status === "completed" ||
     status === "interrupted" ||

@@ -11,6 +11,7 @@ import {
   liveCallTotals,
   liveHistoryCost,
   liveThinkingLevels,
+  livePatienceLevels,
   type LivePreferences,
   type LiveCallRecord,
 } from "@t3tools/client-runtime/voice-input";
@@ -104,6 +105,7 @@ function ProviderSettings({
   }
   const total = liveHistoryCost(calls);
   const levels = { MINIMAL: gt`Minimal`, LOW: gt`Low`, MEDIUM: gt`Medium`, HIGH: gt`High` };
+  const patienceNames = { quick: gt`Quick`, balanced: gt`Balanced`, patient: gt`Patient` };
   return (
     <>
       <SettingsSection id="gemini-live" title={gt`Voice`}>
@@ -219,6 +221,40 @@ function ProviderSettings({
           </>
         )}
         <SettingsRow
+          title={gt`Wait before answering`}
+          description={gt`Balanced and Patient let you pause to think without being cut off. Quick answers at the first pause.`}
+          control={
+            <Select
+              value={prefs.patience}
+              onValueChange={(patience) => {
+                if (patience) change({ patience });
+              }}
+            >
+              <SelectTrigger aria-label={gt`Wait before answering`} size="sm">
+                <SelectValue>{patienceNames[prefs.patience]}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                {livePatienceLevels.map((level) => (
+                  <SelectItem key={level} value={level}>
+                    {patienceNames[level]}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          }
+        />
+        <SettingsRow
+          title={gt`Show captions`}
+          description={gt`Shows what you said, the reply, and what the call did above the message box.`}
+          control={
+            <Switch
+              aria-label={gt`Show captions`}
+              checked={prefs.captions}
+              onCheckedChange={(captions) => change({ captions })}
+            />
+          }
+        />
+        <SettingsRow
           title={gt`Interrupt when I speak`}
           control={
             <Switch
@@ -246,7 +282,7 @@ function ProviderSettings({
 
         <SettingsRow
           title={gt`Call startup context`}
-          description={gt`Recent visible messages are included. The voice assistant can search earlier visible messages in this thread.`}
+          description={gt`Recent visible messages are included. During the call the voice assistant reads what the agent is doing now, searches the thread, and tells you when a run ends or waits for you.`}
           control={
             <Button
               variant="outline"
@@ -325,7 +361,7 @@ function ProviderSettings({
             </DialogHeader>
             <DialogPanel>
               <div className="space-y-4 text-sm">
-                <p>{gt`Recent visible messages are included. The voice assistant can search earlier visible messages in this thread.`}</p>
+                <p>{gt`Recent visible messages are included. During the call the voice assistant reads what the agent is doing now, searches the thread, and tells you when a run ends or waits for you.`}</p>
                 <p>
                   {gt`Tools in a writable thread`} ·{" "}
                   {context.tools
