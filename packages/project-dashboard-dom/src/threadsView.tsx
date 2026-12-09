@@ -199,38 +199,40 @@ export function ProjectThreadBrowser({
         <h2>
           {labels.threads} <small>{threads.length.toLocaleString(locale)}</small>
         </h2>
-        {onOrganizeTopics && (
-          <button
-            type="button"
-            className="pd-text-button"
-            disabled={organizingTopics}
-            aria-busy={organizingTopics || undefined}
-            onClick={onOrganizeTopics}
-          >
-            {organizingTopics ? labels.organizingTopics : labels.organizeTopics}
-          </button>
-        )}
-      </div>
-      {sections.length > 1 && (
         <div className="pd-topic-tools">
-          <button
-            type="button"
-            className="pd-text-button"
-            disabled={sections.every((section) => section.open)}
-            onClick={() => setToggles(toggleAllTopicSections(sections, true))}
-          >
-            {labels.expandAllTopics}
-          </button>
-          <button
-            type="button"
-            className="pd-text-button"
-            disabled={sections.every((section) => !section.open)}
-            onClick={() => setToggles(toggleAllTopicSections(sections, false))}
-          >
-            {labels.collapseAllTopics}
-          </button>
+          {onOrganizeTopics && (
+            <button
+              type="button"
+              className="pd-text-button"
+              disabled={organizingTopics}
+              aria-busy={organizingTopics || undefined}
+              onClick={onOrganizeTopics}
+            >
+              {organizingTopics ? labels.organizingTopics : labels.organizeTopics}
+            </button>
+          )}
+          {sections.length > 1 && (
+            <>
+              <button
+                type="button"
+                className="pd-text-button"
+                disabled={sections.every((section) => section.open)}
+                onClick={() => setToggles(toggleAllTopicSections(sections, true))}
+              >
+                {labels.expandAllTopics}
+              </button>
+              <button
+                type="button"
+                className="pd-text-button"
+                disabled={sections.every((section) => !section.open)}
+                onClick={() => setToggles(toggleAllTopicSections(sections, false))}
+              >
+                {labels.collapseAllTopics}
+              </button>
+            </>
+          )}
         </div>
-      )}
+      </div>
       {threads.length > 0 && (
         <div className="pd-topic-list">
           {sections.map((section) => (

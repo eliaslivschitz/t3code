@@ -773,3 +773,41 @@ it("matches project names the way the reader's language folds case", async () =>
   await expect.element(screen.getByRole("link", { name: /İzmir ofisi/ })).toBeVisible();
   await expect.element(screen.getByRole("link", { name: /Ankara/ })).not.toBeInTheDocument();
 });
+
+it("draws since-visit links as plain text when the host renders links as buttons", async () => {
+  await using screen = await render(
+    <ProjectDashboardDom
+      title="Workspace"
+      workspaceRoot="/workspace"
+      environmentLabel="Local"
+      lastVisitedAt="2026-01-01T00:00:00.000Z"
+      data={{
+        usage: quietUsage,
+        hours: quietHours,
+        threads: [dashboardThread("billing", "Billing notes", "2026-08-01T00:00:00.000Z")],
+      }}
+      tasks={[]}
+      taskStatus={null}
+      status={null}
+      error={null}
+      locale="en"
+      labels={projectDashboardLabels(mFallback)}
+      refreshDisabled={false}
+      onRefresh={vi.fn()}
+      renderLink={(_target, children, className) => (
+        <button type="button" className={className}>
+          {children}
+        </button>
+      )}
+    />,
+  );
+  await expect.element(screen.getByRole("button", { name: "Billing notes" }).first()).toBeVisible();
+  const link = document.querySelector<HTMLElement>(".pd-since-link");
+  expect(link).not.toBeNull();
+  const style = getComputedStyle(link!);
+  expect([style.borderTopWidth, style.paddingInlineStart, style.textAlign]).toEqual([
+    "0px",
+    "0px",
+    "start",
+  ]);
+});
