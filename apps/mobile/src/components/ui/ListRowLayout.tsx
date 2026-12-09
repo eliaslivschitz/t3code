@@ -30,7 +30,10 @@ export function ListRowLayout({
   disabled,
   accessory,
   tone = "default",
-}: ListRowContentProps & { readonly accessory?: ReactNode; readonly tone?: "default" | "danger" }) {
+}: ListRowContentProps & {
+  readonly accessory?: ReactNode;
+  readonly tone?: "default" | "danger" | "muted";
+}) {
   const { fontScale } = useWindowDimensions();
   const stackDetail = fontScale >= 1.5;
   return (
@@ -57,7 +60,13 @@ export function ListRowLayout({
       <View className="min-w-0 flex-1 gap-1">
         <AppText
           textRole="body"
-          className={tone === "danger" ? "text-danger-foreground" : "text-foreground"}
+          className={
+            tone === "danger"
+              ? "text-danger-foreground"
+              : tone === "muted"
+                ? "text-foreground-muted"
+                : "text-foreground"
+          }
           style={NATURAL_DIRECTION}
         >
           {label}
