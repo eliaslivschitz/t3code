@@ -24,6 +24,7 @@ import {
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as WorkItemService from "../workItems/WorkItemService.ts";
 import * as ManagedProjectFolders from "./ManagedProjectFolders.ts";
 import * as ProjectService from "./ProjectService.ts";
 
@@ -78,6 +79,7 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
+  const workItems = yield* WorkItemService.WorkItemService;
   const random = yield* SecureRandom.SecureRandom;
   const path = yield* Path.Path;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -155,6 +157,13 @@ const make = Effect.gen(function* () {
             })
             .pipe(Effect.mapError(fail(`Could not move "${candidate.title}". Try again.`)));
         }
+        yield* workItems
+          .touchThreads([...moveSet.keys()])
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("thread-workspace.touch-work-items-failed", { cause }),
+            ),
+          );
         return { projectId };
       }),
     );
@@ -367,6 +376,14 @@ const make = Effect.gen(function* () {
                 ),
               ),
             );
+          yield* workItems.touchThreads([threadId]).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("thread-workspace.touch-work-items-failed", {
+                threadId,
+                cause,
+              }),
+            ),
+          );
         }),
       );
       return { projectId, cwd: worktreePath ?? project.workspaceRoot };

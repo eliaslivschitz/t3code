@@ -439,6 +439,14 @@
   "a5d0450a81e31cfa": "Paste the secret",
   "5b9acf8a434c232e": "Saved securely and kept private",
   "383ec0d25615ca90": ["Use a 1Password reference like ", ["example"], "."],
+  "dbba514f107e555f": ["Created task “", ["title"], "”"],
+  "826fe4b88f935159": "Marked a task done",
+  "e0037a32176ae267": ["Marked “", ["title"], "” done"],
+  "f23cb0096bf207f6": "Canceled a task",
+  "af012246ad5f69c7": ["Canceled task “", ["title"], "”"],
+  "ed358fef2aa0015c": "Started a task",
+  "3173ca8804361b1a": ["Started task “", ["title"], "”"],
+  "6a31aecdf69de2ce": ["Updated task “", ["title"], "”"],
   "449bdf8b5897d197": [
     [
       "count",
@@ -1618,6 +1626,98 @@
       {
         "one": ["Tried to update environment preferences ", ["count"], " time"],
         "other": ["Tried to update environment preferences ", ["count"], " times"]
+      }
+    ]
+  ],
+  "8efc3caa814b97e5": "Checked tasks",
+  "f51625c3e5e4908c": "Tried to check tasks",
+  "7d3067619f17638d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Checked tasks ", ["count"], " time"],
+        "other": ["Checked tasks ", ["count"], " times"]
+      }
+    ]
+  ],
+  "57cfd7dfdc3469ab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to check tasks ", ["count"], " time"],
+        "other": ["Tried to check tasks ", ["count"], " times"]
+      }
+    ]
+  ],
+  "0b22b5d69a0ea345": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Created ", ["count"], " task"],
+        "other": ["Created ", ["count"], " tasks"]
+      }
+    ]
+  ],
+  "d10c7b1a2761a58c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to create ", ["count"], " task"],
+        "other": ["Tried to create ", ["count"], " tasks"]
+      }
+    ]
+  ],
+  "f759e9c5b945be79": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Completed ", ["count"], " task"],
+        "other": ["Completed ", ["count"], " tasks"]
+      }
+    ]
+  ],
+  "6326d8da7b929913": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to complete ", ["count"], " task"],
+        "other": ["Tried to complete ", ["count"], " tasks"]
+      }
+    ]
+  ],
+  "05d901f1f4bf9d9b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Canceled ", ["count"], " task"],
+        "other": ["Canceled ", ["count"], " tasks"]
+      }
+    ]
+  ],
+  "7338a144e8995f20": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Updated ", ["count"], " task"],
+        "other": ["Updated ", ["count"], " tasks"]
+      }
+    ]
+  ],
+  "3aa73c678b78ea14": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to update ", ["count"], " task"],
+        "other": ["Tried to update ", ["count"], " tasks"]
       }
     ]
   ],
@@ -5333,6 +5433,76 @@
         "inProgress": "Sending a message",
         "other": "Sending a message",
         "stopped": "Stopped sending a message"
+      }
+    ]
+  ],
+  "0fea0c75c22c650d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Managed tasks",
+        "declined": "Declined to manage tasks",
+        "failed": "Failed to manage tasks",
+        "inProgress": "Managing tasks",
+        "other": "Managing tasks",
+        "stopped": "Stopped managing tasks"
+      }
+    ]
+  ],
+  "45b6f686693606b8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listed tasks",
+        "declined": "Declined to list tasks",
+        "failed": "Failed to list tasks",
+        "inProgress": "Listing tasks",
+        "other": "Listing tasks",
+        "stopped": "Stopped listing tasks"
+      }
+    ]
+  ],
+  "db282fec553bbade": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Read a task",
+        "declined": "Declined to read a task",
+        "failed": "Failed to read a task",
+        "inProgress": "Reading a task",
+        "other": "Reading a task",
+        "stopped": "Stopped reading a task"
+      }
+    ]
+  ],
+  "7560159da9ba3999": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Created a task",
+        "declined": "Declined to create a task",
+        "failed": "Failed to create a task",
+        "inProgress": "Creating a task",
+        "other": "Creating a task",
+        "stopped": "Stopped creating a task"
+      }
+    ]
+  ],
+  "18fbd92dad228e15": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Updated a task",
+        "declined": "Declined to update a task",
+        "failed": "Failed to update a task",
+        "inProgress": "Updating a task",
+        "other": "Updating a task",
+        "stopped": "Stopped updating a task"
       }
     ]
   ],
@@ -10368,7 +10538,7 @@
   "89b47ad6c14843e3": "Servers",
   "bc3eb65b3b8e1dd9": "Lineage",
   "f3867dc4375508d8": "Side chats",
-  "ae019410a77801db": "Agent tasks",
+  "d60ce1b8b2f07096": "Agent plan",
   "f70dcd91536eb023": "Context window",
   "8adb8d5bf0dd8021": "Machine load",
   "65ffeb57c792abf4": "Lineage and side chats",
@@ -10545,10 +10715,9 @@
   "1cbc8b5db51b4c77": "Merge",
   "9f6da3c4955bdd3a": "Pending",
   "8e87a705b94895b2": "Running",
-  "923f23c203c37117": "Tasks",
   "4cfac1a091aae90a": "All done",
-  "89ff0ce41685e2e8": ["Collapse tasks, ", ["done"], " of ", ["total"], " completed"],
-  "fded5ecafb4a8e2c": ["Expand tasks, ", ["done"], " of ", ["total"], " completed"],
+  "239bc0f794369a0c": ["Collapse agent plan, ", ["done"], " of ", ["total"], " completed"],
+  "cebe418937a589c9": ["Expand agent plan, ", ["done"], " of ", ["total"], " completed"],
   "b00acc791a8e0a29": "Ahead of pace",
   "552e139c0166cffe": "On pace",
   "e9a32d3bc6c4b17d": "Under pace",

@@ -15,7 +15,7 @@ const STATUS_LABEL = {
   completed: msg("Completed"),
 } satisfies Record<OrchestrationV2PlanStep["status"], string | Msg>;
 
-/** The agent's latest task list; collapsed, or in a short card, it keeps only the current step. */
+/** The agent's latest plan; collapsed, or in a short card, it keeps only the current step. */
 export function ThreadDetailsTasks({
   plan,
   compact,
@@ -45,11 +45,11 @@ export function ThreadDetailsTasks({
     return (
       <ThreadDetailsSection
         headingId="thread-details-tasks-heading"
-        title={gt`Tasks`}
+        title={gt`Agent plan`}
         showHeading={false}
       >
         <div className="flex h-6 min-w-0 items-center gap-2 px-2.5 text-xs">
-          <span className="shrink-0 text-muted-foreground">{gt`Tasks`}</span>
+          <span className="shrink-0 text-muted-foreground">{gt`Agent plan`}</span>
           <span className="min-w-0 flex-1 truncate text-foreground/80">
             {current?.text ?? gt`All done`}
           </span>
@@ -62,7 +62,7 @@ export function ThreadDetailsTasks({
   return (
     <ThreadDetailsSection
       headingId="thread-details-tasks-heading"
-      title={gt`Tasks`}
+      title={gt`Agent plan`}
       actions={
         <Button
           variant="ghost-muted"
@@ -70,8 +70,8 @@ export function ThreadDetailsTasks({
           aria-expanded={expanded}
           aria-label={
             expanded
-              ? gt`Collapse tasks, ${{ done }} of ${{ total: plan.steps.length }} completed`
-              : gt`Expand tasks, ${{ done }} of ${{ total: plan.steps.length }} completed`
+              ? gt`Collapse agent plan, ${{ done }} of ${{ total: plan.steps.length }} completed`
+              : gt`Expand agent plan, ${{ done }} of ${{ total: plan.steps.length }} completed`
           }
           onClick={() => setExpanded((value) => !value)}
         >

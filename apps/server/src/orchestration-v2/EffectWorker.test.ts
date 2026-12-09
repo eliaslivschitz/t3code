@@ -36,6 +36,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
@@ -840,5 +841,30 @@ it.effect.each([3, 4])(
         yield* Ref.get(events),
         processLossCount > 3 ? ["recover-child"] : ["dispatch", "recover-child"],
       );
+    }),
+);
+
+it.effect(
+  "routes work-items.detach outbox effects to ResourceCleanupService.cleanupWorkItems",
+  () =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const events = yield* Ref.make<ReadonlyArray<string>>([]);
+      const detachedThreads = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
+      const baseLayer = layerExecutorFor({ events });
+      const cleanupLayer = Layer.succeed(ResourceCleanupService.ResourceCleanupService, {
+        ...ResourceCleanupService.ResourceCleanupService.defaultValue(),
+        cleanupWorkItems: (id) => Ref.update(detachedThreads, (ids) => [...ids, id]),
+      });
+      const layer = baseLayer.pipe(Layer.provideMerge(cleanupLayer));
+      yield* Effect.gen(function* () {
+        const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
+        yield* executor.execute({
+          ...restartEffect(now, { type: "detach" }),
+          request: { type: "work-items.detach" },
+        });
+      }).pipe(Effect.provide(layer));
+
+      assert.deepEqual(yield* Ref.get(detachedThreads), [threadId]);
     }),
 );

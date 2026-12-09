@@ -70,12 +70,69 @@ export function t3ToolResultIndicatesFailure(output: unknown): boolean {
   return readResult(output).failed;
 }
 
+function readWorkItemTitle(call: T3ToolSummaryCall): string | undefined {
+  const outputItem = asRecord(readResult(call.output).data?.item);
+  const input = readInput(call.input);
+  const raw =
+    typeof outputItem?.title === "string"
+      ? outputItem.title
+      : typeof input?.title === "string"
+        ? input.title
+        : undefined;
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  return trimmed.length > 72 ? `${trimmed.slice(0, 71)}…` : trimmed;
+}
+
+function workItemEntityKey(call: T3ToolSummaryCall): string | undefined {
+  const outputItem = asRecord(readResult(call.output).data?.item);
+  if (typeof outputItem?.id === "string" && outputItem.id.trim().length > 0) {
+    return outputItem.id.trim();
+  }
+  const input = readInput(call.input);
+  if (typeof input?.id === "string" && input.id.trim().length > 0) {
+    return input.id.trim();
+  }
+  if (typeof input?.title === "string" && input.title.trim().length > 0) {
+    return `title:${input.title.trim()}`;
+  }
+  return undefined;
+}
+
 // A row's static past-tense verb ("Opened a pull request") is wrong when the call reports another outcome.
 export function t3ToolOutcomeLabel(
   action: T3McpToolSummaryAction,
   call: T3ToolSummaryCall,
   resolve: M = mFallback,
 ): string | undefined {
+  if (action === "work-item-create") {
+    const title = readWorkItemTitle(call);
+    return title === undefined ? undefined : resolve(msg`Created task “${{ title }}”`);
+  }
+  if (action === "work-item-complete") {
+    const title = readWorkItemTitle(call);
+    return title === undefined
+      ? resolve(msg("Marked a task done"))
+      : resolve(msg`Marked “${{ title }}” done`);
+  }
+  if (action === "work-item-cancel") {
+    const title = readWorkItemTitle(call);
+    return title === undefined
+      ? resolve(msg("Canceled a task"))
+      : resolve(msg`Canceled task “${{ title }}”`);
+  }
+  if (action === "work-item-update") {
+    const title = readWorkItemTitle(call);
+    const requestedStatus = readInput(call.input)?.status;
+    if (title === undefined) {
+      if (requestedStatus === "in_progress") return resolve(msg("Started a task"));
+      return undefined;
+    }
+    if (requestedStatus === "done") return resolve(msg`Marked “${{ title }}” done`);
+    if (requestedStatus === "canceled") return resolve(msg`Canceled task “${{ title }}”`);
+    if (requestedStatus === "in_progress") return resolve(msg`Started task “${{ title }}”`);
+    return resolve(msg`Updated task “${{ title }}”`);
+  }
   if (
     action !== "create-pr" &&
     action !== "merge-pr" &&
@@ -1515,6 +1572,125 @@ export function summarizeT3ToolCalls(
               {
                 one: part`Tried to update environment preferences ${{ count }} time`,
                 other: part`Tried to update environment preferences ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "work-item-read": {
+      const count = selected.length;
+      if (count === 1) {
+        label = done ? resolve(msg("Checked tasks")) : resolve(msg("Tried to check tasks"));
+      } else {
+        label = done
+          ? resolve(
+              msg`${plural(
+                { count },
+                {
+                  one: part`Checked tasks ${{ count }} time`,
+                  other: part`Checked tasks ${{ count }} times`,
+                },
+              )}`,
+            )
+          : resolve(
+              msg`${plural(
+                { count },
+                {
+                  one: part`Tried to check tasks ${{ count }} time`,
+                  other: part`Tried to check tasks ${{ count }} times`,
+                },
+              )}`,
+            );
+      }
+      break;
+    }
+    case "work-item-create": {
+      const count = countEntities(selected.map(workItemEntityKey));
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Created ${{ count }} task`,
+                other: part`Created ${{ count }} tasks`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to create ${{ count }} task`,
+                other: part`Tried to create ${{ count }} tasks`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "work-item-complete": {
+      const count = countEntities(selected.map(workItemEntityKey));
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Completed ${{ count }} task`,
+                other: part`Completed ${{ count }} tasks`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to complete ${{ count }} task`,
+                other: part`Tried to complete ${{ count }} tasks`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "work-item-cancel": {
+      const count = countEntities(selected.map(workItemEntityKey));
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Canceled ${{ count }} task`,
+                other: part`Canceled ${{ count }} tasks`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to cancel ${{ count }} task`,
+                other: part`Tried to cancel ${{ count }} tasks`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "work-item-update": {
+      const count = countEntities(selected.map(workItemEntityKey));
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Updated ${{ count }} task`,
+                other: part`Updated ${{ count }} tasks`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to update ${{ count }} task`,
+                other: part`Tried to update ${{ count }} tasks`,
               },
             )}`,
           );

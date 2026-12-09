@@ -26,7 +26,7 @@ export const THREAD_DETAILS_ITEMS = [
     defaultVisible: true,
   },
   { id: "sideChats", label: msg("Side chats"), defaultVisible: true },
-  { id: "tasks", label: msg("Agent tasks"), defaultVisible: false },
+  { id: "tasks", label: msg("Agent plan"), defaultVisible: false },
   { id: "usage", label: msg("Usage limits"), defaultVisible: false },
   { id: "context", label: msg("Context window"), defaultVisible: false },
   {
@@ -93,7 +93,7 @@ export const THREAD_DETAILS_BLOCKS = [
   },
   { id: "automations", group: null, label: msg("Automations") },
   { id: "relationships", group: null, label: msg("Lineage and side chats") },
-  { id: "tasks", group: null, label: msg("Agent tasks") },
+  { id: "tasks", group: null, label: msg("Agent plan") },
   { id: "usage", group: null, label: msg("Usage limits") },
   { id: "context", group: null, label: msg("Context window") },
   {

@@ -150,6 +150,7 @@ import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts"
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
+import * as WorkItemService from "./workItems/WorkItemService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
@@ -1575,6 +1576,7 @@ export const layerWsRpc = (
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
+      const workItems = yield* WorkItemService.WorkItemService;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       // The service's messages are built from its own attributes, so they are safe to send.
@@ -2565,6 +2567,42 @@ export const layerWsRpc = (
         [WS_METHODS.scheduledTasksRotateWebhookToken]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
             Effect.andThen(scheduledTasks.rotateWebhookToken(input)),
+          ),
+        [WS_METHODS.workItemsSubscribe]: (input) => workItems.subscribe(input),
+        [WS_METHODS.workItemsGet]: (input) =>
+          Effect.annotateCurrentSpan({ "work_item.id": input.id }).pipe(
+            Effect.andThen(workItems.get(input)),
+          ),
+        [WS_METHODS.workItemsCreate]: (input) => {
+          const { creationSource, ...rest } = input;
+          return (
+            rest.id === undefined
+              ? Effect.void
+              : Effect.annotateCurrentSpan({ "work_item.id": rest.id })
+          ).pipe(
+            Effect.andThen(
+              workItems.create({
+                ...rest,
+                origin: {
+                  createdBy: "user",
+                  creationSource: creationSource ?? "web",
+                  threadId: null,
+                },
+              }),
+            ),
+          );
+        },
+        [WS_METHODS.workItemsUpdate]: (input) =>
+          Effect.annotateCurrentSpan({ "work_item.id": input.id }).pipe(
+            Effect.andThen(workItems.update(input)),
+          ),
+        [WS_METHODS.workItemsDelete]: (input) =>
+          Effect.annotateCurrentSpan({ "work_item.id": input.id }).pipe(
+            Effect.andThen(workItems.delete(input)),
+          ),
+        [WS_METHODS.workItemsRestore]: (input) =>
+          Effect.annotateCurrentSpan({ "work_item.id": input.id }).pipe(
+            Effect.andThen(workItems.restore(input)),
           ),
         [WS_METHODS.guestShareCreate]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(

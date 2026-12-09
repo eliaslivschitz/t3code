@@ -1,7 +1,13 @@
-import { compactT3McpToolOutput } from "@t3tools/shared/toolOutput";
+import { resolveT3McpToolDefinition } from "@t3tools/shared/t3McpToolPresentation";
+import { compactDynamicToolOutput, compactT3McpToolOutput } from "@t3tools/shared/toolOutput";
 import { describe, expect, it } from "vite-plus/test";
 
-import { summarizeT3ToolCalls, type T3ToolSummaryCall } from "./t3ToolSummary.ts";
+import {
+  summarizeT3ToolCalls,
+  t3ToolOutcomeLabel,
+  type T3ToolSummaryCall,
+} from "./t3ToolSummary.ts";
+import { t3ToolSentence } from "./work-log/t3ToolSentences.ts";
 
 function completed(input: unknown, output?: unknown): T3ToolSummaryCall {
   return { input, output, outcome: "completed" };
@@ -207,5 +213,184 @@ describe("summarizeT3ToolCalls", () => {
       label: "Waited on 1 thread",
       failedCount: 0,
     });
+  });
+
+  it("summarizes task reads, creates, and updates by task entity with translated sentences and titled rows", () => {
+    expect(
+      summarizeT3ToolCalls("work-item-read", [completed({ action: "list" }, { items: [] })]),
+    ).toEqual({
+      label: "Checked tasks",
+      failedCount: 0,
+    });
+    expect(
+      summarizeT3ToolCalls("work-item-read", [
+        completed({ action: "list" }, { items: [] }),
+        completed({ action: "read", id: "wi:1" }, { item: { id: "wi:1" } }),
+      ]),
+    ).toEqual({
+      label: "Checked tasks 2 times",
+      failedCount: 0,
+    });
+    expect(
+      summarizeT3ToolCalls("work-item-create", [
+        completed(
+          { action: "create", title: "Fix login" },
+          { item: { id: "wi:1", title: "Fix login" } },
+        ),
+        completed(
+          { action: "create", title: "Add test" },
+          { item: { id: "wi:2", title: "Add test" } },
+        ),
+      ]),
+    ).toEqual({
+      label: "Created 2 tasks",
+      failedCount: 0,
+    });
+    // Multiple edits to the same task count as 1 distinct task.
+    expect(
+      summarizeT3ToolCalls("work-item-update", [
+        completed(
+          { action: "update", id: "wi:1", title: "A" },
+          { item: { id: "wi:1", title: "A" } },
+        ),
+        completed(
+          { action: "update", id: "wi:1", status: "done" },
+          { item: { id: "wi:1", title: "A" } },
+        ),
+      ]),
+    ).toEqual({
+      label: "Updated 1 task",
+      failedCount: 0,
+    });
+    expect(
+      summarizeT3ToolCalls("work-item-create", [
+        { input: { action: "create" }, output: undefined, outcome: "failed" },
+      ]),
+    ).toEqual({
+      label: "Tried to create 1 task",
+      failedCount: 1,
+    });
+
+    // Completed single rows and group headers survive real server wire compaction (even with long notes).
+    const longNotes = "x".repeat(25_000);
+    const wireCreateA = compactDynamicToolOutput(
+      {
+        structuredContent: {
+          item: { id: "wi:c1", title: "Add unit test", status: "todo", notes: longNotes },
+        },
+      },
+      "mcp__t3-code__t3_work_items",
+    );
+    const wireCreateB = compactDynamicToolOutput(
+      {
+        structuredContent: {
+          item: { id: "wi:c2", title: "Add unit test", status: "todo", notes: longNotes },
+        },
+      },
+      "mcp__t3-code__t3_work_items",
+    );
+    // Two creates with the same title under different parents still count as 2 tasks after wire compaction.
+    expect(
+      summarizeT3ToolCalls("work-item-create", [
+        completed({ action: "create", title: "Add unit test" }, wireCreateA),
+        completed({ action: "create", title: "Add unit test" }, wireCreateB),
+      ]),
+    ).toEqual({
+      label: "Created 2 tasks",
+      failedCount: 0,
+    });
+
+    const wireDone = compactDynamicToolOutput(
+      {
+        structuredContent: {
+          item: {
+            id: "wi:1",
+            title: "Fix login redirect loop",
+            status: "done",
+            notes: longNotes,
+          },
+        },
+      },
+      "mcp__t3-code__t3_work_items",
+    );
+    const wireDone2 = compactDynamicToolOutput(
+      {
+        structuredContent: {
+          item: { id: "wi:2", title: "Verify signatures", status: "done", notes: "" },
+        },
+      },
+      "t3_work_items",
+    );
+    const wireCanceled = compactDynamicToolOutput(
+      {
+        structuredContent: {
+          item: { id: "wi:3", title: "Drop legacy flag", status: "canceled", notes: "" },
+        },
+      },
+      "t3_work_items",
+    );
+    const wireStarted = compactDynamicToolOutput(
+      {
+        structuredContent: {
+          item: { id: "wi:4", title: "Audit API keys", status: "in_progress", notes: "" },
+        },
+      },
+      "t3_work_items",
+    );
+
+    expect(wireDone).toEqual({
+      item: { id: "wi:1", title: "Fix login redirect loop", status: "done" },
+    });
+    expect(
+      t3ToolOutcomeLabel(
+        "work-item-create",
+        completed({ action: "create", title: "Add unit test" }, wireCreateA),
+      ),
+    ).toBe("Created task “Add unit test”");
+    expect(
+      t3ToolOutcomeLabel(
+        "work-item-complete",
+        completed({ action: "update", id: "wi:1", status: "done" }, wireDone),
+      ),
+    ).toBe("Marked “Fix login redirect loop” done");
+    expect(
+      t3ToolOutcomeLabel(
+        "work-item-cancel",
+        completed({ action: "update", id: "wi:3", status: "canceled" }, wireCanceled),
+      ),
+    ).toBe("Canceled task “Drop legacy flag”");
+    expect(
+      t3ToolOutcomeLabel(
+        "work-item-update",
+        completed({ action: "update", id: "wi:4", status: "in_progress" }, wireStarted),
+      ),
+    ).toBe("Started task “Audit API keys”");
+    expect(
+      summarizeT3ToolCalls("work-item-complete", [
+        completed({ action: "update", id: "wi:1", status: "done" }, wireDone),
+        completed({ action: "update", id: "wi:2", status: "done" }, wireDone2),
+      ]),
+    ).toEqual({
+      label: "Completed 2 tasks",
+      failedCount: 0,
+    });
+    expect(
+      summarizeT3ToolCalls("work-item-cancel", [
+        completed({ action: "update", id: "wi:3", status: "canceled" }, wireCanceled),
+      ]),
+    ).toEqual({
+      label: "Canceled 1 task",
+      failedCount: 0,
+    });
+
+    // Every t3_work_items action has a translated entry in T3_TOOL_SENTENCES.
+    for (const action of [undefined, "list", "read", "create", "update"] as const) {
+      const def = resolveT3McpToolDefinition(
+        "t3_work_items",
+        action === undefined ? undefined : { action },
+      );
+      expect(def).not.toBeNull();
+      expect(t3ToolSentence(def!.labels), String(action)).toBeDefined();
+    }
   });
 });

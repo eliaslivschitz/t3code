@@ -382,6 +382,14 @@
   "a5d0450a81e31cfa": "粘贴凭据",
   "5b9acf8a434c232e": "已安全保存并保密",
   "383ec0d25615ca90": ["请使用类似 ", ["example"], " 的 1Password 引用。"],
+  "dbba514f107e555f": ["已创建任务“", ["title"], "”"],
+  "826fe4b88f935159": "已将任务标记为完成",
+  "e0037a32176ae267": ["已将“", ["title"], "”标记为完成"],
+  "f23cb0096bf207f6": "已取消任务",
+  "af012246ad5f69c7": ["已取消任务“", ["title"], "”"],
+  "ed358fef2aa0015c": "已开始任务",
+  "3173ca8804361b1a": ["已开始任务「", ["title"], "」"],
+  "6a31aecdf69de2ce": ["已更新任务“", ["title"], "”"],
   "449bdf8b5897d197": [
     [
       "count",
@@ -1443,6 +1451,89 @@
       "plural",
       {
         "other": ["尝试更新环境偏好设置 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "8efc3caa814b97e5": "已查看任务",
+  "f51625c3e5e4908c": "尝试查看任务",
+  "7d3067619f17638d": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已查看任务 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "57cfd7dfdc3469ab": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试查看任务 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "0b22b5d69a0ea345": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已创建 ", ["count"], " 个任务"]
+      }
+    ]
+  ],
+  "d10c7b1a2761a58c": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试创建 ", ["count"], " 个任务"]
+      }
+    ]
+  ],
+  "f759e9c5b945be79": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["完成了 ", ["count"], " 个任务"]
+      }
+    ]
+  ],
+  "6326d8da7b929913": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试完成 ", ["count"], " 个任务"]
+      }
+    ]
+  ],
+  "05d901f1f4bf9d9b": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["取消了 ", ["count"], " 个任务"]
+      }
+    ]
+  ],
+  "7338a144e8995f20": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已更新 ", ["count"], " 个任务"]
+      }
+    ]
+  ],
+  "3aa73c678b78ea14": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试更新 ", ["count"], " 个任务"]
       }
     ]
   ],
@@ -4897,6 +4988,76 @@
         "inProgress": "正在发送消息",
         "other": "正在发送消息",
         "stopped": "已停止发送消息"
+      }
+    ]
+  ],
+  "0fea0c75c22c650d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已管理任务",
+        "declined": "已拒绝管理任务",
+        "failed": "管理任务失败",
+        "inProgress": "正在管理任务",
+        "other": "正在管理任务",
+        "stopped": "已停止管理任务"
+      }
+    ]
+  ],
+  "45b6f686693606b8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已列出任务",
+        "declined": "已拒绝列出任务",
+        "failed": "列出任务失败",
+        "inProgress": "正在列出任务",
+        "other": "正在列出任务",
+        "stopped": "已停止列出任务"
+      }
+    ]
+  ],
+  "db282fec553bbade": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已读取任务",
+        "declined": "已拒绝读取任务",
+        "failed": "读取任务失败",
+        "inProgress": "正在读取任务",
+        "other": "正在读取任务",
+        "stopped": "已停止读取任务"
+      }
+    ]
+  ],
+  "7560159da9ba3999": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已创建任务",
+        "declined": "已拒绝创建任务",
+        "failed": "创建任务失败",
+        "inProgress": "正在创建任务",
+        "other": "正在创建任务",
+        "stopped": "已停止创建任务"
+      }
+    ]
+  ],
+  "18fbd92dad228e15": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已更新任务",
+        "declined": "已拒绝更新任务",
+        "failed": "更新任务失败",
+        "inProgress": "正在更新任务",
+        "other": "正在更新任务",
+        "stopped": "已停止更新任务"
       }
     ]
   ],

@@ -55,6 +55,11 @@ export type T3McpToolSummaryAction =
   | "environment-link"
   | "environment-unlink"
   | "environment-update"
+  | "work-item-read"
+  | "work-item-create"
+  | "work-item-complete"
+  | "work-item-cancel"
+  | "work-item-update"
   | "theme-read"
   | "theme-set"
   | "attachment-prepare"
@@ -367,6 +372,11 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     "question-respond",
   ),
   t3_workflow: tool(["Use", "Using", "Used", "workflow runs"], "thread-send"),
+  t3_work_items: tool(["Manage", "Managing", "Managed", "tasks"], "work-item-update"),
+  t3_work_items_list: tool(["List", "Listing", "Listed", "tasks"], "work-item-read"),
+  t3_work_items_read: tool(["Read", "Reading", "Read", "a task"], "work-item-read"),
+  t3_work_items_create: tool(["Create", "Creating", "Created", "a task"], "work-item-create"),
+  t3_work_items_update: tool(["Update", "Updating", "Updated", "a task"], "work-item-update"),
   t3_submit_output: tool(["Submit", "Submitting", "Submitted", "the result"], "thread-send"),
   t3_queue_list: tool(["List", "Listing", "Listed", "queued messages"], "queue-list"),
   t3_queue_read: tool(["Read", "Reading", "Read", "a queued message"], "queue-read"),
@@ -547,6 +557,7 @@ const asSummaryInput = (input: unknown): SummaryInput | undefined =>
 const ACTION_TOOLS: Readonly<Record<string, (action: string) => string | undefined>> = {
   preview_act: (action) => `preview_${action}`,
   t3_queue: (action) => `t3_queue_${action}`,
+  t3_work_items: (action) => `t3_work_items_${action}`,
   t3_pending_request: (action) => `t3_pending_request_${action}`,
   t3_project_topics: (action) => `t3_project_topics_${action}`,
   t3_thread_transfer: (action) =>
@@ -582,6 +593,12 @@ const ACTION_SUMMARIES: Readonly<
     modelSelection === undefined ? "thread-configuration" : "thread-configure",
   schedule_task: ({ scheduledTaskId }) =>
     scheduledTaskId === undefined ? "schedule-create" : "schedule-update",
+  t3_work_items: ({ action, status }) => {
+    if (action !== "update") return undefined;
+    if (status === "done") return "work-item-complete";
+    if (status === "canceled") return "work-item-cancel";
+    return undefined;
+  },
 };
 
 export function resolveT3McpSummaryAction(

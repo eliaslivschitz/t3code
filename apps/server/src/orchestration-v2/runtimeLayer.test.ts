@@ -48,6 +48,7 @@ import {
   RunId,
   ScheduledTaskId,
   ThreadId,
+  type WorkItemFeedEvent,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
@@ -97,6 +98,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as PullRequestWatchReactor from "./PullRequestWatchReactor.ts";
 import { PULL_REQUEST_WATCH_WAKE_LIMIT } from "./pullRequestWatch.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import * as WorkItemService from "../workItems/WorkItemService.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { layerNoTaskFolders } from "./ProviderTurnStartService.testkit.ts";
@@ -470,6 +472,7 @@ const bootedSimulatorHost = DeviceHost.DeviceHost.of({
 });
 const layerResourceCleanupTest = ResourceCleanupService.layer.pipe(
   Layer.provideMerge(layerScheduledTasksTest),
+  Layer.provideMerge(WorkItemService.layer),
   Layer.provideMerge(
     Layer.effect(
       DeviceService.DeviceService,
@@ -490,6 +493,7 @@ const layerProjectDeletionTest = Layer.mergeAll(
   RuntimeLayer.layerEventSink,
   ProjectionStore.layer,
   ThreadCommandExecutor.layer,
+  WorkItemService.layer,
 ).pipe(
   Layer.provide(
     Layer.mock(ProjectEnrichmentService.ProjectEnrichmentService)({
@@ -706,6 +710,95 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
         assert.deepEqual(yield* devices.sessionsForThread(otherThreadId), otherSessions);
         assert.isTrue((yield* devices.state).devices[0]?.booted);
       }),
+  );
+
+  it.effect(
+    "shares one WorkItemService PubSub across RuntimeLayer EffectWorker cleanup and ProjectService delete",
+    () =>
+      Effect.gen(function* () {
+        const projects = yield* ProjectService.ProjectService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const workItems = yield* WorkItemService.WorkItemService;
+        const projectId = ProjectId.make("work-item-runtime-layer:project");
+        const threadId = ThreadId.make("work-item-runtime-layer:thread");
+
+        yield* projects.create({
+          commandId: CommandId.make("work-item-runtime-layer:create-project"),
+          projectId,
+          title: "Work item runtime layer",
+          workspaceRoot: "/work/work-item-runtime-layer",
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("work-item-runtime-layer:create-thread"),
+          createdBy: "user",
+          creationSource: "web",
+          threadId,
+          projectId,
+          title: "Work item runtime layer thread",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+
+        const { item: threadItem } = yield* workItems.create({
+          title: "Thread-homed task",
+          home: { _tag: "thread", threadId },
+        });
+        const { item: projectItem } = yield* workItems.create({
+          title: "Project-homed task",
+          home: { _tag: "project", projectId },
+        });
+
+        const events = yield* Queue.unbounded<WorkItemFeedEvent>();
+        const subscriber = yield* workItems.subscribe({ scope: { _tag: "all" } }).pipe(
+          Stream.runForEach((event) => Queue.offer(events, event)),
+          Effect.forkScoped,
+        );
+        const snapshot = yield* Queue.take(events);
+        assert.strictEqual(snapshot._tag, "snapshot");
+
+        // Deleting the thread detaches through EffectWorker -> ResourceCleanupService -> shared WorkItemService.
+        yield* orchestrator.dispatch({
+          type: "thread.delete",
+          commandId: CommandId.make("work-item-runtime-layer:delete-thread"),
+          threadId,
+        });
+        yield* worker.drain();
+
+        const threadDetachEvent = yield* Queue.take(events);
+        assert.strictEqual(threadDetachEvent._tag, "upsert");
+        if (threadDetachEvent._tag === "upsert") {
+          assert.deepStrictEqual(
+            threadDetachEvent.items.map((item) => ({ id: item.id, home: item.home })),
+            [{ id: threadItem.id, home: { _tag: "project", projectId } }],
+          );
+        }
+
+        // Deleting the project detaches through RuntimeLayer.layerProjectService -> shared WorkItemService.
+        yield* projects.delete({
+          commandId: CommandId.make("work-item-runtime-layer:delete-project"),
+          projectId,
+          force: true,
+        });
+
+        const projectDetachEvent = yield* Queue.take(events);
+        assert.strictEqual(projectDetachEvent._tag, "upsert");
+        if (projectDetachEvent._tag === "upsert") {
+          assert.deepStrictEqual(
+            new Map(projectDetachEvent.items.map((item) => [item.id, item.home])),
+            new Map([
+              [threadItem.id, { _tag: "environment" as const }],
+              [projectItem.id, { _tag: "environment" as const }],
+            ]),
+          );
+        }
+
+        yield* Fiber.interrupt(subscriber);
+      }).pipe(Effect.scoped),
   );
 
   it.effect.each(["no fork", "a live fork"] as const)(
@@ -14146,6 +14239,76 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         "Only a No project thread with its own folder can become a project.",
       );
     }),
+  );
+
+  it.effect(
+    "updates resolvedProjectId on live work-item feeds when moving a thread to another project",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+          const projects = yield* ProjectService.ProjectService;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const workItems = yield* WorkItemService.WorkItemService;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const rootA = yield* fileSystem.makeTempDirectoryScoped();
+          const rootB = yield* fileSystem.makeTempDirectoryScoped();
+          const projectA = ProjectId.make("move-wi-project-a");
+          const projectB = ProjectId.make("move-wi-project-b");
+          const threadId = ThreadId.make("move-wi-thread");
+          yield* projects.create({
+            commandId: CommandId.make("move-wi-project-a-create"),
+            projectId: projectA,
+            title: "Project A",
+            workspaceRoot: rootA,
+          });
+          yield* projects.create({
+            commandId: CommandId.make("move-wi-project-b-create"),
+            projectId: projectB,
+            title: "Project B",
+            workspaceRoot: rootB,
+          });
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make("move-wi-thread-create"),
+            threadId,
+            projectId: projectA,
+            title: "Moveable thread",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+          });
+          const { item } = yield* workItems.create({
+            title: "Thread task follows move",
+            home: { _tag: "thread", threadId },
+          });
+          assert.equal(item.resolvedProjectId, projectA);
+
+          const events = yield* Queue.unbounded<WorkItemFeedEvent>();
+          const sub = yield* workItems.subscribe({ scope: { _tag: "all" } }).pipe(
+            Stream.runForEach((event) => Queue.offer(events, event)),
+            Effect.forkScoped,
+          );
+          yield* Queue.take(events); // initial snapshot
+
+          yield* workspace.moveWorkspace({
+            threadId,
+            target: { type: "project", projectId: projectB },
+          });
+
+          const liveUpdate = yield* Queue.take(events);
+          assert.strictEqual(liveUpdate._tag, "upsert");
+          if (liveUpdate._tag === "upsert") {
+            const moved = liveUpdate.items.find((entry) => entry.id === item.id);
+            assert.equal(moved?.resolvedProjectId, projectB);
+          }
+          yield* Fiber.interrupt(sub);
+        }),
+      ),
   );
 });
 

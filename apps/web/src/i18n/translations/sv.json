@@ -464,6 +464,14 @@
   "a5d0450a81e31cfa": "Klistra in hemligheten",
   "5b9acf8a434c232e": "Sparad säkert och hålls privat",
   "383ec0d25615ca90": ["Använd en 1Password-referens som ", ["example"], "."],
+  "dbba514f107e555f": ["Skapade uppgiften ”", ["title"], "”"],
+  "826fe4b88f935159": "Markerade en uppgift som klar",
+  "e0037a32176ae267": ["Markerade ”", ["title"], "” som klar"],
+  "f23cb0096bf207f6": "Avbröt en uppgift",
+  "af012246ad5f69c7": ["Avbröt uppgiften ”", ["title"], "”"],
+  "ed358fef2aa0015c": "Startade en uppgift",
+  "3173ca8804361b1a": ["Startade uppgiften ”", ["title"], "”"],
+  "6a31aecdf69de2ce": ["Uppdaterade uppgiften ”", ["title"], "”"],
   "449bdf8b5897d197": [
     [
       "count",
@@ -1643,6 +1651,98 @@
       {
         "one": ["Försökte uppdatera miljöinställningar ", ["count"], " gång"],
         "other": ["Försökte uppdatera miljöinställningar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "8efc3caa814b97e5": "Kontrollerade uppgifter",
+  "f51625c3e5e4908c": "Försökte kontrollera uppgifter",
+  "7d3067619f17638d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kontrollerade uppgifter ", ["count"], " gång"],
+        "other": ["Kontrollerade uppgifter ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "57cfd7dfdc3469ab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte kontrollera uppgifter ", ["count"], " gång"],
+        "other": ["Försökte kontrollera uppgifter ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "0b22b5d69a0ea345": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skapade ", ["count"], " uppgift"],
+        "other": ["Skapade ", ["count"], " uppgifter"]
+      }
+    ]
+  ],
+  "d10c7b1a2761a58c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte skapa ", ["count"], " uppgift"],
+        "other": ["Försökte skapa ", ["count"], " uppgifter"]
+      }
+    ]
+  ],
+  "f759e9c5b945be79": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Slutförde ", ["count"], " uppgift"],
+        "other": ["Slutförde ", ["count"], " uppgifter"]
+      }
+    ]
+  ],
+  "6326d8da7b929913": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte slutföra ", ["count"], " uppgift"],
+        "other": ["Försökte slutföra ", ["count"], " uppgifter"]
+      }
+    ]
+  ],
+  "05d901f1f4bf9d9b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Avbröt ", ["count"], " uppgift"],
+        "other": ["Avbröt ", ["count"], " uppgifter"]
+      }
+    ]
+  ],
+  "7338a144e8995f20": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Uppdaterade ", ["count"], " uppgift"],
+        "other": ["Uppdaterade ", ["count"], " uppgifter"]
+      }
+    ]
+  ],
+  "3aa73c678b78ea14": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte uppdatera ", ["count"], " uppgift"],
+        "other": ["Försökte uppdatera ", ["count"], " uppgifter"]
       }
     ]
   ],
@@ -5403,6 +5503,76 @@
         "inProgress": "Skickar ett meddelande",
         "other": "Skickar ett meddelande",
         "stopped": "Slutade skicka ett meddelande"
+      }
+    ]
+  ],
+  "0fea0c75c22c650d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Hanterade uppgifter",
+        "declined": "Avböjde att hantera uppgifter",
+        "failed": "Misslyckades med att hantera uppgifter",
+        "inProgress": "Hanterar uppgifter",
+        "other": "Hanterar uppgifter",
+        "stopped": "Slutade hantera uppgifter"
+      }
+    ]
+  ],
+  "45b6f686693606b8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listade uppgifter",
+        "declined": "Avböjde att lista uppgifter",
+        "failed": "Misslyckades med att lista uppgifter",
+        "inProgress": "Listar uppgifter",
+        "other": "Listar uppgifter",
+        "stopped": "Slutade lista uppgifter"
+      }
+    ]
+  ],
+  "db282fec553bbade": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Läste en uppgift",
+        "declined": "Avböjde att läsa en uppgift",
+        "failed": "Misslyckades med att läsa en uppgift",
+        "inProgress": "Läser en uppgift",
+        "other": "Läser en uppgift",
+        "stopped": "Slutade läsa en uppgift"
+      }
+    ]
+  ],
+  "7560159da9ba3999": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Skapade en uppgift",
+        "declined": "Avböjde att skapa en uppgift",
+        "failed": "Misslyckades med att skapa en uppgift",
+        "inProgress": "Skapar en uppgift",
+        "other": "Skapar en uppgift",
+        "stopped": "Slutade skapa en uppgift"
+      }
+    ]
+  ],
+  "18fbd92dad228e15": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Uppdaterade en uppgift",
+        "declined": "Avböjde att uppdatera en uppgift",
+        "failed": "Misslyckades med att uppdatera en uppgift",
+        "inProgress": "Uppdaterar en uppgift",
+        "other": "Uppdaterar en uppgift",
+        "stopped": "Slutade uppdatera en uppgift"
       }
     ]
   ],
@@ -10490,7 +10660,7 @@
   "89b47ad6c14843e3": "Servrar",
   "bc3eb65b3b8e1dd9": "Härkomst",
   "f3867dc4375508d8": "Sidochattar",
-  "ae019410a77801db": "Agentuppgifter",
+  "d60ce1b8b2f07096": "Agentplan",
   "f70dcd91536eb023": "Kontextfönster",
   "8adb8d5bf0dd8021": "Datorns belastning",
   "65ffeb57c792abf4": "Härkomst och sidochattar",
@@ -10667,10 +10837,9 @@
   "1cbc8b5db51b4c77": "Merga",
   "9f6da3c4955bdd3a": "Inte påbörjad",
   "8e87a705b94895b2": "Pågår",
-  "923f23c203c37117": "Uppgifter",
   "4cfac1a091aae90a": "Allt klart",
-  "89ff0ce41685e2e8": ["Fäll ihop uppgifter, ", ["done"], " av ", ["total"], " slutförda"],
-  "fded5ecafb4a8e2c": ["Fäll ut uppgifter, ", ["done"], " av ", ["total"], " slutförda"],
+  "239bc0f794369a0c": ["Fäll ihop agentplan, ", ["done"], " av ", ["total"], " klara"],
+  "cebe418937a589c9": ["Expandera agentplan, ", ["done"], " av ", ["total"], " klara"],
   "b00acc791a8e0a29": "Före takten",
   "552e139c0166cffe": "I takt",
   "e9a32d3bc6c4b17d": "Under takten",
