@@ -1,15 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  applyMagicRoutePlan,
   createMagicLiveFillController,
-  launchMagicSplitSegments,
+  MAGIC_ROUTE_UNDO_MS,
+  routeTasksToApply,
   type MagicLiveFillController,
 } from "@t3tools/client-runtime/state/magic-composer";
 import { shouldSkipMagicAssess } from "@t3tools/shared/magicComposer";
 import {
   DEFAULT_MAGIC_COMPOSER_SETTINGS,
   type EnvironmentId,
+  type MagicComposerAssessResult,
   type MagicComposerDraftFill,
-  type MagicComposerSegment,
+  type MagicComposerRouteTask,
   type ModelSelection,
   type ProjectId,
   type ProviderInteractionMode,
@@ -24,9 +27,12 @@ import { serverEnvironment } from "../../state/server";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+import { workItemEnvironment } from "../../state/workItems";
 
-export interface MagicComposerSplitProposal {
-  readonly segments: ReadonlyArray<MagicComposerSegment>;
+export interface MagicComposerRouteProposal {
+  readonly tasks: ReadonlyArray<MagicComposerRouteTask>;
+  /** Runs on its own after the undo window unless the user acts first. */
+  readonly auto: boolean;
   readonly proceedSend: () => void;
 }
 
@@ -52,17 +58,101 @@ export function useMagicComposerGate(input: {
   const runStartTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
     reportFailure: true,
   });
+  const runFork = useOrchestrationCommand(threadEnvironment.forkThreadAtLatest, {
+    reportFailure: true,
+  });
+  const runCreateWorkItem = useOrchestrationCommand(workItemEnvironment.create, {
+    reportFailure: false,
+  });
 
   const [assessing, setAssessing] = useState(false);
-  const [splitting, setSplitting] = useState(false);
-  const [proposal, setProposal] = useState<MagicComposerSplitProposal | null>(null);
+  const [routing, setRouting] = useState(false);
+  const [proposal, setProposal] = useState<MagicComposerRouteProposal | null>(null);
   const assessSeqRef = useRef(0);
   const pendingProceedRef = useRef<(() => void) | null>(null);
+  const autoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastDraftAnswerRef = useRef<{
+    readonly text: string;
+    readonly result: MagicComposerAssessResult;
+  } | null>(null);
   const liveFillControllerRef = useRef<MagicLiveFillController | null>(null);
   const getLiveFillController = () => {
     liveFillControllerRef.current ??= createMagicLiveFillController();
     return liveFillControllerRef.current;
   };
+
+  const clearAutoTimer = () => {
+    if (autoTimerRef.current !== null) {
+      clearTimeout(autoTimerRef.current);
+      autoTimerRef.current = null;
+    }
+  };
+
+  const recordWorkItems = (tasks: ReadonlyArray<MagicComposerRouteTask>) => {
+    if (!input.modelSelection) return;
+    void applyMagicRoutePlan({
+      environmentId: input.environmentId,
+      creationSource: "web",
+      source: {
+        threadId: input.threadId,
+        modelSelection: input.modelSelection,
+        runtimeMode: input.runtimeMode,
+        interactionMode: input.interactionMode,
+      },
+      tasks,
+      startTurn: runStartTurn,
+      forkThread: runFork,
+      createWorkItem: runCreateWorkItem,
+    });
+  };
+
+  const applyRoute = (current: MagicComposerRouteProposal) => {
+    clearAutoTimer();
+    if (routing || !input.modelSelection) return;
+    setRouting(true);
+    void applyMagicRoutePlan({
+      environmentId: input.environmentId,
+      creationSource: "web",
+      source: {
+        threadId: input.threadId,
+        modelSelection: input.modelSelection,
+        runtimeMode: input.runtimeMode,
+        interactionMode: input.interactionMode,
+      },
+      tasks: current.tasks,
+      startTurn: runStartTurn,
+      forkThread: runFork,
+      createWorkItem: runCreateWorkItem,
+    })
+      .then((result) => {
+        setProposal(null);
+        const unsent = [result.hereText, ...result.failedTasks.map((task) => task.text)]
+          .filter((text) => text.length > 0)
+          .join("\n\n");
+        input.setPromptText(unsent);
+        if (result.failedTasks.length === 0 && result.hereText.length > 0) {
+          current.proceedSend();
+        }
+      })
+      .finally(() => setRouting(false));
+  };
+
+  const propose = (next: MagicComposerRouteProposal) => {
+    clearAutoTimer();
+    setProposal(next);
+    if (next.auto) {
+      // @effect-diagnostics-next-line globalTimers:off - Undo window for a UI action, outside an Effect runtime.
+      autoTimerRef.current = setTimeout(() => applyRoute(next), MAGIC_ROUTE_UNDO_MS);
+    }
+  };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the pending auto-route timer on unmount
+  useEffect(
+    () => () => {
+      if (autoTimerRef.current !== null) clearTimeout(autoTimerRef.current);
+    },
+    [],
+  );
 
   const cancelAssessingAndSend = () => {
     assessSeqRef.current += 1;
@@ -96,58 +186,46 @@ export function useMagicComposerGate(input: {
       if (assessSeqRef.current !== seq) return;
       setAssessing(false);
       pendingProceedRef.current = null;
-      if (
-        outcome._tag === "Success" &&
-        outcome.value.outcome === "propose" &&
-        outcome.value.segments.length >= 2
-      ) {
-        setProposal({ segments: outcome.value.segments, proceedSend });
+      const result = outcome._tag === "Success" ? outcome.value : null;
+      const tasks = result?.outcome === "propose" ? routeTasksToApply(result.tasks, null) : null;
+      if (result !== null && tasks !== null) {
+        propose({ tasks, auto: result.autoApply === true, proceedSend });
         return;
       }
       proceedSend();
+      if (result?.reason === "stays_here" && result.tasks !== undefined) {
+        recordWorkItems(result.tasks);
+      }
     });
 
     return true;
   };
 
+  /** A draft reuses the plan its last pause produced; a send never waits on the engine. */
+  const interceptNewThreadSend = (promptText: string, proceedSend: () => void): boolean => {
+    const answer = lastDraftAnswerRef.current;
+    if (!input.isLocalDraftThread || answer === null || answer.text !== promptText) return false;
+    const tasks = routeTasksToApply(answer.result.tasks, input.projectId ?? null);
+    if (tasks === null) return false;
+    lastDraftAnswerRef.current = null;
+    propose({ tasks, auto: answer.result.autoApply === true, proceedSend });
+    return true;
+  };
+
   const confirmSendHere = () => {
+    clearAutoTimer();
     const current = proposal;
     setProposal(null);
     current?.proceedSend();
   };
 
   const cancelProposal = () => {
+    clearAutoTimer();
     setProposal(null);
   };
 
-  const confirmSplit = () => {
-    const current = proposal;
-    if (!current || splitting || !input.projectId || !input.modelSelection) return;
-    if (current.segments.length === 0) {
-      setProposal(null);
-      return;
-    }
-    setSplitting(true);
-    void launchMagicSplitSegments({
-      environmentId: input.environmentId,
-      creationSource: "web",
-      projectId: input.projectId,
-      modelSelection: input.modelSelection,
-      runtimeMode: input.runtimeMode,
-      interactionMode: input.interactionMode,
-      segments: current.segments,
-      startTurn: runStartTurn,
-    })
-      .then((result) => {
-        setProposal(null);
-        input.setPromptText(result.remainingDraftText);
-        if (result.failedSegments.length === 0) {
-          current.proceedSend();
-        }
-      })
-      .finally(() => {
-        setSplitting(false);
-      });
+  const confirmRoute = () => {
+    if (proposal) applyRoute(proposal);
   };
 
   const scheduleNewThreadLiveFill = (
@@ -165,14 +243,17 @@ export function useMagicComposerGate(input: {
       return;
     }
 
-    const applyDraftFill = input.applyDraftFill;
+    lastDraftAnswerRef.current = null;
     controller.schedule({
       environmentId: input.environmentId,
       text: promptText,
       projectId: input.projectId,
       explicit,
       assess: runAssess,
-      onApply: applyDraftFill,
+      onApply: input.applyDraftFill,
+      onResult: (text, result) => {
+        lastDraftAnswerRef.current = { text, result };
+      },
     });
   };
 
@@ -209,12 +290,13 @@ export function useMagicComposerGate(input: {
 
   return {
     assessing,
-    splitting,
+    routing,
     proposal,
     interceptExistingThreadSend,
+    interceptNewThreadSend,
     cancelAssessingAndSend,
     confirmSendHere,
-    confirmSplit,
+    confirmRoute,
     cancelProposal,
   };
 }

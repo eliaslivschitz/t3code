@@ -1213,6 +1213,24 @@ export const forkSideChat = Effect.fn("EnvironmentCommands.forkSideChat")(functi
   );
 });
 
+/** Forks the thread's latest stable point into a regular thread, for work that branches off it. */
+export const forkThreadAtLatest = Effect.fn("EnvironmentCommands.forkThreadAtLatest")(function* (
+  input: ForkSideChatInput,
+) {
+  return yield* resendAfterSocketLoss(
+    dispatch({
+      type: "thread.fork",
+      commandId: yield* allocateCommandId(input),
+      createdBy: "user",
+      creationSource: input.creationSource ?? "web",
+      sourceThreadId: input.sourceThreadId,
+      targetThreadId: input.targetThreadId,
+      sourcePoint: { type: "latest_stable" },
+      ...(input.title === undefined ? {} : { title: input.title }),
+    }),
+  );
+});
+
 export const mergeThreadBack = Effect.fn("EnvironmentCommands.mergeThreadBack")(function* (
   input: MergeThreadBackInput,
 ) {

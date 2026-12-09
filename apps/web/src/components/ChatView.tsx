@@ -66,7 +66,7 @@ import { freshSessionBannerItem } from "./chat/ComposerFreshSession";
 import { heldComposerSendBannerItem } from "./chat/ComposerHeldSendBanner";
 import {
   magicComposerAssessingBannerItem,
-  magicComposerSplitBannerItem,
+  magicComposerRouteBannerItem,
 } from "./chat/ComposerMagicSplitBanner";
 import { useMagicComposerGate } from "./chat/useMagicComposerGate";
 import { armFreshSession, disarmFreshSession, useFreshSessionArmed } from "./chat/freshSessionArms";
@@ -3372,11 +3372,12 @@ export default function ChatView(props: ChatViewProps) {
   const magicComposerBannerItems: ReadonlyArray<ComposerBannerStackItem> =
     magicComposerGate.proposal
       ? [
-          magicComposerSplitBannerItem(
+          magicComposerRouteBannerItem(
             {
-              segments: magicComposerGate.proposal.segments,
-              busy: magicComposerGate.splitting,
-              onSplit: magicComposerGate.confirmSplit,
+              tasks: magicComposerGate.proposal.tasks,
+              auto: magicComposerGate.proposal.auto,
+              busy: magicComposerGate.routing,
+              onRoute: magicComposerGate.confirmRoute,
               onSendHere: magicComposerGate.confirmSendHere,
               onCancel: magicComposerGate.cancelProposal,
             },
@@ -3391,10 +3392,12 @@ export default function ChatView(props: ChatViewProps) {
       ? composerBannerItems
       : [...composerBannerItems, ...magicComposerBannerItems];
   const onComposerSendStable = useStableCallback((...args: Parameters<typeof onSend>) => {
+    const proceed = () => {
+      void onSend(...args);
+    };
     if (
-      magicComposerGate.interceptExistingThreadSend(promptRef.current, () => {
-        void onSend(...args);
-      })
+      magicComposerGate.interceptExistingThreadSend(promptRef.current, proceed) ||
+      magicComposerGate.interceptNewThreadSend(promptRef.current, proceed)
     ) {
       return;
     }
