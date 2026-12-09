@@ -2060,6 +2060,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         (yield* outbox.listByCommandId(steerCommandId)).map((effect) => effect.request),
         [
           {
+            type: "memory.extract",
+            messageId: steerMessageId,
+          },
+          {
             type: "provider-turn.steer",
             providerSessionId: providerSession.id,
             providerThreadId: providerThread.id,
@@ -2112,7 +2116,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       );
       assert.deepEqual(
         (yield* outbox.listByCommandId(nextCommandId)).map((effect) => effect.request.type),
-        ["provider-turn.start"],
+        ["memory.extract", "provider-turn.start"],
       );
     }),
   );
@@ -13132,6 +13136,8 @@ it.layer(layerSharedApplicationDataPlaneTest)("pending provider interruption", (
         ["user_message", "run_interrupt_request", "run_interrupt_result"],
       );
       assert.deepEqual(interrupted.providerTurns, []);
+      assert.isTrue(yield* effectWorker.runOnce());
+      assert.deepEqual((yield* orchestrator.getThreadProjection(threadId)).providerTurns, []);
       assert.isFalse(yield* effectWorker.runOnce());
     }),
   );

@@ -129,6 +129,7 @@ import {
   armDraftCorrection,
   ComposerDraftCorrectionExtension,
 } from "~/composer-draft-correction";
+import type { HexLiveEditorBridge } from "../speech/hexLiveSession";
 import {
   applyLiveDictationUpdate,
   cancelLiveDictation,
@@ -194,20 +195,7 @@ export interface ComposerPromptEditorHandle {
     contextIds: string[];
   };
   isCaretOnVisualEdge: (edge: "start" | "end") => boolean;
-  liveDictation?: {
-    readonly start: () => boolean;
-    readonly update: (payload: {
-      readonly add: string;
-      readonly tentative: string;
-    }) => "applied" | "deferred" | false;
-    readonly finish: () => {
-      readonly committed: boolean;
-      readonly text: string;
-      readonly deferred?: boolean;
-    };
-    readonly cancel: () => void;
-    readonly isActive: () => boolean;
-  };
+  liveDictation?: HexLiveEditorBridge;
 }
 
 export interface ComposerPromptEditorProps {

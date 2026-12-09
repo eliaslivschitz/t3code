@@ -175,48 +175,70 @@ describe("Cursor skills", () => {
       }),
     ));
 
-  it("finds sibling skills when one skill ships more files than the scan budget", async () =>
-    await runNode(
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const tempDirectory = (prefix: string) =>
-          fileSystem
-            .makeTempDirectoryScoped({ directory: NodeOS.tmpdir(), prefix })
-            .pipe(Effect.flatMap((directory) => fileSystem.realPath(directory)));
-        const userHome = yield* tempDirectory("cursor-skills-home-");
-        const workspace = yield* tempDirectory("cursor-skills-workspace-");
-        const root = path.join(workspace, ".cursor", "skills");
-        const artifacts = path.join(root, "a-large", "artifacts");
-        yield* fileSystem.makeDirectory(artifacts, { recursive: true });
-        yield* fileSystem.writeFileString(path.join(root, "a-large", "SKILL.md"), "---\n---\n");
-        yield* fileSystem.makeDirectory(path.join(root, "b-small"), { recursive: true });
-        yield* fileSystem.writeFileString(path.join(root, "b-small", "SKILL.md"), "---\n---\n");
-        // More ordinary files than the whole-scan entry budget of 10,000.
-        yield* Effect.forEach(
-          Array.from({ length: 11_000 }, (_, index) => path.join(artifacts, `file-${index}.txt`)),
-          (file) => fileSystem.writeFileString(file, ""),
-          { concurrency: 64, discard: true },
-        );
+  it("finds sibling skills when one skill ships more files than the scan budget", async () => {
+    const scanned = await Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const workspace = "/workspace";
+      const userHome = "/home/cursor-skills";
+      const root = path.join(workspace, ".cursor", "skills");
+      const large = path.join(root, "a-large");
+      const artifacts = path.join(large, "artifacts");
+      const small = path.join(root, "b-small");
+      const directories = new Set([root, large, artifacts, small]);
+      const skillFiles = new Set([path.join(large, "SKILL.md"), path.join(small, "SKILL.md")]);
+      const artifactNames = Array.from({ length: 11_000 }, (_, index) => `file-${index}.txt`);
+      const files = new Set([
+        ...skillFiles,
+        ...artifactNames.map((name) => path.join(artifacts, name)),
+      ]);
+      const fileSystem = FileSystem.layerNoop({
+        realPath: (candidate) => Effect.succeed(candidate),
+        readDirectory: (candidate) => {
+          if (candidate === root) return Effect.succeed(["a-large", "b-small"]);
+          if (candidate === large) return Effect.succeed(["SKILL.md", "artifacts"]);
+          if (candidate === artifacts) return Effect.succeed(artifactNames);
+          if (candidate === small) return Effect.succeed(["SKILL.md"]);
+          return Effect.succeed([]);
+        },
+        stat: (candidate) => {
+          if (directories.has(candidate)) {
+            return Effect.succeed({ type: "Directory" } as FileSystem.File.Info);
+          }
+          if (files.has(candidate)) {
+            return Effect.succeed({ type: "File" } as FileSystem.File.Info);
+          }
+          return Effect.fail(
+            PlatformError.systemError({ _tag: "NotFound", module: "FileSystem", method: "stat" }),
+          );
+        },
+      });
+      const provide = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem>) =>
+        effect.pipe(Effect.provide(fileSystem));
+      return {
+        discovered: yield* provide(discoverCursorSkills(workspace, { HOME: userHome })),
+        probed: yield* provide(probeCursorSkills(workspace, { HOME: userHome })),
+        largeSkill: path.join(large, "SKILL.md"),
+        smallSkill: path.join(small, "SKILL.md"),
+      };
+    }).pipe(Effect.provide(Path.layer), Effect.runPromise);
 
-        const expected = [
-          {
-            name: "a-large",
-            path: path.join(root, "a-large", "SKILL.md"),
-            scope: "project",
-            enabled: true,
-          },
-          {
-            name: "b-small",
-            path: path.join(root, "b-small", "SKILL.md"),
-            scope: "project",
-            enabled: true,
-          },
-        ];
-        expect(yield* discoverCursorSkills(workspace, { HOME: userHome })).toEqual(expected);
-        expect(yield* probeCursorSkills(workspace, { HOME: userHome })).toEqual(expected);
-      }),
-    ));
+    const expected = [
+      {
+        name: "a-large",
+        path: scanned.largeSkill,
+        scope: "project",
+        enabled: true,
+      },
+      {
+        name: "b-small",
+        path: scanned.smallSkill,
+        scope: "project",
+        enabled: true,
+      },
+    ];
+    expect(scanned.discovered).toEqual(expected);
+    expect(scanned.probed).toEqual(expected);
+  });
 
   it("stops a scan of a huge file tree instead of statting every file", async () => {
     const root = "/workspace/.cursor/skills";

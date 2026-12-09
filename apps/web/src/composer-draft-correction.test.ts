@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { history, undo } from "@tiptap/pm/history";
 import { Schema } from "@tiptap/pm/model";
 import { EditorState, TextSelection, type Transaction } from "@tiptap/pm/state";
+import { DecorationSet } from "@tiptap/pm/view";
 
 import {
   applyDraftCorrection,
@@ -52,7 +53,7 @@ function flashCount(view: CorrectionTarget): number {
     const decorate = plugin.spec.props?.decorations;
     if (!decorate) continue;
     const decorations = decorate.call(plugin, view.state);
-    if (decorations && "find" in decorations) count += decorations.find().length;
+    if (decorations instanceof DecorationSet) count += decorations.find().length;
   }
   return count;
 }
