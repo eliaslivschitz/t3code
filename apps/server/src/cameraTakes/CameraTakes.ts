@@ -11,8 +11,6 @@ import {
   ProjectId,
   type CameraTakeCreateUploadUrlInput,
   type CameraTakeCreateUploadUrlResult,
-  type CameraTakeListInput,
-  type CameraTakeListResult,
   type CameraTakeUploadState,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -111,9 +109,6 @@ export class CameraTakes extends Context.Service<
       offset: number,
       body: Stream.Stream<Uint8Array, E>,
     ) => Effect.Effect<CameraTakeAppendResult>;
-    readonly list: (
-      input: CameraTakeListInput,
-    ) => Effect.Effect<CameraTakeListResult, CameraTakeStorageError>;
   }
 >()("t3/cameraTakes/CameraTakes") {}
 
@@ -352,19 +347,7 @@ const make = Effect.gen(function* () {
       );
   });
 
-  const list = Effect.fn("CameraTakes.list")(function* (input: CameraTakeListInput) {
-    const takes = yield* readJournal.pipe(
-      Effect.mapError((cause) => new CameraTakeStorageError({ operation: "list", cause })),
-    );
-    return {
-      mediaRoot,
-      takes: takes
-        .filter((take) => input.projectId === undefined || take.projectId === input.projectId)
-        .toSorted((left, right) => right.capturedAt - left.capturedAt),
-    };
-  });
-
-  return CameraTakes.of({ mediaRoot, createUploadUrl, validateToken, status, appendChunk, list });
+  return CameraTakes.of({ mediaRoot, createUploadUrl, validateToken, status, appendChunk });
 });
 
 export const layer = Layer.effect(CameraTakes, make);

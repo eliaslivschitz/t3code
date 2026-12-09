@@ -77,21 +77,10 @@ export const CameraTakeRecord = Schema.Struct({
 });
 export type CameraTakeRecord = typeof CameraTakeRecord.Type;
 
-export const CameraTakeListInput = Schema.Struct({
-  projectId: Schema.optional(ProjectId),
-});
-export type CameraTakeListInput = typeof CameraTakeListInput.Type;
-
-export const CameraTakeListResult = Schema.Struct({
-  mediaRoot: Schema.String,
-  takes: Schema.Array(CameraTakeRecord),
-});
-export type CameraTakeListResult = typeof CameraTakeListResult.Type;
-
 export class CameraTakeStorageError extends Schema.TaggedError<CameraTakeStorageError>()(
   "CameraTakeStorageError",
   {
-    operation: Schema.Literals(["sign", "status", "list"]),
+    operation: Schema.Literals(["sign", "status"]),
     cause: Schema.Defect(),
   },
 ) {
