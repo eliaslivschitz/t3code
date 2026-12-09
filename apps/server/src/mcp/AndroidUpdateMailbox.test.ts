@@ -2,7 +2,12 @@
 import * as EffectNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { AuthSessionId, AuthStandardClientScopes } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  AuthSessionId,
+  AuthStandardClientScopes,
+} from "@t3tools/contracts";
 import {
   computeDpopAccessTokenHash,
   computeDpopJwkThumbprint,
@@ -13,6 +18,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import * as Etag from "effect/http/Etag";
 import * as HttpPlatform from "effect/http/HttpPlatform";
 import { HttpRouter, HttpServerRequest } from "effect/http";
@@ -144,7 +150,10 @@ function makeMailboxTestLayer(
     Layer.provide(EffectNodeCrypto.layer),
     Layer.provide(NodeServices.layer),
   );
-  const baseBrokerLayer = PhoneBridgeBroker.layer.pipe(Layer.provide(EffectNodeCrypto.layer));
+  const baseBrokerLayer = PhoneBridgeBroker.layer.pipe(
+    Layer.provide(repoLayer),
+    Layer.provide(EffectNodeCrypto.layer),
+  );
   const brokerLayer = options?.baseUrl
     ? Layer.effect(
         PhoneBridgeBroker.PhoneBridgeBroker,
@@ -460,26 +469,53 @@ describe("AndroidUpdateMailbox", () => {
                 .pipe(Effect.flip);
               expect(envAuthCheck._tag).toBe("ServerAuthInvalidCredentialError");
 
+              const sessionB = {
+                sessionId: AuthSessionId.make("sess-b"),
+                subject: EnvironmentAuth.CLOUD_CONNECT_SUBJECT,
+                method: "dpop-access-token",
+                scopes: AuthStandardClientScopes,
+                proofKeyThumbprint: connectKeyB.thumbprint,
+              } as const;
+              const deviceB = {
+                deviceName: "Other Phone",
+                appVariant: "plus",
+                appVersion: "2.4.0",
+                publicJwk: mailboxKeyB.publicJwk,
+              } as const;
+              // A clientId enrolled from one device key cannot be enrolled from another.
+              const spoofed = yield* mailbox
+                .enrollDevice({
+                  session: sessionB,
+                  request: { ...deviceB, clientId: "t3plus-fold" },
+                })
+                .pipe(Effect.flip);
+              expect(spoofed.message).toMatch(/by another device key/);
               const enrolledB = yield* mailbox.enrollDevice({
-                session: {
-                  sessionId: AuthSessionId.make("sess-b"),
-                  subject: EnvironmentAuth.CLOUD_CONNECT_SUBJECT,
-                  method: "dpop-access-token",
-                  scopes: AuthStandardClientScopes,
-                  proofKeyThumbprint: connectKeyB.thumbprint,
-                },
-                request: {
-                  // Even asserting the same clientId from a different connect key cannot hijack A's jobs!
-                  clientId: "t3plus-fold",
-                  deviceName: "Spoofed Phone",
-                  appVariant: "plus",
-                  appVersion: "2.4.0",
-                  publicJwk: mailboxKeyB.publicJwk,
-                },
+                session: sessionB,
+                request: { ...deviceB, clientId: "t3plus-other" },
               });
               expect(enrolledB.enrollmentId).not.toBe(enrolledA.enrollmentId);
 
-              // Ambiguous clientId (two active enrollments on different connect keys) must refuse implicit routing (I-j).
+              // Enrollments made before clientIds were bound can still share one, so queuing by
+              // clientId must refuse implicit routing (I-j).
+              const repo = yield* AndroidUpdateMailboxRepository.AndroidUpdateMailboxRepository;
+              yield* repo.insertEnrollment({
+                enrollmentId: "legacy-shared-client",
+                clientId: "t3plus-fold",
+                deviceName: "Other Phone",
+                appVariant: "plus",
+                appVersion: "2.4.0",
+                mailboxProofKeyThumbprint: mailboxKeyB.thumbprint,
+                connectProofKeyThumbprint: connectKeyB.thumbprint,
+                ownerSessionId: "sess-b",
+                ownerSubject: EnvironmentAuth.CLOUD_CONNECT_SUBJECT,
+                cloudLinkedUserId: "user_elias",
+                tokenHash: "legacy-shared-client-token",
+                createdAt: "2026-01-01T00:00:00.000Z",
+                lastSeenAt: null,
+                expiresAt: "2999-01-01T00:00:00.000Z",
+                revokedAt: null,
+              });
               const ambiguousErr = yield* mailbox
                 .enqueueUpdate({
                   clientId: "t3plus-fold",
@@ -1054,9 +1090,10 @@ describe("AndroidUpdateMailbox", () => {
               `${apkPush.jobId}.bin`,
             );
             expect(NodeFS.existsSync(jobSpoolPath)).toBe(true);
-            const revokedCount = yield* mailbox.revokeEnrollments({
-              enrollmentId: enrolled.enrollmentId,
-            });
+            const revokedCount = yield* mailbox.revokeEnrollments(
+              { enrollmentId: enrolled.enrollmentId },
+              { scopes: AuthStandardClientScopes },
+            );
             expect(revokedCount).toBe(1);
             expect(NodeFS.existsSync(jobSpoolPath)).toBe(false);
           }).pipe(Effect.provide(layer));
@@ -1064,6 +1101,80 @@ describe("AndroidUpdateMailbox", () => {
           NodeFS.rmSync(stateDir, { recursive: true, force: true });
         }
       }),
+  );
+
+  it.live("releases an enrolled clientId only to its own device or an access manager", () =>
+    Effect.gen(function* () {
+      const stateDir = makeTempDir("t3-mailbox-binding-");
+      const layer = makeMailboxTestLayer(stateDir, { baseUrl: "https://fold-host.t3.codes" });
+      try {
+        yield* Effect.gen(function* () {
+          const mailbox = yield* AndroidUpdateMailbox.AndroidUpdateMailbox;
+          const broker = yield* PhoneBridgeBroker.PhoneBridgeBroker;
+          const phoneKey = createDpopKeyPair();
+          const enroll = mailbox.enrollDevice({
+            session: {
+              sessionId: AuthSessionId.make("sess-phone"),
+              subject: "one-time-token",
+              method: "dpop-access-token",
+              scopes: AuthStandardClientScopes,
+              proofKeyThumbprint: phoneKey.thumbprint,
+            },
+            request: {
+              clientId: "t3plus-bound",
+              deviceName: "Fold 8",
+              appVariant: "plus",
+              appVersion: "2.4.0",
+              publicJwk: createDpopKeyPair().publicJwk,
+            },
+          });
+          const claim = (session: PhoneBridgeBroker.PhoneBridgeSession) =>
+            broker
+              .connect(
+                {
+                  clientId: "t3plus-bound",
+                  deviceName: "Fold 8",
+                  appVariant: "plus",
+                  platform: "android",
+                  appVersion: "2.4.0",
+                },
+                session,
+              )
+              .pipe(Stream.runHead);
+          const operateOnly = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+          const operator = {
+            scopes: operateOnly,
+            proofKeyThumbprint: createDpopKeyPair().thumbprint,
+          };
+
+          const enrolled = yield* enroll;
+          expect(yield* mailbox.revokeEnrollments({ clientId: "t3plus-bound" }, operator)).toBe(0);
+          expect(
+            yield* mailbox.revokeEnrollments({ enrollmentId: enrolled.enrollmentId }, operator),
+          ).toBe(0);
+          const refused = yield* claim({ sessionId: "sess-operator", ...operator }).pipe(
+            Effect.flip,
+          );
+          expect(refused.message).toMatch(/by another device key/);
+
+          // The phone lets go of its own clientId when it turns background updates off.
+          const phone = { scopes: operateOnly, proofKeyThumbprint: phoneKey.thumbprint };
+          expect(yield* mailbox.revokeEnrollments({ clientId: "t3plus-bound" }, phone)).toBe(1);
+          expect(Option.isSome(yield* claim({ sessionId: "sess-operator" }))).toBe(true);
+
+          yield* enroll;
+          expect(
+            yield* mailbox.revokeEnrollments(
+              { clientId: "t3plus-bound" },
+              { scopes: AuthStandardClientScopes },
+            ),
+          ).toBe(1);
+          expect(Option.isSome(yield* claim({ sessionId: "sess-operator" }))).toBe(true);
+        }).pipe(Effect.provide(layer));
+      } finally {
+        NodeFS.rmSync(stateDir, { recursive: true, force: true });
+      }
+    }),
   );
 
   it.live(
@@ -1167,7 +1278,12 @@ describe("AndroidUpdateMailbox", () => {
                   };
                 }),
               ).pipe(
-                Layer.provide(PhoneBridgeBroker.layer.pipe(Layer.provide(EffectNodeCrypto.layer))),
+                Layer.provide(
+                  PhoneBridgeBroker.layer.pipe(
+                    Layer.provide(repoLayer),
+                    Layer.provide(EffectNodeCrypto.layer),
+                  ),
+                ),
               );
 
               const fullLayer = AndroidUpdateMailbox.layer.pipe(

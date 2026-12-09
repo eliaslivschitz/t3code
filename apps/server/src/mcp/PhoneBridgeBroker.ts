@@ -30,6 +30,7 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 
 import * as CloudLink from "../cloud/CloudLink.ts";
 import * as DirectEndpoints from "../environment/DirectEndpoints.ts";
+import * as AndroidUpdateMailboxRepository from "../persistence/AndroidUpdateMailboxRepository.ts";
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 const MAX_TIMEOUT_MS = 600_000;
@@ -56,13 +57,34 @@ export interface PhoneBridgeInvokeInput {
   readonly timeoutMs?: number | undefined;
 }
 
+/** The auth session a phone connects with. Its DPoP key, proven at socket upgrade, is what an enrollment binds. */
+export interface PhoneBridgeSession {
+  readonly sessionId: string;
+  readonly proofKeyThumbprint?: string | undefined;
+}
+
+/** A clientId with active update-mailbox enrollments belongs to the device keys that enrolled it. */
+export const enrollmentBindingAdmits = (
+  enrollments: ReadonlyArray<{ readonly connectProofKeyThumbprint: string }>,
+  proofKeyThumbprint: string | undefined,
+) =>
+  enrollments.length === 0 ||
+  (proofKeyThumbprint !== undefined &&
+    enrollments.some((row) => row.connectProofKeyThumbprint === proofKeyThumbprint));
+
+export const boundToAnotherDeviceError = (clientId: string) =>
+  new PhoneBridgeError({
+    code: "bridge_error",
+    message: `Android device "${clientId}" is enrolled for background updates by another device key. Revoke that device under Sharing & access, or its update enrollment, to release it.`,
+  });
+
 export class PhoneBridgeBroker extends Context.Service<
   PhoneBridgeBroker,
   {
-    /** `sessionId` is the auth session the phone connected with; only it may answer the phone's requests. */
+    /** Only `session` may answer the phone's requests, and only the enrolled device key may claim an enrolled clientId. */
     readonly connect: (
       input: PhoneBridgeConnectInput,
-      sessionId: string,
+      session: PhoneBridgeSession,
     ) => Stream.Stream<PhoneBridgeStreamEvent, PhoneBridgeError>;
     readonly respond: (
       input: PhoneBridgeResponseInput,
@@ -86,6 +108,7 @@ interface ConnectedPhone {
   readonly clientId: string;
   readonly connectionId: string;
   readonly sessionId: string;
+  readonly proofKeyThumbprint: string | undefined;
   readonly deviceName: string;
   readonly appVariant: PhoneBridgeConnectInput["appVariant"];
   readonly platform: "android";
@@ -343,6 +366,7 @@ const make = Effect.gen(function* PhoneBridgeBrokerMake() {
     NodePath.join(yield* HostProcess.HomeDirectory, ".bbhost", "door.json");
   const cloudLinkOpt = yield* Effect.serviceOption(CloudLink.CloudLink);
   const directEndpointsOpt = yield* Effect.serviceOption(DirectEndpoints.DirectEndpoints);
+  const enrollments = yield* AndroidUpdateMailboxRepository.AndroidUpdateMailboxRepository;
   const state = yield* SynchronizedRef.make<BrokerState>({
     clients: new Map(),
     pending: new Map(),
@@ -483,17 +507,34 @@ const make = Effect.gen(function* PhoneBridgeBrokerMake() {
 
   const acquireConnection = Effect.fn("PhoneBridgeBroker.acquireConnection")(function* (
     input: PhoneBridgeConnectInput,
-    sessionId: string,
+    session: PhoneBridgeSession,
   ) {
+    const connectedAt = DateTime.formatIso(yield* DateTime.now);
+    const bound = yield* enrollments
+      .listActiveEnrollmentsByClientId(input.clientId, connectedAt)
+      .pipe(
+        Effect.mapError(
+          () =>
+            new PhoneBridgeError({
+              code: "bridge_error",
+              message: `Could not check which device "${input.clientId}" is enrolled to.`,
+            }),
+        ),
+      );
+    if (!enrollmentBindingAdmits(bound, session.proofKeyThumbprint)) {
+      return yield* boundToAnotherDeviceError(input.clientId);
+    }
     const queue = yield* Queue.unbounded<PhoneBridgeStreamEvent, Cause.Done>();
     const connectionId = yield* random.uuidV4();
     yield* Queue.offer(queue, { _tag: "connected", connectionId });
-    const connectedAt = DateTime.formatIso(yield* DateTime.now);
     const registration = yield* SynchronizedRef.modify(state, (current) => {
       const previous = current.clients.get(input.clientId);
       // A live clientId stays with its session. The socket heartbeat drops a dead connection,
-      // and the phone's connect retry from a new session then takes over.
-      if (previous && previous.sessionId !== sessionId) {
+      // and the phone's connect retry from a new session then takes over. The enrolled device
+      // key takes its clientId back at once from a session that does not hold that key.
+      const reclaims =
+        bound.length > 0 && !enrollmentBindingAdmits(bound, previous?.proofKeyThumbprint);
+      if (previous && previous.sessionId !== session.sessionId && !reclaims) {
         return [undefined, current] as const;
       }
       const removed = previous
@@ -504,7 +545,8 @@ const make = Effect.gen(function* PhoneBridgeBrokerMake() {
       const connection: ConnectedPhone = {
         clientId: input.clientId,
         connectionId,
-        sessionId,
+        sessionId: session.sessionId,
+        proofKeyThumbprint: session.proofKeyThumbprint,
         deviceName: input.deviceName.trim() || "Android phone",
         appVariant: input.appVariant,
         platform: input.platform,
@@ -533,9 +575,9 @@ const make = Effect.gen(function* PhoneBridgeBrokerMake() {
     return registration.connection;
   });
 
-  const connect: PhoneBridgeBroker["Service"]["connect"] = (input, sessionId) =>
+  const connect: PhoneBridgeBroker["Service"]["connect"] = (input, session) =>
     Stream.unwrap(
-      Effect.acquireRelease(acquireConnection(input, sessionId), (connection) =>
+      Effect.acquireRelease(acquireConnection(input, session), (connection) =>
         disconnect(connection.clientId, connection.queue),
       ).pipe(Effect.map((connection) => Stream.fromQueue(connection.queue))),
     );

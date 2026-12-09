@@ -3886,7 +3886,7 @@ export const layerWsRpc = (
         [WS_METHODS.deviceAction]: (input) => deviceService.action(input),
         [WS_METHODS.subscribeDeviceState]: (_input) => DeviceService.stateStream(deviceService),
         [WS_METHODS.phoneBridgeConnect]: (input) =>
-          phoneBridgeBroker.connect(input, currentSessionId),
+          phoneBridgeBroker.connect(input, currentSession),
         [WS_METHODS.phoneBridgeRespond]: (input) =>
           phoneBridgeBroker.respond(input, currentSessionId),
         [WS_METHODS.phoneBridgeList]: (_input) =>
@@ -3899,7 +3899,7 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.phoneBridgeMailboxRevoke]: (input) =>
           requireAndroidUpdateMailbox.pipe(
-            Effect.flatMap((mailbox) => mailbox.revokeEnrollments(input)),
+            Effect.flatMap((mailbox) => mailbox.revokeEnrollments(input, currentSession)),
             Effect.map((revokedCount) => ({ revokedCount })),
           ),
         [WS_METHODS.phoneBridgeMailboxList]: (_input) =>

@@ -17,9 +17,15 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
+import * as AndroidUpdateMailboxRepository from "../persistence/AndroidUpdateMailboxRepository.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as PhoneBridgeBroker from "./PhoneBridgeBroker.ts";
 
-const testLayer = PhoneBridgeBroker.layer.pipe(Layer.provide(NodeCrypto.layer));
+const testLayer = PhoneBridgeBroker.layer.pipe(
+  Layer.provideMerge(AndroidUpdateMailboxRepository.layer),
+  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.provide(NodeCrypto.layer),
+);
 const PHONE_SESSION = "session:phone";
 
 const tempDir = () =>
@@ -45,7 +51,7 @@ describe("PhoneBridgeBroker", () => {
             appVersion: "2.4.0",
             capabilities: ["status", "location", "deviceAction"],
           },
-          PHONE_SESSION,
+          { sessionId: PHONE_SESSION },
         )
         .pipe(
           Stream.runForEach((event) => {
@@ -109,7 +115,7 @@ describe("PhoneBridgeBroker", () => {
             platform: "android",
             appVersion: "2.4.0",
           },
-          PHONE_SESSION,
+          { sessionId: PHONE_SESSION },
         )
         .pipe(
           Stream.runForEach((event) => {
@@ -251,7 +257,7 @@ describe("PhoneBridgeBroker", () => {
             appVersion: "1.0.0",
             capabilities: ["files", "installApk"],
           },
-          PHONE_SESSION,
+          { sessionId: PHONE_SESSION },
         )
         .pipe(
           Stream.runForEach((event) => {
@@ -312,7 +318,7 @@ describe("PhoneBridgeBroker", () => {
             platform: "android",
             appVersion: "2.4.0",
           },
-          PHONE_SESSION,
+          { sessionId: PHONE_SESSION },
         )
         .pipe(
           Stream.runForEach((event) =>
@@ -354,7 +360,7 @@ describe("PhoneBridgeBroker", () => {
       const connectAs = (sessionId: string, label: string) =>
         Effect.gen(function* () {
           const connected = yield* Deferred.make<void>();
-          const fiber = yield* broker.connect(phoneInput, sessionId).pipe(
+          const fiber = yield* broker.connect(phoneInput, { sessionId }).pipe(
             Stream.runForEach((event) =>
               event._tag === "connected"
                 ? Deferred.succeed(connected, undefined).pipe(Effect.asVoid)
@@ -396,6 +402,87 @@ describe("PhoneBridgeBroker", () => {
 
       yield* Fiber.interrupt(owner.fiber);
       yield* Fiber.interrupt(repaired.fiber);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect("lets only the enrolled device key claim an enrolled clientId", () =>
+    Effect.gen(function* () {
+      const broker = yield* PhoneBridgeBroker.PhoneBridgeBroker;
+      const repo = yield* AndroidUpdateMailboxRepository.AndroidUpdateMailboxRepository;
+      const phoneKey = "thumbprint:fold";
+      const phoneInput = {
+        clientId: "t3plus-fold",
+        deviceName: "Fold 8",
+        appVariant: "plus",
+        platform: "android",
+        appVersion: "2.4.0",
+      } as const;
+      const connectAs = (session: PhoneBridgeBroker.PhoneBridgeSession, label: string) =>
+        Effect.gen(function* () {
+          const connected = yield* Deferred.make<void>();
+          const fiber = yield* broker.connect(phoneInput, session).pipe(
+            Stream.runForEach((event) =>
+              event._tag === "connected"
+                ? Deferred.succeed(connected, undefined).pipe(Effect.asVoid)
+                : broker.respond(
+                    { requestId: event.requestId, ok: true, result: { answeredBy: label } },
+                    session.sessionId,
+                  ),
+            ),
+            Effect.forkChild,
+          );
+          yield* Effect.raceFirst(Deferred.await(connected), Fiber.join(fiber));
+          return fiber;
+        });
+      const location = broker.invoke({ clientId: phoneInput.clientId, method: "location" });
+
+      // A clientId with no enrollment stays first-come, so this squatter gets in before enrollment.
+      const squatter = yield* connectAs({ sessionId: "session:squatter" }, "squatter");
+      yield* repo.insertEnrollment({
+        enrollmentId: "enrollment-fold",
+        clientId: phoneInput.clientId,
+        deviceName: "Fold 8",
+        appVariant: "plus",
+        appVersion: "2.4.0",
+        mailboxProofKeyThumbprint: "thumbprint:fold-mailbox",
+        connectProofKeyThumbprint: phoneKey,
+        ownerSessionId: "session:phone-1",
+        ownerSubject: "cloud-connect",
+        cloudLinkedUserId: "user",
+        tokenHash: "token-hash",
+        createdAt: "1970-01-01T00:00:00.000Z",
+        lastSeenAt: null,
+        expiresAt: "2999-01-01T00:00:00.000Z",
+        revokedAt: null,
+      });
+
+      const phone = yield* connectAs(
+        { sessionId: "session:phone-1", proofKeyThumbprint: phoneKey },
+        "phone",
+      );
+      expect(yield* location).toEqual({ answeredBy: "phone" });
+      yield* Fiber.await(squatter);
+      yield* Fiber.interrupt(phone);
+
+      for (const spoofed of [
+        { sessionId: "session:spoofer" },
+        { sessionId: "session:spoofer", proofKeyThumbprint: "thumbprint:other" },
+      ]) {
+        const refused = yield* connectAs(spoofed, "spoofer").pipe(Effect.flip);
+        expect(refused.message).toMatch(/enrolled for background updates by another device key/);
+      }
+
+      const reconnected = yield* connectAs(
+        { sessionId: "session:phone-2", proofKeyThumbprint: phoneKey },
+        "phone-2",
+      );
+      expect(yield* location).toEqual({ answeredBy: "phone-2" });
+      yield* Fiber.interrupt(reconnected);
+
+      yield* repo.revokeEnrollmentById("enrollment-fold", "1970-01-01T00:00:00.000Z");
+      const released = yield* connectAs({ sessionId: "session:other" }, "other");
+      expect(yield* location).toEqual({ answeredBy: "other" });
+      yield* Fiber.interrupt(released);
     }).pipe(Effect.provide(testLayer)),
   );
 

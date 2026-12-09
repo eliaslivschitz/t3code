@@ -141,6 +141,17 @@ model.
   user identity and device trust (or an active owner session for direct DPoP pairings), and revokes
   immediately when the device is revoked or T3 Connect is unlinked. Signing out of T3 Connect on
   Plus wipes the local credential and key.
+- **An enrolled phone's bridge clientId belongs to its device key.** Any `orchestration:read`
+  session can list bridge clientIds, so a clientId proves nothing by itself. While a clientId has
+  an active mailbox enrollment, [`PhoneBridgeBroker`](../../apps/server/src/mcp/PhoneBridgeBroker.ts)
+  accepts `phoneBridge.connect` for it only from a socket whose session is DPoP-bound to that
+  enrollment's `connect_proof_key_thumbprint`, and that key takes the clientId back from a live
+  holder without it. Enrollment refuses a clientId bound to another key. Revoking releases the
+  clientId, so only the enrolled device or an `access:write` session may revoke an enrollment;
+  revoking the device under Sharing & access does the same. The phone already proves this key at
+  every socket upgrade, so shipped APKs need no new proof. A clientId with no active enrollment
+  (Lite, bearer pairings, a phone not enrolled or offline past the enrollment's expiry) is
+  first-come, as before.
 
 ### Reusable dev credential
 
