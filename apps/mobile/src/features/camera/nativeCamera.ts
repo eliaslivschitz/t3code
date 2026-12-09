@@ -99,6 +99,8 @@ export interface UploadState {
 }
 
 interface T3CameraModule {
+  /** False below Android 10, where the module loads but cannot record. Missing on Plus 45. */
+  readonly supported?: boolean;
   getCapabilities(): Promise<CameraLens[]>;
   getAudioInputs(): Promise<CameraAudioInput[]>;
   open(lensId: string, width: number, height: number, fps: number): Promise<void>;
@@ -134,8 +136,10 @@ interface T3CameraModule {
   ): EventSubscription;
 }
 
-/** Absent on iOS and on Android builds older than the camera; JS updates can outrun the APK. */
-export const nativeCamera = requireOptionalNativeModule<T3CameraModule>("T3Camera");
+/** Absent on iOS, on Lite, and on Android builds older than the camera; JS updates can outrun the APK. */
+const loadedCamera = requireOptionalNativeModule<T3CameraModule>("T3Camera");
+// Plus 45 predates `supported` and records fine, so only an explicit false hides the camera.
+export const nativeCamera = loadedCamera?.supported === false ? null : loadedCamera;
 
 export type CameraPreviewProps = ViewProps & {
   readonly onFocusTap?: (event: NativeSyntheticEvent<{ x: number; y: number }>) => void;

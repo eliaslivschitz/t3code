@@ -25,6 +25,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.log10
 import kotlin.math.max
+import androidx.annotation.RequiresApi
 
 data class AudioInput(
   val uid: String,
@@ -37,18 +38,21 @@ fun audioInputKind(type: Int): String = when (type) {
   AudioDeviceInfo.TYPE_BUILTIN_MIC -> "builtin"
   AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_ACCESSORY -> "usb"
   AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "bluetooth"
-  AudioDeviceInfo.TYPE_BLE_HEADSET -> "bluetooth-le"
   AudioDeviceInfo.TYPE_WIRED_HEADSET -> "wired"
-  else -> "other"
+  else -> if (isBleHeadset(type)) "bluetooth-le" else "other"
 }
 
-private fun isBluetooth(type: Int) =
-  type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || type == AudioDeviceInfo.TYPE_BLE_HEADSET
+private fun isBleHeadset(type: Int) =
+  Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && type == AudioDeviceInfo.TYPE_BLE_HEADSET
 
+private fun isBluetooth(type: Int) = type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || isBleHeadset(type)
+
+@RequiresApi(Build.VERSION_CODES.Q)
 private fun deviceKey(device: AudioDeviceInfo) =
   "${audioInputKind(device.type)}:${device.address.ifBlank { device.productName }}"
 
 /** Inputs worth offering, including Bluetooth mics that only appear once their link is up. */
+@RequiresApi(Build.VERSION_CODES.Q)
 fun listAudioInputs(manager: AudioManager): List<AudioInput> {
   val byKey = LinkedHashMap<String, AudioInput>()
   byKey["builtin"] = AudioInput("builtin", "builtin", "Phone microphone", null)
@@ -88,6 +92,7 @@ data class AudioRoute(
  * One AudioRecord feeds the level meter whenever the camera is open and, while a take runs,
  * an AAC encoder. The route shown to the person is the one Android reports, never the request.
  */
+@RequiresApi(Build.VERSION_CODES.Q)
 class AudioCapture(
   private val context: Context,
   private val requested: AudioInput,

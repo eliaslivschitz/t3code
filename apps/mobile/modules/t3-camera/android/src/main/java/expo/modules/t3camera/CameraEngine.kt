@@ -14,6 +14,7 @@ import android.hardware.camera2.params.MeteringRectangle
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.AudioManager
+import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.HandlerThread
@@ -24,6 +25,7 @@ import android.util.Range
 import android.view.OrientationEventListener
 import android.view.Surface
 import kotlinx.coroutines.suspendCancellableCoroutine
+import androidx.annotation.RequiresApi
 import org.json.JSONObject
 import java.util.concurrent.Executor
 import kotlin.coroutines.resume
@@ -49,6 +51,7 @@ data class CameraControls(
  * singleton so a take survives the camera screen being unmounted, folded or backgrounded.
  */
 @SuppressLint("StaticFieldLeak")
+@RequiresApi(Build.VERSION_CODES.Q)
 object CameraEngine {
   private lateinit var context: Context
   private lateinit var manager: CameraManager
@@ -211,10 +214,11 @@ object CameraEngine {
       addTarget(gl.inputSurface)
       set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
       set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(mode.fps, mode.fps))
-      set(CaptureRequest.CONTROL_ZOOM_RATIO, controls.zoom)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) set(CaptureRequest.CONTROL_ZOOM_RATIO, controls.zoom)
       val videoStabilization = when {
         !controls.stabilization -> CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF
-        lens.previewStabilization -> CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION
+        lens.previewStabilization && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
+          CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION
         lens.videoStabilization -> CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON
         else -> CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF
       }

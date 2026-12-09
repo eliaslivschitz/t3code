@@ -15,12 +15,15 @@ import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import android.os.Build
+import androidx.annotation.RequiresApi
 
 /**
  * Takes are written straight into the shared Movies folder so the gallery and file managers see
  * them, organized as Movies/T3 Camera/<project>/<date>/. The journal is one JSON file per take
  * in app storage; it records what the file is, where it is, and how far the upload got.
  */
+@RequiresApi(Build.VERSION_CODES.Q)
 class TakeStore(private val context: Context) {
   private val journalDir = File(context.filesDir, "t3camera/takes").apply { mkdirs() }
   private val resolver get() = context.contentResolver

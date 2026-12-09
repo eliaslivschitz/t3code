@@ -5,6 +5,8 @@ import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.view.Surface
+import android.os.Build
+import androidx.annotation.RequiresApi
 
 data class VideoEncoderConfig(
   val width: Int,
@@ -14,6 +16,7 @@ data class VideoEncoderConfig(
   val hevc: Boolean,
 )
 
+@RequiresApi(Build.VERSION_CODES.Q)
 class VideoEncoder(config: VideoEncoderConfig, private val writer: TakeWriter) {
   val mimeType: String
   private val codec: MediaCodec

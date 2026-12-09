@@ -586,7 +586,9 @@ const config: ExpoConfig = {
     // MainActivity mods run in reverse order; extend the tablet-orientation override.
     "./plugins/withAndroidWindowDisplayMetrics.cjs",
     "./plugins/withAndroidTabletOrientation.cjs",
-    ...(isLiteVariant ? ["./plugins/withLiteUpdates.cjs"] : []),
+    ...(isLiteVariant
+      ? ["./plugins/withLiteUpdates.cjs", "./plugins/withLiteWithoutCamera.cjs"]
+      : []),
     ...(isPlusVariant ? ["./plugins/withT3PlusAndroidControl.cjs"] : []),
     ...(isIosPersonalTeamBuild ? ["./plugins/withoutIosPersonalTeamCapabilities.cjs"] : []),
   ],

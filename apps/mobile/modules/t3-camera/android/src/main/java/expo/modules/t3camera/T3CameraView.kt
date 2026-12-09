@@ -10,8 +10,11 @@ import android.view.SurfaceView
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
+import android.os.Build
+import androidx.annotation.RequiresApi
 
 @SuppressLint("ViewConstructor")
+@RequiresApi(Build.VERSION_CODES.Q)
 class T3CameraView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
   private val onFocusTap by EventDispatcher()
   private val onZoom by EventDispatcher()

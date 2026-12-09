@@ -1,13 +1,19 @@
 package expo.modules.t3camera
 
 import android.hardware.camera2.CameraMetadata
+import android.os.Build
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
+import androidx.annotation.RequiresApi
 
+private val SUPPORTED = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+
+// Every function is reachable only when `supported` is true; JS treats the module as absent otherwise.
+@RequiresApi(Build.VERSION_CODES.Q)
 class T3CameraModule : Module() {
   private val uploadCancelled = AtomicBoolean(false)
 
@@ -20,6 +26,7 @@ class T3CameraModule : Module() {
   )
 
   private fun engine(): CameraEngine {
+    check(SUPPORTED) { "T3 Camera needs Android 10 or newer." }
     CameraEngine.initialize(requireNotNull(appContext.reactContext))
     return CameraEngine
   }
@@ -27,9 +34,13 @@ class T3CameraModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("T3Camera")
 
+    // Shared storage paths, recording callbacks and thermal status all start at Android 10.
+    Constants("supported" to SUPPORTED)
+
     Events("onCameraStatus", "onCameraError", "onTakeFinished", "onUploadProgress")
 
     OnCreate {
+      if (!SUPPORTED) return@OnCreate
       CameraEngine.emit = { name, body -> sendEvent(name, body) }
     }
 
