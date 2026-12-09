@@ -4,12 +4,14 @@ import {
   AuthOrchestrationReadScope,
   EnvironmentId,
   WorkItemId,
+  type ThreadId,
   type WorkItemSummary,
 } from "@t3tools/contracts";
 import workItemsHtml from "@t3tools/mobile-work-items";
 import type {
   WorkItemsEnvironmentInput,
   WorkItemsProjectRef,
+  WorkItemsRestoreDraft,
   WorkItemsThreadRef,
   WorkItemsUndoState,
 } from "@t3tools/work-items-dom";
@@ -44,6 +46,7 @@ import {
 } from "./work-items-bridge";
 
 const ALL_WORK_ITEMS_SCOPE = { _tag: "all" } as const;
+const READ_ONLY_ERROR_MESSAGE = "This connection cannot change tasks right now.";
 const source = { html: workItemsHtml, baseUrl: `${workItemsPageOrigin}/` };
 
 export function WorkItemsScreen() {
@@ -93,10 +96,12 @@ export function WorkItemsScreen() {
 
   const [actionError, setActionError] = useState<string | null>(null);
   const [lastDeleted, setLastDeleted] = useState<WorkItemsUndoState | null>(null);
+  const [restoreDraft, setRestoreDraft] = useState<WorkItemsRestoreDraft | null>(null);
   const [generation, setGeneration] = useState(0);
 
   const webViewRef = useRef<WebView<object>>(null);
   const documentReady = useRef(false);
+  const restoreSeqRef = useRef(0);
 
   const labelByEnvironment = new Map<EnvironmentId, string>();
   for (const env of workspaceEnvironments) {
@@ -104,12 +109,21 @@ export function WorkItemsScreen() {
   }
 
   const itemsByEnvironment = new Map<EnvironmentId, ReadonlyArray<WorkItemSummary>>();
+  const referencedThreadsByEnvironment = new Map<EnvironmentId, Set<ThreadId>>();
   for (const [environmentId, feed] of list.byEnvironment) {
     itemsByEnvironment.set(environmentId, feed.items);
+    const threadIds = new Set<ThreadId>();
+    for (const item of feed.items) {
+      if (item.home._tag === "thread") {
+        threadIds.add(item.home.threadId);
+      }
+    }
+    referencedThreadsByEnvironment.set(environmentId, threadIds);
   }
 
   const projectsByEnvironment = new Map<EnvironmentId, Array<WorkItemsProjectRef>>();
   for (const project of projects) {
+    if (project.isScratch) continue;
     const bucket = projectsByEnvironment.get(project.environmentId);
     const ref: WorkItemsProjectRef = { id: project.id, title: project.title };
     if (bucket) bucket.push(ref);
@@ -118,6 +132,7 @@ export function WorkItemsScreen() {
 
   const threadsByEnvironment = new Map<EnvironmentId, Array<WorkItemsThreadRef>>();
   for (const thread of threadShells) {
+    if (!referencedThreadsByEnvironment.get(thread.environmentId)?.has(thread.id)) continue;
     const bucket = threadsByEnvironment.get(thread.environmentId);
     const ref: WorkItemsThreadRef = {
       id: thread.id,
@@ -153,12 +168,14 @@ export function WorkItemsScreen() {
   const serializedState = JSON.stringify({
     page: {
       environments,
+      connectedWithoutReadAccess: connectedRefs.length > 0 && targets.length === 0,
       isPending: list.isPending,
       error: list.error,
       truncated: list.truncated,
       totalCount: list.totalCount,
       actionError,
       lastDeleted,
+      restoreDraft,
     },
     theme,
     fontSize: appearance.baseFontSize,
@@ -175,6 +192,16 @@ export function WorkItemsScreen() {
     if (documentReady.current) pushState();
   }, [pushState]);
 
+  const restartWebView = () => {
+    documentReady.current = false;
+    setGeneration((current) => current + 1);
+  };
+
+  const restoreDraftTitle = (title: string) => {
+    restoreSeqRef.current += 1;
+    setRestoreDraft({ id: restoreSeqRef.current, title });
+  };
+
   const handleAction = (action: WorkItemsPageAction) => {
     switch (action.kind) {
       case "ready":
@@ -186,9 +213,16 @@ export function WorkItemsScreen() {
       case "dismissUndo":
         setLastDeleted(null);
         return;
+      case "dismissActionError":
+        setActionError(null);
+        return;
       case "create": {
         const environmentId = EnvironmentId.make(action.environmentId);
-        if (!writableIds.has(environmentId)) return;
+        if (!writableIds.has(environmentId)) {
+          setActionError(READ_ONLY_ERROR_MESSAGE);
+          restoreDraftTitle(action.title);
+          return;
+        }
         setActionError(null);
         void createTask({
           environmentId,
@@ -200,13 +234,17 @@ export function WorkItemsScreen() {
         }).then((result) => {
           if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
             setActionError(formatEnvironmentQueryError(result.cause));
+            restoreDraftTitle(action.title);
           }
         });
         return;
       }
       case "toggle": {
         const environmentId = EnvironmentId.make(action.environmentId);
-        if (!writableIds.has(environmentId)) return;
+        if (!writableIds.has(environmentId)) {
+          setActionError(READ_ONLY_ERROR_MESSAGE);
+          return;
+        }
         setActionError(null);
         void updateTask({
           environmentId,
@@ -223,7 +261,10 @@ export function WorkItemsScreen() {
       }
       case "delete": {
         const environmentId = EnvironmentId.make(action.environmentId);
-        if (!writableIds.has(environmentId)) return;
+        if (!writableIds.has(environmentId)) {
+          setActionError(READ_ONLY_ERROR_MESSAGE);
+          return;
+        }
         const id = WorkItemId.make(action.id);
         const fallbackTitle =
           itemsByEnvironment.get(environmentId)?.find((item) => item.id === id)?.title ?? "";
@@ -247,14 +288,20 @@ export function WorkItemsScreen() {
       }
       case "restore": {
         const environmentId = EnvironmentId.make(action.environmentId);
-        if (!writableIds.has(environmentId)) return;
+        if (!writableIds.has(environmentId)) {
+          setActionError(READ_ONLY_ERROR_MESSAGE);
+          return;
+        }
+        const id = WorkItemId.make(action.id);
         setActionError(null);
         void restoreTask({
           environmentId,
-          input: { id: WorkItemId.make(action.id) },
+          input: { id },
         }).then((result) => {
           if (result._tag === "Success") {
-            setLastDeleted(null);
+            setLastDeleted((current) =>
+              current?.environmentId === environmentId && current.id === id ? null : current,
+            );
           } else if (!isAtomCommandInterrupted(result)) {
             setActionError(formatEnvironmentQueryError(result.cause));
           }
@@ -274,7 +321,8 @@ export function WorkItemsScreen() {
           source={source}
           // oxlint-disable-next-line t3code/no-untranslated-copy -- English-only label per owner decision
           accessibilityLabel="Tasks"
-          textZoom={Math.round(fontScale * 100)}
+          contentInsetAdjustmentBehavior="automatic"
+          {...(Platform.OS === "android" ? { textZoom: Math.round(fontScale * 100) } : {})}
           style={{ flex: 1, backgroundColor: theme.variables["--background"] }}
           originWhitelist={["*"]}
           allowFileAccess={false}
@@ -285,10 +333,8 @@ export function WorkItemsScreen() {
           onLoadStart={() => {
             documentReady.current = false;
           }}
-          onRenderProcessGone={() => {
-            documentReady.current = false;
-            setGeneration(generation + 1);
-          }}
+          onContentProcessDidTerminate={restartWebView}
+          onRenderProcessGone={restartWebView}
           onMessage={(event) => {
             if (!isWorkItemsPageUrl(event.nativeEvent.url)) return;
             const action = parseWorkItemsPageAction(event.nativeEvent.data);

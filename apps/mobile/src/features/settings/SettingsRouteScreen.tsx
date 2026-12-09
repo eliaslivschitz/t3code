@@ -419,10 +419,10 @@ function useOverflowRows(): SettingsListRow[] {
   const hidden = useHiddenNavigationTabs();
   const { layout } = useAdaptiveWorkspaceLayout();
   const floatingTabs = useAndroidFloatingTabs();
-  // The side rail already shows these. The bottom bar does not, including on a fold.
+  // The side rail shows 5 tabs beside Settings; anything past that overflows here.
   const tabs =
     Platform.OS === "android" && layout.usesSplitView && !floatingTabs
-      ? []
+      ? overflowNavigationTabs(order, hidden, 5)
       : overflowNavigationTabs(order, hidden);
   const selectTab = useSelectWorkspaceTab();
   return tabs.map((tab) => ({

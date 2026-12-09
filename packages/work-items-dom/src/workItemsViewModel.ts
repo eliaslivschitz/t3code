@@ -11,6 +11,29 @@ import type {
   WorkItemSummary,
 } from "@t3tools/contracts";
 
+export const WORK_ITEM_TITLE_MAX_LENGTH = 240;
+
+const WORK_ITEM_TITLE_DISALLOWED_CONTROLS = /[\u2028\u2029\u202A-\u202E\u2066-\u2069]/;
+const WORK_ITEM_TITLE_INVISIBLE_OR_COMBINING =
+  /[\u00AD\u115F\u1160\u180E\u200B-\u200F\u2060-\u2065\u2800\u3164\uFEFF\p{M}]/gu;
+
+function hasAsciiControlChar(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
+export function isValidWorkItemTitle(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0 || trimmed.length > WORK_ITEM_TITLE_MAX_LENGTH) return false;
+  if (hasAsciiControlChar(trimmed) || WORK_ITEM_TITLE_DISALLOWED_CONTROLS.test(trimmed)) {
+    return false;
+  }
+  return trimmed.replace(WORK_ITEM_TITLE_INVISIBLE_OR_COMBINING, "").trim().length > 0;
+}
+
 export type WorkItemFilter = "open" | "all" | "done";
 
 export interface WorkItemsProjectRef {

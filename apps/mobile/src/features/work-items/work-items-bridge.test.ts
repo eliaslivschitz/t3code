@@ -21,6 +21,9 @@ describe("work-items-bridge", () => {
     expect(parseWorkItemsPageAction(JSON.stringify({ kind: "dismissUndo" }))).toEqual({
       kind: "dismissUndo",
     });
+    expect(parseWorkItemsPageAction(JSON.stringify({ kind: "dismissActionError" }))).toEqual({
+      kind: "dismissActionError",
+    });
     expect(
       parseWorkItemsPageAction(
         JSON.stringify({

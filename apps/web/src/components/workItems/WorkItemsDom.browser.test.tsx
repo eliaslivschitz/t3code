@@ -191,7 +191,7 @@ it("toggles status, confirms parent deletion, and supports Undo restore", async 
   onDelete.mockClear();
   await userEvent.click(screen.getByRole("button", { name: "Delete Release checklist" }));
   expect(onDelete).not.toHaveBeenCalled();
-  await expect.element(screen.getByText("Delete with 1 subtask?")).toBeVisible();
+  await expect.element(screen.getByText("Delete with subtasks?")).toBeVisible();
 
   await userEvent.click(screen.getByRole("button", { name: "Delete", exact: true }));
   expect(onDelete).toHaveBeenCalledWith({
@@ -249,4 +249,38 @@ it("hides write controls on read-only environments", async () => {
   await expect
     .element(screen.getByRole("button", { name: "Delete Inspect logs" }))
     .not.toBeInTheDocument();
+});
+
+it("rejects invisible titles and restores draft text on failed create", async () => {
+  const onCreate = vi.fn();
+  await using screen = await render(
+    <WorkItemsDom
+      environments={[
+        {
+          environmentId: ENV_ID,
+          environmentLabel: "Local",
+          canWrite: true,
+          items: [],
+          projects: [],
+          threads: [],
+        },
+      ]}
+      isPending={false}
+      error={null}
+      truncated={false}
+      totalCount={0}
+      restoreDraft={{ id: 1, title: "Saved draft" }}
+      onCreate={onCreate}
+      onToggleStatus={vi.fn()}
+      onDelete={vi.fn()}
+    />,
+  );
+
+  const input = screen.getByRole("textbox", { name: "New task title" });
+  await expect.element(input).toHaveValue("Saved draft");
+
+  await userEvent.clear(input);
+  await userEvent.fill(input, "\u200B\uFEFF");
+  await expect.element(screen.getByRole("button", { name: "Add" })).toBeDisabled();
+  expect(onCreate).not.toHaveBeenCalled();
 });

@@ -1,6 +1,10 @@
 import { ProjectId, ThreadId, type WorkItemHome, type WorkItemStatus } from "@t3tools/contracts";
 import type { HtmlRenderTheme } from "@t3tools/shared/htmlRender";
-import type { WorkItemsEnvironmentInput, WorkItemsUndoState } from "@t3tools/work-items-dom";
+import type {
+  WorkItemsEnvironmentInput,
+  WorkItemsRestoreDraft,
+  WorkItemsUndoState,
+} from "@t3tools/work-items-dom";
 
 export const workItemsPageOrigin = "https://work-items.invalid";
 
@@ -11,12 +15,14 @@ export function isWorkItemsPageUrl(url: string): boolean {
 
 export interface WorkItemsPagePayload {
   readonly environments: ReadonlyArray<WorkItemsEnvironmentInput>;
+  readonly connectedWithoutReadAccess: boolean;
   readonly isPending: boolean;
   readonly error: string | null;
   readonly truncated: boolean;
   readonly totalCount: number;
   readonly actionError: string | null;
   readonly lastDeleted: WorkItemsUndoState | null;
+  readonly restoreDraft: WorkItemsRestoreDraft | null;
 }
 
 export interface WorkItemsPageState {
@@ -31,6 +37,7 @@ export type WorkItemsPageAction =
   | { readonly kind: "ready" }
   | { readonly kind: "retry" }
   | { readonly kind: "dismissUndo" }
+  | { readonly kind: "dismissActionError" }
   | {
       readonly kind: "create";
       readonly environmentId: string;
@@ -90,6 +97,7 @@ export function parseWorkItemsPageAction(raw: string): WorkItemsPageAction | nul
     case "ready":
     case "retry":
     case "dismissUndo":
+    case "dismissActionError":
       return { kind: record.kind };
     case "create": {
       const home = parseWorkItemHome(record.home);

@@ -2,7 +2,7 @@
   --wi-muted: var(--muted-foreground, GrayText);
   --wi-border: var(--border, color-mix(in srgb, currentColor 16%, transparent));
   --wi-surface: var(--card, color-mix(in srgb, currentColor 4%, transparent));
-  --wi-hover: var(--accent, color-mix(in srgb, currentColor 7%, transparent));
+  --wi-hover: color-mix(in srgb, currentColor 8%, transparent);
   --wi-accent: var(--primary, Highlight);
   --wi-accent-fg: var(--primary-foreground, HighlightText);
   --wi-danger: var(--destructive, #dc2626);
@@ -126,8 +126,10 @@
   color: inherit;
 }
 
-.wi-btn-ghost:hover:not(:disabled) {
-  background: var(--wi-hover);
+@media (hover: hover) {
+  .wi-btn-ghost:hover:not(:disabled) {
+    background: var(--wi-hover);
+  }
 }
 
 .wi-btn-danger {
@@ -305,8 +307,10 @@
   transition: background-color 140ms ease-out;
 }
 
-.wi-row:hover {
-  background: var(--wi-hover);
+@media (hover: hover) {
+  .wi-row:hover {
+    background: var(--wi-hover);
+  }
 }
 
 .wi-row-context {
@@ -365,6 +369,7 @@
 }
 
 .wi-row-title {
+  display: block;
   overflow-wrap: anywhere;
   font-weight: 450;
 }
@@ -418,15 +423,20 @@
     background-color 140ms ease-out;
 }
 
-.wi-row:hover .wi-delete,
+@media (hover: hover) {
+  .wi-row:hover .wi-delete {
+    opacity: 1;
+  }
+
+  .wi-delete:hover {
+    color: var(--wi-danger);
+    background: color-mix(in srgb, var(--wi-danger) 12%, transparent);
+  }
+}
+
 .wi-row:focus-within .wi-delete,
 .wi-delete:focus-visible {
   opacity: 1;
-}
-
-.wi-delete:hover {
-  color: var(--wi-danger);
-  background: color-mix(in srgb, var(--wi-danger) 12%, transparent);
 }
 
 .wi-trash-glyph {
@@ -486,6 +496,15 @@
   .wi-filter {
     min-height: 2.25rem;
     padding-inline: 0.75rem;
+  }
+
+  .wi-confirm {
+    gap: 0.5rem;
+  }
+
+  .wi-confirm .wi-btn {
+    min-height: 2.5rem;
+    padding-inline: 0.875rem;
   }
 }
 

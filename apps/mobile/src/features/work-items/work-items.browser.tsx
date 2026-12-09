@@ -33,12 +33,14 @@ window.updateWorkItemsPage = ({ page, theme, fontSize, locale, bottomInset }) =>
   root.render(
     <WorkItemsDom
       environments={page.environments}
+      connectedWithoutReadAccess={page.connectedWithoutReadAccess}
       isPending={page.isPending}
       error={page.error}
       truncated={page.truncated}
       totalCount={page.totalCount}
       actionError={page.actionError}
       lastDeleted={page.lastDeleted}
+      restoreDraft={page.restoreDraft}
       onCreate={(input) =>
         send({
           kind: "create",
@@ -70,6 +72,7 @@ window.updateWorkItemsPage = ({ page, theme, fontSize, locale, bottomInset }) =>
         })
       }
       onDismissUndo={() => send({ kind: "dismissUndo" })}
+      onDismissActionError={() => send({ kind: "dismissActionError" })}
       onRetry={() => send({ kind: "retry" })}
     />,
   );

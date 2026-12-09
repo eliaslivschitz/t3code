@@ -1,14 +1,10 @@
-import {
-  WORK_ITEM_TITLE_MAX_LENGTH,
-  type EnvironmentId,
-  type WorkItemHome,
-  type WorkItemId,
-  type WorkItemStatus,
-} from "@t3tools/contracts";
+import type { EnvironmentId, WorkItemHome, WorkItemId, WorkItemStatus } from "@t3tools/contracts";
 import { useRef, useState, type FormEvent } from "react";
 
 import {
+  WORK_ITEM_TITLE_MAX_LENGTH,
   buildWorkItemsBoard,
+  isValidWorkItemTitle,
   nextToggleStatus,
   type WorkItemFilter,
   type WorkItemsEnvironmentInput,
@@ -26,14 +22,21 @@ export interface WorkItemsUndoState {
   readonly removedCount: number;
 }
 
+export interface WorkItemsRestoreDraft {
+  readonly id: number;
+  readonly title: string;
+}
+
 export interface WorkItemsDomProps {
   readonly environments: ReadonlyArray<WorkItemsEnvironmentInput>;
+  readonly connectedWithoutReadAccess?: boolean | undefined;
   readonly isPending: boolean;
   readonly error: string | null;
   readonly truncated: boolean;
   readonly totalCount: number;
   readonly actionError?: string | null | undefined;
   readonly lastDeleted?: WorkItemsUndoState | null | undefined;
+  readonly restoreDraft?: WorkItemsRestoreDraft | null | undefined;
   readonly showHeading?: boolean | undefined;
   readonly onCreate: (input: {
     readonly environmentId: EnvironmentId;
@@ -53,6 +56,7 @@ export interface WorkItemsDomProps {
     | ((input: { readonly environmentId: EnvironmentId; readonly id: WorkItemId }) => void)
     | undefined;
   readonly onDismissUndo?: (() => void) | undefined;
+  readonly onDismissActionError?: (() => void) | undefined;
   readonly onRetry?: (() => void) | undefined;
 }
 
@@ -153,7 +157,6 @@ function TaskRowNode({
           type="button"
           className="wi-toggle"
           aria-label={toggleLabel}
-          aria-pressed={row.isClosed}
           disabled={!row.canWrite}
           onClick={() =>
             onToggleStatus({
@@ -167,7 +170,9 @@ function TaskRowNode({
         </button>
 
         <div className="wi-row-body">
-          <span className="wi-row-title">{row.item.title}</span>
+          <span className="wi-row-title" dir="auto">
+            {row.item.title}
+          </span>
           {row.item.status === "in_progress" ||
           row.item.status === "canceled" ||
           subtaskCount > 0 ||
@@ -195,10 +200,14 @@ function TaskRowNode({
               className="wi-confirm"
               role="group"
               aria-label={`Confirm deleting ${row.item.title}`}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.stopPropagation();
+                  onCancelConfirmDelete();
+                }
+              }}
             >
-              <span className="wi-confirm-text">
-                Delete with {subtaskCount} {subtaskCount === 1 ? "subtask" : "subtasks"}?
-              </span>
+              <span className="wi-confirm-text">Delete with subtasks?</span>
               <button
                 type="button"
                 className="wi-btn wi-btn-danger"
@@ -256,15 +265,23 @@ function TaskRowNode({
 export function WorkItemsDom(props: WorkItemsDomProps) {
   const [filter, setFilter] = useState<WorkItemFilter>("open");
   const [draftTitle, setDraftTitle] = useState("");
+  const [seenRestoreId, setSeenRestoreId] = useState(0);
   const [selectedHomeKey, setSelectedHomeKey] = useState<string>("");
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  if (props.restoreDraft && props.restoreDraft.id !== seenRestoreId) {
+    setSeenRestoreId(props.restoreDraft.id);
+    if (draftTitle.trim().length === 0) {
+      setDraftTitle(props.restoreDraft.title);
+    }
+  }
 
   const board = buildWorkItemsBoard(props.environments, filter);
   const activeHomeOption =
     board.homeOptions.find((option) => option.key === selectedHomeKey) ?? board.homeOptions[0];
   const trimmedDraft = draftTitle.trim();
-  const canSubmit = activeHomeOption !== undefined && trimmedDraft.length > 0;
+  const canSubmit = activeHomeOption !== undefined && isValidWorkItemTitle(draftTitle);
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -299,6 +316,7 @@ export function WorkItemsDom(props: WorkItemsDomProps) {
           <input
             ref={inputRef}
             type="text"
+            dir="auto"
             className="wi-input"
             placeholder="Add a task…"
             aria-label="New task title"
@@ -360,17 +378,29 @@ export function WorkItemsDom(props: WorkItemsDomProps) {
       {errorMessage ? (
         <div className="wi-banner wi-banner-error" role="alert">
           <span className="wi-banner-text">{errorMessage}</span>
-          {props.error && props.onRetry ? (
-            <button type="button" className="wi-btn wi-btn-ghost" onClick={props.onRetry}>
-              Retry
-            </button>
-          ) : null}
+          <div className="wi-banner-actions">
+            {props.error && props.onRetry ? (
+              <button type="button" className="wi-btn wi-btn-ghost" onClick={props.onRetry}>
+                Retry
+              </button>
+            ) : null}
+            {props.actionError && props.onDismissActionError ? (
+              <button
+                type="button"
+                className="wi-btn wi-btn-ghost"
+                aria-label="Dismiss error"
+                onClick={props.onDismissActionError}
+              >
+                Dismiss
+              </button>
+            ) : null}
+          </div>
         </div>
       ) : null}
 
       {props.lastDeleted ? (
         <div className="wi-banner wi-banner-undo" role="status">
-          <span className="wi-banner-text">
+          <span className="wi-banner-text" dir="auto">
             Deleted “{props.lastDeleted.title}”
             {props.lastDeleted.removedCount > 1
               ? ` and ${props.lastDeleted.removedCount - 1} ${
@@ -411,16 +441,27 @@ export function WorkItemsDom(props: WorkItemsDomProps) {
 
       {props.environments.length === 0 ? (
         <div className="wi-empty" role="status">
-          <p className="wi-empty-title">No environment connected</p>
-          <p className="wi-empty-hint">
-            Connect to a T3 Code server to view and manage your tasks.
-          </p>
+          {props.connectedWithoutReadAccess ? (
+            <>
+              <p className="wi-empty-title">Tasks unavailable</p>
+              <p className="wi-empty-hint">
+                This connection does not have permission to view tasks.
+              </p>
+            </>
+          ) : (
+            <>
+              <p className="wi-empty-title">No environment connected</p>
+              <p className="wi-empty-hint">
+                Connect to a T3 Code server to view and manage your tasks.
+              </p>
+            </>
+          )}
         </div>
       ) : props.isPending && board.counts.all === 0 ? (
         <div className="wi-empty" role="status">
           <p className="wi-empty-hint">Loading tasks…</p>
         </div>
-      ) : board.sections.length === 0 ? (
+      ) : props.error && board.counts.all === 0 ? null : board.sections.length === 0 ? (
         <div className="wi-empty" role="status">
           {filter === "open" && board.counts.done > 0 ? (
             <>
@@ -459,12 +500,16 @@ export function WorkItemsDom(props: WorkItemsDomProps) {
             <section key={section.key} className="wi-section" aria-label={section.label}>
               <header className="wi-section-header">
                 <div className="wi-section-title-group">
-                  <h2>{section.label}</h2>
+                  <h2 dir="auto">{section.label}</h2>
                   {section.projectBadge ? (
-                    <span className="wi-section-badge">{section.projectBadge}</span>
+                    <span className="wi-section-badge" dir="auto">
+                      {section.projectBadge}
+                    </span>
                   ) : null}
                   {section.environmentLabel ? (
-                    <span className="wi-section-badge">{section.environmentLabel}</span>
+                    <span className="wi-section-badge" dir="auto">
+                      {section.environmentLabel}
+                    </span>
                   ) : null}
                 </div>
                 <span className="wi-section-count wi-tabular">
