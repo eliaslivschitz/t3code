@@ -26,6 +26,11 @@ import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 import { UsageModelFilter } from "./usage.ts";
 import { SecretProviderId, SecretProviderSlug } from "./secretReference.ts";
 import { containsSecretReference, SettingsSecretValue } from "./settingsSecretValue.ts";
+import {
+  DEFAULT_DECISION_ENGINE_SETTINGS,
+  DecisionEngineSettings,
+  DecisionEngineSettingsPatch,
+} from "./decisionEngine.ts";
 import { EnvironmentMachineKind, ThreadEnvMode, WorktreeSubmodules } from "./environment.ts";
 import { KeybindingShortcut } from "./keybindings.ts";
 import {
@@ -1531,6 +1536,9 @@ export const ServerSettings = Schema.Struct({
   cloudSpeechCredentials: CloudSpeechCredentials.pipe(
     Schema.withDecodingDefault(Effect.succeed({ openai: "", xai: "", openrouter: "" })),
   ),
+  decisionEngine: DecisionEngineSettings.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_DECISION_ENGINE_SETTINGS)),
+  ),
   speechEngine: SpeechEngine.pipe(Schema.withDecodingDefault(Effect.succeed("builtin" as const))),
   hexLive: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   hexLanguage: HexLanguage.pipe(Schema.withDecodingDefault(Effect.succeed("auto" as const))),
@@ -2036,6 +2044,7 @@ export const ServerSettingsPatch = Schema.Struct({
       openrouter: Schema.optionalKey(SettingsSecretValue),
     }),
   ),
+  decisionEngine: Schema.optionalKey(DecisionEngineSettingsPatch),
   speechEngine: Schema.optionalKey(SpeechEngine),
   hexLive: Schema.optionalKey(Schema.Boolean),
   hexLanguage: Schema.optionalKey(HexLanguage),

@@ -2244,6 +2244,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:check-secret-source",
       tag: WS_METHODS.serverCheckSecretSource,
     }),
+    decideDecisionEngine: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:decision-engine-decide",
+      tag: WS_METHODS.decisionEngineDecide,
+    }),
     listTextGeneratorModels: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:list-text-generator-models",
       tag: WS_METHODS.serverListTextGeneratorModels,

@@ -321,6 +321,7 @@ function useSettingsIndexSections(): SettingsListSection[] {
         serverPage("SettingsMemory", "brain", gt`Memory`),
         serverPage("SettingsMcpServers", "wrench.and.screwdriver", gt`MCP servers`),
         serverPage("SettingsMagicComposer", "bolt.circle", gt`Magic Composer`),
+        serverPage("SettingsDecisionEngine", "slider.horizontal.3", gt`Decision Engine`),
         serverPage("SettingsThreads", "text.bubble", gt`Threads`),
         page("SettingsScheduledTasks", "clock", gt`Scheduled tasks`),
       ],

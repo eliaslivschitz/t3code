@@ -26,6 +26,7 @@ export type SettingsPath =
   | "/settings/appearance"
   | "/settings/chat"
   | "/settings/magic-composer"
+  | "/settings/decision-engine"
   | "/settings/diffs"
   | "/settings/keybindings"
   | "/settings/snap-shot"
@@ -107,6 +108,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/appearance": msg("Appearance"),
   "/settings/chat": msg("Chat"),
   "/settings/magic-composer": msg("Magic Composer"),
+  "/settings/decision-engine": msg("Decision Engine"),
   "/settings/diffs": msg("Diffs & pull requests"),
   "/settings/keybindings": msg("Keybindings"),
   "/settings/snap-shot": msg("SnapShots"),
@@ -166,6 +168,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/memory",
       "/settings/mcp",
       "/settings/magic-composer",
+      "/settings/decision-engine",
       "/settings/threads",
       "/settings/browser",
       "/settings/devices",
@@ -642,6 +645,24 @@ export const SETTINGS_SEARCH_ITEMS = [
       msg("Call history on this device"),
       msg("Thinking level"),
     ],
+  },
+  {
+    id: "decision-engine-engine",
+    title: msg("Primary engine"),
+    to: "/settings/decision-engine",
+    targetId: "decision-engine-engine",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: [msg("decision engine jev gemini noul choice score")],
+  },
+  {
+    id: "decision-engine-keys",
+    title: msg("Decision Engine API keys"),
+    to: "/settings/decision-engine",
+    targetId: "decision-engine-keys",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: [msg("decision engine jev gemini api key test")],
   },
   {
     id: "magic-composer-enabled",
@@ -1737,6 +1758,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/appearance": null,
   "/settings/chat": null,
   "/settings/magic-composer": "environment",
+  "/settings/decision-engine": "environment",
   "/settings/diffs": null,
   "/settings/snap-shot": null,
   "/settings/keybindings": null,

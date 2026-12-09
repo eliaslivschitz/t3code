@@ -105,3 +105,33 @@ it("acts at an administrator's ceiling for a client approved above it", () => {
     ).runtimeModeCeiling,
   ).toBe("auto");
 });
+
+it.effect("hides t3_decide without a scope, for outside clients, or while unconfigured", () =>
+  Effect.gen(function* () {
+    expect(McpInvocationContext.hiddenWhileDecisionEngineUnconfigured()).toBe(false);
+
+    const check = (invocation: McpInvocationContext.McpInvocationScope) =>
+      Effect.sync(() => McpInvocationContext.hiddenWhileDecisionEngineUnconfigured()).pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+      );
+
+    const base: McpInvocationContext.McpInvocationScope = {
+      environmentId: EnvironmentId.make("environment-1"),
+      requestNamespace: "provider:session-1",
+      thread: undefined,
+      client: undefined,
+      capabilities: new Set(["orchestration"]),
+      issuedAt: 1,
+    };
+
+    expect(yield* check({ ...base, decisionEngine: false })).toBe(false);
+    expect(
+      yield* check({
+        ...base,
+        decisionEngine: true,
+        client: { sessionId: "session-1", label: "External", access: "full-access" },
+      }),
+    ).toBe(false);
+    expect(yield* check({ ...base, decisionEngine: true })).toBe(true);
+  }),
+);

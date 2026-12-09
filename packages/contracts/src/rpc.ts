@@ -208,6 +208,11 @@ import {
   ReviewDiffPreviewResult,
 } from "./review.ts";
 import { KeybindingsConfigError } from "./keybindings.ts";
+import {
+  DecisionEngineDecideInput,
+  DecisionEngineDecideResult,
+  DecisionEngineError,
+} from "./decisionEngine.ts";
 import { OrchestrationSearchThreadsError } from "./threadSearch.ts";
 import {
   ProviderMcpSignInCompleteInput,
@@ -858,6 +863,8 @@ export const WS_METHODS = {
   phoneBridgeMailboxRevoke: "phoneBridge.mailboxRevoke",
   phoneBridgeMailboxList: "phoneBridge.mailboxList",
   phoneBridgeMailboxRevokeJob: "phoneBridge.mailboxRevokeJob",
+
+  decisionEngineDecide: "decisionEngine.decide",
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -2451,6 +2458,12 @@ const WsPhoneBridgeMailboxRevokeJobRpc = Rpc.make(WS_METHODS.phoneBridgeMailboxR
   error: Schema.Union([PhoneBridgeError, EnvironmentAuthorizationError]),
 });
 
+const WsDecisionEngineDecideRpc = Rpc.make(WS_METHODS.decisionEngineDecide, {
+  payload: DecisionEngineDecideInput,
+  success: DecisionEngineDecideResult,
+  error: Schema.Union([DecisionEngineError, EnvironmentAuthorizationError]),
+});
+
 const WsDeviceTestHostRpc = Rpc.make(WS_METHODS.deviceTestHost, {
   payload: SshDeviceHostConfig,
   success: DeviceHostSummary,
@@ -3194,6 +3207,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsPhoneBridgeMailboxRevokeRpc,
   WsPhoneBridgeMailboxListRpc,
   WsPhoneBridgeMailboxRevokeJobRpc,
+  WsDecisionEngineDecideRpc,
   WsDeviceConfigureRpc,
   WsDeviceListRpc,
   WsDeviceTestHostRpc,

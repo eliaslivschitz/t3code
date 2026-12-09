@@ -128,6 +128,7 @@ import {
 import { SettingsEnvironmentsRouteScreen } from "./features/settings/SettingsEnvironmentsRouteScreen";
 import { SettingsFollowUpRouteScreen } from "./features/settings/SettingsFollowUpRouteScreen";
 import { SettingsMagicComposerRouteScreen } from "./features/settings/SettingsMagicComposerRouteScreen";
+import { SettingsDecisionEngineRouteScreen } from "./features/settings/SettingsDecisionEngineRouteScreen";
 import { SettingsLanguageRouteScreen } from "./features/settings/SettingsLanguageRouteScreen";
 import {
   SettingsEnvironmentMaintenanceRouteScreen,
@@ -222,6 +223,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsAndroid: msg("Android integration"),
   SettingsFollowUp: msg({ context: "noun, settings page title" })`Chat`,
   SettingsMagicComposer: msg("Magic Composer"),
+  SettingsDecisionEngine: msg("Decision Engine"),
   SettingsScheduledTasks: msg("Scheduled tasks"),
   SettingsScheduledTaskNew: msg("New scheduled task"),
   SettingsScheduledTaskEdit: msg("Edit scheduled task"),
@@ -436,6 +438,11 @@ const SETTINGS_SCREENS = {
   SettingsMagicComposer: createNativeStackScreen({
     screen: SettingsMagicComposerRouteScreen,
     linking: "settings/magic-composer",
+    options: settingsPage(),
+  }),
+  SettingsDecisionEngine: createNativeStackScreen({
+    screen: SettingsDecisionEngineRouteScreen,
+    linking: "settings/decision-engine",
     options: settingsPage(),
   }),
   SettingsScheduledTasks: createNativeStackScreen({

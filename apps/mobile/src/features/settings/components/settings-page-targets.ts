@@ -23,6 +23,7 @@ export const SETTINGS_PAGE_TARGETS = [
   "SettingsGeminiLive",
   "SettingsFollowUp",
   "SettingsMagicComposer",
+  "SettingsDecisionEngine",
   "SettingsScheduledTasks",
   "SettingsProjectGrouping",
   "SettingsClientStorage",
