@@ -20,7 +20,6 @@ import { extractCandidateSegments } from "./segments.ts";
 function makeTestLayer(options: {
   readonly enabled?: boolean;
   readonly newThreadEnabled?: boolean;
-  readonly splitMode?: "confirm" | "off";
   readonly minConfidence?: number;
   readonly ask:
     | ((
@@ -61,7 +60,6 @@ function makeTestLayer(options: {
         magicComposer: {
           enabled: options.enabled ?? true,
           newThreadEnabled: options.newThreadEnabled ?? true,
-          splitMode: options.splitMode ?? "confirm",
           minConfidence: options.minConfidence ?? 0.7,
           instructions: "",
         },

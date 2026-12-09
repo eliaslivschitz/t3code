@@ -1,7 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  createMagicLiveFillController,
   launchMagicSplitSegments,
-  mergeDraftFillWithExplicitChoices,
+  type MagicLiveFillController,
 } from "@t3tools/client-runtime/state/magic-composer";
 import { shouldSkipMagicAssess } from "@t3tools/shared/magicComposer";
 import {
@@ -57,8 +58,11 @@ export function useMagicComposerGate(input: {
   const [proposal, setProposal] = useState<MagicComposerSplitProposal | null>(null);
   const assessSeqRef = useRef(0);
   const pendingProceedRef = useRef<(() => void) | null>(null);
-  const liveFillTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const liveFillSeqRef = useRef(0);
+  const liveFillControllerRef = useRef<MagicLiveFillController | null>(null);
+  const getLiveFillController = () => {
+    liveFillControllerRef.current ??= createMagicLiveFillController();
+    return liveFillControllerRef.current;
+  };
 
   const cancelAssessingAndSend = () => {
     assessSeqRef.current += 1;
@@ -72,7 +76,6 @@ export function useMagicComposerGate(input: {
     if (
       !input.isServerThread ||
       !mcSettings.enabled ||
-      mcSettings.splitMode === "off" ||
       !canAssess ||
       shouldSkipMagicAssess(promptText, "existing")
     ) {
@@ -151,46 +154,26 @@ export function useMagicComposerGate(input: {
     promptText: string,
     explicit: { readonly project?: boolean; readonly model?: boolean; readonly effort?: boolean },
   ) => {
-    if (liveFillTimerRef.current !== null) {
-      clearTimeout(liveFillTimerRef.current);
-      liveFillTimerRef.current = null;
-    }
-    liveFillSeqRef.current += 1;
-
+    const controller = getLiveFillController();
     if (
       !input.isLocalDraftThread ||
       !mcSettings.newThreadEnabled ||
       !canAssess ||
-      !input.applyDraftFill ||
-      shouldSkipMagicAssess(promptText, "new")
+      !input.applyDraftFill
     ) {
+      controller.cancel();
       return;
     }
 
-    const seq = liveFillSeqRef.current;
-    liveFillTimerRef.current = setTimeout(() => {
-      liveFillTimerRef.current = null;
-      void runAssess({
-        environmentId: input.environmentId,
-        input: {
-          text: promptText,
-          target: {
-            kind: "new",
-            ...(input.projectId ? { projectId: input.projectId } : {}),
-            ...(explicit.project ? { explicitProject: true } : {}),
-            ...(explicit.model ? { explicitModel: true } : {}),
-            ...(explicit.effort ? { explicitEffort: true } : {}),
-          },
-        },
-      }).then((outcome) => {
-        if (liveFillSeqRef.current !== seq) return;
-        if (outcome._tag !== "Success" || outcome.value.outcome !== "propose") return;
-        const merged = mergeDraftFillWithExplicitChoices(outcome.value.fill, explicit);
-        if (merged) {
-          input.applyDraftFill?.(merged);
-        }
-      });
-    }, 900);
+    const applyDraftFill = input.applyDraftFill;
+    controller.schedule({
+      environmentId: input.environmentId,
+      text: promptText,
+      projectId: input.projectId,
+      explicit,
+      assess: runAssess,
+      onApply: applyDraftFill,
+    });
   };
 
   const onDraftPromptChanged = useEffectEvent(
@@ -220,11 +203,7 @@ export function useMagicComposerGate(input: {
     });
     return () => {
       unsubscribe();
-      if (liveFillTimerRef.current !== null) {
-        clearTimeout(liveFillTimerRef.current);
-        liveFillTimerRef.current = null;
-      }
-      liveFillSeqRef.current += 1;
+      liveFillControllerRef.current?.cancel();
     };
   }, [input.isLocalDraftThread, input.draftTarget, mcSettings.newThreadEnabled, canAssess]);
 

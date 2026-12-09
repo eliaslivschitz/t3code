@@ -144,7 +144,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
   ) {
     const settings = yield* settingsService.getSettings.pipe(Effect.orElseSucceed(() => null));
     const mc = settings?.magicComposer;
-    if (!dryRun && (!mc || !mc.enabled || mc.splitMode === "off")) {
+    if (!dryRun && (!mc || !mc.enabled)) {
       return sendResult(startedAt, yield* Clock.currentTimeMillis, "disabled");
     }
 

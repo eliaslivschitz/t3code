@@ -7,7 +7,6 @@ import {
   type EnvironmentId,
   type MagicComposerAssessResult,
   type MagicComposerSettings,
-  type MagicComposerSplitMode,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { useGT } from "gt-react-native";
@@ -59,7 +58,7 @@ export function SettingsMagicComposerRouteScreen() {
   const mc: MagicComposerSettings =
     reference?.settings.magicComposer ?? DEFAULT_SERVER_SETTINGS.magicComposer;
 
-  const [panel, setPanel] = useState<"splitMode" | "minConfidence" | null>(null);
+  const [confidenceSheetOpen, setConfidenceSheetOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [instructionsDraft, setInstructionsDraft] = useState(mc.instructions);
   const [prevInstructions, setPrevInstructions] = useState(mc.instructions);
@@ -117,9 +116,6 @@ export function SettingsMagicComposerRouteScreen() {
     }
   };
 
-  const splitModeLabel = (mode: MagicComposerSplitMode) =>
-    mode === "confirm" ? gt`Ask to confirm` : gt`Off (never split)`;
-
   const instructionsDirty = instructionsDraft !== mc.instructions;
 
   return (
@@ -142,16 +138,10 @@ export function SettingsMagicComposerRouteScreen() {
             onValueChange={(newThreadEnabled) => void saveMcPatch({ newThreadEnabled })}
           />
           <ListRow
-            label={gt`Split behavior`}
-            detail={splitModeLabel(mc.splitMode)}
-            disabled={!canWriteSettings || saving}
-            onPress={() => setPanel("splitMode")}
-          />
-          <ListRow
             label={gt`Minimum confidence`}
             detail={`${Math.round(mc.minConfidence * 100)}%`}
             disabled={!canWriteSettings || saving}
-            onPress={() => setPanel("minConfidence")}
+            onPress={() => setConfidenceSheetOpen(true)}
           />
         </SettingsSection>
 
@@ -244,43 +234,19 @@ export function SettingsMagicComposerRouteScreen() {
         </SettingsSection>
       </ScrollView>
 
-      {panel !== null ? (
-        <Sheet
-          title={panel === "splitMode" ? gt`Split behavior` : gt`Minimum confidence`}
-          onClose={() => setPanel(null)}
-        >
-          {panel === "splitMode" ? (
-            <>
-              <ListChoiceRow
-                label={splitModeLabel("confirm")}
-                selected={mc.splitMode === "confirm"}
-                onPress={() => {
-                  void saveMcPatch({ splitMode: "confirm" });
-                  setPanel(null);
-                }}
-              />
-              <ListChoiceRow
-                label={splitModeLabel("off")}
-                selected={mc.splitMode === "off"}
-                onPress={() => {
-                  void saveMcPatch({ splitMode: "off" });
-                  setPanel(null);
-                }}
-              />
-            </>
-          ) : (
-            CONFIDENCE_PERCENT_OPTIONS.map((pct) => (
-              <ListChoiceRow
-                key={pct}
-                label={`${pct}%`}
-                selected={Math.round(mc.minConfidence * 100) === pct}
-                onPress={() => {
-                  void saveMcPatch({ minConfidence: pct / 100 });
-                  setPanel(null);
-                }}
-              />
-            ))
-          )}
+      {confidenceSheetOpen ? (
+        <Sheet title={gt`Minimum confidence`} onClose={() => setConfidenceSheetOpen(false)}>
+          {CONFIDENCE_PERCENT_OPTIONS.map((pct) => (
+            <ListChoiceRow
+              key={pct}
+              label={`${pct}%`}
+              selected={Math.round(mc.minConfidence * 100) === pct}
+              onPress={() => {
+                void saveMcPatch({ minConfidence: pct / 100 });
+                setConfidenceSheetOpen(false);
+              }}
+            />
+          ))}
         </Sheet>
       ) : null}
     </SettingsScreen>

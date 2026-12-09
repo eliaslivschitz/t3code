@@ -1,27 +1,21 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 import { ProjectId, ThreadId } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
-
-export const MagicComposerSplitMode = Schema.Literals(["confirm", "off"]);
-export type MagicComposerSplitMode = typeof MagicComposerSplitMode.Type;
 
 export const MAGIC_COMPOSER_INSTRUCTIONS_MAX_CHARS = 4_000;
 
 export const DEFAULT_MAGIC_COMPOSER_SETTINGS = {
   enabled: false,
   newThreadEnabled: false,
-  splitMode: "confirm" as MagicComposerSplitMode,
   minConfidence: 0.7,
   instructions: "",
 } as const;
 
-export const MagicComposerSettings = Schema.Struct({
+const MagicComposerSettingsFields = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   newThreadEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  splitMode: MagicComposerSplitMode.pipe(
-    Schema.withDecodingDefault(Effect.succeed("confirm" as const)),
-  ),
   minConfidence: Schema.Finite.check(
     Schema.isGreaterThanOrEqualTo(0.5),
     Schema.isLessThanOrEqualTo(0.95),
@@ -30,12 +24,37 @@ export const MagicComposerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed("")),
   ),
 });
+
+const MagicComposerSettingsWithLegacySplitMode = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  newThreadEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  splitMode: Schema.optionalKey(Schema.String),
+  minConfidence: Schema.Finite.check(
+    Schema.isGreaterThanOrEqualTo(0.5),
+    Schema.isLessThanOrEqualTo(0.95),
+  ).pipe(Schema.withDecodingDefault(Effect.succeed(0.7))),
+  instructions: Schema.String.check(Schema.isMaxLength(MAGIC_COMPOSER_INSTRUCTIONS_MAX_CHARS)).pipe(
+    Schema.withDecodingDefault(Effect.succeed("")),
+  ),
+});
+
+export const MagicComposerSettings = MagicComposerSettingsWithLegacySplitMode.pipe(
+  Schema.decodeTo(
+    Schema.toType(MagicComposerSettingsFields),
+    SchemaTransformation.transform({
+      decode: ({ splitMode, ...rest }) => ({
+        ...rest,
+        enabled: splitMode === "off" ? false : rest.enabled,
+      }),
+      encode: (value) => value,
+    }),
+  ),
+);
 export type MagicComposerSettings = typeof MagicComposerSettings.Type;
 
 export const MagicComposerSettingsPatch = Schema.Struct({
   enabled: Schema.optionalKey(Schema.Boolean),
   newThreadEnabled: Schema.optionalKey(Schema.Boolean),
-  splitMode: Schema.optionalKey(MagicComposerSplitMode),
   minConfidence: Schema.optionalKey(
     Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0.5), Schema.isLessThanOrEqualTo(0.95)),
   ),

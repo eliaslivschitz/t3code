@@ -602,10 +602,16 @@ describe("Magic Composer server settings", () => {
     expect(defaults.magicComposer).toEqual({
       enabled: false,
       newThreadEnabled: false,
-      splitMode: "confirm",
       minConfidence: 0.7,
       instructions: "",
     });
+
+    // Legacy stored `splitMode: "off"` decodes as disabled so the split check never silently re-enables.
+    expect(
+      decodeServerSettings({
+        magicComposer: { enabled: true, splitMode: "off" },
+      }).magicComposer.enabled,
+    ).toBe(false);
 
     expect(
       decodeClientServerSettingsPatch({
@@ -614,7 +620,6 @@ describe("Magic Composer server settings", () => {
           personalView: true,
         },
         magicComposer: {
-          splitMode: "confirm",
           minConfidence: 0.75,
           instructions: "Ask before splitting UI work.",
         },
@@ -624,7 +629,6 @@ describe("Magic Composer server settings", () => {
         personalView: true,
       },
       magicComposer: {
-        splitMode: "confirm",
         minConfidence: 0.75,
         instructions: "Ask before splitting UI work.",
       },

@@ -6,7 +6,6 @@ import {
   type EnvironmentId,
   type MagicComposerAssessResult,
   type MagicComposerSettings as MagicComposerSettingsData,
-  type MagicComposerSplitMode,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { T, useGT } from "gt-react";
@@ -17,7 +16,6 @@ import { magicComposerEnvironment } from "../../state/magicComposer";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { ScopedSwitch } from "./ScopedSwitch";
@@ -191,9 +189,6 @@ export function MagicComposerSettings() {
     updateSettings({ magicComposer: patch });
   };
 
-  const splitModeLabel = (mode: MagicComposerSplitMode) =>
-    mode === "confirm" ? gt`Ask to confirm` : gt`Off (never split)`;
-
   const minPercent = Math.round(mc.minConfidence * 100);
   const defaultMinPercent = Math.round(DEFAULT_MAGIC_COMPOSER_SETTINGS.minConfidence * 100);
 
@@ -227,31 +222,6 @@ export function MagicComposerSettings() {
               checked={mc.newThreadEnabled}
               onCheckedChange={(checked) => updateMc({ newThreadEnabled: Boolean(checked) })}
             />
-          }
-        />
-
-        <SettingsRow
-          serverScoped
-          settingKeys={["magicComposer"]}
-          {...searchableSetting("magic-composer-split-mode")}
-          description={gt`Ask to confirm shows a split prompt. Off sends the message in this thread.`}
-          control={
-            <Select
-              value={mc.splitMode}
-              onValueChange={(value) => {
-                if (value === "confirm" || value === "off") {
-                  updateMc({ splitMode: value });
-                }
-              }}
-            >
-              <SelectTrigger aria-label={gt`Split behavior`} className="w-44" size="sm">
-                <SelectValue>{splitModeLabel(mc.splitMode)}</SelectValue>
-              </SelectTrigger>
-              <SelectPopup align="end">
-                <SelectItem value="confirm">{splitModeLabel("confirm")}</SelectItem>
-                <SelectItem value="off">{splitModeLabel("off")}</SelectItem>
-              </SelectPopup>
-            </Select>
           }
         />
 
