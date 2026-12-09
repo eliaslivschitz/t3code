@@ -47,7 +47,7 @@ const makeHarness = (options: {
     ),
     Layer.succeed(
       MemoryExtractor.MemoryExtractor,
-      options.extractor ?? { extract: () => Effect.succeed([]) },
+      options.extractor ?? { extract: () => Effect.succeed({ ops: [], model: null }) },
     ),
   );
   return ContinuityMemoryService.makeLayer({

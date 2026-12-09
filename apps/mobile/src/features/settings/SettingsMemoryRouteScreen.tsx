@@ -103,7 +103,7 @@ function EnvironmentMemorySection({
     <>
       <SettingsSection
         title={gt`Continuity memory`}
-        footer={gt`Recalls personal context across threads, projects, and providers on ${{ environment: environmentLabel }} and extracts durable preferences in the background.`}
+        footer={gt`Adds your saved preferences, decisions and notes to new turns in any thread, project or provider on ${{ environment: environmentLabel }}, and saves new ones from the messages you send.`}
       >
         <SettingsSwitchRow
           label={gt`Automatic continuity memory`}
@@ -139,8 +139,8 @@ function EnvironmentMemorySection({
                 label={service === "lobu" ? gt`Lobu` : gt`Honcho`}
                 description={
                   service === "honcho"
-                    ? gt`Session archive, representations, and peer dreaming.`
-                    : gt`Structured episodic memory records.`
+                    ? gt`Keeps a copy of each saved memory and searches it on recall.`
+                    : gt`Stores each saved memory. An edited memory replaces the older one.`
                 }
                 detail={availabilityLabel(resolveMcpServerAvailability(entry))}
                 onPress={() =>
@@ -191,7 +191,7 @@ function EnvironmentMemorySection({
                   {gt`Effective extraction model`}
                 </Text>
                 <Text className="font-mono text-xs text-foreground">
-                  {diagnostics.data.extractionModel ?? gt`Not set`}
+                  {diagnostics.data.extractionModel ?? gt`Auto (most available usage)`}
                 </Text>
               </View>
               <View className="gap-1 border-t border-border/60 px-4 py-3">

@@ -75,7 +75,7 @@ export const tokenizeForMatch = (text: string): ReadonlySet<string> => {
   return new Set(tokens);
 };
 
-export const localRelevanceScore = (
+const localRelevanceScore = (
   item: LocalMemoryItem,
   queryTokens: ReadonlySet<string>,
   currentProjectId: string | null,
@@ -94,6 +94,49 @@ export const localRelevanceScore = (
   }
   const projectBoost = currentProjectId !== null && item.projectId === currentProjectId ? 0.25 : 0;
   return overlap + projectBoost;
+};
+
+/** Build local recall candidates: all active standing preferences pinned + top relevant decisions/notes. */
+export const selectLocalRecallCandidates = (input: {
+  readonly activeLocal: ReadonlyArray<LocalMemoryItem>;
+  readonly queryTokens: ReadonlySet<string>;
+  readonly currentProjectId: string | null;
+}): ReadonlyArray<RecallCandidate> => {
+  const localCandidates: RecallCandidate[] = [];
+  let localRank = 1;
+  for (const pref of input.activeLocal) {
+    if (pref.kind !== "preference") continue;
+    localCandidates.push({
+      backend: "local",
+      sourceRef: pref.sourceRef,
+      version: pref.version,
+      kind: pref.kind,
+      text: pref.text,
+      rank: localRank++,
+      projectId: pref.projectId,
+      pinned: true,
+    });
+  }
+  const otherLocal = input.activeLocal
+    .filter((item) => item.kind !== "preference")
+    .map((item) => ({
+      item,
+      score: localRelevanceScore(item, input.queryTokens, input.currentProjectId),
+    }))
+    .filter((entry) => entry.score > 0 || input.queryTokens.size === 0)
+    .sort((a, b) => b.score - a.score);
+  for (const entry of otherLocal.slice(0, 8)) {
+    localCandidates.push({
+      backend: "local",
+      sourceRef: entry.item.sourceRef,
+      version: entry.item.version,
+      kind: entry.item.kind,
+      text: entry.item.text,
+      rank: localRank++,
+      projectId: entry.item.projectId,
+    });
+  }
+  return localCandidates;
 };
 
 /**
