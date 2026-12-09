@@ -145,7 +145,7 @@ export function CameraScreen({ route }: Props) {
     return (
       <View className="flex-1 items-center justify-center bg-black p-6">
         <AppText className="text-center text-white">
-          {gt`This version of the app does not include the camera yet. Install the latest Android build.`}
+          {gt`The camera runs on the Galaxy Z Fold 8 only.`}
         </AppText>
       </View>
     );

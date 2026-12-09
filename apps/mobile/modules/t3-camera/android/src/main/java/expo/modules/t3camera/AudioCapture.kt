@@ -34,34 +34,32 @@ data class AudioInput(
   val device: AudioDeviceInfo?,
 )
 
+@RequiresApi(Build.VERSION_CODES.BAKLAVA)
 fun audioInputKind(type: Int): String = when (type) {
   AudioDeviceInfo.TYPE_BUILTIN_MIC -> "builtin"
   AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_ACCESSORY -> "usb"
   AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "bluetooth"
+  AudioDeviceInfo.TYPE_BLE_HEADSET -> "bluetooth-le"
   AudioDeviceInfo.TYPE_WIRED_HEADSET -> "wired"
-  else -> if (isBleHeadset(type)) "bluetooth-le" else "other"
+  else -> "other"
 }
 
-private fun isBleHeadset(type: Int) =
-  Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && type == AudioDeviceInfo.TYPE_BLE_HEADSET
+@RequiresApi(Build.VERSION_CODES.BAKLAVA)
+private fun isBluetooth(type: Int) =
+  type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || type == AudioDeviceInfo.TYPE_BLE_HEADSET
 
-private fun isBluetooth(type: Int) = type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || isBleHeadset(type)
-
-@RequiresApi(Build.VERSION_CODES.Q)
+@RequiresApi(Build.VERSION_CODES.BAKLAVA)
 private fun deviceKey(device: AudioDeviceInfo) =
   "${audioInputKind(device.type)}:${device.address.ifBlank { device.productName }}"
 
 /** Inputs worth offering, including Bluetooth mics that only appear once their link is up. */
-@RequiresApi(Build.VERSION_CODES.Q)
+@RequiresApi(Build.VERSION_CODES.BAKLAVA)
 fun listAudioInputs(manager: AudioManager): List<AudioInput> {
   val byKey = LinkedHashMap<String, AudioInput>()
   byKey["builtin"] = AudioInput("builtin", "builtin", "Phone microphone", null)
   val sources = manager.getDevices(AudioManager.GET_DEVICES_INPUTS)
     .filter { audioInputKind(it.type) in setOf("usb", "bluetooth", "bluetooth-le", "wired") }
-  // Before Android 12 there is no communication-device API, so Bluetooth mics are not offered.
-  val bluetoothSinks =
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) manager.availableCommunicationDevices.filter { isBluetooth(it.type) }
-    else emptyList()
+  val bluetoothSinks = manager.availableCommunicationDevices.filter { isBluetooth(it.type) }
   for (device in sources + bluetoothSinks) {
     val key = deviceKey(device)
     if (!byKey.containsKey(key)) {
@@ -92,7 +90,7 @@ data class AudioRoute(
  * One AudioRecord feeds the level meter whenever the camera is open and, while a take runs,
  * an AAC encoder. The route shown to the person is the one Android reports, never the request.
  */
-@RequiresApi(Build.VERSION_CODES.Q)
+@RequiresApi(Build.VERSION_CODES.BAKLAVA)
 class AudioCapture(
   private val context: Context,
   private val requested: AudioInput,
@@ -172,7 +170,6 @@ class AudioCapture(
 
   /** Bring up the headset link; Android pairs the microphone with the output it is given. */
   private fun openBluetoothLink(device: AudioDeviceInfo): AudioDeviceInfo? {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
     val sink = manager.availableCommunicationDevices.firstOrNull {
       it.isSink && it.type == device.type &&
         if (device.address.isNotBlank()) it.address == device.address else it.productName == device.productName
@@ -205,9 +202,8 @@ class AudioCapture(
     val channelMask = if (mono) AudioFormat.CHANNEL_IN_MONO else AudioFormat.CHANNEL_IN_STEREO
     val minimum = AudioRecord.getMinBufferSize(48_000, channelMask, AudioFormat.ENCODING_PCM_16BIT)
     check(minimum > 0) { "The microphone does not support 48 kHz" }
-    val builder = AudioRecord.Builder()
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) builder.setContext(context)
-    val built = builder
+    val built = AudioRecord.Builder()
+      .setContext(context)
       .setAudioSource(source)
       .setAudioFormat(
         AudioFormat.Builder()
@@ -415,7 +411,7 @@ class AudioCapture(
   private fun restoreCommunication() {
     val mode = previousMode ?: return
     previousMode = null
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) runCatching { manager.clearCommunicationDevice() }
+    runCatching { manager.clearCommunicationDevice() }
     if (manager.mode == AudioManager.MODE_IN_COMMUNICATION) manager.mode = mode
   }
 }

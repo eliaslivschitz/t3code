@@ -51,7 +51,7 @@ data class CameraControls(
  * singleton so a take survives the camera screen being unmounted, folded or backgrounded.
  */
 @SuppressLint("StaticFieldLeak")
-@RequiresApi(Build.VERSION_CODES.Q)
+@RequiresApi(Build.VERSION_CODES.BAKLAVA)
 object CameraEngine {
   private lateinit var context: Context
   private lateinit var manager: CameraManager
@@ -215,11 +215,10 @@ object CameraEngine {
       addTarget(gl.inputSurface)
       set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
       set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(mode.fps, mode.fps))
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) set(CaptureRequest.CONTROL_ZOOM_RATIO, controls.zoom)
+      set(CaptureRequest.CONTROL_ZOOM_RATIO, controls.zoom)
       val videoStabilization = when {
         !controls.stabilization -> CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF
-        lens.previewStabilization && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
-          CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION
+        lens.previewStabilization -> CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION
         lens.videoStabilization -> CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON
         else -> CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF
       }

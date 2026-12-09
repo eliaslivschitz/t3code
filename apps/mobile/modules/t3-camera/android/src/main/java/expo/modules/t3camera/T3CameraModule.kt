@@ -9,10 +9,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.annotation.RequiresApi
 
-private val SUPPORTED = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+// The camera is built and tested for the Galaxy Z Fold 8 alone, which runs Android 16.
+private val SUPPORTED = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA
 
 // Every function is reachable only when `supported` is true; JS treats the module as absent otherwise.
-@RequiresApi(Build.VERSION_CODES.Q)
+@RequiresApi(Build.VERSION_CODES.BAKLAVA)
 class T3CameraModule : Module() {
   private val awbModes = mapOf(
     "auto" to CameraMetadata.CONTROL_AWB_MODE_AUTO,
@@ -23,7 +24,7 @@ class T3CameraModule : Module() {
   )
 
   private fun engine(): CameraEngine {
-    check(SUPPORTED) { "T3 Camera needs Android 10 or newer." }
+    check(SUPPORTED) { "T3 Camera runs on the Galaxy Z Fold 8 only." }
     CameraEngine.initialize(requireNotNull(appContext.reactContext))
     return CameraEngine
   }
@@ -31,7 +32,6 @@ class T3CameraModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("T3Camera")
 
-    // Shared storage paths, recording callbacks and thermal status all start at Android 10.
     Constant("supported") { SUPPORTED }
 
     Events("onCameraStatus", "onCameraError", "onTakeFinished", "onUploadProgress")

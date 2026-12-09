@@ -23,7 +23,7 @@ import androidx.annotation.RequiresApi
  * them, organized as Movies/T3 Camera/<project>/<date>/. The journal is one JSON file per take
  * in app storage; it records what the file is, where it is, and how far the upload got.
  */
-@RequiresApi(Build.VERSION_CODES.Q)
+@RequiresApi(Build.VERSION_CODES.BAKLAVA)
 class TakeStore(private val context: Context) {
   private val journalDir = File(context.filesDir, "t3camera/takes").apply { mkdirs() }
   private val resolver get() = context.contentResolver

@@ -60,7 +60,7 @@ data class LensCapabilities(
 private val CANDIDATE_SIZES = listOf(Size(3840, 2160), Size(1920, 1080))
 private val CANDIDATE_FPS = listOf(24, 25, 30, 60)
 
-@RequiresApi(Build.VERSION_CODES.Q)
+@RequiresApi(Build.VERSION_CODES.BAKLAVA)
 fun probeLenses(manager: CameraManager): List<LensCapabilities> {
   val lenses = manager.cameraIdList.mapNotNull { id ->
     runCatching { probeLens(id, manager.getCameraCharacteristics(id)) }.getOrNull()
@@ -78,7 +78,7 @@ fun probeLenses(manager: CameraManager): List<LensCapabilities> {
   return labelled
 }
 
-@RequiresApi(Build.VERSION_CODES.Q)
+@RequiresApi(Build.VERSION_CODES.BAKLAVA)
 private fun probeLens(id: String, chars: CameraCharacteristics): LensCapabilities {
   val facing = when (chars.get(CameraCharacteristics.LENS_FACING)) {
     CameraMetadata.LENS_FACING_FRONT -> "front"
@@ -105,7 +105,7 @@ private fun probeLens(id: String, chars: CameraCharacteristics): LensCapabilitie
       }
     }
   }
-  val zoom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE) else null
+  val zoom = chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
   val iso = chars.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
   val exposure = chars.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
   val ev = chars.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
@@ -135,8 +135,7 @@ private fun probeLens(id: String, chars: CameraCharacteristics): LensCapabilitie
     evMax = ev?.upper ?: 0,
     evStep = evStep?.toFloat() ?: 0f,
     manualSensor = CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR in capabilities,
-    previewStabilization = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-      CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION in stabilization,
+    previewStabilization = CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION in stabilization,
     videoStabilization = CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON in stabilization,
     opticalStabilization = CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON in ois,
     focusable = minFocus > 0f,

@@ -13,7 +13,7 @@ import android.os.Build
 import androidx.annotation.RequiresApi
 
 @SuppressLint("ViewConstructor")
-@RequiresApi(Build.VERSION_CODES.Q)
+@RequiresApi(Build.VERSION_CODES.BAKLAVA)
 class T3CameraView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
   private var surface: Surface? = null
   private var surfaceWidth = 0

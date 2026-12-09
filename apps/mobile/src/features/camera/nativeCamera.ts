@@ -99,7 +99,7 @@ export interface UploadState {
 }
 
 interface T3CameraModule {
-  /** False below Android 10, where the module loads but cannot record. Missing on Plus 45. */
+  /** True only on the Galaxy Z Fold 8 (Android 16); everywhere else the camera is hidden. */
   readonly supported?: boolean;
   getCapabilities(): Promise<CameraLens[]>;
   getAudioInputs(): Promise<CameraAudioInput[]>;
@@ -135,10 +135,9 @@ interface T3CameraModule {
   ): EventSubscription;
 }
 
-/** Absent on iOS, on Lite, and on Android builds older than the camera; JS updates can outrun the APK. */
+/** Absent on iOS and Lite; present but unsupported on any phone other than the Fold 8. */
 const loadedCamera = requireOptionalNativeModule<T3CameraModule>("T3Camera");
-// Plus 45 predates `supported` and records fine, so only an explicit false hides the camera.
-export const nativeCamera = loadedCamera?.supported === false ? null : loadedCamera;
+export const nativeCamera = loadedCamera?.supported === true ? loadedCamera : null;
 
 export const CameraPreview: ComponentType<ViewProps> | null = nativeCamera
   ? requireNativeView("T3Camera")

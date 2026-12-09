@@ -16,7 +16,7 @@ data class VideoEncoderConfig(
   val hevc: Boolean,
 )
 
-@RequiresApi(Build.VERSION_CODES.Q)
+@RequiresApi(Build.VERSION_CODES.BAKLAVA)
 class VideoEncoder(config: VideoEncoderConfig, private val writer: TakeWriter) {
   val mimeType: String
   private val codec: MediaCodec
