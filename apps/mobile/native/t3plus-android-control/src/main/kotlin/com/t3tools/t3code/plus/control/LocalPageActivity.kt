@@ -65,7 +65,7 @@ class LocalPageActivity : FragmentActivity() {
         webGone = true
         if (isFinishing || isDestroyed) return
         if (now - lastCrashMs < CRASH_LOOP_MS) {
-            Toast.makeText(this, "This page keeps crashing", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, R.string.webapp_crash_loop, Toast.LENGTH_SHORT).show()
             finish()
             return
         }

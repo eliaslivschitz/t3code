@@ -53,7 +53,7 @@ class AppsActivity : Activity() {
             setBackgroundColor(Color.parseColor("#0B0E14"))
         }
         search = EditText(this).apply {
-            hint = "Search apps"
+            setHint(R.string.apps_search_hint)
             setSingleLine()
             setTextColor(Color.WHITE)
             setHintTextColor(Color.parseColor("#8B949E"))
@@ -130,7 +130,7 @@ class AppsActivity : Activity() {
         try {
             startActivity(Intent(launcher).setComponent(app.component).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (e: Exception) {
-            Toast.makeText(this, "Cannot open ${app.label}", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, getString(R.string.apps_cannot_open, app.label), Toast.LENGTH_SHORT).show()
         }
     }
 }

@@ -1,6 +1,6 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off - Streams file SHA-256 hashes and random tokens without adding extra layer requirements.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off - Streams local files for SHA-256 and reads optional /root/.bbhost/door.json.
+// @effect-diagnostics-next-line nodeBuiltinImport:off - Streams local files for SHA-256 and reads the optional T3 Host door file.
 import * as NodeFS from "node:fs";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - Talks directly to the local 127.0.0.1 T3 Host DoorServer.
 import * as NodeHttp from "node:http";
@@ -13,8 +13,10 @@ import {
   type PhoneBridgeResponseInput,
   type PhoneBridgeStreamEvent,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import type * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
+import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -28,13 +30,15 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 
 import * as CloudLink from "../cloud/CloudLink.ts";
 import * as DirectEndpoints from "../environment/DirectEndpoints.ts";
+import * as AndroidUpdateMailboxRepository from "../persistence/AndroidUpdateMailboxRepository.ts";
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 const MAX_TIMEOUT_MS = 600_000;
 const FILE_OFFER_TTL_MS = 20 * 60_000;
 const MAX_FILE_OFFERS = 32;
 const LOCAL_DOOR_CLIENT_ID = "local-android-host";
-const DEFAULT_DOOR_FILE = "/root/.bbhost/door.json";
+/** Where a T3 Host DoorServer on this machine writes its port and token. Defaults to `~/.bbhost/door.json`. */
+export const DOOR_FILE_ENV = "T3_ANDROID_DOOR_FILE";
 export const PHONE_BRIDGE_FILE_ROUTE = "/api/android-bridge/file";
 
 export interface PhoneBridgeFileOffer {
@@ -53,13 +57,39 @@ export interface PhoneBridgeInvokeInput {
   readonly timeoutMs?: number | undefined;
 }
 
+/** The auth session a phone connects with. Its DPoP key, proven at socket upgrade, is what an enrollment binds. */
+export interface PhoneBridgeSession {
+  readonly sessionId: string;
+  readonly proofKeyThumbprint?: string | undefined;
+}
+
+/** A clientId with active update-mailbox enrollments belongs to the device keys that enrolled it. */
+export const enrollmentBindingAdmits = (
+  enrollments: ReadonlyArray<{ readonly connectProofKeyThumbprint: string }>,
+  proofKeyThumbprint: string | undefined,
+) =>
+  enrollments.length === 0 ||
+  (proofKeyThumbprint !== undefined &&
+    enrollments.some((row) => row.connectProofKeyThumbprint === proofKeyThumbprint));
+
+export const boundToAnotherDeviceError = (clientId: string) =>
+  new PhoneBridgeError({
+    code: "bridge_error",
+    message: `Android device "${clientId}" is enrolled for background updates by another device key. Revoke that device under Sharing & access, or its update enrollment, to release it.`,
+  });
+
 export class PhoneBridgeBroker extends Context.Service<
   PhoneBridgeBroker,
   {
+    /** Only `session` may answer the phone's requests, and only the enrolled device key may claim an enrolled clientId. */
     readonly connect: (
       input: PhoneBridgeConnectInput,
+      session: PhoneBridgeSession,
     ) => Stream.Stream<PhoneBridgeStreamEvent, PhoneBridgeError>;
-    readonly respond: (input: PhoneBridgeResponseInput) => Effect.Effect<void, PhoneBridgeError>;
+    readonly respond: (
+      input: PhoneBridgeResponseInput,
+      sessionId: string,
+    ) => Effect.Effect<void, PhoneBridgeError>;
     readonly listDevices: Effect.Effect<ReadonlyArray<PhoneBridgeDeviceSummary>>;
     readonly invoke: (input: PhoneBridgeInvokeInput) => Effect.Effect<unknown, PhoneBridgeError>;
     readonly offerFile: (
@@ -77,6 +107,8 @@ export class PhoneBridgeBroker extends Context.Service<
 interface ConnectedPhone {
   readonly clientId: string;
   readonly connectionId: string;
+  readonly sessionId: string;
+  readonly proofKeyThumbprint: string | undefined;
   readonly deviceName: string;
   readonly appVariant: PhoneBridgeConnectInput["appVariant"];
   readonly platform: "android";
@@ -89,6 +121,7 @@ interface ConnectedPhone {
 
 interface PendingRequest {
   readonly queue: ConnectedPhone["queue"];
+  readonly sessionId: string;
   readonly deferred: Deferred.Deferred<unknown, PhoneBridgeError>;
 }
 
@@ -126,8 +159,7 @@ function sha256File(filePath: string): Promise<{ readonly size: number; readonly
   });
 }
 
-function readLocalDoor(): LocalDoorConfig | null {
-  const doorFile = process.env.T3_ANDROID_DOOR_FILE?.trim() || DEFAULT_DOOR_FILE;
+function readLocalDoor(doorFile: string): LocalDoorConfig | null {
   try {
     const raw = NodeFS.readFileSync(doorFile, "utf8");
     const parsed = JSON.parse(raw) as { port?: unknown; token?: unknown; version?: unknown };
@@ -329,8 +361,12 @@ export const pushFile = Effect.fn("PhoneBridgeBroker.pushFile")(function* (input
 
 const make = Effect.gen(function* PhoneBridgeBrokerMake() {
   const random = yield* SecureRandom.SecureRandom;
+  const doorFile =
+    (yield* Config.String(DOOR_FILE_ENV).pipe(Config.withDefault(""))).trim() ||
+    NodePath.join(yield* HostProcess.HomeDirectory, ".bbhost", "door.json");
   const cloudLinkOpt = yield* Effect.serviceOption(CloudLink.CloudLink);
   const directEndpointsOpt = yield* Effect.serviceOption(DirectEndpoints.DirectEndpoints);
+  const enrollments = yield* AndroidUpdateMailboxRepository.AndroidUpdateMailboxRepository;
   const state = yield* SynchronizedRef.make<BrokerState>({
     clients: new Map(),
     pending: new Map(),
@@ -349,14 +385,18 @@ const make = Effect.gen(function* PhoneBridgeBrokerMake() {
   const offerFile: PhoneBridgeBroker["Service"]["offerFile"] = Effect.fn(
     "PhoneBridgeBroker.offerFile",
   )(function* (localPath, options) {
-    const resolvedPath = NodePath.resolve(localPath);
+    const toBridgeError = (cause: unknown) =>
+      new PhoneBridgeError({
+        code: "bridge_error",
+        message: cause instanceof Error ? cause.message : String(cause),
+      });
+    const resolvedPath = yield* Effect.tryPromise({
+      try: () => NodeFS.promises.realpath(NodePath.resolve(localPath)),
+      catch: toBridgeError,
+    });
     const { size, sha256 } = yield* Effect.tryPromise({
       try: () => sha256File(resolvedPath),
-      catch: (cause) =>
-        new PhoneBridgeError({
-          code: "bridge_error",
-          message: cause instanceof Error ? cause.message : String(cause),
-        }),
+      catch: toBridgeError,
     });
     const now = yield* Clock.currentTimeMillis;
     pruneFileOffers(now);
@@ -383,16 +423,27 @@ const make = Effect.gen(function* PhoneBridgeBrokerMake() {
     return offer;
   });
 
-  const consumeFileOffer: PhoneBridgeBroker["Service"]["consumeFileOffer"] = (token) =>
-    Clock.currentTimeMillis.pipe(
-      Effect.map((now) => {
-        pruneFileOffers(now);
-        const offer = fileOffers.get(token);
-        if (!offer) return Option.none();
-        fileOffers.delete(token);
-        return Option.some(offer);
-      }),
+  const consumeFileOffer: PhoneBridgeBroker["Service"]["consumeFileOffer"] = Effect.fn(
+    "PhoneBridgeBroker.consumeFileOffer",
+  )(function* (token) {
+    pruneFileOffers(yield* Clock.currentTimeMillis);
+    const offer = fileOffers.get(token);
+    if (!offer) return Option.none();
+    fileOffers.delete(token);
+    // The offered path had no symlinks; serve it only while it is still that regular file
+    // with the content hashed at offer time.
+    const unchanged = yield* Effect.promise(() =>
+      NodeFS.promises
+        .lstat(offer.localPath)
+        .then((stats) =>
+          stats.isFile() && stats.size === offer.size
+            ? sha256File(offer.localPath).then((current) => current.sha256 === offer.sha256)
+            : false,
+        )
+        .catch(() => false),
     );
+    return unchanged ? Option.some(offer) : Option.none();
+  });
 
   const revokeFileOffer: PhoneBridgeBroker["Service"]["revokeFileOffer"] = (token) =>
     Effect.sync(() => {
@@ -456,13 +507,36 @@ const make = Effect.gen(function* PhoneBridgeBrokerMake() {
 
   const acquireConnection = Effect.fn("PhoneBridgeBroker.acquireConnection")(function* (
     input: PhoneBridgeConnectInput,
+    session: PhoneBridgeSession,
   ) {
+    const connectedAt = DateTime.formatIso(yield* DateTime.now);
+    const bound = yield* enrollments
+      .listActiveEnrollmentsByClientId(input.clientId, connectedAt)
+      .pipe(
+        Effect.mapError(
+          () =>
+            new PhoneBridgeError({
+              code: "bridge_error",
+              message: `Could not check which device "${input.clientId}" is enrolled to.`,
+            }),
+        ),
+      );
+    if (!enrollmentBindingAdmits(bound, session.proofKeyThumbprint)) {
+      return yield* boundToAnotherDeviceError(input.clientId);
+    }
     const queue = yield* Queue.unbounded<PhoneBridgeStreamEvent, Cause.Done>();
     const connectionId = yield* random.uuidV4();
     yield* Queue.offer(queue, { _tag: "connected", connectionId });
-    const connectedAt = DateTime.formatIso(yield* DateTime.now);
     const registration = yield* SynchronizedRef.modify(state, (current) => {
       const previous = current.clients.get(input.clientId);
+      // A live clientId stays with its session. The socket heartbeat drops a dead connection,
+      // and the phone's connect retry from a new session then takes over. The enrolled device
+      // key takes its clientId back at once from a session that does not hold that key.
+      const reclaims =
+        bound.length > 0 && !enrollmentBindingAdmits(bound, previous?.proofKeyThumbprint);
+      if (previous && previous.sessionId !== session.sessionId && !reclaims) {
+        return [undefined, current] as const;
+      }
       const removed = previous
         ? removeConnectionFromState(current, input.clientId, previous.queue)
         : { state: current, disconnected: [] };
@@ -471,6 +545,8 @@ const make = Effect.gen(function* PhoneBridgeBrokerMake() {
       const connection: ConnectedPhone = {
         clientId: input.clientId,
         connectionId,
+        sessionId: session.sessionId,
+        proofKeyThumbprint: session.proofKeyThumbprint,
         deviceName: input.deviceName.trim() || "Android phone",
         appVariant: input.appVariant,
         platform: input.platform,
@@ -486,28 +562,45 @@ const make = Effect.gen(function* PhoneBridgeBrokerMake() {
         { ...removed.state, clients, sequence },
       ] as const;
     });
+    if (!registration) {
+      yield* Queue.shutdown(queue);
+      return yield* new PhoneBridgeError({
+        code: "bridge_error",
+        message: `Android device "${input.clientId}" is already connected from another session.`,
+      });
+    }
     if (registration.previous) {
       yield* closeConnection(registration.previous.queue, registration.disconnected);
     }
     return registration.connection;
   });
 
-  const connect: PhoneBridgeBroker["Service"]["connect"] = (input) =>
+  const connect: PhoneBridgeBroker["Service"]["connect"] = (input, session) =>
     Stream.unwrap(
-      Effect.acquireRelease(acquireConnection(input), (connection) =>
+      Effect.acquireRelease(acquireConnection(input, session), (connection) =>
         disconnect(connection.clientId, connection.queue),
       ).pipe(Effect.map((connection) => Stream.fromQueue(connection.queue))),
     );
 
   const respond: PhoneBridgeBroker["Service"]["respond"] = Effect.fn("PhoneBridgeBroker.respond")(
-    function* (input) {
-      const pendingEntry = yield* SynchronizedRef.modify(state, (current) => {
-        const entry = current.pending.get(input.requestId);
-        if (!entry) return [undefined, current] as const;
-        const pending = new Map(current.pending);
-        pending.delete(input.requestId);
-        return [entry, { ...current, pending }] as const;
-      });
+    function* (input, sessionId) {
+      const pendingEntry = yield* SynchronizedRef.modify(
+        state,
+        (current): readonly [PendingRequest | "foreign" | undefined, BrokerState] => {
+          const entry = current.pending.get(input.requestId);
+          if (!entry) return [undefined, current];
+          if (entry.sessionId !== sessionId) return ["foreign", current];
+          const pending = new Map(current.pending);
+          pending.delete(input.requestId);
+          return [entry, { ...current, pending }];
+        },
+      );
+      if (pendingEntry === "foreign") {
+        return yield* new PhoneBridgeError({
+          code: "bridge_error",
+          message: "Only the phone that received an Android bridge request can answer it.",
+        });
+      }
       if (!pendingEntry) return;
       if (input.ok) {
         yield* Deferred.succeed(pendingEntry.deferred, input.result ?? {});
@@ -537,7 +630,7 @@ const make = Effect.gen(function* PhoneBridgeBrokerMake() {
         connectedAt: client.connectedAt,
         capabilities: [...client.capabilities],
       }));
-    const localDoor = readLocalDoor();
+    const localDoor = readLocalDoor(doorFile);
     if (localDoor) {
       devices.push({
         clientId: LOCAL_DOOR_CLIENT_ID,
@@ -599,7 +692,7 @@ const make = Effect.gen(function* PhoneBridgeBrokerMake() {
         Math.max(input.timeoutMs ?? DEFAULT_TIMEOUT_MS, 1_000),
         MAX_TIMEOUT_MS,
       );
-      const localDoor = readLocalDoor();
+      const localDoor = readLocalDoor(doorFile);
       if (input.clientId === LOCAL_DOOR_CLIENT_ID) {
         if (!localDoor) {
           return yield* new PhoneBridgeError({
@@ -642,7 +735,7 @@ const make = Effect.gen(function* PhoneBridgeBrokerMake() {
             return [{ kind: "unsupported" }, current];
           }
           const pending = new Map(current.pending);
-          pending.set(requestId, { queue: chosen.queue, deferred });
+          pending.set(requestId, { queue: chosen.queue, sessionId: chosen.sessionId, deferred });
           return [
             { kind: "ready", client: chosen },
             { ...current, pending },

@@ -5,6 +5,7 @@ import * as NodeFS from "node:fs";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - Resolves and validates spool paths inside stateDir.
 import * as NodePath from "node:path";
 import {
+  AuthAccessWriteScope,
   type AndroidUpdateArtifactKind,
   type AndroidUpdateEnrollmentSummary,
   type AndroidUpdateJobState,
@@ -133,10 +134,14 @@ export class AndroidUpdateMailbox extends Context.Service<
       readonly session: AuthenticatedSession;
       readonly request: PhoneBridgeMailboxEnrollInput;
     }) => Effect.Effect<PhoneBridgeMailboxEnrollResult, PhoneBridgeError>;
-    readonly revokeEnrollments: (input: {
-      readonly enrollmentId?: string | undefined;
-      readonly clientId?: string | undefined;
-    }) => Effect.Effect<number, PhoneBridgeError>;
+    /** Revoking releases the enrolled clientId, so `caller` may revoke only its own device's enrollments without `access:write`. */
+    readonly revokeEnrollments: (
+      input: {
+        readonly enrollmentId?: string | undefined;
+        readonly clientId?: string | undefined;
+      },
+      caller: Pick<AuthenticatedSession, "scopes" | "proofKeyThumbprint">,
+    ) => Effect.Effect<number, PhoneBridgeError>;
     readonly authenticateMailboxRequest: (
       request: HttpServerRequest.HttpServerRequest,
     ) => Effect.Effect<MailboxAuthenticatedPrincipal, MailboxAuthFailure>;
@@ -516,6 +521,9 @@ const makeWithQuotas = Effect.fn("AndroidUpdateMailbox.makeWithQuotas")(function
         const existing = yield* repo
           .listActiveEnrollmentsByClientId(request.clientId, nowIso)
           .pipe(Effect.mapError(mapRepoError));
+        if (!PhoneBridgeBroker.enrollmentBindingAdmits(existing, connectThumbprint)) {
+          return yield* PhoneBridgeBroker.boundToAnotherDeviceError(request.clientId);
+        }
 
         // Same device connect key + same mailbox key -> extend TTL in place; keep token stable
         // when the client already holds this enrollment and it is not near expiry to avoid racing in-flight workers.
@@ -597,20 +605,38 @@ const makeWithQuotas = Effect.fn("AndroidUpdateMailbox.makeWithQuotas")(function
 
   const revokeEnrollments: AndroidUpdateMailbox["Service"]["revokeEnrollments"] = Effect.fn(
     "AndroidUpdateMailbox.revokeEnrollments",
-  )(function* (input) {
+  )(function* (input, caller) {
+    const managesAccess = caller.scopes.includes(AuthAccessWriteScope);
+    const mayRevoke = (row: AndroidUpdateMailboxRepository.MailboxEnrollmentRow) =>
+      managesAccess || row.connectProofKeyThumbprint === caller.proofKeyThumbprint;
     return yield* writeLock.withPermits(1)(
       Effect.gen(function* () {
         const nowIso = DateTime.formatIso(yield* DateTime.now);
         let revokedCount = 0;
         if (input.enrollmentId) {
-          const revoked = yield* repo
-            .revokeEnrollmentById(input.enrollmentId, nowIso)
+          const found = yield* repo
+            .findEnrollmentById(input.enrollmentId)
             .pipe(Effect.mapError(mapRepoError));
-          revokedCount = revoked ? 1 : 0;
-        } else if (input.clientId) {
+          if (Option.isSome(found) && mayRevoke(found.value)) {
+            const revoked = yield* repo
+              .revokeEnrollmentById(input.enrollmentId, nowIso)
+              .pipe(Effect.mapError(mapRepoError));
+            revokedCount = revoked ? 1 : 0;
+          }
+        } else if (input.clientId && managesAccess) {
           revokedCount = yield* repo
             .revokeEnrollmentsByClientId(input.clientId, nowIso)
             .pipe(Effect.mapError(mapRepoError));
+        } else if (input.clientId) {
+          const own = yield* repo
+            .listActiveEnrollmentsByClientId(input.clientId, nowIso)
+            .pipe(Effect.mapError(mapRepoError));
+          for (const row of own.filter(mayRevoke)) {
+            const revoked = yield* repo
+              .revokeEnrollmentById(row.enrollmentId, nowIso)
+              .pipe(Effect.mapError(mapRepoError));
+            if (revoked) revokedCount += 1;
+          }
         }
         const revokedJobs = yield* repo
           .revokePendingJobsForInactiveEnrollments(nowIso)

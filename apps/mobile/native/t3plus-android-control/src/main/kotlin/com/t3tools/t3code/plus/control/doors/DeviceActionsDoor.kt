@@ -18,6 +18,7 @@ import android.provider.CalendarContract
 import android.provider.Settings
 
 import com.t3tools.t3code.plus.control.AndroidBridge
+import com.t3tools.t3code.plus.control.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -298,7 +299,7 @@ class DeviceActionsDoor(private val context: Context) {
                         .put("title", title)
                         .put("startMs", startMs)
                         .put("endMs", endMs),
-                    toastMessage = "T3Code+ added a calendar event",
+                    toastMessage = context.getString(R.string.calendar_event_added_toast),
                 )
             }
         }

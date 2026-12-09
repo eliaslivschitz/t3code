@@ -35,6 +35,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import { mcpOAuthSecretName } from "../mcpServerSecrets.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { isGloballyRoutable } from "./McpWebhookTransport.ts";
 
 const MCP_CLIENT_OAUTH_CALLBACK_ROUTE = "/oauth/mcp-client/callback";
 
@@ -237,18 +238,40 @@ function toStatusEntry(
   };
 }
 
-function isLoopbackHostname(hostname: string): boolean {
-  const bare = hostname.replace(/^\[|\]$/g, "").toLowerCase();
-  return bare === "localhost" || bare === "::1" || bare === "127.0.0.1" || /^127\./.test(bare);
+function bareHostname(hostname: string): string {
+  return hostname
+    .replace(/^\[|\]$/g, "")
+    .toLowerCase()
+    .replace(/\.$/, "");
 }
 
-function isSafeOAuthUrl(rawUrl: string, allowLoopback: boolean): boolean {
+function isLoopbackHostname(hostname: string): boolean {
+  const bare = bareHostname(hostname);
+  return (
+    bare === "localhost" || bare.endsWith(".localhost") || bare === "::1" || /^127\./.test(bare)
+  );
+}
+
+/**
+ * Literal check only: a DNS name is not resolved here, so it is trusted as public. A private or
+ * loopback address passes only as the MCP server's own host, which the owner chose to reach
+ * (LAN, Tailscale, this machine).
+ */
+function isSafeOAuthUrl(rawUrl: string, serverHost: string): boolean {
   try {
     const parsed = new URL(rawUrl);
-    const loopback = isLoopbackHostname(parsed.hostname);
-    if (loopback && !allowLoopback) return false;
-    if (parsed.protocol === "https:") return true;
-    return parsed.protocol === "http:" && loopback;
+    if (parsed.username !== "" || parsed.password !== "") return false;
+    if (isLoopbackHostname(parsed.hostname)) {
+      return (
+        bareHostname(parsed.hostname) === serverHost &&
+        (parsed.protocol === "https:" || parsed.protocol === "http:")
+      );
+    }
+    if (parsed.protocol !== "https:") return false;
+    const host = bareHostname(parsed.hostname);
+    // URL parsing brackets an IPv6 host and rewrites every IPv4 spelling as dotted decimal.
+    const ipLiteral = parsed.hostname.startsWith("[") || /^\d+(\.\d+){3}$/.test(parsed.hostname);
+    return !ipLiteral || host === serverHost || isGloballyRoutable(host);
   } catch {
     return false;
   }
@@ -311,12 +334,12 @@ function authorizationServerMetadataCandidates(issuer: string): ReadonlyArray<st
 function protectedResourceMetadataCandidates(
   serverUrl: string,
   headerUrl: string | null,
-  allowLoopback: boolean,
+  serverHost: string,
 ): ReadonlyArray<string> {
   const parsed = new URL(serverUrl);
   const pathSuffix = parsed.pathname.replace(/\/+$/, "");
   const candidates = new Set<string>();
-  if (headerUrl && isSafeOAuthUrl(headerUrl, allowLoopback)) {
+  if (headerUrl && isSafeOAuthUrl(headerUrl, serverHost)) {
     try {
       // Restrict server-advertised metadata URLs to the MCP server's own origin (SSRF guard).
       if (new URL(headerUrl).origin === parsed.origin) {
@@ -363,7 +386,7 @@ async function discoverOAuthMetadata(
   fetchImpl: FetchLike,
   serverUrl: string,
 ): Promise<DiscoveredOAuthMetadata> {
-  const allowLoopback = isLoopbackHostname(new URL(serverUrl).hostname);
+  const serverHost = bareHostname(new URL(serverUrl).hostname);
   let resourceMetadataHeaderUrl: string | null = null;
   try {
     const probe = await fetchImpl(serverUrl, {
@@ -394,11 +417,12 @@ async function discoverOAuthMetadata(
   let issuer: string | undefined;
   let resource: string | undefined;
   let resourceScopes: ReadonlyArray<string> = [];
+  let refusedAuthorizationServer = false;
 
   for (const candidate of protectedResourceMetadataCandidates(
     serverUrl,
     resourceMetadataHeaderUrl,
-    allowLoopback,
+    serverHost,
   )) {
     try {
       const response = await fetchJson(fetchImpl, candidate, {
@@ -409,9 +433,9 @@ async function discoverOAuthMetadata(
       if (candidateResource !== undefined && !isResourceMatch(candidateResource, serverUrl)) {
         continue;
       }
-      const servers = stringArrayField(response.json, "authorization_servers").filter((candidate) =>
-        isSafeOAuthUrl(candidate, allowLoopback),
-      );
+      const advertised = stringArrayField(response.json, "authorization_servers");
+      const servers = advertised.filter((candidate) => isSafeOAuthUrl(candidate, serverHost));
+      refusedAuthorizationServer ||= servers.length < advertised.length;
       if (servers.length > 0) {
         issuer = servers[0];
         resource = candidateResource;
@@ -424,7 +448,7 @@ async function discoverOAuthMetadata(
   }
 
   const issuerBase = issuer ?? new URL(serverUrl).origin;
-  if (!isSafeOAuthUrl(issuerBase, allowLoopback)) {
+  if (!isSafeOAuthUrl(issuerBase, serverHost)) {
     throw new Error("OAuth authorization server must use https:// (or http:// on localhost).");
   }
   const normalizedIssuerBase = normalizeIssuerUrl(issuerBase);
@@ -439,15 +463,14 @@ async function discoverOAuthMetadata(
       if (
         !authorizationEndpoint ||
         !tokenEndpoint ||
-        !isSafeOAuthUrl(authorizationEndpoint, allowLoopback) ||
-        !isSafeOAuthUrl(tokenEndpoint, allowLoopback)
+        !isSafeOAuthUrl(authorizationEndpoint, serverHost) ||
+        !isSafeOAuthUrl(tokenEndpoint, serverHost)
       ) {
         continue;
       }
       const rawRegistrationEndpoint = stringField(response.json, "registration_endpoint");
       const registrationEndpoint =
-        rawRegistrationEndpoint !== undefined &&
-        isSafeOAuthUrl(rawRegistrationEndpoint, allowLoopback)
+        rawRegistrationEndpoint !== undefined && isSafeOAuthUrl(rawRegistrationEndpoint, serverHost)
           ? rawRegistrationEndpoint
           : undefined;
       const advertisedIssuer = stringField(response.json, "issuer");
@@ -475,7 +498,9 @@ async function discoverOAuthMetadata(
   }
 
   throw new Error(
-    "This MCP server did not advertise OAuth metadata. Configure headers or a custom OAuth client instead.",
+    refusedAuthorizationServer
+      ? "This MCP server's OAuth authorization server must use https:// on a public address or on the MCP server's own host."
+      : "This MCP server did not advertise OAuth metadata. Configure headers or a custom OAuth client instead.",
   );
 }
 

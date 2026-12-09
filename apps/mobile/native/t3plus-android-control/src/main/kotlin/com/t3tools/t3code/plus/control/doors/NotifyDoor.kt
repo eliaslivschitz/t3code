@@ -12,6 +12,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.core.app.NotificationCompat
+import com.t3tools.t3code.plus.control.R
 import androidx.core.app.NotificationManagerCompat
 import com.t3tools.t3code.plus.control.BbBridgeCoordinator
 import com.t3tools.t3code.plus.control.BbLog
@@ -101,9 +102,9 @@ class NotifyDoor(private val context: Context) {
 
     private fun ensureChannels() {
         val nm = context.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(channelId("default"), "bb", NotificationManager.IMPORTANCE_DEFAULT))
-        nm.createNotificationChannel(NotificationChannel(channelId("alerts"), "T3Code+ alerts", NotificationManager.IMPORTANCE_HIGH))
-        nm.createNotificationChannel(NotificationChannel(channelId("silent"), "T3Code+ quiet", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel(channelId("default"), context.getString(R.string.notify_channel_default), NotificationManager.IMPORTANCE_DEFAULT))
+        nm.createNotificationChannel(NotificationChannel(channelId("alerts"), context.getString(R.string.notify_channel_alerts), NotificationManager.IMPORTANCE_HIGH))
+        nm.createNotificationChannel(NotificationChannel(channelId("silent"), context.getString(R.string.notify_channel_silent), NotificationManager.IMPORTANCE_LOW))
     }
 
     companion object {

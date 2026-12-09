@@ -1,4 +1,4 @@
-import { recentCallerSpokeHebrew } from "./liveSpeechLanguage.ts";
+import { recentCallerLanguage } from "./liveSpeechLanguage.ts";
 import type {
   buildGeminiLiveSetupMessage,
   GeminiLiveInboundEvent,
@@ -18,6 +18,7 @@ export function buildOpenAIRealtimeSetup(
   setup: ReturnType<typeof buildGeminiLiveSetupMessage>["setup"],
 ) {
   const prefs = options.preferences;
+  const detected = recentCallerLanguage(options.visibleThread);
   return {
     type: "session.update",
     session: {
@@ -41,8 +42,8 @@ export function buildOpenAIRealtimeSetup(
               model: "gpt-4o-mini-transcribe",
               ...(prefs?.language?.trim()
                 ? { language: prefs.language.trim().split(/[-_]/)[0]?.toLowerCase() }
-                : recentCallerSpokeHebrew(options.visibleThread)
-                  ? { prompt: "השיחה בעברית. שמות מוצרים ומונחי קוד יכולים להופיע באנגלית." }
+                : detected
+                  ? { prompt: detected.transcriptionPrompt }
                   : {}),
             },
           }),

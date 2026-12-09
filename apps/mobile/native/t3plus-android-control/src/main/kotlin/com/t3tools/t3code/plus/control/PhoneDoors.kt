@@ -60,6 +60,7 @@ class PhoneDoors(private val context: Context) {
             groups = Permissions.runtimeGroups(sdk).mapNotNull { g ->
                 g.copy(perms = g.perms.filter(runtimePermissions::contains)).takeIf { it.perms.isNotEmpty() }
             },
+            label = context::getString,
             phone = phoneState(serverUrl),
             special = SpecialAccess.all(sdk).associate { it.name to it.granted(context) },
             pages = EntryPages.ENTRIES.associateWith { EntryPages.stored(context, it) },
@@ -70,7 +71,7 @@ class PhoneDoors(private val context: Context) {
 
     suspend fun query(q: AndroidBridge.Query): String = contentDoor.query(q).fold(
         onSuccess = {
-            toast("T3Code+ read this phone's ${AndroidBridge.what(q.permission)}")
+            toast(context.getString(readToast(q.permission)))
             AndroidBridge.ok(q.id, it)
         },
         onFailure = { AndroidBridge.error(q.id, it.message ?: "The read failed") },
@@ -78,7 +79,7 @@ class PhoneDoors(private val context: Context) {
 
     suspend fun location(id: Any?): String = locationDoor.readLocation().fold(
         onSuccess = {
-            toast("T3Code+ read this phone's location")
+            toast(context.getString(R.string.location_read_toast))
             AndroidBridge.ok(id, it)
         },
         onFailure = { AndroidBridge.error(id, it.message ?: "Could not read location") },
@@ -119,6 +120,15 @@ class PhoneDoors(private val context: Context) {
 
     private fun toast(text: String) {
         Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+    }
+
+    // Whole sentences per permission: Hebrew cannot splice an English noun into one template.
+    private fun readToast(permission: String): Int = when (permission.substringAfterLast('.')) {
+        "READ_CONTACTS" -> R.string.contacts_read_toast
+        "READ_CALENDAR" -> R.string.calendar_read_toast
+        "READ_SMS" -> R.string.messages_read_toast
+        "READ_CALL_LOG" -> R.string.call_log_read_toast
+        else -> R.string.media_read_toast
     }
 
     companion object {

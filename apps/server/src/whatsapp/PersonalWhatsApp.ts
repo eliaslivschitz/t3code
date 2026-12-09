@@ -45,6 +45,7 @@ const encodeSendBody = Schema.encodeEffect(
 );
 const Receipt = Schema.Struct({ messageId: Schema.NonEmptyString });
 const fail = (reason: WhatsAppError["reason"]) => new WhatsAppError({ reason });
+export const MAX_AGENT_DRAFTS = 256;
 
 export function makePersonalWhatsApp(
   loadBinding: Effect.Effect<unknown, WhatsAppError>,
@@ -280,10 +281,20 @@ export function makePersonalWhatsApp(
     const query = new URLSearchParams({ chatId: input.chatId, limit: "1", inlineMedia: "false" });
     yield* client.request("/messages?" + query);
     yield* client.verify;
-    if (text !== undefined) drafts.set(key, text);
+    if (text !== undefined) {
+      // Agents may draft into every chat the gateway allows; keep only the newest drafts.
+      drafts.delete(key);
+      drafts.set(key, text);
+      if (drafts.size > MAX_AGENT_DRAFTS) {
+        const oldest = drafts.keys().next();
+        if (!oldest.done) drafts.delete(oldest.value);
+      }
+    }
     return drafts.get(key) ?? "";
   });
-  return { account, chats, syncChats, history, historyHead, send, draft };
+  // The client RPC only reads; agent drafts are written through `draft` with text.
+  const readDraft = (input: typeof WhatsAppHistoryInput.Type) => draft(input);
+  return { account, chats, syncChats, history, historyHead, send, draft, readDraft };
 }
 
 export class PersonalWhatsApp extends Context.Service<

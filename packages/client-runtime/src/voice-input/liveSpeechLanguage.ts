@@ -1,7 +1,18 @@
-export function recentCallerSpokeHebrew(rows: readonly string[] | undefined) {
+// Languages detected from the caller's own words when no spoken language is selected.
+// A transcription prompt is written in the language it describes, so it biases toward that language.
+const DETECTED_LANGUAGES = [
+  {
+    name: "Hebrew",
+    letters: /[א-ת]{2,}/u,
+    transcriptionPrompt: "השיחה בעברית. שמות מוצרים ומונחי קוד יכולים להופיע באנגלית.",
+  },
+];
+
+export function recentCallerLanguage(rows: readonly string[] | undefined) {
   const lastUser = rows?.findLast((row) => row.startsWith("user:"));
   // Limit the hint to the caller's own recent words. Product names often remain in English.
-  return /[א-ת]{2,}/u.test(lastUser?.slice(0, 512) ?? "");
+  const words = lastUser?.slice(0, 512) ?? "";
+  return DETECTED_LANGUAGES.find((language) => language.letters.test(words));
 }
 
 export function liveReplyLanguage(
@@ -15,11 +26,12 @@ export function liveReplyLanguage(
       preferred +
       ") unless they request another language."
     );
+  const detected = recentCallerLanguage(rows);
   return [
     "Reply in the language the caller is speaking. Keep that language across short follow-ups. Say technical names as written.",
-    ...(recentCallerSpokeHebrew(rows)
+    ...(detected
       ? [
-          "The caller's recent message was in Hebrew. Use natural spoken Hebrew unless the caller switches languages.",
+          `The caller's recent message was in ${detected.name}. Use natural spoken ${detected.name} unless the caller switches languages.`,
         ]
       : []),
   ].join(" ");

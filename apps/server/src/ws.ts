@@ -3111,7 +3111,7 @@ export const layerWsRpc = (
           processResourceMonitor.readHistory(input),
         [WS_METHODS.serverGetResourceTelemetryHistory]: (input) =>
           resourceTelemetry.readHistory(input),
-        [WS_METHODS.whatsappDraft]: (input) => whatsapp.draft(input),
+        [WS_METHODS.whatsappDraft]: (input) => whatsapp.readDraft(input),
         [WS_METHODS.whatsappAccount]: () =>
           whatsapp
             .account()
@@ -3858,8 +3858,10 @@ export const layerWsRpc = (
         [WS_METHODS.deviceDetail]: (input) => deviceService.detail(input),
         [WS_METHODS.deviceAction]: (input) => deviceService.action(input),
         [WS_METHODS.subscribeDeviceState]: (_input) => DeviceService.stateStream(deviceService),
-        [WS_METHODS.phoneBridgeConnect]: (input) => phoneBridgeBroker.connect(input),
-        [WS_METHODS.phoneBridgeRespond]: (input) => phoneBridgeBroker.respond(input),
+        [WS_METHODS.phoneBridgeConnect]: (input) =>
+          phoneBridgeBroker.connect(input, currentSession),
+        [WS_METHODS.phoneBridgeRespond]: (input) =>
+          phoneBridgeBroker.respond(input, currentSessionId),
         [WS_METHODS.phoneBridgeList]: (_input) =>
           phoneBridgeBroker.listDevices.pipe(Effect.map((devices) => ({ devices: [...devices] }))),
         [WS_METHODS.phoneBridgeMailboxEnroll]: (input) =>
@@ -3870,7 +3872,7 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.phoneBridgeMailboxRevoke]: (input) =>
           requireAndroidUpdateMailbox.pipe(
-            Effect.flatMap((mailbox) => mailbox.revokeEnrollments(input)),
+            Effect.flatMap((mailbox) => mailbox.revokeEnrollments(input, currentSession)),
             Effect.map((revokedCount) => ({ revokedCount })),
           ),
         [WS_METHODS.phoneBridgeMailboxList]: (_input) =>

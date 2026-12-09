@@ -223,7 +223,8 @@ export const makeLayer = (
         >(),
       );
       const extractionsSettled = yield* SubscriptionRef.make(0);
-      const syncRunning = yield* Ref.make(false);
+      // "rerun" records a trigger that arrived mid-pass; nothing else would wake the sync for it.
+      const syncState = yield* Ref.make<"idle" | "running" | "rerun">("idle");
 
       const clearRecallCache = Ref.set(recallCacheRef, new Map());
 
@@ -311,23 +312,6 @@ export const makeLayer = (
         if (Option.isNone(adaptersOpt)) return;
         const adapter = adaptersOpt.value.all.find((a) => a.backend === row.backend);
         if (adapter === undefined) return;
-        if (row.op === "upsert" && row.status === "forgotten") {
-          // Never upload an item that was forgotten before its initial sync ran.
-          yield* sql`
-            DELETE FROM memory_sync
-            WHERE item_id = ${row.item_id} AND backend = ${row.backend} AND op = 'upsert'
-          `.pipe(
-            Effect.tapError((cause) =>
-              Effect.logWarning("ContinuityMemory failed to drop forgotten pending upsert", {
-                itemId: row.item_id,
-                backend: row.backend,
-                cause,
-              }),
-            ),
-            Effect.ignore,
-          );
-          return;
-        }
         const item: LocalMemoryItem = {
           id: row.item_id,
           sourceRef: row.source_ref,
@@ -370,6 +354,8 @@ export const makeLayer = (
 
         let targetRemoteId: string | null = null;
         if (row.op === "forget") {
+          // Target the newest version that reached the backend; a newer one may have been
+          // forgotten before it synced.
           const prev = yield* sql<{ readonly remote_id: string | null }>`
             SELECT ms.remote_id
             FROM memory_sync ms
@@ -378,6 +364,7 @@ export const makeLayer = (
               AND ms.backend = ${row.backend}
               AND ms.op = 'upsert'
               AND ms.state = 'done'
+              AND ms.remote_id IS NOT NULL
             ORDER BY mi.version DESC
             LIMIT 1
           `.pipe(
@@ -391,6 +378,32 @@ export const makeLayer = (
             Effect.orElseSucceed(() => []),
           );
           targetRemoteId = prev[0]?.remote_id ?? null;
+        }
+
+        if (row.op === "upsert") {
+          // Never upload a memory the owner forgot before it synced. Re-read: `row` is a batch
+          // snapshot, and a forget may have landed while this row waited its turn.
+          const current = yield* sql<{ readonly status: string }>`
+            SELECT status FROM memory_items WHERE id = ${row.item_id}
+          `.pipe(Effect.orElseSucceed(() => []));
+          const status = current[0]?.status;
+          if (status === undefined) return;
+          if (status === "forgotten") {
+            yield* sql`
+              DELETE FROM memory_sync
+              WHERE item_id = ${row.item_id} AND backend = ${row.backend} AND op = 'upsert'
+            `.pipe(
+              Effect.tapError((cause) =>
+                Effect.logWarning("ContinuityMemory failed to drop forgotten pending upsert", {
+                  itemId: row.item_id,
+                  backend: row.backend,
+                  cause,
+                }),
+              ),
+              Effect.ignore,
+            );
+            return;
+          }
         }
 
         const attemptResult = yield* (
@@ -409,6 +422,26 @@ export const makeLayer = (
                 updated_at = ${ts}
             WHERE item_id = ${row.item_id} AND backend = ${row.backend} AND op = ${row.op}
           `.pipe(Effect.ignore);
+          if (row.op === "upsert") {
+            // A forget that landed mid-upload deleted this row. Record the upload and queue its forget.
+            const current = yield* sql<{ readonly status: string }>`
+              SELECT status FROM memory_items WHERE id = ${row.item_id}
+            `.pipe(Effect.orElseSucceed(() => []));
+            if (current[0]?.status === "forgotten") {
+              yield* sql`
+                INSERT OR REPLACE INTO memory_sync (
+                  item_id, backend, op, state, attempts, remote_id, last_error, next_attempt_at, updated_at
+                )
+                VALUES (${row.item_id}, ${row.backend}, 'upsert', 'done', 0, ${attemptResult.success}, NULL, ${ts}, ${ts})
+              `.pipe(Effect.ignore);
+              yield* sql`
+                INSERT OR IGNORE INTO memory_sync (
+                  item_id, backend, op, state, attempts, remote_id, last_error, next_attempt_at, updated_at
+                )
+                VALUES (${row.item_id}, ${row.backend}, 'forget', 'pending', 0, NULL, NULL, ${ts}, ${ts})
+              `.pipe(Effect.ignore);
+            }
+          }
         } else {
           const nextAttempts = row.attempts + 1;
           const nextState = nextAttempts >= MAX_SYNC_ATTEMPTS ? "failed" : "pending";
@@ -432,13 +465,14 @@ export const makeLayer = (
         "ContinuityMemoryService.syncPending",
       )(function* () {
         if (Option.isNone(adaptersOpt) || adaptersOpt.value.all.length === 0) return;
-        const currentSettings = yield* readSettings;
-        if (currentSettings?.enableContinuityMemory !== true) return;
-        const acquired = yield* Ref.modify(syncRunning, (running) =>
-          running ? [false, true] : [true, true],
+        if (!(yield* isEnabled)) return;
+        const acquired = yield* Ref.modify(syncState, (state) =>
+          state === "idle" ? [true, "running" as const] : [false, "rerun" as const],
         );
         if (!acquired) return;
-        yield* Effect.gen(function* () {
+        const syncPass = Effect.gen(function* () {
+          const currentSettings = yield* readSettings;
+          if (currentSettings?.enableContinuityMemory !== true) return;
           const ts = yield* nowIso;
           const due = yield* sql<SyncRow>`
             SELECT
@@ -483,7 +517,14 @@ export const makeLayer = (
             (rows) => Effect.forEach(rows, syncOneRow, { discard: true }),
             { concurrency: "unbounded", discard: true },
           );
-        }).pipe(Effect.ensuring(Ref.set(syncRunning, false)));
+        });
+        const finishPass = Ref.modify(syncState, (state) =>
+          state === "rerun" ? [true, "running" as const] : [false, "idle" as const],
+        );
+        yield* Effect.gen(function* () {
+          do yield* syncPass;
+          while (yield* finishPass);
+        }).pipe(Effect.onError(() => Ref.set(syncState, "idle")));
       });
 
       const triggerBackgroundSync = syncPending().pipe(

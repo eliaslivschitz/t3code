@@ -1,0 +1,16 @@
+<resources>
+    <string name="webapp_crash_loop">הדף הזה ממשיך לקרוס</string>
+    <string name="webapp_unavailable">כתובת אפליקציית הרשת או התצוגה המקדימה אינה זמינה</string>
+    <string name="webapp_menu_return">חזרה ל-T3Code+</string>
+    <string name="webapp_menu_reload">טעינה מחדש מלאה של התצוגה המקדימה</string>
+    <string name="webapp_menu_keep_awake_on">מסך דולק תמיד: פעיל</string>
+    <string name="webapp_menu_keep_awake_off">מסך דולק תמיד: כבוי</string>
+    <string name="webapp_menu_fullscreen_on">מסך מלא: פעיל</string>
+    <string name="webapp_menu_fullscreen_off">מסך מלא: כבוי</string>
+    <string name="webapp_menu_pin">הצמדה למסך הבית</string>
+    <string name="webapp_menu_hide_pill">הסתרת כפתור הפעולות לסשן הזה</string>
+    <string name="webapp_menu_close">סגירת החלון</string>
+    <string name="webapp_pin_unsupported">מסך הבית לא תומך בקיצורי דרך מוצמדים</string>
+    <string name="webapp_pin_requested">יש לאשר את קיצור הדרך של %1$s במסך הבית</string>
+    <string name="webapp_pin_ignored">בקשת קיצור הדרך לא טופלה</string>
+</resources>

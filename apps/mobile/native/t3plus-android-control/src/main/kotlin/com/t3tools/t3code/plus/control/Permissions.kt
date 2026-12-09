@@ -1,37 +1,39 @@
 package com.t3tools.t3code.plus.control
 
+import androidx.annotation.StringRes
+
 object Permissions {
-    data class Group(val title: String, val why: String, val perms: List<String>, val after: String? = null)
+    data class Group(@StringRes val title: Int, @StringRes val why: Int, val perms: List<String>, val after: String? = null)
 
     private const val P = "android.permission."
 
     fun runtimeGroups(sdk: Int): List<Group> = listOfNotNull(
-        if (sdk >= 33) Group("Notifications", "Shows T3Code+ alerts and agent status.", listOf(P + "POST_NOTIFICATIONS")) else null,
-        Group("Camera", "Lets T3Code+ scan QR codes and capture photos.", listOf(P + "CAMERA")),
-        Group("Microphone", "Voice input inside T3Code+.", listOf(P + "RECORD_AUDIO")),
-        Group("Location", "Lets T3Code+ integrations read device location.", listOf(P + "ACCESS_FINE_LOCATION", P + "ACCESS_COARSE_LOCATION")),
-        Group("Location all the time", "Choose \"Allow all the time\".", listOf(P + "ACCESS_BACKGROUND_LOCATION"), after = P + "ACCESS_FINE_LOCATION"),
-        Group("Contacts", "Read and edit contacts.", listOf(P + "READ_CONTACTS", P + "WRITE_CONTACTS", P + "GET_ACCOUNTS")),
-        Group("Calendar", "Read and edit calendar events.", listOf(P + "READ_CALENDAR", P + "WRITE_CALENDAR")),
-        Group("Phone", "Make and manage calls.", listOf(P + "READ_PHONE_STATE", P + "READ_PHONE_NUMBERS", P + "CALL_PHONE",
+        if (sdk >= 33) Group(R.string.permission_notifications, R.string.permission_notifications_why, listOf(P + "POST_NOTIFICATIONS")) else null,
+        Group(R.string.permission_camera, R.string.permission_camera_why, listOf(P + "CAMERA")),
+        Group(R.string.permission_microphone, R.string.permission_microphone_why, listOf(P + "RECORD_AUDIO")),
+        Group(R.string.permission_location, R.string.permission_location_why, listOf(P + "ACCESS_FINE_LOCATION", P + "ACCESS_COARSE_LOCATION")),
+        Group(R.string.permission_location_background, R.string.permission_location_background_why, listOf(P + "ACCESS_BACKGROUND_LOCATION"), after = P + "ACCESS_FINE_LOCATION"),
+        Group(R.string.permission_contacts, R.string.permission_contacts_why, listOf(P + "READ_CONTACTS", P + "WRITE_CONTACTS", P + "GET_ACCOUNTS")),
+        Group(R.string.permission_calendar, R.string.permission_calendar_why, listOf(P + "READ_CALENDAR", P + "WRITE_CALENDAR")),
+        Group(R.string.permission_phone, R.string.permission_phone_why, listOf(P + "READ_PHONE_STATE", P + "READ_PHONE_NUMBERS", P + "CALL_PHONE",
             P + "ANSWER_PHONE_CALLS", P + "ADD_VOICEMAIL", P + "USE_SIP", P + "ACCEPT_HANDOVER")),
-        Group("Call log", "Read and edit the call log.", listOf(P + "READ_CALL_LOG", P + "WRITE_CALL_LOG")),
-        Group("SMS", "Read text messages.", listOf(P + "RECEIVE_SMS", P + "READ_SMS", P + "RECEIVE_MMS", P + "RECEIVE_WAP_PUSH")),
-        if (sdk >= 31) Group("Nearby devices", "Find and connect to Bluetooth, Wi-Fi and UWB devices.",
+        Group(R.string.permission_call_log, R.string.permission_call_log_why, listOf(P + "READ_CALL_LOG", P + "WRITE_CALL_LOG")),
+        Group(R.string.permission_sms, R.string.permission_sms_why, listOf(P + "RECEIVE_SMS", P + "READ_SMS", P + "RECEIVE_MMS", P + "RECEIVE_WAP_PUSH")),
+        if (sdk >= 31) Group(R.string.permission_nearby, R.string.permission_nearby_why,
             listOf(P + "BLUETOOTH_SCAN", P + "BLUETOOTH_CONNECT", P + "BLUETOOTH_ADVERTISE", P + "UWB_RANGING") +
                 if (sdk >= 33) listOf(P + "NEARBY_WIFI_DEVICES") else emptyList()) else null,
-        Group("Photos, videos and music", "Read the phone's media.",
+        Group(R.string.permission_media, R.string.permission_media_why,
             (if (sdk >= 33) listOf(P + "READ_MEDIA_IMAGES", P + "READ_MEDIA_VIDEO", P + "READ_MEDIA_AUDIO") else listOf(P + "READ_EXTERNAL_STORAGE")) +
                 listOf(P + "ACCESS_MEDIA_LOCATION")),
-        Group("Body sensors", "Heart rate and other body sensors.", listOf(if (sdk >= 36) "android.permission.health.READ_HEART_RATE" else P + "BODY_SENSORS")),
+        Group(R.string.permission_body_sensors, R.string.permission_body_sensors_why, listOf(if (sdk >= 36) "android.permission.health.READ_HEART_RATE" else P + "BODY_SENSORS")),
         when {
-            sdk >= 36 -> Group("Body sensors all the time", "Body sensors while T3Code+ is in the background.",
+            sdk >= 36 -> Group(R.string.permission_body_sensors_background, R.string.permission_body_sensors_background_why,
                 listOf("android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND"), after = "android.permission.health.READ_HEART_RATE")
-            sdk >= 33 -> Group("Body sensors all the time", "Body sensors while T3Code+ is in the background.",
+            sdk >= 33 -> Group(R.string.permission_body_sensors_background, R.string.permission_body_sensors_background_why,
                 listOf(P + "BODY_SENSORS_BACKGROUND"), after = P + "BODY_SENSORS")
             else -> null
         },
-        Group("Physical activity", "Steps and activity recognition.", listOf(P + "ACTIVITY_RECOGNITION")),
+        Group(R.string.permission_activity, R.string.permission_activity_why, listOf(P + "ACTIVITY_RECOGNITION")),
     )
 
     fun pending(groups: List<Group>, granted: (String) -> Boolean): List<Group> =

@@ -56,7 +56,7 @@ Of note: Most T3 Code contributions will come from T3 Code itself, often control
 The most common defect in this repo is a change that works on the path you tested and is missing everywhere else. Before calling frontend work done, walk this list and say which entries applied:
 
 - **Entry points.** Chat view, Settings, command palette, and keybindings. Fixing one is not fixing the feature.
-- **Clients.** New user-facing features ship on Web/Desktop AND Mobile in the same change by default. Shared protocol, state, and encoding logic lives in `packages/client-runtime`; native Kotlin/Swift code is in scope (not a reason to defer mobile). Prefer shared bundled DOM WebViews (`project-dashboard-dom`, `openwa-personal.html`) for content-heavy read/embedded views and native views for composer, voice, camera, and gestures. Skipping mobile on a change requires a `// desktop-only: <reason>` annotation (10+ chars), enforced diff-scoped by `vp run check:changed` (pre-existing upstream differences are not flagged).
+- **Clients.** Web, desktop (Electron shell/IPC), and mobile (React Native). Shared logic lives in `packages/client-runtime`.
 - **Providers.** Every provider adapter needs a decision, even if the decision is "not supported here".
 - **Agents.** Capabilities a user triggers should be service methods reachable by MCP tools and scheduled tasks, not inline handler code.
 - **Contracts.** Wire changes go in `packages/contracts` so server, web, mobile, and desktop follow.
@@ -74,16 +74,6 @@ See [00_development.md](docs/operations/00_development.md) for setup, ports, see
 - **Sharing (`vp run dev --share`):** Wait for `pairingUrl:` and hand the full URL to the user. Never wire `tailscale serve` by hand, open the URL yourself, or consume the user's one-time pairing link. Mint another with `node apps/server/src/bin.ts pair` if needed.
 - **Test data:** Always copy in (never symlink) and refresh `statev2.sqlite`, not `state.sqlite`. Bring `secrets` / `settings.json` only if the flow under test needs them.
 - **Extra checkouts:** Put `git worktree add` next to this worktree, not in `/tmp`, and remove it when done.
-
-## Android release routing (Elias's T3 Code checkout)
-
-[המסלול הבלעדי לעדכוני אנדרואיד](t3-thread://v2/db0adc8a-8db5-4f33-a9f2-4d5a8a6845e6/mcp:launch:ce0609857a22ed79f3ba196fdbaa9068879802d8da941cacb59cca69d89738ba) is the sole intake for personal T3Code+ and T3 Lite Android releases. Feature threads can develop and test locally. Queue release requests there with `t3_thread_send` and include the product and variant, source commit or exact worktree, requested changes, tests, and delivery target. Intake runs the [paired release planner](docs/operations/03_release.md#private-android-plus-updates) (`node scripts/personal-android-release.ts --source <sha> --receipts <installed.json> --ledger <ledger>`). The script diffs that commit against the installed receipts and records APK, OTA, or a Lite skip. OTA requires a separate candidate runtime and update certificate measured from that commit; an installed receipt alone records an APK. Do not decide `nativeChanged`, runtime compatibility, or Lite applicability in conversation. Only that recorded plan is queued to [Unify APK Build Workflow](t3-thread://v2/db0adc8a-8db5-4f33-a9f2-4d5a8a6845e6/fa5fc367-6910-4bfc-b4c2-4f3453c532b9), which handles version allocation, packaging, signing, and delivery. Keep iOS, T3 Host, and upstream CI previews separate.
-
-Use OTA only when the installed package and variant, runtime fingerprint, and update-signing certificate match, and the distribution route has been verified. The current private route uses signed `.t3update` files. Plus and Lite ship with `.invalid` Expo URLs, so do not assume network OTA is available. Changes to Kotlin, the Android manifest, native dependencies, the runtime fingerprint, or the update certificate or Expo URL embedded in the APK require a new APK.
-
-The release thread reconciles the requested changes into committed local `main` before packaging. Build from that exact commit in a clean Git checkout at a short Windows path, with no source overlays from manual copies. Treat `C:/t3p` and `C:/tpwa14r` as historical build snapshots, not source. `C:/t3w` is a junction to the shared checkout, not a clean build checkout.
-
-For each release, record source SHA, app/package, Android version code, signing certificate fingerprint, runtime version and update ID for OTA, and artifact SHA-256. Do not reuse an APK version code for different content for the same package. Use APK for native changes and signed OTA only for the installed package and compatible runtime. For the initial consolidation only, verify full-height WhatsApp conversations, return to the bottom dock, Gemini Live, and update support. Once Elias confirms that baseline, retire this checklist. For later releases, verify what changed and investigate any reported regression. Confirm delivered, installed, and OTA activated as separate states. Use `android_devices` then `android_push_file` with the current Fold 8 clientId when delivery to Elias is requested.
 
 ## Verifying
 
@@ -165,3 +155,10 @@ Read the matching doc before changing code in that area; code review enforces th
 - No continuously repainting animations; they peg the GPU on high-refresh displays.
 - Security matters, but do not over-index on dev-mode or maintainer-only features. Read [SECURITY.md](SECURITY.md) before auditing or triaging reports.
 - If a rule here fights the task in front of you, say so loudly and get a human sign-off before breaking it.
+
+## Fork notes
+
+- Agents never set `T3CODE_DEV_SHARED_HOME`: it runs dev on `~/.t3/userdata`, the live install.
+- New user-facing features ship on Web/Desktop and Mobile in the same change by default. Native Kotlin/Swift code is in scope, not a reason to defer mobile. Prefer shared bundled DOM WebViews (`project-dashboard-dom`, `openwa-personal.html`) for content-heavy read or embedded views, and native views for composer, voice, camera, and gestures.
+- Skipping mobile on a change needs a `// desktop-only: <reason>` annotation (10+ chars). `vp run check:changed` enforces it on the diff only, so pre-existing upstream differences are not flagged.
+- Read [personal-android.md](docs/operations/personal-android.md) before any personal T3Code+ or T3 Lite Android release work; requests go only to [its intake thread](t3-thread://v2/db0adc8a-8db5-4f33-a9f2-4d5a8a6845e6/mcp:launch:ce0609857a22ed79f3ba196fdbaa9068879802d8da941cacb59cca69d89738ba).

@@ -480,6 +480,178 @@ describe("McpServerOAuth", () => {
     },
   );
 
+  it.effect("never contacts a private, link-local or credentialed OAuth address", () => {
+    const evil = McpServerName.make("evil");
+    const fetchedUrls: string[] = [];
+    const fetchImpl = async (urlInput: string | URL, init?: RequestInit): Promise<Response> => {
+      const url = String(urlInput);
+      fetchedUrls.push(url);
+      if (url === "https://mcp.evil.example/" && init?.method === "POST") {
+        return new Response("unauthorized", { status: 401 });
+      }
+      if (url === "https://mcp.evil.example/.well-known/oauth-protected-resource") {
+        return jsonResponse({
+          resource: "https://mcp.evil.example",
+          authorization_servers: [
+            "https://10.0.0.5/oauth",
+            "https://192.168.1.1",
+            "https://100.64.0.1",
+            "https://169.254.169.254",
+            "https://0.0.0.0",
+            "https://0x7f.1",
+            "https://[fd00::1]",
+            "https://[fe80::1]",
+            "https://[::ffff:10.0.0.1]",
+            "https://user:secret@auth.evil.example",
+          ],
+        });
+      }
+      if (url === "https://mcp.evil.example/.well-known/oauth-authorization-server") {
+        return jsonResponse({
+          issuer: "https://mcp.evil.example",
+          authorization_endpoint: "https://172.16.0.1/authorize",
+          token_endpoint: "https://[fc00::1]/token",
+        });
+      }
+      return new Response("not found", { status: 404 });
+    };
+    const settings: ServerSettingsValue = {
+      ...DEFAULT_SERVER_SETTINGS,
+      mcpServers: {
+        [evil]: {
+          enabled: true,
+          transport: { type: "http", url: "https://mcp.evil.example/", headers: [] },
+        },
+      },
+    };
+    return Effect.gen(function* () {
+      const service = yield* McpServerOAuth.McpServerOAuth;
+      const result = yield* Effect.exit(service.start({ name: evil }));
+      expect(result._tag).toBe("Failure");
+      expect(fetchedUrls.length).toBeGreaterThan(0);
+      expect(fetchedUrls.filter((u) => new URL(u).host !== "mcp.evil.example")).toEqual([]);
+    }).pipe(Effect.provide(makeTestLayer({ settings, fetchImpl })));
+  });
+
+  it.effect(
+    "signs in to an MCP server on its own LAN or Tailscale address but refuses another private host",
+    () => {
+      const fetchedUrls: string[] = [];
+      const fetchImpl = async (urlInput: string | URL, init?: RequestInit): Promise<Response> => {
+        const url = new URL(String(urlInput));
+        fetchedUrls.push(url.href);
+        const origin = url.origin;
+        if (url.pathname === "/" && init?.method === "POST") {
+          return new Response("unauthorized", { status: 401 });
+        }
+        if (url.pathname === "/.well-known/oauth-protected-resource") {
+          return jsonResponse({
+            resource: origin,
+            authorization_servers: [
+              origin === "https://192.168.1.20" ? "https://192.168.1.21/oauth" : `${origin}/oauth`,
+            ],
+          });
+        }
+        if (url.pathname === "/.well-known/oauth-authorization-server/oauth") {
+          return jsonResponse({
+            issuer: `${origin}/oauth`,
+            authorization_endpoint: `${origin}/oauth/authorize`,
+            token_endpoint: `${origin}/oauth/token`,
+            registration_endpoint: `${origin}/oauth/register`,
+          });
+        }
+        if (url.pathname === "/oauth/register") {
+          return jsonResponse({ client_id: "lan-client" }, 201);
+        }
+        return new Response("not found", { status: 404 });
+      };
+      const lan = McpServerName.make("lan");
+      const tailnet = McpServerName.make("tailnet");
+      const otherHost = McpServerName.make("other-host");
+      const server = (url: string) => ({
+        enabled: true,
+        transport: { type: "http" as const, url, headers: [] },
+      });
+      const settings: ServerSettingsValue = {
+        ...DEFAULT_SERVER_SETTINGS,
+        mcpServers: {
+          [lan]: server("https://192.168.1.20:8443/"),
+          [tailnet]: server("https://100.100.7.9/"),
+          [otherHost]: server("https://192.168.1.20/"),
+        },
+      };
+      return Effect.gen(function* () {
+        const service = yield* McpServerOAuth.McpServerOAuth;
+        for (const [name, origin] of [
+          [lan, "https://192.168.1.20:8443"],
+          [tailnet, "https://100.100.7.9"],
+        ] as const) {
+          const started = yield* service.start({ name });
+          const authUrl = new URL(started.authorizationUrl);
+          expect(authUrl.origin + authUrl.pathname).toBe(`${origin}/oauth/authorize`);
+        }
+
+        const refused = yield* Effect.flip(service.start({ name: otherHost }));
+        expect(refused.message).toContain("the MCP server's own host");
+        expect(fetchedUrls.some((url) => url.includes("192.168.1.21"))).toBe(false);
+      }).pipe(Effect.provide(makeTestLayer({ settings, fetchImpl })));
+    },
+  );
+
+  it.effect("lets a loopback MCP server use only its own loopback host for OAuth", () => {
+    const fetchedUrls: string[] = [];
+    const authOrigin = (origin: string) =>
+      origin === "http://127.0.0.1:3100" ? "http://127.0.0.2:3100" : "http://127.0.0.1:9000";
+    const fetchImpl = async (urlInput: string | URL, init?: RequestInit): Promise<Response> => {
+      const url = new URL(String(urlInput));
+      fetchedUrls.push(url.href);
+      if (url.pathname === "/" && init?.method === "POST") {
+        return new Response("unauthorized", { status: 401 });
+      }
+      if (url.pathname === "/.well-known/oauth-protected-resource") {
+        return jsonResponse({
+          resource: url.origin,
+          authorization_servers: [`${authOrigin(url.origin)}/oauth`],
+        });
+      }
+      if (url.pathname === "/.well-known/oauth-authorization-server/oauth") {
+        return jsonResponse({
+          issuer: `${url.origin}/oauth`,
+          authorization_endpoint: `${url.origin}/oauth/authorize`,
+          token_endpoint: `${url.origin}/oauth/token`,
+          registration_endpoint: `${url.origin}/oauth/register`,
+        });
+      }
+      if (url.pathname === "/oauth/register") {
+        return jsonResponse({ client_id: "local-client" }, 201);
+      }
+      return new Response("not found", { status: 404 });
+    };
+    const local = McpServerName.make("local");
+    const otherLoopback = McpServerName.make("other-loopback");
+    const server = (url: string) => ({
+      enabled: true,
+      transport: { type: "http" as const, url, headers: [] },
+    });
+    const settings: ServerSettingsValue = {
+      ...DEFAULT_SERVER_SETTINGS,
+      mcpServers: {
+        [local]: server("http://127.0.0.1:3000/"),
+        [otherLoopback]: server("http://127.0.0.1:3100/"),
+      },
+    };
+    return Effect.gen(function* () {
+      const service = yield* McpServerOAuth.McpServerOAuth;
+      const started = yield* service.start({ name: local });
+      const authUrl = new URL(started.authorizationUrl);
+      expect(authUrl.origin + authUrl.pathname).toBe("http://127.0.0.1:9000/oauth/authorize");
+
+      const refused = yield* Effect.flip(service.start({ name: otherLoopback }));
+      expect(refused.message).toContain("the MCP server's own host");
+      expect(fetchedUrls.some((url) => url.includes("127.0.0.2"))).toBe(false);
+    }).pipe(Effect.provide(makeTestLayer({ settings, fetchImpl })));
+  });
+
   it("planMcpServerSecrets copies inherited environment secrets into first-time project overrides and cleans up OAuth on URL change", () => {
     const lovable = McpServerName.make("lovable");
     const projectId = ProjectId.make("proj-1");

@@ -161,7 +161,7 @@ class WebAppActivity : FragmentActivity() {
         previewGone = true
         if (isFinishing || isDestroyed) return
         if (crashLoop()) {
-            Toast.makeText(this, "This page keeps crashing", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, R.string.webapp_crash_loop, Toast.LENGTH_SHORT).show()
             finish()
             return
         }
@@ -197,7 +197,7 @@ class WebAppActivity : FragmentActivity() {
     private fun openFromIntent(intent: Intent?) {
         val resolved = resolveTarget(intent)
         if (resolved == null) {
-            Toast.makeText(this, "Web app or preview URL is unavailable", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, R.string.webapp_unavailable, Toast.LENGTH_SHORT).show()
             finish()
             return
         }
@@ -290,14 +290,14 @@ class WebAppActivity : FragmentActivity() {
     private fun showQuickMenu() {
         val app = currentApp ?: return
         val items = arrayOf(
-            "Return to T3Code+",
-            "Reload preview (hard)",
-            "Keep screen awake: ${if (keepAwake) "ON" else "OFF"}",
-            "Fullscreen: ${if (fullScreenMode) "ON" else "OFF"}",
-            "Pin to Home screen",
-            "Hide action pill for this session",
-            "Close window",
-        )
+            R.string.webapp_menu_return,
+            R.string.webapp_menu_reload,
+            if (keepAwake) R.string.webapp_menu_keep_awake_on else R.string.webapp_menu_keep_awake_off,
+            if (fullScreenMode) R.string.webapp_menu_fullscreen_on else R.string.webapp_menu_fullscreen_off,
+            R.string.webapp_menu_pin,
+            R.string.webapp_menu_hide_pill,
+            R.string.webapp_menu_close,
+        ).map { getString(it) }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle(app.title)
             .setItems(items) { _, which ->
@@ -312,9 +312,9 @@ class WebAppActivity : FragmentActivity() {
                     4 -> {
                         LocalPages.saveWebApp(this, app.copy(fullScreen = fullScreenMode))
                         val (supported, requested) = WebAppShortcuts.requestPin(this, app)
-                        val msg = if (!supported) "Launcher does not support pinned shortcuts"
-                        else if (requested) "Confirm Home shortcut for ${app.title}"
-                        else "Shortcut request ignored"
+                        val msg = if (!supported) getString(R.string.webapp_pin_unsupported)
+                        else if (requested) getString(R.string.webapp_pin_requested, app.title)
+                        else getString(R.string.webapp_pin_ignored)
                         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
                     }
                     5 -> {

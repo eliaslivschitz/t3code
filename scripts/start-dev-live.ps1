@@ -1,16 +1,16 @@
 param(
   [int]$DelaySeconds = 0,
-  [switch]$NoPauseOnExit
+  [switch]$NoPauseOnExit,
+  [string]$RepoRoot = (Split-Path -Parent $PSScriptRoot)
 )
 
 $ErrorActionPreference = "Continue"
-$Host.UI.RawUI.WindowTitle = "T3 Code (Dev) - C:\t3-hex [shared ~/.t3/userdata]"
+$Host.UI.RawUI.WindowTitle = "T3 Code (Dev) - $RepoRoot [shared ~/.t3/userdata]"
 
-$repoRoot = "C:\t3-hex"
 $logFile = Join-Path $env:TEMP "t3-dev-live.log"
 
 Write-Host "============================================================" -ForegroundColor Cyan
-Write-Host " T3 Code (Dev) Launcher - Unified C:\t3-hex (Shared Home)" -ForegroundColor Cyan
+Write-Host " T3 Code (Dev) Launcher - Shared Home" -ForegroundColor Cyan
 Write-Host "============================================================" -ForegroundColor Cyan
 Write-Host "Repo:      $repoRoot"
 Write-Host "State dir: $env:USERPROFILE\.t3\userdata (T3CODE_DEV_SHARED_HOME=1)"
@@ -77,7 +77,7 @@ foreach ($v in $varsToClear) {
   Remove-Item "Env:$v" -ErrorAction SilentlyContinue
 }
 
-# 3. Launch C:\t3-hex Dev Desktop against shared ~/.t3/userdata
+# 3. Launch Dev Desktop against shared ~/.t3/userdata
 $env:T3CODE_DEV_SHARED_HOME = "1"
 Set-Location $repoRoot
 

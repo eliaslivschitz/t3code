@@ -78,19 +78,19 @@ class WebAppsActivity : Activity() {
             list.removeAllViews()
             val dp = resources.displayMetrics.density
             list.addView(TextView(this@WebAppsActivity).apply {
-                text = "Web Apps"
+                text = getString(R.string.webapps_title)
                 setTextColor(Color.WHITE)
                 textSize = 22f
                 setPadding(0, 0, 0, (4 * dp).toInt())
             })
             list.addView(TextView(this@WebAppsActivity).apply {
-                text = "Run offline HTML/CSS/JS bundles or live preview URLs as independent Android windows, Recents tasks, and pinned Home-screen icons."
+                text = getString(R.string.webapps_intro)
                 setTextColor(Color.parseColor("#8B949E"))
                 textSize = 13f
                 setPadding(0, 0, 0, (12 * dp).toInt())
             })
             list.addView(TextView(this@WebAppsActivity).apply {
-                text = "Local folder: ${LocalPages.externalRoot().absolutePath}"
+                text = getString(R.string.webapps_local_folder, LocalPages.externalRoot().absolutePath)
                 setTextColor(Color.parseColor("#8B949E"))
                 textSize = 12f
                 setTextIsSelectable(true)
@@ -102,12 +102,12 @@ class WebAppsActivity : Activity() {
                 layoutParams = LinearLayout.LayoutParams(-1, -2)
             }
             actionBar.addView(Button(this@WebAppsActivity).apply {
-                text = "+ Add Local Page"
+                setText(R.string.webapps_add_local_button)
                 layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = (6 * dp).toInt() }
                 setOnClickListener { showAddDialog() }
             })
             actionBar.addView(Button(this@WebAppsActivity).apply {
-                text = "+ Live Preview URL"
+                setText(R.string.webapps_live_preview_button)
                 layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
                 setOnClickListener { showLivePreviewDialog() }
             })
@@ -146,11 +146,21 @@ class WebAppsActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         }
         info.addView(TextView(this).apply {
-            text = app.title + if (pinned) "  (Pinned)" else ""
+            text = if (pinned) getString(R.string.webapps_pinned, app.title) else app.title
             setTextColor(Color.WHITE)
             textSize = 16f
         })
-        val detail = if (files > 0) "${app.page}  •  $source ($files files)" else "${app.page}  •  $source"
+        val sourceLabel = when (source) {
+            "local" -> getString(R.string.webapps_source_local)
+            "web" -> getString(R.string.webapps_source_web)
+            "bundled" -> getString(R.string.webapps_source_bundled)
+            else -> source
+        }
+        val detail = if (files > 0) {
+            "${app.page}  •  $sourceLabel (${resources.getQuantityString(R.plurals.webapps_file_count, files, files)})"
+        } else {
+            "${app.page}  •  $sourceLabel"
+        }
         info.addView(TextView(this).apply {
             text = detail
             setTextColor(Color.parseColor("#8B949E"))
@@ -164,7 +174,7 @@ class WebAppsActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = (10 * dp).toInt() }
         }
         actions.addView(Button(this).apply {
-            text = "Open"
+            text = getString(R.string.webapps_open)
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = (6 * dp).toInt() }
             setOnClickListener {
                 LocalPages.saveWebApp(this@WebAppsActivity, app)
@@ -173,15 +183,15 @@ class WebAppsActivity : Activity() {
             }
         })
         actions.addView(Button(this).apply {
-            text = "Pin to Home"
+            text = getString(R.string.webapps_pin)
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
             setOnClickListener {
                 LocalPages.saveWebApp(this@WebAppsActivity, app)
                 val (supported, requested) = WebAppShortcuts.requestPin(this@WebAppsActivity, app)
                 val msg = when {
-                    !supported -> "Your launcher does not support pinned shortcuts"
-                    requested -> "Confirm Home screen shortcut for ${app.title}"
-                    else -> "Could not request Home shortcut"
+                    !supported -> getString(R.string.webapp_pin_unsupported)
+                    requested -> getString(R.string.webapp_pin_requested, app.title)
+                    else -> getString(R.string.webapps_pin_failed)
                 }
                 Toast.makeText(this@WebAppsActivity, msg, Toast.LENGTH_SHORT).show()
                 render()
@@ -189,7 +199,7 @@ class WebAppsActivity : Activity() {
         })
         if (source == "local" || source == "web") {
             actions.addView(Button(this).apply {
-                text = "Delete"
+                text = getString(R.string.webapps_delete)
                 layoutParams = LinearLayout.LayoutParams(-2, -2).apply { leftMargin = (6 * dp).toInt() }
                 setOnClickListener { confirmDelete(app, source) }
             })
@@ -200,18 +210,18 @@ class WebAppsActivity : Activity() {
 
     private fun confirmDelete(app: LocalPages.WebApp, source: String) {
         AlertDialog.Builder(this)
-            .setTitle("Remove ${app.title}?")
+            .setTitle(getString(R.string.webapps_remove_title, app.title))
             .setMessage(
-                if (source == "local") "Removes saved local files for ${app.id} and unregisters this Web App."
-                else "Unregisters ${app.title} from Web Apps.",
+                if (source == "local") getString(R.string.webapps_remove_local, app.id)
+                else getString(R.string.webapps_remove_remote, app.title),
             )
-            .setPositiveButton("Delete") { _, _ ->
+            .setPositiveButton(R.string.webapps_delete) { _, _ ->
                 if (source == "local") LocalPages.deletePath(this, app.id)
                 LocalPages.removeWebApp(this, app.id)
                 WebAppShortcuts.refreshDynamicShortcuts(this)
                 render()
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(R.string.webapps_cancel, null)
             .show()
     }
 
@@ -220,23 +230,23 @@ class WebAppsActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(48, 24, 48, 8)
         }
-        val titleInput = EditText(this).apply { hint = "Title (e.g. Launcher)" }
-        val pageInput = EditText(this).apply { hint = "Page (e.g. local:launcher/)" }
-        val fullCheck = CheckBox(this).apply { text = "Fullscreen (hide system bars)" }
+        val titleInput = EditText(this).apply { setHint(R.string.webapps_local_title_hint) }
+        val pageInput = EditText(this).apply { setHint(R.string.webapps_local_page_hint) }
+        val fullCheck = CheckBox(this).apply { setText(R.string.webapps_fullscreen) }
         wrap.addView(titleInput)
         wrap.addView(pageInput)
         wrap.addView(fullCheck)
 
         AlertDialog.Builder(this)
-            .setTitle("Add Local Web App")
+            .setTitle(R.string.webapps_add_local)
             .setView(wrap)
-            .setPositiveButton("Save") { _, _ ->
+            .setPositiveButton(R.string.webapps_save) { _, _ ->
                 val title = titleInput.text.toString().trim()
                 val rawPage = pageInput.text.toString().trim()
                 val serverUrl = BbBridgeCoordinator.getActiveServerUrl(this)
                 val parsed = runCatching { EntryPages.parse(rawPage, serverUrl) }.getOrNull()
                 if (title.isEmpty() || parsed == null) {
-                    Toast.makeText(this, "Enter a title and a valid local:... page", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, R.string.webapps_local_invalid, Toast.LENGTH_SHORT).show()
                     return@setPositiveButton
                 }
                 val slugBase = title.lowercase(Locale.ROOT)
@@ -263,7 +273,7 @@ class WebAppsActivity : Activity() {
                 WebAppShortcuts.refreshDynamicShortcuts(this)
                 render()
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(R.string.webapps_cancel, null)
             .show()
     }
 
@@ -272,24 +282,24 @@ class WebAppsActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(48, 24, 48, 8)
         }
-        val titleInput = EditText(this).apply { hint = "Title (e.g. My App Dev)" }
-        val urlInput = EditText(this).apply { hint = "https://... or http://192.168.x.x:5173" }
-        val awakeCheck = CheckBox(this).apply { text = "Keep screen awake"; isChecked = true }
-        val saveCheck = CheckBox(this).apply { text = "Save to Web Apps list" }
+        val titleInput = EditText(this).apply { setHint(R.string.webapps_preview_title_hint) }
+        val urlInput = EditText(this).apply { setHint(R.string.webapps_url_hint) }
+        val awakeCheck = CheckBox(this).apply { setText(R.string.webapps_keep_awake); isChecked = true }
+        val saveCheck = CheckBox(this).apply { setText(R.string.webapps_save_to_list) }
         wrap.addView(titleInput)
         wrap.addView(urlInput)
         wrap.addView(awakeCheck)
         wrap.addView(saveCheck)
 
         AlertDialog.Builder(this)
-            .setTitle("Live Dev Preview")
+            .setTitle(R.string.webapps_live_preview)
             .setView(wrap)
-            .setPositiveButton("Open") { _, _ ->
+            .setPositiveButton(R.string.webapps_open) { _, _ ->
                 val rawUrl = urlInput.text.toString().trim()
                 if ((!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) ||
                     AndroidBridge.originRule(rawUrl) == null
                 ) {
-                    Toast.makeText(this, "Enter a valid http:// or https:// URL", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, R.string.webapps_url_invalid, Toast.LENGTH_SHORT).show()
                     return@setPositiveButton
                 }
                 val title = titleInput.text.toString().trim().ifEmpty { "Live Preview" }
@@ -329,7 +339,7 @@ class WebAppsActivity : Activity() {
                     ),
                 )
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(R.string.webapps_cancel, null)
             .show()
     }
 }

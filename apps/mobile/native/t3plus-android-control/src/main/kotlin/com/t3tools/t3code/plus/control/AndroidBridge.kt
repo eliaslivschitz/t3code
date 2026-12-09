@@ -364,7 +364,7 @@ object AndroidBridge {
     fun error(id: Any?, message: String): String = JSONObject().put("id", id ?: JSONObject.NULL).put("ok", false).put("error", message).toString()
 
     fun status(
-        version: String, roles: Map<String, RoleState>, permissions: Map<String, Boolean>, groups: List<Permissions.Group>,
+        version: String, roles: Map<String, RoleState>, permissions: Map<String, Boolean>, groups: List<Permissions.Group>, label: (Int) -> String,
         phone: JSONObject, special: Map<String, Boolean> = emptyMap(), pages: Map<String, EntryPages.Page?> = emptyMap(),
         fullScreen: Boolean = false, appName: String = "T3Code+",
     ): JSONObject = JSONObject()
@@ -373,7 +373,7 @@ object AndroidBridge {
         .put("roles", JSONObject().also { o -> roles.forEach { (name, s) -> o.put(name, JSONObject().put("available", s.available).put("held", s.held)) } })
         .put("permissions", JSONObject().also { o -> permissions.toSortedMap().forEach { (p, granted) -> o.put(p, granted) } })
         .put("groups", JSONArray(groups.map { g ->
-            JSONObject().put("title", g.title).put("why", g.why).put("permissions", JSONArray(g.perms)).put("after", g.after ?: JSONObject.NULL)
+            JSONObject().put("title", label(g.title)).put("why", label(g.why)).put("permissions", JSONArray(g.perms)).put("after", g.after ?: JSONObject.NULL)
         }))
         .put("phone", phone)
         .put("special", JSONObject().also { o -> special.forEach { (name, granted) -> o.put(name, granted) } })

@@ -120,18 +120,24 @@ export class Declaration<out Handler> {
   }
 }
 
-const refuseReadOnlyClient = McpInvocationContext.McpInvocationContext.pipe(
-  Effect.flatMap((scope) =>
-    scope.client?.access === "read-only"
-      ? Effect.fail(
-          new OrchestratorMcpFailure({
-            code: "capability_denied",
-            message:
-              "This tool changes the environment, and this MCP client was approved for read-only access.",
-          }),
-        )
-      : Effect.void,
-  ),
+const refuseReadOnlyClientBecause = (reason: string) =>
+  McpInvocationContext.McpInvocationContext.pipe(
+    Effect.flatMap((scope) =>
+      scope.client?.access === "read-only"
+        ? Effect.fail(
+            new OrchestratorMcpFailure({
+              code: "capability_denied",
+              message: `${reason}, and this MCP client was approved for read-only access.`,
+            }),
+          )
+        : Effect.void,
+    ),
+  );
+
+const refuseReadOnlyClient = refuseReadOnlyClientBecause("This tool changes the environment");
+
+const privateReader = refuseReadOnlyClientBecause(
+  "This tool reads private data, such as messages or what was typed",
 );
 
 const writingCaller = refuseReadOnlyClient.pipe(
@@ -152,6 +158,13 @@ export const reads = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>)
   declare(
     (params: P) => handle(params),
     () => Effect.void,
+  );
+
+/** Reads what a read-only client may not see, such as a phone's messages. Others read it as with `reads`. */
+export const readsPrivate = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
+  declare(
+    (params: P) => privateReader.pipe(Effect.flatMap(() => handle(params))),
+    () => privateReader,
   );
 
 export const readsAsCaller = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>

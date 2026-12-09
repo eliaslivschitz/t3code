@@ -83,24 +83,24 @@ class PermissionsActivity : Activity() {
         if (index >= steps.size) return finish()
         val step = steps[index]
         list.removeAllViews()
-        text("T3Code+ Permissions (${index + 1} of ${steps.size})", 13f, "#8B949E")
+        text(getString(R.string.permissions_progress, index + 1, steps.size), 13f, "#8B949E")
         text(step.title, 18f, "#FFFFFF")
         text(step.why, 13f, "#C9D1D9")
         if (step.restrictedOnSideload) {
             text(
-                "If T3Code+ is greyed out or denied access, tap Open App info, open the \u22ee menu, choose \"Allow restricted settings\", then return here and tap Allow.",
+                getString(R.string.permissions_restricted_hint),
                 13f,
                 "#F0B429",
             )
-            button("Open App info") { openSettings(listOf(SpecialAccess.appInfoIntent(packageName))) }
+            button(getString(R.string.permissions_open_app_info)) { openSettings(listOf(SpecialAccess.appInfoIntent(packageName))) }
         }
-        button("Allow") { step.ask() }
-        button("Skip") { index++; render() }
-        button("Skip all") { finish() }
+        button(getString(R.string.permissions_allow)) { step.ask() }
+        button(getString(R.string.permissions_skip)) { index++; render() }
+        button(getString(R.string.permissions_skip_all)) { finish() }
     }
 
     private fun runtimeSteps() = Permissions.runtimeGroups(Build.VERSION.SDK_INT).map { g ->
-        Step(g.title, g.why, { Permissions.pending(listOf(g), ::isGranted).isEmpty() }) {
+        Step(getString(g.title), getString(g.why), { Permissions.pending(listOf(g), ::isGranted).isEmpty() }) {
             if (g.perms.all(HealthTypes::isHealth) && health.unavailable() == null) {
                 uiScope.launch {
                     runCatching { health.ask(this@PermissionsActivity, g.perms.toSet()) }
