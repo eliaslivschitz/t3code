@@ -221,16 +221,14 @@ export const writesWithCapability = <P, A, E, R>(handle: (params: P) => Effect.E
     () => writingCaller,
   );
 
-const threadWriter = <P, A, E, R>(
+export const writesThreads = <P, A, E, R>(
   threads: (params: P) => ReadonlyArray<ThreadId | undefined>,
   handle: (params: P) => Effect.Effect<A, E, R>,
-  linkedRefusal: string | undefined,
 ) =>
   declare(
     (params: P) =>
       Effect.gen(function* () {
         const caller = yield* writingCaller;
-        if (linkedRefusal !== undefined) yield* assertNotLinked(caller, linkedRefusal);
         for (const threadId of threads(params)) {
           if (threadId === undefined || threadId === caller.scope.thread?.threadId) continue;
           const target = yield* caller.threads
@@ -257,20 +255,28 @@ const threadWriter = <P, A, E, R>(
     () => writingCaller,
   );
 
-export const writesThreads = <P, A, E, R>(
-  threads: (params: P) => ReadonlyArray<ThreadId | undefined>,
-  handle: (params: P) => Effect.Effect<A, E, R>,
-) => threadWriter(threads, handle, undefined);
-
 /**
  * Changes threads of a project that the call picks as it runs, such as every thread with one
- * topic. A fenced link may change only threads it started, so it is refused before any write;
- * the handler leaves out threads above the caller's modes. `what` follows "cannot".
+ * topic, and may spend the owner's model on it. Like other project changes it needs the
+ * broadest modes a thread may run in here, and a fenced link is refused; the handler leaves out
+ * threads above the caller's modes. `what` follows "can" or "cannot".
  */
 export const writesProjectThreads = <P, A, E, R>(
   what: string,
   handle: (params: P) => Effect.Effect<A, E, R>,
-) => threadWriter(() => [], handle, what);
+) => {
+  const check = orchestratingCaller.pipe(
+    Effect.tap((caller) => assertNotLinked(caller, what)),
+    Effect.tap((caller) => assertBroadestAccess(caller, what)),
+  );
+  return declare(
+    (params: P) =>
+      Effect.flatMap(check, (caller) =>
+        handle(params).pipe(Effect.provideService(DispatchModeLimit, caller.limits)),
+      ),
+    () => check,
+  );
+};
 
 const escalationDenied = (refusal: DispatchModeRefusal) =>
   new OrchestratorMcpFailure({

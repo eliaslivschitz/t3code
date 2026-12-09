@@ -26,6 +26,7 @@ import {
   OrchestratorMcpThreadImportInput,
   OrchestratorMcpThreadImportResult,
   ProjectTopicRenameResult,
+  ProjectTopicsListResult,
   ProjectTopicsOrganizeResult,
   ThreadTopic,
   ThreadTopicSetResult,
@@ -97,20 +98,29 @@ const ProjectDashboardTool = Tool.make("t3_project_dashboard", {
   .annotate(Tool.Destructive, false);
 const ProjectTopicsTool = Tool.make("t3_project_topics", {
   ...shared,
-  description: `Sort a project's threads into topics, the sections its dashboard groups them under; names match ignoring case and spacing. organize: put the newest ${ProjectTopics.MAX_ORGANIZED_THREADS} unarchived threads without a topic into a few 1-3 word topics, reusing existing ones; it never moves a thread that has one. set: put \`threadId\` (omit for this thread) in \`topic\`; null clears it. rename: rename topic \`from\` to \`to\` on every thread of the project; an existing \`to\` merges them. Omit \`projectId\` for this thread's project.`,
+  description:
+    "Topics are the sections a project's dashboard groups threads under. Names match ignoring case and spacing.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
-    action: Schema.Literals(["organize", "set", "rename"]),
-    projectId: Schema.optional(ProjectId),
-    threadId: Schema.optional(ThreadId),
-    topic: Schema.optional(Schema.NullOr(ThreadTopic)),
-    from: Schema.optional(ThreadTopic),
-    to: Schema.optional(ThreadTopic),
+    action: Schema.Literals(["list", "organize", "set", "rename"]).annotate({
+      description: `list: topics and thread counts. organize: put the newest ${ProjectTopics.MAX_ORGANIZED_THREADS} unarchived threads without a topic into 1-3 word topics, reusing existing ones; never moves a thread that has one. set: one thread's topic. rename: on every thread of the project.`,
+    }),
+    projectId: Schema.optional(ProjectId.annotate({ description: "Default: this thread's." })),
+    threadId: Schema.optional(ThreadId.annotate({ description: "set. Default: this thread." })),
+    topic: Schema.optional(
+      Schema.NullOr(ThreadTopic).annotate({ description: "set. null clears it." }),
+    ),
+    from: Schema.optional(ThreadTopic.annotate({ description: "rename: the current name." })),
+    to: Schema.optional(
+      ThreadTopic.annotate({ description: "rename: the new name; an existing one merges." }),
+    ),
   }),
   success: Schema.Union([
+    ProjectTopicsListResult,
     ProjectTopicsOrganizeResult,
-    ThreadTopicSetResult,
+    // Before set's `{ topic }`, which would match a rename result and drop its counts.
     ProjectTopicRenameResult,
+    ThreadTopicSetResult,
   ]),
   dependencies: [...shared.dependencies, ProjectTopics.ProjectTopics],
 }).annotate(Tool.Destructive, true);

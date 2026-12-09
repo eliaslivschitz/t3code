@@ -3351,3 +3351,142 @@ it.effect("a session that can only read sees a workflow run but cannot steer it"
     assert.deepEqual(calls, []);
   }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
 );
+
+const topicTags = [
+  WS_METHODS.projectsOrganizeTopics,
+  WS_METHODS.projectsRenameTopic,
+  WS_METHODS.threadsSetTopic,
+] as const;
+const topicRpcs = WsRpcGroup.omit(
+  ...[...WsRpcGroup.requests.keys()].filter(
+    (
+      tag,
+    ): tag is Exclude<
+      keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
+      (typeof topicTags)[number]
+    > => !(topicTags as ReadonlyArray<string>).includes(tag),
+  ),
+);
+const topicsProject = ProjectId.make("project-topics");
+const topicsThread = ThreadId.make("thread-topics");
+const topicRefusals = {
+  aboveLimit: new ProjectTopics.ProjectTopicsAboveModeLimitError({
+    threadId: topicsThread,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    exceeded: "runtime",
+  }),
+  missingTopic: new ProjectTopics.ProjectTopicsTopicNotFoundError({
+    projectId: topicsProject,
+    topic: "Gone",
+  }),
+};
+
+/** A client for the topic RPCs whose session holds `scopes`; `calls` records what reached ProjectTopics. */
+const makeTopicsClient = Effect.fn("test.makeTopicsClient")(function* (
+  scopes: ReadonlyArray<AuthEnvironmentScope>,
+  calls: Array<string>,
+) {
+  const services = Layer.mergeAll(
+    layerUnusedConfigRpcServices,
+    Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+    Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+    Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+    Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+    Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+    Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+    Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+    Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+    Layer.mock(Workflows.Workflows)({}),
+    Layer.mock(ProjectTopics.ProjectTopics)({
+      organize: ({ projectId }) =>
+        Effect.sync(() => calls.push(`organize:${projectId}`)).pipe(
+          Effect.as({
+            assigned: [{ threadId: topicsThread, topic: "Web" }],
+            by: "model" as const,
+            skipped: 1,
+            remaining: 0,
+          }),
+        ),
+      setThreadTopic: ({ threadId }) =>
+        Effect.sync(() => calls.push(`set:${threadId}`)).pipe(
+          Effect.andThen(Effect.fail(topicRefusals.aboveLimit)),
+        ),
+      renameTopic: ({ from }) =>
+        Effect.sync(() => calls.push(`rename:${from}`)).pipe(
+          Effect.andThen(Effect.fail(topicRefusals.missingTopic)),
+        ),
+    }),
+  );
+  return yield* RpcTest.makeClient(topicRpcs).pipe(
+    Effect.provide(
+      layerWsRpc(
+        {
+          sessionId: AuthSessionId.make("topics-test"),
+          subject: "topics-test",
+          method: "browser-session-cookie",
+          scopes: [...scopes],
+        },
+        {},
+        yield* ServerBrowser.ServerBrowser,
+        () => Effect.void,
+        { secretReferences: true },
+      ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
+    ),
+  );
+});
+
+it.effect("topic RPCs answer with ProjectTopics' result and say why a change was refused", () =>
+  Effect.gen(function* () {
+    const calls: Array<string> = [];
+    const client = yield* makeTopicsClient(
+      [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+      calls,
+    );
+    assert.deepEqual(
+      yield* client[WS_METHODS.projectsOrganizeTopics]({ projectId: topicsProject }),
+      {
+        assigned: [{ threadId: topicsThread, topic: "Web" }],
+        by: "model",
+        skipped: 1,
+        remaining: 0,
+      },
+    );
+    const refused = yield* Effect.all([
+      client[WS_METHODS.threadsSetTopic]({ threadId: topicsThread, topic: "Web" }).pipe(
+        Effect.flip,
+      ),
+      client[WS_METHODS.projectsRenameTopic]({
+        projectId: topicsProject,
+        from: "Gone",
+        to: "Web",
+      }).pipe(Effect.flip),
+    ]);
+    assert.deepEqual(
+      refused.map((error) => [error._tag, error.message]),
+      [
+        ["OrchestrationDispatchCommandError", topicRefusals.aboveLimit.message],
+        ["OrchestrationDispatchCommandError", topicRefusals.missingTopic.message],
+      ],
+    );
+    assert.deepEqual(calls, [`organize:${topicsProject}`, `set:${topicsThread}`, "rename:Gone"]);
+
+    // Reading a project is not enough to change its topics.
+    const reader = yield* makeTopicsClient([AuthOrchestrationReadScope], calls);
+    const denied = yield* Effect.all([
+      reader[WS_METHODS.projectsOrganizeTopics]({ projectId: topicsProject }).pipe(Effect.flip),
+      reader[WS_METHODS.threadsSetTopic]({ threadId: topicsThread, topic: null }).pipe(Effect.flip),
+      reader[WS_METHODS.projectsRenameTopic]({
+        projectId: topicsProject,
+        from: "Web",
+        to: "Frontend",
+      }).pipe(Effect.flip),
+    ]);
+    assert.deepEqual(
+      denied.map((error) => error._tag),
+      Array.from({ length: 3 }, () => "EnvironmentAuthorizationError"),
+    );
+    assert.equal(calls.length, 3);
+  }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+);
