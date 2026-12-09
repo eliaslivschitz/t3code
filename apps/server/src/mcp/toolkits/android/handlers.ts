@@ -22,7 +22,6 @@ const READ_METHODS = new Set([
   "health",
   "apps",
   "activity",
-  "userActions",
   "listPages",
   "events",
 ]);
@@ -40,6 +39,22 @@ const isSharedStoragePath = (path: unknown) =>
   typeof path === "string" &&
   SHARED_STORAGE_ROOTS.some((root) => path === root || path.startsWith(`${root}/`));
 
+// Messages, call log, and contacts hold sign-in codes and other people's details, so only
+// android_read_private queries them. android_read queries only these authorities and refuses
+// any other, including ones the phone adds later.
+const READ_QUERY_AUTHORITIES = new Set(["com.android.calendar", "media"]);
+
+// The phone takes java.net.URI's authority, which decodes escapes: content://%73ms is SMS.
+const queryAuthority = (uri: unknown) => {
+  const raw = typeof uri === "string" ? /^content:\/\/([^/?#]*)/.exec(uri)?.[1] : undefined;
+  if (raw === undefined) return undefined;
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return undefined;
+  }
+};
+
 const denyRead = (message: string) =>
   new OrchestratorMcpFailure({ code: "capability_denied", message });
 
@@ -47,6 +62,11 @@ export const requireReadOnlyAndroidCall = Effect.fn("android.requireReadOnlyCall
   method: string,
   params: Record<string, unknown> | undefined,
 ) {
+  if (method === "query" && !READ_QUERY_AUTHORITIES.has(queryAuthority(params?.uri) ?? "")) {
+    return yield* denyRead(
+      "android_read queries only content://com.android.calendar/... and content://media/.... Use android_read_private for messages, call log, and contacts.",
+    );
+  }
   if (READ_METHODS.has(method)) return;
   const allowed = READ_ACTIONS[method];
   if (allowed === undefined) {
@@ -212,6 +232,13 @@ export const layer = McpToolAccess.toLayer(AndroidToolkit, {
   android_read: McpToolAccess.reads(({ clientId, method, params, timeoutMs }) =>
     Effect.gen(function* () {
       yield* requireReadOnlyAndroidCall(method, params);
+      const broker = yield* PhoneBridgeBroker.PhoneBridgeBroker;
+      const result = yield* broker.invoke({ clientId, method, params, timeoutMs });
+      return { method, result };
+    }),
+  ),
+  android_read_private: McpToolAccess.readsPrivate(({ clientId, method, params, timeoutMs }) =>
+    Effect.gen(function* () {
       const broker = yield* PhoneBridgeBroker.PhoneBridgeBroker;
       const result = yield* broker.invoke({ clientId, method, params, timeoutMs });
       return { method, result };

@@ -44,11 +44,12 @@ const AndroidReadMethod = Schema.Literals([
   "apps",
   "files",
   "activity",
-  "userActions",
   "screenAction",
   "listPages",
   "events",
 ]);
+
+const AndroidReadPrivateMethod = Schema.Literals(["query", "userActions"]);
 
 const AndroidActMethod = Schema.Literals([
   "launch",
@@ -107,7 +108,7 @@ const AndroidStatusTool = Tool.make("android_status", {
 const AndroidReadTool = Tool.make("android_read", {
   ...shared,
   description:
-    "Read data from a connected Android phone via T3 Connect. Methods: `location`, `query` (params: uri like content://com.android.contacts/data/phones, content://com.android.calendar/events, content://sms/inbox, content://call_log/calls, content://media/external/images/media; optional columns, where, args, sort, limit), `health` (params: types[], days), `notifications` (params: limit?), `apps` (params: icons?, iconSize?), `files` (params: action='list'|'read'|'stat', path, offset?, length?), `activity`, `userActions` (params: limit?), `screenAction` (params: action='ui_tree'), `listPages`, `events` (params: since?). Actions that change the phone are refused here; use `android_act` for them.",
+    "Read data from a connected Android phone via T3 Connect. Methods: `location`, `query` (calendar and media only; params: uri like content://com.android.calendar/events, content://media/external/images/media; optional columns, where, args, sort, limit), `health` (params: types[], days), `notifications` (params: limit?), `apps` (params: icons?, iconSize?), `files` (params: action='list'|'read'|'stat', path, offset?, length?), `activity`, `screenAction` (params: action='ui_tree'), `listPages`, `events` (params: since?). Messages, call log, contacts, and typed text are in `android_read_private`. Actions that change the phone are refused here; use `android_act` for them.",
   parameters: Schema.Struct({
     clientId: OptionalClientId,
     method: AndroidReadMethod,
@@ -120,6 +121,26 @@ const AndroidReadTool = Tool.make("android_read", {
   }),
 })
   .annotate(Tool.Title, "Read data from Android phone")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.OpenWorld, true);
+
+const AndroidReadPrivateTool = Tool.make("android_read_private", {
+  ...shared,
+  description:
+    "Read private data from a connected Android phone via T3 Connect: messages, call log, contacts, and recently typed text. MCP clients approved for read-only access are refused. Methods: `query` (params: uri like content://sms/inbox, content://mms/inbox, content://mms-sms/conversations, content://call_log/calls, content://com.android.contacts/data/phones; optional columns, where, args, sort, limit), `userActions` (params: limit?; recent taps, screens, and non-password text typed on the phone). Use `android_read` for everything else.",
+  parameters: Schema.Struct({
+    clientId: OptionalClientId,
+    method: AndroidReadPrivateMethod,
+    params: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+    timeoutMs: OptionalTimeoutMs,
+  }),
+  success: Schema.Struct({
+    method: Schema.String,
+    result: Schema.Unknown,
+  }),
+})
+  .annotate(Tool.Title, "Read private data from Android phone")
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.OpenWorld, true);
@@ -207,6 +228,7 @@ export const AndroidToolkit = Toolkit.make(
   AndroidDevicesTool,
   AndroidStatusTool,
   AndroidReadTool,
+  AndroidReadPrivateTool,
   AndroidActTool,
   AndroidPushFileTool,
 );
