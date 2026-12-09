@@ -50,7 +50,16 @@ const hebrewPrefixes = "הבלומשכ";
 const conventionalPrefix =
   /^(?:feat|fix|chore|docs|refactor|perf|test|build|ci|style|revert)(?:\(([^)]{1,32})\))?!?$/iu;
 
-const keyOf = (word: string) => word.normalize("NFC").toLowerCase();
+/** A geresh or gershayim between Hebrew letters, or the ' or " typed for one: ג׳מיני, דו"ח. */
+const HEBREW_MARK = String.raw`(?<=\p{Script=Hebrew})['"׳״](?=\p{Script=Hebrew})(?=\p{L})`;
+const hebrewMarks = new RegExp(HEBREW_MARK, "gu");
+
+/** Keys a typed ' or " inside a Hebrew word as the mark it stands for, so דו"ח is דו״ח. */
+const foldHebrewMarks = (text: string) =>
+  text.replace(hebrewMarks, (mark) => (mark === "'" || mark === "׳" ? "׳" : "״"));
+
+const keyOf = (word: string) => foldHebrewMarks(word.normalize("NFC").toLowerCase());
+const topicNameKey = (name: string) => foldHebrewMarks(threadTopicKey(name));
 
 function titlePrefix(title: string) {
   const match = title.match(/^\s*(?:\[([^\]]{1,48})\]|([^:–—]{1,48})(?::\s+|\s+[–—-]\s+))/u);
@@ -61,12 +70,18 @@ function titlePrefix(title: string) {
   return isCoinedTopicName(prefix) && !stopwords.has(keyOf(prefix)) ? prefix : null;
 }
 
+const tokenPattern = new RegExp(
+  String.raw`\.?[\p{L}\p{N}](?:[\p{L}\p{M}\p{N}]|${HEBREW_MARK})*[+#]*`,
+  "gu",
+);
+const wordPattern = new RegExp(String.raw`\p{L}(?:[\p{L}\p{M}\p{N}]|${HEBREW_MARK})+`, "gu");
+
 /** Every word, for matching a title against a topic's words; "C#", "C++" and ".NET" keep their marks. */
-const tokens = (text: string) => text.match(/\.?[\p{L}\p{N}][\p{L}\p{M}\p{N}]*[+#]*/gu) ?? [];
+const tokens = (text: string) => text.match(tokenPattern) ?? [];
 
 function words(title: string) {
   // Two-letter words count only as acronyms, such as "CI" or "UI".
-  return (title.match(/[\p{L}][\p{L}\p{M}\p{N}]+/gu) ?? []).filter(
+  return (title.match(wordPattern) ?? []).filter(
     (word) => word.length > 2 || /^\p{Lu}+$/u.test(word),
   );
 }
@@ -115,8 +130,9 @@ export function guessThreadTopics(
   const known = new Map<string, string>();
   for (const name of existing) {
     const clean = cleanThreadTopic(name);
-    if (clean && !known.has(threadTopicKey(clean))) known.set(threadTopicKey(clean), clean);
+    if (clean && !known.has(topicNameKey(clean))) known.set(topicNameKey(clean), clean);
   }
+  const retiredKeys = new Set([...retired].map(foldHebrewMarks));
   const vocabulary = new Set([
     ...[...known.keys()].flatMap((key) => tokens(key)),
     ...open.flatMap((thread) => tokens(thread.title).map(keyOf)),
@@ -149,7 +165,7 @@ export function guessThreadTopics(
       candidates.set(key, candidate);
     };
     const prefix = titlePrefix(thread.title);
-    if (prefix) note(threadTopicKey(prefix), prefix);
+    if (prefix) note(topicNameKey(prefix), prefix);
     for (const word of words(thread.title)) {
       const whole = keyOf(word);
       const key = stem(whole);
@@ -164,13 +180,19 @@ export function guessThreadTopics(
   const unplaced = new Set(open.flatMap((t) => (topics.has(t.threadId) ? [] : [t.threadId])));
   const minimum = Math.max(2, Math.ceil(unplaced.size / 30));
   for (let budget = MAX_PROJECT_TOPICS - known.size; budget > 0; budget--) {
-    let best: { key: string; count: number } | null = null;
+    let best: { key: string; count: number; size: number } | null = null;
     for (const [key, candidate] of candidates) {
-      if (known.has(key) || retired.has(key)) continue;
+      if (known.has(key) || retiredKeys.has(key)) continue;
       let count = 0;
       for (const id of candidate.threads) if (unplaced.has(id)) count++;
-      if (!best || count > best.count || (count === best.count && key < best.key))
-        best = { key, count };
+      // On a tie, a title prefix such as "[דו״ח חודשי]" beats a word inside it.
+      const size = key.split(" ").length;
+      if (
+        !best ||
+        count > best.count ||
+        (count === best.count && (size > best.size || (size === best.size && key < best.key)))
+      )
+        best = { key, count, size };
     }
     if (!best || best.count < minimum) break;
     const candidate = candidates.get(best.key)!;
@@ -227,6 +249,7 @@ export function groupVisibleThreads<T extends Thread>(
 export function orderTopicGroups<T>(
   groups: ReadonlyArray<readonly [string | null, readonly T[]]>,
   rank: (threads: readonly T[]) => number = () => 0,
+  locale?: string,
 ): Array<[string | null, readonly T[]]> {
   const named: Array<[string, readonly T[]]> = [];
   let other: readonly T[] | null = null;
@@ -234,7 +257,7 @@ export function orderTopicGroups<T>(
     if (topic === null) other = threads;
     else named.push([topic, threads]);
   }
-  named.sort((a, b) => rank(a[1]) - rank(b[1]) || a[0].localeCompare(b[0]));
+  named.sort((a, b) => rank(a[1]) - rank(b[1]) || a[0].localeCompare(b[0], locale));
   return other ? [...named, [null, other]] : named;
 }
 
@@ -260,8 +283,8 @@ export function showMoreTopicRows(extra: TopicExtraRows, key: string): TopicExtr
 
 /**
  * Topics the reader opened or closed. Toggles made while browsing hold until changed; toggles
- * made under a search or lane hold only for that same filter, so a topic closed earlier never
- * hides a later match.
+ * made under a search, lane or focused topic hold only for that same filter, so a topic closed
+ * earlier never hides a later match or the topic the reader just chose.
  */
 export interface TopicSectionToggles {
   readonly browsing: Readonly<Record<string, boolean>>;
@@ -297,7 +320,7 @@ function topicSectionOpen(
         : undefined;
   const toggle = chosen && Object.hasOwn(chosen, key) ? chosen[key] : undefined;
   if (toggle !== undefined) return { open: toggle, opened: toggle };
-  // A search or lane opens every topic with a match.
+  // A search, lane or focus opens every topic it shows.
   return { open: filterKey !== null || !folded, opened: false };
 }
 
@@ -379,7 +402,6 @@ export function presentTopicBrowser<T extends ListedThread>(input: {
   }
   const visibleLane = input.lane !== "all" && laneCounts[input.lane] === 0 ? "all" : input.lane;
   const search = input.query.trim().toLocaleLowerCase(locale);
-  const filterKey = search !== "" || visibleLane !== "all" ? `${visibleLane}:${search}` : null;
   const sortRows = (rows: readonly T[]) =>
     [...rows].sort((left, right) => compareProjectThreads(left, right, marks));
   const rank = (rows: readonly T[]) => topicAttentionRank(rows, marks);
@@ -396,12 +418,17 @@ export function presentTopicBrowser<T extends ListedThread>(input: {
       ([topic, rows]) => [topic, sortRows(rows)] as [string | null, T[]],
     ),
     rank,
+    locale,
   );
   const order = ordered.map(([topic]) => topic);
   const focused =
     input.topicFocus !== undefined && ordered.some(([topic]) => topic === input.topicFocus)
       ? input.topicFocus
       : undefined;
+  const filterKey =
+    search !== "" || visibleLane !== "all" || focused !== undefined
+      ? JSON.stringify({ lane: visibleLane, search, focus: focused })
+      : null;
   const showingAll = focused === undefined;
   const visible = showingAll ? ordered : ordered.filter(([topic]) => topic === focused);
   const fold =

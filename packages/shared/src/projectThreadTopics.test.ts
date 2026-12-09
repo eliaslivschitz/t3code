@@ -65,6 +65,10 @@ it("orders topics by attention rank, then name, and keeps Other last", () => {
     (rows) => rows[0]?.rank ?? 0,
   );
   expect(groups.map(([topic]) => topic)).toEqual(["Alpha", "Middle", "Zebra", null]);
+  // Names sort the way the reader's language does: Swedish puts Ö after Z, German beside O.
+  const threads = [listed("o", "Öl list", "2026-01-01"), listed("z", "Zebra list", "2026-01-01")];
+  expect(browse(threads, { locale: "sv" }).order).toEqual(["Zebra", "Öl"]);
+  expect(browse(threads, { locale: "de" }).order).toEqual(["Öl", "Zebra"]);
 });
 
 it("does not move a topic because a thread inside it updated", () => {
@@ -137,6 +141,26 @@ it.each([
       ["Search", ["Ranking"]],
       [null, ["Data modeling notes", "Researching options"]],
     ],
+  },
+  {
+    name: "keeps a Hebrew abbreviation whole and keys its ASCII spelling with it",
+    titles: [
+      { title: "Small screens", topic: "מיני" },
+      "ג׳מיני Live",
+      "ג'מיני voice",
+      'דו"ח ינואר',
+      "דו״ח פברואר",
+    ],
+    groups: [
+      ["מיני", ["Small screens"]],
+      ["ג׳מיני", ["ג׳מיני Live", "ג'מיני voice"]],
+      ['דו"ח', ['דו"ח ינואר', "דו״ח פברואר"]],
+    ],
+  },
+  {
+    name: "places a title that spells a stored abbreviation either way in it",
+    titles: [{ title: "Monthly", topic: 'דו"ח' }, "דו״ח מרץ"],
+    groups: [['דו"ח', ["Monthly", "דו״ח מרץ"]]],
   },
   {
     name: "shows one topic however its threads spell it, as most of them do",
@@ -246,18 +270,20 @@ function browse(
     readonly toggles?: TopicSectionToggles;
     readonly extraRows?: TopicExtraRows;
     readonly lastVisitedAt?: string;
+    readonly locale?: string;
+    readonly topicFocus?: string | null;
   } = {},
 ) {
   return presentTopicBrowser({
     threads,
     marks: options.marks,
     query: options.query ?? "",
-    locale: "en",
+    locale: options.locale ?? "en",
     lane: "all",
     topicIndex: new Map(threads.map((thread) => [thread.threadId, thread.title.split(" ")[0]!])),
     toggles: options.toggles ?? NO_TOPIC_TOGGLES,
     extraRows: options.extraRows ?? NO_EXTRA_TOPIC_ROWS,
-    topicFocus: undefined,
+    topicFocus: options.topicFocus,
     lastVisitedAt: options.lastVisitedAt,
   });
 }
@@ -427,4 +453,21 @@ it("drops a selected topic that is no longer visible and orders attention before
   });
   expect(held.focused).toBe("Beta");
   expect(held.navigation.map((item) => item.topic)).toEqual(["Alpha", "Beta"]);
+});
+
+it("opens a focused topic the reader closed while browsing, and holds a close made there", () => {
+  const threads = [...rowsOf("Alpha", 3), ...rowsOf("Beta", 2)];
+  const closed = toggleTopicSection(NO_TOPIC_TOGGLES, null, "Beta", false);
+  const focused = browse(threads, { toggles: closed, topicFocus: "Beta" });
+  expect(focused.sections).toMatchObject([{ key: "Beta", open: true, limit: 2 }]);
+  const closedThere = toggleTopicSection(closed, focused.filterKey, "Beta", false);
+  expect(browse(threads, { toggles: closedThere, topicFocus: "Beta" }).sections[0]?.open).toBe(
+    false,
+  );
+  // Back to every topic, the choice made while browsing holds again.
+  const all = browse(threads, { toggles: closedThere });
+  expect(all.sections.map((section) => [section.key, section.open])).toEqual([
+    ["Alpha", true],
+    ["Beta", false],
+  ]);
 });
