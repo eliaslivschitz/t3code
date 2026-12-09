@@ -649,12 +649,12 @@ it("shares the last exchange with ChatGPT Live and caps it around 3k characters"
   const openai = buildOpenAIRealtimeSetup({ ...options, provider: "openai" }, google).session;
   expect(openai.instructions).toContain(JSON.stringify(context));
   const filled = "user: " + "c".repeat(4000);
-  const onlyNewest = JSON.parse(
+  const longReply = JSON.parse(
     buildGeminiLiveSetupMessage({
       visibleThread: [older, filled],
     }).setup.systemInstruction!.parts.at(-1)!.text,
   ).recent;
-  expect(onlyNewest).toEqual([filled.slice(-2999)]);
+  expect(longReply).toEqual([older.slice(-1000), filled.slice(-1999)]);
 });
 
 it("leaves a spoken promise to check to the model instead of answering for it", () => {

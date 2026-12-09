@@ -187,9 +187,9 @@ function recentLiveThreadText(rows: readonly string[]) {
   const older = rows[picked[0]!]!;
   const newer = rows[picked[1]!]!;
   if (older.length + newer.length + 1 <= cap) return [older, newer];
-  const newerText = newer.slice(-(cap - 1));
-  const olderBudget = cap - newerText.length - 1;
-  return olderBudget > 0 ? [older.slice(-olderBudget), newerText] : [newerText];
+  // A long reply must not push out the request it answers; the older row keeps up to a third.
+  const olderText = older.slice(-Math.max(cap / 3, cap - 1 - newer.length));
+  return [olderText, newer.slice(-(cap - 1 - olderText.length))];
 }
 
 function toolArgument(name: string, args: object): string {
