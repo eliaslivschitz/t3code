@@ -11,9 +11,9 @@ import {
   presentedProjectDashboard,
 } from "@t3tools/client-runtime/state/project-board";
 import projectDashboardHtml from "@t3tools/mobile-project-dashboard";
-import { projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
+import { projectCountLabels, projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import { useGT, useLocale, useMessages } from "gt-react-native";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
@@ -23,8 +23,7 @@ import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { beginMobileProjectVisit, useFinishMobileProjectVisit } from "./projectVisitStore";
-import { newestSeenUpdatedAt } from "@t3tools/shared/projectVisit";
+import { MobileProjectVisitRecorder, useMobileProjectVisitBaseline } from "./projectVisitStore";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { projectFaviconUrlAtom } from "../../state/assets";
 import { environmentProjects, projectEnvironment } from "../../state/projects";
@@ -120,6 +119,12 @@ function ProjectPageBody({
   const deviceType = useDeviceType();
   const compactTabs = useCompactWorkspaceTabs();
   const { fontScale } = useWindowDimensions();
+  const ref = useRef<WebView<object>>(null);
+  const [generation, setGeneration] = useState(0);
+  const documentReady = useRef(false);
+  const sentData = useRef<string | undefined>(undefined);
+  // Every hook but the callback below runs above this line, so the compiler can cache the
+  // derivations; the dashboard JSON is rebuilt only when `data` changes.
   const theme = mobileHtmlRenderTheme({
     themeId,
     appearance: themeAppearance,
@@ -128,23 +133,20 @@ function ProjectPageBody({
     platform: Platform.OS,
   });
   const data = page.kind === "dashboard" ? page.content.data : null;
-  const state: ProjectPageState = {
+  const dataJson = JSON.stringify(data);
+  const metadata = JSON.stringify({
     page: page.kind === "dashboard" ? { ...page, content: { ...page.content, data: null } } : page,
     locale,
     theme,
     fontSize: appearance.baseFontSize,
     bottomInset: insets.bottom + (deviceType === "pad" || compactTabs ? 80 : 0),
-  };
-  const ref = useRef<WebView<object>>(null);
-  const [generation, setGeneration] = useState(0);
-  const documentReady = useRef(false);
-  const lastData = useRef<typeof data | undefined>(undefined);
-  const metadata = JSON.stringify(state);
+  } satisfies ProjectPageState);
+  // The dashboard is most of each update, so it crosses the bridge only when its content changed.
   const update = useCallback(() => {
-    const argument = data === lastData.current ? "" : "," + JSON.stringify(data);
+    const argument = dataJson === sentData.current ? "" : "," + dataJson;
     ref.current?.injectJavaScript(`window.updateProjectPage?.(${metadata}${argument}); true;`);
-    lastData.current = data;
-  }, [data, metadata]);
+    sentData.current = dataJson;
+  }, [dataJson, metadata]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronize the mounted local HTML document without reloading its navigation or disclosures
   useEffect(() => {
     if (documentReady.current) update();
@@ -175,7 +177,7 @@ function ProjectPageBody({
         const action = parseProjectPageAction(event.nativeEvent.data);
         if (action?.kind === "ready") {
           documentReady.current = true;
-          lastData.current = undefined;
+          sentData.current = undefined;
           update();
         } else if (action && documentReady.current) onAction(action);
       }}
@@ -185,16 +187,21 @@ function ProjectPageBody({
 
 function useDirectoryCard() {
   const icons = useAtomValue(projectDirectoryIcons);
-  const activity = projectDirectoryActivity(useQuietThreadShells());
+  const shells = useQuietThreadShells();
+  const counts = projectCountLabels(useMessages());
+  const activity = projectDirectoryActivity(shells);
   return (project: EnvironmentProject) => {
     const key = scopedProjectKey(scopeProjectRef(project.environmentId, project.id));
+    const signals = activity.get(key) ?? {
+      threadCount: 0,
+      activeCount: 0,
+      waitingCount: 0,
+      lastActiveAt: null,
+    };
     return {
-      ...(activity.get(key) ?? {
-        threadCount: 0,
-        activeCount: 0,
-        waitingCount: 0,
-        lastActiveAt: null,
-      }),
+      ...signals,
+      activeLabel: counts.activeNow(signals.activeCount),
+      waitingLabel: counts.needsYou(signals.waitingCount),
       ...icons.get(key),
       id: project.id,
       title: project.title,
@@ -341,6 +348,9 @@ function Dashboard({
   const navigation = useNavigation();
   const selectTab = useSelectWorkspaceTab();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [expanded, setExpanded] = useState<ThreadId | null>(null);
+  const projectKey = scopedProjectKey(scopeProjectRef(environmentId, projectId));
+  const lastVisitedAt = useMobileProjectVisitBaseline(projectKey);
   const project = useProjects().find(
     (p) => p.id === projectId && p.environmentId === environmentId,
   );
@@ -352,6 +362,7 @@ function Dashboard({
   const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
   const { data: session, hasError: sessionError } = useEnvironmentSessionState(environmentId);
   const canReadWhatsApp = useEnvironmentScope(environmentId, AuthWhatsAppReadScope);
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const dashboard = useEnvironmentQuery(
     session || sessionError
       ? serverEnvironment.projectDashboard(
@@ -381,30 +392,13 @@ function Dashboard({
   const taskList = useEnvironmentQuery(
     connected ? serverEnvironment.scheduledTasksLive({ environmentId, input: {} }) : null,
   );
-  const tasks = taskList.data?.tasks.filter((t) => t.projectId === projectId) ?? [];
-  const [expanded, setExpanded] = useState<ThreadId | null>(null);
-  const presented = presentedProjectDashboard(
-    shells,
-    environmentId,
-    projectId,
-    dashboard.data ?? null,
-  );
-  const previewThread = presented.data.threads.find(
-    (t) => t.source !== "bb" && t.threadId === expanded,
-  );
+  // `expanded` is only ever a non-BB thread of this project, checked when it is set.
   const previews = useEnvironmentQuery(
-    connected && previewThread
-      ? previewEnvironment.list({ environmentId, input: { threadId: previewThread.threadId } })
+    connected && expanded
+      ? previewEnvironment.list({ environmentId, input: { threadId: expanded } })
       : null,
   );
-  const tab = latestBrowserTab(
-    previews.data?.sessions.filter(
-      (t) => t.runtime === "server" && t.navStatus._tag === "Success",
-    ) ?? [],
-  );
   const title = project?.title ?? gt`Project dashboard`;
-  const client = matchProjectWhatsAppChat(title, chats.data ?? []);
-  const showWhatsApp = Boolean(connected && canReadWhatsApp && account.data);
   const glyph = resolveProjectIconGlyph(project?.projectIcon, title);
   const iconUrl = useAtomValue(
     project && !glyph
@@ -415,26 +409,36 @@ function Dashboard({
         })
       : noFavicon,
   );
-  const labels = projectDashboardLabels(m);
-  const projectKey = scopedProjectKey(scopeProjectRef(environmentId, projectId));
-  const [lastVisitedAt] = useState(() => beginMobileProjectVisit(projectKey));
-  const remoteReady = Boolean(dashboard.data) && !dashboard.error;
-  useFinishMobileProjectVisit(
-    projectKey,
-    remoteReady
-      ? newestSeenUpdatedAt(presented.data.threads.map((thread) => thread.updatedAt))
-      : null,
-  );
-  const canEditTopics =
-    useEnvironmentScope(environmentId, AuthOrchestrationOperateScope) && connected;
   const organizingTopics = useAtomValue(
     projectEnvironment.organizingTopics({ environmentId, projectId }),
   );
   const organizeTopics = useAtomCommand(projectEnvironment.organizeTopics, "organize topics");
   const setThreadTopic = useAtomCommand(projectEnvironment.setThreadTopic, "move thread topic");
   const renameTopic = useAtomCommand(projectEnvironment.renameTopic, "rename topic");
+  const presented = useMemo(
+    () => presentedProjectDashboard(shells, environmentId, projectId, dashboard.data ?? null),
+    [shells, environmentId, projectId, dashboard.data],
+  );
+  // Every hook runs above this line: React Compiler caches a derivation only when no hook
+  // call separates it from its later uses (docs/internals/10_web-ui.md).
+  const liveSettled = connected && dashboard.isSuccess && !dashboard.isPending;
+  const tasks = taskList.data?.tasks.filter((t) => t.projectId === projectId) ?? [];
+  const previewThread = expanded
+    ? presented.data.threads.find((t) => t.source !== "bb" && t.threadId === expanded)
+    : undefined;
+  const tab = latestBrowserTab(
+    previews.data?.sessions.filter(
+      (t) => t.runtime === "server" && t.navStatus._tag === "Success",
+    ) ?? [],
+  );
+  const client = matchProjectWhatsAppChat(title, chats.data ?? []);
+  const showWhatsApp = Boolean(connected && canReadWhatsApp && account.data);
+  const labels = projectDashboardLabels(m);
+  const canEditTopics = canOperate && connected;
   const status = connected ? null : gt`Disconnected`;
   const liveThreads = connected ? projectLiveThreads(shells, environmentId, projectId) : [];
+  // A topic change rewrites thread tags; read the dashboard again so no row keeps its old topic.
+  const refreshAfter = (pending: Promise<unknown>) => void pending.then(dashboard.refresh);
   const page: ProjectPage = {
     kind: "dashboard",
     iconDataUrl: iconUrl?.startsWith("data:image/") ? iconUrl : null,
@@ -462,7 +466,7 @@ function Dashboard({
         enabled: task.enabled,
         nextRunAt: task.nextRunAt,
       })),
-      taskStatus: taskList.error ?? (taskList.data && tasks.length === 0 ? labels.noTasks : null),
+      taskStatus: taskList.error,
     },
     ...(canEditTopics ? { topicActions: { organize: true, move: true, rename: true } } : {}),
     preview: previewThread
@@ -477,6 +481,10 @@ function Dashboard({
   };
   return (
     <>
+      <MobileProjectVisitRecorder
+        projectKey={projectKey}
+        seen={liveSettled ? presented.data.threads : null}
+      />
       <ProjectWebView
         title={title}
         page={page}
@@ -527,18 +535,23 @@ function Dashboard({
             case "moveThread":
             case "renameTopic":
               dispatchProjectTopicAction(action, canEditTopics, {
-                organize: () => {
-                  void organizeTopics({ environmentId, input: { projectId } });
-                },
+                organize: () =>
+                  refreshAfter(organizeTopics({ environmentId, input: { projectId } })),
                 move: (threadId, topic) => {
-                  void setThreadTopic({
-                    environmentId,
-                    input: { threadId: ThreadId.make(threadId), topic },
-                  });
+                  // The page hides Move on BB rows; a message naming one or a stranger is stale.
+                  const thread = presented.data.threads.find(
+                    (t) => t.source !== "bb" && t.threadId === threadId,
+                  );
+                  if (thread)
+                    refreshAfter(
+                      setThreadTopic({
+                        environmentId,
+                        input: { threadId: thread.threadId, topic },
+                      }),
+                    );
                 },
-                rename: (from, to) => {
-                  void renameTopic({ environmentId, input: { projectId, from, to } });
-                },
+                rename: (from, to) =>
+                  refreshAfter(renameTopic({ environmentId, input: { projectId, from, to } })),
               });
               break;
             case "task": {

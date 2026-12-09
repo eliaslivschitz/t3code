@@ -5576,27 +5576,27 @@
   "ad3347dced159180": "El intervalo diario va desde la primera instrucción hasta el último mensaje del día.",
   "65a94b5efa2def44": "Los periodos de actividad de varios hilos que se solapan se cuentan una sola vez por día.",
   "4d79859f17bd5845": "Una pausa de más de 30 minutos entre instrucciones inicia otra sesión. Se incluyen las respuestas cercanas en el tiempo.",
-  "aa287520b2dcf644": "Conversation",
+  "aa287520b2dcf644": "Conversación",
   "3d57efc5e941cd4b": "Hilos",
   "512c0fd8ae5f4b68": "Archivado",
-  "8e4718c779c60cce": "Settled",
+  "8e4718c779c60cce": "Resuelto",
   "3ed9c97f8d57c3ee": "Detalles del hilo",
   "7e0a7c804df9d394": "Aún no hay hilos.",
   "c269e209043238c5": "Mostrar más",
-  "4b4347a583a51a97": "Needs you",
-  "0ad4aee87aa4697a": "All",
-  "64caac5b7f93541e": "Open",
-  "113ad15c1b69b21a": "Done",
+  "4b4347a583a51a97": "Te necesitan",
+  "0ad4aee87aa4697a": "Todos",
+  "64caac5b7f93541e": "Abiertos",
+  "113ad15c1b69b21a": "Hechos",
   "f90f0350d232b28f": "Filtrar hilos",
-  "c347e6643bb67eae": "Usage loads in the background.",
+  "c347e6643bb67eae": "El uso se carga en segundo plano.",
   "3b6ebe5a82709b9b": "WhatsApp",
-  "b47627c5c97af468": "WhatsApp chats",
-  "48ac658eee08010e": "Project settings",
-  "33db9717f03232b4": "Unread",
-  "2d84f2abd5fe5225": "Plan ready",
-  "fc237d3746300004": "Guest messages waiting",
-  "babcd4b974e6ebd8": "Open pull request",
-  "20a54f22f3abdeb1": "Linked issue",
+  "b47627c5c97af468": "Chats de WhatsApp",
+  "48ac658eee08010e": "Ajustes del proyecto",
+  "33db9717f03232b4": "No leídos",
+  "2d84f2abd5fe5225": "Plan listo",
+  "fc237d3746300004": "Mensajes de invitados en espera",
+  "babcd4b974e6ebd8": "Pull request abierta",
+  "20a54f22f3abdeb1": "Issue vinculado",
   "9c538a6200a04c7b": "Organizar en temas",
   "0fc7d6bf50194d16": "Organizando temas…",
   "882f835011d46ec4": "Mover a un tema…",
@@ -5604,14 +5604,59 @@
   "03e4fbcef0214307": "Nombre del tema",
   "a2be1b2b273dc571": "Tema nuevo",
   "e86c47bd7e69f4b7": "Mover",
+  "b3f2dfb2df0c31d0": ["Mover a un tema… ", ["title"]],
+  "7f497684d621ec9c": ["Mover a ", ["topic"]],
+  "53ef7181b13b94e0": ["Renombrar el tema ", ["topic"]],
+  "dadbdd2f7ccd6fc0": ["Detalles del hilo · ", ["title"]],
   "579c59aa934610ac": "Renombrar",
   "744985ab3a0d1e4e": "Cancelar",
   "8c97d7fc6e82e14d": "Desde tu última visita",
   "5e4ce140e81e2139": "Terminados",
   "26ea1bc60a71e117": "Esperándote",
+  "931bae7ff30b5b69": "Actualizado",
   "6e2257b5734785b0": "Actualizado",
   "55fe75cd48007aed": "Temas",
   "447cd2be540e6bb4": "Todos los temas",
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hilo"],
+        "other": [["count"], " hilos"]
+      }
+    ]
+  ],
+  "eb61a3b5f74c6a29": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " te necesita"],
+        "other": [["count"], " te necesitan"]
+      }
+    ]
+  ],
+  "13957a109431f14f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " activo ahora"],
+        "other": [["count"], " activos ahora"]
+      }
+    ]
+  ],
+  "740e3a543e1188e9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " mensaje no leído"],
+        "other": [["count"], " mensajes no leídos"]
+      }
+    ]
+  ],
   "b6696b946a92478c": [["name"], " (configuración, al resolver)"],
   "28876a1af0f91aaf": [["name"], " (configuración)"],
   "88cabe9d3d76aa3c": [["name"], " (al resolver)"],
@@ -6763,16 +6808,6 @@
       {
         "one": [["count"], " requiere atención"],
         "other": [["count"], " requieren atención"]
-      }
-    ]
-  ],
-  "eb61a3b5f74c6a29": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " te necesita"],
-        "other": [["count"], " te necesitan"]
       }
     ]
   ],
@@ -7961,9 +7996,7 @@
   "c4955b010c0c6a0a": "Disconnected",
   "6fd0f498207bb2dc": "No hay vistas previas abiertas.",
   "f2587a60a650b7ba": "Abrir vista previa del navegador",
-  "93302dcd848d50d7": ["Unread ", ["count"]],
-  "4fe2e7eaec4b8f59": "Cargando tareas…",
-  "a856c8aadc52ce1a": "No hay tareas en este proyecto.",
+  "d0993caf7be3b76c": ["Usa una sola línea de hasta ", ["count"], " caracteres."],
   "f01e41a7616837cf": "Could not save MCP server settings.",
   "cbd886a9eb4918dc": "MCP URL",
   "d5a3446bf933a52e": "Clave de acceso",
@@ -10617,6 +10650,7 @@
   "a38658ac69f74ec8": "No se pudo actualizar la tarea",
   "6ae5ca29f022cd56": "No se pudo eliminar la tarea",
   "788414c42b1badd7": "Aún no hay tareas programadas.",
+  "a856c8aadc52ce1a": "No hay tareas en este proyecto.",
   "381a989d1c911bf6": ["Editar ", ["title"]],
   "fa68c8daf15dc314": [["schedule"], " · En pausa"],
   "c7679da7fa17d936": [["schedule"], " · ", ["nextRun"]],
@@ -13391,14 +13425,5 @@
   "729aee320c60dae6": "Ocultar todo",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Llamadas a herramientas en el chat",
-  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran.",
-  "b3f2dfb2df0c31d0": ["Mover a un tema… ", ["title"]],
-  "5b20d0d78009806a": ["Mover a ", ["topic"]],
-  "53ef7181b13b94e0": ["Renombrar el tema ", ["topic"]],
-  "dadbdd2f7ccd6fc0": ["Detalles del hilo · ", ["title"]],
-  "2c5a0d581b22ce16": ["Te necesita: ", ["count"]],
-  "a0db8dc7a01064de": ["Activos ahora: ", ["count"]],
-  "80c87b9d08e1690c": ["Hilos ", ["count"]],
-  "72881ced55361916": ["WhatsApp · No leídos ", ["count"]],
-  "931bae7ff30b5b69": "Actualizado"
+  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran."
 }

@@ -1,4 +1,4 @@
-import { Platform } from "react-native";
+import { Platform, type GestureResponderEvent } from "react-native";
 import { useResolveClassNames } from "uniwind";
 
 import { AppActivityIndicator } from "./AppActivityIndicator";
@@ -9,7 +9,9 @@ export function ListActionRow(
   props: ListRowContentProps & {
     readonly tone?: "default" | "danger";
     readonly loading?: boolean;
-    readonly onPress: () => void;
+    /** Defaults to `label`; pass one when `detail` or `meta` carry meaning a listener needs. */
+    readonly accessibilityLabel?: string;
+    readonly onPress: (event: GestureResponderEvent) => void;
   },
 ) {
   const rippleStyle = useResolveClassNames("bg-subtle-strong");
@@ -17,7 +19,7 @@ export function ListActionRow(
   return (
     <RowPressable
       accessibilityRole="button"
-      accessibilityLabel={props.label}
+      accessibilityLabel={props.accessibilityLabel ?? props.label}
       accessibilityHint={props.description}
       accessibilityState={{ disabled, busy: Boolean(props.loading) }}
       disabled={disabled}

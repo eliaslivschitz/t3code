@@ -5582,27 +5582,27 @@
   "ad3347dced159180": "O intervalo diário vai da primeira solicitação até a última mensagem do dia.",
   "65a94b5efa2def44": "Os períodos de atividade simultânea em vários tópicos são contados uma única vez por dia.",
   "4d79859f17bd5845": "Uma pausa superior a 30 minutos entre solicitações inicia outra sessão. Respostas próximas também são incluídas.",
-  "aa287520b2dcf644": "Conversation",
+  "aa287520b2dcf644": "Conversa",
   "3d57efc5e941cd4b": "Threads",
   "512c0fd8ae5f4b68": "Arquivado",
-  "8e4718c779c60cce": "Settled",
+  "8e4718c779c60cce": "Resolvido",
   "3ed9c97f8d57c3ee": "Detalhes da thread",
   "7e0a7c804df9d394": "Ainda não há tópicos.",
   "c269e209043238c5": "Mostrar mais",
-  "4b4347a583a51a97": "Needs you",
-  "0ad4aee87aa4697a": "All",
-  "64caac5b7f93541e": "Open",
-  "113ad15c1b69b21a": "Done",
-  "f90f0350d232b28f": "Filter threads",
-  "c347e6643bb67eae": "Usage loads in the background.",
+  "4b4347a583a51a97": "Precisam de você",
+  "0ad4aee87aa4697a": "Todos",
+  "64caac5b7f93541e": "Abertos",
+  "113ad15c1b69b21a": "Concluídos",
+  "f90f0350d232b28f": "Filtrar threads",
+  "c347e6643bb67eae": "O uso é carregado em segundo plano.",
   "3b6ebe5a82709b9b": "WhatsApp",
-  "b47627c5c97af468": "WhatsApp chats",
+  "b47627c5c97af468": "Conversas do WhatsApp",
   "48ac658eee08010e": "Configurações do projeto",
-  "33db9717f03232b4": "Unread",
-  "2d84f2abd5fe5225": "Plan ready",
-  "fc237d3746300004": "Guest messages waiting",
-  "babcd4b974e6ebd8": "Open pull request",
-  "20a54f22f3abdeb1": "Linked issue",
+  "33db9717f03232b4": "Não lidas",
+  "2d84f2abd5fe5225": "Plano pronto",
+  "fc237d3746300004": "Mensagens de convidados aguardando",
+  "babcd4b974e6ebd8": "Pull request aberto",
+  "20a54f22f3abdeb1": "Issue vinculada",
   "9c538a6200a04c7b": "Organizar em tópicos",
   "0fc7d6bf50194d16": "Organizando tópicos…",
   "882f835011d46ec4": "Mover para o tópico…",
@@ -5610,14 +5610,59 @@
   "03e4fbcef0214307": "Nome do tópico",
   "a2be1b2b273dc571": "Novo tópico",
   "e86c47bd7e69f4b7": "Mover",
+  "b3f2dfb2df0c31d0": ["Mover para o tópico… ", ["title"]],
+  "7f497684d621ec9c": ["Mover para ", ["topic"]],
+  "53ef7181b13b94e0": ["Renomear o tópico ", ["topic"]],
+  "dadbdd2f7ccd6fc0": ["Detalhes da thread · ", ["title"]],
   "579c59aa934610ac": "Renomear",
   "744985ab3a0d1e4e": "Cancelar",
   "8c97d7fc6e82e14d": "Desde sua última visita",
   "5e4ce140e81e2139": "Concluídos",
   "26ea1bc60a71e117": "Esperando você",
+  "931bae7ff30b5b69": "Atualizado",
   "6e2257b5734785b0": "Atualizado",
   "55fe75cd48007aed": "Tópicos",
   "447cd2be540e6bb4": "Todos os tópicos",
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ]
+  ],
+  "eb61a3b5f74c6a29": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " precisa de você"],
+        "other": [["count"], " precisam de você"]
+      }
+    ]
+  ],
+  "13957a109431f14f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ativo agora"],
+        "other": [["count"], " ativos agora"]
+      }
+    ]
+  ],
+  "740e3a543e1188e9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " mensagem não lida"],
+        "other": [["count"], " mensagens não lidas"]
+      }
+    ]
+  ],
   "b6696b946a92478c": [["name"], " (setup, ao concluir)"],
   "28876a1af0f91aaf": [["name"], " (setup)"],
   "88cabe9d3d76aa3c": [["name"], " (ao concluir)"],
@@ -22844,14 +22889,5 @@
   "8a7fde7c3ead39fc": "Guia de revisão pronto",
   "6d7f7e9d1c304fbf": "O guia de revisão falhou",
   "3c0251c48f1b09b1": "Abrir guia",
-  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
-  "b3f2dfb2df0c31d0": ["Mover para o tópico… ", ["title"]],
-  "5b20d0d78009806a": ["Mover para ", ["topic"]],
-  "53ef7181b13b94e0": ["Renomear o tópico ", ["topic"]],
-  "dadbdd2f7ccd6fc0": ["Detalhes da thread · ", ["title"]],
-  "2c5a0d581b22ce16": ["Precisa de você: ", ["count"]],
-  "a0db8dc7a01064de": ["Ativos agora: ", ["count"]],
-  "80c87b9d08e1690c": ["Threads ", ["count"]],
-  "72881ced55361916": ["WhatsApp · Não lidas ", ["count"]],
-  "931bae7ff30b5b69": "Atualizado"
+  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão"
 }

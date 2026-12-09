@@ -3,8 +3,10 @@ import {
   ProjectDashboardDom,
   ProjectDirectoryDom,
   ProjectDirectoryBoard,
+  useCoarseNow,
   type DomLink,
 } from "@t3tools/project-dashboard-dom";
+import type { ComponentProps } from "react";
 import "@t3tools/project-dashboard-dom/style.css";
 import type { ProjectDashboard } from "@t3tools/contracts";
 import type { ProjectPageAction, ProjectPageState } from "./project-page-bridge";
@@ -21,6 +23,15 @@ function send(action: ProjectPageAction) {
   ).ReactNativeWebView;
   // oxlint-disable-next-line unicorn/require-post-message-target-origin -- React Native's WebView bridge accepts only the message body.
   bridge?.postMessage(JSON.stringify(action));
+}
+
+function ProjectPicker(props: Omit<ComponentProps<typeof ProjectDirectoryBoard>, "now">) {
+  const now = useCoarseNow();
+  return (
+    <div className="t3-projects pd-directory">
+      <ProjectDirectoryBoard {...props} now={now} />
+    </div>
+  );
 }
 
 const link: DomLink = (target, children, className) => (
@@ -40,27 +51,25 @@ window.updateProjectPage = ({ page, theme, fontSize, locale, bottomInset }, data
   for (const [name, value] of Object.entries(theme.variables))
     element.style.setProperty(name, value);
   if (page.kind === "directory") {
-    root.render(<ProjectDirectoryDom {...page.content} renderLink={link} />);
+    root.render(<ProjectDirectoryDom {...page.content} locale={locale} renderLink={link} />);
     return;
   }
   if (page.kind === "picker") {
     root.render(
-      <div className="t3-projects pd-directory">
-        <ProjectDirectoryBoard
-          {...page.content}
-          locale={locale}
-          renderLink={(target, children, className) => (
-            <button
-              type="button"
-              className={className}
-              disabled={page.disabled}
-              onClick={() => send(target)}
-            >
-              {children}
-            </button>
-          )}
-        />
-      </div>,
+      <ProjectPicker
+        {...page.content}
+        locale={locale}
+        renderLink={(target, children, className) => (
+          <button
+            type="button"
+            className={className}
+            disabled={page.disabled}
+            onClick={() => send(target)}
+          >
+            {children}
+          </button>
+        )}
+      />,
     );
     return;
   }

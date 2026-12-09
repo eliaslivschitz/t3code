@@ -5637,27 +5637,27 @@
   "ad3347dced159180": "Die Tagesspanne reicht jeden Tag von der ersten Eingabe bis zur letzten Nachricht.",
   "65a94b5efa2def44": "Überlappende Aktivitätszeiten mehrerer Threads werden pro Tag nur einmal gezählt.",
   "4d79859f17bd5845": "Nach mehr als 30 Minuten zwischen Eingaben beginnt eine neue Sitzung. Zeitnahe Antworten zählen mit.",
-  "aa287520b2dcf644": "Conversation",
+  "aa287520b2dcf644": "Unterhaltung",
   "3d57efc5e941cd4b": "Threads",
   "512c0fd8ae5f4b68": "Archiviert",
-  "8e4718c779c60cce": "Settled",
+  "8e4718c779c60cce": "Erledigt",
   "3ed9c97f8d57c3ee": "Thread-Details",
   "7e0a7c804df9d394": "Noch keine Threads.",
   "c269e209043238c5": "Mehr anzeigen",
-  "4b4347a583a51a97": "Needs you",
-  "0ad4aee87aa4697a": "All",
-  "64caac5b7f93541e": "Open",
-  "113ad15c1b69b21a": "Done",
-  "f90f0350d232b28f": "Filter threads",
-  "c347e6643bb67eae": "Usage loads in the background.",
+  "4b4347a583a51a97": "Braucht dich",
+  "0ad4aee87aa4697a": "Alle",
+  "64caac5b7f93541e": "Offen",
+  "113ad15c1b69b21a": "Fertig",
+  "f90f0350d232b28f": "Threads filtern",
+  "c347e6643bb67eae": "Die Nutzung wird im Hintergrund geladen.",
   "3b6ebe5a82709b9b": "WhatsApp",
-  "b47627c5c97af468": "WhatsApp chats",
+  "b47627c5c97af468": "WhatsApp-Chats",
   "48ac658eee08010e": "Projekteinstellungen",
-  "33db9717f03232b4": "Unread",
-  "2d84f2abd5fe5225": "Plan ready",
-  "fc237d3746300004": "Guest messages waiting",
-  "babcd4b974e6ebd8": "Open pull request",
-  "20a54f22f3abdeb1": "Linked issue",
+  "33db9717f03232b4": "Ungelesen",
+  "2d84f2abd5fe5225": "Plan bereit",
+  "fc237d3746300004": "Gastnachrichten warten",
+  "babcd4b974e6ebd8": "Offener Pull Request",
+  "20a54f22f3abdeb1": "Verknüpftes Issue",
   "9c538a6200a04c7b": "In Themen ordnen",
   "0fc7d6bf50194d16": "Themen werden geordnet…",
   "882f835011d46ec4": "In Thema verschieben…",
@@ -5665,14 +5665,59 @@
   "03e4fbcef0214307": "Themenname",
   "a2be1b2b273dc571": "Neues Thema",
   "e86c47bd7e69f4b7": "Verschieben",
+  "b3f2dfb2df0c31d0": ["In Thema verschieben… ", ["title"]],
+  "7f497684d621ec9c": ["Nach ", ["topic"], " verschieben"],
+  "53ef7181b13b94e0": ["Thema ", ["topic"], " umbenennen"],
+  "dadbdd2f7ccd6fc0": ["Threaddetails · ", ["title"]],
   "579c59aa934610ac": "Umbenennen",
   "744985ab3a0d1e4e": "Abbrechen",
   "8c97d7fc6e82e14d": "Seit deinem letzten Besuch",
   "5e4ce140e81e2139": "Erledigt",
   "26ea1bc60a71e117": "Wartet auf dich",
+  "931bae7ff30b5b69": "Aktualisiert",
   "6e2257b5734785b0": "Aktualisiert",
   "55fe75cd48007aed": "Themen",
   "447cd2be540e6bb4": "Alle Themen",
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread"],
+        "other": [["count"], " Threads"]
+      }
+    ]
+  ],
+  "eb61a3b5f74c6a29": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " braucht dich"],
+        "other": [["count"], " brauchen dich"]
+      }
+    ]
+  ],
+  "13957a109431f14f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " jetzt aktiv"],
+        "other": [["count"], " jetzt aktiv"]
+      }
+    ]
+  ],
+  "740e3a543e1188e9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ungelesene Nachricht"],
+        "other": [["count"], " ungelesene Nachrichten"]
+      }
+    ]
+  ],
   "b6696b946a92478c": [["name"], " (Setup, beim Erledigen)"],
   "28876a1af0f91aaf": [["name"], " (Setup)"],
   "88cabe9d3d76aa3c": [["name"], " (beim Erledigen)"],
@@ -22898,14 +22943,5 @@
   "8a7fde7c3ead39fc": "Review-Leitfaden bereit",
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",
-  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
-  "b3f2dfb2df0c31d0": ["In Thema verschieben… ", ["title"]],
-  "5b20d0d78009806a": ["Nach ", ["topic"], " verschieben"],
-  "53ef7181b13b94e0": ["Thema ", ["topic"], " umbenennen"],
-  "dadbdd2f7ccd6fc0": ["Threaddetails · ", ["title"]],
-  "2c5a0d581b22ce16": ["Braucht dich: ", ["count"]],
-  "a0db8dc7a01064de": ["Gerade aktiv: ", ["count"]],
-  "80c87b9d08e1690c": ["Threads ", ["count"]],
-  "72881ced55361916": ["WhatsApp · Ungelesen ", ["count"]],
-  "931bae7ff30b5b69": "Aktualisiert"
+  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden"
 }

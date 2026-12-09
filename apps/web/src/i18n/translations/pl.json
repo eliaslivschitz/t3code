@@ -6271,27 +6271,27 @@
   "ad3347dced159180": "Dzienny przedział obejmuje czas od pierwszego polecenia do ostatniej wiadomości każdego dnia.",
   "65a94b5efa2def44": "Nakładające się okresy aktywności wątków z danego dnia są liczone tylko raz.",
   "4d79859f17bd5845": "Przerwa ponad 30 minut między poleceniami rozpoczyna nową sesję. Wliczane są odpowiedzi udzielone w zbliżonym czasie.",
-  "aa287520b2dcf644": "Conversation",
+  "aa287520b2dcf644": "Rozmowa",
   "3d57efc5e941cd4b": "Wątki",
   "512c0fd8ae5f4b68": "Zarchiwizowano",
-  "8e4718c779c60cce": "Settled",
+  "8e4718c779c60cce": "Rozwiązane",
   "3ed9c97f8d57c3ee": "Szczegóły wątku",
   "7e0a7c804df9d394": "Brak wątków.",
   "c269e209043238c5": "Pokaż więcej",
-  "4b4347a583a51a97": "Needs you",
-  "0ad4aee87aa4697a": "All",
-  "64caac5b7f93541e": "Open",
-  "113ad15c1b69b21a": "Done",
-  "f90f0350d232b28f": "Filter threads",
-  "c347e6643bb67eae": "Usage loads in the background.",
+  "4b4347a583a51a97": "Potrzebuje Ciebie",
+  "0ad4aee87aa4697a": "Wszystkie",
+  "64caac5b7f93541e": "Otwarte",
+  "113ad15c1b69b21a": "Gotowe",
+  "f90f0350d232b28f": "Filtruj wątki",
+  "c347e6643bb67eae": "Użycie wczytuje się w tle.",
   "3b6ebe5a82709b9b": "WhatsApp",
-  "b47627c5c97af468": "WhatsApp chats",
+  "b47627c5c97af468": "Czaty WhatsApp",
   "48ac658eee08010e": "Ustawienia projektu",
-  "33db9717f03232b4": "Unread",
-  "2d84f2abd5fe5225": "Plan ready",
-  "fc237d3746300004": "Guest messages waiting",
-  "babcd4b974e6ebd8": "Open pull request",
-  "20a54f22f3abdeb1": "Linked issue",
+  "33db9717f03232b4": "Nieprzeczytane",
+  "2d84f2abd5fe5225": "Plan gotowy",
+  "fc237d3746300004": "Wiadomości gości czekają",
+  "babcd4b974e6ebd8": "Otwarty pull request",
+  "20a54f22f3abdeb1": "Powiązane zgłoszenie",
   "9c538a6200a04c7b": "Uporządkuj w tematy",
   "0fc7d6bf50194d16": "Porządkowanie tematów…",
   "882f835011d46ec4": "Przenieś do tematu…",
@@ -6299,14 +6299,67 @@
   "03e4fbcef0214307": "Nazwa tematu",
   "a2be1b2b273dc571": "Nowy temat",
   "e86c47bd7e69f4b7": "Przenieś",
+  "b3f2dfb2df0c31d0": ["Przenieś do tematu… ", ["title"]],
+  "7f497684d621ec9c": ["Przenieś do ", ["topic"]],
+  "53ef7181b13b94e0": ["Zmień nazwę tematu ", ["topic"]],
+  "dadbdd2f7ccd6fc0": ["Szczegóły wątku · ", ["title"]],
   "579c59aa934610ac": "Zmień nazwę",
   "744985ab3a0d1e4e": "Anuluj",
   "8c97d7fc6e82e14d": "Od ostatniej wizyty",
   "5e4ce140e81e2139": "Zakończone",
   "26ea1bc60a71e117": "Czeka na ciebie",
+  "931bae7ff30b5b69": "Zaktualizowano",
   "6e2257b5734785b0": "Zaktualizowano",
   "55fe75cd48007aed": "Tematy",
   "447cd2be540e6bb4": "Wszystkie tematy",
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " wątki"],
+        "many": [["count"], " wątków"],
+        "one": [["count"], " wątek"],
+        "other": [["count"], " wątku"]
+      }
+    ]
+  ],
+  "eb61a3b5f74c6a29": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " potrzebują Ciebie"],
+        "many": [["count"], " potrzebuje Ciebie"],
+        "one": [["count"], " potrzebuje Ciebie"],
+        "other": [["count"], " potrzebuje Ciebie"]
+      }
+    ]
+  ],
+  "13957a109431f14f": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " aktywne teraz"],
+        "many": [["count"], " aktywnych teraz"],
+        "one": [["count"], " aktywny teraz"],
+        "other": [["count"], " aktywnych teraz"]
+      }
+    ]
+  ],
+  "740e3a543e1188e9": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " nieprzeczytane wiadomości"],
+        "many": [["count"], " nieprzeczytanych wiadomości"],
+        "one": [["count"], " nieprzeczytana wiadomość"],
+        "other": [["count"], " nieprzeczytanej wiadomości"]
+      }
+    ]
+  ],
   "b6696b946a92478c": [["name"], " (konfiguracja, po zakończeniu)"],
   "28876a1af0f91aaf": [["name"], " (konfiguracja)"],
   "88cabe9d3d76aa3c": [["name"], " (po zakończeniu)"],
@@ -24445,14 +24498,5 @@
   "8a7fde7c3ead39fc": "Przewodnik przeglądu gotowy",
   "6d7f7e9d1c304fbf": "Przewodnik przeglądu nie powiódł się",
   "3c0251c48f1b09b1": "Otwórz przewodnik",
-  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
-  "b3f2dfb2df0c31d0": ["Przenieś do tematu… ", ["title"]],
-  "5b20d0d78009806a": ["Przenieś do ", ["topic"]],
-  "53ef7181b13b94e0": ["Zmień nazwę tematu ", ["topic"]],
-  "dadbdd2f7ccd6fc0": ["Szczegóły wątku · ", ["title"]],
-  "2c5a0d581b22ce16": ["Wymaga ciebie: ", ["count"]],
-  "a0db8dc7a01064de": ["Aktywne teraz: ", ["count"]],
-  "80c87b9d08e1690c": ["Wątki ", ["count"]],
-  "72881ced55361916": ["WhatsApp · Nieprzeczytane ", ["count"]],
-  "931bae7ff30b5b69": "Zaktualizowano"
+  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu"
 }

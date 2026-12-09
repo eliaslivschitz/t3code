@@ -1144,6 +1144,11 @@
 .pd-topic + .pd-topic {
   margin-block-start: 1.15rem;
 }
+.pd-topic-editor {
+  display: grid;
+  gap: 0.4rem;
+  min-width: 0;
+}
 .pd-topic-head {
   display: flex;
   flex-wrap: wrap;

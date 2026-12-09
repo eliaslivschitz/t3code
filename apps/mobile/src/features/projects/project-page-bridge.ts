@@ -6,6 +6,7 @@ import type {
   ProjectDashboardTarget,
 } from "@t3tools/project-dashboard-dom";
 import type { HtmlRenderTheme } from "@t3tools/shared/htmlRender";
+import { threadTopicInput } from "@t3tools/shared/projectDashboardCopy";
 
 type Directory = ComponentProps<typeof ProjectDirectoryDom>;
 type Dashboard = ComponentProps<typeof ProjectDashboardDom>;
@@ -143,20 +144,21 @@ export function parseProjectPageAction(raw: string): ProjectPageAction | null {
         : null;
     case "organizeTopics":
       return { kind: "organizeTopics" };
-    case "moveThread":
-      return "threadId" in message &&
-        typeof message.threadId === "string" &&
-        "topic" in message &&
-        (message.topic === null || typeof message.topic === "string")
-        ? { kind: "moveThread", threadId: message.threadId, topic: message.topic }
-        : null;
-    case "renameTopic":
-      return "from" in message &&
-        typeof message.from === "string" &&
-        "to" in message &&
-        typeof message.to === "string"
-        ? { kind: "renameTopic", from: message.from, to: message.to }
-        : null;
+    // The page is untrusted input: topic names must be ones the server would accept.
+    case "moveThread": {
+      if (!("threadId" in message) || typeof message.threadId !== "string" || !message.threadId)
+        return null;
+      if (!("topic" in message)) return null;
+      if (message.topic === null)
+        return { kind: "moveThread", threadId: message.threadId, topic: null };
+      const topic = threadTopicInput(message.topic);
+      return topic ? { kind: "moveThread", threadId: message.threadId, topic } : null;
+    }
+    case "renameTopic": {
+      const from = "from" in message ? threadTopicInput(message.from) : null;
+      const to = "to" in message ? threadTopicInput(message.to) : null;
+      return from && to ? { kind: "renameTopic", from, to } : null;
+    }
     default:
       return null;
   }

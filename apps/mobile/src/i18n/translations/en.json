@@ -5505,14 +5505,59 @@
   "03e4fbcef0214307": "Topic name",
   "a2be1b2b273dc571": "New topic",
   "e86c47bd7e69f4b7": "Move",
+  "b3f2dfb2df0c31d0": ["Move to topic… ", ["title"]],
+  "7f497684d621ec9c": ["Move to ", ["topic"]],
+  "53ef7181b13b94e0": ["Rename topic ", ["topic"]],
+  "dadbdd2f7ccd6fc0": ["Thread details · ", ["title"]],
   "579c59aa934610ac": "Rename",
   "744985ab3a0d1e4e": "Cancel",
   "8c97d7fc6e82e14d": "Since your last visit",
   "5e4ce140e81e2139": "Finished",
   "26ea1bc60a71e117": "Waiting on you",
+  "931bae7ff30b5b69": "Updated",
   "6e2257b5734785b0": "Updated",
   "55fe75cd48007aed": "Topics",
   "447cd2be540e6bb4": "All topics",
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ]
+  ],
+  "eb61a3b5f74c6a29": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " needs you"],
+        "other": [["count"], " need you"]
+      }
+    ]
+  ],
+  "13957a109431f14f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " active now"],
+        "other": [["count"], " active now"]
+      }
+    ]
+  ],
+  "740e3a543e1188e9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " unread message"],
+        "other": [["count"], " unread messages"]
+      }
+    ]
+  ],
   "b6696b946a92478c": [["name"], " (setup, on settle)"],
   "28876a1af0f91aaf": [["name"], " (setup)"],
   "88cabe9d3d76aa3c": [["name"], " (on settle)"],
@@ -6631,16 +6676,6 @@
       {
         "one": [["count"], " needs attention"],
         "other": [["count"], " need attention"]
-      }
-    ]
-  ],
-  "eb61a3b5f74c6a29": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " needs you"],
-        "other": [["count"], " need you"]
       }
     ]
   ],
@@ -7807,9 +7842,7 @@
   "c4955b010c0c6a0a": "Disconnected",
   "6fd0f498207bb2dc": "No open browser preview.",
   "f2587a60a650b7ba": "Open browser preview",
-  "93302dcd848d50d7": ["Unread ", ["count"]],
-  "4fe2e7eaec4b8f59": "Loading tasks…",
-  "a856c8aadc52ce1a": "No tasks in this project.",
+  "d0993caf7be3b76c": ["Use one line of up to ", ["count"], " characters."],
   "f01e41a7616837cf": "Could not save MCP server settings.",
   "cbd886a9eb4918dc": "MCP URL",
   "d5a3446bf933a52e": "Access key",
@@ -10435,6 +10468,7 @@
   "a38658ac69f74ec8": "Could not update task",
   "6ae5ca29f022cd56": "Could not delete task",
   "788414c42b1badd7": "No scheduled tasks yet.",
+  "a856c8aadc52ce1a": "No tasks in this project.",
   "381a989d1c911bf6": ["Edit ", ["title"]],
   "fa68c8daf15dc314": [["schedule"], " · Paused"],
   "c7679da7fa17d936": [["schedule"], " · ", ["nextRun"]],
@@ -13193,14 +13227,5 @@
   "729aee320c60dae6": "Hide all",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Tool calls in chat",
-  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
-  "b3f2dfb2df0c31d0": ["Move to topic… ", ["title"]],
-  "5b20d0d78009806a": ["Move ", ["topic"]],
-  "53ef7181b13b94e0": ["Rename topic ", ["topic"]],
-  "dadbdd2f7ccd6fc0": ["Thread details · ", ["title"]],
-  "2c5a0d581b22ce16": ["Needs you ", ["count"]],
-  "a0db8dc7a01064de": ["Active now ", ["count"]],
-  "80c87b9d08e1690c": ["Threads ", ["count"]],
-  "72881ced55361916": ["WhatsApp · Unread ", ["count"]],
-  "931bae7ff30b5b69": "Updated"
+  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show."
 }

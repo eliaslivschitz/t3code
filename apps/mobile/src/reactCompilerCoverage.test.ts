@@ -201,6 +201,19 @@ describe("React Compiler coverage", () => {
     ).toEqual([true]);
   });
 
+  // An uncached dashboard rebuilt every row on each render; on Android that also failed the
+  // WebView's data check and sent the whole dashboard over the bridge again.
+  it("caches the project dashboard derivations", () => {
+    const android = "src/features/projects/ProjectDashboardScreen.android.tsx";
+    const ios = "src/features/projects/ProjectDashboardScreen.tsx";
+    expect(compilerCachedCalls(android, "presentedProjectDashboard")).toEqual([true]);
+    expect(compilerCachedCalls(android, "projectDashboardLabels")).toEqual([true, true, true]);
+    expect(compilerCachedCalls(ios, "presentedProjectDashboard")).toEqual([true]);
+    expect(compilerCachedCalls(ios, "presentTopicBrowser")).toEqual([true]);
+    expect(compilerCachedCalls(ios, "projectDashboardLabels")).toEqual([true, true]);
+    expect(compilerCachedCalls(ios, "threadsSinceVisit")).toEqual([true]);
+  });
+
   it("lists only files that exist", () => {
     expect(Object.keys(KNOWN_BAILOUTS).filter((file) => !sourceFiles.includes(file))).toEqual([]);
   });
