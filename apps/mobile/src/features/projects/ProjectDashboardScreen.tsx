@@ -524,8 +524,9 @@ function Dashboard({
   const now = useMinuteNow();
   const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
   const { environments } = useWorkspaceState();
-  const environment = environments.find((entry) => entry.environmentId === environmentId);
-  const connected = environment?.connectionState === "connected";
+  const connected =
+    environments.find((environment) => environment.environmentId === environmentId)
+      ?.connectionState === "connected";
   const { data: session, hasError: sessionError } = useEnvironmentSessionState(environmentId);
   const canReadWhatsApp = useEnvironmentScope(environmentId, AuthWhatsAppReadScope);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
@@ -621,6 +622,9 @@ function Dashboard({
   const counts = projectCountLabels(m);
   const relative = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
   const canEditTopics = canOperate && connected;
+  const environmentLabel =
+    environments.find((environment) => environment.environmentId === environmentId)
+      ?.environmentLabel ?? environmentId;
   const tasks = taskList.data?.tasks.filter((t) => t.projectId === projectId);
   const client = matchProjectWhatsAppChat(title, chats.data ?? []);
   const showWhatsApp = Boolean(client || (canReadWhatsApp && account.data));
@@ -631,7 +635,7 @@ function Dashboard({
   const openTask = (task: NonNullable<typeof tasks>[number]) => {
     startScheduledTaskEditor({
       environmentId,
-      environmentLabel: environment?.environmentLabel ?? environmentId,
+      environmentLabel,
       draft: editDraft(task),
     });
     navigation.dispatch(StackActions.push("SettingsScheduledTaskEdit"));
