@@ -2,6 +2,7 @@ import {
   ArrowLeftIcon,
   ArrowRightIcon,
   ChartNoAxesColumnIcon,
+  CircleDotIcon,
   FoldersIcon,
   LayoutGridIcon,
   ListTodoIcon,
@@ -290,6 +291,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     closeMobileSidebar();
     void navigate({ to: "/whatsapp" });
   };
+  const handleBeadsClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/settings/beads" });
+  };
 
   return (
     <SidebarMenu className="flex-row items-center">
@@ -313,6 +318,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             <MenuItem onClick={handleProjectsClick}>
               <FoldersIcon />
               <T>Projects</T>
+            </MenuItem>
+            <MenuItem onClick={handleBeadsClick}>
+              <CircleDotIcon />
+              <T>Beads</T>
             </MenuItem>
             <MenuItem onClick={handleUsageClick}>
               <ChartNoAxesColumnIcon />

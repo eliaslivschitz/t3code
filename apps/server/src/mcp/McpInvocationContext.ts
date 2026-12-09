@@ -166,6 +166,8 @@ export interface McpInvocationScope {
   readonly continuityMemory?: boolean;
   /** True while the active Decision Engine has a configured key; `/mcp` reads it per request. */
   readonly decisionEngine?: boolean;
+  /** True while Beads is on here; `/mcp` reads it per request. Unset is off. */
+  readonly beads?: boolean;
   /**
    * The origin this `/mcp` request reached, e.g. a T3 Connect tunnel. Hosted clients cannot
    * see the URL they were configured with, so links they must fetch carry it. Unset in-process.
@@ -279,6 +281,13 @@ export const hiddenWhileContinuityMemoryOff = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope !== undefined && scope.client === undefined && scope.continuityMemory === true;
+};
+
+/** `McpSchema.EnabledWhen` for Beads tools: threads only, while Beads is on. */
+export const hiddenWhileBeadsOff = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope !== undefined && scope.client === undefined && scope.beads === true;
 };
 
 /** `McpSchema.EnabledWhen` for `t3_decide`, hidden while the active engine has no key. */

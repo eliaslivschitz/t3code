@@ -121,6 +121,7 @@ import {
 } from "./features/settings/SettingsMcpServersRouteScreen";
 import { SettingsAuthRouteScreen } from "./features/settings/SettingsAuthRouteScreen";
 import { SettingsMemoryRouteScreen } from "./features/settings/SettingsMemoryRouteScreen";
+import { SettingsBeadsRouteScreen } from "./features/settings/SettingsBeadsRouteScreen";
 import { SettingsMemoryService } from "./features/settings/SettingsMemoryService";
 import { SettingsEnvironmentDetailRouteScreen } from "./features/settings/SettingsEnvironmentDetailRouteScreen";
 import {
@@ -193,6 +194,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsEnvironments: msg("Environments"),
   SettingsMemory: msg("Memory"),
   SettingsMemoryService: msg("Memory"),
+  SettingsBeads: msg("Beads"),
   SettingsEnvironmentDetail: msg("Environment"),
   SettingsEnvironmentNewThreads: msg("Threads"),
   SettingsEnvironmentSourceControl: msg("Source control & issues"),
@@ -285,6 +287,11 @@ const SETTINGS_SCREENS = {
   SettingsMemory: createNativeStackScreen({
     screen: SettingsMemoryRouteScreen,
     linking: "settings/memory",
+    options: settingsPage(),
+  }),
+  SettingsBeads: createNativeStackScreen({
+    screen: SettingsBeadsRouteScreen,
+    linking: "settings/beads",
     options: settingsPage(),
   }),
   SettingsMemoryService: createNativeStackScreen({

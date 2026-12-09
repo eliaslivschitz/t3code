@@ -3,6 +3,7 @@ import { useSelectedThreadGitActions } from "../../state/use-selected-thread-git
 import { useSelectedThreadGitState } from "../../state/use-selected-thread-git-state";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { vcsEnvironment } from "../../state/vcs";
+import { useThreadBeadsMenu } from "../beads/useThreadBeadsMenu";
 import { useThreadGitMenuDefinition } from "../threads/ThreadGitControls";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { ReviewSectionItem } from "./reviewModel";
@@ -51,10 +52,16 @@ export function useReviewHeaderPresentation(props: {
     onPull: gitActions.onPullSelectedThreadBranch,
     onRunAction: gitActions.onRunSelectedThreadGitAction,
   });
+  const available = gitMenuAvailable ? gitMenu : null;
+  const beadsMenu = useThreadBeadsMenu({
+    environmentId: props.environmentId,
+    projectId: gitMenuAvailable ? selectedThread.projectId : null,
+    gitMenu: available,
+  });
   return {
     title: props.title,
     subtitle: props.subtitle,
     menuIcon: "ellipsis",
-    gitMenu: gitMenuAvailable ? gitMenu : null,
+    gitMenu: beadsMenu ?? available,
   };
 }

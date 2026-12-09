@@ -88,6 +88,8 @@ import * as OnDemandMcpHandlers from "./toolkits/onDemandMcp/handlers.ts";
 import { ContinuityMemoryToolkit } from "./toolkits/memory/tools.ts";
 import * as ContinuityMemoryHandlers from "./toolkits/memory/handlers.ts";
 import { DecisionToolkit } from "./toolkits/decision/tools.ts";
+import { BeadsToolkit } from "./toolkits/beads/tools.ts";
+import * as BeadsHandlers from "./toolkits/beads/handlers.ts";
 import * as DecisionHandlers from "./toolkits/decision/handlers.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
@@ -331,6 +333,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
         workflows: settings.workflowsEnabled,
         continuityMemory: settings.enableContinuityMemory,
         decisionEngine: typeof activeKey !== "string" || activeKey.length > 0,
+        beads: settings.beads.enabled,
       };
     }),
     Effect.orElseSucceed(() => ({
@@ -339,6 +342,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       workflows: false,
       continuityMemory: false,
       decisionEngine: false,
+      beads: false,
     })),
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
@@ -414,8 +418,14 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const asked = withModeLimit(withSenderThread(invocation, request), request);
     if (asked === undefined) return invalidModeLimit;
     const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
-    const { linkedEnvironments, agentFeedback, workflows, continuityMemory, decisionEngine } =
-      yield* settingsFlags;
+    const {
+      linkedEnvironments,
+      agentFeedback,
+      workflows,
+      continuityMemory,
+      decisionEngine,
+      beads,
+    } = yield* settingsFlags;
     if (limited.client?.linked === true && !linkedEnvironments) return linkedEnvironmentsOff;
     const origin = Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
     // A hung forge CLI must not hold the request past the client's connect timeout, and an
@@ -437,6 +447,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       workflows,
       continuityMemory,
       decisionEngine,
+      beads,
       origin,
       ...(forge === undefined ? {} : { forge }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
@@ -1594,6 +1605,7 @@ const layerContinuityMemoryToolkit = toolkitRegistration(
   ContinuityMemoryHandlers.layer,
 );
 const layerDecisionToolkit = toolkitRegistration(DecisionToolkit, DecisionHandlers.layer);
+const layerBeadsToolkit = toolkitRegistration(BeadsToolkit, BeadsHandlers.layer);
 
 const layerThemeToolkit = toolkitRegistration(ThemeToolkit, ThemeHandlers.layer).pipe(
   Layer.provide(ThreadCommandExecutor.layer),
@@ -1687,6 +1699,7 @@ export const layerTools = Layer.mergeAll(
   layerOnDemandMcpToolkit,
   layerContinuityMemoryToolkit,
   layerDecisionToolkit,
+  layerBeadsToolkit,
   layerThemeToolkit,
   layerAndroidToolkit,
   layerPreviewControlsRegistration,

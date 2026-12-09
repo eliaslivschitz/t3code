@@ -327,6 +327,7 @@ function useSettingsIndexSections(): SettingsListSection[] {
       rows: [
         serverPage("SettingsProviderAccounts", "person.crop.circle", gt`Providers`),
         serverPage("SettingsMemory", "brain", gt`Memory`),
+        serverPage("SettingsBeads", "circle.inset.filled", gt`Beads`),
         serverPage("SettingsMcpServers", "wrench.and.screwdriver", gt`MCP servers`),
         serverPage("SettingsMagicComposer", "bolt.circle", gt`Magic Composer`),
         serverPage("SettingsDecisionEngine", "slider.horizontal.3", gt`Decision Engine`),

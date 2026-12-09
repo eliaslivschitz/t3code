@@ -223,6 +223,7 @@ import {
   DecisionEngineDecideResult,
   DecisionEngineError,
 } from "./decisionEngine.ts";
+import { BeadsError, BeadsProjectInput, BeadsProjectStatus, BeadsStatus } from "./beads.ts";
 import { OrchestrationSearchThreadsError } from "./threadSearch.ts";
 import {
   ProviderMcpSignInCompleteInput,
@@ -895,6 +896,11 @@ export const WS_METHODS = {
   phoneBridgeMailboxRevokeJob: "phoneBridge.mailboxRevokeJob",
 
   decisionEngineDecide: "decisionEngine.decide",
+
+  beadsStatus: "beads.status",
+  beadsProjectStatus: "beads.projectStatus",
+  beadsInitialize: "beads.initialize",
+  beadsRestart: "beads.restart",
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -2518,6 +2524,30 @@ const WsDecisionEngineDecideRpc = Rpc.make(WS_METHODS.decisionEngineDecide, {
   error: Schema.Union([DecisionEngineError, EnvironmentAuthorizationError]),
 });
 
+const WsBeadsStatusRpc = Rpc.make(WS_METHODS.beadsStatus, {
+  payload: Schema.Struct({}),
+  success: BeadsStatus,
+  error: Schema.Union([BeadsError, EnvironmentAuthorizationError]),
+});
+
+const WsBeadsProjectStatusRpc = Rpc.make(WS_METHODS.beadsProjectStatus, {
+  payload: BeadsProjectInput,
+  success: BeadsProjectStatus,
+  error: Schema.Union([BeadsError, EnvironmentAuthorizationError]),
+});
+
+const WsBeadsInitializeRpc = Rpc.make(WS_METHODS.beadsInitialize, {
+  payload: BeadsProjectInput,
+  success: BeadsProjectStatus,
+  error: Schema.Union([BeadsError, EnvironmentAuthorizationError]),
+});
+
+const WsBeadsRestartRpc = Rpc.make(WS_METHODS.beadsRestart, {
+  payload: BeadsProjectInput,
+  success: BeadsProjectStatus,
+  error: Schema.Union([BeadsError, EnvironmentAuthorizationError]),
+});
+
 const WsDeviceTestHostRpc = Rpc.make(WS_METHODS.deviceTestHost, {
   payload: SshDeviceHostConfig,
   success: DeviceHostSummary,
@@ -3279,6 +3309,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsPhoneBridgeMailboxListRpc,
   WsPhoneBridgeMailboxRevokeJobRpc,
   WsDecisionEngineDecideRpc,
+  WsBeadsStatusRpc,
+  WsBeadsProjectStatusRpc,
+  WsBeadsInitializeRpc,
+  WsBeadsRestartRpc,
   WsDeviceConfigureRpc,
   WsDeviceListRpc,
   WsDeviceTestHostRpc,

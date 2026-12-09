@@ -58,6 +58,7 @@ import { UsageService } from "../usage/UsageService.ts";
 import { SecretRequests } from "../secrets/SecretRequests.ts";
 import { FeedbackStore } from "../feedback/FeedbackStore.ts";
 import { DecisionEngine } from "../decisionEngine/DecisionEngine.ts";
+import { BeadsService } from "../beads/BeadsService.ts";
 import { AnalyticsService } from "../telemetry/AnalyticsService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { SourceControlRepositoryService } from "../sourceControl/SourceControlRepositoryService.ts";
@@ -111,6 +112,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(SecretRequests)({}),
   Layer.mock(FeedbackStore)({}),
   Layer.mock(DecisionEngine)({}),
+  Layer.mock(BeadsService)({}),
   NodeSqliteClient.layer({ filename: ":memory:" }),
   ServerConfig.layerTest(process.cwd(), { prefix: "t3-agent-context-budget-" }),
   Layer.mock(ServerEnvironment)({}),
@@ -192,6 +194,7 @@ it.effect("agent context matches the committed budget", () =>
               return (
                 enabledWhen !== McpInvocationContext.hiddenFromThreads &&
                 enabledWhen !== McpInvocationContext.hiddenWhileContinuityMemoryOff &&
+                enabledWhen !== McpInvocationContext.hiddenWhileBeadsOff &&
                 enabledWhen !== McpInvocationContext.linkedCallersOnly
               );
             })

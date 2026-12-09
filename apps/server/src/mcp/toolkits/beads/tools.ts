@@ -1,0 +1,176 @@
+import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { McpSchema, Tool, Toolkit } from "effect/ai";
+
+import * as BeadsService from "../../../beads/BeadsService.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+
+const shared = {
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  success: Schema.Unknown,
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    BeadsService.BeadsService,
+  ],
+};
+
+const Id = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200));
+const Text = (max: number) => Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(max));
+const Priority = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 4 }));
+const Limit = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }));
+const Labels = Schema.Array(Text(100));
+
+/** Which beads a read covers. The database is the project's own. */
+const BeadsScope = Schema.Literals(["project", "thread"]).annotate({
+  description:
+    "project (default): every bead in this project's database; thread: made in this thread.",
+});
+
+const BeadsReadyTool = Tool.make("beads_ready", {
+  ...shared,
+  description:
+    "List Beads issues in this thread's project database ready to work on (open, nothing blocking), highest priority first.",
+  parameters: Schema.Struct({
+    scope: Schema.optionalKey(BeadsScope),
+    limit: Schema.optionalKey(Limit),
+  }),
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileBeadsOff);
+
+const BeadsListTool = Tool.make("beads_list", {
+  ...shared,
+  description:
+    "List Beads issues in this thread's project database. Without status, closed ones are left out; pass status to choose (open, in_progress, blocked, deferred, closed).",
+  parameters: Schema.Struct({
+    scope: Schema.optionalKey(BeadsScope),
+    status: Schema.optionalKey(Schema.Array(Text(40))),
+    query: Schema.optionalKey(Text(200).annotate({ description: "Text search." })),
+    assignee: Schema.optionalKey(Text(200)),
+    limit: Schema.optionalKey(Limit),
+  }),
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileBeadsOff);
+
+const BeadsShowTool = Tool.make("beads_show", {
+  ...shared,
+  description: "Show one Beads issue with its dependencies, dependents, and comments.",
+  parameters: Schema.Struct({ id: Id }),
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileBeadsOff);
+
+const BeadsCreateTool = Tool.make("beads_create", {
+  ...shared,
+  description:
+    "Create a Beads issue in this thread's project database. Only when the user or your task asks to track work.",
+  parameters: Schema.Struct({
+    title: Text(500),
+    description: Schema.optionalKey(Text(20_000)),
+    type: Schema.optionalKey(
+      Text(40).annotate({ description: "task (default), bug, feature, epic, chore, decision." }),
+    ),
+    priority: Schema.optionalKey(Priority.annotate({ description: "0 highest, 2 default." })),
+    labels: Schema.optionalKey(Labels),
+    parentId: Schema.optionalKey(Id),
+    dependsOn: Schema.optionalKey(
+      Schema.Array(Id).annotate({ description: "Issues that block this one." }),
+    ),
+  }),
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileBeadsOff);
+
+const BeadsClaimTool = Tool.make("beads_claim", {
+  ...shared,
+  description: "Claim a Beads issue for this thread: assigns it and marks it in_progress.",
+  parameters: Schema.Struct({ id: Id }),
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileBeadsOff);
+
+const BeadsUpdateTool = Tool.make("beads_update", {
+  ...shared,
+  description: "Update fields of a Beads issue. Use beads_close and beads_reopen for those moves.",
+  parameters: Schema.Struct({
+    id: Id,
+    title: Schema.optionalKey(Text(500)),
+    description: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(20_000))),
+    appendNotes: Schema.optionalKey(Text(20_000)),
+    status: Schema.optionalKey(Text(40)),
+    priority: Schema.optionalKey(Priority),
+    assignee: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
+    addLabels: Schema.optionalKey(Labels),
+    removeLabels: Schema.optionalKey(Labels),
+  }),
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileBeadsOff);
+
+const BeadsCloseTool = Tool.make("beads_close", {
+  ...shared,
+  description: "Close a Beads issue as done, with an optional reason.",
+  parameters: Schema.Struct({ id: Id, reason: Schema.optionalKey(Text(2_000)) }),
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileBeadsOff);
+
+const BeadsReopenTool = Tool.make("beads_reopen", {
+  ...shared,
+  description: "Reopen a closed Beads issue.",
+  parameters: Schema.Struct({ id: Id, reason: Schema.optionalKey(Text(2_000)) }),
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileBeadsOff);
+
+const BeadsDepTool = Tool.make("beads_dep", {
+  ...shared,
+  description: "Add or remove a dependency: issueId depends on dependsOnId.",
+  parameters: Schema.Struct({
+    action: Schema.Literals(["add", "remove"]),
+    issueId: Id,
+    dependsOnId: Id,
+    type: Schema.optionalKey(
+      Text(40).annotate({
+        description: "blocks (default), parent-child, related, discovered-from.",
+      }),
+    ),
+  }),
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileBeadsOff);
+
+const BeadsCommentTool = Tool.make("beads_comment", {
+  ...shared,
+  description: "Add a comment to a Beads issue.",
+  parameters: Schema.Struct({ id: Id, text: Text(20_000) }),
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileBeadsOff);
+
+export const BeadsToolkit = Toolkit.make(
+  BeadsReadyTool,
+  BeadsListTool,
+  BeadsShowTool,
+  BeadsCreateTool,
+  BeadsClaimTool,
+  BeadsUpdateTool,
+  BeadsCloseTool,
+  BeadsReopenTool,
+  BeadsDepTool,
+  BeadsCommentTool,
+);
