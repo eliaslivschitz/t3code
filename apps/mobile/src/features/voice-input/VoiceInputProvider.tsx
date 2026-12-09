@@ -92,11 +92,16 @@ export const voiceInputAtom = Atom.make((get) => {
     void session.controller.appMovedToBackground();
     hexLiveSession.appMovedToBackground();
   });
+  // True only during acquire. The displaced token cancels synchronously, and that cancel
+  // must not abort the recording that is taking the session from Hex.
+  let handingOffRecording = false;
   const configureRecording = async () => {
+    handingOffRecording = true;
     const token = acquireAudioSession("recording", () => {
-      session.controller.cancel();
+      if (!handingOffRecording) session.controller.cancel();
       hexLiveSession.cancel();
     });
+    handingOffRecording = false;
     try {
       const current = registry.get(mobilePreferencesAtom);
       const preferences = AsyncResult.isSuccess(current)

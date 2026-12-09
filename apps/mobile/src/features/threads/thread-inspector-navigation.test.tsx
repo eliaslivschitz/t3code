@@ -14,7 +14,7 @@ const harness = vi.hoisted(() => ({
 }));
 
 vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
-vi.mock("../layout/AdaptiveWorkspaceLayout", () => ({
+vi.mock("../layout/adaptive-workspace-context", () => ({
   useWorkspacePaneState: () => ({ fileInspector: { supported: harness.inspectorSupported } }),
 }));
 vi.mock("@react-navigation/native", async () => {
@@ -293,7 +293,7 @@ it("keeps a focused inspector registered across renders and updates its content"
     transformFileSync(file: string, options: Record<string, unknown>): { code: string };
   };
   const compiled = babel.transformFileSync(
-    NodePath.resolve(__dirname, "../layout/AdaptiveWorkspaceLayout.tsx"),
+    NodePath.resolve(__dirname, "../layout/WorkspaceInspector.tsx"),
     {
       babelrc: false,
       configFile: false,
