@@ -497,6 +497,10 @@ export const layerProduction = Layer.mergeAll(
   layerAgentSessionImporterProvided,
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),
 ).pipe(
+  // Wraps the whole layer so every build of turn start lists tasks; bare `layer` lists none.
+  Layer.provide(
+    ProviderTurnStartService.layerThreadOpenTasks.pipe(Layer.provide(WorkItemService.layer)),
+  ),
   Layer.provide(
     ResourceCleanupService.layer.pipe(
       Layer.provide(Layer.merge(layerScheduledTaskProvided, WorkItemService.layer)),

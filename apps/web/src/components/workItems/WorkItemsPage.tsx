@@ -1,4 +1,5 @@
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
+import { workItemThreadRefFromShell } from "@t3tools/client-runtime/state/work-items";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -9,11 +10,13 @@ import {
 import {
   WorkItemsDom,
   type WorkItemsEnvironmentInput,
+  type WorkItemsExpandedRef,
   type WorkItemsProjectRef,
   type WorkItemsThreadRef,
   type WorkItemsUndoState,
 } from "@t3tools/work-items-dom";
 import "@t3tools/work-items-dom/style.css";
+import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { isElectron } from "../../env";
@@ -24,10 +27,12 @@ import { formatEnvironmentQueryError } from "../../state/query";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import {
+  useWorkItemDetail,
   useWorkItemList,
   workItemEnvironment,
   type WorkItemListTarget,
 } from "../../state/workItems";
+import { buildThreadRouteParams } from "../../threadRoutes";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
@@ -36,6 +41,7 @@ import { SidebarInset } from "../ui/sidebar";
 const ALL_WORK_ITEMS_SCOPE = { _tag: "all" } as const;
 
 export function WorkItemsPage() {
+  const navigate = useNavigate();
   const connectedIds = useConnectedEnvironmentIds();
   const identities = useEnvironmentIdentities();
   const projects = useProjects();
@@ -62,6 +68,7 @@ export function WorkItemsPage() {
 
   const [actionError, setActionError] = useState<string | null>(null);
   const [lastDeleted, setLastDeleted] = useState<WorkItemsUndoState | null>(null);
+  const [expanded, setExpanded] = useState<WorkItemsExpandedRef | null>(null);
 
   const labelByEnvironment = new Map<EnvironmentId, string>();
   for (const identity of identities) {
@@ -77,9 +84,18 @@ export function WorkItemsPage() {
       if (item.home._tag === "thread") {
         threadIds.add(item.home.threadId);
       }
+      if (item.activeThreadId !== null) threadIds.add(item.activeThreadId);
     }
     referencedThreadsByEnvironment.set(environmentId, threadIds);
   }
+  const expandedSummary =
+    expanded === null
+      ? undefined
+      : itemsByEnvironment.get(expanded.environmentId)?.find((item) => item.id === expanded.id);
+  const expandedDetail = useWorkItemDetail(
+    expandedSummary === undefined ? null : expanded,
+    expandedSummary,
+  );
 
   const projectsByEnvironment = new Map<EnvironmentId, Array<WorkItemsProjectRef>>();
   for (const project of projects) {
@@ -94,11 +110,7 @@ export function WorkItemsPage() {
   for (const thread of threadShells) {
     if (!referencedThreadsByEnvironment.get(thread.environmentId)?.has(thread.id)) continue;
     const bucket = threadsByEnvironment.get(thread.environmentId);
-    const ref: WorkItemsThreadRef = {
-      id: thread.id,
-      title: thread.title,
-      projectId: thread.projectId,
-    };
+    const ref: WorkItemsThreadRef = workItemThreadRefFromShell(thread);
     if (bucket) bucket.push(ref);
     else threadsByEnvironment.set(thread.environmentId, [ref]);
   }
@@ -195,6 +207,15 @@ export function WorkItemsPage() {
             onDismissUndo={() => setLastDeleted(null)}
             onDismissActionError={() => setActionError(null)}
             onRetry={list.retry}
+            onOpenThread={(input) =>
+              void navigate({
+                to: "/$environmentId/$threadId",
+                params: buildThreadRouteParams(input),
+              })
+            }
+            expanded={expandedSummary === undefined ? null : expanded}
+            expandedDetail={expandedDetail}
+            onToggleExpanded={setExpanded}
           />
         </WorkspacePageContainer>
       </div>

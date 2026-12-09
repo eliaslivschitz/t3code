@@ -1,7 +1,16 @@
 /* oxlint-disable t3code/no-untranslated-copy -- English-only work-item labels per owner decision */
 import { partitionThreadWorkItems } from "@t3tools/client-runtime/state/work-item-tree";
 import type { ThreadId, WorkItemSummary } from "@t3tools/contracts";
-import { isClosedStatus } from "@t3tools/work-items-dom/model";
+import {
+  formatTaskControlStatus,
+  isAwaitingConfirmation,
+  isClosedStatus,
+  judgeRejectedLabel,
+  resolveWorkingThread,
+  workingThreadStateLabel,
+  workItemReviewState,
+  type WorkItemsThreadRef,
+} from "@t3tools/work-items-dom/model";
 
 import type { AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
 
@@ -11,6 +20,8 @@ const MAX_DONE_FALLBACK_ITEMS = 4;
 export interface BuildThreadWorkItemsMenuOptions {
   readonly items: ReadonlyArray<WorkItemSummary>;
   readonly threadId: ThreadId;
+  /** Threads working on these tasks, for the "Running in …" note. */
+  readonly threadRefs?: ReadonlyArray<WorkItemsThreadRef> | undefined;
   readonly canWrite: boolean;
   readonly isPending: boolean;
   readonly error: string | null;
@@ -20,11 +31,29 @@ export interface BuildThreadWorkItemsMenuOptions {
   readonly onOpenAllTasks: () => void;
 }
 
-function itemSubtitle(item: WorkItemSummary, threadId: ThreadId): string | undefined {
+function itemSubtitle(
+  item: WorkItemSummary,
+  threadId: ThreadId,
+  threadRefs: ReadonlyArray<WorkItemsThreadRef>,
+  canWrite: boolean,
+): string | undefined {
   const parts: Array<string> = [];
-  if (item.status === "in_progress") parts.push("In progress");
+  const review = workItemReviewState(item);
+  const workingThread = resolveWorkingThread(item, (id) => threadRefs.find((ref) => ref.id === id));
+  if (review?.kind === "awaiting_confirmation") {
+    parts.push(
+      canWrite ? "Awaiting your confirmation · Tap to confirm done" : "Awaiting your confirmation",
+    );
+  } else if (item.status === "in_progress") parts.push("In progress");
   else if (item.status === "done") parts.push("Done");
   else if (item.status === "canceled") parts.push("Canceled");
+  if (workingThread !== null) {
+    const state = workingThreadStateLabel(workingThread.running);
+    parts.push(
+      workingThread.id === threadId ? `${state} here` : `${state} in ${workingThread.title}`,
+    );
+  }
+  if (review?.kind === "judge_rejected") parts.push(judgeRejectedLabel(review.gap));
   if (item.home._tag !== "thread" || item.home.threadId !== threadId) {
     parts.push("Created here");
   }
@@ -36,10 +65,9 @@ function itemSubtitle(item: WorkItemSummary, threadId: ThreadId): string | undef
 
 function taskMenuItem(
   item: WorkItemSummary,
-  threadId: ThreadId,
-  canWrite: boolean,
-  onToggle: (item: WorkItemSummary) => void,
+  options: BuildThreadWorkItemsMenuOptions,
 ): AppBarMenuItem {
+  const { threadId, canWrite, onToggle } = options;
   const closed = isClosedStatus(item.status);
   return {
     id: `work-item-toggle:${item.id}`,
@@ -49,7 +77,7 @@ function taskMenuItem(
       : item.status === "in_progress"
         ? "circle.inset.filled"
         : "circle",
-    subtitle: itemSubtitle(item, threadId),
+    subtitle: itemSubtitle(item, threadId, options.threadRefs ?? [], canWrite),
     selected: closed,
     disabled: !canWrite,
     onPress: () => onToggle(item),
@@ -62,10 +90,13 @@ function taskMenuItem(
  */
 export function buildThreadWorkItemsMenu(options: BuildThreadWorkItemsMenuOptions): AppBarMenu {
   const { owned, createdForElsewhere } = partitionThreadWorkItems(options.items, options.threadId);
+  // Tasks awaiting confirmation lead, so the menu cap never hides one.
   const openTasks = [
     ...owned.filter((item) => !isClosedStatus(item.status)),
     ...createdForElsewhere.filter((item) => !isClosedStatus(item.status)),
-  ];
+  ].sort(
+    (left, right) => Number(isAwaitingConfirmation(right)) - Number(isAwaitingConfirmation(left)),
+  );
   const closedTasks = [
     ...owned.filter((item) => isClosedStatus(item.status)),
     ...createdForElsewhere.filter((item) => isClosedStatus(item.status)),
@@ -90,7 +121,7 @@ export function buildThreadWorkItemsMenu(options: BuildThreadWorkItemsMenuOption
     });
   } else if (openTasks.length > 0) {
     for (const item of openTasks.slice(0, MAX_OPEN_ITEMS)) {
-      menuItems.push(taskMenuItem(item, options.threadId, options.canWrite, options.onToggle));
+      menuItems.push(taskMenuItem(item, options));
     }
     if (openTasks.length > MAX_OPEN_ITEMS) {
       menuItems.push({
@@ -103,7 +134,7 @@ export function buildThreadWorkItemsMenu(options: BuildThreadWorkItemsMenuOption
     }
   } else if (closedTasks.length > 0) {
     for (const item of closedTasks.slice(0, MAX_DONE_FALLBACK_ITEMS)) {
-      menuItems.push(taskMenuItem(item, options.threadId, options.canWrite, options.onToggle));
+      menuItems.push(taskMenuItem(item, options));
     }
   } else {
     menuItems.push({
@@ -134,13 +165,13 @@ export function buildThreadWorkItemsMenu(options: BuildThreadWorkItemsMenuOption
 
   const status =
     openTasks.length > 0
-      ? `${openTasks.length} open`
+      ? (formatTaskControlStatus(openTasks) ?? `${openTasks.length} open`)
       : closedTasks.length > 0
         ? `All ${closedTasks.length} done`
         : "Tasks";
 
   return {
-    title: "Tasks",
+    title: "Task control",
     icon: "checklist",
     status,
     separateBackground: false,

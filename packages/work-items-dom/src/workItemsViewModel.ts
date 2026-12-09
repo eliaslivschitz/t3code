@@ -9,6 +9,9 @@ import type {
   WorkItemHome,
   WorkItemStatus,
   WorkItemSummary,
+  WorkItemVerification,
+  WorkItemVerificationGap,
+  WorkItemVerificationVerdict,
 } from "@t3tools/contracts";
 
 export type WorkItemFilter = "open" | "all" | "done";
@@ -22,6 +25,26 @@ export interface WorkItemsThreadRef {
   readonly id: ThreadId;
   readonly title: string;
   readonly projectId: ProjectId | null;
+  /** The thread has an active run right now. */
+  readonly running?: boolean | undefined;
+}
+
+/** The thread an in-progress task is being worked on in, when the client knows that thread. */
+export interface WorkItemWorkingThread {
+  readonly id: ThreadId;
+  readonly title: string;
+  readonly running: boolean;
+}
+
+export type WorkItemReviewState =
+  | { readonly kind: "awaiting_confirmation" }
+  | { readonly kind: "judge_rejected"; readonly gap: WorkItemVerificationGap | null }
+  | null;
+
+export interface WorkItemsDetailState {
+  readonly verifications: ReadonlyArray<WorkItemVerification>;
+  readonly isPending: boolean;
+  readonly error: string | null;
 }
 
 export interface WorkItemsEnvironmentInput {
@@ -39,6 +62,8 @@ export interface WorkItemsTreeRow {
   readonly canWrite: boolean;
   readonly isClosed: boolean;
   readonly dimmedContext: boolean;
+  readonly workingThread: WorkItemWorkingThread | null;
+  readonly review: WorkItemReviewState;
   readonly children: ReadonlyArray<WorkItemsTreeRow>;
 }
 
@@ -60,6 +85,7 @@ export interface WorkItemsBoardModel {
     readonly open: number;
     readonly done: number;
     readonly all: number;
+    readonly toConfirm: number;
   };
 }
 
@@ -69,6 +95,83 @@ export function isClosedStatus(status: WorkItemStatus): boolean {
 
 export function nextToggleStatus(status: WorkItemStatus): WorkItemStatus {
   return isClosedStatus(status) ? "todo" : "done";
+}
+
+/** The judge could not settle an in-progress task's completion claim, or found it not done. */
+export function workItemReviewState(
+  item: Pick<WorkItemSummary, "status" | "review">,
+): WorkItemReviewState {
+  if (item.status !== "in_progress" || item.review === null) return null;
+  if (item.review.verdict === "needs_owner") return { kind: "awaiting_confirmation" };
+  if (item.review.verdict === "rejected") return { kind: "judge_rejected", gap: item.review.gap };
+  return null;
+}
+
+export function isAwaitingConfirmation(item: Pick<WorkItemSummary, "status" | "review">): boolean {
+  return workItemReviewState(item)?.kind === "awaiting_confirmation";
+}
+
+const GAP_LABELS: Record<WorkItemVerificationGap, string> = {
+  partial: "partial",
+  no_evidence: "no evidence",
+  unrelated: "unrelated",
+};
+
+export function verificationGapLabel(gap: WorkItemVerificationGap): string {
+  return GAP_LABELS[gap];
+}
+
+export function judgeRejectedLabel(gap: WorkItemVerificationGap | null): string {
+  return gap === null ? "Judge: not done" : `Judge: not done (${GAP_LABELS[gap]})`;
+}
+
+const VERDICT_LABELS: Record<WorkItemVerificationVerdict, string> = {
+  accepted: "Accepted",
+  rejected: "Not done",
+  needs_owner: "Needs your confirmation",
+};
+
+export function verificationVerdictLabel(verdict: WorkItemVerificationVerdict): string {
+  return VERDICT_LABELS[verdict];
+}
+
+/** Judge probability (0–1) that the task is done, as a whole percent. */
+export function formatVerificationProbability(probability: number | null): string | null {
+  if (probability === null || !Number.isFinite(probability)) return null;
+  return `${Math.round(Math.min(1, Math.max(0, probability)) * 100)}%`;
+}
+
+export function workingThreadStateLabel(running: boolean): string {
+  return running ? "Running" : "Stopped";
+}
+
+export function resolveWorkingThread(
+  item: Pick<WorkItemSummary, "status" | "activeThreadId">,
+  findThread: (id: ThreadId) => WorkItemsThreadRef | undefined,
+): WorkItemWorkingThread | null {
+  if (item.status !== "in_progress" || item.activeThreadId === null) return null;
+  const thread = findThread(item.activeThreadId);
+  if (thread === undefined) return null;
+  return {
+    id: thread.id,
+    title: thread.title.trim() || "Untitled thread",
+    running: thread.running === true,
+  };
+}
+
+/** Trigger status for a thread's Task control, such as "2 open · 1 to confirm". */
+export function formatTaskControlStatus(
+  items: ReadonlyArray<Pick<WorkItemSummary, "status" | "review">>,
+): string | null {
+  let open = 0;
+  let toConfirm = 0;
+  for (const item of items) {
+    if (isClosedStatus(item.status)) continue;
+    open += 1;
+    if (isAwaitingConfirmation(item)) toConfirm += 1;
+  }
+  if (open === 0) return null;
+  return toConfirm > 0 ? `${open} open · ${toConfirm} to confirm` : `${open} open`;
 }
 
 function matchesFilter(status: WorkItemStatus, filter: WorkItemFilter): boolean {
@@ -82,10 +185,17 @@ function filterTreeNodes(
   environmentId: EnvironmentId,
   canWrite: boolean,
   filter: WorkItemFilter,
+  findThread: (id: ThreadId) => WorkItemsThreadRef | undefined,
 ): ReadonlyArray<WorkItemsTreeRow> {
   const result: Array<WorkItemsTreeRow> = [];
   for (const node of nodes) {
-    const filteredChildren = filterTreeNodes(node.children, environmentId, canWrite, filter);
+    const filteredChildren = filterTreeNodes(
+      node.children,
+      environmentId,
+      canWrite,
+      filter,
+      findThread,
+    );
     const selfMatches = matchesFilter(node.item.status, filter);
     if (!selfMatches && filteredChildren.length === 0) continue;
     result.push({
@@ -94,6 +204,8 @@ function filterTreeNodes(
       canWrite,
       isClosed: isClosedStatus(node.item.status),
       dimmedContext: !selfMatches,
+      workingThread: resolveWorkingThread(node.item, findThread),
+      review: workItemReviewState(node.item),
       children: filteredChildren,
     });
   }
@@ -136,6 +248,7 @@ export function buildWorkItemsBoard(
   const sections: Array<WorkItemsSectionView> = [];
   let openCount = 0;
   let doneCount = 0;
+  let toConfirmCount = 0;
 
   for (const env of environments) {
     const projectTitleById = new Map<ProjectId, string>();
@@ -152,8 +265,10 @@ export function buildWorkItemsBoard(
         doneCount += 1;
       } else {
         openCount += 1;
+        if (isAwaitingConfirmation(item)) toConfirmCount += 1;
       }
     }
+    const findThread = (id: ThreadId) => threadById.get(id);
 
     const rawSections = buildWorkItemSections(env.items, {
       projectOrder: env.projects.map((project) => project.id),
@@ -161,7 +276,13 @@ export function buildWorkItemsBoard(
     });
 
     for (const section of rawSections) {
-      const filteredRoots = filterTreeNodes(section.roots, env.environmentId, env.canWrite, filter);
+      const filteredRoots = filterTreeNodes(
+        section.roots,
+        env.environmentId,
+        env.canWrite,
+        filter,
+        findThread,
+      );
       if (filteredRoots.length === 0) continue;
       const counts = countTreeNodes(section.roots);
       let label = "General";
@@ -196,6 +317,7 @@ export function buildWorkItemsBoard(
       open: openCount,
       done: doneCount,
       all: openCount + doneCount,
+      toConfirm: toConfirmCount,
     },
   };
 }

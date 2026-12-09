@@ -1,6 +1,11 @@
 import type { WorkItemStatus } from "@t3tools/contracts";
 import type { HtmlRenderTheme } from "@t3tools/shared/htmlRender";
-import type { WorkItemsEnvironmentInput, WorkItemsUndoState } from "@t3tools/work-items-dom";
+import type {
+  WorkItemsDetailState,
+  WorkItemsEnvironmentInput,
+  WorkItemsExpandedRef,
+  WorkItemsUndoState,
+} from "@t3tools/work-items-dom";
 
 export const workItemsPageOrigin = "https://work-items.invalid";
 
@@ -18,6 +23,8 @@ export interface WorkItemsPagePayload {
   readonly totalCount: number;
   readonly actionError: string | null;
   readonly lastDeleted: WorkItemsUndoState | null;
+  readonly expanded: WorkItemsExpandedRef | null;
+  readonly expandedDetail: WorkItemsDetailState | null;
 }
 
 export interface WorkItemsPageState {
@@ -40,7 +47,10 @@ export type WorkItemsPageAction =
       readonly status: WorkItemStatus;
     }
   | { readonly kind: "delete"; readonly environmentId: string; readonly id: string }
-  | { readonly kind: "restore"; readonly environmentId: string; readonly id: string };
+  | { readonly kind: "restore"; readonly environmentId: string; readonly id: string }
+  | { readonly kind: "expand"; readonly environmentId: string; readonly id: string }
+  | { readonly kind: "collapse" }
+  | { readonly kind: "openThread"; readonly environmentId: string; readonly threadId: string };
 
 const VALID_STATUSES: ReadonlySet<string> = new Set<WorkItemStatus>([
   "todo",
@@ -67,6 +77,7 @@ export function parseWorkItemsPageAction(raw: string): WorkItemsPageAction | nul
     case "retry":
     case "dismissUndo":
     case "dismissActionError":
+    case "collapse":
       return { kind: record.kind };
     case "toggle":
       if (
@@ -83,8 +94,18 @@ export function parseWorkItemsPageAction(raw: string): WorkItemsPageAction | nul
         id: record.id,
         status: record.status as WorkItemStatus,
       };
+    case "openThread":
+      if (!isNonEmptyString(record.environmentId) || !isNonEmptyString(record.threadId)) {
+        return null;
+      }
+      return {
+        kind: "openThread",
+        environmentId: record.environmentId,
+        threadId: record.threadId,
+      };
     case "delete":
     case "restore":
+    case "expand":
       if (!isNonEmptyString(record.environmentId) || !isNonEmptyString(record.id)) {
         return null;
       }

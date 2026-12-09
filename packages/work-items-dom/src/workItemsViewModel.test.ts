@@ -10,8 +10,14 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildWorkItemsBoard,
+  formatTaskControlStatus,
+  formatVerificationProbability,
+  isAwaitingConfirmation,
   isClosedStatus,
+  judgeRejectedLabel,
   nextToggleStatus,
+  resolveWorkingThread,
+  workItemReviewState,
   type WorkItemsEnvironmentInput,
 } from "./workItemsViewModel.ts";
 
@@ -32,6 +38,8 @@ const makeItem = (
   createdAt: IsoDateTime.make("2026-12-09T10:00:00.000Z"),
   updatedAt: IsoDateTime.make("2026-12-09T10:00:00.000Z"),
   completedAt: null,
+  activeThreadId: null,
+  review: null,
   ...overrides,
 });
 
@@ -88,7 +96,7 @@ describe("workItemsViewModel", () => {
     };
 
     const openBoard = buildWorkItemsBoard([env], "open");
-    expect(openBoard.counts).toEqual({ open: 3, done: 2, all: 5 });
+    expect(openBoard.counts).toEqual({ open: 3, done: 2, all: 5, toConfirm: 0 });
     expect(openBoard.sections.map((section) => section.label)).toEqual([
       "General",
       "Alpha",
@@ -139,5 +147,104 @@ describe("workItemsViewModel", () => {
 
     expect(board.sections.map((section) => section.environmentLabel)).toEqual(["Desktop", "VPS"]);
     expect(board.sections[1]?.roots[0]?.canWrite).toBe(false);
+  });
+
+  it("derives awaiting confirmation and judge hints only for in-progress tasks", () => {
+    const at = IsoDateTime.make("2026-12-09T11:00:00.000Z");
+    const needsOwner = makeItem("wi:a", {
+      status: "in_progress",
+      review: { verdict: "needs_owner", gap: "partial", at },
+    });
+    const rejected = makeItem("wi:b", {
+      status: "in_progress",
+      review: { verdict: "rejected", gap: "no_evidence", at },
+    });
+    const accepted = makeItem("wi:c", {
+      status: "done",
+      review: { verdict: "accepted", gap: null, at },
+    });
+    const reopened = makeItem("wi:d", {
+      status: "todo",
+      review: { verdict: "needs_owner", gap: null, at },
+    });
+
+    expect(workItemReviewState(needsOwner)).toEqual({ kind: "awaiting_confirmation" });
+    expect(isAwaitingConfirmation(needsOwner)).toBe(true);
+    expect(workItemReviewState(rejected)).toEqual({ kind: "judge_rejected", gap: "no_evidence" });
+    expect(workItemReviewState(accepted)).toBeNull();
+    expect(workItemReviewState(reopened)).toBeNull();
+    expect(judgeRejectedLabel("no_evidence")).toBe("Judge: not done (no evidence)");
+    expect(judgeRejectedLabel(null)).toBe("Judge: not done");
+    expect(formatTaskControlStatus([needsOwner, rejected, accepted])).toBe("2 open · 1 to confirm");
+    expect(formatTaskControlStatus([rejected])).toBe("1 open");
+    expect(formatTaskControlStatus([accepted])).toBeNull();
+    expect(formatVerificationProbability(0.823)).toBe("82%");
+    expect(formatVerificationProbability(null)).toBeNull();
+  });
+
+  it("resolves the working thread from known threads and omits unknown ones", () => {
+    const envId = EnvironmentId.make("env:local");
+    const runningThread = ThreadId.make("thread:running");
+    const stoppedThread = ThreadId.make("thread:stopped");
+    const unknownThread = ThreadId.make("thread:unknown");
+    const threads = [
+      { id: runningThread, title: "Build release", projectId: null, running: true },
+      { id: stoppedThread, title: "  ", projectId: null, running: false },
+    ];
+    const find = (id: ThreadId) => threads.find((thread) => thread.id === id);
+
+    expect(
+      resolveWorkingThread(
+        makeItem("wi:a", { status: "in_progress", activeThreadId: runningThread }),
+        find,
+      ),
+    ).toEqual({ id: runningThread, title: "Build release", running: true });
+    expect(
+      resolveWorkingThread(
+        makeItem("wi:b", { status: "in_progress", activeThreadId: stoppedThread }),
+        find,
+      ),
+    ).toEqual({ id: stoppedThread, title: "Untitled thread", running: false });
+    expect(
+      resolveWorkingThread(
+        makeItem("wi:c", { status: "in_progress", activeThreadId: unknownThread }),
+        find,
+      ),
+    ).toBeNull();
+    expect(
+      resolveWorkingThread(
+        makeItem("wi:d", { status: "done", activeThreadId: runningThread }),
+        find,
+      ),
+    ).toBeNull();
+
+    const board = buildWorkItemsBoard(
+      [
+        {
+          environmentId: envId,
+          environmentLabel: "Local",
+          canWrite: true,
+          projects: [],
+          threads,
+          items: [
+            makeItem("wi:a", {
+              status: "in_progress",
+              activeThreadId: runningThread,
+              review: {
+                verdict: "needs_owner",
+                gap: null,
+                at: IsoDateTime.make("2026-12-09T11:00:00.000Z"),
+              },
+            }),
+          ],
+        },
+      ],
+      "open",
+    );
+    expect(board.counts.toConfirm).toBe(1);
+    expect(board.sections[0]?.roots[0]).toMatchObject({
+      workingThread: { id: runningThread, title: "Build release", running: true },
+      review: { kind: "awaiting_confirmation" },
+    });
   });
 });

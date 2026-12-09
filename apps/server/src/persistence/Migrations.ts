@@ -140,6 +140,7 @@ import Migration0126 from "./Migrations/126_ProjectHistoryImport.ts";
 import Migration0127 from "./Migrations/127_ContinuityMemory.ts";
 import Migration0128 from "./Migrations/128_AndroidUpdateMailbox.ts";
 import Migration0129 from "./Migrations/129_WorkItems.ts";
+import Migration0130 from "./Migrations/130_WorkItemVerifications.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -272,6 +273,7 @@ const migrationEntries = [
   [127, "ContinuityMemory", Migration0127],
   [128, "AndroidUpdateMailbox", Migration0128],
   [129, "WorkItems", Migration0129],
+  [130, "WorkItemVerifications", Migration0130],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

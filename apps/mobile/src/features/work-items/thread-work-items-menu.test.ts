@@ -23,6 +23,8 @@ function makeItem(input: {
   home?: WorkItemHome;
   originThreadId?: ThreadId | null;
   sortKey?: string;
+  activeThreadId?: ThreadId | null;
+  review?: WorkItemSummary["review"];
 }): WorkItemSummary {
   return {
     id: WorkItemId.make(input.id),
@@ -42,6 +44,8 @@ function makeItem(input: {
     createdAt: NOW,
     updatedAt: NOW,
     completedAt: input.status === "done" ? NOW : null,
+    activeThreadId: input.activeThreadId ?? null,
+    review: input.review ?? null,
   };
 }
 
@@ -86,7 +90,7 @@ describe("buildThreadWorkItemsMenu", () => {
       onOpenAllTasks,
     });
 
-    expect(menu.title).toBe("Tasks");
+    expect(menu.title).toBe("Task control");
     expect(menu.icon).toBe("checklist");
     expect(menu.status).toBe("2 open");
 
@@ -181,6 +185,62 @@ describe("buildThreadWorkItemsMenu", () => {
     if (more && !("items" in more)) {
       more.onPress();
       expect(onOpenAllTasks).toHaveBeenCalledOnce();
+    }
+  });
+
+  it("leads with tasks awaiting confirmation, counts them in the status, and notes the working thread", () => {
+    const onToggle = vi.fn();
+    const otherThread = ThreadId.make("thread-2");
+    const menu = buildThreadWorkItemsMenu({
+      items: [
+        makeItem({
+          id: "w1",
+          title: "Write docs",
+          status: "in_progress",
+          sortKey: "a0",
+          activeThreadId: otherThread,
+          review: { verdict: "rejected", gap: "partial", at: NOW },
+        }),
+        makeItem({
+          id: "w2",
+          title: "Ship fix",
+          status: "in_progress",
+          sortKey: "a1",
+          activeThreadId: THREAD_ID,
+          review: { verdict: "needs_owner", gap: null, at: NOW },
+        }),
+      ],
+      threadId: THREAD_ID,
+      threadRefs: [
+        { id: THREAD_ID, title: "This thread", projectId: PROJECT_ID, running: false },
+        { id: otherThread, title: "Docs pass", projectId: PROJECT_ID, running: true },
+      ],
+      canWrite: true,
+      isPending: false,
+      error: null,
+      gitMenu: null,
+      onToggle,
+      onRetry: vi.fn(),
+      onOpenAllTasks: vi.fn(),
+    });
+
+    expect(menu.status).toBe("2 open · 1 to confirm");
+    expect(menu.items.slice(0, 2).map((item) => item.id)).toEqual([
+      "work-item-toggle:w2",
+      "work-item-toggle:w1",
+    ]);
+    const [confirm, rejected] = menu.items;
+    if (confirm && !("items" in confirm)) {
+      expect(confirm.subtitle).toBe(
+        "Awaiting your confirmation · Tap to confirm done · Stopped here",
+      );
+      confirm.onPress();
+      expect(onToggle).toHaveBeenCalledWith(expect.objectContaining({ id: WorkItemId.make("w2") }));
+    }
+    if (rejected && !("items" in rejected)) {
+      expect(rejected.subtitle).toBe(
+        "In progress · Running in Docs pass · Judge: not done (partial)",
+      );
     }
   });
 });

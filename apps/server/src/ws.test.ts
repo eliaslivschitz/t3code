@@ -3545,6 +3545,9 @@ const sampleWorkItemDetail: WorkItemDetail = {
   createdAt: "2026-11-01T00:00:00.000Z",
   updatedAt: "2026-11-01T00:00:00.000Z",
   completedAt: null,
+  activeThreadId: null,
+  review: null,
+  verifications: [],
 };
 
 const makeWorkItemRpcClient = Effect.fn("test.makeWorkItemRpcClient")(function* (

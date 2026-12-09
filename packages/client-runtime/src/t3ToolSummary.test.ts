@@ -383,8 +383,58 @@ describe("summarizeT3ToolCalls", () => {
       failedCount: 0,
     });
 
+    // Submit outcomes and create duplicates survive wire compaction and name the outcome.
+    const wireSubmit = (verdict: string) =>
+      compactDynamicToolOutput(
+        {
+          structuredContent: {
+            item: { id: "wi:5", title: "Ship export", status: "in_progress" },
+            verdict,
+            gap: "partial",
+            next: "Finish what is missing.",
+          },
+        },
+        "t3_work_items",
+      );
+    expect(wireSubmit("rejected")).toEqual({
+      item: { id: "wi:5", title: "Ship export", status: "in_progress" },
+      verdict: "rejected",
+    });
+    expect(resolveT3McpToolDefinition("t3_work_items", { action: "submit" })?.summaryAction).toBe(
+      "work-item-submit",
+    );
+    const submitCall = (verdict: string) =>
+      completed({ action: "submit", id: "wi:5" }, wireSubmit(verdict));
+    expect(t3ToolOutcomeLabel("work-item-submit", submitCall("accepted"))).toBe(
+      "Completed “Ship export”",
+    );
+    expect(t3ToolOutcomeLabel("work-item-submit", submitCall("rejected"))).toBe(
+      "“Ship export” not accepted yet",
+    );
+    expect(t3ToolOutcomeLabel("work-item-submit", submitCall("needs_owner"))).toBe(
+      "“Ship export” waiting for your confirmation",
+    );
+    expect(summarizeT3ToolCalls("work-item-submit", [submitCall("accepted")]).label).toBe(
+      "Submitted 1 task",
+    );
+    const wireDuplicate = compactDynamicToolOutput(
+      {
+        structuredContent: {
+          item: { id: "wi:6", title: "Fix login", status: "todo" },
+          duplicateOf: "wi:6",
+        },
+      },
+      "t3_work_items",
+    );
+    expect(
+      t3ToolOutcomeLabel(
+        "work-item-create",
+        completed({ action: "create", title: "Login is broken" }, wireDuplicate),
+      ),
+    ).toBe("Found existing task “Fix login”");
+
     // Every t3_work_items action has a translated entry in T3_TOOL_SENTENCES.
-    for (const action of [undefined, "list", "read", "create", "update"] as const) {
+    for (const action of [undefined, "list", "read", "create", "update", "submit"] as const) {
       const def = resolveT3McpToolDefinition(
         "t3_work_items",
         action === undefined ? undefined : { action },

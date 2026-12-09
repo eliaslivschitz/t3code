@@ -67,6 +67,10 @@ interface CompactToolOutput {
     title?: string;
     status?: "todo" | "in_progress" | "done" | "canceled";
   };
+  /** t3_work_items submit outcome. */
+  verdict?: "accepted" | "rejected" | "needs_owner";
+  /** t3_work_items create returned this existing task instead of creating one. */
+  duplicateOf?: string;
 }
 
 function readResult(value: unknown, budget: ResultReadBudget, depth = 0): ResultEnvelope {
@@ -233,6 +237,15 @@ export function compactDynamicToolOutput(
           ...(status === undefined ? {} : { status }),
         };
       }
+      if (
+        data.verdict === "accepted" ||
+        data.verdict === "rejected" ||
+        data.verdict === "needs_owner"
+      ) {
+        output.verdict = data.verdict;
+      }
+      const duplicateOf = boundedId(data.duplicateOf);
+      if (duplicateOf !== undefined) output.duplicateOf = duplicateOf;
     }
 
     if (Array.isArray(data.threads)) {

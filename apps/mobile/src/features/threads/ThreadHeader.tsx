@@ -1,6 +1,7 @@
 import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
+import { collectActiveWorkItemThreadIds } from "@t3tools/client-runtime/state/work-items";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -18,7 +19,11 @@ import { serverEnvironment } from "../../state/server";
 import { shellEnvironment } from "../../state/shell";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useThreadWorkItems, workItemEnvironment } from "../../state/workItems";
+import {
+  useThreadWorkItems,
+  useWorkItemThreadRefs,
+  workItemEnvironment,
+} from "../../state/workItems";
 
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarAction, AppBarMenu } from "../../components/ui/AppBar.types";
@@ -71,6 +76,10 @@ export function ThreadHeader(props: {
     canReadWorkItems;
   const threadId = showWorkItemsMenu ? ThreadId.make(rawThreadId) : null;
   const threadWorkItems = useThreadWorkItems(environmentId, threadId, showWorkItemsMenu);
+  const workItemThreadRefs = useWorkItemThreadRefs(
+    environmentId,
+    collectActiveWorkItemThreadIds(threadWorkItems.items),
+  );
   const updateTask = useAtomCommand(workItemEnvironment.update, { reportFailure: false });
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
@@ -126,6 +135,7 @@ export function ThreadHeader(props: {
       ? buildThreadWorkItemsMenu({
           items: threadWorkItems.items,
           threadId,
+          threadRefs: workItemThreadRefs,
           canWrite: canOperate,
           isPending: threadWorkItems.isPending,
           error: threadWorkItems.error,

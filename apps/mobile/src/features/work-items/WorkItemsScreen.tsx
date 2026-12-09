@@ -1,15 +1,17 @@
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
+import { workItemThreadRefFromShell } from "@t3tools/client-runtime/state/work-items";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   EnvironmentId,
+  ThreadId,
   WorkItemId,
-  type ThreadId,
   type WorkItemSummary,
 } from "@t3tools/contracts";
 import workItemsHtml from "@t3tools/mobile-work-items";
 import type {
   WorkItemsEnvironmentInput,
+  WorkItemsExpandedRef,
   WorkItemsProjectRef,
   WorkItemsThreadRef,
   WorkItemsUndoState,
@@ -27,6 +29,7 @@ import { formatEnvironmentQueryError } from "../../state/query";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
+  useWorkItemDetail,
   useWorkItemList,
   workItemEnvironment,
   type WorkItemListTarget,
@@ -36,6 +39,7 @@ import { useCompactWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceT
 import { useWorkspaceTabControls } from "../layout/workspace/WorkspaceTabsContext";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
+import { useOpenThread } from "../threads/thread-inspector-navigation";
 import {
   isWorkItemsPageUrl,
   parseWorkItemsPageAction,
@@ -94,6 +98,8 @@ export function WorkItemsScreen() {
 
   const [actionError, setActionError] = useState<string | null>(null);
   const [lastDeleted, setLastDeleted] = useState<WorkItemsUndoState | null>(null);
+  const [expanded, setExpanded] = useState<WorkItemsExpandedRef | null>(null);
+  const openThread = useOpenThread();
   const [generation, setGeneration] = useState(0);
 
   const webViewRef = useRef<WebView<object>>(null);
@@ -113,9 +119,16 @@ export function WorkItemsScreen() {
       if (item.home._tag === "thread") {
         threadIds.add(item.home.threadId);
       }
+      if (item.activeThreadId !== null) threadIds.add(item.activeThreadId);
     }
     referencedThreadsByEnvironment.set(environmentId, threadIds);
   }
+  const expandedSummary =
+    expanded === null
+      ? undefined
+      : itemsByEnvironment.get(expanded.environmentId)?.find((item) => item.id === expanded.id);
+  const visibleExpanded = expandedSummary === undefined ? null : expanded;
+  const expandedDetail = useWorkItemDetail(visibleExpanded, expandedSummary);
 
   const projectsByEnvironment = new Map<EnvironmentId, Array<WorkItemsProjectRef>>();
   for (const project of projects) {
@@ -130,11 +143,7 @@ export function WorkItemsScreen() {
   for (const thread of threadShells) {
     if (!referencedThreadsByEnvironment.get(thread.environmentId)?.has(thread.id)) continue;
     const bucket = threadsByEnvironment.get(thread.environmentId);
-    const ref: WorkItemsThreadRef = {
-      id: thread.id,
-      title: thread.title,
-      projectId: thread.projectId,
-    };
+    const ref: WorkItemsThreadRef = workItemThreadRefFromShell(thread);
     if (bucket) bucket.push(ref);
     else threadsByEnvironment.set(thread.environmentId, [ref]);
   }
@@ -171,6 +180,8 @@ export function WorkItemsScreen() {
       totalCount: list.totalCount,
       actionError,
       lastDeleted,
+      expanded: visibleExpanded,
+      expandedDetail,
     },
     theme,
     fontSize: appearance.baseFontSize,
@@ -205,6 +216,21 @@ export function WorkItemsScreen() {
         return;
       case "dismissActionError":
         setActionError(null);
+        return;
+      case "collapse":
+        setExpanded(null);
+        return;
+      case "expand":
+        setExpanded({
+          environmentId: EnvironmentId.make(action.environmentId),
+          id: WorkItemId.make(action.id),
+        });
+        return;
+      case "openThread":
+        openThread({
+          environmentId: EnvironmentId.make(action.environmentId),
+          threadId: ThreadId.make(action.threadId),
+        });
         return;
       case "toggle": {
         const environmentId = EnvironmentId.make(action.environmentId);

@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import {
@@ -70,6 +71,35 @@ export const WorkItemChildrenCount = Schema.Struct({
 });
 export type WorkItemChildrenCount = typeof WorkItemChildrenCount.Type;
 
+export const WORK_ITEM_CLAIM_MAX_LENGTH = 4_000;
+
+/** Outcome of a clean-context Decision Engine check of an agent's "I finished this task" claim. */
+export const WorkItemVerificationVerdict = Schema.Literals(["accepted", "rejected", "needs_owner"]);
+export type WorkItemVerificationVerdict = typeof WorkItemVerificationVerdict.Type;
+
+export const WorkItemVerificationGap = Schema.Literals(["partial", "no_evidence", "unrelated"]);
+export type WorkItemVerificationGap = typeof WorkItemVerificationGap.Type;
+
+export const WorkItemReview = Schema.Struct({
+  verdict: WorkItemVerificationVerdict,
+  gap: Schema.NullOr(WorkItemVerificationGap),
+  at: IsoDateTime,
+});
+export type WorkItemReview = typeof WorkItemReview.Type;
+
+export const WorkItemVerification = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  verdict: WorkItemVerificationVerdict,
+  gap: Schema.NullOr(WorkItemVerificationGap),
+  claim: Schema.String.check(Schema.isMaxLength(WORK_ITEM_CLAIM_MAX_LENGTH)),
+  probability: Schema.NullOr(Schema.Number),
+  engine: Schema.NullOr(Schema.String),
+  model: Schema.NullOr(Schema.String),
+  threadId: Schema.NullOr(ThreadId),
+  createdAt: IsoDateTime,
+});
+export type WorkItemVerification = typeof WorkItemVerification.Type;
+
 export const WorkItemSummary = Schema.Struct({
   id: WorkItemId,
   title: WorkItemTitle,
@@ -85,12 +115,21 @@ export const WorkItemSummary = Schema.Struct({
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
   completedAt: Schema.NullOr(IsoDateTime),
+  // Defaults keep newer clients decoding feeds from servers that predate these fields.
+  /** Thread currently working on this task; set on entering in_progress from a thread, cleared on leaving it. */
+  activeThreadId: Schema.NullOr(ThreadId).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  /** Latest completion verification; `needs_owner` while in_progress means "awaiting your confirmation". */
+  review: Schema.NullOr(WorkItemReview).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
 });
 export type WorkItemSummary = typeof WorkItemSummary.Type;
 
 export const WorkItemDetail = Schema.Struct({
   ...WorkItemSummary.fields,
   notes: WorkItemNotes,
+  /** Newest first, capped by the server. */
+  verifications: Schema.Array(WorkItemVerification).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
 });
 export type WorkItemDetail = typeof WorkItemDetail.Type;
 

@@ -65,6 +65,18 @@ window.updateWorkItemsPage = ({ page, theme, fontSize, locale, bottomInset }) =>
       onDismissUndo={() => send({ kind: "dismissUndo" })}
       onDismissActionError={() => send({ kind: "dismissActionError" })}
       onRetry={() => send({ kind: "retry" })}
+      onOpenThread={(input) =>
+        send({ kind: "openThread", environmentId: input.environmentId, threadId: input.threadId })
+      }
+      expanded={page.expanded}
+      expandedDetail={page.expandedDetail}
+      onToggleExpanded={(input) =>
+        send(
+          input === null
+            ? { kind: "collapse" }
+            : { kind: "expand", environmentId: input.environmentId, id: input.id },
+        )
+      }
     />,
   );
 };

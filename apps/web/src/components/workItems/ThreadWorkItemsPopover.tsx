@@ -6,7 +6,11 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { isClosedStatus } from "@t3tools/work-items-dom/model";
+import {
+  formatTaskControlStatus,
+  isAwaitingConfirmation,
+  isClosedStatus,
+} from "@t3tools/work-items-dom/model";
 import { ListTodoIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -34,6 +38,8 @@ export function ThreadWorkItemsPopover({
   if (!canRead) return null;
 
   const openCount = feed.items.filter((item) => !isClosedStatus(item.status)).length;
+  const hasToConfirm = feed.items.some(isAwaitingConfirmation);
+  const status = formatTaskControlStatus(feed.items);
 
   return (
     <div
@@ -46,21 +52,27 @@ export function ThreadWorkItemsPopover({
             <Button
               size="xs"
               variant="ghost-muted"
-              aria-label={openCount > 0 ? `Thread tasks (${openCount} open)` : "Thread tasks"}
+              aria-label={status === null ? "Task control" : `Task control (${status})`}
             />
           }
         >
-          <ListTodoIcon aria-hidden />
+          <span className="relative inline-flex">
+            <ListTodoIcon aria-hidden />
+            {hasToConfirm ? (
+              <span
+                aria-hidden
+                className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-primary ring-1 ring-background"
+              />
+            ) : null}
+          </span>
           {openCount > 0 ? <span className="tabular-nums">{openCount}</span> : null}
         </PopoverTrigger>
         <PopoverPopup align="end" width="md" padding="compact">
           <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-border/60 pb-1.5">
             <div className="flex items-center gap-1.5 text-xs font-medium">
-              <span>Thread tasks</span>
-              {openCount > 0 ? (
-                <span className="text-2xs text-muted-foreground tabular-nums">
-                  {openCount} open
-                </span>
+              <span>Task control</span>
+              {status !== null ? (
+                <span className="text-2xs text-muted-foreground tabular-nums">{status}</span>
               ) : null}
             </div>
             <Button
@@ -82,6 +94,7 @@ export function ThreadWorkItemsPopover({
             error={feed.error}
             canWrite={canWrite}
             onRetry={feed.retry}
+            onNavigated={() => setOpen(false)}
           />
         </PopoverPopup>
       </Popover>

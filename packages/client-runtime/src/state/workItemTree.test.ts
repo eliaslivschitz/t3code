@@ -39,6 +39,8 @@ const makeItem = (
   createdAt: overrides.createdAt ?? IsoDateTime.make("2026-06-01T00:00:00.000Z"),
   updatedAt: overrides.updatedAt ?? IsoDateTime.make("2026-06-01T00:00:00.000Z"),
   completedAt: overrides.completedAt ?? null,
+  activeThreadId: null,
+  review: null,
 });
 
 describe("workItemTree", () => {

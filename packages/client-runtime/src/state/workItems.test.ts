@@ -33,7 +33,13 @@ import {
 import { EnvironmentRegistry } from "../connection/registry.ts";
 import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import type { RpcSession } from "../rpc/session.ts";
-import { createMergedWorkItemListAtoms, createWorkItemEnvironmentAtoms } from "./workItems.ts";
+import type { EnvironmentThreadShell } from "./models.ts";
+import {
+  createMergedWorkItemListAtoms,
+  createWorkItemEnvironmentAtoms,
+  createWorkItemThreadRefsAtoms,
+  workItemDetailView,
+} from "./workItems.ts";
 import { EMPTY_WORK_ITEM_FEED_STATE, applyWorkItemFeedEvent } from "./workItemTree.ts";
 
 const grantedSessions = Atom.family((_id: EnvironmentId) =>
@@ -69,6 +75,8 @@ const makeItem = (id: string, sortKey: string): WorkItemSummary => ({
   createdAt: IsoDateTime.make("2026-06-01T00:00:00.000Z"),
   updatedAt: IsoDateTime.make("2026-06-01T00:00:00.000Z"),
   completedAt: null,
+  activeThreadId: null,
+  review: null,
 });
 
 describe("createMergedWorkItemListAtoms", () => {
@@ -853,4 +861,74 @@ describe("createWorkItemEnvironmentAtoms", () => {
         }),
       ),
   );
+});
+
+describe("workItemDetailView", () => {
+  const reviewAt = IsoDateTime.make("2026-06-01T01:00:00.000Z");
+  const detail = (revision: number, review: WorkItemSummary["review"]) =>
+    AsyncResult.success({
+      item: {
+        ...makeItem("wi:a", "m"),
+        revision,
+        review,
+        notes: "",
+        verifications: [],
+      },
+    });
+
+  it("asks for a refetch only when the live summary moved past the detail", () => {
+    const review = { verdict: "needs_owner", gap: null, at: reviewAt } as const;
+    const format = () => "failed";
+    expect(workItemDetailView(detail(2, null), { revision: 2, review: null }, format).stale).toBe(
+      false,
+    );
+    expect(workItemDetailView(detail(2, null), { revision: 3, review }, format).stale).toBe(true);
+    expect(workItemDetailView(detail(2, null), { revision: 2, review }, format).stale).toBe(true);
+    // A feed lagging behind a fresher detail must not loop refetches.
+    expect(workItemDetailView(detail(3, review), { revision: 2, review: null }, format).stale).toBe(
+      false,
+    );
+    expect(workItemDetailView(AsyncResult.initial(), undefined, format)).toMatchObject({
+      isPending: true,
+      stale: false,
+    });
+  });
+});
+
+describe("createWorkItemThreadRefsAtoms", () => {
+  it("reads only the named threads and keeps its value while their names and run state hold", () => {
+    const environmentId = EnvironmentId.make("env:a");
+    const shellAtoms = new Map<string, Atom.Writable<EnvironmentThreadShell | null>>();
+    const shellAtom = (ref: { readonly threadId: string }) => {
+      let atom = shellAtoms.get(ref.threadId);
+      if (atom === undefined) {
+        atom = Atom.make<EnvironmentThreadShell | null>(null);
+        shellAtoms.set(ref.threadId, atom);
+      }
+      return atom;
+    };
+    const shell = (id: string, title: string, status: "running" | "idle") =>
+      ({
+        id: ThreadId.make(id),
+        title,
+        projectId: ProjectId.make("project:a"),
+        runtime: { status },
+      }) as unknown as EnvironmentThreadShell;
+    const registry = AtomRegistry.make();
+    const refs = createWorkItemThreadRefsAtoms(shellAtom);
+    const atom = refs(environmentId, [ThreadId.make("t:2"), ThreadId.make("t:1")]);
+
+    registry.set(shellAtom({ threadId: "t:1" }), shell("t:1", "First", "running"));
+    const first = registry.get(atom);
+    expect(first).toEqual([{ id: "t:1", title: "First", projectId: "project:a", running: true }]);
+
+    registry.set(shellAtom({ threadId: "t:1" }), shell("t:1", "First", "running"));
+    expect(registry.get(atom)).toBe(first);
+
+    registry.set(shellAtom({ threadId: "t:1" }), shell("t:1", "First", "idle"));
+    expect(registry.get(atom)).toEqual([
+      { id: "t:1", title: "First", projectId: "project:a", running: false },
+    ]);
+    expect(refs(environmentId, [])).not.toBe(atom);
+  });
 });

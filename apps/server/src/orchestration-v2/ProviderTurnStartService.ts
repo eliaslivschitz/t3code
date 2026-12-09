@@ -18,6 +18,8 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
+  type WorkItemError,
+  type WorkItemSummary,
   isDeliveredProviderTurn,
   parseGoalCommand,
   RunId,
@@ -75,6 +77,8 @@ import {
   withInlineContext,
 } from "./ContextHandoffDelivery.ts";
 import { isProviderCommand, outputInstructions } from "./runOutput.ts";
+import { threadTaskInstructions } from "./threadTaskInstructions.ts";
+import * as WorkItemService from "../workItems/WorkItemService.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -396,6 +400,22 @@ export class ProviderTurnStartServiceV2 extends Context.Service<
   ProviderTurnStartServiceV2Shape
 >()("t3/orchestration-v2/ProviderTurnStartService/ProviderTurnStartServiceV2") {}
 
+/** The thread's open tasks, listed in each turn's prompt. None unless the server wires in tasks. */
+export class ThreadOpenTasks extends Context.Reference<{
+  readonly list: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<WorkItemSummary>, WorkItemError>;
+}>("t3/orchestration-v2/ProviderTurnStartService/ThreadOpenTasks", {
+  defaultValue: () => ({ list: () => Effect.succeed([]) }),
+}) {}
+
+export const layerThreadOpenTasks = Layer.effect(
+  ThreadOpenTasks,
+  Effect.map(WorkItemService.WorkItemService, (workItems) => ({
+    list: workItems.listOpenForThread,
+  })),
+);
+
 export const layer: Layer.Layer<
   ProviderTurnStartServiceV2,
   never,
@@ -436,6 +456,7 @@ export const layer: Layer.Layer<
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
     const worktreeRestore = yield* ThreadWorktreeRestore;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
+    const threadOpenTasks = yield* ThreadOpenTasks;
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -1370,11 +1391,31 @@ export const layer: Layer.Layer<
         session.driver === "claudeAgent" ||
         session.providerSession.capabilities.turns.supportsNativeGoals === true;
       const goalCommand = goalDriver && parseGoalCommand(providerMessage) !== null;
+      const providerCommand = goalCommand || isProviderCommand(providerMessage);
+      // An empty text resumes natively, so it carries no task list either.
+      const tasksNote =
+        slashCommand || providerCommand || messageText.trim() === ""
+          ? null
+          : threadTaskInstructions(
+              yield* threadOpenTasks.list(projection.thread.id).pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("reading the thread's open tasks failed", {
+                    threadId: projection.thread.id,
+                    cause,
+                  }).pipe(Effect.as([])),
+                ),
+              ),
+            );
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
-      const userText =
-        run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
-          ? messageText
-          : `${messageText}\n\n${outputInstructions(run.outputSchema)}`;
+      const userText = [
+        messageText,
+        tasksNote,
+        run.outputSchema === undefined || providerCommand
+          ? null
+          : outputInstructions(run.outputSchema),
+      ]
+        .filter((part) => part !== null)
+        .join("\n\n");
       // The provider turn marks cancellation work delivered; restart continuations use their own text or resume natively.
       const noteContinuation = isRestartNoteContinuation(
         run,

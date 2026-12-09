@@ -30,6 +30,8 @@ function makeItem(input: {
   sortKey?: string;
   children?: { total: number; closed: number };
   createdBy?: "user" | "agent";
+  activeThreadId?: ThreadId | null;
+  review?: WorkItemSummary["review"];
 }): WorkItemSummary {
   return {
     id: WorkItemId.make(input.id),
@@ -49,6 +51,8 @@ function makeItem(input: {
     createdAt: NOW,
     updatedAt: NOW,
     completedAt: input.status === "done" ? NOW : null,
+    activeThreadId: input.activeThreadId ?? null,
+    review: input.review ?? null,
   };
 }
 
@@ -260,4 +264,177 @@ it("shows agent-directed empty guidance when no tasks exist", async () => {
     .element(screen.getByText("Ask an agent in any thread to track a task for you."))
     .toBeVisible();
   await expect.element(screen.getByRole("textbox")).not.toBeInTheDocument();
+});
+
+it("shows the working thread, an awaiting-confirmation badge with Confirm, and judge hints", async () => {
+  const onToggleStatus = vi.fn();
+  const onOpenThread = vi.fn();
+  const STOPPED_THREAD = ThreadId.make("thread-2");
+
+  await using screen = await render(
+    <WorkItemsDom
+      environments={[
+        {
+          environmentId: ENV_ID,
+          environmentLabel: "Local",
+          canWrite: true,
+          items: [
+            makeItem({
+              id: "w1",
+              title: "Ship the fix",
+              status: "in_progress",
+              sortKey: "a0",
+              activeThreadId: THREAD_1,
+              review: { verdict: "needs_owner", gap: null, at: NOW },
+            }),
+            makeItem({
+              id: "w2",
+              title: "Write docs",
+              status: "in_progress",
+              sortKey: "a1",
+              activeThreadId: STOPPED_THREAD,
+              review: { verdict: "rejected", gap: "no_evidence", at: NOW },
+            }),
+            makeItem({
+              id: "w3",
+              title: "Orphan task",
+              status: "in_progress",
+              sortKey: "a2",
+              activeThreadId: ThreadId.make("thread-unknown"),
+            }),
+          ],
+          projects: [],
+          threads: [
+            { id: THREAD_1, title: "Release prep", projectId: null, running: true },
+            { id: STOPPED_THREAD, title: "Docs pass", projectId: null, running: false },
+          ],
+        },
+      ]}
+      isPending={false}
+      error={null}
+      truncated={false}
+      totalCount={3}
+      onToggleStatus={onToggleStatus}
+      onDelete={vi.fn()}
+      onOpenThread={onOpenThread}
+    />,
+  );
+
+  await expect.element(screen.getByText("Awaiting your confirmation")).toBeVisible();
+  await expect.element(screen.getByText("1 awaiting your confirmation")).toBeVisible();
+  await expect.element(screen.getByText("Running")).toBeVisible();
+  await expect.element(screen.getByText("Stopped")).toBeVisible();
+  await expect.element(screen.getByText("Judge: not done (no evidence)")).toBeVisible();
+  await expect.element(screen.getByText("Orphan task")).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Open thread thread-unknown" }))
+    .not.toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole("button", { name: "Open thread Release prep" }));
+  expect(onOpenThread).toHaveBeenCalledWith({ environmentId: ENV_ID, threadId: THREAD_1 });
+
+  await userEvent.click(screen.getByRole("button", { name: "Confirm Ship the fix done" }));
+  expect(onToggleStatus).toHaveBeenCalledWith({
+    environmentId: ENV_ID,
+    id: WorkItemId.make("w1"),
+    status: "done",
+  });
+  await expect
+    .element(screen.getByRole("button", { name: "Confirm Write docs done" }))
+    .not.toBeInTheDocument();
+});
+
+it("toggles and renders a task's verification history", async () => {
+  const onToggleExpanded = vi.fn();
+  const longClaim = `Implemented the change and ran the suite. ${"Every check passed. ".repeat(20)}`;
+  const item = makeItem({
+    id: "w1",
+    title: "Ship the fix",
+    status: "in_progress",
+    review: { verdict: "needs_owner", gap: "partial", at: NOW },
+  });
+  const environments = [
+    {
+      environmentId: ENV_ID,
+      environmentLabel: "Local",
+      canWrite: true,
+      items: [item, makeItem({ id: "w2", title: "Unreviewed task", sortKey: "a1" })],
+      projects: [],
+      threads: [],
+    },
+  ];
+
+  await using screen = await render(
+    <WorkItemsDom
+      environments={environments}
+      isPending={false}
+      error={null}
+      truncated={false}
+      totalCount={2}
+      onToggleStatus={vi.fn()}
+      onDelete={vi.fn()}
+      onToggleExpanded={onToggleExpanded}
+    />,
+  );
+
+  await expect.element(screen.getByRole("button", { name: "Verifications" })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Verifications" }));
+  expect(onToggleExpanded).toHaveBeenCalledWith({ environmentId: ENV_ID, id: item.id });
+
+  await screen.rerender(
+    <WorkItemsDom
+      environments={environments}
+      isPending={false}
+      error={null}
+      truncated={false}
+      totalCount={2}
+      onToggleStatus={vi.fn()}
+      onDelete={vi.fn()}
+      onToggleExpanded={onToggleExpanded}
+      expanded={{ environmentId: ENV_ID, id: item.id }}
+      expandedDetail={{
+        isPending: false,
+        error: null,
+        verifications: [
+          {
+            id: "v2",
+            verdict: "needs_owner",
+            gap: "partial",
+            claim: longClaim,
+            probability: 0.55,
+            engine: "decision-engine",
+            model: null,
+            threadId: THREAD_1,
+            createdAt: NOW,
+          },
+          {
+            id: "v1",
+            verdict: "rejected",
+            gap: "no_evidence",
+            claim: "Done.",
+            probability: 0.12,
+            engine: null,
+            model: null,
+            threadId: THREAD_1,
+            createdAt: IsoDateTime.make("2026-12-09T11:00:00.000Z"),
+          },
+        ],
+      }}
+    />,
+  );
+
+  const history = screen.getByRole("region", { name: "Verification history" });
+  await expect.element(history).toBeVisible();
+  await expect.element(history.getByText("Needs your confirmation")).toBeVisible();
+  await expect.element(history.getByText("Not done")).toBeVisible();
+  await expect.element(history.getByText("no evidence")).toBeVisible();
+  await expect.element(history.getByText("55% done")).toBeVisible();
+  await expect.element(history.getByText("12% done")).toBeVisible();
+  await expect.element(history.getByText("Done.")).toBeVisible();
+
+  await userEvent.click(history.getByRole("button", { name: "Show more" }));
+  await expect.element(history.getByRole("button", { name: "Show less" })).toBeVisible();
+
+  await userEvent.click(screen.getByRole("button", { name: "Hide verifications" }));
+  expect(onToggleExpanded).toHaveBeenLastCalledWith(null);
 });

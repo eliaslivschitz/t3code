@@ -1,6 +1,7 @@
 /* oxlint-disable t3code/no-untranslated-copy -- English-only work-item labels per owner decision */
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import { partitionThreadWorkItems } from "@t3tools/client-runtime/state/work-item-tree";
+import { collectActiveWorkItemThreadIds } from "@t3tools/client-runtime/state/work-items";
 import type {
   EnvironmentId,
   ThreadId,
@@ -8,7 +9,16 @@ import type {
   WorkItemStatus,
   WorkItemSummary,
 } from "@t3tools/contracts";
-import { isClosedStatus, nextToggleStatus } from "@t3tools/work-items-dom/model";
+import {
+  isClosedStatus,
+  judgeRejectedLabel,
+  nextToggleStatus,
+  resolveWorkingThread,
+  workingThreadStateLabel,
+  workItemReviewState,
+  type WorkItemsThreadRef,
+} from "@t3tools/work-items-dom/model";
+import { useNavigate } from "@tanstack/react-router";
 import {
   CheckCircle2Icon,
   CircleDotIcon,
@@ -21,7 +31,8 @@ import { useState } from "react";
 import { cn } from "../../lib/utils";
 import { formatEnvironmentQueryError } from "../../state/query";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import { workItemEnvironment } from "../../state/workItems";
+import { useWorkItemThreadRefs, workItemEnvironment } from "../../state/workItems";
+import { buildThreadRouteParams } from "../../threadRoutes";
 import { Button } from "../ui/button";
 
 interface UndoEntry {
@@ -39,26 +50,42 @@ function StatusIcon({ status }: { readonly status: WorkItemStatus }) {
   return <CircleIcon className="size-3.5 text-muted-foreground/60" aria-hidden />;
 }
 
-function ThreadWorkItemRow({
-  item,
-  canWrite,
-  confirmDeleteId,
-  onRequestConfirmDelete,
-  onCancelConfirmDelete,
-  onToggle,
-  onDelete,
-}: {
-  readonly item: WorkItemSummary;
+interface ThreadWorkItemRowContext {
+  readonly threadId: ThreadId;
   readonly canWrite: boolean;
   readonly confirmDeleteId: WorkItemId | null;
+  readonly findThread: (id: ThreadId) => WorkItemsThreadRef | undefined;
   readonly onRequestConfirmDelete: (id: WorkItemId) => void;
   readonly onCancelConfirmDelete: () => void;
   readonly onToggle: (item: WorkItemSummary) => void;
+  readonly onConfirmDone: (item: WorkItemSummary) => void;
   readonly onDelete: (item: WorkItemSummary) => void;
+  readonly onOpenThread: (threadId: ThreadId) => void;
+}
+
+function ThreadWorkItemRow({
+  item,
+  context,
+}: {
+  readonly item: WorkItemSummary;
+  readonly context: ThreadWorkItemRowContext;
 }) {
+  const {
+    canWrite,
+    confirmDeleteId,
+    onRequestConfirmDelete,
+    onCancelConfirmDelete,
+    onToggle,
+    onConfirmDone,
+    onDelete,
+    onOpenThread,
+  } = context;
   const closed = isClosedStatus(item.status);
   const confirming = confirmDeleteId === item.id;
   const subtaskCount = item.children.total;
+  const review = workItemReviewState(item);
+  const workingThread = resolveWorkingThread(item, context.findThread);
+  const workingHere = workingThread?.id === context.threadId;
 
   return (
     <li className="group/wi-row flex min-w-0 items-start gap-2 rounded-md px-1.5 py-1 hover:bg-accent/50">
@@ -83,14 +110,55 @@ function ThreadWorkItemRow({
           {item.title}
         </span>
         {item.status === "in_progress" || item.status === "canceled" || subtaskCount > 0 ? (
-          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-2xs text-muted-foreground tabular-nums">
-            {item.status === "in_progress" ? <span>In progress</span> : null}
+          <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5 text-2xs text-muted-foreground tabular-nums">
+            {review?.kind === "awaiting_confirmation" ? (
+              <span className="rounded-full bg-primary/12 px-1.5 font-medium text-primary">
+                Awaiting your confirmation
+              </span>
+            ) : item.status === "in_progress" ? (
+              <span>In progress</span>
+            ) : null}
+            {workingThread !== null ? (
+              <span className="flex min-w-0 items-center gap-1">
+                {workingHere ? null : (
+                  <button
+                    type="button"
+                    dir="auto"
+                    aria-label={`Open thread ${workingThread.title}`}
+                    onClick={() => onOpenThread(workingThread.id)}
+                    className="min-w-0 max-w-40 cursor-pointer truncate text-foreground/80 underline-offset-2 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  >
+                    {workingThread.title}
+                  </button>
+                )}
+                <span className={workingThread.running ? "text-primary" : undefined}>
+                  {workingHere
+                    ? `${workingThreadStateLabel(workingThread.running)} here`
+                    : workingThreadStateLabel(workingThread.running)}
+                </span>
+              </span>
+            ) : null}
+            {review?.kind === "judge_rejected" ? (
+              <span className="text-muted-foreground/80">{judgeRejectedLabel(review.gap)}</span>
+            ) : null}
             {item.status === "canceled" ? <span>Canceled</span> : null}
             {subtaskCount > 0 ? (
               <span>
                 {item.children.closed}/{subtaskCount} subtasks
               </span>
             ) : null}
+          </div>
+        ) : null}
+        {review?.kind === "awaiting_confirmation" && canWrite ? (
+          <div className="mt-1">
+            <Button
+              size="micro"
+              variant="default"
+              aria-label={`Confirm ${item.title} done`}
+              onClick={() => onConfirmDone(item)}
+            >
+              Confirm done
+            </Button>
           </div>
         ) : null}
       </div>
@@ -153,6 +221,7 @@ export function ThreadWorkItemsContent({
   error,
   canWrite,
   onRetry,
+  onNavigated,
 }: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -161,7 +230,10 @@ export function ThreadWorkItemsContent({
   readonly error: string | null;
   readonly canWrite: boolean;
   readonly onRetry: () => void;
+  /** Called after a working-thread link navigates, so a popover can close. */
+  readonly onNavigated?: (() => void) | undefined;
 }) {
+  const navigate = useNavigate();
   const updateTask = useOrchestrationCommand(workItemEnvironment.update, "update task");
   const removeTask = useOrchestrationCommand(workItemEnvironment.remove, "delete task");
   const restoreTask = useOrchestrationCommand(workItemEnvironment.restore, "restore task");
@@ -179,15 +251,13 @@ export function ThreadWorkItemsContent({
   );
   const openCount = openOwned.length + openElsewhere.length;
   const displayError = actionError || error;
+  const threadRefs = useWorkItemThreadRefs(environmentId, collectActiveWorkItemThreadIds(items));
 
-  const handleToggle = (item: WorkItemSummary) => {
+  const setStatus = (item: WorkItemSummary, status: WorkItemStatus) => {
     setActionError(null);
     void updateTask({
       environmentId,
-      input: {
-        id: item.id,
-        status: nextToggleStatus(item.status),
-      },
+      input: { id: item.id, status },
     }).then((result) => {
       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
         setActionError(formatEnvironmentQueryError(result.cause));
@@ -225,6 +295,25 @@ export function ThreadWorkItemsContent({
         setActionError(formatEnvironmentQueryError(result.cause));
       }
     });
+  };
+
+  const rowContext: ThreadWorkItemRowContext = {
+    threadId,
+    canWrite,
+    confirmDeleteId,
+    findThread: (id) => threadRefs.find((ref) => ref.id === id),
+    onRequestConfirmDelete: setConfirmDeleteId,
+    onCancelConfirmDelete: () => setConfirmDeleteId(null),
+    onToggle: (item) => setStatus(item, nextToggleStatus(item.status)),
+    onConfirmDone: (item) => setStatus(item, "done"),
+    onDelete: handleDelete,
+    onOpenThread: (targetThreadId) => {
+      onNavigated?.();
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams({ environmentId, threadId: targetThreadId }),
+      });
+    },
   };
 
   return (
@@ -281,16 +370,7 @@ export function ThreadWorkItemsContent({
           {openOwned.length > 0 ? (
             <ul className="flex flex-col gap-0.5">
               {openOwned.map((item) => (
-                <ThreadWorkItemRow
-                  key={item.id}
-                  item={item}
-                  canWrite={canWrite}
-                  confirmDeleteId={confirmDeleteId}
-                  onRequestConfirmDelete={setConfirmDeleteId}
-                  onCancelConfirmDelete={() => setConfirmDeleteId(null)}
-                  onToggle={handleToggle}
-                  onDelete={handleDelete}
-                />
+                <ThreadWorkItemRow key={item.id} item={item} context={rowContext} />
               ))}
             </ul>
           ) : null}
@@ -300,16 +380,7 @@ export function ThreadWorkItemsContent({
               <p className="px-1.5 text-2xs font-medium text-muted-foreground">Created here</p>
               <ul className="flex flex-col gap-0.5">
                 {openElsewhere.map((item) => (
-                  <ThreadWorkItemRow
-                    key={item.id}
-                    item={item}
-                    canWrite={canWrite}
-                    confirmDeleteId={confirmDeleteId}
-                    onRequestConfirmDelete={setConfirmDeleteId}
-                    onCancelConfirmDelete={() => setConfirmDeleteId(null)}
-                    onToggle={handleToggle}
-                    onDelete={handleDelete}
-                  />
+                  <ThreadWorkItemRow key={item.id} item={item} context={rowContext} />
                 ))}
               </ul>
             </div>
@@ -336,16 +407,7 @@ export function ThreadWorkItemsContent({
               {showCompleted ? (
                 <ul className="flex flex-col gap-0.5">
                   {closedItems.map((item) => (
-                    <ThreadWorkItemRow
-                      key={item.id}
-                      item={item}
-                      canWrite={canWrite}
-                      confirmDeleteId={confirmDeleteId}
-                      onRequestConfirmDelete={setConfirmDeleteId}
-                      onCancelConfirmDelete={() => setConfirmDeleteId(null)}
-                      onToggle={handleToggle}
-                      onDelete={handleDelete}
-                    />
+                    <ThreadWorkItemRow key={item.id} item={item} context={rowContext} />
                   ))}
                 </ul>
               ) : null}

@@ -6,7 +6,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { isClosedStatus } from "@t3tools/work-items-dom/model";
+import { formatTaskControlStatus, isClosedStatus } from "@t3tools/work-items-dom/model";
 
 import { useEnvironmentScope } from "../../state/session";
 import { useThreadWorkItems } from "../../state/workItems";
@@ -33,6 +33,7 @@ export function ThreadDetailsWorkItems({
 
   const openCount = feed.items.filter((item) => !isClosedStatus(item.status)).length;
   const totalCount = feed.items.length;
+  const status = formatTaskControlStatus(feed.items);
 
   if (compact) {
     return (
@@ -46,9 +47,9 @@ export function ThreadDetailsWorkItems({
           <span className="min-w-0 flex-1 truncate text-right text-foreground/80 tabular-nums">
             {totalCount === 0
               ? "None"
-              : openCount === 0
+              : openCount === 0 || status === null
                 ? `${totalCount} done`
-                : `${openCount} open`}
+                : status}
           </span>
           <Button
             size="micro"

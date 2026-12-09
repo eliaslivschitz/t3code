@@ -2025,4 +2025,21 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
         )}`,
     },
   ],
+  [
+    "Submit\nSubmitting\nSubmitted\na task",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Submitting a task",
+            completed: "Submitted a task",
+            failed: "Failed to submit a task",
+            declined: "Declined to submit a task",
+            stopped: "Stopped submitting a task",
+            other: "Submitting a task",
+          },
+        )}`,
+    },
+  ],
 ]);
