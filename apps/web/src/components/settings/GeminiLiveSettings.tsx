@@ -10,7 +10,6 @@ import {
   formatLiveCost,
   liveCallTotals,
   liveHistoryCost,
-  liveThinkingLevels,
   livePatienceLevels,
   type LivePreferences,
   type LiveCallRecord,
@@ -104,7 +103,6 @@ function ProviderSettings({
     setPrefs(next);
   }
   const total = liveHistoryCost(calls);
-  const levels = { MINIMAL: gt`Minimal`, LOW: gt`Low`, MEDIUM: gt`Medium`, HIGH: gt`High` };
   const patienceNames = { quick: gt`Quick`, balanced: gt`Balanced`, patient: gt`Patient` };
   return (
     <>
@@ -185,40 +183,16 @@ function ProviderSettings({
       </SettingsSection>
       <SettingsSection title={gt`Conversation`}>
         {provider === "gemini" && (
-          <>
-            <SettingsRow
-              title={gt`Thinking level`}
-              control={
-                <Select
-                  value={prefs.thinking}
-                  onValueChange={(thinking) => {
-                    if (thinking) change({ thinking });
-                  }}
-                >
-                  <SelectTrigger aria-label={gt`Thinking level`} size="sm">
-                    <SelectValue>{levels[prefs.thinking]}</SelectValue>
-                  </SelectTrigger>
-                  <SelectPopup align="end" alignItemWithTrigger={false}>
-                    {liveThinkingLevels.map((level) => (
-                      <SelectItem key={level} value={level}>
-                        {levels[level]}
-                      </SelectItem>
-                    ))}
-                  </SelectPopup>
-                </Select>
-              }
-            />
-            <SettingsRow
-              title={gt`Proactive vision`}
-              control={
-                <Switch
-                  aria-label={gt`Proactive vision`}
-                  checked={prefs.proactiveVideo}
-                  onCheckedChange={(proactiveVideo) => change({ proactiveVideo })}
-                />
-              }
-            />
-          </>
+          <SettingsRow
+            title={gt`Proactive vision`}
+            control={
+              <Switch
+                aria-label={gt`Proactive vision`}
+                checked={prefs.proactiveVideo}
+                onCheckedChange={(proactiveVideo) => change({ proactiveVideo })}
+              />
+            }
+          />
         )}
         <SettingsRow
           title={gt`Wait before answering`}

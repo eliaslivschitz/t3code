@@ -12,6 +12,7 @@ import {
 import type { LiveCallRecord } from "../../packages/client-runtime/src/voice-input/geminiLiveHistory.ts";
 
 import { answerEvalThread } from "./answerThread.ts";
+import { speechEndMs } from "./session.ts";
 
 const { values } = NodeUtil.parseArgs({
   options: { question: { type: "string" }, out: { type: "string" } },
@@ -40,6 +41,8 @@ const { token, threadSearch } = await Effect.runPromise(mintGeminiLiveToken(true
 const controller = new AbortController();
 const recorded = Promise.withResolvers<LiveCallRecord>();
 let sends = 0;
+let firstAudioAt = 0;
+let speechEndAt = 0;
 const asks: { question: string; answer: string; milliseconds: number }[] = [];
 const session = createGeminiLiveProtocolSession({
   token,
@@ -56,7 +59,9 @@ const session = createGeminiLiveProtocolSession({
     void speak().catch(recorded.reject);
   },
   onInterrupted() {},
-  onAudioPcm16() {},
+  onAudioPcm16() {
+    if (firstAudioAt === 0) firstAudioAt = Date.now();
+  },
   async onSendMessage() {
     sends++;
   },
@@ -66,6 +71,7 @@ const session = createGeminiLiveProtocolSession({
   onRecord: recorded.resolve,
 });
 async function speak() {
+  speechEndAt = Date.now() + speechEndMs(audio);
   for (let i = 0; i < audio.length && !controller.signal.aborted; i += 3200) {
     session.sendAudioBase64(audio.subarray(i, i + 3200).toString("base64"));
     await NodeTimersPromises.setTimeout(100);
@@ -80,6 +86,8 @@ try {
     .join(" ");
   const answer = asks.map((ask) => ask.answer).join(" ");
   const latencies = asks.map((ask) => ask.milliseconds);
+  const speechEndToFirstAudioMs =
+    firstAudioAt === 0 ? null : Math.round(firstAudioAt - speechEndAt);
   const passed =
     !record.failed &&
     sends === 0 &&
@@ -91,9 +99,14 @@ try {
   await NodeFSP.mkdir(values.out, { recursive: true });
   await NodeFSP.writeFile(
     NodePath.join(values.out, "ask-thread.json"),
-    JSON.stringify({ passed, sends, asks, latencies, spoken, record }, null, 2),
+    JSON.stringify(
+      { passed, sends, asks, latencies, speechEndToFirstAudioMs, spoken, record },
+      null,
+      2,
+    ),
   );
   console.log(passed ? "PASS" : "REVIEW TRANSCRIPT");
+  console.log("speechEndToFirstAudioMs", speechEndToFirstAudioMs);
   if (latencies.length > 0) console.log("ask_thread ms", latencies.join(","));
   if (!passed) process.exitCode = 1;
 } finally {

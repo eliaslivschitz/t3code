@@ -9,7 +9,6 @@ import {
   formatLiveCost,
   liveCallTotals,
   liveHistoryCost,
-  liveThinkingLevels,
   livePatienceLevels,
   type LivePreferences,
   type LiveCallRecord,
@@ -82,18 +81,16 @@ function ProviderSettings({
             language: "",
           }));
   const [panel, setPanel] = useState<
-    "voice" | "language" | "instructions" | "thinking" | "patience" | "context" | null
+    "voice" | "language" | "instructions" | "patience" | "context" | null
   >(null);
   const [query, setQuery] = useState("");
   const searchRef = useRef<TextInputInstance | null>(null);
   const total = liveHistoryCost(calls);
-  const levels = { MINIMAL: gt`Minimal`, LOW: gt`Low`, MEDIUM: gt`Medium`, HIGH: gt`High` };
   const patienceNames = { quick: gt`Quick`, balanced: gt`Balanced`, patient: gt`Patient` };
   const panelTitles = {
     voice: gt`Voice`,
     language: gt`Language code`,
     instructions: gt`Custom instructions`,
-    thinking: gt`Thinking level`,
     patience: gt`Wait before answering`,
     context: gt`Call startup context`,
   };
@@ -144,18 +141,11 @@ function ProviderSettings({
         </SettingsSection>
         <SettingsSection title={gt`Conversation`} footer={gt`Changes apply to your next call.`}>
           {provider === "gemini" && (
-            <>
-              <ListRow
-                label={gt`Thinking level`}
-                detail={levels[prefs.thinking]}
-                onPress={() => setPanel("thinking")}
-              />
-              <ListToggleRow
-                label={gt`Proactive vision`}
-                value={prefs.proactiveVideo}
-                onValueChange={(proactiveVideo) => change({ proactiveVideo })}
-              />
-            </>
+            <ListToggleRow
+              label={gt`Proactive vision`}
+              value={prefs.proactiveVideo}
+              onValueChange={(proactiveVideo) => change({ proactiveVideo })}
+            />
           )}
           <ListRow
             label={gt`Wait before answering`}
@@ -263,21 +253,6 @@ function ProviderSettings({
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
           >
-            {panel === "thinking" && (
-              <SettingsSection>
-                {liveThinkingLevels.map((level) => (
-                  <ListChoiceRow
-                    key={level}
-                    label={levels[level]}
-                    selected={prefs.thinking === level}
-                    onPress={() => {
-                      change({ thinking: level });
-                      setPanel(null);
-                    }}
-                  />
-                ))}
-              </SettingsSection>
-            )}
             {panel === "patience" && (
               <SettingsSection
                 footer={gt`Balanced and Patient let you pause to think without being cut off. Quick answers at the first pause.`}

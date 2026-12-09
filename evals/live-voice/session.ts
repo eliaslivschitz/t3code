@@ -251,7 +251,6 @@ export function productSetup(options: {
             ...defaultLivePreferences,
             patience: options.patience ?? "quick",
             language: options.language ?? "",
-            thinking: thinking ?? "MINIMAL",
             instructions: "",
             interruptible: true,
           },

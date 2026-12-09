@@ -5,6 +5,8 @@ import {
   liveNotebook,
   type LiveCallRecord,
 } from "./geminiLiveHistory.ts";
+import { buildOpenAIRealtimeSetup } from "./openaiRealtime.ts";
+import type { LiveThreadState } from "./liveThreadFeed.ts";
 import { visibleLiveMessage } from "./geminiLiveVisibleThread.ts";
 import { GEMINI_LIVE_MODEL } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
@@ -106,7 +108,10 @@ it("builds the constrained socket url and the shared setup message", () => {
   expect(buildGeminiLiveSetupMessage()).toEqual({
     setup: {
       model: GEMINI_LIVE_MODEL,
-      generationConfig: { responseModalities: ["AUDIO"] },
+      generationConfig: {
+        responseModalities: ["AUDIO"],
+        thinkingConfig: { thinkingLevel: "MINIMAL" },
+      },
       contextWindowCompression: { slidingWindow: {} },
       sessionResumption: {},
     },
@@ -520,9 +525,17 @@ it("combines earlier machine histories with new device calls and shares preferen
   data.set("t3.gemini-live.call/corrupt", "{}");
   const book = liveNotebook(storage);
   expect(book.preferences().voice).toBe("Kore");
-  book.savePreferences({ ...book.preferences(), thinking: "HIGH" });
+  data.set(
+    "t3.gemini-live.preferences",
+    JSON.stringify({ voice: "Puck", thinking: "HIGH", patience: "patient" }),
+  );
+  const loaded = liveNotebook(storage).preferences();
+  expect(loaded.voice).toBe("Puck");
+  expect(loaded.patience).toBe("patient");
+  expect(loaded).not.toHaveProperty("thinking");
+  book.savePreferences(loaded);
+  expect(JSON.parse(data.get("t3.gemini-live.preferences")!)).not.toHaveProperty("thinking");
   book.saveCall({ ...call, started: 3 });
-  expect(liveNotebook(storage).preferences().thinking).toBe("HIGH");
   expect(book.calls().map((record) => record.started)).toEqual([3, 2, 1]);
   const cost = liveCallTotals(call).usd!;
   expect(liveHistoryCost(book.calls())).toEqual({
@@ -572,18 +585,19 @@ it("starts in the current thread with bounded recent context and asks the server
   expect(setup.systemInstruction.parts[0].text).toBe("Respond in Hebrew.");
   const context = JSON.parse(setup.systemInstruction.parts.at(-1).text);
   expect(context.title).toBe("Release plan");
-  expect(context.recent.at(-1)).toBe("user: current question");
+  expect(context.recent).toEqual([rows.at(-2), "user: current question"]);
   expect(context.recent).not.toContain(rows[0]);
-  expect(context.recent.join("\n").length).toBeLessThanOrEqual(12000);
+  expect(context.recent.join("\n").length).toBeLessThanOrEqual(3000);
+  expect(setup.generationConfig.thinkingConfig).toEqual({ thinkingLevel: "MINIMAL" });
   const conversation = buildGeminiLiveSetupMessage({
     visibleThread: [
       "assistant: Verify the cobalt badge before delivery.",
       ...Array.from({ length: 14 }, () => "Build output ".repeat(100)),
     ],
   }).setup.systemInstruction;
-  expect(JSON.parse(conversation!.parts.at(-1)!.text).recent).toContain(
+  expect(JSON.parse(conversation!.parts.at(-1)!.text).recent).toEqual([
     "assistant: Verify the cobalt badge before delivery.",
-  );
+  ]);
   socket.receive({
     toolCall: {
       functionCalls: [{ id: "look", name: "ask_thread", args: { question: "EARLY zebra" } }],
@@ -601,6 +615,46 @@ it("starts in the current thread with bounded recent context and asks the server
     offered: true,
     attempts: [{ at: expect.any(Number), matches: 1 }],
   });
+});
+
+it("shares the last exchange with ChatGPT Live and caps it around 3k characters", () => {
+  const agentNow: LiveThreadState = {
+    status: "running",
+    runId: "r",
+    userMessageId: "m",
+    runningFor: 4,
+    step: "Ran vp test",
+    waitingFor: null,
+    waitingId: null,
+    reply: null,
+    queued: 0,
+  };
+  const older = "assistant: " + "a".repeat(1800);
+  const newer = "user: " + "b".repeat(1800);
+  const rows = ["user: early zebra decision", older, "Checked file " + "z".repeat(4000), newer];
+  const options = {
+    thread: "Release plan",
+    visibleThread: rows,
+    preferences: defaultLivePreferences,
+    threadFeed: { read: () => agentNow, subscribe: () => {} },
+  };
+  const google = buildGeminiLiveSetupMessage(options).setup;
+  const context = JSON.parse(google.systemInstruction!.parts.at(-1)!.text);
+  expect(google.generationConfig.thinkingConfig).toEqual({ thinkingLevel: "MINIMAL" });
+  expect(context.title).toBe("Release plan");
+  expect(context.agentNow).toEqual(agentNow);
+  expect(context.recent).toEqual([older.slice(-(3000 - newer.length - 1)), newer]);
+  expect(context.recent.join("\n").length).toBeLessThanOrEqual(3000);
+  expect(JSON.stringify(context)).not.toContain("early zebra");
+  const openai = buildOpenAIRealtimeSetup({ ...options, provider: "openai" }, google).session;
+  expect(openai.instructions).toContain(JSON.stringify(context));
+  const filled = "user: " + "c".repeat(4000);
+  const onlyNewest = JSON.parse(
+    buildGeminiLiveSetupMessage({
+      visibleThread: [older, filled],
+    }).setup.systemInstruction!.parts.at(-1)!.text,
+  ).recent;
+  expect(onlyNewest).toEqual([filled.slice(-2999)]);
 });
 
 it("leaves a spoken promise to check to the model instead of answering for it", () => {

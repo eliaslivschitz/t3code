@@ -13,7 +13,6 @@ export const openaiLiveVoices = [
   "shimmer",
   "verse",
 ];
-export const liveThinkingLevels = ["MINIMAL", "LOW", "MEDIUM", "HIGH"] as const;
 /** How long a call waits through a pause before it answers. */
 export const livePatienceLevels = ["quick", "balanced", "patient"] as const;
 export type LivePatience = (typeof livePatienceLevels)[number];
@@ -25,7 +24,6 @@ export type LivePreferences = {
   voice: string;
   language: string;
   proactiveVideo: boolean;
-  thinking: (typeof liveThinkingLevels)[number];
 };
 export const defaultLivePreferences: LivePreferences = {
   patience: "balanced",
@@ -35,7 +33,6 @@ export const defaultLivePreferences: LivePreferences = {
   voice: "Zephyr",
   language: "",
   proactiveVideo: false,
-  thinking: "MINIMAL",
 };
 
 export type LiveCallRecord = {
@@ -152,10 +149,6 @@ export function liveNotebook(storage: LiveStorage) {
             : provider === "openai"
               ? "marin"
               : defaultLivePreferences.voice,
-        thinking:
-          saved?.thinking && liveThinkingLevels.includes(saved.thinking)
-            ? saved.thinking
-            : defaultLivePreferences.thinking,
         proactiveVideo: saved?.proactiveVideo === true,
         interruptible: saved?.interruptible !== false,
         patience:

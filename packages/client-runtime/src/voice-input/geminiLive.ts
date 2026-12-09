@@ -158,8 +158,9 @@ export function buildGeminiLiveContext(
             voiceConfig: { prebuiltVoiceConfig: { voiceName: prefs.voice || "Zephyr" } },
             ...(prefs.language && { languageCode: prefs.language }),
           },
-          thinkingConfig: { thinkingLevel: prefs.thinking },
         }),
+        // HIGH thinking was measured to skip tool calls, so a live call stays at MINIMAL.
+        thinkingConfig: { thinkingLevel: "MINIMAL" },
       },
       ...(parts.length > 0 && { systemInstruction: { parts } }),
       ...(Object.keys(realtimeInputConfig).length > 0 && { realtimeInputConfig }),
@@ -171,23 +172,24 @@ export function buildGeminiLiveContext(
 }
 
 function recentLiveThreadText(rows: readonly string[]) {
-  const recent = new Map<number, string>();
-  let remaining = 12_000;
-  // Reserve half the excerpt for dialogue so a burst of activity cannot bury the plan.
-  for (let i = rows.length - 1; i >= 0 && remaining > 6000; i--) {
-    if (!/^(assistant|user|guest): /u.test(rows[i]!)) continue;
-    const row = rows[i]!.slice(-4000);
-    recent.set(i, row);
-    remaining -= row.length + 1;
+  // ask_thread holds earlier history, so the call starts from the last exchange.
+  let userAt = -1;
+  let assistantAt = -1;
+  for (let i = rows.length - 1; i >= 0 && (userAt < 0 || assistantAt < 0); i--) {
+    const row = rows[i]!;
+    if (userAt < 0 && /^(?:user|guest): /u.test(row)) userAt = i;
+    else if (assistantAt < 0 && /^assistant: /u.test(row)) assistantAt = i;
   }
-  for (let i = rows.length - 1; i >= 0 && remaining > 0; i--) {
-    if (recent.has(i)) continue;
-    const row = rows[i]!.slice(-Math.min(remaining, 4000));
-    if (!row) continue;
-    recent.set(i, row);
-    remaining -= row.length + 1;
-  }
-  return [...recent.entries()].sort(([a], [b]) => a - b).map(([, row]) => row);
+  const picked = [userAt, assistantAt].filter((index) => index >= 0).sort((a, b) => a - b);
+  const cap = 3_000;
+  if (picked.length === 0) return [];
+  if (picked.length === 1) return [rows[picked[0]!]!.slice(-cap)];
+  const older = rows[picked[0]!]!;
+  const newer = rows[picked[1]!]!;
+  if (older.length + newer.length + 1 <= cap) return [older, newer];
+  const newerText = newer.slice(-(cap - 1));
+  const olderBudget = cap - newerText.length - 1;
+  return olderBudget > 0 ? [older.slice(-olderBudget), newerText] : [newerText];
 }
 
 function toolArgument(name: string, args: object): string {
@@ -712,8 +714,7 @@ export function createGeminiLiveProtocolSession(
     const held = noteAt > callerAt;
     if (message.name === "read_thread") {
       const agentNow = input.threadFeed?.read() ?? null;
-      const rows = input.visibleThread ? recentLiveThreadText(liveRows()) : [];
-      const recent = agentNow ? rows.slice(-3) : rows;
+      const recent = input.visibleThread ? recentLiveThreadText(liveRows()) : [];
       const found = agentNow !== null || recent.length > 0;
       const attempt: (typeof threadSearch.attempts)[number] = { at: now(), matches: recent.length };
       threadSearch.attempts.push(attempt);

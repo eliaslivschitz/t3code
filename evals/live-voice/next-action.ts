@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalConsole:off - Standalone audio integration eval.
+// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalConsole:off globalDate:off - Standalone audio integration eval.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
@@ -8,6 +8,7 @@ import { mintGeminiLiveToken } from "../../apps/server/src/speech/geminiLive.ts"
 import { createGeminiLiveProtocolSession } from "../../packages/client-runtime/src/voice-input/geminiLive.ts";
 import type { LiveCallRecord } from "../../packages/client-runtime/src/voice-input/geminiLiveHistory.ts";
 import { answerEvalThread } from "./answerThread.ts";
+import { speechEndMs } from "./session.ts";
 
 const { values } = NodeUtil.parseArgs({
   options: { question: { type: "string" }, out: { type: "string" } },
@@ -27,6 +28,8 @@ const { token, threadSearch } = await Effect.runPromise(mintGeminiLiveToken(true
 const controller = new AbortController();
 const recorded = Promise.withResolvers<LiveCallRecord>();
 let sends = 0;
+let firstAudioAt = 0;
+let speechEndAt = 0;
 const session = createGeminiLiveProtocolSession({
   token,
   signal: controller.signal,
@@ -38,7 +41,9 @@ const session = createGeminiLiveProtocolSession({
     void speak().catch(recorded.reject);
   },
   onInterrupted() {},
-  onAudioPcm16() {},
+  onAudioPcm16() {
+    if (firstAudioAt === 0) firstAudioAt = Date.now();
+  },
   async onSendMessage() {
     sends++;
   },
@@ -48,6 +53,8 @@ const session = createGeminiLiveProtocolSession({
   onRecord: recorded.resolve,
 });
 async function speak() {
+  const started = Date.now();
+  speechEndAt = started + speechEndMs(audio);
   for (let i = 0; i < audio.length && !controller.signal.aborted; i += 3200) {
     session.sendAudioBase64(audio.subarray(i, i + 3200).toString("base64"));
     await NodeTimersPromises.setTimeout(100);
@@ -68,12 +75,15 @@ try {
     record.threadSearch?.attempts.some(
       (attempt) => (attempt.matches ?? 0) > 0 && !attempt.error,
     ) === true;
+  const speechEndToFirstAudioMs =
+    firstAudioAt === 0 ? null : Math.round(firstAudioAt - speechEndAt);
   await NodeFSP.mkdir(values.out, { recursive: true });
   await NodeFSP.writeFile(
     NodePath.join(values.out, "next-action.json"),
-    JSON.stringify({ passed, sends, record }, null, 2),
+    JSON.stringify({ passed, sends, speechEndToFirstAudioMs, record }, null, 2),
   );
   console.log(passed ? "PASS" : "REVIEW TRANSCRIPT");
+  console.log("speechEndToFirstAudioMs", speechEndToFirstAudioMs);
   if (!passed) process.exitCode = 1;
 } finally {
   clearTimeout(deadline);

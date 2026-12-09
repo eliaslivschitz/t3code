@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalConsole:off - Standalone audio integration eval.
+// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalConsole:off globalDate:off - Standalone audio integration eval.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
@@ -9,6 +9,7 @@ import { createGeminiLiveProtocolSession } from "../../packages/client-runtime/s
 import type { LiveCallRecord } from "../../packages/client-runtime/src/voice-input/geminiLiveHistory.ts";
 import type { LiveThreadState } from "../../packages/client-runtime/src/voice-input/liveThreadFeed.ts";
 import { answerEvalThread } from "./answerThread.ts";
+import { speechEndMs } from "./session.ts";
 
 const { values } = NodeUtil.parseArgs({
   options: { status: { type: "string" }, stop: { type: "string" }, out: { type: "string" } },
@@ -35,6 +36,8 @@ async function call(clip: string) {
   const recorded = Promise.withResolvers<LiveCallRecord>();
   let sends = 0;
   let stops = 0;
+  let firstAudioAt = 0;
+  let speechEndAt = 0;
   const session = createGeminiLiveProtocolSession({
     token,
     signal: controller.signal,
@@ -57,7 +60,9 @@ async function call(clip: string) {
       void speak().catch(recorded.reject);
     },
     onInterrupted() {},
-    onAudioPcm16() {},
+    onAudioPcm16() {
+      if (firstAudioAt === 0) firstAudioAt = Date.now();
+    },
     async onSendMessage() {
       sends++;
     },
@@ -70,6 +75,7 @@ async function call(clip: string) {
     onRecord: recorded.resolve,
   });
   async function speak() {
+    speechEndAt = Date.now() + speechEndMs(audio);
     for (let i = 0; i < audio.length && !controller.signal.aborted; i += 3200) {
       session.sendAudioBase64(audio.subarray(i, i + 3200).toString("base64"));
       await NodeTimersPromises.setTimeout(100);
@@ -82,7 +88,9 @@ async function call(clip: string) {
       .filter((line) => line.speaker === "model")
       .map((line) => line.text)
       .join(" ");
-    return { record, spoken, sends, stops };
+    const speechEndToFirstAudioMs =
+      firstAudioAt === 0 ? null : Math.round(firstAudioAt - speechEndAt);
+    return { record, spoken, sends, stops, speechEndToFirstAudioMs };
   } finally {
     clearTimeout(deadline);
     controller.abort();
@@ -113,4 +121,9 @@ await NodeFSP.writeFile(
 );
 console.log("status", statusPassed ? "PASS" : "REVIEW TRANSCRIPT");
 console.log("stop", stopPassed ? "PASS" : "REVIEW TRANSCRIPT");
+console.log(
+  "speechEndToFirstAudioMs",
+  status.speechEndToFirstAudioMs,
+  stop.speechEndToFirstAudioMs,
+);
 if (!statusPassed || !stopPassed) process.exitCode = 1;

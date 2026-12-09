@@ -643,7 +643,6 @@ export const SETTINGS_SEARCH_ITEMS = [
       msg("Gemini Live"),
       msg("Proactive vision"),
       msg("Call history on this device"),
-      msg("Thinking level"),
     ],
   },
   {
