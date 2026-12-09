@@ -11,13 +11,7 @@ import { AppState } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 
 const persistentStorage: ProjectVisitStorage = {
-  getItem: (key) => {
-    try {
-      return Storage.getItemSync(key);
-    } catch {
-      return null;
-    }
-  },
+  getItem: (key) => Storage.getItemSync(key),
   setItem: (key, value) => {
     Storage.setItemSync(key, value);
   },
@@ -28,11 +22,7 @@ function recordMobileVisit(projectKey: string, seenAt: string | null) {
 }
 
 function beginMobileVisit(projectKey: string) {
-  try {
-    return beginProjectVisit(persistentStorage, projectKey, Date.now());
-  } catch {
-    return null;
-  }
+  return beginProjectVisit(persistentStorage, projectKey, Date.now());
 }
 
 /**
