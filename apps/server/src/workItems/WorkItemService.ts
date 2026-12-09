@@ -56,6 +56,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
+import { makeTaskDecisionsEnabled } from "./taskDecisions.ts";
 import { scratchFolderRoot } from "../project/scratchFolderRoot.ts";
 import {
   buildCompletionRequest,
@@ -330,6 +331,7 @@ const make = Effect.gen(function* () {
   const decisionEngine = Option.getOrUndefined(
     yield* Effect.serviceOption(DecisionEngine.DecisionEngine),
   );
+  const taskDecisionsEnabled = yield* makeTaskDecisionsEnabled;
   // Unbounded (never sliding) so scoped subscribers never drop a remove/upsert transition.
   const pendingBatches = yield* Queue.unbounded<PendingWorkItemBatch>();
   const changes = yield* PubSub.unbounded<WorkItemChangeBatch>();
@@ -521,22 +523,29 @@ const make = Effect.gen(function* () {
   const decideSafely = (request: DecisionEngineDecideInput, timeoutMs: number, purpose: string) =>
     decisionEngine === undefined
       ? Effect.undefined
-      : decisionEngine.decide(request).pipe(
-          Effect.timeout(Duration.millis(timeoutMs)),
-          Effect.map((decision): DecisionEngineDecideResult | undefined => decision),
-          Effect.catch((error) =>
-            Effect.logWarning("Work item judge unavailable", {
-              purpose,
-              error: error._tag,
-              ...("reason" in error && error.reason !== undefined ? { reason: error.reason } : {}),
-            }).pipe(Effect.as(undefined)),
-          ),
-          Effect.catchDefect((defect) =>
-            Effect.logWarning("Work item judge failed", { purpose, defect }).pipe(
-              Effect.as(undefined),
-            ),
-          ),
+      : Effect.flatMap(taskDecisionsEnabled, (enabled) =>
+          enabled ? decideWith(decisionEngine, request, timeoutMs, purpose) : Effect.undefined,
         );
+  const decideWith = (
+    engine: DecisionEngine.DecisionEngineShape,
+    request: DecisionEngineDecideInput,
+    timeoutMs: number,
+    purpose: string,
+  ) =>
+    engine.decide(request).pipe(
+      Effect.timeout(Duration.millis(timeoutMs)),
+      Effect.map((decision): DecisionEngineDecideResult | undefined => decision),
+      Effect.catch((error) =>
+        Effect.logWarning("Work item judge unavailable", {
+          purpose,
+          error: error._tag,
+          ...("reason" in error && error.reason !== undefined ? { reason: error.reason } : {}),
+        }).pipe(Effect.as(undefined)),
+      ),
+      Effect.catchDefect((defect) =>
+        Effect.logWarning("Work item judge failed", { purpose, defect }).pipe(Effect.as(undefined)),
+      ),
+    );
 
   const resolveListHomeLabel = (
     summary: Pick<WorkItemSummary, "home">,
@@ -1706,6 +1715,9 @@ const make = Effect.gen(function* () {
           }
 
           const homeColumns = encodeHomeColumns(nextHome);
+          // A review describes one claim on one stretch of work; any status change ends it,
+          // so a reopened task can't resurface an old "awaiting your confirmation".
+          const clearReview = nextStatus !== existing.status;
 
           const updateSeq = nextWriteSeq();
           yield* sql`
@@ -1723,7 +1735,10 @@ const make = Effect.gen(function* () {
               updated_at = ${nowIso},
               updated_seq = ${updateSeq},
               completed_at = ${nextCompletedAt},
-              active_thread_id = ${nextActiveThreadId}
+              active_thread_id = ${nextActiveThreadId},
+              review_verdict = CASE WHEN ${clearReview ? 1 : 0} = 1 THEN NULL ELSE review_verdict END,
+              review_gap = CASE WHEN ${clearReview ? 1 : 0} = 1 THEN NULL ELSE review_gap END,
+              review_at = CASE WHEN ${clearReview ? 1 : 0} = 1 THEN NULL ELSE review_at END
             WHERE id = ${input.id}
           `;
 
@@ -2496,6 +2511,9 @@ const make = Effect.gen(function* () {
       if (existing.status === "done") {
         return { verdict: "accepted" as const, gap: null, item: existing };
       }
+      if (existing.status === "canceled") {
+        return { verdict: "rejected" as const, gap: null, item: existing };
+      }
       const claim = input.claim.trim().slice(0, WORK_ITEM_CLAIM_MAX_LENGTH);
       const userMessages =
         input.threadId === null ? [] : yield* readRecentUserMessages(input.threadId);
@@ -2521,9 +2539,14 @@ const make = Effect.gen(function* () {
           if (current === undefined) {
             return yield* new WorkItemNotFoundError({ id: input.id });
           }
-          // The owner may have closed it while the judge ran; never reopen a done task.
-          const nextStatus: WorkItemStatus =
-            current.status === "done" || judgement.verdict === "accepted" ? "done" : "in_progress";
+          // The owner may have closed it while the judge ran; a closed task stays closed and keeps
+          // its review, so only the history records this late verdict.
+          const closed = isClosedWorkItemStatus(current.status);
+          const nextStatus: WorkItemStatus = closed
+            ? current.status
+            : judgement.verdict === "accepted"
+              ? "done"
+              : "in_progress";
           const completedAt = resolveWorkItemCompletedAt({
             previousStatus: current.status,
             nextStatus,
@@ -2536,6 +2559,13 @@ const make = Effect.gen(function* () {
               : current.status === "in_progress"
                 ? (current.activeThreadId ?? input.threadId)
                 : input.threadId;
+          const review = closed
+            ? {
+                verdict: current.review?.verdict ?? null,
+                gap: current.review?.gap ?? null,
+                at: current.review?.at ?? null,
+              }
+            : { verdict: judgement.verdict, gap: judgement.gap, at: nowIso };
           yield* insertVerificationInTx(input.id, {
             id: verificationId,
             verdict: judgement.verdict,
@@ -2554,9 +2584,9 @@ const make = Effect.gen(function* () {
               status = ${nextStatus},
               completed_at = ${completedAt},
               active_thread_id = ${activeThreadId},
-              review_verdict = ${judgement.verdict},
-              review_gap = ${judgement.gap},
-              review_at = ${nowIso},
+              review_verdict = ${review.verdict},
+              review_gap = ${review.gap},
+              review_at = ${review.at},
               revision = revision + 1,
               updated_at = ${nowIso},
               updated_seq = ${seq}
@@ -2579,6 +2609,9 @@ const make = Effect.gen(function* () {
           };
         }),
       );
+      // Report what the task ended as, which differs from the judge only if the owner closed it meanwhile.
+      if (item.status === "done") return { verdict: "accepted" as const, gap: null, item };
+      if (item.status === "canceled") return { verdict: "rejected" as const, gap: null, item };
       return { verdict: judgement.verdict, gap: judgement.gap, item };
     },
     (effect, input) => effect.pipe(Effect.mapError(mapOperationError("update", input.id))),

@@ -727,3 +727,41 @@ export function workItemDetailView<E>(
           (summary.review?.at ?? null) !== (item.review?.at ?? null))),
   };
 }
+
+const NO_WORK_ITEM_DETAIL_ATOM = Atom.make(AsyncResult.initial<WorkItemGetResult, unknown>()).pipe(
+  Atom.withLabel("work-items:detail:none"),
+);
+
+/**
+ * Builds the `useWorkItemDetail` hook both apps use. The React hooks are passed in so this package
+ * stays free of React; each app supplies its own atom registry and error formatter.
+ */
+export function createUseWorkItemDetail<R, E>(options: {
+  readonly workItemEnvironment: ReturnType<typeof createWorkItemEnvironmentAtoms<R, E>>;
+  readonly formatError: (cause: Cause.Cause<unknown>) => string;
+  readonly registry: Pick<AtomRegistry.AtomRegistry, "refresh">;
+  readonly useAtomValue: <A>(atom: Atom.Atom<A>) => A;
+  readonly useEffect: (effect: () => void, deps: ReadonlyArray<unknown>) => void;
+}) {
+  const { workItemEnvironment, formatError, registry, useAtomValue, useEffect } = options;
+  /** Detail (verification history) of one task, refetched when its live summary moves past it. */
+  return function useWorkItemDetail(
+    target: { readonly environmentId: EnvironmentId; readonly id: WorkItemId } | null,
+    summary: WorkItemSummary | undefined,
+  ): WorkItemDetailView | null {
+    const atom: Atom.Atom<AsyncResult.AsyncResult<WorkItemGetResult, unknown>> =
+      target === null
+        ? NO_WORK_ITEM_DETAIL_ATOM
+        : workItemEnvironment.detail({
+            environmentId: target.environmentId,
+            input: { id: target.id },
+          });
+    const result = useAtomValue(atom);
+    const view = workItemDetailView(result, summary, formatError);
+    // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refetch server detail once the live feed shows a newer revision or review for the open task
+    useEffect(() => {
+      if (target !== null && view.stale) registry.refresh(atom);
+    }, [atom, target, view.stale]);
+    return target === null ? null : view;
+  };
+}

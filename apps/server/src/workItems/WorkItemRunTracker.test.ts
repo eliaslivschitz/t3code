@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import {
+  DEFAULT_SERVER_SETTINGS,
   DecisionEngineError,
   type DecisionEngineDecideInput,
   type DecisionEngineDecideResult,
@@ -19,6 +20,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as WorkItemRunTracker from "./WorkItemRunTracker.ts";
@@ -94,6 +96,7 @@ const makeHarness = (input: {
     request: DecisionEngineDecideInput,
   ) => Effect.Effect<DecisionEngineDecideResult, DecisionEngineError>;
   readonly text?: string;
+  readonly taskTracking?: boolean;
 }) => {
   const decided: Array<DecisionEngineDecideInput> = [];
   const started: Array<WorkItemService.WorkItemStartFromThreadInput> = [];
@@ -111,6 +114,17 @@ const makeHarness = (input: {
         Layer.mock(DecisionEngine.DecisionEngine)({
           decide: (request) => Effect.suspend(() => (decided.push(request), input.decide(request))),
         }),
+        input.taskTracking === undefined
+          ? Layer.empty
+          : Layer.mock(ServerSettings.ServerSettingsService)({
+              getSettings: Effect.succeed({
+                ...DEFAULT_SERVER_SETTINGS,
+                decisionEngine: {
+                  ...DEFAULT_SERVER_SETTINGS.decisionEngine,
+                  taskTracking: input.taskTracking,
+                },
+              }),
+            }),
       ),
     ),
   );
@@ -213,5 +227,31 @@ it.effect("leaves slash commands alone", () => {
   return Effect.gen(function* () {
     yield* (yield* WorkItemRunTracker.WorkItemRunTracker).handle(runStarted("run:1"));
     assert.strictEqual(harness.decided.length, 0);
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect("sends nothing to the engine when task tracking is turned off", () => {
+  const harness = makeHarness({
+    tasks: [task("item:login", "Fix login bug", "todo")],
+    decide: () => Effect.succeed(answers({ t0: 1 })),
+    taskTracking: false,
+  });
+  return Effect.gen(function* () {
+    yield* (yield* WorkItemRunTracker.WorkItemRunTracker).handle(runStarted("run:1"));
+    assert.strictEqual(harness.decided.length, 0);
+    assert.strictEqual(harness.started.length, 0);
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect("still tracks when task tracking is on", () => {
+  const harness = makeHarness({
+    tasks: [task("item:login", "Fix login bug", "todo")],
+    decide: () => Effect.succeed(answers({ t0: 1 })),
+    taskTracking: true,
+  });
+  return Effect.gen(function* () {
+    yield* (yield* WorkItemRunTracker.WorkItemRunTracker).handle(runStarted("run:1"));
+    assert.strictEqual(harness.decided.length, 1);
+    assert.strictEqual(harness.started.length, 1);
   }).pipe(Effect.provide(harness.layer));
 });

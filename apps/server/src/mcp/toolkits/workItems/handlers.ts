@@ -226,11 +226,12 @@ export const layer = McpToolAccess.toLayer(WorkItemsToolkit, {
               .pipe(Effect.mapError(mapWorkItemError));
             return duplicate
               ? {
-                  item: compactRow(item, homeLabel),
+                  created: false,
                   duplicateOf: item.id,
-                  next: "Not created: an existing open task already covers this work. Use that task instead.",
+                  item: compactRow(item, homeLabel),
+                  next: `No new task was created: matched existing task ${item.id} ("${item.title}"), which already covers this work. Use that task instead.`,
                 }
-              : { item: compactRow(item, homeLabel) };
+              : { created: true, item: compactRow(item, homeLabel) };
           }
           const rawId = yield* required(input.id, "id");
           const id = yield* decodeField(WorkItemId, rawId, "id");

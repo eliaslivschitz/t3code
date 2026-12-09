@@ -17,6 +17,7 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
+import { makeTaskDecisionsEnabled } from "./taskDecisions.ts";
 import { isSlashCommandMessage } from "../orchestration-v2/ContextHandoffDelivery.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -51,6 +52,7 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const workItems = yield* WorkItemService.WorkItemService;
   const decisions = yield* DecisionEngine.DecisionEngine;
+  const taskDecisionsEnabled = yield* makeTaskDecisionsEnabled;
   // A run updated again after a restart started before it, and was tracked then.
   const since = yield* DateTime.now;
   const seen = new Set<RunId>();
@@ -72,6 +74,7 @@ const make = Effect.gen(function* () {
         .filter((task) => !(task.status === "in_progress" && task.activeThreadId === threadId))
         .slice(0, DECISION_ENGINE_LIMITS.questions);
       if (candidates.length === 0) return;
+      if (!(yield* taskDecisionsEnabled)) return;
       const message = yield* projections.getRunMessage(threadId, runId);
       if (
         message === undefined ||

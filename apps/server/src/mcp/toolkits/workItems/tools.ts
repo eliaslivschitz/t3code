@@ -119,6 +119,7 @@ const WorkItemsTool = Tool.make("t3_work_items", {
     order: Schema.optional(Schema.Literals(["manual", "recent"])),
     verdict: Schema.optional(WorkItemVerificationVerdict),
     gap: Schema.optional(Schema.NullOr(WorkItemVerificationGap)),
+    created: Schema.optional(Schema.Boolean),
     duplicateOf: Schema.optional(WorkItemId),
     next: Schema.optional(Schema.String),
   }),

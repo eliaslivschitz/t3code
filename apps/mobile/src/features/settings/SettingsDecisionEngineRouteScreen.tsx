@@ -26,6 +26,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
+import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { resolveMobileSettingsTargets } from "./settings-scoped-server";
 import { useSettingsWriter } from "./useSettingsWriter";
@@ -207,6 +208,18 @@ export function SettingsDecisionEngineRouteScreen() {
             selected={settings.engine === "gemini"}
             disabled={!canWriteSettings || saving}
             onPress={() => void savePatch({ engine: "gemini" })}
+          />
+        </SettingsSection>
+
+        <SettingsSection
+          title={gt`Tasks`}
+          footer={gt`Marks the tasks a new message is about as in progress, checks agents' "I finished this" claims, and catches duplicate tasks. Sends the message and task text to the engine. When off, tasks wait for your confirmation instead.`}
+        >
+          <SettingsSwitchRow
+            label={gt`Use for task tracking`}
+            value={settings.taskTracking}
+            disabled={!canWriteSettings || saving}
+            onValueChange={(enabled) => void savePatch({ taskTracking: enabled })}
           />
         </SettingsSection>
 

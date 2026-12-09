@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
+  DEFAULT_SERVER_SETTINGS,
   type DecisionEngineDecideInput,
   type DecisionEngineDecideResult,
   DecisionEngineError,
@@ -19,6 +20,7 @@ import { TestClock } from "effect/testing";
 
 import * as ServerConfig from "../config.ts";
 import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as WorkItemService from "./WorkItemService.ts";
 
@@ -43,9 +45,20 @@ const makeFakeEngine = () => {
   };
 };
 
-const makeLayer = (engine?: ReturnType<typeof makeFakeEngine>) =>
+const settingsWithTaskTracking = (taskTracking: boolean) =>
+  Layer.mock(ServerSettings.ServerSettingsService)({
+    getSettings: Effect.succeed({
+      ...DEFAULT_SERVER_SETTINGS,
+      decisionEngine: { ...DEFAULT_SERVER_SETTINGS.decisionEngine, taskTracking },
+    }),
+  });
+
+const makeLayer = (engine?: ReturnType<typeof makeFakeEngine>, taskTracking?: boolean) =>
   WorkItemService.layer.pipe(
     Layer.provideMerge(engine?.layer ?? Layer.empty),
+    Layer.provideMerge(
+      taskTracking === undefined ? Layer.empty : settingsWithTaskTracking(taskTracking),
+    ),
     Layer.provideMerge(SqlitePersistence.layerMemory),
     Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "work-items-verify-" })),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -417,4 +430,96 @@ it.effect("createDeduped returns a confident duplicate and otherwise creates", (
     );
     expect(yield* countRows()).toBe(before + 3);
   }).pipe(Effect.provide(makeLayer(engine)));
+});
+
+it.effect("an owner status change clears the review so a reopened task asks nothing stale", () => {
+  const engine = makeFakeEngine();
+  return Effect.gen(function* () {
+    yield* seed;
+    const service = yield* WorkItemService.WorkItemService;
+    const item = (yield* service.create({ title: "Ship the export" })).item;
+    engine.respond(() => Effect.succeed(completion(0.5, "partial")));
+    const pending = yield* service.submitCompletion({
+      id: item.id,
+      claim: "Mostly done.",
+      threadId: threadA,
+    });
+    expect(pending.item.review?.verdict).toBe("needs_owner");
+
+    const reopened = (yield* service.update({ id: item.id, status: "todo" })).item;
+    expect(reopened.review).toBeNull();
+    const restarted = yield* service.startFromThread({ ids: [item.id], threadId: threadA });
+    expect(restarted).toBeUndefined();
+    const afterRun = (yield* service.get({ id: item.id })).item;
+    expect(afterRun.status).toBe("in_progress");
+    expect(afterRun.review).toBeNull();
+    // History keeps the old claim even though the badge is gone.
+    expect(afterRun.verifications).toHaveLength(1);
+
+    // A title-only edit is not a status change and keeps a live review.
+    engine.respond(() => Effect.succeed(completion(0.5, "partial")));
+    yield* service.submitCompletion({ id: item.id, claim: "Again.", threadId: threadA });
+    const renamed = (yield* service.update({ id: item.id, title: "Ship the CSV export" })).item;
+    expect(renamed.review?.verdict).toBe("needs_owner");
+  }).pipe(Effect.provide(makeLayer(engine)));
+});
+
+it.effect("a task the owner cancels while the judge runs stays canceled", () => {
+  const engine = makeFakeEngine();
+  return Effect.gen(function* () {
+    yield* seed;
+    const service = yield* WorkItemService.WorkItemService;
+    const item = (yield* service.create({ title: "Maybe later", status: "in_progress" })).item;
+    const judging = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    engine.respond(() =>
+      Deferred.succeed(judging, undefined).pipe(
+        Effect.andThen(Deferred.await(release)),
+        Effect.as(completion(0.95, "complete")),
+      ),
+    );
+    const fiber = yield* service
+      .submitCompletion({ id: item.id, claim: "Done and tested.", threadId: threadA })
+      .pipe(Effect.forkChild);
+    yield* Deferred.await(judging);
+    yield* service.update({ id: item.id, status: "canceled" });
+    yield* Deferred.succeed(release, undefined);
+    const result = yield* Fiber.join(fiber);
+
+    expect(result.item.status).toBe("canceled");
+    expect(result.verdict).toBe("rejected");
+    expect(result.item.review).toBeNull();
+    const detail = (yield* service.get({ id: item.id })).item;
+    expect(detail.status).toBe("canceled");
+    expect(detail.verifications[0]?.verdict).toBe("accepted");
+
+    // A canceled task is never judged again.
+    const callsBefore = engine.calls.length;
+    const again = yield* service.submitCompletion({ id: item.id, claim: "x", threadId: null });
+    expect(again.item.status).toBe("canceled");
+    expect(engine.calls.length).toBe(callsBefore);
+  }).pipe(Effect.provide(makeLayer(engine)));
+});
+
+it.effect("with task tracking off nothing reaches the engine and claims wait for the owner", () => {
+  const engine = makeFakeEngine();
+  engine.respond(() => Effect.succeed(completion(0.99, "complete")));
+  return Effect.gen(function* () {
+    yield* seed;
+    const service = yield* WorkItemService.WorkItemService;
+    const item = (yield* service.create({ title: "Private work" })).item;
+    const result = yield* service.submitCompletion({
+      id: item.id,
+      claim: "Done.",
+      threadId: threadA,
+    });
+    expect(result.verdict).toBe("needs_owner");
+    expect(result.item.status).toBe("in_progress");
+    const deduped = yield* service.createDeduped({
+      title: "Private work",
+      origin: { createdBy: "agent", creationSource: "mcp", threadId: null },
+    });
+    expect(deduped.duplicate).toBe(false);
+    expect(engine.calls).toHaveLength(0);
+  }).pipe(Effect.provide(makeLayer(engine, false)));
 });

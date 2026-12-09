@@ -2,6 +2,7 @@ import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
+import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as OrchestrationCommandReceipts from "../persistence/OrchestrationCommandReceipts.ts";
@@ -73,6 +74,7 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
+import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
 import * as WorkItemService from "../workItems/WorkItemService.ts";
 
 export const layerEventInfrastructure = Layer.mergeAll(
@@ -464,7 +466,15 @@ export const layer = Layer.mergeAll(
   layerLegacyV1ThreadImporterProvided,
 );
 
+// WorkItemService and its run tracker read the Decision Engine optionally so tests build without it;
+// requiring it here makes a production host that forgets it fail typecheck instead of silently
+// turning every completion claim into "awaiting your confirmation".
+const layerRequireDecisionEngine = Layer.effectDiscard(
+  Effect.asVoid(DecisionEngine.DecisionEngine),
+);
+
 export const layerProduction = Layer.mergeAll(
+  layerRequireDecisionEngine,
   WorktreeBranchSync.layer.pipe(
     Layer.provide(Layer.merge(layerThreadManagementProvided, ProjectionStore.layer)),
   ),

@@ -528,3 +528,49 @@ it.effect("refuses agent done, judges submit, and reports verdict, gap, and next
     ).toMatchObject({ _tag: "OrchestratorMcpFailure", code: "invalid_request" });
   }).pipe(Effect.provide(makeLayer({}, engine)));
 });
+
+it.effect("says plainly when create matched an existing task instead of creating one", () => {
+  let next: DecisionEngineDecideResult | undefined;
+  const engine = Layer.succeed(DecisionEngine.DecisionEngine, {
+    decide: () =>
+      next === undefined
+        ? Effect.fail(new DecisionEngineError({ reason: "not_configured", message: "no key" }))
+        : Effect.succeed(next),
+  });
+  return Effect.gen(function* () {
+    yield* seedCallerThread;
+    const first = (yield* callTool({ action: "create", title: "Fix CSV export" })) as unknown as {
+      readonly created: boolean;
+      readonly item: { readonly id: WorkItemId };
+    };
+    expect(first.created).toBe(true);
+
+    next = {
+      engine: "gemini",
+      model: "judge-model",
+      ms: 5,
+      answers: {
+        duplicate: {
+          type: "choice",
+          choice: first.item.id,
+          probabilities: { [first.item.id]: 0.95, new: 0.05 },
+          confidence: 0.9,
+        },
+      },
+    };
+    const again = (yield* callTool({
+      action: "create",
+      title: "Repair the CSV export",
+    })) as unknown as {
+      readonly created: boolean;
+      readonly duplicateOf: string;
+      readonly next: string;
+      readonly item: { readonly id: WorkItemId };
+    };
+    expect(again.created).toBe(false);
+    expect(again.duplicateOf).toBe(first.item.id);
+    expect(again.item.id).toBe(first.item.id);
+    expect(again.next).toContain(`matched existing task ${first.item.id}`);
+    expect(again.next).toContain("No new task was created");
+  }).pipe(Effect.provide(makeLayer({}, engine)));
+});

@@ -30,6 +30,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -401,6 +402,8 @@ export class ProviderTurnStartServiceV2 extends Context.Service<
 >()("t3/orchestration-v2/ProviderTurnStartService/ProviderTurnStartServiceV2") {}
 
 /** The thread's open tasks, listed in each turn's prompt. None unless the server wires in tasks. */
+const THREAD_OPEN_TASKS_READ_TIMEOUT = Duration.seconds(2);
+
 export class ThreadOpenTasks extends Context.Reference<{
   readonly list: (
     threadId: ThreadId,
@@ -1397,12 +1400,17 @@ export const layer: Layer.Layer<
         slashCommand || providerCommand || messageText.trim() === ""
           ? null
           : threadTaskInstructions(
+              // The task list is optional context: no failure or defect in reading it may fail a turn start.
               yield* threadOpenTasks.list(projection.thread.id).pipe(
-                Effect.catch((cause) =>
-                  Effect.logWarning("reading the thread's open tasks failed", {
-                    threadId: projection.thread.id,
-                    cause,
-                  }).pipe(Effect.as([])),
+                Effect.timeout(THREAD_OPEN_TASKS_READ_TIMEOUT),
+                Effect.catchCauseIf(
+                  (cause) => !Cause.hasInterruptsOnly(cause),
+                  (cause) =>
+                    Effect.logWarning(
+                      "reading the thread's open tasks failed",
+                      { threadId: projection.thread.id },
+                      cause,
+                    ).pipe(Effect.as([])),
                 ),
               ),
             );

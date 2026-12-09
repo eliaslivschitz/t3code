@@ -510,7 +510,7 @@ function makeLocalCommandHarness(input: {
   readonly missingProviderSession?: boolean;
   readonly recoveryReadFailure?: string;
   /** The thread's open tasks, or a failed read of them. */
-  readonly openTasks?: ReadonlyArray<WorkItemSummary> | "fail";
+  readonly openTasks?: ReadonlyArray<WorkItemSummary> | "fail" | "defect";
   readonly previousTurn?: {
     readonly runStatus: "failed" | "completed" | "interrupted";
     readonly turnStatus: "running" | "completed" | "interrupted";
@@ -1460,7 +1460,9 @@ function makeLocalCommandHarness(input: {
           list: () =>
             input.openTasks === "fail"
               ? Effect.fail(new WorkItemNotFoundError({ id: WorkItemId.make("item:gone") }))
-              : Effect.succeed(input.openTasks ?? []),
+              : input.openTasks === "defect"
+                ? Effect.die(new Error("task read crashed"))
+                : Effect.succeed(input.openTasks ?? []),
         }),
       ),
     ),
@@ -2536,6 +2538,7 @@ effectIt.effect("lists the thread's open tasks after the user's words, for the p
 effectIt.effect.each([
   { name: "no open tasks", text: "Fix the bug", openTasks: [] },
   { name: "a failed task read", text: "Fix the bug", openTasks: "fail" },
+  { name: "a crashed task read", text: "Fix the bug", openTasks: "defect" },
   { name: "a slash command", text: "/review", openTasks: [openTask] },
 ] as const)("sends the text alone with $name", ({ text, openTasks }) =>
   Effect.gen(function* () {
