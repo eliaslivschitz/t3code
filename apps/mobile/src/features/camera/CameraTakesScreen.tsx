@@ -1,16 +1,25 @@
 import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import type { LocalCameraTake } from "@t3tools/client-runtime/state/camera-takes";
+import { Image } from "expo-image";
 import { useVideoPlayer, VideoView } from "expo-video";
+import { LegendList } from "@legendapp/list/react-native";
 import { useGT } from "gt-react-native";
-import { useState } from "react";
-import { Alert, Pressable, View } from "react-native";
+import { useEffect, useEffectEvent, useState } from "react";
+import {
+  ActivityIndicator,
+  Alert,
+  BackHandler,
+  Pressable,
+  View,
+  useWindowDimensions,
+} from "react-native";
+import Animated, { FadeIn, FadeOut, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { AppBar } from "../../components/ui/AppBar";
 import { SymbolView as AppSymbol } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
-import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useStableCallback } from "../../lib/useStableCallback";
+import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import {
   formatBytes,
   formatMode,
@@ -18,20 +27,32 @@ import {
   formatTakeDuration,
   micLabel,
 } from "./cameraFormat";
+import { CAMERA_COLORS } from "./CameraControls";
 import {
   uploadPendingTakes,
   type CameraUploadOutcome,
   type CameraUploadReason,
 } from "./cameraUploads";
 import { nativeCamera } from "./nativeCamera";
+import { forgetThumbnail, useTakeThumbnail } from "./takeThumbnails";
 
-/** The phone's take journal: every take, where it lives, and whether the computer has it. */
+type GT = ReturnType<typeof useGT>;
+type GridItem =
+  | { readonly kind: "day"; readonly key: string; readonly day: string }
+  | { readonly kind: "row"; readonly key: string; readonly takes: ReadonlyArray<LocalCameraTake> };
+
+const VIEWER_ENTERING = FadeIn.duration(180).reduceMotion(ReduceMotion.System);
+const VIEWER_EXITING = FadeOut.duration(140).reduceMotion(ReduceMotion.System);
+const GAP = 4;
+
+/** The phone's take journal as a camera roll: every take, and whether the computer has it. */
 export function CameraTakesScreen() {
   const gt = useGT();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+  const window = useWindowDimensions();
   const [takes, setTakes] = useState<ReadonlyArray<LocalCameraTake>>([]);
-  const [playing, setPlaying] = useState<LocalCameraTake | null>(null);
+  const [viewing, setViewing] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [lastSync, setLastSync] = useState<ReadonlyArray<CameraUploadOutcome> | null>(null);
   const [progress, setProgress] = useState<Record<string, number>>({});
@@ -40,9 +61,13 @@ export function CameraTakesScreen() {
   const showError = (cause: unknown) =>
     setError(cause instanceof Error ? cause.message : String(cause));
 
-  const reload = () => {
-    nativeCamera?.listTakes().then(setTakes, showError);
-  };
+  const reload = () =>
+    nativeCamera
+      ?.listTakes()
+      .then(
+        (all) => setTakes([...all].sort((left, right) => right.capturedAt - left.capturedAt)),
+        showError,
+      );
 
   const sync = () => {
     setSyncing(true);
@@ -55,7 +80,7 @@ export function CameraTakesScreen() {
       });
   };
 
-  // Stable so progress events re-render the list without listing the takes again.
+  // Stable so progress events re-render the grid without listing the takes again.
   useFocusEffect(
     useStableCallback(() => {
       reload();
@@ -69,7 +94,7 @@ export function CameraTakesScreen() {
     }),
   );
 
-  const confirmDelete = (take: LocalCameraTake) => {
+  const remove = (take: LocalCameraTake) => {
     Alert.alert(
       gt`Delete this take from the phone?`,
       take.upload.state === "verified"
@@ -81,179 +106,460 @@ export function CameraTakesScreen() {
           text: gt`Delete`,
           style: "destructive",
           onPress: () => {
-            if (playing?.takeId === take.takeId) setPlaying(null);
             setError(null);
-            nativeCamera?.deleteTake(take.takeId).then(reload, showError);
+            const index = takes.findIndex((candidate) => candidate.takeId === take.takeId);
+            const next = takes[index + 1] ?? takes[index - 1];
+            void nativeCamera
+              ?.deleteTake(take.takeId)
+              .then(() => {
+                forgetThumbnail(take.takeId);
+                return reload();
+              })
+              .then(
+                () =>
+                  setViewing((current) =>
+                    current === take.takeId ? (next?.takeId ?? null) : current,
+                  ),
+                showError,
+              );
           },
         },
       ],
     );
   };
 
-  const groups = groupByDay(takes);
+  const wide = window.width >= 600;
+  const columns = wide ? 4 : 2;
+  const tileWidth = (window.width - 24 - GAP * (columns - 1)) / columns;
+  const items = gridItems(takes, columns);
   const waiting = takes.filter(
     (take) => take.upload.state !== "verified" && take.state !== "recording",
   ).length;
   const failures = lastSync?.filter((outcome) => outcome.status !== "verified") ?? [];
+  const viewed = takes.find((take) => take.takeId === viewing);
 
   return (
-    <View collapsable={false} className="flex-1 bg-sheet">
-      <AppBar
-        title={gt`Takes`}
-        subtitle={
-          waiting > 0 ? gt`${{ count: waiting }} waiting for the computer` : gt`All on the computer`
-        }
-        onBack={() => navigation.goBack()}
-        actions={[
-          {
-            accessibilityLabel: gt`Send takes to the computer`,
-            icon: "tray.and.arrow.up",
-            loading: syncing,
-            disabled: syncing,
-            onPress: sync,
-          },
-        ]}
-      />
-      {playing?.uri ? <TakePlayer uri={playing.uri} onClose={() => setPlaying(null)} /> : null}
-      <ScrollView
-        className="flex-1"
-        contentContainerStyle={{
-          paddingBottom: Math.max(insets.bottom, 18) + 18,
-          paddingHorizontal: 16,
-          paddingTop: 12,
-        }}
+    <View className="flex-1 bg-black">
+      <View
+        className="flex-row items-center gap-2 px-3 pb-2"
+        style={{ paddingTop: insets.top + 8 }}
       >
-        {error ? (
-          <View className="mb-3 rounded-xl bg-red-500/15 p-3">
-            <AppText className="text-foreground">{error}</AppText>
-          </View>
-        ) : null}
-        {failures.length > 0 ? (
-          <View className="mb-3 rounded-xl bg-amber-500/15 p-3">
-            <AppText className="text-foreground">
-              {failures.some(
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`Back`}
+          onPress={() => navigation.goBack()}
+          hitSlop={8}
+          className="h-10 w-10 items-center justify-center rounded-full active:bg-white/10"
+        >
+          <AppSymbol name="chevron.left" size={20} tintColor="white" />
+        </Pressable>
+        <View className="flex-1">
+          <AppText className="text-xl font-semibold text-white">{gt`Takes`}</AppText>
+          <AppText
+            className="text-sm"
+            style={{ color: waiting > 0 ? CAMERA_COLORS.warn : "rgba(255,255,255,0.55)" }}
+          >
+            {takes.length === 0
+              ? " "
+              : waiting > 0
+                ? gt`${{ count: waiting }} waiting for the computer`
+                : gt`All on the computer`}
+          </AppText>
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`Send takes to the computer`}
+          onPress={sync}
+          disabled={syncing || waiting === 0}
+          className="h-10 flex-row items-center gap-2 rounded-full bg-white/10 px-4 active:opacity-70"
+          style={{ opacity: waiting === 0 && !syncing ? 0.4 : 1 }}
+        >
+          {syncing ? (
+            <ActivityIndicator size="small" color="white" />
+          ) : (
+            <AppSymbol name="tray.and.arrow.up" size={16} tintColor="white" />
+          )}
+          <AppText className="font-semibold text-white">{gt`Send`}</AppText>
+        </Pressable>
+      </View>
+
+      {error || failures.length > 0 ? (
+        <View
+          className="mx-3 mb-2 rounded-2xl px-3 py-2.5"
+          style={{ backgroundColor: error ? "rgba(180,20,20,0.85)" : "rgba(160,90,0,0.85)" }}
+        >
+          <AppText className="text-white">
+            {error ??
+              (failures.some(
                 (outcome) => outcome.status === "waiting" && outcome.reason === "offline",
               )
                 ? gt`Not connected to the computer. Takes stay on the phone and send when it is back.`
-                : gt`Some takes did not send: ${{ reason: failures.map((outcome) => ("reason" in outcome ? uploadReasonText(outcome.reason, gt) : "")).join(" ") }}`}
-            </AppText>
-          </View>
-        ) : null}
-        {takes.length === 0 ? (
-          <AppText className="mt-12 text-center text-foreground-muted">{gt`No takes yet.`}</AppText>
-        ) : null}
-        {groups.map(([day, dayTakes]) => (
-          <View key={day} className="mb-4 gap-2">
-            <AppText className="text-sm font-semibold text-foreground-muted">{day}</AppText>
-            {dayTakes.map((take) => (
-              <TakeRow
-                key={take.takeId}
-                take={take}
-                progress={progress[take.takeId]}
-                selected={playing?.takeId === take.takeId}
-                onPlay={() => setPlaying(take)}
-                onDelete={() => confirmDelete(take)}
-              />
-            ))}
-          </View>
-        ))}
-      </ScrollView>
+                : gt`Some takes did not send: ${{ reason: failures.map((outcome) => ("reason" in outcome ? uploadReasonText(outcome.reason, gt) : "")).join(" ") }}`)}
+          </AppText>
+        </View>
+      ) : null}
+
+      {takes.length === 0 ? (
+        <View className="flex-1 items-center justify-center gap-2 p-8">
+          <AppSymbol name="camera" size={36} tintColor="rgba(255,255,255,0.4)" />
+          <AppText className="text-lg font-semibold text-white">{gt`No takes yet`}</AppText>
+          <AppText className="text-center text-white/55">
+            {gt`Takes you record land here and go to the computer on their own.`}
+          </AppText>
+        </View>
+      ) : (
+        <LegendList
+          renderScrollComponent={NativeScrollView}
+          className="flex-1"
+          data={items}
+          extraData={{ progress, tileWidth }}
+          estimatedItemSize={tileWidth * (9 / 16) + GAP}
+          getItemType={(item) => item.kind}
+          keyExtractor={(item) => item.key}
+          contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: insets.bottom + 24 }}
+          renderItem={({ item }) =>
+            item.kind === "day" ? (
+              <AppText className="pb-2 pt-4 text-sm font-semibold text-white/60">
+                {item.day}
+              </AppText>
+            ) : (
+              <View className="flex-row" style={{ gap: GAP, marginBottom: GAP }}>
+                {item.takes.map((take) => (
+                  <TakeTile
+                    key={take.takeId}
+                    take={take}
+                    width={tileWidth}
+                    progress={progress[take.takeId]}
+                    onPress={() => setViewing(take.takeId)}
+                    onLongPress={() => remove(take)}
+                  />
+                ))}
+              </View>
+            )
+          }
+        />
+      )}
+
+      {viewed ? (
+        <TakeViewer
+          takes={takes}
+          current={viewed}
+          progress={progress[viewed.takeId]}
+          onChange={setViewing}
+          onClose={() => setViewing(null)}
+          onDelete={remove}
+          onSend={sync}
+          syncing={syncing}
+        />
+      ) : null}
     </View>
   );
 }
 
-function TakePlayer({ uri, onClose }: { readonly uri: string; readonly onClose: () => void }) {
-  const gt = useGT();
-  const player = useVideoPlayer(uri, (instance) => instance.play());
-  return (
-    <View className="bg-black" style={{ aspectRatio: 16 / 9 }}>
-      <VideoView player={player} style={{ flex: 1 }} nativeControls contentFit="contain" />
-      <Pressable
-        accessibilityLabel={gt`Close player`}
-        onPress={onClose}
-        className="absolute right-2 top-2 h-9 w-9 items-center justify-center rounded-full bg-black/60"
-      >
-        <AppSymbol name="xmark" size={18} tintColor="white" />
-      </Pressable>
-    </View>
-  );
-}
-
-function TakeRow({
-  take,
-  progress,
-  selected,
-  onPlay,
-  onDelete,
-}: {
+function TakeTile(props: {
   readonly take: LocalCameraTake;
+  readonly width: number;
   readonly progress: number | undefined;
-  readonly selected: boolean;
-  readonly onPlay: () => void;
-  readonly onDelete: () => void;
+  readonly onPress: () => void;
+  readonly onLongPress: () => void;
 }) {
   const gt = useGT();
-  const capture = take.capture;
-  const time = new Date(take.capturedAt).toLocaleTimeString([], {
+  const thumbnail = useTakeThumbnail(props.take.takeId, props.take.state !== "recording");
+  const status = uploadStatus(props.take, props.progress, gt);
+  const time = new Date(props.take.capturedAt).toLocaleTimeString([], {
     hour: "2-digit",
     minute: "2-digit",
   });
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={gt`Take at ${{ time }}, ${{ duration: formatTakeDuration(props.take.capture.durationMs ?? 0) }}. ${{ status: status.text }}`}
+      accessibilityHint={gt`Long press to delete`}
+      onPress={props.onPress}
+      onLongPress={props.onLongPress}
+      className="overflow-hidden rounded-lg bg-white/10 active:opacity-80"
+      style={{ width: props.width, aspectRatio: 16 / 9 }}
+    >
+      {thumbnail ? (
+        <Image
+          source={{ uri: thumbnail }}
+          style={{ flex: 1 }}
+          contentFit="cover"
+          transition={120}
+        />
+      ) : (
+        <View className="flex-1 items-center justify-center">
+          <AppSymbol name="play" size={20} tintColor="rgba(255,255,255,0.5)" />
+        </View>
+      )}
+      <View className="absolute right-1.5 top-1.5">
+        <StatusDot status={status} />
+      </View>
+      <View className="absolute bottom-1.5 left-1.5 right-1.5 flex-row items-center">
+        <AppText className="flex-1 text-xs font-semibold text-white" style={SHADOW}>
+          {time}
+        </AppText>
+        <AppText className="text-xs font-semibold text-white" style={[SHADOW, TABULAR]}>
+          {formatTakeDuration(props.take.capture.durationMs ?? 0)}
+        </AppText>
+      </View>
+    </Pressable>
+  );
+}
+
+const SHADOW = {
+  textShadowColor: "rgba(0,0,0,0.75)",
+  textShadowRadius: 3,
+  textShadowOffset: { width: 0, height: 1 },
+} as const;
+const TABULAR = { fontVariant: ["tabular-nums"] } as const;
+
+function StatusDot({ status }: { readonly status: UploadStatus }) {
+  return (
+    <View
+      className="h-6 min-w-6 flex-row items-center justify-center gap-1 rounded-full px-1.5"
+      style={{ backgroundColor: "rgba(0,0,0,0.6)" }}
+    >
+      <AppSymbol name={status.icon} size={12} tintColor={status.color} />
+      {status.short ? (
+        <AppText className="text-xs font-semibold" style={[{ color: status.color }, TABULAR]}>
+          {status.short}
+        </AppText>
+      ) : null}
+    </View>
+  );
+}
+
+function TakeViewer(props: {
+  readonly takes: ReadonlyArray<LocalCameraTake>;
+  readonly current: LocalCameraTake;
+  readonly progress: number | undefined;
+  readonly syncing: boolean;
+  readonly onChange: (takeId: string) => void;
+  readonly onClose: () => void;
+  readonly onDelete: (take: LocalCameraTake) => void;
+  readonly onSend: () => void;
+}) {
+  const gt = useGT();
+  const insets = useSafeAreaInsets();
+  const window = useWindowDimensions();
+  const index = props.takes.findIndex((take) => take.takeId === props.current.takeId);
+  const take = props.current;
+  const status = uploadStatus(take, props.progress, gt);
+  const capture = take.capture;
+  const close = useEffectEvent(() => props.onClose());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Android back closes the viewer before it leaves the gallery
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      close();
+      return true;
+    });
+    return () => subscription.remove();
+  }, []);
+
   const details = [
     capture.width && capture.height && capture.fps
       ? formatMode({ width: capture.width, height: capture.height, fps: capture.fps })
       : null,
     capture.videoCodec?.toUpperCase() ?? null,
     formatBytes(take.sizeBytes),
-    audioLabel(capture, gt),
-  ].filter((part) => part !== null && part !== "");
-  const status = uploadLabel(take, progress, gt);
+  ].filter((part) => part !== null);
+  const mic = micLabel(capture.audioKind, capture.audioDevice, gt);
+  const when = new Date(take.capturedAt).toLocaleString([], {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+
   return (
-    <Pressable
-      onPress={onPlay}
-      onLongPress={onDelete}
-      className={
-        selected
-          ? "flex-row items-center gap-3 rounded-2xl bg-primary/10 p-3"
-          : "flex-row items-center gap-3 rounded-2xl bg-card p-3"
-      }
+    <Animated.View
+      entering={VIEWER_ENTERING}
+      exiting={VIEWER_EXITING}
+      className="absolute inset-0 gap-3 bg-black"
+      style={{ paddingTop: insets.top + 8, paddingBottom: insets.bottom + 12 }}
     >
-      <View className="h-12 w-12 items-center justify-center rounded-xl bg-black">
-        <AppSymbol name="play" size={20} tintColor="white" />
-      </View>
-      <View className="flex-1 gap-0.5">
-        <View className="flex-row items-center gap-2">
-          <AppText className="font-semibold text-foreground">{time}</AppText>
-          <AppText className="text-foreground-muted" style={{ fontVariant: ["tabular-nums"] }}>
-            {formatTakeDuration(capture.durationMs ?? 0)}
-          </AppText>
-          <AppText className="flex-1 text-foreground-muted" numberOfLines={1}>
+      <View className="flex-row items-center gap-2 px-3">
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`Close`}
+          onPress={props.onClose}
+          hitSlop={8}
+          className="h-10 w-10 items-center justify-center rounded-full active:opacity-70"
+          style={{ backgroundColor: CAMERA_COLORS.glass }}
+        >
+          <AppSymbol name="xmark" size={18} tintColor="white" />
+        </Pressable>
+        <View className="flex-1">
+          <AppText className="font-semibold text-white">{when}</AppText>
+          <AppText className="text-sm text-white/65" numberOfLines={1}>
             {take.projectTitle}
           </AppText>
         </View>
-        <AppText className="text-sm text-foreground-muted" numberOfLines={1}>
-          {details.join(" · ")}
-        </AppText>
-        <AppText className="text-sm" style={{ color: status.color }} numberOfLines={2}>
-          {status.text}
+        <AppText className="text-sm text-white/60" style={TABULAR}>
+          {`${index + 1} / ${props.takes.length}`}
         </AppText>
       </View>
-      <Pressable
-        accessibilityLabel={gt`Delete take`}
-        onPress={onDelete}
-        className="h-10 w-10 items-center justify-center"
+      <LegendList
+        // Remounts at the right page after a delete or a fold, where the old offset no longer fits.
+        key={`${window.width}:${props.takes.length}`}
+        renderScrollComponent={NativeScrollView}
+        style={{ flex: 1 }}
+        data={props.takes}
+        extraData={take.takeId}
+        horizontal
+        pagingEnabled
+        initialScrollIndex={Math.max(0, index)}
+        estimatedItemSize={window.width}
+        showsHorizontalScrollIndicator={false}
+        keyExtractor={(item) => item.takeId}
+        onMomentumScrollEnd={(event) => {
+          const next = props.takes[Math.round(event.nativeEvent.contentOffset.x / window.width)];
+          if (next && next.takeId !== take.takeId) props.onChange(next.takeId);
+        }}
+        renderItem={({ item }) => (
+          <View style={{ width: window.width }} className="flex-1 justify-center">
+            {item.takeId === take.takeId && item.uri ? (
+              <TakePlayer uri={item.uri} />
+            ) : (
+              <PosterFrame take={item} />
+            )}
+          </View>
+        )}
+      />
+
+      <View
+        className="mx-3 gap-3 rounded-2xl p-3"
+        style={{ backgroundColor: "rgba(255,255,255,0.08)" }}
       >
-        <AppSymbol name="trash" size={18} tintColor="#9ca3af" />
-      </Pressable>
-    </Pressable>
+        <View className="flex-row items-center gap-2">
+          <AppSymbol name={status.icon} size={16} tintColor={status.color} />
+          <AppText className="flex-1" style={{ color: status.color }} numberOfLines={2}>
+            {status.text}
+          </AppText>
+        </View>
+        <AppText className="text-sm text-white/70" style={TABULAR} numberOfLines={2}>
+          {[...details, mic ? `${mic} ${formatSampleRate(capture.audioSampleRate)}`.trim() : null]
+            .filter(Boolean)
+            .join(" · ")}
+        </AppText>
+        <View className="flex-row gap-2">
+          {take.upload.state !== "verified" && take.state !== "recording" ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={props.onSend}
+              disabled={props.syncing}
+              className="h-11 flex-1 flex-row items-center justify-center gap-2 rounded-xl bg-white active:opacity-80"
+            >
+              {props.syncing ? (
+                <ActivityIndicator size="small" color="black" />
+              ) : (
+                <AppSymbol name="tray.and.arrow.up" size={16} tintColor="black" />
+              )}
+              <AppText className="font-semibold text-black">{gt`Send to computer`}</AppText>
+            </Pressable>
+          ) : (
+            <View className="flex-1" />
+          )}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`Delete take`}
+            onPress={() => props.onDelete(take)}
+            disabled={take.state === "recording"}
+            className="h-11 w-11 items-center justify-center rounded-xl bg-white/10 active:opacity-70"
+          >
+            <AppSymbol name="trash" size={18} tintColor={CAMERA_COLORS.record} />
+          </Pressable>
+        </View>
+      </View>
+    </Animated.View>
   );
 }
 
-function audioLabel(capture: LocalCameraTake["capture"], gt: ReturnType<typeof useGT>) {
-  const mic = micLabel(capture.audioKind, capture.audioDevice, gt);
-  return mic ? `${mic} ${formatSampleRate(capture.audioSampleRate)}` : null;
+function PosterFrame({ take }: { readonly take: LocalCameraTake }) {
+  const thumbnail = useTakeThumbnail(take.takeId, take.state !== "recording");
+  return thumbnail ? (
+    <Image
+      source={{ uri: thumbnail }}
+      style={{ width: "100%", aspectRatio: 16 / 9 }}
+      contentFit="contain"
+    />
+  ) : null;
 }
 
-function uploadReasonText(reason: CameraUploadReason, gt: ReturnType<typeof useGT>): string {
+function TakePlayer({ uri }: { readonly uri: string }) {
+  const player = useVideoPlayer(uri, (instance) => instance.play());
+  return (
+    <VideoView
+      player={player}
+      style={{ width: "100%", height: "100%" }}
+      nativeControls
+      contentFit="contain"
+    />
+  );
+}
+
+interface UploadStatus {
+  readonly text: string;
+  readonly short: string | null;
+  readonly color: string;
+  readonly icon:
+    | "checkmark"
+    | "tray.and.arrow.up"
+    | "iphone"
+    | "exclamationmark.triangle"
+    | "circle.fill";
+}
+
+function uploadStatus(take: LocalCameraTake, progress: number | undefined, gt: GT): UploadStatus {
+  if (take.state === "recording")
+    return { text: gt`Recording`, short: null, color: CAMERA_COLORS.record, icon: "circle.fill" };
+  if (take.state === "failed")
+    return {
+      text: gt`Recording failed; the file is empty`,
+      short: null,
+      color: CAMERA_COLORS.record,
+      icon: "exclamationmark.triangle",
+    };
+  const recovered = take.state === "recovered" ? gt`Recovered after an interruption. ` : "";
+  switch (take.upload.state) {
+    case "verified":
+      return {
+        text: `${recovered}${gt`On the computer, checksum verified`}`,
+        short: null,
+        color: CAMERA_COLORS.ok,
+        icon: "checkmark",
+      };
+    case "uploading": {
+      const percent = Math.round(
+        (progress ?? take.upload.receivedBytes / Math.max(1, take.sizeBytes)) * 100,
+      );
+      return {
+        text: `${recovered}${gt`Sending ${{ percent }}%`}`,
+        short: `${percent}%`,
+        color: "#64D2FF",
+        icon: "tray.and.arrow.up",
+      };
+    }
+    case "failed":
+      return {
+        text: `${recovered}${gt`Send failed: ${{ reason: take.upload.error ?? "" }}`}`,
+        short: null,
+        color: CAMERA_COLORS.record,
+        icon: "exclamationmark.triangle",
+      };
+    case "pending":
+      return {
+        text: `${recovered}${gt`On the phone only`}`,
+        short: null,
+        color: CAMERA_COLORS.warn,
+        icon: "iphone",
+      };
+  }
+}
+
+function uploadReasonText(reason: CameraUploadReason, gt: GT): string {
   if (typeof reason !== "string") return reason.message;
   switch (reason) {
     case "offline":
@@ -267,48 +573,28 @@ function uploadReasonText(reason: CameraUploadReason, gt: ReturnType<typeof useG
   }
 }
 
-function uploadLabel(
-  take: LocalCameraTake,
-  progress: number | undefined,
-  gt: ReturnType<typeof useGT>,
-): { readonly text: string; readonly color: string } {
-  if (take.state === "recording") return { text: gt`Recording`, color: "#ef4444" };
-  if (take.state === "failed")
-    return { text: gt`Recording failed; the file is empty`, color: "#ef4444" };
-  const recovered = take.state === "recovered" ? gt`Recovered after an interruption. ` : "";
-  switch (take.upload.state) {
-    case "verified":
-      return { text: `${recovered}${gt`On the computer, checksum verified`}`, color: "#16a34a" };
-    case "uploading": {
-      const fraction = progress ?? take.upload.receivedBytes / Math.max(1, take.sizeBytes);
-      return {
-        text: `${recovered}${gt`Sending ${{ percent: Math.round(fraction * 100) }}%`}`,
-        color: "#2563eb",
-      };
-    }
-    case "failed":
-      return {
-        text: `${recovered}${gt`Send failed: ${{ reason: take.upload.error ?? "" }}`}`,
-        color: "#ef4444",
-      };
-    case "pending":
-      return { text: `${recovered}${gt`On the phone only`}`, color: "#d97706" };
-  }
-}
-
-function groupByDay(
+function gridItems(
   takes: ReadonlyArray<LocalCameraTake>,
-): ReadonlyArray<readonly [string, ReadonlyArray<LocalCameraTake>]> {
-  const groups = new Map<string, LocalCameraTake[]>();
+  columns: number,
+): ReadonlyArray<GridItem> {
+  const days = new Map<string, LocalCameraTake[]>();
   for (const take of takes) {
     const day = new Date(take.capturedAt).toLocaleDateString([], {
       weekday: "long",
       day: "numeric",
       month: "long",
     });
-    const list = groups.get(day) ?? [];
+    const list = days.get(day) ?? [];
     list.push(take);
-    groups.set(day, list);
+    days.set(day, list);
   }
-  return [...groups.entries()];
+  const items: GridItem[] = [];
+  for (const [day, dayTakes] of days) {
+    items.push({ kind: "day", key: `day:${day}`, day });
+    for (let start = 0; start < dayTakes.length; start += columns) {
+      const row = dayTakes.slice(start, start + columns);
+      items.push({ kind: "row", key: `row:${row[0]!.takeId}`, takes: row });
+    }
+  }
+  return items;
 }

@@ -15,6 +15,9 @@ private val SUPPORTED = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA
 // Every function is reachable only when `supported` is true; JS treats the module as absent otherwise.
 @RequiresApi(Build.VERSION_CODES.BAKLAVA)
 class T3CameraModule : Module() {
+  // A gallery opens with many tiles at once; decoding 4K frames for all of them in parallel stalls.
+  private val thumbnailDispatcher = Dispatchers.IO.limitedParallelism(2)
+
   private val awbModes = mapOf(
     "auto" to CameraMetadata.CONTROL_AWB_MODE_AUTO,
     "daylight" to CameraMetadata.CONTROL_AWB_MODE_DAYLIGHT,
@@ -111,6 +114,10 @@ class T3CameraModule : Module() {
     AsyncFunction("deleteTake") { takeId: String ->
       check(!CameraEngine.isRecording) { "Stop recording first." }
       engine().store.delete(takeId)
+    }
+
+    AsyncFunction("takeThumbnail").Coroutine { takeId: String ->
+      withContext(thumbnailDispatcher) { engine().store.thumbnail(takeId) }
     }
 
     AsyncFunction("hashTake").Coroutine { takeId: String ->

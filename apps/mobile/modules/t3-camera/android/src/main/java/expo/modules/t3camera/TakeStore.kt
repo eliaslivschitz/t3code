@@ -2,9 +2,11 @@ package expo.modules.t3camera
 
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
+import android.util.Size
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -26,6 +28,7 @@ import androidx.annotation.RequiresApi
 @RequiresApi(Build.VERSION_CODES.BAKLAVA)
 class TakeStore(private val context: Context) {
   private val journalDir = File(context.filesDir, "t3camera/takes").apply { mkdirs() }
+  private val thumbnailDir = File(context.cacheDir, "t3camera/thumbnails")
   private val resolver get() = context.contentResolver
 
   class OpenTake(val json: JSONObject, val descriptor: ParcelFileDescriptor) {
@@ -145,6 +148,29 @@ class TakeStore(private val context: Context) {
     val json = get(takeId) ?: return
     runCatching { resolver.delete(Uri.parse(json.getString("uri")), null, null) }
     File(journalDir, "$takeId.json").delete()
+    File(thumbnailDir, "$takeId.jpg").delete()
+  }
+
+  /** A cached poster frame for the gallery; null while the take is still being written. */
+  fun thumbnail(takeId: String): String? {
+    val file = File(thumbnailDir, "$takeId.jpg")
+    if (file.exists()) return Uri.fromFile(file).toString()
+    val json = get(takeId) ?: return null
+    if (json.optString("state") == "recording") return null
+    val bitmap = runCatching {
+      resolver.loadThumbnail(Uri.parse(json.getString("uri")), Size(640, 360), null)
+    }.getOrNull() ?: return null
+    thumbnailDir.mkdirs()
+    val partial = File(thumbnailDir, "$takeId.jpg.part")
+    val written = runCatching {
+      partial.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+    }.getOrDefault(false)
+    bitmap.recycle()
+    if (!written || !partial.renameTo(file)) {
+      partial.delete()
+      return null
+    }
+    return Uri.fromFile(file).toString()
   }
 
   fun sha256(takeId: String): String {
