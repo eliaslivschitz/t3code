@@ -158,9 +158,7 @@ export const layerAndroidBridge = Layer.effectDiscard(
       environmentId: EnvironmentId,
     ) {
       if (!isAndroidUpdateMailboxAvailable()) return;
-      const status = yield* Effect.promise(() => getAndroidMailboxStatus()).pipe(
-        Effect.orElseSucceed(() => null),
-      );
+      const status = yield* Effect.promise(() => getAndroidMailboxStatus());
       if (status && !status.enabled) {
         // Propagate offline disable to hosts that reconnect later so stale server enrollments are revoked.
         yield* registry

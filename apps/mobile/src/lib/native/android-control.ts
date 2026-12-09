@@ -1,3 +1,4 @@
+import type { PhoneBridgeMailboxEnrollResult, PhoneBridgePublicJwk } from "@t3tools/contracts";
 import { NativeModules, Platform } from "react-native";
 
 export type AndroidControlScreen = "roles" | "permissions" | "apps" | "webapps";
@@ -45,22 +46,6 @@ interface NativeT3PlusAndroidControl {
   openNativeScreen(screen: AndroidControlScreen): void;
   consumePendingNavigation(): Promise<string | null>;
   dispatchBridge(messageJson: string): Promise<string>;
-}
-
-export interface AndroidMailboxPublicJwk {
-  readonly kty: "EC";
-  readonly crv: "P-256";
-  readonly x: string;
-  readonly y: string;
-}
-
-export interface AndroidMailboxEnrollmentConfig {
-  readonly environmentId: string;
-  readonly baseUrl: string;
-  readonly clientId: string;
-  readonly enrollmentId: string;
-  readonly mailboxToken?: string | undefined;
-  readonly expiresAt: string;
 }
 
 export interface AndroidMailboxStagedApk {
@@ -196,15 +181,15 @@ export function isAndroidUpdateMailboxAvailable(): boolean {
 
 export async function getAndroidMailboxPublicJwk(
   environmentId: string,
-): Promise<AndroidMailboxPublicJwk | null> {
+): Promise<PhoneBridgePublicJwk | null> {
   const mod = getNativeModule();
   if (!mod?.getMailboxPublicJwk) return null;
   const raw = await mod.getMailboxPublicJwk(environmentId);
-  return JSON.parse(raw) as AndroidMailboxPublicJwk;
+  return JSON.parse(raw) as PhoneBridgePublicJwk;
 }
 
 export async function saveAndroidMailboxEnrollment(
-  config: AndroidMailboxEnrollmentConfig,
+  config: PhoneBridgeMailboxEnrollResult,
 ): Promise<boolean> {
   const mod = getNativeModule();
   if (!mod?.saveMailboxEnrollment) return false;

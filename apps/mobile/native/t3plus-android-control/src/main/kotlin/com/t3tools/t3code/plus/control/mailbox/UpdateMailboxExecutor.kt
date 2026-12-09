@@ -439,18 +439,16 @@ object UpdateMailboxExecutor {
         // Lite .t3update downloads run inside Lite's ContentProvider process; under Doze/background
         // Lite may not hold network access, so prompt the user once to open Plus and apply on foreground drain.
         if (job.artifactKind == "t3update" && job.updateTarget == "lite") {
-            if (!foreground) {
-                if (!MailboxEnrollmentStore.hasNotifiedLiteJob(context, job.jobId)) {
-                    if (applier.postLiteOtaOpenPlusNotification(context)) {
-                        MailboxEnrollmentStore.markNotifiedLiteJob(context, job.jobId)
-                    }
-                }
-                MailboxEnrollmentStore.updateTelemetry(context) {
-                    it.copy(lastJobId = job.jobId, lastOutcome = "lite_ota_waiting_for_foreground")
-                }
-                return JobProcessResult.DEFERRED_LITE_OTA
+            if (foreground) return processLiteOtaForeground(context, client, enrollment, job)
+            if (!MailboxEnrollmentStore.hasNotifiedLiteJob(context, job.jobId) &&
+                applier.postLiteOtaOpenPlusNotification(context)
+            ) {
+                MailboxEnrollmentStore.markNotifiedLiteJob(context, job.jobId)
             }
-            return processLiteOtaForeground(context, client, enrollment, job)
+            MailboxEnrollmentStore.updateTelemetry(context) {
+                it.copy(lastJobId = job.jobId, lastOutcome = "lite_ota_waiting_for_foreground")
+            }
+            return JobProcessResult.DEFERRED_LITE_OTA
         }
 
         val partFile = File(MailboxEnrollmentStore.downloadsDir(context), "${job.jobId}.part")
