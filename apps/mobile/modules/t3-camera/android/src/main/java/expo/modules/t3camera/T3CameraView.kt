@@ -8,13 +8,13 @@ import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import expo.modules.kotlin.AppContext
-import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
+import android.os.Build
+import androidx.annotation.RequiresApi
 
 @SuppressLint("ViewConstructor")
+@RequiresApi(Build.VERSION_CODES.BAKLAVA)
 class T3CameraView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
-  private val onFocusTap by EventDispatcher()
-  private val onZoom by EventDispatcher()
   private var surface: Surface? = null
   private var surfaceWidth = 0
   private var surfaceHeight = 0
@@ -44,7 +44,6 @@ class T3CameraView(context: Context, appContext: AppContext) : ExpoView(context,
       val next = (CameraEngine.zoom * detector.scaleFactor).coerceIn(lens.zoomMin, lens.zoomMax)
       CameraEngine.zoom = next
       CameraEngine.updateControls { it.copy(zoom = next) }
-      onZoom(mapOf("zoom" to next))
       return true
     }
   })
@@ -78,7 +77,6 @@ class T3CameraView(context: Context, appContext: AppContext) : ExpoView(context,
       val y = (event.y / height - rect[1]) / rect[3]
       if (x in 0f..1f && y in 0f..1f) {
         CameraEngine.focusAt(x, y)
-        onFocusTap(mapOf("x" to event.x / resources.displayMetrics.density, "y" to event.y / resources.displayMetrics.density))
       }
     }
     return true

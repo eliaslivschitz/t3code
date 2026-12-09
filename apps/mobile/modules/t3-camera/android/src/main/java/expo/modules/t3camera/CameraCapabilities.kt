@@ -4,7 +4,9 @@ import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
+import android.os.Build
 import android.util.Size
+import androidx.annotation.RequiresApi
 
 data class CaptureMode(val width: Int, val height: Int, val fps: Int)
 
@@ -58,6 +60,7 @@ data class LensCapabilities(
 private val CANDIDATE_SIZES = listOf(Size(3840, 2160), Size(1920, 1080))
 private val CANDIDATE_FPS = listOf(24, 25, 30, 60)
 
+@RequiresApi(Build.VERSION_CODES.BAKLAVA)
 fun probeLenses(manager: CameraManager): List<LensCapabilities> {
   val lenses = manager.cameraIdList.mapNotNull { id ->
     runCatching { probeLens(id, manager.getCameraCharacteristics(id)) }.getOrNull()
@@ -75,6 +78,7 @@ fun probeLenses(manager: CameraManager): List<LensCapabilities> {
   return labelled
 }
 
+@RequiresApi(Build.VERSION_CODES.BAKLAVA)
 private fun probeLens(id: String, chars: CameraCharacteristics): LensCapabilities {
   val facing = when (chars.get(CameraCharacteristics.LENS_FACING)) {
     CameraMetadata.LENS_FACING_FRONT -> "front"

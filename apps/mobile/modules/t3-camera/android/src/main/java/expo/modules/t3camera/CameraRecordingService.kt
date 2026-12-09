@@ -9,12 +9,15 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.os.Build
 import android.os.IBinder
+import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 
 /** Holds camera and microphone access while a take runs, even if the app leaves the screen. */
+@RequiresApi(Build.VERSION_CODES.BAKLAVA)
 class CameraRecordingService : Service() {
   override fun onBind(intent: Intent?): IBinder? = null
 

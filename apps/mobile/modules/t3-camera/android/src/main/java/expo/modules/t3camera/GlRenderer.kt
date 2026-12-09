@@ -55,7 +55,6 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
   @Volatile var displayRotationDegrees = 0
   @Volatile var mirrorPreview = false
   private var encoderRotationDegrees = 0
-  private var encoderMirror = false
   private var encoderFrameNs = 33_333_333L
   private var encoderFirstNs = -1L
   private var encoderLastIndex = -1L
@@ -141,14 +140,12 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
     width: Int,
     height: Int,
     rotationDegrees: Int,
-    mirror: Boolean,
     fps: Int,
   ) {
     runBlocking {
       encoder?.let { releaseTarget(it) }
       encoder = createTarget(surface, width, height)
       encoderRotationDegrees = rotationDegrees
-      encoderMirror = mirror
       encoderFrameNs = 1_000_000_000L / fps
       encoderFirstNs = -1L
       encoderLastIndex = -1L
@@ -205,7 +202,7 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
     }
     encoder?.takeUnless { encoderPaused }?.let { target ->
       if (!EGL14.eglMakeCurrent(display, target.egl, target.egl, context)) return@let
-      draw(target.width, target.height, 1f, 1f, -encoderRotationDegrees, encoderMirror)
+      draw(target.width, target.height, 1f, 1f, -encoderRotationDegrees, false)
       EGLExt.eglPresentationTimeANDROID(display, target.egl, constantRateTimestamp(timestampNs))
       EGL14.eglSwapBuffers(display, target.egl)
     }

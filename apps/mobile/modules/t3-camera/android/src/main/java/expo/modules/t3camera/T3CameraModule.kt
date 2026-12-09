@@ -1,16 +1,20 @@
 package expo.modules.t3camera
 
 import android.hardware.camera2.CameraMetadata
+import android.os.Build
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.util.concurrent.atomic.AtomicBoolean
+import androidx.annotation.RequiresApi
 
+// The camera is built and tested for the Galaxy Z Fold 8 alone, which runs Android 16.
+private val SUPPORTED = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA
+
+// Every function is reachable only when `supported` is true; JS treats the module as absent otherwise.
+@RequiresApi(Build.VERSION_CODES.BAKLAVA)
 class T3CameraModule : Module() {
-  private val uploadCancelled = AtomicBoolean(false)
-
   private val awbModes = mapOf(
     "auto" to CameraMetadata.CONTROL_AWB_MODE_AUTO,
     "daylight" to CameraMetadata.CONTROL_AWB_MODE_DAYLIGHT,
@@ -20,6 +24,7 @@ class T3CameraModule : Module() {
   )
 
   private fun engine(): CameraEngine {
+    check(SUPPORTED) { "T3 Camera runs on the Galaxy Z Fold 8 only." }
     CameraEngine.initialize(requireNotNull(appContext.reactContext))
     return CameraEngine
   }
@@ -27,9 +32,12 @@ class T3CameraModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("T3Camera")
 
+    Constant("supported") { SUPPORTED }
+
     Events("onCameraStatus", "onCameraError", "onTakeFinished", "onUploadProgress")
 
     OnCreate {
+      if (!SUPPORTED) return@OnCreate
       CameraEngine.emit = { name, body -> sendEvent(name, body) }
     }
 
@@ -110,9 +118,8 @@ class T3CameraModule : Module() {
     }
 
     AsyncFunction("uploadTake").Coroutine { takeId: String, url: String, offset: Double ->
-      uploadCancelled.set(false)
       withContext(Dispatchers.IO) {
-        val state = engine().store.upload(takeId, url, offset.toLong(), { uploadCancelled.get() }) { sent, total ->
+        val state = engine().store.upload(takeId, url, offset.toLong()) { sent, total ->
           sendEvent(
             "onUploadProgress",
             mapOf("takeId" to takeId, "sentBytes" to sent.toDouble(), "totalBytes" to total.toDouble()),
@@ -122,10 +129,6 @@ class T3CameraModule : Module() {
       }
     }
 
-    Function("cancelUpload") { uploadCancelled.set(true) }
-
-    View(T3CameraView::class) {
-      Events("onFocusTap", "onZoom")
-    }
+    View(T3CameraView::class) {}
   }
 }

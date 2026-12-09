@@ -14,6 +14,7 @@ import android.hardware.camera2.params.MeteringRectangle
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.AudioManager
+import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.HandlerThread
@@ -24,6 +25,7 @@ import android.util.Range
 import android.view.OrientationEventListener
 import android.view.Surface
 import kotlinx.coroutines.suspendCancellableCoroutine
+import androidx.annotation.RequiresApi
 import org.json.JSONObject
 import java.util.concurrent.Executor
 import kotlin.coroutines.resume
@@ -49,6 +51,7 @@ data class CameraControls(
  * singleton so a take survives the camera screen being unmounted, folded or backgrounded.
  */
 @SuppressLint("StaticFieldLeak")
+@RequiresApi(Build.VERSION_CODES.BAKLAVA)
 object CameraEngine {
   private lateinit var context: Context
   private lateinit var manager: CameraManager
@@ -116,7 +119,8 @@ object CameraEngine {
     renderer ?: GlRenderer { onFrameDrawn(it) }.also { renderer = it }
 
   fun attachPreview(surface: Surface?, width: Int, height: Int, displayRotation: Int) {
-    val target = ensureRenderer()
+    // A detaching view must not revive a renderer that close() already released.
+    val target = if (surface == null) renderer ?: return else ensureRenderer()
     target.displayRotationDegrees = displayRotation
     target.setPreview(surface, width, height)
   }
@@ -402,7 +406,7 @@ object CameraEngine {
       capture.put("videoCodec", if (video.mimeType.endsWith("hevc")) "hevc" else "h264")
       capture.put("videoBitrate", video.bitrate)
       store.save(take.json)
-      gl.startEncoding(video.inputSurface, width, height, drawRotation, false, mode.fps)
+      gl.startEncoding(video.inputSurface, width, height, drawRotation, mode.fps)
       audio?.attachEncoder(writer)
     } catch (error: Throwable) {
       runCatching { gl.stopEncoding() }
@@ -507,19 +511,15 @@ object CameraEngine {
       "iso" to result?.get(CaptureResult.SENSOR_SENSITIVITY),
       "exposureNs" to result?.get(CaptureResult.SENSOR_EXPOSURE_TIME)?.toDouble(),
       "focusDistance" to result?.get(CaptureResult.LENS_FOCUS_DISTANCE),
-      "afState" to result?.get(CaptureResult.CONTROL_AF_STATE),
       "zoom" to controls.zoom,
       "ev" to controls.ev,
       "aeLocked" to controls.aeLocked,
       "focusLocked" to controls.focusLocked,
-      "awbMode" to controls.awbMode,
       "awbLocked" to controls.awbLocked,
       "manual" to (controls.manualIso != null),
       "stabilization" to controls.stabilization,
-      "activePhysicalId" to result?.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID),
       "thermal" to thermal,
       "freeBytes" to freeBytes().toDouble(),
-      "lensId" to lens?.id,
       "width" to mode?.width,
       "height" to mode?.height,
       "fps" to mode?.fps,
@@ -556,6 +556,8 @@ object CameraEngine {
     audio = null
     orientationListener?.disable()
     orientationListener = null
+    renderer?.release()
+    renderer = null
   }
 
   private const val MIN_FREE_BYTES = 1_000_000_000L

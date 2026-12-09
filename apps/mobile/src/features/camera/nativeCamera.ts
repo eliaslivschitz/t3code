@@ -1,7 +1,7 @@
 import type { LocalCameraTake } from "@t3tools/client-runtime/state/camera-takes";
 import { requireNativeView, requireOptionalNativeModule, type EventSubscription } from "expo";
 import type { ComponentType } from "react";
-import type { NativeSyntheticEvent, ViewProps } from "react-native";
+import type { ViewProps } from "react-native";
 
 export interface CameraMode {
   readonly width: number;
@@ -99,6 +99,8 @@ export interface UploadState {
 }
 
 interface T3CameraModule {
+  /** True only on the Galaxy Z Fold 8 (Android 16); everywhere else the camera is hidden. */
+  readonly supported?: boolean;
   getCapabilities(): Promise<CameraLens[]>;
   getAudioInputs(): Promise<CameraAudioInput[]>;
   open(lensId: string, width: number, height: number, fps: number): Promise<void>;
@@ -118,7 +120,6 @@ interface T3CameraModule {
   deleteTake(takeId: string): Promise<void>;
   hashTake(takeId: string): Promise<string>;
   uploadTake(takeId: string, url: string, offset: number): Promise<UploadState>;
-  cancelUpload(): void;
   addListener(event: "onCameraStatus", listener: (status: CameraStatus) => void): EventSubscription;
   addListener(
     event: "onCameraError",
@@ -134,14 +135,10 @@ interface T3CameraModule {
   ): EventSubscription;
 }
 
-/** Absent on iOS and on Android builds older than the camera; JS updates can outrun the APK. */
-export const nativeCamera = requireOptionalNativeModule<T3CameraModule>("T3Camera");
+/** Absent on iOS and Lite; present but unsupported on any phone other than the Fold 8. */
+const loadedCamera = requireOptionalNativeModule<T3CameraModule>("T3Camera");
+export const nativeCamera = loadedCamera?.supported === true ? loadedCamera : null;
 
-export type CameraPreviewProps = ViewProps & {
-  readonly onFocusTap?: (event: NativeSyntheticEvent<{ x: number; y: number }>) => void;
-  readonly onZoom?: (event: NativeSyntheticEvent<{ zoom: number }>) => void;
-};
-
-export const CameraPreview: ComponentType<CameraPreviewProps> | null = nativeCamera
+export const CameraPreview: ComponentType<ViewProps> | null = nativeCamera
   ? requireNativeView("T3Camera")
   : null;
