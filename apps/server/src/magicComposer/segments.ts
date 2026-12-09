@@ -1,18 +1,8 @@
 import type { MagicComposerSegment } from "@t3tools/contracts";
-
-const CONTROL_ONLY_RE =
-  /^(?:ok(?:ay)?|yes|no|yep|nope|sure|continue|go|go ahead|proceed|done|thanks|thank you|thx|lgtm|approved?|confirm(?:ed)?|cancel|stop|כן|לא|סבבה|אוקיי|אוקי|המשך|תמשיך|מאשר|מאושר|תודה|ביטול|עצור)[.!?]*$/i;
+import { shouldSkipMagicAssess } from "@t3tools/shared/magicComposer";
 
 const MAX_SEGMENTS = 4;
 const MAX_TITLE_CHARS = 96;
-
-export function isControlOrShortMessage(text: string): boolean {
-  const trimmed = text.trim();
-  if (trimmed.length < 16) return true;
-  if (trimmed.startsWith("/") || trimmed.startsWith("!")) return true;
-  if (CONTROL_ONLY_RE.test(trimmed)) return true;
-  return false;
-}
 
 function summarizeTitle(segment: string): string {
   const singleLine = segment.replace(/\s+/g, " ").trim();
@@ -25,14 +15,11 @@ function summarizeTitle(segment: string): string {
  * each item's original wording. Returns empty when the prompt is a single topic.
  */
 export function extractCandidateSegments(text: string): ReadonlyArray<MagicComposerSegment> {
+  if (shouldSkipMagicAssess(text, "existing")) return [];
   const trimmed = text.trim();
-  if (trimmed.length < 32) return [];
-  if (trimmed.startsWith("/") || trimmed.startsWith("!")) return [];
-  if (CONTROL_ONLY_RE.test(trimmed)) return [];
 
   let parts: string[] = [];
 
-  // 1. Numbered or bulleted list lines (`1. ...`, `- ...`, `* ...`, `• ...`).
   const lines = trimmed.split(/\r?\n/).map((line) => line.trim());
   const bulletLines = lines
     .filter((line) => /^(?:\d+[.)]|[-*•])\s+\S/.test(line))
@@ -42,7 +29,6 @@ export function extractCandidateSegments(text: string): ReadonlyArray<MagicCompo
     parts = bulletLines;
   }
 
-  // 2. Multi-paragraph requests separated by blank lines.
   if (parts.length < 2) {
     const paragraphs = trimmed
       .split(/\r?\n\s*\r?\n/)
@@ -53,7 +39,6 @@ export function extractCandidateSegments(text: string): ReadonlyArray<MagicCompo
     }
   }
 
-  // 3. Explicit multi-topic transitions in Hebrew or English.
   if (parts.length < 2) {
     const byMarker = trimmed
       .split(

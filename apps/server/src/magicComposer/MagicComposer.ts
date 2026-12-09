@@ -1,4 +1,6 @@
 import {
+  type DecisionChoiceQuestion,
+  type DecisionEngineDecideInput,
   type MagicComposerAssessInput,
   type MagicComposerAssessResult,
   type MagicComposerDraftFill,
@@ -8,6 +10,7 @@ import {
   type ProjectId,
   type ServerProvider,
 } from "@t3tools/contracts";
+import { shouldSkipMagicAssess } from "@t3tools/shared/magicComposer";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -17,8 +20,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DecisionPort from "./decisionPort.ts";
-import type { MagicDecisionChoiceQuestion, MagicDecisionRequest } from "./decisionPort.ts";
-import { extractCandidateSegments, isControlOrShortMessage } from "./segments.ts";
+import { extractCandidateSegments } from "./segments.ts";
 
 const ASSESS_TIMEOUT_MS = 2_500;
 const MAX_PROJECT_CANDIDATES = 12;
@@ -49,7 +51,7 @@ function buildSplitDecisionRequest(
   text: string,
   segments: ReadonlyArray<MagicComposerSegment>,
   instructions: string,
-): MagicDecisionRequest {
+): DecisionEngineDecideInput {
   const segmentLines = segments.map((segment, index) => `${index + 1}. ${segment.text}`).join("\n");
   const extraGuidance =
     instructions.trim().length > 0 ? `\nUser routing instructions:\n${instructions.trim()}\n` : "";
@@ -132,23 +134,26 @@ const make = Effect.fn("MagicComposer.make")(function* () {
       return sendResult(startedAt, yield* Clock.currentTimeMillis, "short_or_single");
     }
 
-    const configured = yield* decisionPort.isAvailable;
-    if (!configured) {
-      return sendResult(startedAt, yield* Clock.currentTimeMillis, "not_configured");
-    }
-
     const minConfidence = mc?.minConfidence ?? 0.7;
     const instructions = mc?.instructions ?? "";
     const request = buildSplitDecisionRequest(text, segments, instructions);
 
-    const decision = yield* decisionPort
-      .decide(request, { timeoutMs: ASSESS_TIMEOUT_MS })
-      .pipe(Effect.orElseSucceed(() => null));
+    const outcome = yield* decisionPort.decide(request, { timeoutMs: ASSESS_TIMEOUT_MS }).pipe(
+      Effect.match({
+        onFailure: (error) => ({ ok: false as const, reason: error.reason }),
+        onSuccess: (decision) => ({ ok: true as const, decision }),
+      }),
+    );
 
     const nowMs = yield* Clock.currentTimeMillis;
-    if (!decision) {
-      return sendResult(startedAt, nowMs, "timeout_or_error");
+    if (!outcome.ok) {
+      return sendResult(
+        startedAt,
+        nowMs,
+        outcome.reason === "not_configured" ? "not_configured" : "timeout_or_error",
+      );
     }
+    const { decision } = outcome;
 
     const answer = decision.answers.split;
     if (!answer || answer.type !== "choice") {
@@ -184,16 +189,11 @@ const make = Effect.fn("MagicComposer.make")(function* () {
       return sendResult(startedAt, yield* Clock.currentTimeMillis, "disabled");
     }
 
-    if (isControlOrShortMessage(text)) {
+    if (shouldSkipMagicAssess(text, "new")) {
       return sendResult(startedAt, yield* Clock.currentTimeMillis, "short_text");
     }
 
-    const configured = yield* decisionPort.isAvailable;
-    if (!configured) {
-      return sendResult(startedAt, yield* Clock.currentTimeMillis, "not_configured");
-    }
-
-    const questions: Record<string, MagicDecisionChoiceQuestion> = {};
+    const questions: Record<string, DecisionChoiceQuestion> = {};
     const projectIdsByKey = new Map<string, ProjectId>();
     const modelByKey = new Map<string, ModelSelection>();
 
@@ -242,7 +242,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
       instructions.trim().length > 0
         ? `\nUser routing instructions:\n${instructions.trim()}\n`
         : "";
-    const decision = yield* decisionPort
+    const outcome = yield* decisionPort
       .decide(
         {
           state: `New thread draft prompt:\n${text.trim()}${extraGuidance}`,
@@ -250,12 +250,22 @@ const make = Effect.fn("MagicComposer.make")(function* () {
         },
         { timeoutMs: ASSESS_TIMEOUT_MS },
       )
-      .pipe(Effect.orElseSucceed(() => null));
+      .pipe(
+        Effect.match({
+          onFailure: (error) => ({ ok: false as const, reason: error.reason }),
+          onSuccess: (decision) => ({ ok: true as const, decision }),
+        }),
+      );
 
     const nowMs = yield* Clock.currentTimeMillis;
-    if (!decision) {
-      return sendResult(startedAt, nowMs, "timeout_or_error");
+    if (!outcome.ok) {
+      return sendResult(
+        startedAt,
+        nowMs,
+        outcome.reason === "not_configured" ? "not_configured" : "timeout_or_error",
+      );
     }
+    const { decision } = outcome;
 
     const minConfidence = mc?.minConfidence ?? 0.7;
     let pickedProjectId: ProjectId | undefined;

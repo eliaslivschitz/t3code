@@ -132,7 +132,7 @@ function TryItSection({ environmentId }: { readonly environmentId: EnvironmentId
         />
         <div className="flex items-center justify-between gap-2">
           <span className="text-2xs text-muted-foreground">
-            <T>Dry-run only. Never creates or sends to threads.</T>
+            <T>This preview never creates a thread or sends a message.</T>
           </span>
           <Button
             size="xs"
@@ -149,13 +149,15 @@ function TryItSection({ environmentId }: { readonly environmentId: EnvironmentId
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-medium text-foreground">
                 {result.outcome === "propose"
-                  ? gt`Would propose split (${{ count: result.segments.length }} topics)`
+                  ? gt`Would propose a split (${{ count: result.segments.length }} topics)`
                   : gt`Would send as-is`}
               </span>
               <span className="text-2xs text-muted-foreground tabular-nums">
                 {result.confidence !== undefined
                   ? `${Math.round(result.confidence * 100)}%`
-                  : (result.reason ?? "")}
+                  : result.reason === "not_configured"
+                    ? gt`Set a Decision Engine key in Settings → Decision Engine.`
+                    : (result.reason ?? "")}
                 {formatLatencyMs(result.latencyMs)}
                 {result.engine ? ` · ${result.engine}` : ""}
               </span>
@@ -232,7 +234,7 @@ export function MagicComposerSettings() {
           serverScoped
           settingKeys={["magicComposer"]}
           {...searchableSetting("magic-composer-split-mode")}
-          description={gt`How Magic Composer handles messages with multiple independent topics.`}
+          description={gt`Ask to confirm shows a split prompt. Off sends the message in this thread.`}
           control={
             <Select
               value={mc.splitMode}

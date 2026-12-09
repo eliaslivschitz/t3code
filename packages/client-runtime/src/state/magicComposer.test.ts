@@ -1,24 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProjectId, ProviderInstanceId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
 
-import { mergeDraftFillWithExplicitChoices, shouldSkipClientMagicAssess } from "./magicComposer.ts";
+import { launchMagicSplitSegments, mergeDraftFillWithExplicitChoices } from "./magicComposer.ts";
 
 describe("magicComposer client helpers", () => {
-  it("skips short, slash, bang, and control-only drafts in 0ms", () => {
-    assert.isTrue(shouldSkipClientMagicAssess("המשך", "existing"));
-    assert.isTrue(shouldSkipClientMagicAssess("מאשר", "new"));
-    assert.isTrue(shouldSkipClientMagicAssess("/compact", "existing"));
-    assert.isTrue(shouldSkipClientMagicAssess("!git status", "new"));
-    assert.isTrue(shouldSkipClientMagicAssess("Fix typo", "existing"));
-    assert.isFalse(
-      shouldSkipClientMagicAssess(
-        "1. Fix the login timeout bug\n2. Add dark mode to the billing page",
-        "existing",
-      ),
-    );
-    assert.isFalse(shouldSkipClientMagicAssess("Refactor the Postgres connection pool", "new"));
-  });
-
   it("preserves explicit user selections when merging draft fill", () => {
     const fill = {
       projectId: ProjectId.make("proj-api"),
@@ -38,5 +25,46 @@ describe("magicComposer client helpers", () => {
       effort: true,
     });
     assert.isNull(allExplicit);
+  });
+
+  it("returns failed segments and preserves unsent text when a split launch fails", async () => {
+    const startedTexts: string[] = [];
+    const result = await launchMagicSplitSegments({
+      environmentId: EnvironmentId.make("env-1"),
+      creationSource: "web",
+      projectId: ProjectId.make("proj-1"),
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "claude-opus-5-5",
+      },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      segments: [
+        { id: "segment-1", title: "First", text: "Fix the login timeout bug" },
+        { id: "segment-2", title: "Second", text: "Add dark mode toggle" },
+        { id: "segment-3", title: "Third", text: "Update billing webhook retries" },
+      ],
+      startTurn: async ({ input }) => {
+        startedTexts.push(input.message.text);
+        assert.isDefined(input.bootstrap?.createThread);
+        if (input.message.text === "Add dark mode toggle") {
+          return AsyncResult.failure(Cause.fail("network error"));
+        }
+        return AsyncResult.success(undefined);
+      },
+    });
+
+    assert.deepStrictEqual(startedTexts, [
+      "Add dark mode toggle",
+      "Update billing webhook retries",
+    ]);
+    assert.strictEqual(result.launchedCount, 1);
+    assert.deepStrictEqual(result.failedSegments, [
+      { id: "segment-2", title: "Second", text: "Add dark mode toggle" },
+    ]);
+    assert.strictEqual(
+      result.remainingDraftText,
+      "Fix the login timeout bug\n\nAdd dark mode toggle",
+    );
   });
 });

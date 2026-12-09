@@ -127,7 +127,7 @@ export function SettingsMagicComposerRouteScreen() {
       <ScrollView contentContainerClassName="gap-4 pb-8">
         <SettingsSection
           title={gt`Magic Composer`}
-          footer={gt`Pre-send multi-topic split detection and pause-triggered draft fill powered by the Decision Engine.`}
+          footer={gt`Checks a message for separate topics before it goes to an existing thread. On a new draft it can suggest a project and a model.`}
         >
           <SettingsSwitchRow
             label={gt`Pre-send split check`}
@@ -204,7 +204,7 @@ export function SettingsMagicComposerRouteScreen() {
             />
             <View className="flex-row items-center justify-between gap-2">
               <Text className="flex-1 text-2xs text-foreground-muted">
-                {gt`Dry-run only. Never creates or sends to threads.`}
+                {gt`This preview never creates a thread or sends a message.`}
               </Text>
               <Button
                 size="compact"
@@ -221,13 +221,15 @@ export function SettingsMagicComposerRouteScreen() {
               <View className="gap-1.5 rounded-xl border border-border-subtle bg-screen px-3 py-2.5">
                 <Text className="text-xs font-t3-medium text-foreground">
                   {testResult.outcome === "propose"
-                    ? gt`Would propose split (${{ count: testResult.segments.length }} topics)`
+                    ? gt`Would propose a split (${{ count: testResult.segments.length }} topics)`
                     : gt`Would send as-is`}
                 </Text>
                 <Text className="text-2xs text-foreground-muted">
                   {testResult.confidence !== undefined
                     ? `${Math.round(testResult.confidence * 100)}%`
-                    : (testResult.reason ?? "")}
+                    : testResult.reason === "not_configured"
+                      ? gt`Set a Decision Engine key in Settings → Decision Engine.`
+                      : (testResult.reason ?? "")}
                   {formatLatencyMs(testResult.latencyMs)}
                   {testResult.engine ? ` · ${testResult.engine}` : ""}
                 </Text>

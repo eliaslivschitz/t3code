@@ -85,9 +85,6 @@ const SETTINGS_SEARCH_TERMS = {
   ],
   SettingsMagicComposer: [
     msg({ context: "settings search keyword" })`magic composer`,
-    msg({ context: "settings search keyword" })`top git`,
-    msg({ context: "settings search keyword" })`pull requests view`,
-    msg({ context: "settings search keyword" })`routing history`,
     msg({ context: "settings search keyword" })`decision engine`,
     msg({ context: "settings search keyword" })`multi-topic split`,
     msg({ context: "settings search keyword" })`confidence`,

@@ -7,20 +7,19 @@ import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime
 import { AsyncResult } from "effect/reactivity";
 import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
 import { serverEnvironment } from "../../state/server";
+import { threadEnvironment } from "../../state/threads";
 import { magicComposerEnvironment } from "../../state/magicComposer";
-import { shouldSkipClientMagicAssess } from "@t3tools/client-runtime/state/magic-composer";
+import { launchMagicSplitSegments } from "@t3tools/client-runtime/state/magic-composer";
+import { shouldSkipMagicAssess } from "@t3tools/shared/magicComposer";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomValue } from "@effect/atom-react";
 import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import { pastedTextDisposition, replaceTextSelection } from "@t3tools/client-runtime/text-paste";
 import {
   AuthOrchestrationOperateScope,
-  CommandId,
   DEFAULT_MAGIC_COMPOSER_SETTINGS,
-  MessageId as MessageIdSchema,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
-  ThreadId,
   type EnvironmentId,
   type MagicComposerSegment,
   type MessageId,
@@ -402,7 +401,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     magicComposerEnvironment.assess.permissionAtom(props.environmentId),
   );
   const runMagicAssess = useAtomCommand(magicComposerEnvironment.assess);
-  const runMagicLaunchThread = useAtomCommand(magicComposerEnvironment.launchThread, {
+  const runMagicStartTurn = useAtomCommand(threadEnvironment.startTurn, {
     reportFailure: true,
   });
   const magicComposerSettings =
@@ -646,7 +645,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       magicComposerSettings.enabled &&
       magicComposerSettings.splitMode === "confirm" &&
       canMagicAssess &&
-      !shouldSkipClientMagicAssess(draftAtSend.text, "existing")
+      !shouldSkipMagicAssess(draftAtSend.text, "existing")
     ) {
       const assessOutcome = await runMagicAssess({
         environmentId: props.environmentId,
@@ -956,39 +955,25 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   disabled={magicSplitting}
                   onPress={() => {
                     const current = magicSplitProposal;
-                    const [first, ...rest] = current.segments;
-                    if (!first || magicSplitting) return;
+                    if (current.segments.length === 0 || magicSplitting) return;
                     setMagicSplitting(true);
-                    void Promise.all(
-                      rest.map((segment, index) => {
-                        const suffix = `${Date.now()}-${index}-${Math.random().toString(36).slice(2, 10)}`;
-                        return runMagicLaunchThread({
-                          environmentId: props.environmentId,
-                          input: {
-                            commandId: CommandId.make(`mc-cmd-${suffix}`),
-                            creationSource: "mobile",
-                            threadId: ThreadId.make(`mc-thr-${suffix}`),
-                            projectId: props.selectedThread.projectId,
-                            title: segment.title,
-                            generateTitle: true,
-                            modelSelection: currentModelSelection,
-                            runtimeMode: props.selectedThread.runtimeMode,
-                            interactionMode: props.selectedThread.interactionMode,
-                            workspaceStrategy: { type: "root" },
-                            initialMessage: {
-                              messageId: MessageIdSchema.make(`mc-msg-${suffix}`),
-                              text: segment.text,
-                              attachments: [],
-                            },
-                          },
-                        });
-                      }),
-                    )
-                      .then(() => {
+                    void launchMagicSplitSegments({
+                      environmentId: props.environmentId,
+                      creationSource: "mobile",
+                      projectId: props.selectedThread.projectId,
+                      modelSelection: currentModelSelection,
+                      runtimeMode: props.selectedThread.runtimeMode,
+                      interactionMode: props.selectedThread.interactionMode,
+                      segments: current.segments,
+                      startTurn: runMagicStartTurn,
+                    })
+                      .then((result) => {
                         setMagicSplitProposal(null);
-                        setComposerDraftText(composerDraftKey, first.text);
-                        onChangeDraftMessage(first.text);
-                        void handleSend(current.followUp, { skipMagicGate: true });
+                        setComposerDraftText(composerDraftKey, result.remainingDraftText);
+                        onChangeDraftMessage(result.remainingDraftText);
+                        if (result.failedSegments.length === 0) {
+                          void handleSend(current.followUp, { skipMagicGate: true });
+                        }
                       })
                       .finally(() => setMagicSplitting(false));
                   }}

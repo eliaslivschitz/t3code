@@ -1,13 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  launchMagicSplitSegments,
   mergeDraftFillWithExplicitChoices,
-  shouldSkipClientMagicAssess,
 } from "@t3tools/client-runtime/state/magic-composer";
+import { shouldSkipMagicAssess } from "@t3tools/shared/magicComposer";
 import {
-  CommandId,
   DEFAULT_MAGIC_COMPOSER_SETTINGS,
-  MessageId,
-  ThreadId,
   type EnvironmentId,
   type MagicComposerDraftFill,
   type MagicComposerSegment,
@@ -15,13 +13,16 @@ import {
   type ProjectId,
   type ProviderInteractionMode,
   type RuntimeMode,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { useComposerDraftStore, type ComposerThreadTarget } from "../../composerDraftStore";
 import { magicComposerEnvironment } from "../../state/magicComposer";
 import { serverEnvironment } from "../../state/server";
+import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 
 export interface MagicComposerSplitProposal {
   readonly segments: ReadonlyArray<MagicComposerSegment>;
@@ -47,7 +48,7 @@ export function useMagicComposerGate(input: {
     magicComposerEnvironment.assess.permissionAtom(input.environmentId),
   );
   const runAssess = useAtomCommand(magicComposerEnvironment.assess);
-  const runLaunchThread = useAtomCommand(magicComposerEnvironment.launchThread, {
+  const runStartTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
     reportFailure: true,
   });
 
@@ -73,7 +74,7 @@ export function useMagicComposerGate(input: {
       !mcSettings.enabled ||
       mcSettings.splitMode === "off" ||
       !canAssess ||
-      shouldSkipClientMagicAssess(promptText, "existing")
+      shouldSkipMagicAssess(promptText, "existing")
     ) {
       return false;
     }
@@ -119,43 +120,27 @@ export function useMagicComposerGate(input: {
   const confirmSplit = () => {
     const current = proposal;
     if (!current || splitting || !input.projectId || !input.modelSelection) return;
-    const [first, ...rest] = current.segments;
-    if (!first) {
+    if (current.segments.length === 0) {
       setProposal(null);
       return;
     }
     setSplitting(true);
-    const projectId = input.projectId;
-    const modelSelection = input.modelSelection;
-    void Promise.all(
-      rest.map((segment, index) => {
-        const suffix = `${Date.now()}-${index}-${Math.random().toString(36).slice(2, 10)}`;
-        return runLaunchThread({
-          environmentId: input.environmentId,
-          input: {
-            commandId: CommandId.make(`mc-cmd-${suffix}`),
-            creationSource: "web",
-            threadId: ThreadId.make(`mc-thr-${suffix}`),
-            projectId,
-            title: segment.title,
-            generateTitle: true,
-            modelSelection,
-            runtimeMode: input.runtimeMode,
-            interactionMode: input.interactionMode,
-            workspaceStrategy: { type: "root" },
-            initialMessage: {
-              messageId: MessageId.make(`mc-msg-${suffix}`),
-              text: segment.text,
-              attachments: [],
-            },
-          },
-        });
-      }),
-    )
-      .then(() => {
+    void launchMagicSplitSegments({
+      environmentId: input.environmentId,
+      creationSource: "web",
+      projectId: input.projectId,
+      modelSelection: input.modelSelection,
+      runtimeMode: input.runtimeMode,
+      interactionMode: input.interactionMode,
+      segments: current.segments,
+      startTurn: runStartTurn,
+    })
+      .then((result) => {
         setProposal(null);
-        input.setPromptText(first.text);
-        current.proceedSend();
+        input.setPromptText(result.remainingDraftText);
+        if (result.failedSegments.length === 0) {
+          current.proceedSend();
+        }
       })
       .finally(() => {
         setSplitting(false);
@@ -177,7 +162,7 @@ export function useMagicComposerGate(input: {
       !mcSettings.newThreadEnabled ||
       !canAssess ||
       !input.applyDraftFill ||
-      shouldSkipClientMagicAssess(promptText, "new")
+      shouldSkipMagicAssess(promptText, "new")
     ) {
       return;
     }
@@ -217,7 +202,6 @@ export function useMagicComposerGate(input: {
     },
   );
 
-  // Synchronizes pause-triggered live-fill with the external composerDraftStore.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to external zustand draft store for pause-debounced assess
   useEffect(() => {
     if (!input.isLocalDraftThread || !mcSettings.newThreadEnabled || !canAssess) {
@@ -253,6 +237,5 @@ export function useMagicComposerGate(input: {
     confirmSendHere,
     confirmSplit,
     cancelProposal,
-    scheduleNewThreadLiveFill,
   };
 }

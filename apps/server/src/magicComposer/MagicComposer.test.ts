@@ -1,5 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import {
+  type DecisionEngineDecideInput,
+  type DecisionEngineDecideResult,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -8,7 +14,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DecisionPort from "./decisionPort.ts";
 import * as MagicComposer from "./MagicComposer.ts";
-import { extractCandidateSegments, isControlOrShortMessage } from "./segments.ts";
+import { extractCandidateSegments } from "./segments.ts";
 
 function makeTestLayer(options: {
   readonly enabled?: boolean;
@@ -17,9 +23,9 @@ function makeTestLayer(options: {
   readonly minConfidence?: number;
   readonly ask:
     | ((
-        request: DecisionPort.MagicDecisionRequest,
+        request: DecisionEngineDecideInput,
         signal: AbortSignal,
-      ) => Promise<DecisionPort.MagicDecisionResult>)
+      ) => Promise<DecisionEngineDecideResult>)
     | null;
 }) {
   return MagicComposer.layer.pipe(
@@ -108,11 +114,7 @@ function makeTestLayer(options: {
 }
 
 describe("segments", () => {
-  it("skips short and control messages in Hebrew and English", () => {
-    assert.isTrue(isControlOrShortMessage("המשך"));
-    assert.isTrue(isControlOrShortMessage("מאשר"));
-    assert.isTrue(isControlOrShortMessage("continue"));
-    assert.isTrue(isControlOrShortMessage("/compact"));
+  it("returns empty for short single-topic messages", () => {
     assert.deepStrictEqual(extractCandidateSegments("Fix the button color"), []);
   });
 
@@ -238,6 +240,38 @@ describe("MagicComposer.assess", () => {
       assert.strictEqual(result.outcome, "propose");
       assert.strictEqual(result.fill?.projectId, "proj-api");
       assert.strictEqual(result.fill?.modelSelection, undefined);
+    }),
+  );
+
+  it.effect("reports not_configured for existing thread when DecisionEngine has no key", () =>
+    Effect.gen(function* () {
+      const layer = makeTestLayer({ ask: null });
+      const result = yield* Effect.gen(function* () {
+        const mc = yield* MagicComposer.MagicComposer;
+        return yield* mc.assess({
+          text: "1. Fix the login timeout bug on slow networks\n2. Add dark mode toggle to the billing page",
+          target: { kind: "existing", threadId: ThreadId.make("t-1") },
+        });
+      }).pipe(Effect.provide(layer));
+
+      assert.strictEqual(result.outcome, "send");
+      assert.strictEqual(result.reason, "not_configured");
+    }),
+  );
+
+  it.effect("reports not_configured for new thread when DecisionEngine has no key", () =>
+    Effect.gen(function* () {
+      const layer = makeTestLayer({ ask: null });
+      const result = yield* Effect.gen(function* () {
+        const mc = yield* MagicComposer.MagicComposer;
+        return yield* mc.assess({
+          text: "Refactor the PostgreSQL connection pool in the API server",
+          target: { kind: "new", projectId: ProjectId.make("proj-web") },
+        });
+      }).pipe(Effect.provide(layer));
+
+      assert.strictEqual(result.outcome, "send");
+      assert.strictEqual(result.reason, "not_configured");
     }),
   );
 });
