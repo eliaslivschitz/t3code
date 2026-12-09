@@ -20,6 +20,11 @@ import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { workItemEnvironment } from "../../state/workItems";
 
+export interface MagicDraftRoute {
+  readonly tasks: ReadonlyArray<MagicComposerRouteTask>;
+  readonly auto: boolean;
+}
+
 export interface MagicRouteProposal<F> {
   readonly tasks: ReadonlyArray<MagicComposerRouteTask>;
   readonly auto: boolean;
@@ -96,7 +101,6 @@ export function useMagicRoute<F>(input: {
       clearTimer();
       setProposal(next);
       if (next.auto) {
-        // @effect-diagnostics-next-line globalTimers:off - Undo window for a UI action, outside an Effect runtime.
         timerRef.current = setTimeout(() => apply(next), MAGIC_ROUTE_UNDO_MS);
       }
     },

@@ -3,7 +3,6 @@ import {
   AuthSettingsWriteScope,
   DEFAULT_SERVER_SETTINGS,
   MAGIC_COMPOSER_INSTRUCTIONS_MAX_CHARS,
-  ThreadId,
   type EnvironmentId,
   type MagicComposerAssessResult,
   type MagicComposerSettings,
@@ -19,6 +18,7 @@ import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { Sheet } from "../../components/ui/Sheet";
+import { useProjects } from "../../state/entities";
 import { magicComposerEnvironment } from "../../state/magicComposer";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -26,6 +26,7 @@ import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilt
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
+import { MagicComposerRoutingSections } from "./MagicComposerRoutingSections";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { resolveMobileSettingsTargets } from "./settings-scoped-server";
 import { useSettingsWriter } from "./useSettingsWriter";
@@ -47,6 +48,7 @@ export function SettingsMagicComposerRouteScreen() {
   const { selectedTargets } = useSettingsEnvironmentFilter();
   const writableEnvironments = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
   const writeSettings = useSettingsWriter();
+  const projects = useProjects();
 
   const displayTargets = resolveMobileSettingsTargets(selectedTargets, null);
   const reference = displayTargets[0] ?? null;
@@ -101,7 +103,10 @@ export function SettingsMagicComposerRouteScreen() {
         environmentId,
         input: {
           text: trimmed,
-          target: { kind: "existing", threadId: ThreadId.make("dry-run") },
+          target: {
+            kind: "new",
+            ...(tryItProjectId !== undefined ? { projectId: tryItProjectId } : {}),
+          },
           dryRun: true,
         },
       });
@@ -117,6 +122,9 @@ export function SettingsMagicComposerRouteScreen() {
   };
 
   const instructionsDirty = instructionsDraft !== mc.instructions;
+  const tryItProjectId =
+    mc.systemProjectIds[0] ??
+    projects.find((project) => project.environmentId === environmentId)?.id;
 
   return (
     <SettingsScreen title={gt`Magic Composer`} menus={[environmentMenu]}>
@@ -181,6 +189,13 @@ export function SettingsMagicComposerRouteScreen() {
           </View>
         </SettingsSection>
 
+        <MagicComposerRoutingSections
+          environmentId={environmentId}
+          mc={mc}
+          disabled={!canWriteSettings || saving}
+          save={(patch) => void saveMcPatch(patch)}
+        />
+
         <SettingsSection title={gt`Try it`}>
           <View className="gap-2.5 px-4 py-3">
             <AppTextInput
@@ -210,8 +225,8 @@ export function SettingsMagicComposerRouteScreen() {
             {testResult ? (
               <View className="gap-1.5 rounded-xl border border-border-subtle bg-screen px-3 py-2.5">
                 <Text className="text-xs font-t3-medium text-foreground">
-                  {testResult.outcome === "propose"
-                    ? gt`Would propose a split (${{ count: testResult.segments.length }} topics)`
+                  {testResult.tasks !== undefined && testResult.tasks.length > 0
+                    ? gt`Would route ${{ count: testResult.tasks.length }} tasks`
                     : gt`Would send as-is`}
                 </Text>
                 <Text className="text-2xs text-foreground-muted">
@@ -223,9 +238,9 @@ export function SettingsMagicComposerRouteScreen() {
                   {formatLatencyMs(testResult.latencyMs)}
                   {testResult.engine ? ` · ${testResult.engine}` : ""}
                 </Text>
-                {testResult.segments.map((segment) => (
-                  <Text key={segment.id} className="text-xs text-foreground-muted">
-                    {`• ${segment.title}`}
+                {(testResult.tasks ?? []).map((task) => (
+                  <Text key={task.id} className="text-xs text-foreground-muted">
+                    {`• ${task.title} → ${task.destination._tag === "thread" ? task.destination.title : task.destination._tag}`}
                   </Text>
                 ))}
               </View>

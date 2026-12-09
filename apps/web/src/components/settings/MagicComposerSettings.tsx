@@ -2,17 +2,19 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   DEFAULT_MAGIC_COMPOSER_SETTINGS,
   MAGIC_COMPOSER_INSTRUCTIONS_MAX_CHARS,
-  ThreadId,
   type EnvironmentId,
   type MagicComposerAssessResult,
   type MagicComposerSettings as MagicComposerSettingsData,
+  type ProjectId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { T, useGT } from "gt-react";
 import { SplitIcon } from "lucide-react";
 import { useState } from "react";
 
+import { useProjects } from "../../state/entities";
 import { magicComposerEnvironment } from "../../state/magicComposer";
+import { RouteTaskList } from "../chat/ComposerMagicSplitBanner";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
@@ -89,7 +91,13 @@ function MagicComposerInstructionsField({
   );
 }
 
-function TryItSection({ environmentId }: { readonly environmentId: EnvironmentId }) {
+function TryItSection({
+  environmentId,
+  projectId,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId | undefined;
+}) {
   const gt = useGT();
   const [prompt, setPrompt] = useState("");
   const [running, setRunning] = useState(false);
@@ -107,7 +115,7 @@ function TryItSection({ environmentId }: { readonly environmentId: EnvironmentId
       environmentId,
       input: {
         text: trimmed,
-        target: { kind: "existing", threadId: ThreadId.make("dry-run") },
+        target: { kind: "new", ...(projectId !== undefined ? { projectId } : {}) },
         dryRun: true,
       },
     })
@@ -128,7 +136,7 @@ function TryItSection({ environmentId }: { readonly environmentId: EnvironmentId
         <Textarea
           aria-label={gt`Sample prompt`}
           rows={3}
-          placeholder={gt`Paste a multi-topic message to preview how Magic Composer evaluates it without sending or creating threads…`}
+          placeholder={gt`Paste a prompt to preview where Magic Composer would send each task, without sending or creating threads…`}
           value={prompt}
           onChange={(event) => setPrompt(event.target.value)}
         />
@@ -150,8 +158,8 @@ function TryItSection({ environmentId }: { readonly environmentId: EnvironmentId
           <div className="space-y-1.5 rounded-md border border-border bg-muted/30 px-3 py-2 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-medium text-foreground">
-                {result.outcome === "propose"
-                  ? gt`Would propose a split (${{ count: result.segments.length }} topics)`
+                {result.tasks !== undefined && result.tasks.length > 0
+                  ? gt`Would route ${{ count: result.tasks.length }} tasks`
                   : gt`Would send as-is`}
               </span>
               <span className="text-2xs text-muted-foreground tabular-nums">
@@ -164,12 +172,8 @@ function TryItSection({ environmentId }: { readonly environmentId: EnvironmentId
                 {result.engine ? ` · ${result.engine}` : ""}
               </span>
             </div>
-            {result.segments.length > 0 ? (
-              <ul className="list-disc space-y-0.5 pl-4 text-muted-foreground">
-                {result.segments.map((segment) => (
-                  <li key={segment.id}>{segment.title}</li>
-                ))}
-              </ul>
+            {result.tasks !== undefined && result.tasks.length > 0 ? (
+              <RouteTaskList tasks={result.tasks} />
             ) : null}
           </div>
         ) : null}
@@ -184,6 +188,7 @@ export function MagicComposerSettings() {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const { environment } = useSettingsScope();
+  const projects = useProjects();
 
   const environmentId =
     environment?.connection.phase === "connected" ? environment.environmentId : null;
@@ -350,7 +355,15 @@ export function MagicComposerSettings() {
         <MagicComposerRoutingSettings environmentId={environmentId} mc={mc} updateMc={updateMc} />
       ) : null}
 
-      {environmentId !== null ? <TryItSection environmentId={environmentId} /> : null}
+      {environmentId !== null ? (
+        <TryItSection
+          environmentId={environmentId}
+          projectId={
+            mc.systemProjectIds[0] ??
+            projects.find((project) => project.environmentId === environmentId)?.id
+          }
+        />
+      ) : null}
     </SettingsPageContainer>
   );
 }

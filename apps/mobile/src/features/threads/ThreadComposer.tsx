@@ -1,5 +1,5 @@
 import { Button } from "../../components/ui/Button";
-import { MagicRouteCard, useMagicRoute } from "./MagicRouteCard";
+import { MagicRouteCard, useMagicRoute, type MagicDraftRoute } from "./MagicRouteCard";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -151,6 +151,7 @@ const NO_MACHINES: ReadonlyArray<ComposerEnvironmentCandidate> = [];
 
 export interface ThreadComposerProps {
   readonly isDraft?: boolean;
+  readonly takeDraftMagicRoute?: ((text: string) => MagicDraftRoute | null) | undefined;
   readonly canOperateThread: boolean;
   readonly placeholder: string;
   readonly contentMaxWidth?: number;
@@ -646,6 +647,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     inFlightThreadIdsRef.current.add(threadKey);
     await inputRef.current?.flushPendingInput();
     const draftAtSend = getComposerDraftSnapshot(composerDraftKey);
+    const draftRoute =
+      !options?.skipMagicGate && props.isDraft && draftAtSend.attachments.length === 0
+        ? (props.takeDraftMagicRoute?.(draftAtSend.text) ?? null)
+        : null;
+    if (draftRoute !== null) {
+      inFlightThreadIdsRef.current.delete(threadKey);
+      magicRoute.propose({ ...draftRoute, followUp });
+      return;
+    }
     if (
       !options?.skipMagicGate &&
       !props.isDraft &&

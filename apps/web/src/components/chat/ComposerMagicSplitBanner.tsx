@@ -23,7 +23,11 @@ function RouteTitle({ count, auto }: { readonly count: number; readonly auto: bo
   );
 }
 
-function RouteTaskList({ tasks }: { readonly tasks: ReadonlyArray<MagicComposerRouteTask> }) {
+export function RouteTaskList({
+  tasks,
+}: {
+  readonly tasks: ReadonlyArray<MagicComposerRouteTask>;
+}) {
   const gt = useGT();
   const projects = useProjects();
   const projectTitle = (projectId: string) =>
