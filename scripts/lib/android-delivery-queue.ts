@@ -1,3 +1,4 @@
+import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as DateTime from "effect/DateTime";
@@ -64,12 +65,25 @@ const decodeRecordJson = Schema.decodeEffect(
 );
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-export interface ConnectedAndroidDevice {
-  readonly clientId: string;
-  readonly deviceName: string;
-  readonly appVariant: string;
-  readonly capabilities?: ReadonlyArray<string>;
-}
+const ConnectedAndroidDevice = Schema.Struct({
+  clientId: Schema.String,
+  deviceName: Schema.String,
+  appVariant: Schema.String,
+  capabilities: Schema.optional(Schema.Array(Schema.String)),
+});
+export type ConnectedAndroidDevice = typeof ConnectedAndroidDevice.Type;
+
+const AndroidDevicesResult = Schema.Struct({
+  devices: Schema.Array(ConnectedAndroidDevice),
+});
+const decodeAndroidDevicesResult = Schema.decodeUnknownEffect(AndroidDevicesResult);
+
+const McpToolResultEnvelope = Schema.Struct({
+  content: Schema.optional(Schema.Array(Schema.Unknown)),
+  structuredContent: Schema.optional(Schema.Unknown),
+  isError: Schema.optional(Schema.Boolean),
+});
+const decodeMcpToolResultEnvelope = Schema.decodeUnknownOption(McpToolResultEnvelope);
 
 export interface AndroidBridgeClient {
   readonly listDevices: Effect.Effect<ReadonlyArray<ConnectedAndroidDevice>, DeliveryQueueError>;
@@ -122,12 +136,14 @@ export const callAcpMcpTool = Effect.fn("callAcpMcpTool")(function* (
         }),
     ),
   );
+  const spawnCommand = yield* resolveSpawnCommand(bin, [toolName, payload]);
   const output = yield* spawner
     .string(
-      ChildProcess.make(bin, [toolName, payload], {
+      ChildProcess.make(spawnCommand.command, spawnCommand.args, {
         stdout: "pipe",
         stderr: "pipe",
         extendEnv: true,
+        shell: spawnCommand.shell,
       }),
     )
     .pipe(
@@ -138,7 +154,35 @@ export const callAcpMcpTool = Effect.fn("callAcpMcpTool")(function* (
           }),
       ),
     );
-  return yield* decodeUnknownJson(output).pipe(Effect.orElseSucceed(() => output as unknown));
+  const parsed = yield* decodeUnknownJson(output).pipe(
+    Effect.orElseSucceed(() => output as unknown),
+  );
+  const envelope = decodeMcpToolResultEnvelope(parsed);
+  if (Option.isSome(envelope)) {
+    if (envelope.value.isError === true) {
+      const errorText = (envelope.value.content ?? [])
+        .map((entry) =>
+          typeof entry === "object" &&
+          entry !== null &&
+          "text" in entry &&
+          typeof entry.text === "string"
+            ? entry.text
+            : null,
+        )
+        .filter((text): text is string => text !== null && text.length > 0)
+        .join("\n");
+      return yield* new DeliveryQueueError({
+        message:
+          errorText.length > 0
+            ? `MCP tool ${toolName} returned an error: ${errorText}`
+            : `MCP tool ${toolName} returned an error`,
+      });
+    }
+    if (envelope.value.structuredContent !== undefined) {
+      return envelope.value.structuredContent;
+    }
+  }
+  return parsed;
 });
 
 export const makeMcpAndroidBridgeClient = Effect.fn("makeMcpAndroidBridgeClient")(function* (
@@ -151,17 +195,17 @@ export const makeMcpAndroidBridgeClient = Effect.fn("makeMcpAndroidBridgeClient"
     );
   return {
     listDevices: runTool("android_devices", {}).pipe(
-      Effect.map((result) => {
-        if (
-          result &&
-          typeof result === "object" &&
-          "devices" in result &&
-          Array.isArray(result.devices)
-        ) {
-          return result.devices as ReadonlyArray<ConnectedAndroidDevice>;
-        }
-        return [];
-      }),
+      Effect.flatMap((result) =>
+        decodeAndroidDevicesResult(result).pipe(
+          Effect.map((decoded) => decoded.devices),
+          Effect.mapError(
+            (error) =>
+              new DeliveryQueueError({
+                message: `Invalid android_devices payload: ${error instanceof Error ? error.message : String(error)}`,
+              }),
+          ),
+        ),
+      ),
     ),
     pushFile: (input) => runTool("android_push_file", { ...input }),
     act: (input) => runTool("android_act", { ...input }),

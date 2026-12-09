@@ -1153,7 +1153,7 @@ const makeWithQuotas = Effect.fn("AndroidUpdateMailbox.makeWithQuotas")(function
       ),
       jobs: jobs.map(toJobSummary),
     };
-  });
+  }).pipe(Effect.withSpan("AndroidUpdateMailbox.listOverview"));
 
   const listActiveEnrollmentsWithPendingCounts: AndroidUpdateMailbox["Service"]["listActiveEnrollmentsWithPendingCounts"] =
     Effect.gen(function* () {
@@ -1169,7 +1169,7 @@ const makeWithQuotas = Effect.fn("AndroidUpdateMailbox.makeWithQuotas")(function
         }
       }
       return enrollments.map((row) => toEnrollmentSummary(row, counts.get(row.enrollmentId) ?? 0));
-    });
+    }).pipe(Effect.withSpan("AndroidUpdateMailbox.listActiveEnrollmentsWithPendingCounts"));
 
   return AndroidUpdateMailbox.of({
     enrollDevice,

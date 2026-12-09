@@ -249,4 +249,89 @@ describe("mobile Android bridge", () => {
       expect(saveAndroidMailboxEnrollment).not.toHaveBeenCalled();
     }).pipe(Effect.scoped),
   );
+
+  it.live("skips enroll and revoke when native mailbox status rejects", () =>
+    Effect.gen(function* () {
+      const environmentId = EnvironmentId.make("android-mailbox-status-reject");
+      const entries = yield* SubscriptionRef.make(new Map([[environmentId, {}]]));
+      const rpcCalls: Array<{ readonly envId: EnvironmentId; readonly call: unknown }> = [];
+      getAndroidMailboxStatus.mockRejectedValue(new Error("native status unavailable"));
+      const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+        entries,
+        followStream: () => Stream.concat(Stream.succeed({ _tag: "connected" }), Stream.never),
+        run: (envId: EnvironmentId, call: unknown) => {
+          rpcCalls.push({ envId, call });
+          return Effect.succeed({});
+        },
+      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+      const secureStorage = MobileSecureStorage.MobileSecureStorage.of({
+        getItem: () => Effect.succeed("fold-status-reject"),
+        setItem: () => Effect.void,
+        removeItem: () => Effect.void,
+      });
+
+      yield* Layer.build(
+        layerAndroidBridge.pipe(
+          Layer.provide(MobileStorage.layer),
+          Layer.provide(Layer.succeed(MobileSecureStorage.MobileSecureStorage, secureStorage)),
+          Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry)),
+        ),
+      );
+
+      yield* Effect.promise(() =>
+        vi.waitFor(() => {
+          expect(getAndroidMailboxStatus).toHaveBeenCalledTimes(1);
+        }),
+      );
+      // Let the rejected status fiber settle through ignoreCause before asserting no follow-up RPCs ran.
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+      expect(rpcCalls).toEqual([]);
+      expect(getAndroidMailboxPublicJwk).not.toHaveBeenCalled();
+      expect(saveAndroidMailboxEnrollment).not.toHaveBeenCalled();
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("revokes when native mailbox status omits enabled", () =>
+    Effect.gen(function* () {
+      const environmentId = EnvironmentId.make("android-mailbox-missing-enabled");
+      const entries = yield* SubscriptionRef.make(new Map([[environmentId, {}]]));
+      const rpcCalls: Array<{ readonly envId: EnvironmentId; readonly call: unknown }> = [];
+      getAndroidMailboxStatus.mockResolvedValue({ enrollments: [] });
+      const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+        entries,
+        followStream: () => Stream.concat(Stream.succeed({ _tag: "connected" }), Stream.never),
+        run: (envId: EnvironmentId, call: unknown) => {
+          rpcCalls.push({ envId, call });
+          return Effect.succeed({ revokedCount: 1 });
+        },
+      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+      const secureStorage = MobileSecureStorage.MobileSecureStorage.of({
+        getItem: () => Effect.succeed("fold-missing-enabled"),
+        setItem: () => Effect.void,
+        removeItem: () => Effect.void,
+      });
+
+      yield* Layer.build(
+        layerAndroidBridge.pipe(
+          Layer.provide(MobileStorage.layer),
+          Layer.provide(Layer.succeed(MobileSecureStorage.MobileSecureStorage, secureStorage)),
+          Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry)),
+        ),
+      );
+
+      yield* Effect.promise(() =>
+        vi.waitFor(() => {
+          expect(rpcCalls).toContainEqual({
+            envId: environmentId,
+            call: {
+              method: WS_METHODS.phoneBridgeMailboxRevoke,
+              payload: { clientId: "t3plus-fold-missing-enabled" },
+            },
+          });
+        }),
+      );
+      expect(saveAndroidMailboxEnrollment).not.toHaveBeenCalled();
+    }).pipe(Effect.scoped),
+  );
 });

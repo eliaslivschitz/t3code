@@ -1,4 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -10,11 +11,13 @@ import {
 } from "./lib/android-candidate-proof.ts";
 import {
   type AndroidBridgeClient,
+  callAcpMcpTool,
   confirmDeliveryState,
   DeliveryQueueError,
   drainDeliveryQueue,
   enqueueDeliveryItem,
   getDeliveryQueueStatus,
+  makeMcpAndroidBridgeClient,
 } from "./lib/android-delivery-queue.ts";
 import {
   MainReleaseWatchController,
@@ -355,3 +358,96 @@ it("cancels an in-flight build when main advances and restarts on the newest SHA
     superseded: false,
   });
 });
+
+it.live(
+  "unwraps MCP structuredContent envelopes and fails with DeliveryQueueError on isError responses",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tempDir = yield* fs.makeTempDirectoryScoped();
+      const helperScript = path.join(tempDir, "fake-acp-mcp.mjs");
+      yield* fs.writeFileString(
+        helperScript,
+        [
+          'const toolName = process.argv[2] ?? "";',
+          'if (toolName === "android_devices") {',
+          "  process.stdout.write(JSON.stringify({",
+          "    content: [],",
+          "    structuredContent: {",
+          "      devices: [{",
+          '        clientId: "t3plus-fold8",',
+          '        deviceName: "samsung SM-F971B",',
+          '        appVariant: "plus",',
+          '        source: "ws",',
+          '        capabilities: ["files", "installApk"],',
+          "      }],",
+          "    },",
+          "    isError: false,",
+          "  }));",
+          "  process.exit(0);",
+          "}",
+          'if (toolName === "android_push_file") {',
+          "  process.stdout.write(JSON.stringify({",
+          '    content: [{ type: "text", text: "Target Android device is offline" }],',
+          "    isError: true,",
+          "  }));",
+          "  process.exit(0);",
+          "}",
+          "process.stdout.write(JSON.stringify({ content: [], structuredContent: { ok: true }, isError: false }));",
+        ].join("\n"),
+      );
+
+      const isWin = (yield* HostProcess.Platform) === "win32";
+      const nodeExecutable = yield* HostProcess.ExecutablePath;
+      const fakeCmd = path.join(tempDir, isWin ? "fake-acp-mcp.cmd" : "fake-acp-mcp.sh");
+      if (isWin) {
+        yield* fs.writeFileString(
+          fakeCmd,
+          `@echo off\r\n"${nodeExecutable}" "${helperScript}" %*\r\n`,
+        );
+      } else {
+        yield* fs.writeFileString(
+          fakeCmd,
+          `#!/bin/sh\nexec "${nodeExecutable}" "${helperScript}" "$@"\n`,
+        );
+        yield* fs.chmod(fakeCmd, 0o755);
+      }
+
+      const rawDevices = yield* callAcpMcpTool("android_devices", {}, fakeCmd);
+      expect(rawDevices).toMatchObject({
+        devices: [
+          {
+            clientId: "t3plus-fold8",
+            deviceName: "samsung SM-F971B",
+            appVariant: "plus",
+          },
+        ],
+      });
+
+      const bridge = yield* makeMcpAndroidBridgeClient(fakeCmd);
+      const devices = yield* bridge.listDevices;
+      expect(devices).toEqual([
+        {
+          clientId: "t3plus-fold8",
+          deviceName: "samsung SM-F971B",
+          appVariant: "plus",
+          capabilities: ["files", "installApk"],
+        },
+      ]);
+
+      const directError = yield* callAcpMcpTool(
+        "android_push_file",
+        { clientId: "t3plus-fold8", localPath: "C:/artifacts/plus.apk" },
+        fakeCmd,
+      ).pipe(Effect.flip);
+      expect(directError).toBeInstanceOf(DeliveryQueueError);
+      expect(directError.message).toContain("Target Android device is offline");
+
+      const pushError = yield* bridge
+        .pushFile({ clientId: "t3plus-fold8", localPath: "C:/artifacts/plus.apk" })
+        .pipe(Effect.flip);
+      expect(pushError).toBeInstanceOf(DeliveryQueueError);
+      expect(pushError.message).toContain("Target Android device is offline");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
