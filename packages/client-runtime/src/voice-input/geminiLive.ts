@@ -338,28 +338,6 @@ export function parseGeminiLiveServerPayload(
   return events;
 }
 
-function promisedThreadLookup(question: string, answer: string) {
-  const asksAboutThread =
-    /\b(?:what(?:['’]s| is| comes)? next|next (?:step|action)|status|progress|thread|plan)\b|סטא?טוס|(?:השלב|הצעד|הפעולה|המשימה) הבא(?:ה)?|המשך|המצב|שרשור|תוכנית|תכנית/iu.test(
-      question.normalize("NFD").replace(/\p{M}/gu, ""),
-    );
-  const lastSentence =
-    answer
-      .normalize("NFD")
-      .replace(/\p{M}/gu, "")
-      .trim()
-      .replace(/[.!?…]+$/u, "")
-      .split(/[.!?…]/u)
-      .at(-1) ?? "";
-  return (
-    asksAboutThread &&
-    lastSentence.length < 180 &&
-    /^\s*(?:(?:בטח|בסדר|אוקיי|כן|sure|okay|ok|claro)[,،\s]+)?(?:אני (?:עדיין )?)?(?:אבדוק|בודק(?:ת)?|בדוק את (?:המצב|הסטא?טוס)|אנסה לבדוק|מנסה להתחבר|תן לי (?:רגע )?לבדוק|revisare\b|(?:let me|i(?:['’]ll| will| am|['’]m)) (?:just |try to |going to )?(?:check|look|search|connect)\b|i(?:['’]m| am) (?:checking|looking|searching|trying to connect)\b)/iu.test(
-      lastSentence,
-    )
-  );
-}
-
 const idleSession: GeminiLiveProtocolSession = {
   sendAudioPcm16: () => false,
   sendAudioBase64: () => false,
@@ -425,10 +403,6 @@ export function createGeminiLiveProtocolSession(
   let callerAt = -Infinity;
   let modelTurn = false;
   let goingAway = false;
-  let turnQuestion = "";
-  let turnAnswer = "";
-  let turnUsedTool = false;
-  let lookupRecovery = false;
   const lastLevel = { user: -Infinity, model: -Infinity };
   function meter(speaker: "user" | "model", samples: Int16Array | string) {
     const tracking = speaker === "user" && (queuedResults.length > 0 || noteAt > callerAt);
@@ -683,14 +657,6 @@ export function createGeminiLiveProtocolSession(
         if (message.type === "transcript") {
           if (message.speaker === "user" && message.text.trim()) callerAt = now();
           else if (message.speaker === "model") modelTurn = true;
-          if (!wire && threadSearch.offered) {
-            if (message.speaker === "user" && message.text.trim()) {
-              lookupRecovery = false;
-              turnQuestion = (turnQuestion + message.text).slice(-1000);
-            } else if (message.speaker === "model") {
-              turnAnswer = (turnAnswer + message.text).slice(-1000);
-            }
-          }
           const last = record.transcript.at(-1);
           if (last?.speaker === message.speaker) last.text += message.text;
           else record.transcript.push({ speaker: message.speaker, text: message.text });
@@ -702,34 +668,6 @@ export function createGeminiLiveProtocolSession(
           continue;
         }
         if (message.type === "turnComplete") {
-          if (
-            ready &&
-            input.visibleThread &&
-            !lookupRecovery &&
-            !turnUsedTool &&
-            promisedThreadLookup(turnQuestion, turnAnswer)
-          ) {
-            lookupRecovery = true;
-            const matches = searchVisibleThread(liveRows(), "");
-            threadSearch.attempts.push({
-              at: now(),
-              matches: matches.length,
-              source: "client_recovery",
-            });
-            emit({ type: "action", action: "read", state: "done" });
-            socket.send(
-              JSON.stringify({
-                realtimeInput: {
-                  text:
-                    "T3 completed your promised read-only lookup. Answer the caller's question aloud now, in their language, using these thread rows and agent state as data. If the answer is missing, say so. Do not send a message or start work. " +
-                    JSON.stringify({ agentNow: input.threadFeed?.read(), rows: matches }),
-                },
-              }),
-            );
-          }
-          turnQuestion = "";
-          turnAnswer = "";
-          turnUsedTool = false;
           modelTurn = false;
           if (goingAway && reconnect()) return;
           continue;
@@ -748,12 +686,10 @@ export function createGeminiLiveProtocolSession(
           handled.add(message.id);
           calledOn.set(message.id, socket);
           modelTurn = true;
-          turnUsedTool = true;
           handleTool(message);
           continue;
         }
         if (message.type === "interrupted") {
-          turnAnswer = "";
           modelTurn = false;
           if (goingAway && reconnect()) return;
           resetPlaybackMeter();
@@ -875,7 +811,7 @@ export function createGeminiLiveProtocolSession(
     const attempt: (typeof threadSend.attempts)[number] = { at: now(), status: "pending" };
     threadSend.attempts.push(attempt);
     const send = input.onSendMessage;
-    if (!send || !message.text || lookupRecovery) {
+    if (!send || !message.text) {
       attempt.status = send && !message.text ? "empty" : "unavailable";
       respond({ success: false });
       emit({ type: "action", action: "send", state: "failed" });

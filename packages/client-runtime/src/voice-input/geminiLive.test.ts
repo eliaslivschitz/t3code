@@ -606,50 +606,28 @@ it("starts in the current thread with bounded recent context and searches the ol
   });
 });
 
-it.each([
-  ["מה הפעולה הבאה?", "אבדוק מה הסטטוס."],
-  ["מה הסטֹאטוס?", "תן לי רגע לבדוק."],
-  ["מה הפעולה הבאה?", "בדוק את המצב עבורך."],
-  ["מה הפעולה הבאה?", "Revisaré el estado actual de las pruebas ahora mismo."],
-  ["What's next?", "Let me check the thread."],
-])("completes a stalled thread lookup once after %s", (question, promise) => {
+it("leaves a spoken promise to check to the model instead of answering for it", () => {
   const onSendMessage = vi.fn(async () => {});
-  const onRecord = vi.fn();
   const { socket, session } = start({
     live: {
       visibleThread: ["assistant: Verify the staging badge."],
       allowThreadSearch: true,
       onSendMessage,
-      onRecord,
     },
   });
   ready(session, socket);
-  socket.receive({ serverContent: { inputTranscription: { text: question } } });
-  socket.receive({ serverContent: { outputTranscription: { text: promise }, turnComplete: true } });
-  expect(JSON.parse(socket.sent.at(-1)!).realtimeInput.text).toContain("Verify the staging badge.");
   const sent = socket.sent.length;
-  socket.receive({ serverContent: { outputTranscription: { text: promise }, turnComplete: true } });
+  socket.receive({ serverContent: { inputTranscription: { text: "מה הסטטוס?" } } });
+  socket.receive({
+    serverContent: { outputTranscription: { text: "אבדוק מה הסטטוס." }, turnComplete: true },
+  });
   expect(socket.sent).toHaveLength(sent);
   socket.receive({
     toolCall: {
-      functionCalls: [
-        { id: "spurious", name: "send_thread_message", args: { text: "Verify the staging badge" } },
-      ],
+      functionCalls: [{ id: "send", name: "send_thread_message", args: { text: "Verify it" } }],
     },
   });
-  expect(onSendMessage).not.toHaveBeenCalled();
-  socket.receive({ serverContent: { inputTranscription: { text: question } } });
-  socket.receive({
-    toolCall: {
-      functionCalls: [{ id: "lookup", name: "search_visible_thread", args: { query: "badge" } }],
-    },
-  });
-  const afterLookup = socket.sent.length;
-  socket.receive({ serverContent: { outputTranscription: { text: promise }, turnComplete: true } });
-  expect(socket.sent).toHaveLength(afterLookup);
-  session.close();
-  expect(onRecord.mock.calls[0]?.[0].threadSearch.attempts).toHaveLength(2);
-  expect(onRecord.mock.calls[0]?.[0].threadSearch.attempts[0].source).toBe("client_recovery");
+  expect(onSendMessage).toHaveBeenCalledOnce();
 });
 
 it("keeps collapsed prompt bodies and context chip payloads outside the model's readable history", () => {

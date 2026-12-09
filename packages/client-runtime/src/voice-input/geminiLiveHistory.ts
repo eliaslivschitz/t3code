@@ -58,7 +58,6 @@ export type LiveCallRecord = {
     attempts: {
       at: number;
       matches: number | null;
-      source?: "client_recovery";
       error?: "unavailable" | "search_failed" | "response_failed";
     }[];
   };
