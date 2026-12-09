@@ -103,7 +103,7 @@ const ProjectTopicsTool = Tool.make("t3_project_topics", {
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     action: Schema.Literals(["list", "organize", "set", "rename"]).annotate({
-      description: `list: topics and thread counts. organize: put the newest ${ProjectTopics.MAX_ORGANIZED_THREADS} unarchived threads without a topic into 1-3 word topics, reusing existing ones; never moves a thread that has one. set: one thread's topic. rename: on every thread the dashboard lists, archived ones included.`,
+      description: `list: topics and thread counts. organize: put the newest ${ProjectTopics.MAX_ORGANIZED_THREADS} unarchived threads without a topic into 1-3 word topics, reusing existing ones; never moves a thread that has one. set: one thread's topic. rename: every listed thread, archived too.`,
     }),
     projectId: Schema.optional(
       ProjectId.annotate({
