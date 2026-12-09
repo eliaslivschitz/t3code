@@ -74,6 +74,7 @@ const make = Effect.fn("DecisionEngine.make")(function* (options?: DecisionEngin
     if ((target === "jev" ? jevKey : geminiKey).trim() === "") {
       return yield* new DecisionEngineError({
         engine: target,
+        reason: "not_configured",
         message: `Set the ${target} key in Settings -> Decision Engine`,
       });
     }

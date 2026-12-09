@@ -592,20 +592,19 @@ describe("Hex dictation server settings", () => {
   });
 });
 
-describe("Top Git Magic Composer server settings", () => {
-  it("defaults Magic Composer settings and lets clients patch magicComposer without path", () => {
+describe("Magic Composer server settings", () => {
+  it("defaults Magic Composer settings and lets clients patch magicComposer without topGit.path", () => {
     const defaults = decodeServerSettings({});
     expect(defaults.topGit).toEqual({
       path: "",
       personalView: false,
-      magicComposer: {
-        enabled: true,
-        splitMode: "auto",
-        minConfidence: 0.7,
-        autoSplitConfidence: 0.85,
-        splitWorktrees: true,
-        instructions: "",
-      },
+    });
+    expect(defaults.magicComposer).toEqual({
+      enabled: false,
+      newThreadEnabled: false,
+      splitMode: "confirm",
+      minConfidence: 0.7,
+      instructions: "",
     });
 
     expect(
@@ -613,27 +612,27 @@ describe("Top Git Magic Composer server settings", () => {
         topGit: {
           path: "/tmp/should-be-dropped",
           personalView: true,
-          magicComposer: {
-            splitMode: "confirm",
-            minConfidence: 0.75,
-            instructions: "Ask before splitting UI work.",
-          },
         },
-      }),
-    ).toEqual({
-      topGit: {
-        personalView: true,
         magicComposer: {
           splitMode: "confirm",
           minConfidence: 0.75,
           instructions: "Ask before splitting UI work.",
         },
+      }),
+    ).toEqual({
+      topGit: {
+        personalView: true,
+      },
+      magicComposer: {
+        splitMode: "confirm",
+        minConfidence: 0.75,
+        instructions: "Ask before splitting UI work.",
       },
     });
 
     expect(
       requiredScopesForServerSettingsPatch({
-        topGit: { magicComposer: { enabled: false } },
+        magicComposer: { enabled: true },
       }),
     ).toEqual([AuthSettingsWriteScope]);
   });

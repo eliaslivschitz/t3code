@@ -138,6 +138,7 @@ export class DecisionEngineError extends Schema.TaggedError<DecisionEngineError>
     message: Schema.String,
     engine: Schema.optionalKey(DecisionEngineName),
     status: Schema.optionalKey(Schema.Number),
+    reason: Schema.optionalKey(Schema.Literals(["not_configured"])),
   },
 ) {}
 

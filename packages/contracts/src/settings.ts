@@ -34,6 +34,11 @@ import {
 import { EnvironmentMachineKind, ThreadEnvMode, WorktreeSubmodules } from "./environment.ts";
 import { KeybindingShortcut } from "./keybindings.ts";
 import {
+  DEFAULT_MAGIC_COMPOSER_SETTINGS,
+  MagicComposerSettings,
+  MagicComposerSettingsPatch,
+} from "./magicComposer.ts";
+import {
   CustomModelSetting,
   DEFAULT_TEXT_GENERATION_MODEL,
   DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
@@ -1441,56 +1446,6 @@ export const CloudSpeechCredentials = Schema.Struct({
   openrouter: CloudSpeechCredential,
 });
 
-export const TopGitMagicComposerSplitMode = Schema.Literals(["auto", "confirm", "off"]);
-export type TopGitMagicComposerSplitMode = typeof TopGitMagicComposerSplitMode.Type;
-
-export const TOP_GIT_MAGIC_COMPOSER_INSTRUCTIONS_MAX_CHARS = 4_000;
-
-export const DEFAULT_TOP_GIT_MAGIC_COMPOSER_SETTINGS = {
-  enabled: true,
-  splitMode: "auto" as TopGitMagicComposerSplitMode,
-  minConfidence: 0.7,
-  autoSplitConfidence: 0.85,
-  splitWorktrees: true,
-  instructions: "",
-} as const;
-
-export const TopGitMagicComposerSettings = Schema.Struct({
-  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  splitMode: TopGitMagicComposerSplitMode.pipe(
-    Schema.withDecodingDefault(Effect.succeed("auto" as const)),
-  ),
-  minConfidence: Schema.Finite.check(
-    Schema.isGreaterThanOrEqualTo(0.5),
-    Schema.isLessThanOrEqualTo(0.95),
-  ).pipe(Schema.withDecodingDefault(Effect.succeed(0.7))),
-  autoSplitConfidence: Schema.Finite.check(
-    Schema.isGreaterThanOrEqualTo(0.5),
-    Schema.isLessThanOrEqualTo(1),
-  ).pipe(Schema.withDecodingDefault(Effect.succeed(0.85))),
-  splitWorktrees: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  instructions: Schema.String.check(
-    Schema.isMaxLength(TOP_GIT_MAGIC_COMPOSER_INSTRUCTIONS_MAX_CHARS),
-  ).pipe(Schema.withDecodingDefault(Effect.succeed(""))),
-});
-export type TopGitMagicComposerSettings = typeof TopGitMagicComposerSettings.Type;
-
-export const TopGitMagicComposerSettingsPatch = Schema.Struct({
-  enabled: Schema.optionalKey(Schema.Boolean),
-  splitMode: Schema.optionalKey(TopGitMagicComposerSplitMode),
-  minConfidence: Schema.optionalKey(
-    Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0.5), Schema.isLessThanOrEqualTo(0.95)),
-  ),
-  autoSplitConfidence: Schema.optionalKey(
-    Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0.5), Schema.isLessThanOrEqualTo(1)),
-  ),
-  splitWorktrees: Schema.optionalKey(Schema.Boolean),
-  instructions: Schema.optionalKey(
-    Schema.String.check(Schema.isMaxLength(TOP_GIT_MAGIC_COMPOSER_INSTRUCTIONS_MAX_CHARS)),
-  ),
-});
-export type TopGitMagicComposerSettingsPatch = typeof TopGitMagicComposerSettingsPatch.Type;
-
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -1762,19 +1717,19 @@ export const ServerSettings = Schema.Struct({
   mcpServers: McpServers.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Skill names hidden from every agent on this environment. */
   disabledSkills: DisabledSkills.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
-  /** Server-owned Top Git checkout. Clients can change `personalView` and `magicComposer`, and cannot send `path`. */
+  /** Standalone Magic Composer settings (pre-send split gate & new-thread live-fill). */
+  magicComposer: MagicComposerSettings.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_MAGIC_COMPOSER_SETTINGS)),
+  ),
+  /** Server-owned Top Git checkout. Clients can change `personalView`, and cannot send `path`. */
   topGit: Schema.Struct({
     path: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
     personalView: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-    magicComposer: TopGitMagicComposerSettings.pipe(
-      Schema.withDecodingDefault(Effect.succeed(DEFAULT_TOP_GIT_MAGIC_COMPOSER_SETTINGS)),
-    ),
   }).pipe(
     Schema.withDecodingDefault(
       Effect.succeed({
         path: "",
         personalView: false,
-        magicComposer: DEFAULT_TOP_GIT_MAGIC_COMPOSER_SETTINGS,
       }),
     ),
   ),
@@ -2187,11 +2142,11 @@ export const ServerSettingsPatch = Schema.Struct({
    */
   mcpServers: Schema.optionalKey(Schema.Record(McpServerName, Schema.NullOr(McpServerConfig))),
   disabledSkills: Schema.optionalKey(DisabledSkills),
+  magicComposer: Schema.optionalKey(MagicComposerSettingsPatch),
   topGit: Schema.optionalKey(
     Schema.Struct({
       path: Schema.optionalKey(Schema.String),
       personalView: Schema.optionalKey(Schema.Boolean),
-      magicComposer: Schema.optionalKey(TopGitMagicComposerSettingsPatch),
     }),
   ),
 });
@@ -2209,7 +2164,6 @@ export const ClientServerSettingsPatch = ServerSettingsPatch.mapFields((fields) 
   topGit: Schema.optionalKey(
     Schema.Struct({
       personalView: Schema.optionalKey(Schema.Boolean),
-      magicComposer: Schema.optionalKey(TopGitMagicComposerSettingsPatch),
     }),
   ),
 }));

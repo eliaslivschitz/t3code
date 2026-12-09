@@ -560,6 +560,31 @@ export function applyServerSettingsPatch(
     ...(patch.providerInstances !== undefined
       ? { providerInstances: patch.providerInstances }
       : {}),
+    magicComposer:
+      patch.magicComposer === undefined
+        ? current.magicComposer
+        : {
+            enabled:
+              patch.magicComposer.enabled !== undefined
+                ? patch.magicComposer.enabled
+                : current.magicComposer.enabled,
+            newThreadEnabled:
+              patch.magicComposer.newThreadEnabled !== undefined
+                ? patch.magicComposer.newThreadEnabled
+                : current.magicComposer.newThreadEnabled,
+            splitMode:
+              patch.magicComposer.splitMode !== undefined
+                ? patch.magicComposer.splitMode
+                : current.magicComposer.splitMode,
+            minConfidence:
+              patch.magicComposer.minConfidence !== undefined
+                ? patch.magicComposer.minConfidence
+                : current.magicComposer.minConfidence,
+            instructions:
+              patch.magicComposer.instructions !== undefined
+                ? patch.magicComposer.instructions
+                : current.magicComposer.instructions,
+          },
     topGit:
       topGitPatch === undefined
         ? current.topGit
@@ -569,35 +594,6 @@ export function applyServerSettingsPatch(
               topGitPatch.personalView !== undefined
                 ? topGitPatch.personalView
                 : current.topGit.personalView,
-            magicComposer:
-              topGitPatch.magicComposer === undefined
-                ? current.topGit.magicComposer
-                : {
-                    enabled:
-                      topGitPatch.magicComposer.enabled !== undefined
-                        ? topGitPatch.magicComposer.enabled
-                        : current.topGit.magicComposer.enabled,
-                    splitMode:
-                      topGitPatch.magicComposer.splitMode !== undefined
-                        ? topGitPatch.magicComposer.splitMode
-                        : current.topGit.magicComposer.splitMode,
-                    minConfidence:
-                      topGitPatch.magicComposer.minConfidence !== undefined
-                        ? topGitPatch.magicComposer.minConfidence
-                        : current.topGit.magicComposer.minConfidence,
-                    autoSplitConfidence:
-                      topGitPatch.magicComposer.autoSplitConfidence !== undefined
-                        ? topGitPatch.magicComposer.autoSplitConfidence
-                        : current.topGit.magicComposer.autoSplitConfidence,
-                    splitWorktrees:
-                      topGitPatch.magicComposer.splitWorktrees !== undefined
-                        ? topGitPatch.magicComposer.splitWorktrees
-                        : current.topGit.magicComposer.splitWorktrees,
-                    instructions:
-                      topGitPatch.magicComposer.instructions !== undefined
-                        ? topGitPatch.magicComposer.instructions
-                        : current.topGit.magicComposer.instructions,
-                  },
           },
     ...(patch.worktreesDirectory !== undefined &&
     patch.worktreesDirectory !== current.worktreesDirectory

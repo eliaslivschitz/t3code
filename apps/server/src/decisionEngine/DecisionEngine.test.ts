@@ -42,6 +42,7 @@ describe("DecisionEngine", () => {
       const result = yield* Effect.flip(engine.decide(testInput));
       expect(result._tag).toBe("DecisionEngineError");
       expect(result.engine).toBe("jev");
+      expect(result.reason).toBe("not_configured");
     }).pipe(Effect.provide(layer));
   });
 

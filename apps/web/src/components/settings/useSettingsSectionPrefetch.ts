@@ -5,7 +5,6 @@ import { useContext } from "react";
 import { peerLinkEnvironment, usePeerLinkHosts } from "../../state/peerLinks";
 import { serverEnvironment } from "../../state/server";
 import { sourceControlEnvironment } from "../../state/sourceControl";
-import { topGitEnvironment } from "../../state/topGit";
 import type { SettingsPath } from "./settingsSearch";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
 
@@ -22,10 +21,6 @@ export function useSettingsSectionPrefetch() {
   const peerLinkHosts = usePeerLinkHosts();
   return (to: SettingsPath) => {
     void router.preloadRoute({ to });
-    if (to === "/settings/magic-composer" && environment?.connection.phase === "connected") {
-      const input = { environmentId: environment.environmentId, input: { limit: 100 } };
-      registry.mount(topGitEnvironment.intakeHistory(input))();
-    }
     if (to === "/settings/source-control" && environment?.connection.phase === "connected") {
       const input = { environmentId: environment.environmentId, input: {} };
       registry.mount(sourceControlEnvironment.discovery(input))();

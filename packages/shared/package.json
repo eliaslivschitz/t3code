@@ -716,6 +716,10 @@
     "./assistantInsights": {
       "types": "./src/assistantInsights.ts",
       "import": "./src/assistantInsights.ts"
+    },
+    "./magicComposer": {
+      "types": "./src/magicComposer.ts",
+      "import": "./src/magicComposer.ts"
     }
   },
   "scripts": {
