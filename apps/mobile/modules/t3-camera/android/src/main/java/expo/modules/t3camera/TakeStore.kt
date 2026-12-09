@@ -119,6 +119,8 @@ class TakeStore(private val context: Context) {
   /**
    * MediaStore leaves SIZE at 0 while a file is pending. A player then treats the clip as empty
    * and stays on a black frame. Takes finished before SIZE was written get the same repair.
+   * IS_PENDING is cleared on its own: a column Android refuses must not fail that update, or the
+   * still-pending file is deleted after about a week.
    */
   fun publish(json: JSONObject) {
     if (json.optBoolean("mediaStorePublished")) return
@@ -131,15 +133,22 @@ class TakeStore(private val context: Context) {
     runCatching {
       resolver.update(
         uri,
+        ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) },
+        null,
+        null,
+      )
+    }.getOrNull() ?: return
+    runCatching {
+      resolver.update(
+        uri,
         ContentValues().apply {
-          put(MediaStore.Video.Media.IS_PENDING, 0)
           put(MediaStore.Video.Media.SIZE, size)
           if (duration > 0) put(MediaStore.Video.Media.DURATION, duration)
         },
         null,
         null,
       )
-    }.getOrNull() ?: return
+    }
     json.put("mediaStorePublished", true)
     if (json.optLong("sizeBytes") != size) json.put("sizeBytes", size)
     runCatching { save(json) }
