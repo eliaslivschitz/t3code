@@ -218,6 +218,8 @@ import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as ManagedProviders from "./policy/managedProviders.ts";
+import * as MagicComposerDecisionPort from "./magicComposer/decisionPort.ts";
+import * as MagicComposer from "./magicComposer/MagicComposer.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import * as TopGitGraphService from "./topGit/topGitGraphService.ts";
 import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecrets.ts";
@@ -1524,6 +1526,13 @@ export const layerWsRpc = (
       >();
       const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
       const projectStore = yield* ProjectStore.ProjectStoreV2;
+      const magicComposer = yield* Effect.flatMap(MagicComposer.MagicComposer, Effect.succeed).pipe(
+        Effect.provide(
+          MagicComposer.layer.pipe(
+            Layer.provide(MagicComposerDecisionPort.layerFromDecisionEngine),
+          ),
+        ),
+      );
       const projectService = yield* ProjectService.ProjectService;
       const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
       const threadWorkspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
@@ -3315,6 +3324,7 @@ export const layerWsRpc = (
           withPullRequestViewer(input, pullRequests.labelCandidates(input)),
         [WS_METHODS.pullRequestsSetLabels]: (input) =>
           withPullRequestViewer(input, pullRequests.setLabels(input)),
+        [WS_METHODS.magicComposerAssess]: (input) => magicComposer.assess(input),
         [WS_METHODS.topGitGraph]: (input) =>
           TopGitGraphService.getTopGitGraph(input).pipe(
             Effect.provideService(FeatureFlags.FeatureFlags, featureFlags),
@@ -3333,38 +3343,6 @@ export const layerWsRpc = (
         [WS_METHODS.topGitUnlinkThreads]: (input) =>
           TopGitGraphService.unlinkTopGitGraphThreads(input).pipe(
             Effect.provideService(FeatureFlags.FeatureFlags, featureFlags),
-            Effect.provideService(ServerSettings.ServerSettingsService, serverSettings),
-          ),
-        [WS_METHODS.topGitConfirmSplit]: (input) =>
-          TopGitGraphService.confirmTopGitIntakeSplit(input).pipe(
-            Effect.provideService(ServerSettings.ServerSettingsService, serverSettings),
-            Effect.provideService(ProjectStore.ProjectStoreV2, projectStore),
-            Effect.provideService(
-              ThreadManagementService.ThreadManagementService,
-              threadManagement,
-            ),
-            Effect.provideService(ThreadLaunchService.ThreadLaunchService, threadLaunch),
-          ),
-        [WS_METHODS.topGitSubscribeIntakePreview]: (input) =>
-          Stream.unwrap(
-            serverSettings.getSettings.pipe(
-              Effect.map((settings) => settings.topGit.path),
-              Effect.orElseSucceed(() => ""),
-              Effect.map((topGitRoot) =>
-                TopGitGraphService.subscribeTopGitIntakePreviewStream(input, topGitRoot),
-              ),
-            ),
-          ),
-        [WS_METHODS.topGitIntakeHistory]: (input) =>
-          TopGitGraphService.getTopGitIntakeHistory(input).pipe(
-            Effect.provideService(ServerSettings.ServerSettingsService, serverSettings),
-          ),
-        [WS_METHODS.topGitDryRunIntake]: (input) =>
-          TopGitGraphService.dryRunTopGitMagicComposer(input).pipe(
-            Effect.provideService(ServerSettings.ServerSettingsService, serverSettings),
-          ),
-        [WS_METHODS.topGitClearIntakeHistory]: () =>
-          TopGitGraphService.clearTopGitIntakeHistoryService().pipe(
             Effect.provideService(ServerSettings.ServerSettingsService, serverSettings),
           ),
         [WS_METHODS.sourceControlLookupRepository]: (input) =>

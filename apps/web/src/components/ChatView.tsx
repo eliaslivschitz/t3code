@@ -64,6 +64,11 @@ import type { UsageLimitSourceSnapshots } from "@t3tools/contracts";
 import { feedbackBannerItem } from "./chat/ComposerFeedback";
 import { freshSessionBannerItem } from "./chat/ComposerFreshSession";
 import { heldComposerSendBannerItem } from "./chat/ComposerHeldSendBanner";
+import {
+  magicComposerAssessingBannerItem,
+  magicComposerSplitBannerItem,
+} from "./chat/ComposerMagicSplitBanner";
+import { useMagicComposerGate } from "./chat/useMagicComposerGate";
 import { armFreshSession, disarmFreshSession, useFreshSessionArmed } from "./chat/freshSessionArms";
 import { cancelHeldComposerSend, useComposerSendHeld } from "./chat/preparingComposerImages";
 import { useUsageLimitsPanel } from "./chat/useUsageLimitsPanel";
@@ -708,6 +713,7 @@ export default function ChatView(props: ChatViewProps) {
     return draft ? composerDraftHasUserContent({ ...draft, prompt: "" }) : false;
   });
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
+  const setComposerDraftModelSelection = useComposerDraftStore((store) => store.setModelSelection);
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   const composerImagesRef = useRef<ComposerImageAttachment[]>([]);
   const composerFilesRef = useRef<ComposerFileAttachment[]>([]);
@@ -3320,7 +3326,64 @@ export default function ChatView(props: ChatViewProps) {
     });
   };
   const onWorktreeSetupWorkLocallyStable = useStableCallback(onWorktreeSetupWorkLocally);
-  const onComposerSendStable = useStableCallback(onSend);
+  const magicComposerGate = useMagicComposerGate({
+    environmentId,
+    threadId,
+    draftTarget: composerDraftTarget,
+    projectId: activeProject?.id,
+    isServerThread,
+    isLocalDraftThread,
+    modelSelection: composerSelectedModelSelection,
+    runtimeMode,
+    interactionMode: activeThread?.interactionMode ?? "default",
+    setPromptText: (nextText) => {
+      promptRef.current = nextText;
+      setComposerDraftPrompt(composerDraftTarget, nextText);
+    },
+    applyDraftFill: (fill) => {
+      if (fill.modelSelection) {
+        setComposerDraftModelSelection(composerDraftTarget, fill.modelSelection, {
+          explicit: false,
+        });
+      }
+      if (fill.projectId && draftId) {
+        setDraftThreadContext(draftId, {
+          projectRef: scopeProjectRef(environmentId, fill.projectId),
+        });
+      }
+    },
+  });
+  const magicComposerBannerItems: ReadonlyArray<ComposerBannerStackItem> =
+    magicComposerGate.proposal
+      ? [
+          magicComposerSplitBannerItem(
+            {
+              segments: magicComposerGate.proposal.segments,
+              busy: magicComposerGate.splitting,
+              onSplit: magicComposerGate.confirmSplit,
+              onSendHere: magicComposerGate.confirmSendHere,
+              onCancel: magicComposerGate.cancelProposal,
+            },
+            messages,
+          ),
+        ]
+      : magicComposerGate.assessing
+        ? [magicComposerAssessingBannerItem(magicComposerGate.cancelAssessingAndSend, messages)]
+        : EMPTY_COMPOSER_BANNER_ITEMS;
+  const allComposerBannerItems =
+    magicComposerBannerItems.length === 0
+      ? composerBannerItems
+      : [...composerBannerItems, ...magicComposerBannerItems];
+  const onComposerSendStable = useStableCallback((...args: Parameters<typeof onSend>) => {
+    if (
+      magicComposerGate.interceptExistingThreadSend(promptRef.current, () => {
+        void onSend(...args);
+      })
+    ) {
+      return;
+    }
+    return onSend(...args);
+  });
   const sendPreviewAnnotation = (
     annotation: PreviewAnnotationPayload,
     image: ComposerImageAttachment | null,
@@ -4044,9 +4107,9 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                                 isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
                                 bannerItems={
-                                  isDraftHeroState || composerBannerItems.length === 0
+                                  isDraftHeroState || allComposerBannerItems.length === 0
                                     ? EMPTY_COMPOSER_BANNER_ITEMS
-                                    : composerBannerItems
+                                    : allComposerBannerItems
                                 }
                                 resumeCompactionTokens={resumeCompactionTokens}
                                 keepFullHistory={keepFullHistory}
@@ -4229,11 +4292,11 @@ export default function ChatView(props: ChatViewProps) {
                           </div>
                         </div>
                       </ComposerSurface.Shell>
-                      {isDraftHeroState && composerBannerItems.length > 0 ? (
+                      {isDraftHeroState && allComposerBannerItems.length > 0 ? (
                         // Out of flow, like the headline, so a notice never moves the centered composer.
                         // Short windows keep the notice in flow so it can use the space above.
                         <div className="absolute inset-x-0 top-full flex flex-col gap-1 pt-4 [@media(max-height:34rem)]:static">
-                          <ComposerBannerStack items={composerBannerItems} detached />
+                          <ComposerBannerStack items={allComposerBannerItems} detached />
                         </div>
                       ) : null}
                     </div>

@@ -8,6 +8,11 @@ import {
 } from "./orchestrationV2.ts";
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
 import {
+  MagicComposerAssessInput,
+  MagicComposerAssessResult,
+  MagicComposerOperationError,
+} from "./magicComposer.ts";
+import {
   AgentToolsList,
   AgentToolsListError,
   AgentToolsListInput,
@@ -265,20 +270,10 @@ import {
   GuestShareCreateResult,
 } from "./guestShare.ts";
 import {
-  TopGitClearIntakeHistoryInput,
-  TopGitClearIntakeHistoryResult,
-  TopGitConfirmSplitInput,
-  TopGitConfirmSplitResult,
-  TopGitDryRunIntakeInput,
-  TopGitDryRunIntakeResult,
   TopGitGraphInput,
   TopGitGraphOperationError,
   TopGitGraphSnapshot,
-  TopGitIntakeHistoryInput,
-  TopGitIntakeHistoryResult,
-  TopGitIntakePreviewEvent,
   TopGitLinkThreadsInput,
-  TopGitSubscribeIntakePreviewInput,
   TopGitThreadEdge,
   TopGitUnlinkThreadsInput,
 } from "./topGitGraph.ts";
@@ -825,11 +820,8 @@ export const WS_METHODS = {
   topGitGraph: "topGit.graph",
   topGitLinkThreads: "topGit.linkThreads",
   topGitUnlinkThreads: "topGit.unlinkThreads",
-  topGitConfirmSplit: "topGit.confirmSplit",
-  topGitSubscribeIntakePreview: "topGit.subscribeIntakePreview",
-  topGitIntakeHistory: "topGit.intakeHistory",
-  topGitDryRunIntake: "topGit.dryRunIntake",
-  topGitClearIntakeHistory: "topGit.clearIntakeHistory",
+
+  magicComposerAssess: "magicComposer.assess",
 
   // Issue tracking methods
   issuesList: "issues.list",
@@ -2961,35 +2953,10 @@ const WsTopGitUnlinkThreadsRpc = Rpc.make(WS_METHODS.topGitUnlinkThreads, {
   error: Schema.Union([TopGitGraphOperationError, EnvironmentAuthorizationError]),
 });
 
-const WsTopGitConfirmSplitRpc = Rpc.make(WS_METHODS.topGitConfirmSplit, {
-  payload: TopGitConfirmSplitInput,
-  success: TopGitConfirmSplitResult,
-  error: Schema.Union([TopGitGraphOperationError, EnvironmentAuthorizationError]),
-});
-
-const WsTopGitSubscribeIntakePreviewRpc = Rpc.make(WS_METHODS.topGitSubscribeIntakePreview, {
-  payload: TopGitSubscribeIntakePreviewInput,
-  success: TopGitIntakePreviewEvent,
-  error: EnvironmentAuthorizationError,
-  stream: true,
-});
-
-const WsTopGitIntakeHistoryRpc = Rpc.make(WS_METHODS.topGitIntakeHistory, {
-  payload: TopGitIntakeHistoryInput,
-  success: TopGitIntakeHistoryResult,
-  error: Schema.Union([TopGitGraphOperationError, EnvironmentAuthorizationError]),
-});
-
-const WsTopGitDryRunIntakeRpc = Rpc.make(WS_METHODS.topGitDryRunIntake, {
-  payload: TopGitDryRunIntakeInput,
-  success: TopGitDryRunIntakeResult,
-  error: Schema.Union([TopGitGraphOperationError, EnvironmentAuthorizationError]),
-});
-
-const WsTopGitClearIntakeHistoryRpc = Rpc.make(WS_METHODS.topGitClearIntakeHistory, {
-  payload: TopGitClearIntakeHistoryInput,
-  success: TopGitClearIntakeHistoryResult,
-  error: Schema.Union([TopGitGraphOperationError, EnvironmentAuthorizationError]),
+const WsMagicComposerAssessRpc = Rpc.make(WS_METHODS.magicComposerAssess, {
+  payload: MagicComposerAssessInput,
+  success: MagicComposerAssessResult,
+  error: Schema.Union([MagicComposerOperationError, EnvironmentAuthorizationError]),
 });
 
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
@@ -3154,11 +3121,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsTopGitGraphRpc,
   WsTopGitLinkThreadsRpc,
   WsTopGitUnlinkThreadsRpc,
-  WsTopGitConfirmSplitRpc,
-  WsTopGitSubscribeIntakePreviewRpc,
-  WsTopGitIntakeHistoryRpc,
-  WsTopGitDryRunIntakeRpc,
-  WsTopGitClearIntakeHistoryRpc,
   WsSourceControlLookupRepositoryRpc,
   WsSourceControlCloneRepositoryRpc,
   WsSourceControlPublishRepositoryRpc,
@@ -3301,4 +3263,5 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeThreadRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
+  WsMagicComposerAssessRpc,
 ).middleware(RpcScopeAuthorization);

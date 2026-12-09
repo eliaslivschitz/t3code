@@ -1,13 +1,8 @@
 import { WS_METHODS, type TopGitIntakePreviewEvent } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
-import * as Stream from "effect/Stream";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
-import {
-  createEnvironmentRpcCommand,
-  createEnvironmentRpcQueryAtomFamily,
-  createEnvironmentRpcSubscriptionAtomFamily,
-} from "./runtime.ts";
+import { createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily } from "./runtime.ts";
 
 export type TopGitTitleMode = "original" | "concise";
 
@@ -85,32 +80,6 @@ export function createTopGitEnvironmentAtoms<R, E>(
     unlinkThreads: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:top-git:unlink-threads",
       tag: WS_METHODS.topGitUnlinkThreads,
-    }),
-    confirmSplit: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:top-git:confirm-split",
-      tag: WS_METHODS.topGitConfirmSplit,
-    }),
-    intakeHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:top-git:intake-history",
-      tag: WS_METHODS.topGitIntakeHistory,
-    }),
-    dryRunIntake: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:top-git:dry-run-intake",
-      tag: WS_METHODS.topGitDryRunIntake,
-    }),
-    clearIntakeHistory: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:top-git:clear-intake-history",
-      tag: WS_METHODS.topGitClearIntakeHistory,
-    }),
-    intakePreview: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
-      label: "environment-data:top-git:intake-preview",
-      tag: WS_METHODS.topGitSubscribeIntakePreview,
-      transform: (stream) =>
-        Stream.scan(
-          stream,
-          () => [] as readonly TopGitIntakePreviewEvent[],
-          reduceTopGitIntakePreviews,
-        ),
     }),
   };
 }

@@ -707,6 +707,10 @@
       "types": "./src/pullRequestReferences.ts",
       "default": "./src/pullRequestReferences.ts"
     },
+    "./state/magic-composer": {
+      "types": "./src/state/magicComposer.ts",
+      "default": "./src/state/magicComposer.ts"
+    },
     "./state/top-git": {
       "types": "./src/state/topGit.ts",
       "default": "./src/state/topGit.ts"

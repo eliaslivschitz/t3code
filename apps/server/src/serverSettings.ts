@@ -182,12 +182,11 @@ export function redactServerSettingsForClient(
       );
   return redactMcpServerSecrets({
     ...shaped,
-    // Legacy Top Git and Magic Composer are disconnected pending the native task-ledger redesign.
+    // Legacy Top Git is disconnected; standalone Magic Composer lives at top-level `settings.magicComposer`.
     topGit: {
       ...shaped.topGit,
       path: "",
       personalView: false,
-      magicComposer: { ...shaped.topGit.magicComposer, enabled: false },
     },
     hexPath: client.hostPaths === false ? "" : shaped.hexPath,
     secretProviders: withoutUnknownSecretProviderConfigs(shaped),

@@ -34,6 +34,11 @@ import {
 import { EnvironmentMachineKind, ThreadEnvMode, WorktreeSubmodules } from "./environment.ts";
 import { KeybindingShortcut } from "./keybindings.ts";
 import {
+  DEFAULT_MAGIC_COMPOSER_SETTINGS,
+  MagicComposerSettings,
+  MagicComposerSettingsPatch,
+} from "./magicComposer.ts";
+import {
   CustomModelSetting,
   DEFAULT_TEXT_GENERATION_MODEL,
   DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
@@ -1444,9 +1449,9 @@ export const CloudSpeechCredentials = Schema.Struct({
 export const TopGitMagicComposerSplitMode = Schema.Literals(["auto", "confirm", "off"]);
 export type TopGitMagicComposerSplitMode = typeof TopGitMagicComposerSplitMode.Type;
 
-export const TOP_GIT_MAGIC_COMPOSER_INSTRUCTIONS_MAX_CHARS = 4_000;
+const TOP_GIT_MAGIC_COMPOSER_INSTRUCTIONS_MAX_CHARS = 4_000;
 
-export const DEFAULT_TOP_GIT_MAGIC_COMPOSER_SETTINGS = {
+const DEFAULT_TOP_GIT_MAGIC_COMPOSER_SETTINGS = {
   enabled: true,
   splitMode: "auto" as TopGitMagicComposerSplitMode,
   minConfidence: 0.7,
@@ -1762,6 +1767,10 @@ export const ServerSettings = Schema.Struct({
   mcpServers: McpServers.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Skill names hidden from every agent on this environment. */
   disabledSkills: DisabledSkills.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  /** Standalone Magic Composer settings (pre-send split gate & new-thread live-fill). */
+  magicComposer: MagicComposerSettings.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_MAGIC_COMPOSER_SETTINGS)),
+  ),
   /** Server-owned Top Git checkout. Clients can change `personalView` and `magicComposer`, and cannot send `path`. */
   topGit: Schema.Struct({
     path: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
@@ -2187,6 +2196,7 @@ export const ServerSettingsPatch = Schema.Struct({
    */
   mcpServers: Schema.optionalKey(Schema.Record(McpServerName, Schema.NullOr(McpServerConfig))),
   disabledSkills: Schema.optionalKey(DisabledSkills),
+  magicComposer: Schema.optionalKey(MagicComposerSettingsPatch),
   topGit: Schema.optionalKey(
     Schema.Struct({
       path: Schema.optionalKey(Schema.String),

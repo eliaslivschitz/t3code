@@ -560,6 +560,31 @@ export function applyServerSettingsPatch(
     ...(patch.providerInstances !== undefined
       ? { providerInstances: patch.providerInstances }
       : {}),
+    magicComposer:
+      patch.magicComposer === undefined
+        ? current.magicComposer
+        : {
+            enabled:
+              patch.magicComposer.enabled !== undefined
+                ? patch.magicComposer.enabled
+                : current.magicComposer.enabled,
+            newThreadEnabled:
+              patch.magicComposer.newThreadEnabled !== undefined
+                ? patch.magicComposer.newThreadEnabled
+                : current.magicComposer.newThreadEnabled,
+            splitMode:
+              patch.magicComposer.splitMode !== undefined
+                ? patch.magicComposer.splitMode
+                : current.magicComposer.splitMode,
+            minConfidence:
+              patch.magicComposer.minConfidence !== undefined
+                ? patch.magicComposer.minConfidence
+                : current.magicComposer.minConfidence,
+            instructions:
+              patch.magicComposer.instructions !== undefined
+                ? patch.magicComposer.instructions
+                : current.magicComposer.instructions,
+          },
     topGit:
       topGitPatch === undefined
         ? current.topGit
