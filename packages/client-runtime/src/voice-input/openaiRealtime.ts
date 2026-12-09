@@ -229,7 +229,7 @@ export function createOpenAIRealtimeWire(
             args = null;
           }
           const value = isRecord(args)
-            ? args[item.name === "search_visible_thread" ? "query" : "text"]
+            ? args[item.name === "ask_thread" ? "question" : "text"]
             : null;
           pendingTools.add(item.call_id);
           events.push({

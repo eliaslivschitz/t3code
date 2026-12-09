@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import { mintGeminiLiveToken } from "../../apps/server/src/speech/geminiLive.ts";
 import { createGeminiLiveProtocolSession } from "../../packages/client-runtime/src/voice-input/geminiLive.ts";
 import type { LiveCallRecord } from "../../packages/client-runtime/src/voice-input/geminiLiveHistory.ts";
+import { answerEvalThread } from "./answerThread.ts";
 
 const { values } = NodeUtil.parseArgs({
   options: { question: { type: "string" }, out: { type: "string" } },
@@ -14,6 +15,14 @@ const { values } = NodeUtil.parseArgs({
 if (!values.question || !values.out)
   throw new Error("Supply --question <pcm> and --out <directory>.");
 const audio = await NodeFSP.readFile(values.question);
+const rows = [
+  "user: Please prepare the Android update.",
+  "assistant: The build is ready. Verify the cobalt badge on the staging phone before delivery.",
+  ...Array.from(
+    { length: 16 },
+    (_, i) => "Checked file " + i + " " + "ordinary build output ".repeat(80),
+  ),
+];
 const { token, threadSearch } = await Effect.runPromise(mintGeminiLiveToken(true, true));
 const controller = new AbortController();
 const recorded = Promise.withResolvers<LiveCallRecord>();
@@ -22,15 +31,9 @@ const session = createGeminiLiveProtocolSession({
   token,
   signal: controller.signal,
   thread: "Android release",
-  visibleThread: [
-    "user: Please prepare the Android update.",
-    "assistant: The build is ready. Verify the cobalt badge on the staging phone before delivery.",
-    ...Array.from(
-      { length: 16 },
-      (_, i) => "Checked file " + i + " " + "ordinary build output ".repeat(80),
-    ),
-  ],
+  visibleThread: rows,
   allowThreadSearch: threadSearch,
+  askThread: (question) => answerEvalThread(rows, question).then((result) => result.answer),
   onReady() {
     void speak().catch(recorded.reject);
   },

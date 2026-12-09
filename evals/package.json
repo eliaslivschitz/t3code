@@ -13,6 +13,7 @@
     "live-voice": "node live-voice/run.ts",
     "live-voice:next-action": "node live-voice/next-action.ts",
     "live-voice:thread-control": "node live-voice/thread-control.ts",
+    "live-voice:ask-thread": "node live-voice/ask-thread.ts",
     "test-signal": "node --env-file-if-exists=../.env test-signal/run.ts",
     "workflow-authoring": "node --env-file-if-exists=../.env workflow-authoring/run.ts",
     "typecheck": "effect-tsgo tsrs --noEmit",

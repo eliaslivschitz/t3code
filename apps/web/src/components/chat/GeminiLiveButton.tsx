@@ -8,6 +8,7 @@ import {
   type LiveThreadReader,
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import type { ThreadId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { PhoneIcon } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -27,6 +28,7 @@ export function GeminiLiveButton({
   disabled = false,
   onPhaseChange,
   thread = "",
+  threadId,
   readLiveThread,
   threadFeed,
   onSendMessage,
@@ -35,6 +37,7 @@ export function GeminiLiveButton({
 }: {
   prepared: PreparedConnection;
   thread?: string;
+  threadId?: ThreadId | undefined;
   readLiveThread?: LiveThreadReader | undefined;
   threadFeed?: LiveThreadFeed | undefined;
   onSendMessage?: LiveCallOptions["onSendMessage"];
@@ -131,6 +134,7 @@ export function GeminiLiveButton({
         },
         {
           thread,
+          threadId,
           visibleThread: readLiveThread?.(),
           readVisibleThread: readLiveThread,
           threadFeed,

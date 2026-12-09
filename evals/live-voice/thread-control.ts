@@ -8,6 +8,7 @@ import { mintGeminiLiveToken } from "../../apps/server/src/speech/geminiLive.ts"
 import { createGeminiLiveProtocolSession } from "../../packages/client-runtime/src/voice-input/geminiLive.ts";
 import type { LiveCallRecord } from "../../packages/client-runtime/src/voice-input/geminiLiveHistory.ts";
 import type { LiveThreadState } from "../../packages/client-runtime/src/voice-input/liveThreadFeed.ts";
+import { answerEvalThread } from "./answerThread.ts";
 
 const { values } = NodeUtil.parseArgs({
   options: { status: { type: "string" }, stop: { type: "string" }, out: { type: "string" } },
@@ -44,6 +45,14 @@ async function call(clip: string) {
     ],
     threadFeed: { read: () => running, subscribe: () => {} },
     allowThreadSearch: threadSearch,
+    askThread: (question) =>
+      answerEvalThread(
+        [
+          "user: Move the voice settings into one panel and run the client tests.",
+          "assistant: Moving the settings now, then I will run the client-runtime tests.",
+        ],
+        question,
+      ).then((result) => result.answer),
     onReady() {
       void speak().catch(recorded.reject);
     },

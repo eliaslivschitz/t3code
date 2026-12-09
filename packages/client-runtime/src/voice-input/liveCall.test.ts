@@ -3,7 +3,6 @@ import * as DateTime from "effect/DateTime";
 import {
   buildGeminiLiveSetupMessage,
   createGeminiLiveProtocolSession,
-  searchVisibleThread,
   type GeminiLiveSocketConstructor,
   type LiveCallEvent,
   type LiveCallOptions,
@@ -254,18 +253,22 @@ it("reads the latest rows when no live state is available", () => {
   });
 });
 
-it("searches the rows as they are now, ranking partial matches across languages", () => {
-  const rows: string[] = ["user: hello"];
-  const { socket } = call({ visibleThread: [...rows], readVisibleThread: () => rows });
-  rows.push("assistant: The cobalt badge test failed on staging", "user: ok");
-  socket.receive(toolCall("find", "search_visible_thread", { query: "מה עם cobalt badge" }));
-  expect(socket.json(-1).toolResponse.functionResponses[0].response.matches).toEqual([
-    "assistant: The cobalt badge test failed on staging",
-  ]);
-  expect(searchVisibleThread(["alpha beta", "alpha gamma delta", "zeta"], "alpha gamma")).toEqual([
-    "alpha beta",
-    "alpha gamma delta",
-  ]);
+it("asks the server about the thread instead of searching rows on the phone", async () => {
+  const rows = ["user: hello"];
+  const askThread = vi.fn(async (question: string) => `heard ${question}`);
+  const { socket } = call({ visibleThread: rows, readVisibleThread: () => rows, askThread });
+  rows.push("assistant: The cobalt badge test failed on staging");
+  socket.receive(toolCall("find", "ask_thread", { question: "מה עם cobalt badge" }));
+  await vi.waitFor(() => {
+    expect(socket.json(-1).toolResponse.functionResponses[0].response).toEqual({
+      success: true,
+      answer: "heard מה עם cobalt badge",
+    });
+  });
+  expect(askThread).toHaveBeenCalledExactlyOnceWith("מה עם cobalt badge");
+  expect(socket.json(-1).toolResponse.functionResponses[0].response.answer).not.toContain(
+    "cobalt badge test",
+  );
 });
 
 it("does not announce the end of a run the call stopped itself", async () => {

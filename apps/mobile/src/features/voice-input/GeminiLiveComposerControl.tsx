@@ -1,4 +1,5 @@
 import {
+  askLiveThread,
   liveCaptionStatus,
   liveCaptionStatusText,
   liveProviderNames,
@@ -7,7 +8,7 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { useIsFocused } from "@react-navigation/native";
 import type { ReactNode } from "react";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { CameraView } from "expo-camera";
 import { File } from "expo-file-system";
@@ -32,6 +33,7 @@ import {
   type GeminiLiveSnapshot,
 } from "./geminiLiveMobileSession";
 import { isLiveDuplexAudioAvailable } from "./liveDuplexAudio";
+import { runSpeech } from "./voiceDestination";
 
 type CameraFacing = "front" | "back";
 
@@ -114,6 +116,7 @@ export function GeminiLiveComposerControl(props: {
   readonly call: GeminiLiveCall;
   readonly environmentId: EnvironmentId;
   readonly thread: string;
+  readonly threadId: ThreadId;
   readonly readLiveThread?:
     | import("@t3tools/client-runtime/voice-input").LiveThreadReader
     | undefined;
@@ -173,8 +176,14 @@ export function GeminiLiveComposerControl(props: {
           session.hangUp();
           return;
         }
+        const language = book.preferences(provider).language;
         void session.start(prepared.value, {
           thread: props.thread,
+          threadId: props.threadId,
+          askThread: (question) =>
+            runSpeech(askLiveThread(prepared.value, props.threadId, question, language)).then(
+              (result) => result.answer,
+            ),
           visibleThread: props.readLiveThread?.(),
           readVisibleThread: props.readLiveThread,
           threadFeed: props.threadFeed,

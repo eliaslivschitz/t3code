@@ -37,6 +37,7 @@ import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { speechHttpApiLayer } from "./http.ts";
+import * as LiveThreadAsk from "./liveThreadAsk.ts";
 
 const decodeSessionId = Schema.decodeUnknownSync(AuthSessionId);
 
@@ -54,6 +55,9 @@ const principalWith = (scopes: ReadonlySet<AuthEnvironmentScope>) =>
 const principal = (...scopes: AuthEnvironmentScope[]) => principalWith(new Set(scopes));
 
 const dependencies = Layer.mergeAll(
+  Layer.mock(LiveThreadAsk.LiveThreadAsk)({
+    answer: () => Effect.die("not used"),
+  }),
   Layer.mock(CloudSpeech.CloudSpeech)({}),
   Layer.mock(DecisionEngine.DecisionEngine)({}),
   Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
@@ -457,5 +461,56 @@ effectIt.effect("tells the client why transcript cleanup failed", () =>
     );
     expect(response.ok).toBe(false);
     expect(yield* Effect.promise(() => response.text())).toContain(detail);
+  }),
+);
+
+effectIt.effect("answers a thread question only for a caller who can operate", () =>
+  Effect.gen(function* () {
+    const seen: unknown[] = [];
+    const scopes = new Set<AuthEnvironmentScope>();
+    const { handler, dispose } = HttpRouter.toWebHandler(
+      HttpApiBuilder.layer(HttpApi.make("environment").add(EnvironmentVoiceHttpApi)).pipe(
+        Layer.provide(speechHttpApiLayer),
+        Layer.provide(principalWith(scopes)),
+        Layer.provide(
+          Layer.succeed(
+            LiveThreadAsk.LiveThreadAsk,
+            LiveThreadAsk.LiveThreadAsk.of({
+              answer: (input) => {
+                seen.push(input);
+                return Effect.succeed("We kept the amber ledger.");
+              },
+            }),
+          ),
+        ),
+        Layer.provide(Layer.mock(SpeechService.SpeechService)({})),
+        Layer.provide(dependencies),
+        Layer.provide(HttpServer.layerServices),
+        Layer.provide(NodeServices.layer),
+      ),
+      { disableLogger: true },
+    );
+    yield* Effect.addFinalizer(() => Effect.promise(dispose));
+    const context = yield* Layer.build(NodeServices.layer);
+    const call = () =>
+      Effect.promise(() =>
+        handler(
+          new Request("http://localhost/api/voice/thread/ask", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ threadId: "thread-ask", question: "What did we decide?" }),
+          }),
+          context,
+        ),
+      );
+    expect((yield* call()).status).toBe(403);
+    expect(seen).toEqual([]);
+    scopes.add(AuthOrchestrationOperateScope);
+    const allowed = yield* call();
+    expect(allowed.status).toBe(200);
+    expect(yield* Effect.promise(() => allowed.json())).toEqual({
+      answer: "We kept the amber ledger.",
+    });
+    expect(seen).toMatchObject([{ threadId: "thread-ask", question: "What did we decide?" }]);
   }),
 );

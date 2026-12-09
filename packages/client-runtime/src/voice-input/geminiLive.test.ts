@@ -539,19 +539,21 @@ it("combines earlier machine histories with new device calls and shares preferen
   unsubscribe();
 });
 
-it("starts in the current thread with bounded recent context and searches the older visible rows", () => {
+it("starts in the current thread with bounded recent context and asks the server about earlier rows", async () => {
   const rows = [
     "user: early zebra decision",
     ...Array.from({ length: 20 }, (_, i) => "assistant: " + i + "x".repeat(1300)),
     "user: current question",
   ];
   const onRecord = vi.fn();
+  const askThread = vi.fn(async () => "The early decision was zebra.");
   const { socket, session } = start({
     live: {
       onRecord,
       thread: "Release plan",
       allowThreadSearch: true,
       visibleThread: rows,
+      askThread,
       preferences: { ...defaultLivePreferences, instructions: "Respond in Hebrew." },
     },
   });
@@ -559,8 +561,14 @@ it("starts in the current thread with bounded recent context and searches the ol
   const setup = JSON.parse(socket.sent[0]!).setup;
   expect(setup.tools[0].functionDeclarations.map((tool: { name: string }) => tool.name)).toEqual([
     "read_thread",
-    "search_visible_thread",
+    "ask_thread",
   ]);
+  const guidance = setup.systemInstruction.parts
+    .map((part: { text: string }) => part.text)
+    .join("\n");
+  expect(guidance).toContain("ask_thread");
+  expect(guidance).not.toContain("search_visible_thread");
+  expect(guidance).not.toContain("promise");
   expect(setup.systemInstruction.parts[0].text).toBe("Respond in Hebrew.");
   const context = JSON.parse(setup.systemInstruction.parts.at(-1).text);
   expect(context.title).toBe("Release plan");
@@ -578,31 +586,20 @@ it("starts in the current thread with bounded recent context and searches the ol
   );
   socket.receive({
     toolCall: {
-      functionCalls: [
-        { id: "look", name: "search_visible_thread", args: { query: "EARLY zebra" } },
-      ],
+      functionCalls: [{ id: "look", name: "ask_thread", args: { question: "EARLY zebra" } }],
     },
   });
-  expect(JSON.parse(socket.sent.at(-1)!).toolResponse.functionResponses[0].response).toEqual({
-    success: true,
-    matches: [rows[0]],
+  await vi.waitFor(() => {
+    expect(JSON.parse(socket.sent.at(-1)!).toolResponse.functionResponses[0].response).toEqual({
+      success: true,
+      answer: "The early decision was zebra.",
+    });
   });
-  socket.receive({
-    toolCall: {
-      functionCalls: [{ id: "recent", name: "search_visible_thread", args: { query: "" } }],
-    },
-  });
-  expect(JSON.parse(socket.sent.at(-1)!).toolResponse.functionResponses[0].response).toEqual({
-    success: true,
-    matches: context.recent,
-  });
+  expect(askThread).toHaveBeenCalledExactlyOnceWith("EARLY zebra");
   session.close();
   expect(onRecord.mock.calls[0]?.[0].threadSearch).toEqual({
     offered: true,
-    attempts: [
-      { at: expect.any(Number), matches: 1 },
-      { at: expect.any(Number), matches: context.recent.length },
-    ],
+    attempts: [{ at: expect.any(Number), matches: 1 }],
   });
 });
 
@@ -674,7 +671,7 @@ it("keeps recent thread context without asking an older host for an ungranted se
   ]);
   socket.receive({
     toolCall: {
-      functionCalls: [{ id: "look", name: "search_visible_thread", args: { query: "request" } }],
+      functionCalls: [{ id: "look", name: "ask_thread", args: { question: "request" } }],
     },
   });
   expect(JSON.parse(socket.sent.at(-1)!).toolResponse.functionResponses[0].response).toEqual({
@@ -695,6 +692,7 @@ it("negotiates Realtime, streams 24 kHz PCM and JPEG, and acknowledges a tool ba
       provider: "openai",
       allowThreadSearch: true,
       visibleThread: ["orchid 78139"],
+      askThread: async () => "orchid 78139",
       onSendMessage: send,
     },
   });
@@ -727,8 +725,8 @@ it("negotiates Realtime, streams 24 kHz PCM and JPEG, and acknowledges a tool ba
         {
           type: "function_call",
           call_id: "1",
-          name: "search_visible_thread",
-          arguments: '{"query":"orchid"}',
+          name: "ask_thread",
+          arguments: '{"question":"orchid"}',
         },
         {
           type: "function_call",
@@ -742,7 +740,9 @@ it("negotiates Realtime, streams 24 kHz PCM and JPEG, and acknowledges a tool ba
   socket.receive(done);
   socket.receive(done);
   expect(send).toHaveBeenCalledExactlyOnceWith("78139");
-  expect(JSON.parse(socket.sent.at(-1)!).item.output).toContain("orchid 78139");
+  await vi.waitFor(() => {
+    expect(JSON.parse(socket.sent.at(-1)!).item.output).toContain("orchid 78139");
+  });
   receipt.resolve();
   await receipt.promise;
   expect(JSON.parse(socket.sent.at(-2)!).item.output).toContain("accepted_by_thread");
