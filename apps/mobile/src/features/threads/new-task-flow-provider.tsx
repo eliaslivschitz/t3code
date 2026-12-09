@@ -5,7 +5,7 @@ import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { useNowMinuteMs } from "../../lib/clock";
 import { m, type MessageResolver } from "../../i18n/messages";
 import * as Dialog from "../../components/ui/Dialog";
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 
 import type {
   EnvironmentId,
@@ -40,7 +40,13 @@ import {
 } from "../../lib/modelOptions";
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import { useAtomValue } from "@effect/atom-react";
+import {
+  createMagicLiveFillController,
+  type MagicLiveFillController,
+  type MagicLiveFillExplicitChoices,
+} from "@t3tools/client-runtime/state/magic-composer";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { magicComposerEnvironment } from "../../state/magicComposer";
 import { projectEnvironment } from "../../state/projects";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useEnvironmentQuery } from "../../state/query";
@@ -512,6 +518,26 @@ export function NewTaskFlowProvider(
         option.selection.instanceId === selectedModel.instanceId &&
         option.selection.model === selectedModel.model,
     ) ?? null;
+  const canMagicAssess = useAtomValue(
+    magicComposerEnvironment.assess.permissionAtom(selectedEnvironmentId),
+  );
+  const runMagicAssess = useAtomCommand(magicComposerEnvironment.assess, {
+    reportFailure: false,
+  });
+  const magicLiveFillRef = useRef<MagicLiveFillController | null>(null);
+  const explicitMagicChoicesRef = useRef(new Map<string, MagicLiveFillExplicitChoices>());
+  const markExplicitMagicChoice = (draftKey: string, patch: MagicLiveFillExplicitChoices) => {
+    const current = explicitMagicChoicesRef.current.get(draftKey) ?? {};
+    explicitMagicChoicesRef.current.set(draftKey, { ...current, ...patch });
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels pending live-fill timer on unmount
+  useEffect(
+    () => () => {
+      magicLiveFillRef.current?.cancel();
+    },
+    [],
+  );
+
   const selectedProviderStatus =
     selectedEnvironmentServerConfig?.providers.find(
       (provider) => provider.instanceId === selectedModel?.instanceId,
@@ -531,6 +557,7 @@ export function NewTaskFlowProvider(
       ? { ...option.selection, options }
       : withRememberedModelOptions(option.selection);
     rememberModelOptions(selection.instanceId, selection.model, selection.options ?? []);
+    markExplicitMagicChoice(selectedProjectDraftKey, { model: true });
     updateComposerDraftSettings(selectedProjectDraftKey, { modelSelection: selection });
     setStickyComposerModelSelection(selection);
   };
@@ -545,6 +572,7 @@ export function NewTaskFlowProvider(
           instanceId: selectedModel.instanceId,
           model: selectedModel.model,
         };
+    markExplicitMagicChoice(selectedProjectDraftKey, { model: true });
     updateComposerDraftSettings(selectedProjectDraftKey, {
       modelSelection: nextSelection,
     });
@@ -557,6 +585,46 @@ export function NewTaskFlowProvider(
       return;
     }
     setComposerDraftText(selectedProjectDraftKey, value);
+    magicLiveFillRef.current ??= createMagicLiveFillController();
+    const controller = magicLiveFillRef.current;
+    if (
+      selectedEnvironmentId === null ||
+      !selectedEnvironmentServerConfig?.settings.magicComposer.newThreadEnabled ||
+      !canMagicAssess
+    ) {
+      controller.cancel();
+      return;
+    }
+    const targetDraftKey = selectedProjectDraftKey;
+    const targetEnvironmentId = selectedEnvironmentId;
+    const explicit = explicitMagicChoicesRef.current.get(targetDraftKey) ?? {};
+    controller.schedule({
+      environmentId: targetEnvironmentId,
+      text: value,
+      projectId: selectedProject?.id,
+      explicit,
+      assess: runMagicAssess,
+      onApply: (fill) => {
+        let nextDraftKey = targetDraftKey;
+        if (fill.projectId !== undefined) {
+          const matchedProject = projects.find(
+            (candidate) =>
+              candidate.environmentId === targetEnvironmentId && candidate.id === fill.projectId,
+          );
+          if (matchedProject && matchedProject.id !== selectedProject?.id) {
+            nextDraftKey = carryDraftContentTo(matchedProject);
+            updateFlow({
+              draftKey: nextDraftKey,
+              environmentId: matchedProject.environmentId,
+              projectKey: scopedProjectKey(matchedProject.environmentId, matchedProject.id),
+            });
+          }
+        }
+        if (fill.modelSelection !== undefined) {
+          updateComposerDraftSettings(nextDraftKey, { modelSelection: fill.modelSelection });
+        }
+      },
+    });
   };
   const replaceAttachments = (nextAttachments: ReadonlyArray<DraftComposerAttachment>) => {
     if (!selectedProjectDraftKey) {
@@ -604,8 +672,11 @@ export function NewTaskFlowProvider(
   };
 
   const setProject = (project: EnvironmentProject) => {
+    magicLiveFillRef.current?.cancel();
+    const draftKey = carryDraftContentTo(project);
+    markExplicitMagicChoice(draftKey, { project: true });
     updateFlow({
-      draftKey: carryDraftContentTo(project),
+      draftKey,
       environmentId: project.environmentId,
       projectKey: scopedProjectKey(project.environmentId, project.id),
     });

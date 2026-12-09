@@ -643,7 +643,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       !options?.skipMagicGate &&
       !props.isDraft &&
       magicComposerSettings.enabled &&
-      magicComposerSettings.splitMode === "confirm" &&
       canMagicAssess &&
       !shouldSkipMagicAssess(draftAtSend.text, "existing")
     ) {

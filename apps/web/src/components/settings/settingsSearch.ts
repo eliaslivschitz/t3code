@@ -681,14 +681,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("magic composer live fill project model draft pause")],
   },
   {
-    id: "magic-composer-split-mode",
-    title: msg("Split behavior"),
-    to: "/settings/magic-composer",
-    scope: "environment",
-    environmentOnly: true,
-    searchTerms: [msg("magic composer split threads confirm off multi topic")],
-  },
-  {
     id: "magic-composer-min-confidence",
     title: msg("Minimum confidence"),
     to: "/settings/magic-composer",

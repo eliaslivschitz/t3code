@@ -273,16 +273,6 @@ async function postDecision(input: {
   }
 }
 
-export function readTopGitDecisionKeysFromEnv(): {
-  readonly jevKey: string;
-  readonly geminiKey: string;
-} {
-  return {
-    jevKey: (process.env.TOP_GIT_JEV_KEY ?? process.env.JEV_API_KEY ?? "").trim(),
-    geminiKey: (process.env.TOP_GIT_GEMINI_KEY ?? process.env.GEMINI_API_KEY ?? "").trim(),
-  };
-}
-
 export function createTopGitDecisionClient(options: {
   readonly engine?: DecisionEngineName;
   readonly jevKey?: string;

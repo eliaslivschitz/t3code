@@ -572,10 +572,6 @@ export function applyServerSettingsPatch(
               patch.magicComposer.newThreadEnabled !== undefined
                 ? patch.magicComposer.newThreadEnabled
                 : current.magicComposer.newThreadEnabled,
-            splitMode:
-              patch.magicComposer.splitMode !== undefined
-                ? patch.magicComposer.splitMode
-                : current.magicComposer.splitMode,
             minConfidence:
               patch.magicComposer.minConfidence !== undefined
                 ? patch.magicComposer.minConfidence

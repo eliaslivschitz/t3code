@@ -3,6 +3,8 @@ import {
   ThreadId,
   WS_METHODS,
   type EnvironmentId,
+  type MagicComposerAssessInput,
+  type MagicComposerAssessResult,
   type MagicComposerDraftFill,
   type MagicComposerSegment,
   type ModelSelection,
@@ -10,6 +12,7 @@ import {
   type ProviderInteractionMode,
   type RuntimeMode,
 } from "@t3tools/contracts";
+import { shouldSkipMagicAssess } from "@t3tools/shared/magicComposer";
 import * as DateTime from "effect/DateTime";
 import * as Hex from "effect/encoding/Hex";
 import { Atom } from "effect/reactivity";
@@ -142,6 +145,86 @@ export async function launchMagicSplitSegments<E>(input: {
     launchedCount,
     remainingDraftText,
   };
+}
+
+const MAGIC_LIVE_FILL_PAUSE_MS = 900;
+
+export interface MagicLiveFillExplicitChoices {
+  readonly project?: boolean;
+  readonly model?: boolean;
+  readonly effort?: boolean;
+}
+
+export interface MagicLiveFillScheduleInput<E = unknown> {
+  readonly environmentId: EnvironmentId;
+  readonly text: string;
+  readonly projectId?: ProjectId | undefined;
+  readonly explicit: MagicLiveFillExplicitChoices;
+  readonly assess: (request: {
+    readonly environmentId: EnvironmentId;
+    readonly input: MagicComposerAssessInput;
+  }) => Promise<AtomCommandResult<MagicComposerAssessResult, E>>;
+  readonly onApply: (fill: MagicComposerDraftFill) => void;
+}
+
+export interface MagicLiveFillController {
+  readonly schedule: <E>(input: MagicLiveFillScheduleInput<E>) => void;
+  readonly cancel: () => void;
+}
+
+/**
+ * Shared pause-debounced live-fill controller for new-thread drafts across web and mobile.
+ * Skips short/control prompts in 0ms, drops stale responses when newer input arrives or
+ * `cancel()` runs, and never overwrites explicit user selections.
+ */
+export function createMagicLiveFillController(options?: {
+  readonly delayMs?: number;
+}): MagicLiveFillController {
+  const delayMs = options?.delayMs ?? MAGIC_LIVE_FILL_PAUSE_MS;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let seq = 0;
+
+  const cancel = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    seq += 1;
+  };
+
+  const schedule = <E>(input: MagicLiveFillScheduleInput<E>) => {
+    cancel();
+    if (shouldSkipMagicAssess(input.text, "new")) return;
+    const currentSeq = seq;
+    // @effect-diagnostics-next-line globalTimers:off - Pause debounce runs in web and native clients, outside an Effect runtime.
+    timer = setTimeout(() => {
+      timer = null;
+      void input
+        .assess({
+          environmentId: input.environmentId,
+          input: {
+            text: input.text,
+            target: {
+              kind: "new",
+              ...(input.projectId !== undefined ? { projectId: input.projectId } : {}),
+              ...(input.explicit.project ? { explicitProject: true } : {}),
+              ...(input.explicit.model ? { explicitModel: true } : {}),
+              ...(input.explicit.effort ? { explicitEffort: true } : {}),
+            },
+          },
+        })
+        .then((outcome) => {
+          if (seq !== currentSeq) return;
+          if (outcome._tag !== "Success" || outcome.value.outcome !== "propose") return;
+          const merged = mergeDraftFillWithExplicitChoices(outcome.value.fill, input.explicit);
+          if (merged) {
+            input.onApply(merged);
+          }
+        });
+    }, delayMs);
+  };
+
+  return { schedule, cancel };
 }
 
 export function createMagicComposerEnvironmentAtoms<R, E>(
