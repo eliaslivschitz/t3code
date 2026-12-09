@@ -12,6 +12,7 @@ import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -223,8 +224,16 @@ export const makeLayer = (
         >(),
       );
       const extractionsSettled = yield* SubscriptionRef.make(0);
-      // "rerun" records a trigger that arrived mid-pass; nothing else would wake the sync for it.
-      const syncState = yield* Ref.make<"idle" | "running" | "rerun">("idle");
+      // `rerun` records a trigger that arrived mid-pass; nothing else would wake the sync for it.
+      // `done` lets that trigger's caller wait for the pass that covers it.
+      const syncState = yield* Ref.make<
+        | { readonly phase: "idle" }
+        | {
+            readonly phase: "running";
+            readonly rerun: boolean;
+            readonly done: Deferred.Deferred<void>;
+          }
+      >({ phase: "idle" });
 
       const clearRecallCache = Ref.set(recallCacheRef, new Map());
 
@@ -466,10 +475,13 @@ export const makeLayer = (
       )(function* () {
         if (Option.isNone(adaptersOpt) || adaptersOpt.value.all.length === 0) return;
         if (!(yield* isEnabled)) return;
-        const acquired = yield* Ref.modify(syncState, (state) =>
-          state === "idle" ? [true, "running" as const] : [false, "rerun" as const],
+        const done = yield* Deferred.make<void>();
+        const inFlight = yield* Ref.modify(syncState, (state) =>
+          state.phase === "idle"
+            ? [undefined, { phase: "running" as const, rerun: false, done }]
+            : [state.done, { ...state, rerun: true }],
         );
-        if (!acquired) return;
+        if (inFlight !== undefined) return yield* Deferred.await(inFlight);
         const syncPass = Effect.gen(function* () {
           const currentSettings = yield* readSettings;
           if (currentSettings?.enableContinuityMemory !== true) return;
@@ -519,12 +531,17 @@ export const makeLayer = (
           );
         });
         const finishPass = Ref.modify(syncState, (state) =>
-          state === "rerun" ? [true, "running" as const] : [false, "idle" as const],
+          state.phase === "running" && state.rerun
+            ? [true, { ...state, rerun: false }]
+            : [false, { phase: "idle" as const }],
         );
         yield* Effect.gen(function* () {
           do yield* syncPass;
           while (yield* finishPass);
-        }).pipe(Effect.onError(() => Ref.set(syncState, "idle")));
+        }).pipe(
+          Effect.onError(() => Ref.set(syncState, { phase: "idle" })),
+          Effect.ensuring(Deferred.succeed(done, undefined)),
+        );
       });
 
       const triggerBackgroundSync = syncPending().pipe(
