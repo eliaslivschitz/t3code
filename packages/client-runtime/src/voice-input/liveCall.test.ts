@@ -18,6 +18,7 @@ import {
   type LiveThreadState,
 } from "./liveThreadFeed.ts";
 import type { LiveRunReceipt } from "./liveRunResult.ts";
+import { createLiveCaptionsStore, liveCaptionStatus } from "./liveCaptions.ts";
 
 class FakeSocket {
   static all: FakeSocket[] = [];
@@ -59,6 +60,7 @@ const idle: LiveThreadState = {
   runningFor: null,
   step: null,
   waitingFor: null,
+  waitingId: null,
   reply: null,
   queued: 0,
 };
@@ -177,7 +179,10 @@ it("speaks a run's end and a new wait once, and stays quiet for starts and steps
     text: 'T3 thread update: the agent\'s run completed. Its reply: "Done."',
   });
   expect(liveThreadNote(done, done)).toBeNull();
-  expect(liveThreadNote(running, { ...running, waitingFor: "Allow?" })?.kind).toBe("waiting");
+  const waiting = { ...running, waitingFor: "file-change", waitingId: "req" };
+  expect(liveThreadNote(running, waiting)?.kind).toBe("waiting");
+  // The approval's own text arriving later is the same request, not a second announcement.
+  expect(liveThreadNote(waiting, { ...waiting, waitingFor: "Changed files" })).toBeNull();
 });
 
 it("tells the call when a run started elsewhere ends, once, after the caller stops talking", () => {
@@ -261,6 +266,18 @@ it("searches the rows as they are now, ranking partial matches across languages"
     "alpha beta",
     "alpha gamma delta",
   ]);
+});
+
+it("does not announce the end of a run the call stopped itself", async () => {
+  const running = { ...idle, status: "running" as const, runId: "r" };
+  const thread = fakeFeed(running);
+  const { socket } = call({ threadFeed: thread.feed, onStopThread: async () => {} });
+  socket.receive(toolCall("halt", "stop_thread"));
+  await Promise.resolve();
+  await Promise.resolve();
+  const before = socket.sent.length;
+  thread.push({ ...running, status: "interrupted" });
+  expect(socket.sent).toHaveLength(before);
 });
 
 it("stops the agent only through stop_thread, and says so when stopping is unavailable", async () => {
@@ -367,4 +384,14 @@ it("waits through thinking pauses unless the caller picks quick turn-taking", ()
     interrupt_response: true,
   });
   expect(openai("patient")).toMatchObject({ type: "semantic_vad", eagerness: "low" });
+});
+
+it("keeps the call's last action through the reply and clears it when the caller speaks again", () => {
+  const captions = createLiveCaptionsStore();
+  captions.apply({ type: "caption", speaker: "user", text: "what is it doing?" });
+  captions.apply({ type: "action", action: "read", state: "done" });
+  captions.apply({ type: "caption", speaker: "model", text: "It finished." });
+  expect(liveCaptionStatus(captions.get())).toEqual({ kind: "checked" });
+  captions.apply({ type: "caption", speaker: "user", text: "thanks" });
+  expect(liveCaptionStatus(captions.get())).toBeNull();
 });

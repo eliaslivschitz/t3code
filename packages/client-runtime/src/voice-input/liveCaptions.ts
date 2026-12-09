@@ -26,8 +26,8 @@ function reduceLiveCaptions(state: LiveCaptions, event: LiveCallEvent): LiveCapt
       const text =
         event.text.length > CAPTION_CHARS ? "…" + event.text.slice(-CAPTION_CHARS) : event.text;
       if (!text) return state;
-      // A new spoken line retires the previous action, so a stale "Sent" never sits under new talk.
-      const action = state.speaker === event.speaker ? state.action : null;
+      // The caller starting a new line retires the last action; the reply that follows keeps it.
+      const action = event.speaker === "user" && state.speaker !== "user" ? null : state.action;
       return { ...state, speaker: event.speaker, text, action };
     }
     case "action":

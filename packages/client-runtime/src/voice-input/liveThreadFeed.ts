@@ -27,6 +27,8 @@ export type LiveThreadState = {
   step: string | null;
   /** Requests the agent asked for and nobody answered yet. */
   waitingFor: string | null;
+  /** The pending request it describes, so a request is announced once even as its text fills in. */
+  waitingId: string | null;
   /** The newest finished reply of the agent, as the screen shows it. */
   reply: string | null;
   queued: number;
@@ -45,6 +47,7 @@ export function liveThreadState(
     runningFor: null,
     step: null,
     waitingFor: null,
+    waitingId: null,
     reply: null,
     queued: 0,
   };
@@ -83,6 +86,8 @@ export function liveThreadState(
           pending[0]!.kind
         ).slice(0, 240)
       : null,
+    waitingId:
+      approval?.type === "approval_request" ? approval.requestId : (pending[0]?.id ?? null),
     reply: finished ? reply : null,
     queued,
   };
@@ -128,10 +133,13 @@ export function liveThreadNote(
   previous: LiveThreadState,
   next: LiveThreadState,
 ): { kind: "waiting" | "ended"; text: string } | null {
-  if (next.waitingFor && next.waitingFor !== previous.waitingFor)
+  if (next.waitingId && next.waitingId !== previous.waitingId)
     return {
       kind: "waiting",
-      text: "T3 thread update: the agent is waiting for the user: " + next.waitingFor,
+      text:
+        "T3 thread update: the agent is waiting for the user to answer: " +
+        next.waitingFor +
+        (next.step ? ". Its latest step: " + next.step : ""),
     };
   if (!next.runId || !TERMINAL.has(next.status)) return null;
   if (previous.runId === next.runId && previous.status === next.status) return null;

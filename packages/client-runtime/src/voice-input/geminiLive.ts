@@ -411,6 +411,7 @@ export function createGeminiLiveProtocolSession(
   // Survives reconnects, so a resumed session can never run a tool call twice.
   const handled = new Set<string>();
   const ownMessages = new Set<string>();
+  const stoppedRuns = new Set<string>();
   // A resumed session can repeat a tool call; it gets the first call's answer instead of a rerun.
   const answers = new Map<string, { success: boolean } & Record<string, unknown>>();
   const replays = new Map<string, Extract<GeminiLiveInboundEvent, { type: "tool" }>[]>();
@@ -583,8 +584,13 @@ export function createGeminiLiveProtocolSession(
       const note = liveThreadNote(state, next);
       state = next;
       emit({ type: "thread", state: next });
-      // A run this call sent already reports back through its own receipt.
-      if (!note || (note.kind === "ended" && ownMessages.has(next.userMessageId ?? ""))) return;
+      // A run this call sent or stopped already reported back through its own tool result.
+      if (
+        !note ||
+        (note.kind === "ended" &&
+          (ownMessages.has(next.userMessageId ?? "") || stoppedRuns.has(next.runId ?? "")))
+      )
+        return;
       emit({ type: "action", action: "update", state: "done", detail: next.status });
       deliver(note.text);
     }, runLifetime.signal);
@@ -844,6 +850,7 @@ export function createGeminiLiveProtocolSession(
         emit({ type: "action", action: "stop", state: "failed" });
         return;
       }
+      if (state?.runId) stoppedRuns.add(state.runId);
       void stop().then(
         () => {
           respond({ success: true, status: "stop_requested" });
