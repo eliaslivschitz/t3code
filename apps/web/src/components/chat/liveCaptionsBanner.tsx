@@ -1,5 +1,9 @@
-import { liveCaptionStatus, type LiveCaptionsStore } from "@t3tools/client-runtime/voice-input";
-import { useGT } from "gt-react";
+import {
+  liveCaptionStatus,
+  liveCaptionStatusText,
+  type LiveCaptionsStore,
+} from "@t3tools/client-runtime/voice-input";
+import { useGT, useMessages } from "gt-react";
 import { PhoneIcon } from "lucide-react";
 import { useSyncExternalStore } from "react";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
@@ -19,31 +23,9 @@ export function liveCaptionsBannerItem(
 }
 
 function LiveCaptionStatusText({ captions }: { captions: LiveCaptionsStore }) {
-  const gt = useGT();
+  const resolve = useMessages();
   const status = liveCaptionStatus(useSyncExternalStore(captions.subscribe, captions.get));
-  if (!status) return null;
-  switch (status.kind) {
-    case "reconnecting":
-      return gt`Reconnecting…`;
-    case "sent":
-      return gt`Sent to the thread`;
-    case "notSent":
-      return gt`Not sent to the thread`;
-    case "stopped":
-      return gt`Stopped the agent`;
-    case "notStopped":
-      return gt`Could not stop the agent`;
-    case "update":
-      return gt`Told you about a thread update`;
-    case "checked":
-      return gt`Checked the thread`;
-    case "notChecked":
-      return gt`Could not read the thread`;
-    case "waiting":
-      return gt`Agent is waiting: ${{ request: status.request }}`;
-    case "working":
-      return status.step ? gt`Agent is working: ${{ step: status.step }}` : gt`Agent is working`;
-  }
+  return liveCaptionStatusText(status, resolve);
 }
 
 function LiveCaptionLine({

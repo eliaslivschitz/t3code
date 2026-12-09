@@ -72,6 +72,7 @@ export { liveThreadFeed, type LiveThreadFeed, type LiveThreadState } from "./liv
 export {
   createLiveCaptionsStore,
   liveCaptionStatus,
+  liveCaptionStatusText,
   type LiveCaptionStatus,
   type LiveCaptions,
   type LiveCaptionsStore,

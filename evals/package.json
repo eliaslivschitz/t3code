@@ -12,6 +12,7 @@
     "voice-cleanup": "node --env-file-if-exists=../.env voice-cleanup/run.ts",
     "live-voice": "node live-voice/run.ts",
     "live-voice:next-action": "node live-voice/next-action.ts",
+    "live-voice:thread-control": "node live-voice/thread-control.ts",
     "test-signal": "node --env-file-if-exists=../.env test-signal/run.ts",
     "workflow-authoring": "node --env-file-if-exists=../.env workflow-authoring/run.ts",
     "typecheck": "effect-tsgo tsrs --noEmit",

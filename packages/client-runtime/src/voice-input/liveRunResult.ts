@@ -6,6 +6,7 @@ import type {
 } from "@t3tools/contracts";
 import type { Atom, AtomRegistry } from "effect/reactivity";
 import { visibleLiveMessage } from "./geminiLiveVisibleThread.ts";
+import { terminalRunStatus } from "../state/models.ts";
 
 export type LiveRunResult = { status: OrchestrationV2Run["status"]; text: string };
 export type LiveRunReceipt = ((
@@ -30,12 +31,7 @@ export function liveRunReceipt<
     const observe = (thread: T) => {
       const projection = thread?.projection;
       const run = projection?.runs.find((r) => r.userMessageId === messageId);
-      if (
-        !projection ||
-        !run ||
-        !["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(run.status)
-      )
-        return;
+      if (!projection || !run || !terminalRunStatus(run.status)) return;
       const final = projection.messages.findLast(
         (m) =>
           m.runId === run.id &&

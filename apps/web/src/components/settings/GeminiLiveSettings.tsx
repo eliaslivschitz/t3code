@@ -361,7 +361,7 @@ function ProviderSettings({
             </DialogHeader>
             <DialogPanel>
               <div className="space-y-4 text-sm">
-                <p>{gt`Recent visible messages are included. The voice assistant can search earlier visible messages in this thread.`}</p>
+                <p>{gt`Recent visible messages are included. During the call the voice assistant reads what the agent is doing now, searches the thread, and tells you when a run ends or waits for you.`}</p>
                 <p>
                   {gt`Tools in a writable thread`} ·{" "}
                   {context.tools

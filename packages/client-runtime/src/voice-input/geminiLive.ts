@@ -20,8 +20,12 @@ export {
   type GeminiLiveAudioFrame,
 } from "./livePcm.ts";
 import { buildOpenAIRealtimeSetup, createOpenAIRealtimeWire } from "./openaiRealtime.ts";
-import { liveThreadNote, type LiveThreadFeed, type LiveThreadState } from "./liveThreadFeed.ts";
-import { liveThreadBusy } from "./liveCaptions.ts";
+import {
+  liveThreadBusy,
+  liveThreadNote,
+  type LiveThreadFeed,
+  type LiveThreadState,
+} from "./liveThreadFeed.ts";
 import type { LiveCallRecord, LivePreferences, LiveProvider } from "./geminiLiveHistory.ts";
 
 const GEMINI_LIVE_INPUT_SAMPLE_RATE = 16_000;
@@ -46,7 +50,6 @@ export type LiveCallEvent =
       type: "action";
       action: "read" | "search" | "send" | "stop" | "update";
       state: "done" | "failed";
-      detail?: string;
     }
   | { type: "thread"; state: LiveThreadState }
   | { type: "connection"; state: "reconnecting" | "live" };
@@ -591,7 +594,7 @@ export function createGeminiLiveProtocolSession(
           (ownMessages.has(next.userMessageId ?? "") || stoppedRuns.has(next.runId ?? "")))
       )
         return;
-      emit({ type: "action", action: "update", state: "done", detail: next.status });
+      emit({ type: "action", action: "update", state: "done" });
       deliver(note.text);
     }, runLifetime.signal);
   }
@@ -806,11 +809,12 @@ export function createGeminiLiveProtocolSession(
       const agentNow = input.threadFeed?.read() ?? null;
       const rows = input.visibleThread ? searchVisibleThread(liveRows(), "") : [];
       const recent = agentNow ? rows.slice(-3) : rows;
-      threadSearch.attempts.push({ at: now(), matches: recent.length });
-      const ok =
-        (agentNow !== null || recent.length > 0) && respond({ success: true, agentNow, recent });
-      if (!ok) respond({ success: false });
-      emit({ type: "action", action: "read", state: ok ? "done" : "failed" });
+      const found = agentNow !== null || recent.length > 0;
+      const attempt: (typeof threadSearch.attempts)[number] = { at: now(), matches: recent.length };
+      threadSearch.attempts.push(attempt);
+      const delivered = respond(found ? { success: true, agentNow, recent } : { success: false });
+      if (!delivered) attempt.error = "response_failed";
+      emit({ type: "action", action: "read", state: found && delivered ? "done" : "failed" });
       return;
     }
     if (message.name === "search_visible_thread") {
@@ -823,7 +827,7 @@ export function createGeminiLiveProtocolSession(
         attempt.error = "response_failed";
         if (!respond({ success: true, matches })) return;
         delete attempt.error;
-        emit({ type: "action", action: "search", state: "done", detail: message.text });
+        emit({ type: "action", action: "search", state: "done" });
       } else {
         attempt.error = "unavailable";
         respond({ success: false });
@@ -896,10 +900,10 @@ export function createGeminiLiveProtocolSession(
         attempt.status = "unconfirmed";
         // oxlint-disable-next-line t3code/no-untranslated-copy -- model-facing tool response
         respond({ success: false, error: "T3 did not confirm delivery to this thread." });
-        emit({ type: "action", action: "send", state: "failed", detail: message.text });
+        emit({ type: "action", action: "send", state: "failed" });
         return;
       }
-      emit({ type: "action", action: "send", state: "done", detail: message.text });
+      emit({ type: "action", action: "send", state: "done" });
       try {
         // A socket rotated meanwhile cannot take the response; the send itself still stands.
         respond({ success: true, status: "accepted_by_thread" });

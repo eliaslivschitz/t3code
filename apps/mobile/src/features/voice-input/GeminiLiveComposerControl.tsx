@@ -1,5 +1,6 @@
 import {
   liveCaptionStatus,
+  liveCaptionStatusText,
   liveProviderNames,
   type LiveCaptionsStore,
 } from "@t3tools/client-runtime/voice-input";
@@ -10,7 +11,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { CameraView } from "expo-camera";
 import { File } from "expo-file-system";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Linking, Pressable, View } from "react-native";
 
@@ -429,32 +430,11 @@ function LiveCaptionsRow(props: {
   readonly provider: string;
 }) {
   const gt = useGT();
+  const resolve = useMessages();
   const { provider } = props;
   const captions = useSyncExternalStore(props.captions.subscribe, props.captions.get);
   const status = liveCaptionStatus(captions);
-  const description = !status
-    ? null
-    : status.kind === "reconnecting"
-      ? gt`Reconnecting…`
-      : status.kind === "sent"
-        ? gt`Sent to the thread`
-        : status.kind === "notSent"
-          ? gt`Not sent to the thread`
-          : status.kind === "stopped"
-            ? gt`Stopped the agent`
-            : status.kind === "notStopped"
-              ? gt`Could not stop the agent`
-              : status.kind === "update"
-                ? gt`Told you about a thread update`
-                : status.kind === "checked"
-                  ? gt`Checked the thread`
-                  : status.kind === "notChecked"
-                    ? gt`Could not read the thread`
-                    : status.kind === "waiting"
-                      ? gt`Agent is waiting: ${{ request: status.request }}`
-                      : status.step
-                        ? gt`Agent is working: ${{ step: status.step }}`
-                        : gt`Agent is working`;
+  const description = liveCaptionStatusText(status, resolve);
   return (
     <View accessibilityLiveRegion="polite" className="min-w-0 gap-0.5 px-4 py-2">
       {description ? (

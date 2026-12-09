@@ -336,6 +336,34 @@ it("resumes a Gemini call on a fresh token after goAway without repeating handle
   expect(events).toContainEqual({ type: "connection", state: "live" });
 });
 
+it("keeps a status answer it could not deliver for the session that resumes and asks again", async () => {
+  const onRecord = vi.fn();
+  const thread = fakeFeed({ ...idle, status: "running", runId: "r" });
+  const { session, socket } = call({
+    threadFeed: thread.feed,
+    mintToken: async () => "second",
+    onRecord,
+  });
+  socket.receive({ sessionResumptionUpdate: { newHandle: "h1", resumable: true } });
+  socket.readyState = 2;
+  socket.receive(toolCall("look", "read_thread"));
+  socket.onclose?.({ code: 1006 });
+  await Promise.resolve();
+  await Promise.resolve();
+  const next = FakeSocket.all[1]!;
+  next.open();
+  next.receive({ setupComplete: {} });
+  next.receive(toolCall("look", "read_thread"));
+  expect(next.json(-1).toolResponse.functionResponses[0]).toMatchObject({
+    id: "look",
+    response: { success: true, agentNow: { status: "running" } },
+  });
+  session.close();
+  expect(onRecord.mock.calls[0]?.[0].threadSearch.attempts).toMatchObject([
+    { matches: 1, error: "response_failed" },
+  ]);
+});
+
 it("ends a dropped call it cannot resume, as a failure", () => {
   const { socket, onClose } = call({ mintToken: async () => "next" });
   socket.onclose?.({ code: 1006 });

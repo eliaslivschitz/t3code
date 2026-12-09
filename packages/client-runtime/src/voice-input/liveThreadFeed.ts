@@ -6,7 +6,7 @@ import type {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import type { Atom, AtomRegistry } from "effect/reactivity";
-import type { ThreadStructureTurnItem } from "../state/models.ts";
+import { terminalRunStatus, type ThreadStructureTurnItem } from "../state/models.ts";
 import { visibleLiveMessage } from "./geminiLiveVisibleThread.ts";
 
 export type LiveThreadProjection = {
@@ -34,7 +34,10 @@ export type LiveThreadState = {
   queued: number;
 };
 
-const TERMINAL = new Set(["completed", "failed", "cancelled", "interrupted", "rolled_back"]);
+/** True while the agent has work in hand, which is when a caller wants to hear how it is going. */
+export function liveThreadBusy(state: LiveThreadState | null) {
+  return state !== null && state.status !== "idle" && !terminalRunStatus(state.status);
+}
 
 export function liveThreadState(
   projection: LiveThreadProjection | null | undefined,
@@ -65,7 +68,7 @@ export function liveThreadState(
     (message) => message.role === "assistant" && !message.streaming && message.runId === latest.id,
   );
   const reply = final ? visibleLiveMessage(final, "open").slice(0, 600) || null : null;
-  const finished = TERMINAL.has(latest.status);
+  const finished = terminalRunStatus(latest.status);
   const started = latest.startedAt ? DateTime.toEpochMillis(latest.startedAt) : NaN;
   const pending = projection.runtimeRequests.filter((request) => request.status === "pending");
   const items = projection.turnItems.filter((item) => item.runId === latest.id);
@@ -141,7 +144,7 @@ export function liveThreadNote(
         next.waitingFor +
         (next.step ? ". Its latest step: " + next.step : ""),
     };
-  if (!next.runId || !TERMINAL.has(next.status)) return null;
+  if (!next.runId || next.status === "idle" || !terminalRunStatus(next.status)) return null;
   if (previous.runId === next.runId && previous.status === next.status) return null;
   return {
     kind: "ended",

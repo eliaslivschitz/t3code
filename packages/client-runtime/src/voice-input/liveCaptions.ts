@@ -1,5 +1,7 @@
+import { mFallback, msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 import type { LiveCallEvent } from "./geminiLive.ts";
-import type { LiveThreadState } from "./liveThreadFeed.ts";
+import { liveThreadBusy, type LiveThreadState } from "./liveThreadFeed.ts";
 
 /** What a call's caption strip shows: the latest line, the latest action and the agent's state. */
 export type LiveCaptions = {
@@ -64,14 +66,6 @@ export function createLiveCaptionsStore(): LiveCaptionsStore {
   };
 }
 
-/** True while the agent has work in hand, which is when a caller wants to hear how it is going. */
-export function liveThreadBusy(state: LiveThreadState | null) {
-  return (
-    state !== null &&
-    ["preparing", "queued", "starting", "running", "waiting"].includes(state.status)
-  );
-}
-
 /** The one status a caption strip shows, so web and mobile word the same moments. */
 export type LiveCaptionStatus =
   | { kind: "reconnecting" }
@@ -103,4 +97,35 @@ export function liveCaptionStatus(captions: LiveCaptions): LiveCaptionStatus | n
   }
   if (thread?.waitingFor) return { kind: "waiting", request: thread.waitingFor };
   return liveThreadBusy(thread) ? { kind: "working", step: thread?.step ?? null } : null;
+}
+
+export function liveCaptionStatusText(
+  status: LiveCaptionStatus | null,
+  resolve: M = mFallback,
+): string | null {
+  if (!status) return null;
+  switch (status.kind) {
+    case "reconnecting":
+      return resolve(msg`Reconnecting…`);
+    case "sent":
+      return resolve(msg`Sent to the thread`);
+    case "notSent":
+      return resolve(msg`Not sent to the thread`);
+    case "stopped":
+      return resolve(msg`Stopped the agent`);
+    case "notStopped":
+      return resolve(msg`Could not stop the agent`);
+    case "update":
+      return resolve(msg`Told you about a thread update`);
+    case "checked":
+      return resolve(msg`Checked the thread`);
+    case "notChecked":
+      return resolve(msg`Could not read the thread`);
+    case "waiting":
+      return resolve(msg`Agent is waiting: ${{ request: status.request }}`);
+    case "working":
+      return status.step
+        ? resolve(msg`Agent is working: ${{ step: status.step }}`)
+        : resolve(msg`Agent is working`);
+  }
 }
