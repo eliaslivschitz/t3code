@@ -1495,7 +1495,6 @@
     background: var(--pd-hover);
     color: var(--foreground, CanvasText);
     font-weight: 600;
-    box-shadow: inset 2px 0 0 var(--foreground, CanvasText);
   }
   .pd-topic-nav .pd-chip b {
     color: var(--pd-muted);

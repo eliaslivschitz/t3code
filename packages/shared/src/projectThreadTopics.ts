@@ -242,7 +242,7 @@ export function orderTopicGroups<T>(
 export const PROJECT_THREAD_ROW_BUDGET = 40;
 /** Rows one "Show more" adds to its own topic. */
 export const PROJECT_THREAD_ROW_STEP = 40;
-/** Past either size a project opens only the topics with something to look at. */
+/** Past either size a project opens only topics with unfinished or new threads. */
 const PROJECT_FOLD_AFTER_THREADS = 60;
 export const PROJECT_FOLD_AFTER_TOPICS = 6;
 /** Rows each open topic shows at most before the shared budget goes to the leading topics. */
@@ -411,7 +411,7 @@ export function presentTopicBrowser<T extends ListedThread>(input: {
   const wantsLook = (rows: readonly T[]) =>
     rows.some((thread) => {
       const lane = projectThreadLane(thread, marks?.[thread.threadId]);
-      return lane === "needsYou" || lane === "working" || Date.parse(thread.updatedAt) > visitedAt;
+      return lane !== "done" || Date.parse(thread.updatedAt) > visitedAt;
     });
   const opened = visible.map(([topic, rows]) => ({
     topic,

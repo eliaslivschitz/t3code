@@ -18,6 +18,7 @@ import {
   type TopicExtraRows,
   type TopicSectionToggles,
 } from "./projectThreadTopics.ts";
+import type { ProjectThreadMark } from "./projectThreadLane.ts";
 
 const grouped = (titles: Array<string | { title: string; topic: string }>) => {
   const rows = titles.map((row, index) =>
@@ -240,7 +241,7 @@ const rowsOf = (topic: string, count: number, updatedAt = "2026-01-01T00:00:00.0
 function browse(
   threads: ReturnType<typeof listed>[],
   options: {
-    readonly marks?: Record<string, { state: "input" | "working"; note: null }>;
+    readonly marks?: Record<string, ProjectThreadMark>;
     readonly query?: string;
     readonly toggles?: TopicSectionToggles;
     readonly extraRows?: TopicExtraRows;
@@ -291,16 +292,23 @@ it("caps a small project's rows and lets each topic show its own rest", () => {
   expect(showMoreTopicRows(NO_EXTRA_TOPIC_ROWS, "constructor")).toEqual({ constructor: 40 });
 });
 
-it("opens only the topics with something to look at in a large project", () => {
+it("opens only the topics with unfinished or new threads in a large project", () => {
   const names = ["Alpha", "Beta", "Gamma", "Delta", "Echo", "Foxtrot", "Golf"];
   const threads = names.flatMap((name) => rowsOf(name, 20));
-  const quiet = browse(threads);
+  const settled = Object.fromEntries(
+    threads.map((thread) => [thread.threadId, { state: "settled" as const, note: null }]),
+  );
+  const quiet = browse(threads, { marks: settled });
   expect(quiet.sections.every((section) => !section.open && section.hidden === 0)).toBe(true);
 
   const visited = "2026-03-01T00:00:00.000Z";
   const updated = listed("Golf-new", "Golf new", "2026-04-01T00:00:00.000Z");
   const busy = browse([...threads, updated], {
-    marks: { "Beta-3": { state: "input", note: null }, "Echo-0": { state: "working", note: null } },
+    marks: {
+      ...settled,
+      "Beta-3": { state: "input", note: null },
+      "Echo-0": { state: "working", note: null },
+    },
     lastVisitedAt: visited,
   });
   expect(busy.sections.filter((section) => section.open).map((section) => section.key)).toEqual([
@@ -313,9 +321,17 @@ it("opens only the topics with something to look at in a large project", () => {
 
   // The reader opening a quiet topic gives it rows of its own.
   const alpha = browse(threads, {
+    marks: settled,
     toggles: toggleTopicSection(NO_TOPIC_TOGGLES, null, "Alpha", true),
   });
   expect(limits(alpha).Alpha).toBe(20);
+
+  // An idle open thread is unfinished work, so its topic opens too.
+  const { "Delta-5": _idle, ...allButDelta } = settled;
+  const idle = browse(threads, { marks: allButDelta });
+  expect(idle.sections.filter((section) => section.open).map((section) => section.key)).toEqual([
+    "Delta",
+  ]);
 });
 
 it("keeps first paint inside the budget when every topic needs a look", () => {
@@ -338,10 +354,13 @@ it("folds past the topic count and opens a collapsed topic for a search hit", ()
     ),
   );
   const index = new Map(threads.map((thread, position) => [thread.threadId, "Topic " + position]));
+  const settled = Object.fromEntries(
+    threads.map((thread) => [thread.threadId, { state: "settled" as const, note: null }]),
+  );
   const view = (query: string, toggles: TopicSectionToggles) =>
     presentTopicBrowser({
       threads,
-      marks: undefined,
+      marks: settled,
       query,
       locale: "en",
       lane: "all",

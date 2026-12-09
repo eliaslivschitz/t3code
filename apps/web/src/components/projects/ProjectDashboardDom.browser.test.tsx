@@ -286,6 +286,12 @@ const quietUsage = {
   estimatedCostUsd: null,
 };
 
+function settledMarks(threads: readonly { readonly threadId: string }[]) {
+  return Object.fromEntries(
+    threads.map((thread) => [thread.threadId, { state: "settled" as const, note: null }]),
+  );
+}
+
 function dashboardThread(
   threadId: string,
   title: string,
@@ -462,7 +468,7 @@ it("opens a collapsed topic when the search matches a thread inside it", async (
       ),
     ),
   ];
-  await using screen = await render(renderDashboard(threads));
+  await using screen = await render(renderDashboard(threads, { marks: settledMarks(threads) }));
   const zebra = screen.getByRole("button", { name: "Zebra" });
   await expect.element(zebra).toHaveAttribute("aria-expanded", "false");
   await expect.element(screen.getByRole("link", { name: "Zebra unique" })).not.toBeInTheDocument();
@@ -514,7 +520,7 @@ it("gives every open topic its own Show more instead of feeding the first topic"
   expect(topicRows("Beta")).toBe(0);
 });
 
-it("opens only the topics that need a look in a large project", async () => {
+it("opens only the topics with unfinished or new threads in a large project", async () => {
   const names = ["Alpha", "Beta", "Gamma", "Delta", "Echo", "Foxtrot", "Golf"];
   const threads = names.flatMap((topic) =>
     Array.from({ length: 12 }, (_, at) =>
@@ -524,7 +530,7 @@ it("opens only the topics that need a look in a large project", async () => {
   threads.push(dashboardThread("Golf-new", "Golf new", "2026-04-01T00:00:00.000Z", "Golf"));
   await using screen = await render(
     renderDashboard(threads, {
-      marks: { "Beta-3": { state: "input", note: null } },
+      marks: { ...settledMarks(threads), "Beta-3": { state: "input", note: null } },
       lastVisitedAt: "2026-03-01T00:00:00.000Z",
     }),
   );
