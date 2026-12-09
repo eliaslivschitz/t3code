@@ -5,6 +5,10 @@ import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
 import { createHexPcmRecorder, type HexPcmRecorderHandle } from "../../native/hexPcmRecorder";
 import { HexLiveMobileSession, type HexLiveMobileTarget } from "./hexLiveMobileSession";
 
+vi.mock("expo", () => ({
+  requireNativeModule: () => ({}),
+  requireOptionalNativeModule: () => null,
+}));
 vi.mock("../../native/hexPcmRecorder", () => ({ createHexPcmRecorder: vi.fn() }));
 const { requestStreamUrl } = vi.hoisted(() => ({
   requestStreamUrl: vi.fn(async () => "ws://example.test/voice"),

@@ -4,6 +4,10 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
 import type { HexLiveMobileRoute } from "./hexLiveMobileSession";
 
+vi.mock("expo", () => ({
+  requireNativeModule: () => ({}),
+  requireOptionalNativeModule: () => null,
+}));
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
   AppState: { addEventListener: () => ({ remove() {} }) },
@@ -22,6 +26,7 @@ vi.mock("expo-keep-awake", () => ({
 vi.mock("expo-audio", () => ({
   AudioModule: {},
   RecordingPresets: { HIGH_QUALITY: { ios: {}, android: {} } },
+  getRecordingPermissionsAsync: async () => ({ granted: true, canAskAgain: true }),
   requestRecordingPermissionsAsync: async () => ({ granted: true }),
   setAudioModeAsync: vi.fn(async () => {}),
   setIsAudioActiveAsync: async () => {},
