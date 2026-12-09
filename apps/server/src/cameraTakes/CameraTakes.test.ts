@@ -93,13 +93,12 @@ describe("CameraTakes", () => {
         ),
       );
       expect(new Uint8Array(NodeFS.readFileSync(path))).toEqual(bytes);
-      expect(NodeFS.existsSync(`${path}.t3take.json`)).toBe(true);
+      const sidecar = JSON.parse(NodeFS.readFileSync(`${path}.t3take.json`, "utf8"));
+      expect(sidecar).toMatchObject({ takeId: "take-0001-abcd" });
+      expect(sidecar.capture.audioDevice).toBe("DJI Mic Mini");
 
       const again = yield* cameraTakes.createUploadUrl(input());
       expect(again).toMatchObject({ complete: true, receivedBytes: bytes.byteLength, path });
-      const listed = yield* cameraTakes.list({ projectId: ProjectId.make("project-1") });
-      expect(listed.takes.map((take) => take.takeId)).toEqual(["take-0001-abcd"]);
-      expect(listed.takes[0]?.capture.audioDevice).toBe("DJI Mic Mini");
     }).pipe(Effect.provide(layerTest)),
   );
 
