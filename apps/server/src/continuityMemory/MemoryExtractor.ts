@@ -40,6 +40,7 @@ export class MemoryExtractionError extends Schema.TaggedError<MemoryExtractionEr
   "MemoryExtractionError",
   {
     message: Schema.String,
+    model: Schema.optional(Schema.String),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}
@@ -52,14 +53,11 @@ export interface MemoryExtractorInput {
 
 export interface MemoryExtractionResult {
   readonly ops: ReadonlyArray<ExtractedMemoryOperation>;
-  readonly model?: string | null | undefined;
+  readonly model: string | null;
 }
 
 export interface MemoryExtractorShape {
   readonly extract: (
-    input: MemoryExtractorInput,
-  ) => Effect.Effect<ReadonlyArray<ExtractedMemoryOperation>, MemoryExtractionError>;
-  readonly extractWithMeta?: (
     input: MemoryExtractorInput,
   ) => Effect.Effect<MemoryExtractionResult, MemoryExtractionError>;
 }
@@ -68,9 +66,34 @@ export class MemoryExtractor extends Context.Service<MemoryExtractor, MemoryExtr
   "t3/continuityMemory/MemoryExtractor",
 ) {}
 
-const LIGHTWEIGHT_MODEL_RE =
-  /(flash[-_]?lite|haiku|luna|mini|nano|flash|spark|small|lite|fast|composer-2\.5|big-pickle)/i;
-const HEAVY_MODEL_RE = /(opus|ultra|max|pro|sonnet|terra|astra|sol|swe-2-high)/i;
+const HEAVY_MODEL_RE =
+  /(?<![a-z])(?:opus|ultra|max|pro|sonnet|terra|astra|sol|swe-2-high)(?![a-z])/i;
+const SIMPLICITY_TIERS: ReadonlyArray<{
+  readonly score: number;
+  readonly match: (slug: string, driverDefault: string | undefined) => boolean;
+}> = [
+  {
+    score: 100,
+    match: (slug) => /(?<![a-z])(?:flash[-_]?lite|haiku|nano|mini)(?![a-z])/i.test(slug),
+  },
+  {
+    score: 90,
+    match: (slug) =>
+      /(?<![a-z])(?:luna|flash|spark|lite|small|big-pickle|composer-2\.5)(?![a-z])/i.test(slug),
+  },
+  {
+    score: 80,
+    match: (slug, driverDefault) => driverDefault !== undefined && slug === driverDefault,
+  },
+  {
+    score: 75,
+    match: (slug) => /(?<![a-z])fast(?![a-z])/i.test(slug) && !HEAVY_MODEL_RE.test(slug),
+  },
+  {
+    score: 50,
+    match: (slug) => !HEAVY_MODEL_RE.test(slug),
+  },
+];
 const UNKNOWN_QUOTA_SCORE = 50;
 const MAX_FAILOVER_ATTEMPTS = 3;
 const EXTRACTION_FAILURE_PENALTY_MS = 5 * 60_000;
@@ -102,14 +125,8 @@ export const formatTextGenerationErrorDetail = (error: {
   return detail;
 };
 
-const scoreModelSimplicity = (slug: string, driverDefault: string | undefined): number => {
-  if (/flash[-_]?lite|haiku|nano|mini/i.test(slug)) return 100;
-  if (/luna|flash|spark|lite|small|big-pickle|composer-2\.5/i.test(slug)) return 90;
-  if (driverDefault !== undefined && slug === driverDefault) return 80;
-  if (LIGHTWEIGHT_MODEL_RE.test(slug) && !HEAVY_MODEL_RE.test(slug)) return 75;
-  if (!HEAVY_MODEL_RE.test(slug)) return 50;
-  return 20;
-};
+const scoreModelSimplicity = (slug: string, driverDefault: string | undefined): number =>
+  SIMPLICITY_TIERS.find((tier) => tier.match(slug, driverDefault))?.score ?? 20;
 
 export const pickSimplestModelForProvider = (provider: ServerProvider): string | null => {
   const driverDefault = DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[provider.driver];
@@ -366,81 +383,83 @@ export const layer: Layer.Layer<MemoryExtractor> = Layer.effect(
       return [] as ReadonlyArray<ExtractedMemoryOperation>;
     });
 
-    const extractWithMeta: NonNullable<MemoryExtractorShape["extractWithMeta"]> = Effect.fn(
-      "MemoryExtractor.extract",
-    )(function* (input) {
-      if (Option.isNone(serverSettings)) return { ops: [], model: null };
-      const settings = yield* serverSettings.value.getSettings.pipe(
-        Effect.mapError(
-          (cause) =>
-            new MemoryExtractionError({
-              message: "Could not read settings for memory extraction.",
-              cause,
-            }),
-        ),
-      );
-      const snapshots: ReadonlyArray<ServerProvider> = Option.isSome(providerRegistry)
-        ? yield* providerRegistry.value.listInstances.pipe(
-            Effect.flatMap((instances) =>
-              Effect.forEach(instances, (instance) => instance.snapshot.getSnapshot),
-            ),
-            Effect.orElseSucceed(() => []),
-          )
-        : [];
-      const now = DateTime.toEpochMillis(yield* DateTime.now);
-      const failureMap = yield* Ref.get(recentFailureUntilRef);
-      const recentlyFailedKeys = new Set<string>();
-      for (const [key, until] of failureMap) {
-        if (until > now) recentlyFailedKeys.add(key);
-      }
-      const ranked = rankExtractionModelCandidates({
-        settings,
-        providers: snapshots,
-        now,
-        recentlyFailedKeys,
-      });
-      const prompt = buildMemoryExtractionPrompt(input);
+    const extract: MemoryExtractorShape["extract"] = Effect.fn("MemoryExtractor.extract")(
+      function* (input) {
+        if (Option.isNone(serverSettings)) return { ops: [], model: null };
+        const settings = yield* serverSettings.value.getSettings.pipe(
+          Effect.mapError(
+            (cause) =>
+              new MemoryExtractionError({
+                message: "Could not read settings for memory extraction.",
+                cause,
+              }),
+          ),
+        );
+        const snapshots: ReadonlyArray<ServerProvider> = Option.isSome(providerRegistry)
+          ? yield* providerRegistry.value.listInstances.pipe(
+              Effect.flatMap((instances) =>
+                Effect.forEach(instances, (instance) => instance.snapshot.getSnapshot),
+              ),
+              Effect.orElseSucceed(() => []),
+            )
+          : [];
+        const now = DateTime.toEpochMillis(yield* DateTime.now);
+        const failureMap = yield* Ref.get(recentFailureUntilRef);
+        const recentlyFailedKeys = new Set<string>();
+        for (const [key, until] of failureMap) {
+          if (until > now) recentlyFailedKeys.add(key);
+        }
+        const ranked = rankExtractionModelCandidates({
+          settings,
+          providers: snapshots,
+          now,
+          recentlyFailedKeys,
+        });
+        const prompt = buildMemoryExtractionPrompt(input);
 
-      let lastError: MemoryExtractionError | null = null;
-      const attempts = ranked.slice(0, MAX_FAILOVER_ATTEMPTS);
-      for (const selection of attempts) {
-        const selectionKey = `${selection.instanceId}:${selection.model}`;
-        const outcome = yield* runWithSelection(selection, prompt, input.cwd).pipe(Effect.result);
-        if (outcome._tag === "Success") {
+        let lastError: MemoryExtractionError | null = null;
+        const attempts = ranked.slice(0, MAX_FAILOVER_ATTEMPTS);
+        for (const selection of attempts) {
+          const selectionKey = `${selection.instanceId}:${selection.model}`;
+          const modelLabel = `${selection.instanceId}/${selection.model}`;
+          const outcome = yield* runWithSelection(selection, prompt, input.cwd).pipe(Effect.result);
+          if (outcome._tag === "Success") {
+            yield* Ref.update(recentFailureUntilRef, (prev) => {
+              if (!prev.has(selectionKey)) return prev;
+              const next = new Map(prev);
+              next.delete(selectionKey);
+              return next;
+            });
+            return {
+              ops: outcome.success,
+              model: modelLabel,
+            };
+          }
+          lastError = new MemoryExtractionError({
+            message: outcome.failure.message,
+            model: modelLabel,
+            cause: outcome.failure.cause ?? outcome.failure,
+          });
+          const failedAt = DateTime.toEpochMillis(yield* DateTime.now);
           yield* Ref.update(recentFailureUntilRef, (prev) => {
-            if (!prev.has(selectionKey)) return prev;
             const next = new Map(prev);
-            next.delete(selectionKey);
+            next.set(selectionKey, failedAt + EXTRACTION_FAILURE_PENALTY_MS);
             return next;
           });
-          return {
-            ops: outcome.success,
-            model: `${selection.instanceId}/${selection.model}`,
-          };
+          yield* Effect.logWarning("MemoryExtractor candidate failed", {
+            model: modelLabel,
+            detail: outcome.failure.message,
+          });
         }
-        lastError = outcome.failure;
-        const failedAt = DateTime.toEpochMillis(yield* DateTime.now);
-        yield* Ref.update(recentFailureUntilRef, (prev) => {
-          const next = new Map(prev);
-          next.set(selectionKey, failedAt + EXTRACTION_FAILURE_PENALTY_MS);
-          return next;
-        });
-        yield* Effect.logWarning("MemoryExtractor candidate failed", {
-          model: `${selection.instanceId}/${selection.model}`,
-          detail: outcome.failure.message,
-        });
-      }
 
-      if (lastError !== null) {
-        return yield* lastError;
-      }
-      return { ops: [], model: null };
-    });
+        if (lastError !== null) {
+          return yield* lastError;
+        }
+        return { ops: [], model: null };
+      },
+    );
 
-    const extract: MemoryExtractorShape["extract"] = (input) =>
-      Effect.map(extractWithMeta(input), (res) => res.ops);
-
-    return MemoryExtractor.of({ extract, extractWithMeta });
+    return MemoryExtractor.of({ extract });
   }),
 );
 

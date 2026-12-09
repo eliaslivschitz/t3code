@@ -1,6 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { buildEnvironmentMcpServerAvailabilityPatch } from "@t3tools/client-runtime/mcp-servers";
+import {
+  buildEnvironmentMcpServerAvailabilityPatch,
+  resolveMcpServerSettingsLink,
+} from "@t3tools/client-runtime/mcp-servers";
 import {
   AuthProvidersManageScope,
   isManagedSettingPath,
@@ -8,6 +11,7 @@ import {
   type EnvironmentId,
   type McpServerAvailabilityMode,
 } from "@t3tools/contracts";
+import { isLoopbackHost } from "@t3tools/shared/preview";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
@@ -15,6 +19,7 @@ import { View } from "react-native";
 import { AppText } from "../../components/ui/AppText";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
@@ -23,6 +28,15 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 
 type Service = "lobu" | "honcho";
+
+function isLoopbackUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return isLoopbackHost(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
 
 export function SettingsMemoryService({
   route,
@@ -62,12 +76,15 @@ export function SettingsMemoryService({
     }
   };
 
-  const local =
-    entry?.transport.type === "stdio" &&
-    entry.transport.args.some((arg) =>
-      arg.replaceAll("\\", "/").endsWith("/local-memory/start.mjs"),
-    ) &&
-    entry.transport.args.includes(service);
+  const settingsLink = entry ? resolveMcpServerSettingsLink(service, entry) : null;
+
+  function openSettingsUrl(url: string) {
+    if (isLoopbackUrl(url)) {
+      navigation.navigate("ThreadLocalPreview", { environmentId, url });
+      return;
+    }
+    void tryOpenExternalUrl(url);
+  }
 
   const availabilityOptions: ReadonlyArray<{
     readonly mode: McpServerAvailabilityMode;
@@ -160,19 +177,12 @@ export function SettingsMemoryService({
                 />
               </SettingsSection>
             ) : null}
-            {local ? (
+            {settingsLink !== null ? (
               <SettingsSection title={gt`Open in browser`}>
                 <ListActionRow
-                  label={service === "lobu" ? gt`Lobu` : gt`Honcho API · Swagger UI`}
-                  onPress={() =>
-                    navigation.navigate("ThreadLocalPreview", {
-                      environmentId,
-                      url:
-                        service === "lobu"
-                          ? "http://localhost:8787/"
-                          : "http://localhost:38940/docs",
-                    })
-                  }
+                  label={settingsLink.label ?? gt`Open in browser`}
+                  description={settingsLink.url}
+                  onPress={() => openSettingsUrl(settingsLink.url)}
                 />
               </SettingsSection>
             ) : null}

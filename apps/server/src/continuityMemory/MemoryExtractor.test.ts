@@ -86,6 +86,20 @@ describe("MemoryExtractor quota-aware model selection", () => {
     expect(pickSimplestModelForProvider(codex)).toBe("gpt-6-luna");
     expect(pickSimplestModelForProvider(cursor)).toBe("composer-2.5");
     expect(pickSimplestModelForProvider(antigravity)).toBe("gemini-4-flash-lite");
+
+    const gemini = makeProvider({
+      id: "gemini",
+      driver: "antigravity",
+      models: ["gemini-3.1-pro", "gemini-3.8-flash"],
+    });
+    expect(pickSimplestModelForProvider(gemini)).toBe("gemini-3.8-flash");
+
+    const minimax = makeProvider({
+      id: "minimax",
+      driver: "opencode",
+      models: ["minimax-m2", "minimax-m2-fast"],
+    });
+    expect(pickSimplestModelForProvider(minimax)).toBe("minimax-m2-fast");
   });
 
   it("ranks all ready providers by most available free usage and skips exhausted providers", () => {
