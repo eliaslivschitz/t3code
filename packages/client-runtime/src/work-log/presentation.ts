@@ -823,11 +823,6 @@ function summaryActionPriority(action: ToolGroupAction | T3McpToolSummaryAction)
     case "project-delete":
     case "project-clone":
     case "environment-update":
-    case "work-item-create":
-    case "work-item-complete":
-    case "work-item-cancel":
-    case "work-item-update":
-    case "work-item-submit":
     case "theme-set":
     case "attachment-prepare":
     case "attachment-discard":

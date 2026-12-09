@@ -244,10 +244,10 @@ it("records no release when the diff does not touch Android", () => {
   ).toEqual({ kind: "none", reason: "no-android-surface" });
 });
 
-it("classifies packages/work-items-dom changes as Android bundle updates", () => {
+it("classifies packages/project-dashboard-dom changes as Android bundle updates", () => {
   const collected = collectPersonalAndroidRelease({
     plus: {
-      paths: ["packages/work-items-dom/src/WorkItemsDom.tsx"],
+      paths: ["packages/project-dashboard-dom/src/ProjectDashboardDom.tsx"],
       receipt: receipt.plus,
       candidate: {
         runtime: receipt.plus.runtime,
@@ -255,7 +255,7 @@ it("classifies packages/work-items-dom changes as Android bundle updates", () =>
       },
     },
     lite: {
-      paths: ["packages/work-items-dom/src/WorkItemsDom.tsx"],
+      paths: ["packages/project-dashboard-dom/src/ProjectDashboardDom.tsx"],
       receipt: receipt.lite,
       candidate: {
         runtime: receipt.lite.runtime,
@@ -267,7 +267,7 @@ it("classifies packages/work-items-dom changes as Android bundle updates", () =>
   if (collected.kind !== "release") return;
   expect(collected.surfaces.plus).toEqual({
     native: [],
-    bundle: ["packages/work-items-dom/src/WorkItemsDom.tsx"],
+    bundle: ["packages/project-dashboard-dom/src/ProjectDashboardDom.tsx"],
     unclassified: [],
   });
 });

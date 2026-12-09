@@ -36,13 +36,12 @@ describe("thread details items", () => {
     expect(setThreadDetailsItem(hidden, servers, true)).toEqual({});
   });
 
-  it("hides Git actions by default and shows thread Tasks by default", () => {
+  it("shows Git actions by default", () => {
     const visibility = resolveThreadDetailsVisibility({
       threadDetailsItems: {},
       threadDetailsUsageEnabled: false,
     });
-    expect(visibility.gitActions).toBe(false);
-    expect(visibility.workItems).toBe(true);
+    expect(visibility.gitActions).toBe(true);
   });
 
   it("orders blocks from the saved list, keeping unknown ids out and missing ones near their default neighbor", () => {
@@ -62,7 +61,6 @@ describe("thread details items", () => {
       "branch",
       "git",
       "repositories",
-      "workItems",
       "servers",
       "automations",
     ]);

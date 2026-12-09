@@ -13,7 +13,6 @@ describe("workspace apps menu", () => {
     expect(
       buildWorkspaceAppEntries({ labels, selectedTab: "whatsapp", settingsOpen: false }),
     ).toEqual([
-      { id: "tasks", title: "Tasks", icon: "checklist", selected: false },
       { id: "whatsapp", title: "WhatsApp", icon: "whatsapp", selected: true },
       { id: "projects", title: "Projects", icon: "folder", selected: false },
       { id: "usage", title: "Usage limits", icon: "chart.bar.xaxis", selected: false },
@@ -22,25 +21,14 @@ describe("workspace apps menu", () => {
     expect(
       buildWorkspaceAppEntries({ labels, selectedTab: "usage", settingsOpen: false }),
     ).toMatchObject([
-      { id: "tasks", selected: false },
       { id: "whatsapp", selected: false },
       { id: "projects", selected: false },
       { id: "usage", selected: true },
     ]);
 
     expect(
-      buildWorkspaceAppEntries({ labels, selectedTab: "tasks", settingsOpen: false }),
-    ).toMatchObject([
-      { id: "tasks", selected: true },
-      { id: "whatsapp", selected: false },
-      { id: "projects", selected: false },
-      { id: "usage", selected: false },
-    ]);
-
-    expect(
       buildWorkspaceAppEntries({ labels, selectedTab: "whatsapp", settingsOpen: true }),
     ).toMatchObject([
-      { id: "tasks", selected: false },
       { id: "whatsapp", selected: false },
       { id: "projects", selected: false },
       { id: "usage", selected: false },
@@ -52,7 +40,6 @@ describe("workspace apps menu", () => {
     expect(
       buildWorkspaceAppMenuActions({ labels, selectedTab: "threads", settingsOpen: false }),
     ).toEqual([
-      { id: "tasks", title: "Tasks", image: "checklist", state: "off" },
       { id: "whatsapp", title: "WhatsApp", image: "whatsapp", state: "off" },
       { id: "projects", title: "Projects", image: "folder", state: "off" },
       { id: "usage", title: "Usage limits", image: "chart.bar.xaxis", state: "off" },
@@ -66,12 +53,11 @@ describe("workspace apps menu", () => {
         nativeIosMenu: true,
       }),
     ).toEqual([
-      { id: "tasks", title: "Tasks", image: "checklist", state: "off" },
       { id: "whatsapp", title: "WhatsApp", image: "bubble.left.and.bubble.right", state: "off" },
       { id: "projects", title: "Projects", image: "folder", state: "off" },
       { id: "usage", title: "Usage limits", image: "chart.bar.xaxis", state: "on" },
     ]);
-    expect(isWorkspaceAppId("tasks")).toBe(true);
+    expect(isWorkspaceAppId("tasks")).toBe(false);
     expect(isWorkspaceAppId("whatsapp")).toBe(true);
     expect(isWorkspaceAppId("projects")).toBe(true);
     expect(isWorkspaceAppId("usage")).toBe(true);

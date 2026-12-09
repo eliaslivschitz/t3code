@@ -52,15 +52,6 @@ describe("resolveT3McpToolDefinition", () => {
     expect(resolveT3McpToolDefinition("preview_act", { action: "unknown" })?.labels[2]).toBe(
       "Used",
     );
-    expect(resolveT3McpToolDefinition("t3_work_items", { action: "list" })?.displayName).toBe(
-      "List tasks",
-    );
-    expect(resolveT3McpToolDefinition("t3_work_items", { action: "create" })?.displayName).toBe(
-      "Create a task",
-    );
-    expect(resolveT3McpToolDefinition("t3_work_items", { action: "update" })?.displayName).toBe(
-      "Update a task",
-    );
   });
 });
 
@@ -78,23 +69,5 @@ describe("resolveT3McpSummaryAction", () => {
       "schedule-update",
     );
     expect(resolveT3McpSummaryAction("delegate_task", { task: "x" })).toBe("delegate");
-    expect(resolveT3McpSummaryAction("mcp__t3-code__t3_work_items", { action: "list" })).toBe(
-      "work-item-read",
-    );
-    expect(resolveT3McpSummaryAction("mcp__t3-code__t3_work_items", { action: "read" })).toBe(
-      "work-item-read",
-    );
-    expect(resolveT3McpSummaryAction("t3_work_items", { action: "create" })).toBe(
-      "work-item-create",
-    );
-    expect(resolveT3McpSummaryAction("t3_work_items", { action: "update" })).toBe(
-      "work-item-update",
-    );
-    expect(resolveT3McpSummaryAction("t3_work_items", { action: "update", status: "done" })).toBe(
-      "work-item-complete",
-    );
-    expect(
-      resolveT3McpSummaryAction("t3_work_items", { action: "update", status: "canceled" }),
-    ).toBe("work-item-cancel");
   });
 });

@@ -32,9 +32,6 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   OrchestrationV2DomainEvent,
-  WorkItemId,
-  WorkItemNotFoundError,
-  WorkItemSummary,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -90,7 +87,6 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderTurnStart from "./ProviderTurnStartService.ts";
-import { threadTaskInstructions } from "./threadTaskInstructions.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
@@ -509,8 +505,6 @@ function makeLocalCommandHarness(input: {
   readonly failReadsAfterRunning?: boolean;
   readonly missingProviderSession?: boolean;
   readonly recoveryReadFailure?: string;
-  /** The thread's open tasks, or a failed read of them. */
-  readonly openTasks?: ReadonlyArray<WorkItemSummary> | "fail" | "defect";
   readonly previousTurn?: {
     readonly runStatus: "failed" | "completed" | "interrupted";
     readonly turnStatus: "running" | "completed" | "interrupted";
@@ -1455,14 +1449,6 @@ function makeLocalCommandHarness(input: {
         }),
         Layer.mock(RuntimePolicy.RuntimePolicyV2)({
           resolve: resolveRuntimePolicy,
-        }),
-        Layer.succeed(ProviderTurnStart.ThreadOpenTasks, {
-          list: () =>
-            input.openTasks === "fail"
-              ? Effect.fail(new WorkItemNotFoundError({ id: WorkItemId.make("item:gone") }))
-              : input.openTasks === "defect"
-                ? Effect.die(new Error("task read crashed"))
-                : Effect.succeed(input.openTasks ?? []),
         }),
       ),
     ),
@@ -2495,61 +2481,6 @@ effectIt.effect("sends new steering text when restarting a manual continuation",
     yield* harness.start;
     expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe("New steering instruction");
     expect(harness.startRootRun.mock.calls[0]?.[0].resume).toBe(false);
-  }),
-);
-
-const openTask = Schema.decodeSync(WorkItemSummary)({
-  id: "item:login",
-  title: "Fix the login redirect",
-  status: "in_progress",
-  home: { _tag: "thread", threadId: "thread-native-account-command" },
-  resolvedProjectId: null,
-  parentId: null,
-  sortKey: "a0",
-  origin: { createdBy: "user", creationSource: "web", threadId: null },
-  children: { total: 0, closed: 0 },
-  revision: 1,
-  createdAt: "2026-09-04T11:00:00.000Z",
-  updatedAt: "2026-09-04T11:00:00.000Z",
-  completedAt: null,
-});
-
-effectIt.effect("lists the thread's open tasks after the user's words, for the provider only", () =>
-  Effect.gen(function* () {
-    // A delivered side chat only gives the harness a session that starts turns.
-    const harness = makeLocalCommandHarness({
-      text: "Fix the bug",
-      openTasks: [openTask],
-      sideChat: { contextRun: "delivered" },
-    });
-    yield* harness.start;
-    expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe(
-      `Fix the bug\n\n${threadTaskInstructions([openTask])}`,
-    );
-    expect(threadTaskInstructions([openTask])).toContain(
-      "- [in_progress] Fix the login redirect (id: item:login)",
-    );
-    expect(harness.projection().messages.find((message) => message.role === "user")?.text).toBe(
-      "Fix the bug",
-    );
-  }),
-);
-
-effectIt.effect.each([
-  { name: "no open tasks", text: "Fix the bug", openTasks: [] },
-  { name: "a failed task read", text: "Fix the bug", openTasks: "fail" },
-  { name: "a crashed task read", text: "Fix the bug", openTasks: "defect" },
-  { name: "a slash command", text: "/review", openTasks: [openTask] },
-] as const)("sends the text alone with $name", ({ text, openTasks }) =>
-  Effect.gen(function* () {
-    const harness = makeLocalCommandHarness({
-      text,
-      openTasks,
-      sideChat: { contextRun: "delivered" },
-    });
-    harness.tryHandlePromptCommand.mockReturnValue(Effect.succeed(false));
-    yield* harness.start;
-    expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe(text);
   }),
 );
 

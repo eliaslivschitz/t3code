@@ -104,31 +104,6 @@ describe("orchestration V2 wire projection", () => {
     expect(item.output.data).toBe("private-image-data");
   });
 
-  it("keeps bounded t3_work_items item identity and title through wire projection while dropping notes", () => {
-    const item = {
-      ...base,
-      toolName: "mcp__t3-code__t3_work_items",
-      input: { action: "update", id: "wi:login-loop", status: "done" },
-      output: {
-        structuredContent: {
-          item: {
-            id: "wi:login-loop",
-            title: "Fix login redirect loop",
-            status: "done",
-            notes: "N".repeat(25_000),
-          },
-        },
-      },
-    } satisfies OrchestrationV2TurnItem;
-    const projected = projectTurnItemForWire(item);
-    expect(projected).toMatchObject({
-      output: {
-        item: { id: "wi:login-loop", title: "Fix login redirect loop", status: "done" },
-      },
-    });
-    expect(JSON.stringify(projected)).not.toContain("NNNNNNNN");
-  });
-
   it("keeps transcript bodies out of shell rows", () => {
     const now = DateTime.makeUnsafe("2026-08-13T00:00:00.000Z");
     const threadId = ThreadId.make("thread-shell-budget");

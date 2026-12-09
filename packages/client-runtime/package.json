@@ -714,14 +714,6 @@
     "./state/top-git": {
       "types": "./src/state/topGit.ts",
       "default": "./src/state/topGit.ts"
-    },
-    "./state/work-items": {
-      "types": "./src/state/workItems.ts",
-      "default": "./src/state/workItems.ts"
-    },
-    "./state/work-item-tree": {
-      "types": "./src/state/workItemTree.ts",
-      "default": "./src/state/workItemTree.ts"
     }
   },
   "scripts": {

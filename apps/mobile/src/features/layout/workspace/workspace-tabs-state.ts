@@ -13,12 +13,7 @@ export type WorkspaceSearchMode = "resting" | "active" | "expanded";
 /** Settings, Chats, pull requests and issues pair a list with a detail column; the others are one page. */
 export function workspaceUsesColumns(tab: WorkspaceTab, settingsOpen = false) {
   return (
-    settingsOpen ||
-    (tab !== "tasks" &&
-      tab !== "usage" &&
-      tab !== "workflows" &&
-      tab !== "whatsapp" &&
-      tab !== "apps")
+    settingsOpen || (tab !== "usage" && tab !== "workflows" && tab !== "whatsapp" && tab !== "apps")
   );
 }
 
@@ -63,7 +58,6 @@ export function initialWorkspaceTabsState(
     whatsAppConversationOpen: false,
     tabs: {
       threads: emptyTab(),
-      tasks: emptyTab(),
       pullRequests: emptyTab(),
       issues: emptyTab(),
       workflows: emptyTab(),
@@ -101,14 +95,7 @@ export function workspaceTabsReducer(
           selectionRevision: state.selectionRevision + 1,
         };
   const tab = action.tab ?? state.selectedTab;
-  if (
-    tab === "tasks" ||
-    tab === "usage" ||
-    tab === "workflows" ||
-    tab === "whatsapp" ||
-    tab === "apps"
-  )
-    return state;
+  if (tab === "usage" || tab === "workflows" || tab === "whatsapp" || tab === "apps") return state;
   const current = state.tabs[tab];
   let next: WorkspaceTabState;
   switch (action.type) {

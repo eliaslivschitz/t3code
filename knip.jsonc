@@ -133,7 +133,6 @@
         "src/features/browser/preview-stream.browser.ts!",
         "src/features/projects/project-dashboard.browser.tsx!",
         "src/features/top-git/thread-graph.browser.tsx!",
-        "src/features/work-items/work-items.browser.tsx!",
       ],
       // Fonts are configured as asset paths; Expo autolinks the native packages.
       "ignoreDependencies": [

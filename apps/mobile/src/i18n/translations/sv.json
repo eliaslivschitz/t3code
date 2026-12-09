@@ -464,22 +464,6 @@
   "a5d0450a81e31cfa": "Klistra in hemligheten",
   "5b9acf8a434c232e": "Sparad säkert och hålls privat",
   "383ec0d25615ca90": ["Använd en 1Password-referens som ", ["example"], "."],
-  "56b95ce64d81b9d6": "Found an existing task",
-  "012eaaed5d4a13ad": ["Found existing task “", ["title"], "”"],
-  "dbba514f107e555f": ["Skapade uppgiften ”", ["title"], "”"],
-  "de243ce7c1d35871": "Completed a task",
-  "8106e3e812cd711f": ["Completed “", ["title"], "”"],
-  "ada0bfa09343dafb": "Task not accepted yet",
-  "5ffa2857f8283fbc": ["“", ["title"], "” not accepted yet"],
-  "b4f79ab648c71299": "Task waiting for your confirmation",
-  "8bb0ee14a0515c3b": ["“", ["title"], "” waiting for your confirmation"],
-  "826fe4b88f935159": "Markerade en uppgift som klar",
-  "e0037a32176ae267": ["Markerade ”", ["title"], "” som klar"],
-  "f23cb0096bf207f6": "Avbröt en uppgift",
-  "af012246ad5f69c7": ["Avbröt uppgiften ”", ["title"], "”"],
-  "ed358fef2aa0015c": "Startade en uppgift",
-  "3173ca8804361b1a": ["Startade uppgiften ”", ["title"], "”"],
-  "6a31aecdf69de2ce": ["Uppdaterade uppgiften ”", ["title"], "”"],
   "449bdf8b5897d197": [
     [
       "count",
@@ -1659,118 +1643,6 @@
       {
         "one": ["Försökte uppdatera miljöinställningar ", ["count"], " gång"],
         "other": ["Försökte uppdatera miljöinställningar ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "8efc3caa814b97e5": "Kontrollerade uppgifter",
-  "f51625c3e5e4908c": "Försökte kontrollera uppgifter",
-  "7d3067619f17638d": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Kontrollerade uppgifter ", ["count"], " gång"],
-        "other": ["Kontrollerade uppgifter ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "57cfd7dfdc3469ab": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte kontrollera uppgifter ", ["count"], " gång"],
-        "other": ["Försökte kontrollera uppgifter ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "0b22b5d69a0ea345": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Skapade ", ["count"], " uppgift"],
-        "other": ["Skapade ", ["count"], " uppgifter"]
-      }
-    ]
-  ],
-  "d10c7b1a2761a58c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte skapa ", ["count"], " uppgift"],
-        "other": ["Försökte skapa ", ["count"], " uppgifter"]
-      }
-    ]
-  ],
-  "f759e9c5b945be79": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Slutförde ", ["count"], " uppgift"],
-        "other": ["Slutförde ", ["count"], " uppgifter"]
-      }
-    ]
-  ],
-  "6326d8da7b929913": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte slutföra ", ["count"], " uppgift"],
-        "other": ["Försökte slutföra ", ["count"], " uppgifter"]
-      }
-    ]
-  ],
-  "05d901f1f4bf9d9b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Avbröt ", ["count"], " uppgift"],
-        "other": ["Avbröt ", ["count"], " uppgifter"]
-      }
-    ]
-  ],
-  "216fe49e951fc65a": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Submitted ", ["count"], " task"],
-        "other": ["Submitted ", ["count"], " tasks"]
-      }
-    ]
-  ],
-  "865571c4d1d8a2e2": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tried to submit ", ["count"], " task"],
-        "other": ["Tried to submit ", ["count"], " tasks"]
-      }
-    ]
-  ],
-  "7338a144e8995f20": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Uppdaterade ", ["count"], " uppgift"],
-        "other": ["Uppdaterade ", ["count"], " uppgifter"]
-      }
-    ]
-  ],
-  "3aa73c678b78ea14": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte uppdatera ", ["count"], " uppgift"],
-        "other": ["Försökte uppdatera ", ["count"], " uppgifter"]
       }
     ]
   ],
@@ -5542,90 +5414,6 @@
         "inProgress": "Skickar ett meddelande",
         "other": "Skickar ett meddelande",
         "stopped": "Slutade skicka ett meddelande"
-      }
-    ]
-  ],
-  "0fea0c75c22c650d": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Hanterade uppgifter",
-        "declined": "Avböjde att hantera uppgifter",
-        "failed": "Misslyckades med att hantera uppgifter",
-        "inProgress": "Hanterar uppgifter",
-        "other": "Hanterar uppgifter",
-        "stopped": "Slutade hantera uppgifter"
-      }
-    ]
-  ],
-  "45b6f686693606b8": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Listade uppgifter",
-        "declined": "Avböjde att lista uppgifter",
-        "failed": "Misslyckades med att lista uppgifter",
-        "inProgress": "Listar uppgifter",
-        "other": "Listar uppgifter",
-        "stopped": "Slutade lista uppgifter"
-      }
-    ]
-  ],
-  "db282fec553bbade": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Läste en uppgift",
-        "declined": "Avböjde att läsa en uppgift",
-        "failed": "Misslyckades med att läsa en uppgift",
-        "inProgress": "Läser en uppgift",
-        "other": "Läser en uppgift",
-        "stopped": "Slutade läsa en uppgift"
-      }
-    ]
-  ],
-  "7560159da9ba3999": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Skapade en uppgift",
-        "declined": "Avböjde att skapa en uppgift",
-        "failed": "Misslyckades med att skapa en uppgift",
-        "inProgress": "Skapar en uppgift",
-        "other": "Skapar en uppgift",
-        "stopped": "Slutade skapa en uppgift"
-      }
-    ]
-  ],
-  "18fbd92dad228e15": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Uppdaterade en uppgift",
-        "declined": "Avböjde att uppdatera en uppgift",
-        "failed": "Misslyckades med att uppdatera en uppgift",
-        "inProgress": "Uppdaterar en uppgift",
-        "other": "Uppdaterar en uppgift",
-        "stopped": "Slutade uppdatera en uppgift"
-      }
-    ]
-  ],
-  "789e2c8c1f5cf16a": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Submitted a task",
-        "declined": "Declined to submit a task",
-        "failed": "Failed to submit a task",
-        "inProgress": "Submitting a task",
-        "other": "Submitting a task",
-        "stopped": "Stopped submitting a task"
       }
     ]
   ],
@@ -10272,9 +10060,6 @@
   "4d44420b41a4b6ad": "Besvarar ja/nej-, flervals- och poängfrågor för funktioner i T3 Code. Jev byter till Gemini när kvoten tar slut, om båda nycklarna är angivna.",
   "b6688b7578745197": "Jev (Gemini-reserv)",
   "f81ff09cfd61f32f": "Gemini",
-  "923f23c203c37117": "Tasks",
-  "8cfbaa8e64c027a3": "Marks the tasks a new message is about as in progress, checks agents' \"I finished this\" claims, and catches duplicate tasks. Sends the message and task text to the engine. When off, tasks wait for your confirmation instead.",
-  "5c3810c1aed58aca": "Use for task tracking",
   "0a9da88de55937b9": "API-nycklar",
   "4de7d68e6266afac": "Lagras i den här miljöns hemlighetslager och skickas direkt till Jev eller Gemini.",
   "5d0049730d9679bb": "Jev API-nyckel",

@@ -7,18 +7,13 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
-  type WorkItemFeedEvent,
-  WorkItemOperationError,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -41,7 +36,6 @@ import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as ProjectService from "./ProjectService.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
-import * as WorkItemService from "../workItems/WorkItemService.ts";
 
 const layerEventPersistence = EventSink.layer.pipe(
   Layer.provideMerge(
@@ -57,7 +51,6 @@ const layerServices = Layer.mergeAll(
   ProjectStore.layer,
   IdAllocator.layer,
   ThreadCommandExecutor.layer,
-  WorkItemService.layer,
   Layer.succeed(WorkspacePaths.WorkspacePaths, {
     normalizeWorkspaceRoot: (workspaceRoot) => Effect.succeed(workspaceRoot),
     resolveRelativePathWithinRoot: ({ workspaceRoot, relativePath }) =>
@@ -221,7 +214,6 @@ it.effect("retries a partial project deletion without repeating child events or 
           [firstThreadId, "scheduled-tasks.cleanup"],
           [firstThreadId, "terminal.cleanup"],
           [firstThreadId, "thread-content.purge"],
-          [firstThreadId, "work-items.detach"],
         ],
       );
 
@@ -244,7 +236,7 @@ it.effect("retries a partial project deletion without repeating child events or 
       assert.deepEqual(finalEvents[0], partialEvents[0]);
       assert.equal(finalEvents[2]?.command_id, commandId);
       const finalCleanup = yield* readCleanup;
-      assert.lengthOf(finalCleanup, 10);
+      assert.lengthOf(finalCleanup, 8);
       assert.deepEqual(
         finalCleanup.filter((effect) => effect.thread_id === firstThreadId),
         partialCleanup,
@@ -277,12 +269,6 @@ it.effect("retries a partial project deletion without repeating child events or 
               thread_id: threadId,
               command_id: expectedCommandId,
               effect_type: "thread-content.purge",
-            },
-            {
-              effect_id: `effect:${expectedCommandId}:work-items.detach`,
-              thread_id: threadId,
-              command_id: expectedCommandId,
-              effect_type: "work-items.detach",
             },
           ],
         );
@@ -588,94 +574,6 @@ it.effect.each([
             ? {}
             : { [projectId]: { worktreeCleanup, providerInstances: {} } }),
         });
-      }).pipe(Effect.provide(layerServices));
-    }).pipe(Effect.provide(layerDatabase)),
-);
-
-it.effect("promotes project-homed work items to environment when deleting a project", () =>
-  Effect.gen(function* () {
-    const deletedProjectId = ProjectId.make("project:work-items-delete");
-    const survivingProjectId = ProjectId.make("project:work-items-keep");
-    yield* seedProject(deletedProjectId);
-    yield* seedProject(survivingProjectId);
-
-    yield* Effect.gen(function* () {
-      const projects = yield* ProjectService.make;
-      const workItems = yield* WorkItemService.WorkItemService;
-
-      const { item: detached } = yield* workItems.create({
-        title: "Promoted on project delete",
-        home: { _tag: "project", projectId: deletedProjectId },
-      });
-      const { item: untouched } = yield* workItems.create({
-        title: "Stays on surviving project",
-        home: { _tag: "project", projectId: survivingProjectId },
-      });
-
-      const events = yield* Queue.unbounded<WorkItemFeedEvent>();
-      const subscriber = yield* workItems.subscribe({ scope: { _tag: "all" } }).pipe(
-        Stream.runForEach((event) => Queue.offer(events, event)),
-        Effect.forkScoped,
-      );
-      yield* Queue.take(events); // initial snapshot
-
-      yield* projects.delete({
-        commandId: CommandId.make("command:work-items:project-delete"),
-        projectId: deletedProjectId,
-      });
-
-      const liveEvent = yield* Queue.take(events);
-      assert.strictEqual(liveEvent._tag, "upsert");
-      if (liveEvent._tag === "upsert") {
-        assert.deepStrictEqual(
-          liveEvent.items.map((item) => item.id),
-          [detached.id],
-        );
-      }
-      yield* Fiber.interrupt(subscriber);
-
-      assert.deepStrictEqual((yield* workItems.get({ id: detached.id })).item.home, {
-        _tag: "environment",
-      });
-      assert.deepStrictEqual((yield* workItems.get({ id: untouched.id })).item.home, {
-        _tag: "project",
-        projectId: survivingProjectId,
-      });
-    }).pipe(Effect.scoped, Effect.provide(layerServices));
-  }).pipe(Effect.provide(layerDatabase)),
-);
-
-it.effect(
-  "completes project deletion and clears project settings overrides even when work-item detach fails",
-  () =>
-    Effect.gen(function* () {
-      const projectId = ProjectId.make("project:detach-failure-nonfatal");
-      yield* seedProject(projectId);
-
-      const failingWorkItems = Layer.mock(WorkItemService.WorkItemService)({
-        detachProject: () =>
-          Effect.fail(
-            new WorkItemOperationError({
-              operation: "detach-project",
-              cause: new Error("simulated SQLITE_BUSY"),
-            }),
-          ),
-      });
-
-      yield* Effect.gen(function* () {
-        const serverSettings = yield* ServerSettings.ServerSettingsService;
-        yield* serverSettings.updateSettings({
-          projectSettingsOverrides: {
-            [projectId]: { defaultAutoPull: true },
-          },
-        });
-        const projects = yield* ProjectService.make.pipe(Effect.provide(failingWorkItems));
-        const deleted = yield* projects.delete({
-          commandId: CommandId.make("command:work-items:detach-failure-nonfatal"),
-          projectId,
-        });
-        assert.isNotNull(deleted.deletedAt);
-        assert.deepStrictEqual((yield* serverSettings.getSettings).projectSettingsOverrides, {});
       }).pipe(Effect.provide(layerServices));
     }).pipe(Effect.provide(layerDatabase)),
 );

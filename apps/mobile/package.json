@@ -81,7 +81,6 @@
     "@t3tools/project-dashboard-dom": "workspace:*",
     "@t3tools/shared": "workspace:*",
     "@t3tools/thread-graph-dom": "workspace:*",
-    "@t3tools/work-items-dom": "workspace:*",
     "@tabler/icons-react-native": "^3.44.0",
     "clsx": "^2.1.1",
     "diff": "8.0.3",

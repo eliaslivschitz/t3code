@@ -182,7 +182,6 @@ it.effect("reads a collected reference again once it is invalidated", () =>
           engine: "jev",
           jevKey: source("decision#key"),
           geminiKey: "",
-          taskTracking: true,
         },
         usageLimitSources,
         textGenerators: {},

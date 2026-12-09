@@ -146,8 +146,6 @@ export const DecisionEngineSettings = Schema.Struct({
   engine: DecisionEngineName.pipe(Schema.withDecodingDefault(Effect.succeed("jev" as const))),
   jevKey: SettingsSecretValue.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   geminiKey: SettingsSecretValue.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
-  /** Off keeps task text away from the engine; task features then behave as if no key were set. */
-  taskTracking: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
 });
 export type DecisionEngineSettings = typeof DecisionEngineSettings.Type;
 
@@ -155,14 +153,12 @@ export const DEFAULT_DECISION_ENGINE_SETTINGS: DecisionEngineSettings = {
   engine: "jev",
   jevKey: "",
   geminiKey: "",
-  taskTracking: true,
 };
 
 export const DecisionEngineSettingsPatch = Schema.Struct({
   engine: Schema.optionalKey(DecisionEngineName),
   jevKey: Schema.optionalKey(SettingsSecretValue),
   geminiKey: Schema.optionalKey(SettingsSecretValue),
-  taskTracking: Schema.optionalKey(Schema.Boolean),
 });
 export type DecisionEngineSettingsPatch = typeof DecisionEngineSettingsPatch.Type;
 

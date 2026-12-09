@@ -25,7 +25,7 @@ describe("navigation tab order", () => {
   it("fills missing sections and drops removed placeholders, duplicates, and Settings", () => {
     expect(
       resolveNavigationTabOrder(["usage", "home", "inbox", "settings", "usage", null]),
-    ).toEqual(["usage", "threads", "tasks", "pullRequests", "issues", "apps", "whatsapp"]);
+    ).toEqual(["usage", "threads", "pullRequests", "issues", "apps", "whatsapp"]);
     expect(resolveNavigationTabOrder()).toEqual(NAVIGATION_TAB_ORDER);
   });
 
@@ -48,18 +48,18 @@ describe("navigation tab order", () => {
     }
   });
 
-  it("keeps Threads, Tasks, and Pulls on the default dock and leaves Usage, Apps, and WhatsApp in overflow", () => {
+  it("keeps Threads, Pulls, and Usage on the default dock and leaves Apps and WhatsApp in overflow", () => {
     // Pull requests and issues share a place, so the bar is always given one of them as hidden.
     const absent = ["issues"];
-    expect(visibleNavigationTabs(undefined, absent)).toEqual(["threads", "tasks", "pullRequests"]);
-    expect(overflowNavigationTabs(undefined, absent)).toEqual(["usage", "apps", "whatsapp"]);
+    expect(visibleNavigationTabs(undefined, absent)).toEqual(["threads", "pullRequests", "usage"]);
+    expect(overflowNavigationTabs(undefined, absent)).toEqual(["apps", "whatsapp"]);
     expect(selectedNavigationTab(undefined, "threads", true)).toBe("settings");
     expect(selectedNavigationTab(undefined, "whatsapp", false, absent)).toBe("settings");
-    expect(selectedNavigationTab(undefined, "tasks", false, absent)).toBe("tasks");
-    expect(selectedNavigationTab(undefined, "pullRequests", false, absent, 2)).toBe("settings");
+    expect(selectedNavigationTab(undefined, "pullRequests", false, absent)).toBe("pullRequests");
+    expect(selectedNavigationTab(undefined, "usage", false, absent, 2)).toBe("settings");
   });
 
-  it("appends Tasks, Apps, and WhatsApp after a saved order instead of crowding the dock", () => {
+  it("appends Apps and WhatsApp after a saved order instead of crowding the dock", () => {
     const oldOrder = ["threads", "pullRequests", "issues", "usage"];
     for (const saved of [oldOrder, [...oldOrder, "whatsapp"]]) {
       expect(visibleNavigationTabs(saved, ["issues"])).toEqual([
@@ -73,7 +73,6 @@ describe("navigation tab order", () => {
       "threads",
       "issues",
       "whatsapp",
-      "tasks",
       "pullRequests",
       "apps",
     ]);
@@ -84,7 +83,6 @@ describe("navigation tab order", () => {
     const hidden = toggleNavigationTabVisibility([], "usage");
     expect(enabledNavigationTabs(order, hidden)).toEqual([
       "threads",
-      "tasks",
       "pullRequests",
       "issues",
       "apps",
@@ -98,7 +96,7 @@ describe("navigation tab order", () => {
   });
 
   it("falls back when the selected section is hidden, including when all are hidden", () => {
-    expect(resolveSelectedNavigationTab(undefined, ["threads"], "threads")).toBe("tasks");
+    expect(resolveSelectedNavigationTab(undefined, ["threads"], "threads")).toBe("pullRequests");
     expect(resolveSelectedNavigationTab(undefined, ["threads"], "usage")).toBe("usage");
     expect(
       resolveSelectedNavigationTab(undefined, NAVIGATION_TAB_ORDER, "threads"),

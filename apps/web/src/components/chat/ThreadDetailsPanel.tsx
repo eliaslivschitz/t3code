@@ -31,7 +31,6 @@ import {
   type ThreadDetailsUsageInput,
 } from "./ThreadDetailsUsage";
 import { ThreadDetailsTasks } from "./ThreadDetailsTasks";
-import { ThreadDetailsWorkItems } from "../workItems/ThreadDetailsWorkItems";
 import type { TaskListPlan } from "../../session-logic";
 import { ThreadDetailsItemsMenuItems } from "./ThreadDetailsItemsMenu";
 import {
@@ -288,14 +287,6 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
               showActions={visible.gitActions}
             />
           ) : null,
-          workItems:
-            props.isServerThread && !props.draftId && visible.workItems ? (
-              <ThreadDetailsWorkItems
-                environmentId={props.environmentId}
-                threadId={props.threadId}
-                compact={density !== "full"}
-              />
-            ) : null,
           servers:
             density === "full" && !props.draftId && visible.servers ? (
               <ThreadServersPanel environmentId={props.environmentId} threadId={props.threadId} />

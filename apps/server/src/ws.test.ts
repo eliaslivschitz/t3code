@@ -47,8 +47,6 @@ import {
   type ServerConfig,
   type ServerConfigStreamEvent,
   type ServerProvider,
-  type WorkItemDetail,
-  WorkItemId,
 } from "@t3tools/contracts";
 import { SOCKET_FRAME_PARTS_QUERY_PARAM } from "@t3tools/shared/socketFrameParts";
 import * as Deferred from "effect/Deferred";
@@ -173,7 +171,6 @@ import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
 import * as WorkspaceFolders from "./workspace/WorkspaceFolders.ts";
 import * as LayoutCommandApprovalWrites from "./workspace/LayoutCommandApprovalWrites.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
-import * as WorkItemService from "./workItems/WorkItemService.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
 import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as ProjectFaviconResolver from "./project/ProjectFaviconResolver.ts";
@@ -993,7 +990,6 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(WorkspaceEntries.WorkspaceEntries)({}),
   Layer.mock(WorkspaceFolders.WorkspaceFolders)({}),
   Layer.mock(TaskFolders.TaskFolders)({}),
-  Layer.mock(WorkItemService.WorkItemService)({}),
   Layer.mock(LayoutCommandApprovalWrites.LayoutCommandApprovalWrites)({}),
   Layer.mock(WorkspaceFileSystem.WorkspaceFileSystem)({}),
   Layer.mock(WorktreeSetupTracker.WorktreeSetupTracker)({}),
@@ -1974,7 +1970,6 @@ it.effect("a missing thread worktree gets its project's skills in the cwd snapsh
             IdAllocator.layer,
             Layer.mock(LegacyV1ThreadImporter.LegacyV1ThreadImporter)({}),
             Layer.mock(ThreadCommandExecutor.ThreadCommandExecutor)({}),
-            Layer.mock(WorkItemService.WorkItemService)({}),
           ),
         ),
       ),
@@ -3509,174 +3504,5 @@ it.effect("topic RPCs answer with ProjectTopics' result and say why a change was
       Array.from({ length: 3 }, () => "EnvironmentAuthorizationError"),
     );
     assert.equal(calls.length, 3);
-  }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
-);
-
-const workItemRpcTags = [
-  WS_METHODS.workItemsGet,
-  WS_METHODS.workItemsCreate,
-  WS_METHODS.workItemsUpdate,
-  WS_METHODS.workItemsDelete,
-  WS_METHODS.workItemsRestore,
-] as const;
-const workItemRpcs = WsRpcGroup.omit(
-  ...[...WsRpcGroup.requests.keys()].filter(
-    (
-      tag,
-    ): tag is Exclude<
-      keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
-      (typeof workItemRpcTags)[number]
-    > => !(workItemRpcTags as ReadonlyArray<string>).includes(tag),
-  ),
-);
-
-const sampleWorkItemDetail: WorkItemDetail = {
-  id: WorkItemId.make("work-item:ws-test"),
-  title: "From WS",
-  notes: "",
-  status: "todo",
-  home: { _tag: "environment" },
-  resolvedProjectId: null,
-  parentId: null,
-  sortKey: "a0",
-  origin: { createdBy: "user", creationSource: "web", threadId: null },
-  children: { total: 0, closed: 0 },
-  revision: 1,
-  createdAt: "2026-11-01T00:00:00.000Z",
-  updatedAt: "2026-11-01T00:00:00.000Z",
-  completedAt: null,
-  activeThreadId: null,
-  review: null,
-  verifications: [],
-};
-
-const makeWorkItemRpcClient = Effect.fn("test.makeWorkItemRpcClient")(function* (
-  scopes: ReadonlyArray<AuthEnvironmentScope>,
-  createCalls: Array<WorkItemService.WorkItemServiceCreateInput>,
-) {
-  const services = Layer.mergeAll(
-    layerUnusedConfigRpcServices,
-    Layer.mock(ExternalLauncher.ExternalLauncher)({}),
-    Layer.mock(ProviderRegistry.ProviderRegistry)({}),
-    Layer.mock(CameraTakes.CameraTakes)({ mediaRoot: process.cwd() }),
-    Layer.mock(UsageLimitSources.UsageLimitSources)({}),
-    Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
-    Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
-    Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
-    Layer.mock(ServerEnvironment.ServerEnvironment)({}),
-    Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
-    Layer.mock(Workflows.Workflows)({}),
-    Layer.mock(ProjectTopics.ProjectTopics)({}),
-    Layer.mock(WorkItemService.WorkItemService)({
-      get: () => Effect.succeed({ item: sampleWorkItemDetail }),
-      create: (input) =>
-        Effect.sync(() => {
-          createCalls.push(input);
-        }).pipe(
-          Effect.as({
-            item: {
-              ...sampleWorkItemDetail,
-              origin: input.origin ?? sampleWorkItemDetail.origin,
-            },
-          }),
-        ),
-      update: () => Effect.succeed({ item: sampleWorkItemDetail }),
-      delete: () =>
-        Effect.succeed({
-          removedIds: [sampleWorkItemDetail.id],
-          removedItems: [sampleWorkItemDetail],
-        }),
-      restore: () => Effect.succeed({ items: [sampleWorkItemDetail] }),
-    }),
-  );
-  return yield* RpcTest.makeClient(workItemRpcs).pipe(
-    Effect.provide(
-      layerWsRpc(
-        {
-          sessionId: AuthSessionId.make("work-items-test"),
-          subject: "work-items-test",
-          method: "browser-session-cookie",
-          scopes: [...scopes],
-        },
-        {},
-        yield* ServerBrowser.ServerBrowser,
-        () => Effect.void,
-        { secretReferences: true },
-      ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
-    ),
-  );
-});
-
-it.effect("workItems WS RPC stamps origin server-side and enforces read vs operate scopes", () =>
-  Effect.gen(function* () {
-    const createCalls: Array<WorkItemService.WorkItemServiceCreateInput> = [];
-    const client = yield* makeWorkItemRpcClient(
-      [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
-      createCalls,
-    );
-
-    const defaultCreated = yield* client[WS_METHODS.workItemsCreate]({ title: "Default web" });
-    const mobileCreated = yield* client[WS_METHODS.workItemsCreate]({
-      title: "Mobile task",
-      creationSource: "mobile",
-      ...({
-        origin: {
-          createdBy: "agent",
-          creationSource: "mcp",
-          threadId: ThreadId.make("thread:forged"),
-        },
-      } as Record<string, unknown>),
-    });
-    assert.deepEqual(defaultCreated.item.origin, {
-      createdBy: "user",
-      creationSource: "web",
-      threadId: null,
-    });
-    assert.deepEqual(mobileCreated.item.origin, {
-      createdBy: "user",
-      creationSource: "mobile",
-      threadId: null,
-    });
-    assert.deepEqual(
-      createCalls.map((call) => call.origin),
-      [
-        { createdBy: "user", creationSource: "web", threadId: null },
-        { createdBy: "user", creationSource: "mobile", threadId: null },
-      ],
-    );
-
-    assert.deepEqual(
-      (yield* client[WS_METHODS.workItemsRestore]({ id: sampleWorkItemDetail.id })).items.map(
-        (item) => item.id,
-      ),
-      [sampleWorkItemDetail.id],
-    );
-
-    const readOnlyCalls: Array<WorkItemService.WorkItemServiceCreateInput> = [];
-    const readOnlyClient = yield* makeWorkItemRpcClient(
-      [AuthOrchestrationReadScope],
-      readOnlyCalls,
-    );
-    assert.strictEqual(
-      (yield* readOnlyClient[WS_METHODS.workItemsGet]({ id: sampleWorkItemDetail.id })).item.id,
-      sampleWorkItemDetail.id,
-    );
-    const refused = yield* Effect.all([
-      readOnlyClient[WS_METHODS.workItemsCreate]({ title: "Blocked" }).pipe(Effect.flip),
-      readOnlyClient[WS_METHODS.workItemsUpdate]({
-        id: sampleWorkItemDetail.id,
-        status: "done",
-      }).pipe(Effect.flip),
-      readOnlyClient[WS_METHODS.workItemsDelete]({ id: sampleWorkItemDetail.id }).pipe(Effect.flip),
-      readOnlyClient[WS_METHODS.workItemsRestore]({ id: sampleWorkItemDetail.id }).pipe(
-        Effect.flip,
-      ),
-    ]);
-    assert.deepEqual(
-      refused.map((error) => error._tag),
-      Array.from({ length: 4 }, () => "EnvironmentAuthorizationError"),
-    );
-    assert.deepEqual(readOnlyCalls, []);
   }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
 );

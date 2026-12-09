@@ -75,7 +75,6 @@ import {
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
-  ListTodoIcon,
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
@@ -1906,18 +1905,6 @@ function OpenCommandPaletteDialog(props: {
             ? paletteRouteTarget.threadRef.environmentId
             : null),
       );
-    },
-  });
-
-  actionItems.push({
-    kind: "action",
-    value: "action:tasks",
-    searchTerms: ["tasks", "task", "todo", "to-do", "work items", "backlog"],
-    // oxlint-disable-next-line t3code/no-untranslated-copy -- English-only label per owner decision
-    title: "Tasks",
-    icon: <ListTodoIcon className={ITEM_ICON_CLASS} />,
-    run: async () => {
-      await navigate({ to: "/tasks" });
     },
   });
 

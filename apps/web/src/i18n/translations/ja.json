@@ -461,22 +461,6 @@
   "a5d0450a81e31cfa": "シークレットを貼り付け",
   "5b9acf8a434c232e": "安全に保存し、非公開にしました",
   "383ec0d25615ca90": [["example"], " のような 1Password の参照を使用してください。"],
-  "56b95ce64d81b9d6": "Found an existing task",
-  "012eaaed5d4a13ad": ["Found existing task “", ["title"], "”"],
-  "dbba514f107e555f": ["タスク「", ["title"], "」を作成しました"],
-  "de243ce7c1d35871": "Completed a task",
-  "8106e3e812cd711f": ["Completed “", ["title"], "”"],
-  "ada0bfa09343dafb": "Task not accepted yet",
-  "5ffa2857f8283fbc": ["“", ["title"], "” not accepted yet"],
-  "b4f79ab648c71299": "Task waiting for your confirmation",
-  "8bb0ee14a0515c3b": ["“", ["title"], "” waiting for your confirmation"],
-  "826fe4b88f935159": "タスクを完了にしました",
-  "e0037a32176ae267": ["「", ["title"], "」を完了にしました"],
-  "f23cb0096bf207f6": "タスクをキャンセルしました",
-  "af012246ad5f69c7": ["タスク「", ["title"], "」をキャンセルしました"],
-  "ed358fef2aa0015c": "タスクを開始しました",
-  "3173ca8804361b1a": ["タスク「", ["title"], "」を開始しました"],
-  "6a31aecdf69de2ce": ["タスク「", ["title"], "」を更新しました"],
   "449bdf8b5897d197": [
     [
       "count",
@@ -1538,109 +1522,6 @@
       "plural",
       {
         "other": ["環境の設定を ", ["count"], " 回更新しようとしました"]
-      }
-    ]
-  ],
-  "8efc3caa814b97e5": "タスクを確認しました",
-  "f51625c3e5e4908c": "タスクの確認を試みました",
-  "7d3067619f17638d": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["タスクを ", ["count"], " 回確認しました"]
-      }
-    ]
-  ],
-  "57cfd7dfdc3469ab": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["タスクの確認を ", ["count"], " 回試みました"]
-      }
-    ]
-  ],
-  "0b22b5d69a0ea345": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["タスクを ", ["count"], " 件作成しました"]
-      }
-    ]
-  ],
-  "d10c7b1a2761a58c": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["タスクを ", ["count"], " 件作成しようとしました"]
-      }
-    ]
-  ],
-  "f759e9c5b945be79": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 件のタスクを完了しました"]
-      }
-    ]
-  ],
-  "6326d8da7b929913": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 件のタスクの完了を試みました"]
-      }
-    ]
-  ],
-  "05d901f1f4bf9d9b": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 件のタスクをキャンセルしました"]
-      }
-    ]
-  ],
-  "216fe49e951fc65a": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Submitted ", ["count"], " task"],
-        "other": ["Submitted ", ["count"], " tasks"]
-      }
-    ]
-  ],
-  "865571c4d1d8a2e2": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tried to submit ", ["count"], " task"],
-        "other": ["Tried to submit ", ["count"], " tasks"]
-      }
-    ]
-  ],
-  "7338a144e8995f20": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["タスクを ", ["count"], " 件更新しました"]
-      }
-    ]
-  ],
-  "3aa73c678b78ea14": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["タスクを ", ["count"], " 件更新しようとしました"]
       }
     ]
   ],
@@ -5258,90 +5139,6 @@
         "inProgress": "メッセージを送信しています",
         "other": "メッセージを送信しています",
         "stopped": "メッセージの送信を中止しました"
-      }
-    ]
-  ],
-  "0fea0c75c22c650d": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "タスクを管理しました",
-        "declined": "タスクの管理を辞退しました",
-        "failed": "タスクの管理に失敗しました",
-        "inProgress": "タスクを管理中",
-        "other": "タスクを管理中",
-        "stopped": "タスクの管理を停止しました"
-      }
-    ]
-  ],
-  "45b6f686693606b8": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "タスクを一覧表示しました",
-        "declined": "タスクの一覧表示を辞退しました",
-        "failed": "タスクの一覧表示に失敗しました",
-        "inProgress": "タスクを一覧表示中",
-        "other": "タスクを一覧表示中",
-        "stopped": "タスクの一覧表示を停止しました"
-      }
-    ]
-  ],
-  "db282fec553bbade": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "タスクを読み取りました",
-        "declined": "タスクの読み取りを辞退しました",
-        "failed": "タスクの読み取りに失敗しました",
-        "inProgress": "タスクを読み取り中",
-        "other": "タスクを読み取り中",
-        "stopped": "タスクの読み取りを停止しました"
-      }
-    ]
-  ],
-  "7560159da9ba3999": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "タスクを作成しました",
-        "declined": "タスクの作成を辞退しました",
-        "failed": "タスクの作成に失敗しました",
-        "inProgress": "タスクを作成中",
-        "other": "タスクを作成中",
-        "stopped": "タスクの作成を停止しました"
-      }
-    ]
-  ],
-  "18fbd92dad228e15": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "タスクを更新しました",
-        "declined": "タスクの更新を辞退しました",
-        "failed": "タスクの更新に失敗しました",
-        "inProgress": "タスクを更新中",
-        "other": "タスクを更新中",
-        "stopped": "タスクの更新を停止しました"
-      }
-    ]
-  ],
-  "789e2c8c1f5cf16a": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Submitted a task",
-        "declined": "Declined to submit a task",
-        "failed": "Failed to submit a task",
-        "inProgress": "Submitting a task",
-        "other": "Submitting a task",
-        "stopped": "Stopped submitting a task"
       }
     ]
   ],
@@ -15967,8 +15764,6 @@
   "9d452f13f59e9e73": "Decision Engine",
   "2fb2e5f2f61f2eca": "優先エンジン",
   "4d44420b41a4b6ad": "T3 Code の機能向けに、はい/いいえ、選択式、スコア形式の質問に回答します。両方のキーが設定されている場合、Jev のクォータが尽きると Gemini に切り替わります。",
-  "5c3810c1aed58aca": "Use for task tracking",
-  "8cfbaa8e64c027a3": "Marks the tasks a new message is about as in progress, checks agents' \"I finished this\" claims, and catches duplicate tasks. Sends the message and task text to the engine. When off, tasks wait for your confirmation instead.",
   "0a9da88de55937b9": "API キー",
   "4de7d68e6266afac": "この環境のシークレットストアに保存され、Jev または Gemini に直接送信されます。",
   "5d0049730d9679bb": "Jev API キー",

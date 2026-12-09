@@ -10,18 +10,15 @@ import { UsageRouteScreen } from "../../usage/UsageRouteScreen";
 import { WorkflowsScreen } from "../../workflows/WorkflowsScreen";
 
 import { WhatsAppScreen } from "../../whatsapp/WhatsAppScreen";
-import { WorkItemsScreen } from "../../work-items/WorkItemsScreen";
 
 export function WorkspaceExtraTab(props: {
-  tab: Extract<NavigationTab, "tasks" | "usage" | "workflows" | "whatsapp" | "apps">;
+  tab: Extract<NavigationTab, "usage" | "workflows" | "whatsapp" | "apps">;
 }) {
   return (
     <>
       <NativeStackScreenOptions options={{ headerSearchBarOptions: undefined }} />
       {props.tab === "apps" ? (
         <WorkspaceApps />
-      ) : props.tab === "tasks" ? (
-        <WorkItemsScreen />
       ) : props.tab === "whatsapp" ? (
         <WhatsAppScreen />
       ) : props.tab === "workflows" ? (
@@ -40,8 +37,6 @@ function WorkspaceApps() {
   return (
     <SettingsScreen title={gt`Apps`} workspaceRoot>
       <SettingsSection>
-        {/* oxlint-disable-next-line t3code/no-untranslated-copy -- English-only label per owner decision */}
-        <SettingsRow icon="checklist" label="Tasks" onPress={() => selectTab("tasks")} />
         <SettingsRow icon="whatsapp" label="WhatsApp" onPress={() => selectTab("whatsapp")} />
         <SettingsRow
           icon="folder"

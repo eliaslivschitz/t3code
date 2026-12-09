@@ -425,22 +425,6 @@
   "a5d0450a81e31cfa": "시크릿 붙여 넣기",
   "5b9acf8a434c232e": "안전하게 저장되어 비공개로 유지됩니다",
   "383ec0d25615ca90": [["example"], "과(와) 같은 1Password 참조를 사용하세요."],
-  "56b95ce64d81b9d6": "Found an existing task",
-  "012eaaed5d4a13ad": ["Found existing task “", ["title"], "”"],
-  "dbba514f107e555f": ["작업 “", ["title"], "” 생성함"],
-  "de243ce7c1d35871": "Completed a task",
-  "8106e3e812cd711f": ["Completed “", ["title"], "”"],
-  "ada0bfa09343dafb": "Task not accepted yet",
-  "5ffa2857f8283fbc": ["“", ["title"], "” not accepted yet"],
-  "b4f79ab648c71299": "Task waiting for your confirmation",
-  "8bb0ee14a0515c3b": ["“", ["title"], "” waiting for your confirmation"],
-  "826fe4b88f935159": "작업을 완료로 표시함",
-  "e0037a32176ae267": ["“", ["title"], "” 완료 표시함"],
-  "f23cb0096bf207f6": "작업을 취소함",
-  "af012246ad5f69c7": ["작업 “", ["title"], "” 취소함"],
-  "ed358fef2aa0015c": "작업을 시작함",
-  "3173ca8804361b1a": ["작업 “", ["title"], "” 시작함"],
-  "6a31aecdf69de2ce": ["작업 “", ["title"], "” 업데이트함"],
   "449bdf8b5897d197": [
     [
       "count",
@@ -1502,109 +1486,6 @@
       "plural",
       {
         "other": ["환경 기본 설정 업데이트 ", ["count"], "회 시도함"]
-      }
-    ]
-  ],
-  "8efc3caa814b97e5": "작업 확인함",
-  "f51625c3e5e4908c": "작업 확인 시도함",
-  "7d3067619f17638d": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["작업을 ", ["count"], "회 확인함"]
-      }
-    ]
-  ],
-  "57cfd7dfdc3469ab": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["작업 확인을 ", ["count"], "회 시도함"]
-      }
-    ]
-  ],
-  "0b22b5d69a0ea345": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["작업 ", ["count"], "개 생성함"]
-      }
-    ]
-  ],
-  "d10c7b1a2761a58c": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["작업 ", ["count"], "개 생성 시도함"]
-      }
-    ]
-  ],
-  "f759e9c5b945be79": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["작업 ", ["count"], "개 완료함"]
-      }
-    ]
-  ],
-  "6326d8da7b929913": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["작업 ", ["count"], "개 완료 시도함"]
-      }
-    ]
-  ],
-  "05d901f1f4bf9d9b": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["작업 ", ["count"], "개 취소함"]
-      }
-    ]
-  ],
-  "216fe49e951fc65a": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Submitted ", ["count"], " task"],
-        "other": ["Submitted ", ["count"], " tasks"]
-      }
-    ]
-  ],
-  "865571c4d1d8a2e2": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tried to submit ", ["count"], " task"],
-        "other": ["Tried to submit ", ["count"], " tasks"]
-      }
-    ]
-  ],
-  "7338a144e8995f20": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["작업 ", ["count"], "개 업데이트함"]
-      }
-    ]
-  ],
-  "3aa73c678b78ea14": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["작업 ", ["count"], "개 업데이트 시도함"]
       }
     ]
   ],
@@ -5158,90 +5039,6 @@
         "inProgress": "메시지 보내기 중",
         "other": "메시지 보내기 중",
         "stopped": "메시지 보내기 중지됨"
-      }
-    ]
-  ],
-  "0fea0c75c22c650d": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "작업 관리 완료",
-        "declined": "작업 관리 거절됨",
-        "failed": "작업 관리 실패",
-        "inProgress": "작업 관리 중",
-        "other": "작업 관리 중",
-        "stopped": "작업 관리 중지됨"
-      }
-    ]
-  ],
-  "45b6f686693606b8": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "작업 목록 조회함",
-        "declined": "작업 목록 조회 거절됨",
-        "failed": "작업 목록 조회 실패",
-        "inProgress": "작업 목록 조회 중",
-        "other": "작업 목록 조회 중",
-        "stopped": "작업 목록 조회 중지됨"
-      }
-    ]
-  ],
-  "db282fec553bbade": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "작업 읽음",
-        "declined": "작업 읽기 거절됨",
-        "failed": "작업 읽기 실패",
-        "inProgress": "작업 읽는 중",
-        "other": "작업 읽는 중",
-        "stopped": "작업 읽기 중지됨"
-      }
-    ]
-  ],
-  "7560159da9ba3999": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "작업 생성함",
-        "declined": "작업 생성 거절됨",
-        "failed": "작업 생성 실패",
-        "inProgress": "작업 생성 중",
-        "other": "작업 생성 중",
-        "stopped": "작업 생성 중지됨"
-      }
-    ]
-  ],
-  "18fbd92dad228e15": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "작업 업데이트함",
-        "declined": "작업 업데이트 거절됨",
-        "failed": "작업 업데이트 실패",
-        "inProgress": "작업 업데이트 중",
-        "other": "작업 업데이트 중",
-        "stopped": "작업 업데이트 중지됨"
-      }
-    ]
-  ],
-  "789e2c8c1f5cf16a": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Submitted a task",
-        "declined": "Declined to submit a task",
-        "failed": "Failed to submit a task",
-        "inProgress": "Submitting a task",
-        "other": "Submitting a task",
-        "stopped": "Stopped submitting a task"
       }
     ]
   ],
@@ -15878,8 +15675,6 @@
   "9d452f13f59e9e73": "Decision Engine",
   "2fb2e5f2f61f2eca": "기본 엔진",
   "4d44420b41a4b6ad": "T3 Code 기능을 위해 예/아니오, 객관식, 점수형 질문에 답합니다. 두 키가 모두 설정되어 있으면 Jev 할당량이 소진될 때 Gemini로 전환됩니다.",
-  "5c3810c1aed58aca": "Use for task tracking",
-  "8cfbaa8e64c027a3": "Marks the tasks a new message is about as in progress, checks agents' \"I finished this\" claims, and catches duplicate tasks. Sends the message and task text to the engine. When off, tasks wait for your confirmation instead.",
   "0a9da88de55937b9": "API 키",
   "4de7d68e6266afac": "이 환경의 시크릿 저장소에 저장되며 Jev 또는 Gemini로 직접 전송됩니다.",
   "5d0049730d9679bb": "Jev API 키",

@@ -55,7 +55,6 @@ import { buildCodexAdditionalContext } from "../../apps/server/src/provider/Code
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
 import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
-import { threadTaskInstructions } from "../../apps/server/src/orchestration-v2/threadTaskInstructions.ts";
 import { AndroidToolkit } from "../../apps/server/src/mcp/toolkits/android/tools.ts";
 import { AttachmentToolkit } from "../../apps/server/src/mcp/toolkits/attachment/tools.ts";
 import { DeviceToolkit } from "../../apps/server/src/mcp/toolkits/device/tools.ts";
@@ -83,7 +82,6 @@ import {
 } from "../../apps/server/src/mcp/toolkits/pullRequests/tools.ts";
 import { ThemeToolkit } from "../../apps/server/src/mcp/toolkits/theme/tools.ts";
 import { ThreadToolkit } from "../../apps/server/src/mcp/toolkits/thread/tools.ts";
-import { WorkItemsToolkit } from "../../apps/server/src/mcp/toolkits/workItems/tools.ts";
 import { WorktreeToolkit } from "../../apps/server/src/mcp/toolkits/worktree/tools.ts";
 import {
   CLAUDE_PROVIDER,
@@ -385,16 +383,6 @@ export const McpToolUseCase = Schema.Struct({
     shellMocks: Schema.optional(
       Schema.Array(Schema.Struct({ match: Schema.String, output: Schema.String })),
     ),
-    /** The thread's open tasks: T3 lists them after `prompt`, as each turn sends them. */
-    threadTasks: Schema.optional(
-      Schema.Array(
-        Schema.Struct({
-          id: Contracts.WorkItemId,
-          title: Schema.String,
-          status: Contracts.WorkItemStatus,
-        }),
-      ),
-    ),
     /** The thread is a side chat's first turn: T3 puts the parent's digest ahead of `prompt`. */
     sideChat: Schema.optional(
       Schema.Struct({ parentThreadId: Schema.String, digest: Schema.Array(Schema.String) }),
@@ -527,7 +515,6 @@ const t3SourceTools: ReadonlyArray<Tool.Any> = [
   PullRequestsToolkit,
   PreviewToolkit,
   IssuesToolkit,
-  WorkItemsToolkit,
   WhatsAppToolkit,
   DeviceToolkit,
   HtmlToolkit,
@@ -1289,10 +1276,8 @@ export const buildMessages = (sample: Sample) => {
     testCase.promptContext === undefined
       ? testCase.prompt
       : projectComposerContextForProvider({ text: testCase.prompt, ...testCase.promptContext });
-  const tasksNote = threadTaskInstructions(testCase.setup.threadTasks ?? []);
-  const userText = tasksNote === null ? messageText : `${messageText}\n\n${tasksNote}`;
   const prompt =
-    sideChatContext === undefined ? userText : withInlineContext(sideChatContext, userText);
+    sideChatContext === undefined ? messageText : withInlineContext(sideChatContext, messageText);
   const childPrompt = () => taskPrompt({ task: prompt, role: delegateRole });
   if (testCase.prompt !== "")
     push("user", text(role === "delegated-child" ? childPrompt() : prompt));
