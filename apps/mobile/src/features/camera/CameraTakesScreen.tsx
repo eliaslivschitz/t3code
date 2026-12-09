@@ -4,7 +4,7 @@ import { Image } from "expo-image";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { LegendList } from "@legendapp/list/react-native";
 import { useGT } from "gt-react-native";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -18,6 +18,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView as AppSymbol } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
+import { createAudioPlaybackSession } from "../../lib/audioSession";
 import { useStableCallback } from "../../lib/useStableCallback";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import {
@@ -357,6 +358,10 @@ function TakeViewer(props: {
     return () => subscription.remove();
   }, []);
 
+  const [stage, setStage] = useState({
+    width: window.width,
+    height: Math.round(window.width * (9 / 16)),
+  });
   const details = [
     capture.width && capture.height && capture.fps
       ? formatMode({ width: capture.width, height: capture.height, fps: capture.fps })
@@ -393,41 +398,51 @@ function TakeViewer(props: {
         </Pressable>
         <View className="flex-1">
           <AppText className="font-semibold text-white">{when}</AppText>
-          <AppText className="text-sm text-white/65" numberOfLines={1}>
-            {take.projectTitle}
-          </AppText>
         </View>
         <AppText className="text-sm text-white/60" style={TABULAR}>
           {`${index + 1} / ${props.takes.length}`}
         </AppText>
       </View>
-      <LegendList
-        // Remounts at the right page after a delete or a fold, where the old offset no longer fits.
-        key={`${window.width}:${props.takes.length}`}
-        renderScrollComponent={NativeScrollView}
+      <View
         style={{ flex: 1 }}
-        data={props.takes}
-        extraData={take.takeId}
-        horizontal
-        pagingEnabled
-        initialScrollIndex={Math.max(0, index)}
-        estimatedItemSize={window.width}
-        showsHorizontalScrollIndicator={false}
-        keyExtractor={(item) => item.takeId}
-        onMomentumScrollEnd={(event) => {
-          const next = props.takes[Math.round(event.nativeEvent.contentOffset.x / window.width)];
-          if (next && next.takeId !== take.takeId) props.onChange(next.takeId);
+        onLayout={(event) => {
+          const { width, height } = event.nativeEvent.layout;
+          if (width > 0 && height > 0 && (width !== stage.width || height !== stage.height)) {
+            setStage({ width, height });
+          }
         }}
-        renderItem={({ item }) => (
-          <View style={{ width: window.width }} className="flex-1 justify-center">
-            {item.takeId === take.takeId && item.uri ? (
-              <TakePlayer uri={item.uri} />
-            ) : (
-              <PosterFrame take={item} />
-            )}
-          </View>
-        )}
-      />
+      >
+        <LegendList
+          // Remounts at the right page after a delete or a fold, where the old offset no longer fits.
+          key={`${stage.width}:${props.takes.length}`}
+          renderScrollComponent={NativeScrollView}
+          style={{ width: stage.width, height: stage.height }}
+          data={props.takes}
+          extraData={take.takeId}
+          horizontal
+          pagingEnabled
+          initialScrollIndex={Math.max(0, index)}
+          estimatedItemSize={stage.width}
+          showsHorizontalScrollIndicator={false}
+          keyExtractor={(item) => item.takeId}
+          onMomentumScrollEnd={(event) => {
+            const next = props.takes[Math.round(event.nativeEvent.contentOffset.x / stage.width)];
+            if (next && next.takeId !== take.takeId) props.onChange(next.takeId);
+          }}
+          renderItem={({ item }) => (
+            <View
+              style={{ width: stage.width, height: stage.height }}
+              className="items-center justify-center"
+            >
+              {item.takeId === take.takeId && item.uri ? (
+                <TakePlayer uri={item.uri} width={stage.width} height={stage.height} />
+              ) : (
+                <PosterFrame take={item} />
+              )}
+            </View>
+          )}
+        />
+      </View>
 
       <View
         className="mx-3 gap-3 rounded-2xl p-3"
@@ -488,15 +503,58 @@ function PosterFrame({ take }: { readonly take: LocalCameraTake }) {
   ) : null;
 }
 
-function TakePlayer({ uri }: { readonly uri: string }) {
-  const player = useVideoPlayer(uri, (instance) => instance.play());
+function TakePlayer(props: {
+  readonly uri: string;
+  readonly width: number;
+  readonly height: number;
+}) {
+  const gt = useGT();
+  const player = useVideoPlayer(null, (instance) => {
+    instance.staysActiveInBackground = false;
+  });
+  const playbackRef = useRef<ReturnType<typeof createAudioPlaybackSession> | null>(null);
+  if (playbackRef.current === null) playbackRef.current = createAudioPlaybackSession(player, true);
+  const [failedUri, setFailedUri] = useState<string | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads this take into the native player and releases the audio session when the page changes
+  useEffect(() => {
+    const playback = playbackRef.current;
+    if (!playback) return;
+    let cancelled = false;
+    const subscription = player.addListener("statusChange", ({ status }) => {
+      if (status === "error") setFailedUri(props.uri);
+    });
+    void player
+      .replaceAsync({ uri: props.uri, contentType: "progressive" })
+      .then(() => {
+        if (!cancelled) return playback.play();
+      })
+      .catch(() => {
+        if (!cancelled) setFailedUri(props.uri);
+      });
+    return () => {
+      cancelled = true;
+      subscription.remove();
+      playback.pause();
+    };
+  }, [player, props.uri]);
+
   return (
-    <VideoView
-      player={player}
-      style={{ width: "100%", height: "100%" }}
-      nativeControls
-      contentFit="contain"
-    />
+    <View collapsable={false} style={{ width: props.width, height: props.height }}>
+      <VideoView
+        player={player}
+        // A SurfaceView stays black in this horizontal pager.
+        surfaceType="textureView"
+        style={{ width: props.width, height: props.height }}
+        nativeControls
+        contentFit="contain"
+      />
+      {failedUri === props.uri ? (
+        <View className="absolute inset-0 items-center justify-center bg-black px-6">
+          <AppText className="text-center text-white">{gt`Video unavailable`}</AppText>
+        </View>
+      ) : null}
+    </View>
   );
 }
 

@@ -47,7 +47,12 @@ class TakeStore(private val context: Context) {
     val lens = capture.optString("lens", "camera")
     val quality = "${minOf(capture.optInt("width"), capture.optInt("height"))}p${capture.optInt("fps")}"
     val fileName = "${day}_${time}_${safeSegment(lens)}_$quality.mp4"
-    val relativePath = "Movies/T3 Camera/${safeSegment(projectTitle)}/$day/"
+    // "inbox" is the phone library. It is not a project, so it has no project folder.
+    val relativePath = if (projectId == "inbox") {
+      "Movies/T3 Camera/$day/"
+    } else {
+      "Movies/T3 Camera/${safeSegment(projectTitle)}/$day/"
+    }
     val values = ContentValues().apply {
       put(MediaStore.Video.Media.DISPLAY_NAME, fileName)
       put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
@@ -81,14 +86,13 @@ class TakeStore(private val context: Context) {
   fun finish(take: OpenTake, durationMs: Long, droppedFrames: Long, routes: List<String>) {
     take.descriptor.close()
     val json = take.json
-    val uri = Uri.parse(json.getString("uri"))
-    resolver.update(uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
     json.getJSONObject("capture").put("durationMs", durationMs)
     json.put("droppedFrames", droppedFrames)
     json.put("audioRoutes", org.json.JSONArray(routes))
-    json.put("sizeBytes", sizeOf(uri))
+    json.put("sizeBytes", sizeOf(Uri.parse(json.getString("uri"))))
     json.put("state", "ready")
     save(json)
+    publish(json)
   }
 
   /** A take that was still recording when the process died keeps every closed fragment. */
@@ -98,15 +102,47 @@ class TakeStore(private val context: Context) {
       val uri = Uri.parse(json.getString("uri"))
       val size = runCatching { sizeOf(uri) }.getOrDefault(0L)
       if (size > 0) {
-        runCatching { resolver.update(uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null) }
+        json.put("sizeBytes", size)
+        json.put("state", "recovered")
+        save(json)
+        publish(json)
       } else {
         // An empty file is not a video; keep it out of the gallery.
         runCatching { resolver.delete(uri, null, null) }
+        json.put("sizeBytes", size)
+        json.put("state", "failed")
+        save(json)
       }
-      json.put("sizeBytes", size)
-      json.put("state", if (size > 0) "recovered" else "failed")
-      save(json)
     }
+  }
+
+  /**
+   * MediaStore leaves SIZE at 0 while a file is pending. A player then treats the clip as empty
+   * and stays on a black frame. Takes finished before SIZE was written get the same repair.
+   */
+  fun publish(json: JSONObject) {
+    if (json.optBoolean("mediaStorePublished")) return
+    val state = json.optString("state")
+    if (state == "recording" || state == "failed") return
+    val uri = runCatching { Uri.parse(json.getString("uri")) }.getOrNull() ?: return
+    val size = json.optLong("sizeBytes").takeIf { it > 0 } ?: runCatching { sizeOf(uri) }.getOrDefault(0L)
+    if (size <= 0) return
+    val duration = json.optJSONObject("capture")?.optLong("durationMs") ?: 0L
+    runCatching {
+      resolver.update(
+        uri,
+        ContentValues().apply {
+          put(MediaStore.Video.Media.IS_PENDING, 0)
+          put(MediaStore.Video.Media.SIZE, size)
+          if (duration > 0) put(MediaStore.Video.Media.DURATION, duration)
+        },
+        null,
+        null,
+      )
+    }.getOrNull() ?: return
+    json.put("mediaStorePublished", true)
+    if (json.optLong("sizeBytes") != size) json.put("sizeBytes", size)
+    runCatching { save(json) }
   }
 
   fun all(): List<JSONObject> =

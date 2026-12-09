@@ -108,7 +108,13 @@ class T3CameraModule : Module() {
     }
 
     AsyncFunction("listTakes").Coroutine<List<Map<String, Any?>>> {
-      withContext(Dispatchers.IO) { engine().store.all().map(::jsonToMap) }
+      withContext(Dispatchers.IO) {
+        val store = engine().store
+        store.all().map { take ->
+          store.publish(take)
+          jsonToMap(take)
+        }
+      }
     }
 
     AsyncFunction("deleteTake") { takeId: String ->

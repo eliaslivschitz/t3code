@@ -1,4 +1,4 @@
-import { useFocusEffect, useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import type { LocalCameraTake } from "@t3tools/client-runtime/state/camera-takes";
 import { useKeepAwake } from "expo-keep-awake";
 import * as Haptics from "expo-haptics";
@@ -11,7 +11,6 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView as AppSymbol } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import { useStableCallback } from "../../lib/useStableCallback";
-import { useProjects } from "../../state/entities";
 import {
   formatBytes,
   formatEv,
@@ -33,8 +32,7 @@ import {
   ShutterButton,
 } from "./CameraControls";
 import { CameraSettingsSheet } from "./CameraSettingsSheet";
-import { CameraSheet, SheetChoice } from "./CameraSheet";
-import { INBOX_PROJECT_ID, uploadPendingTakes } from "./cameraUploads";
+import { CAMERA_LIBRARY_TITLE, INBOX_PROJECT_ID, uploadPendingTakes } from "./cameraUploads";
 import {
   CameraPreview,
   nativeCamera,
@@ -45,10 +43,7 @@ import {
 } from "./nativeCamera";
 import { useTakeThumbnail } from "./takeThumbnails";
 
-type Props = StaticScreenProps<{ projectId?: string } | undefined>;
-
-// The last project and format survive closing the camera, so reopening it is one tap to record.
-let lastProjectId: string | undefined;
+// The last format survives closing the camera, so reopening it is one tap to record.
 let lastMode: CameraMode | undefined;
 let lastLensId: string | undefined;
 
@@ -75,7 +70,7 @@ const newest = (takes: ReadonlyArray<LocalCameraTake>) =>
     null,
   );
 
-export function CameraScreen({ route }: Props) {
+export function CameraScreen() {
   useKeepAwake();
   const gt = useGT();
   const navigation = useNavigation();
@@ -83,15 +78,12 @@ export function CameraScreen({ route }: Props) {
   const window = useWindowDimensions();
   // The Fold's inner screen and landscape get a side rail so the picture keeps the width.
   const wide = window.width >= 600 && window.width > window.height * 0.75;
-  const projects = useProjects().filter((project) => !project.isScratch && !project.archivedAt);
-  const [projectId, setProjectId] = useState(route.params?.projectId ?? lastProjectId);
-  const project = projects.find((candidate) => candidate.id === projectId) ?? projects[0];
   const [lenses, setLenses] = useState<ReadonlyArray<CameraLens>>([]);
   const [lensId, setLensId] = useState<string | undefined>(lastLensId);
   const [mode, setMode] = useState<CameraMode | undefined>(lastMode);
   const [status, setStatus] = useState<CameraStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [sheet, setSheet] = useState<"none" | "settings" | "project">("none");
+  const [sheet, setSheet] = useState<"none" | "settings">("none");
   const [inputs, setInputs] = useState<ReadonlyArray<CameraAudioInput>>([]);
   const [audioChoice, setAudioChoice] = useState("auto");
   const [lastTake, setLastTake] = useState<LocalCameraTake | null>(null);
@@ -182,14 +174,8 @@ export function CameraScreen({ route }: Props) {
     };
     const startTake = async () => {
       setSheet("none");
-      // Recording never waits on a project: without one the take is filed in the Inbox.
-      lastProjectId = project?.id;
-      await camera.startRecording(
-        project?.id ?? INBOX_PROJECT_ID,
-        project?.title ?? gt`Inbox`,
-        newTakeId(),
-        true,
-      );
+      // A take is a clip in the phone library. It is not filed under a project.
+      await camera.startRecording(INBOX_PROJECT_ID, CAMERA_LIBRARY_TITLE, newTakeId(), true);
     };
     // The status event lags a fresh start by up to 200 ms; the engine knows at once.
     await (camera.isRecording() ? stopTake() : startTake())
@@ -357,16 +343,6 @@ export function CameraScreen({ route }: Props) {
               size={40}
               onPress={() => navigation.goBack()}
             />
-            <CameraPill
-              label={gt`Project: ${{ project: project?.title ?? gt`Inbox` }}`}
-              onPress={() => setSheet("project")}
-            >
-              <AppSymbol name="folder" size={15} tintColor="white" />
-              <AppText className="max-w-44 text-white" numberOfLines={1}>
-                {project?.title ?? gt`Inbox`}
-              </AppText>
-              <AppSymbol name="chevron.down" size={12} tintColor="rgba(255,255,255,0.7)" />
-            </CameraPill>
             <View pointerEvents="none" className="flex-1" />
             {settingsButton}
           </View>
@@ -456,30 +432,6 @@ export function CameraScreen({ route }: Props) {
           onRefreshInputs={() => void camera.getAudioInputs().then(setInputs)}
           onClose={() => setSheet("none")}
         />
-      ) : null}
-
-      {sheet === "project" ? (
-        <CameraSheet
-          title={gt`File takes in`}
-          closeLabel={gt`Close`}
-          bottomInset={insets.bottom}
-          onClose={() => setSheet("none")}
-        >
-          <View className="pt-2">
-            {projects.map((candidate) => (
-              <SheetChoice
-                key={`${candidate.environmentId}:${candidate.id}`}
-                label={candidate.title}
-                selected={candidate.id === project?.id}
-                onPress={() => {
-                  setProjectId(candidate.id);
-                  lastProjectId = candidate.id;
-                  setSheet("none");
-                }}
-              />
-            ))}
-          </View>
-        </CameraSheet>
       ) : null}
     </View>
   );

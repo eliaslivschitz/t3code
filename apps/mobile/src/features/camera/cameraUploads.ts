@@ -30,8 +30,13 @@ export type CameraUploadOutcome =
   | { readonly takeId: string; readonly status: "waiting"; readonly reason: CameraUploadReason }
   | { readonly takeId: string; readonly status: "failed"; readonly reason: CameraUploadReason };
 
-/** Takes recorded before any project exists; they go to the first connected computer. */
+/**
+ * Takes are a phone library, not a project. The id is only so an older upload
+ * contract still has a value; the computer is whichever one is connected.
+ */
 export const INBOX_PROJECT_ID = "inbox";
+/** Folder name under Movies/T3 Camera and under the computer's video folder. */
+export const CAMERA_LIBRARY_TITLE = "Camera";
 
 let queue: Promise<unknown> = Promise.resolve();
 
