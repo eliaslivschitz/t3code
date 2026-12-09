@@ -183,7 +183,7 @@ export function MagicComposerSettings() {
 
   const environmentId =
     environment?.connection.phase === "connected" ? environment.environmentId : null;
-  const mc: MagicComposerSettingsData = settings.magicComposer;
+  const mc: MagicComposerSettingsData = settings.magicComposer ?? DEFAULT_MAGIC_COMPOSER_SETTINGS;
 
   const updateMc = (patch: Partial<MagicComposerSettingsData>) => {
     updateSettings({ magicComposer: patch });

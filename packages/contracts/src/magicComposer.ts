@@ -25,26 +25,23 @@ const MagicComposerSettingsFields = Schema.Struct({
   ),
 });
 
-const MagicComposerSettingsWithLegacySplitMode = Schema.Struct({
-  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  newThreadEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  splitMode: Schema.optionalKey(Schema.String),
-  minConfidence: Schema.Finite.check(
-    Schema.isGreaterThanOrEqualTo(0.5),
-    Schema.isLessThanOrEqualTo(0.95),
-  ).pipe(Schema.withDecodingDefault(Effect.succeed(0.7))),
-  instructions: Schema.String.check(Schema.isMaxLength(MAGIC_COMPOSER_INSTRUCTIONS_MAX_CHARS)).pipe(
-    Schema.withDecodingDefault(Effect.succeed("")),
-  ),
+const MagicComposerSettingsInput = Schema.Struct({
+  enabled: Schema.optional(Schema.Boolean),
+  newThreadEnabled: Schema.optional(Schema.Boolean),
+  splitMode: Schema.optional(Schema.String),
+  minConfidence: Schema.optional(Schema.Finite),
+  instructions: Schema.optional(Schema.String),
 });
 
-export const MagicComposerSettings = MagicComposerSettingsWithLegacySplitMode.pipe(
+// Decode into the defaulted struct (not `Schema.toType(...)`) so sparse writes
+// after `stripDefaultServerSettings` still encode cleanly to settings.json.
+export const MagicComposerSettings = MagicComposerSettingsInput.pipe(
   Schema.decodeTo(
-    Schema.toType(MagicComposerSettingsFields),
+    MagicComposerSettingsFields,
     SchemaTransformation.transform({
       decode: ({ splitMode, ...rest }) => ({
         ...rest,
-        enabled: splitMode === "off" ? false : rest.enabled,
+        ...(splitMode === "off" ? { enabled: false } : {}),
       }),
       encode: (value) => value,
     }),

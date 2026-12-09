@@ -28,6 +28,7 @@ import {
 } from "./settings.ts";
 
 const decodeClientSettings = Schema.decodeUnknownSync(ClientSettingsSchema);
+const encodeUnknownServerSettings = Schema.encodeUnknownSync(ServerSettings);
 const decodeClientSettingsPatch = Schema.decodeUnknownSync(ClientSettingsPatch);
 const encodeClientSettings = Schema.encodeSync(ClientSettingsSchema);
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
@@ -612,6 +613,11 @@ describe("Magic Composer server settings", () => {
         magicComposer: { enabled: true, splitMode: "off" },
       }).magicComposer.enabled,
     ).toBe(false);
+
+    // Sparse settings after stripping defaults must encode cleanly when writing settings.json.
+    expect(encodeUnknownServerSettings({ magicComposer: { enabled: true } })).toEqual({
+      magicComposer: { enabled: true },
+    });
 
     expect(
       decodeClientServerSettingsPatch({
