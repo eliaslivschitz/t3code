@@ -5,7 +5,7 @@ import {
   type GeminiLiveAudioFrame,
 } from "./livePcm.ts";
 
-export const LIVE_WAIT_CUE_DELAY_MS = 800;
+export const LIVE_WAIT_CUE_DELAY_MS = 1_500;
 export const LIVE_WAIT_CUE_REPEAT_MS = 2_500;
 const CUE_PEAK = 3_600;
 

@@ -8,6 +8,7 @@ import {
 import { buildOpenAIRealtimeSetup } from "./openaiRealtime.ts";
 import type { LiveThreadState } from "./liveThreadFeed.ts";
 import { visibleLiveMessage } from "./geminiLiveVisibleThread.ts";
+import { LIVE_WAIT_CUE_DELAY_MS } from "./liveWaitCue.ts";
 import { GEMINI_LIVE_MODEL } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import {
@@ -991,7 +992,7 @@ it("plays a wait cue while ask_thread is pending, then stops it for model audio,
         functionCalls: [{ id: "look", name: "ask_thread", args: { question: "earlier" } }],
       },
     });
-    await vi.advanceTimersByTimeAsync(799);
+    await vi.advanceTimersByTimeAsync(LIVE_WAIT_CUE_DELAY_MS - 1);
     expect(order).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);
     expect(order).toEqual(["cue"]);
