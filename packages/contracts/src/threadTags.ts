@@ -37,11 +37,20 @@ export const threadTagText = (tag: string) =>
   isThreadTopicTag(tag) ? tag.slice(THREAD_TOPIC_TAG_PREFIX.length).trim() : tag;
 
 /** A topic name as a person or model wrote it, without wrapping quotes, trailing sentence punctuation, or extra spaces. */
-export const cleanThreadTopic = (name: string) =>
-  name
-    .normalize("NFC")
-    .replace(/\s+/gu, " ")
-    .replace(/^[\s"'“”‘’«»]+|[\s"'“”‘’«».,;:!?…]+$/gu, "");
+export const cleanThreadTopic = (name: string) => {
+  const text = name.normalize("NFC").replace(/\s+/gu, " ").trim();
+  const quoted = /^["'“”‘’«»]/u.test(text);
+  return (
+    text
+      .replace(/^["'“”‘’«» ]+/u, "")
+      // Unless the name opened with a quote, one right after a Hebrew letter is a geresh: מס'.
+      .replace(/[\s"'“”‘’«».,;:!?…]+$/u, (run, at: number, whole: string) =>
+        !quoted && /^["']/u.test(run) && /\p{Script=Hebrew}/u.test(whole[at - 1] ?? "")
+          ? run[0]!
+          : "",
+      )
+  );
+};
 
 /** Two names are one topic when their keys match: case, spacing, and Unicode form don't count. */
 export const threadTopicKey = (name: string) => cleanThreadTopic(name).toLowerCase();

@@ -17,6 +17,7 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 
+import { DispatchModeLimit } from "../orchestration-v2/DispatchModeLimit.ts";
 import { OrchestratorProjectionError } from "../orchestration-v2/Orchestrator.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -138,6 +139,7 @@ const ProbeToolkit = Toolkit.make(
   }),
   Tool.make("writes_environment", probe),
   Tool.make("writes_owner_work", probe),
+  Tool.make("writes_project_threads", probe),
 );
 const ran = Effect.succeed({ ran: "ran" });
 const probeHandlers: McpToolAccess.Handlers<typeof ProbeToolkit.tools> = {
@@ -157,6 +159,13 @@ const probeHandlers: McpToolAccess.Handlers<typeof ProbeToolkit.tools> = {
   ),
   writes_environment: McpToolAccess.writesEnvironment(() => ran),
   writes_owner_work: McpToolAccess.writesOwnerWork("drive owner work", () => ran),
+  // Answers with the limit it runs under, which leaves out threads above the caller.
+  writes_project_threads: McpToolAccess.writesProjectThreads("change project topics", () =>
+    Effect.gen(function* () {
+      const limit = yield* DispatchModeLimit;
+      return { ran: `${limit?.runtimeMode}/${limit?.interactionMode}` };
+    }),
+  ),
 };
 const layerProbeHandlers = McpToolAccess.toLayer(ProbeToolkit, probeHandlers);
 
@@ -197,6 +206,7 @@ export const refusedAtCompileTime = () => {
       starts_threads: unchecked,
       writes_environment: unchecked,
       writes_owner_work: unchecked,
+      writes_project_threads: unchecked,
     }),
   );
 };
@@ -262,6 +272,9 @@ const atCeilingClient: McpInvocationContext.McpInvocationScope = {
   },
 };
 const previewOnly = { ...fullAccess, capabilities: new Set(["preview"] as const) };
+// A delegated child holds its own thread's modes, as any thread caller does.
+const fullAccessSubagent = { ...fullAccess, thread: { ...fullAccess.thread!, subagent: true } };
+const planSubagent = { ...plan, thread: { ...plan.thread!, subagent: true } };
 
 it.effect.each([
   ["reads", ended, {}, "ran"],
@@ -345,6 +358,21 @@ it.effect.each([
   ["writes_owner_work", fullAccessLinkedClient, {}, "ran"],
   ["writes_owner_work", atCeilingClient, {}, "ran"],
   ["writes_environment", atCeilingClient, {}, "capability_denied"],
+
+  // Project-wide thread changes need the broadest modes here, like other project changes.
+  ["writes_project_threads", fullAccess, {}, "full-access/default"],
+  ["writes_project_threads", supervised, {}, "capability_denied"],
+  ["writes_project_threads", plan, {}, "capability_denied"],
+  ["writes_project_threads", planSubagent, {}, "capability_denied"],
+  ["writes_project_threads", fullAccessSubagent, {}, "full-access/default"],
+  ["writes_project_threads", ended, {}, "parent_not_active"],
+  ["writes_project_threads", previewOnly, {}, "capability_denied"],
+  ["writes_project_threads", fullAccessClient, {}, "full-access/default"],
+  ["writes_project_threads", supervisedClient, {}, "capability_denied"],
+  ["writes_project_threads", readOnlyClient, {}, "capability_denied"],
+  ["writes_project_threads", linkedClient, {}, "capability_denied"],
+  ["writes_project_threads", fullAccessLinkedClient, {}, "full-access/default"],
+  ["writes_project_threads", atCeilingClient, {}, "auto/default"],
 ] as const)("%s from %o with %o: %s", ([tool, scope, args, expected]) =>
   call(tool, scope, args).pipe(
     Effect.map((outcome) => expect(outcome).toBe(expected)),

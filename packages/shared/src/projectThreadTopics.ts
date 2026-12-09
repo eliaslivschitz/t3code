@@ -22,6 +22,18 @@ type ListedThread = Thread & {
 /** Topics a project shows at most, counting the ones already stored. */
 export const MAX_PROJECT_TOPICS = 9;
 
+export const MAX_COINED_TOPIC_LENGTH = 32;
+
+/**
+ * A topic coined from titles or by a model: 1 to 3 plain words, short enough to read as a
+ * section heading. Hebrew abbreviation marks count as part of a word: דו"ח, ג׳מיני, מס'.
+ */
+export const isCoinedTopicName = (name: string) =>
+  name.length <= MAX_COINED_TOPIC_LENGTH &&
+  name.split(" ").length <= 3 &&
+  /\p{L}/u.test(name) &&
+  /^\.?[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} '"&+#./־׳״-]*$/u.test(name);
+
 const stopwords = new Set(
   [
     // Verbs, statuses, and words every thread title shares.
@@ -45,12 +57,12 @@ function titlePrefix(title: string) {
   const raw = (match?.[1] ?? match?.[2])?.trim();
   if (!raw || raw.split(/\s+/u).length > 3) return null;
   const conventional = raw.match(conventionalPrefix);
-  if (conventional) return conventional[1]?.trim() || null;
-  return stopwords.has(keyOf(raw)) ? null : raw;
+  const prefix = cleanThreadTopic(conventional ? (conventional[1] ?? "") : raw);
+  return isCoinedTopicName(prefix) && !stopwords.has(keyOf(prefix)) ? prefix : null;
 }
 
-/** Every word, for matching a title against a topic's words. */
-const tokens = (text: string) => text.match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu) ?? [];
+/** Every word, for matching a title against a topic's words; "C#", "C++" and ".NET" keep their marks. */
+const tokens = (text: string) => text.match(/\.?[\p{L}\p{N}][\p{L}\p{M}\p{N}]*[+#]*/gu) ?? [];
 
 function words(title: string) {
   // Two-letter words count only as acronyms, such as "CI" or "UI".
@@ -92,9 +104,13 @@ export function summarizeTopics(
  * Topics for threads that have none: an existing topic the title names (the longest when it
  * names several), else the word or `Prefix:` most of these titles share. Guessed topics need
  * several threads, and the total stays within {@link MAX_PROJECT_TOPICS}; the rest stay without
- * one. `existing` is ordered most used first.
+ * one. `existing` is ordered most used first; no topic keyed as one in `retired` is coined.
  */
-export function guessThreadTopics(open: readonly Thread[], existing: readonly string[]) {
+export function guessThreadTopics(
+  open: readonly Thread[],
+  existing: readonly string[],
+  retired: ReadonlySet<string> = new Set(),
+) {
   const topics = new Map<string, string>();
   const known = new Map<string, string>();
   for (const name of existing) {
@@ -133,7 +149,7 @@ export function guessThreadTopics(open: readonly Thread[], existing: readonly st
       candidates.set(key, candidate);
     };
     const prefix = titlePrefix(thread.title);
-    if (prefix) note(keyOf(prefix), prefix);
+    if (prefix) note(threadTopicKey(prefix), prefix);
     for (const word of words(thread.title)) {
       const whole = keyOf(word);
       const key = stem(whole);
@@ -150,7 +166,7 @@ export function guessThreadTopics(open: readonly Thread[], existing: readonly st
   for (let budget = MAX_PROJECT_TOPICS - known.size; budget > 0; budget--) {
     let best: { key: string; count: number } | null = null;
     for (const [key, candidate] of candidates) {
-      if (known.has(key)) continue;
+      if (known.has(key) || retired.has(key)) continue;
       let count = 0;
       for (const id of candidate.threads) if (unplaced.has(id)) count++;
       if (!best || count > best.count || (count === best.count && key < best.key))

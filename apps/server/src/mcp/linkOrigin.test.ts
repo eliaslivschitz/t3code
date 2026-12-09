@@ -186,7 +186,32 @@ const layerTools = Layer.mergeAll(
     Layer.merge(
       Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({}),
       Layer.mock(ProjectTopics.ProjectTopics)({
-        organize: () => Effect.succeed({ assigned: [], by: "keywords" as const }),
+        organize: () =>
+          Effect.succeed({ assigned: [], by: "keywords" as const, skipped: 0, remaining: 0 }),
+        list: () => Effect.succeed({ topics: [{ name: "Web", threads: 2 }] }),
+        setThreadTopic: ({ threadId, topic }) =>
+          threadId === "thread:gone"
+            ? Effect.fail(new ProjectTopics.ProjectTopicsThreadNotFoundError({ threadId }))
+            : Effect.succeed({ topic }),
+        // `from` picks the outcome, so each error's MCP code can be checked.
+        renameTopic: ({ projectId: project, from, to }) =>
+          from === "Missing"
+            ? Effect.fail(
+                new ProjectTopics.ProjectTopicsTopicNotFoundError({
+                  projectId: project,
+                  topic: from,
+                }),
+              )
+            : from === "Raised"
+              ? Effect.fail(
+                  new ProjectTopics.ProjectTopicsAboveModeLimitError({
+                    threadId: ThreadId.make("thread:raised"),
+                    runtimeMode: "full-access",
+                    interactionMode: "default",
+                    exceeded: "runtime",
+                  }),
+                )
+              : Effect.succeed({ topic: to, moved: 1, skipped: 0 }),
       }),
     ),
   ),
@@ -426,10 +451,67 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
         const result = yield* call(laptop, "t3_project_topics", { projectId, ...args });
         assert.equal(failureCode(result), "capability_denied", args.action);
       }
+      // It may file a thread it started, but not another link's, and it may read topics.
+      const fileOwn = (scope: McpInvocationContext.McpInvocationScope) =>
+        call(scope, "t3_project_topics", { action: "set", threadId: ownLaunch, topic: "Mine" });
+      assert.deepEqual((yield* fileOwn(laptop)).structuredContent, { topic: "Mine" });
+      assert.equal(failureCode(yield* fileOwn(desk)), "capability_denied");
+      assert.equal(
+        (yield* call(laptop, "t3_project_topics", { action: "list", projectId })).isError,
+        false,
+      );
 
       // Reads are not fenced.
       const read = yield* call(laptop, "t3_thread_read", { threadId: users });
       assert.equal(read.isError, false);
+    }),
+  );
+
+  it.effect("t3_project_topics checks each action's fields and names each topic error", () =>
+    Effect.gen(function* () {
+      const users = yield* usersOwnThread;
+      const topics = (
+        args: Record<string, unknown>,
+        scope: McpInvocationContext.McpInvocationScope = claudeCode,
+      ) => call(scope, "t3_project_topics", args);
+      const outcome = (result: McpSchema.CallToolResult) =>
+        failureCode(result) ?? result.structuredContent;
+
+      for (const [args, expected] of [
+        [{ action: "list", projectId }, { topics: [{ name: "Web", threads: 2 }] }],
+        [{ action: "list" }, "target_required"],
+        [{ action: "set", threadId: users }, "invalid_request"],
+        [{ action: "set", topic: "Web" }, "target_required"],
+        [{ action: "set", threadId: users, topic: "Web", projectId }, { topic: "Web" }],
+        [
+          { action: "set", threadId: users, topic: "Web", projectId: "project:other" },
+          "invalid_request",
+        ],
+        [{ action: "set", threadId: "thread:gone", topic: "Web" }, "thread_not_found"],
+        [{ action: "rename", projectId, from: "Web" }, "invalid_request"],
+        [
+          { action: "rename", projectId, from: "Web", to: "Frontend" },
+          { topic: "Frontend", moved: 1, skipped: 0 },
+        ],
+        [{ action: "rename", projectId, from: "Missing", to: "Frontend" }, "invalid_request"],
+        [
+          { action: "rename", projectId, from: "Raised", to: "Frontend" },
+          "runtime_mode_escalation_denied",
+        ],
+      ] as const) {
+        assert.deepEqual(outcome(yield* topics(args)), expected, JSON.stringify(args));
+      }
+      // Organizing or renaming a project's topics needs the broadest modes, like other project
+      // changes; filing one thread is judged against that thread's own modes.
+      const supervised = clientScope("supervised", false, "approval-required");
+      assert.equal(
+        failureCode(yield* topics({ action: "organize", projectId }, supervised)),
+        "capability_denied",
+      );
+      assert.equal(
+        failureCode(yield* topics({ action: "set", threadId: users, topic: "Web" }, supervised)),
+        "runtime_mode_escalation_denied",
+      );
     }),
   );
 

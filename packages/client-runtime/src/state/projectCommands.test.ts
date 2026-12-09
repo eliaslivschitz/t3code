@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
   AuthFilesystemWriteScope,
+  AuthOrchestrationOperateScope,
   EnvironmentId,
   ProjectId,
   ProjectReadFileError,
@@ -54,6 +55,8 @@ const makeHarness = Effect.fn("TestProjectCommands.makeHarness")(function* () {
     missing: false,
     contents: "old",
   };
+  const topicCalls: string[] = [];
+  const topicResponse = { wait: Effect.void };
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
     target: new BearerConnectionTarget({
       environmentId: ENVIRONMENT_ID,
@@ -84,6 +87,18 @@ const makeHarness = Effect.fn("TestProjectCommands.makeHarness")(function* () {
                       truncated: false,
                     },
               );
+            }),
+          [WS_METHODS.projectsOrganizeTopics]: () =>
+            Effect.gen(function* () {
+              topicCalls.push("organize");
+              yield* topicResponse.wait;
+              topicCalls.push("organized");
+              return { assigned: [], by: "keywords", skipped: 0, remaining: 0 };
+            }),
+          [WS_METHODS.projectsRenameTopic]: (input: { to: string }) =>
+            Effect.sync(() => {
+              topicCalls.push("rename");
+              return { topic: input.to, moved: 0, skipped: 0 };
             }),
           [WS_METHODS.projectsWriteFile]: () =>
             Effect.sync(() => {
@@ -132,6 +147,8 @@ const makeHarness = Effect.fn("TestProjectCommands.makeHarness")(function* () {
   });
   const registry = AtomRegistry.make();
   yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+  // Held like an app holds its session; unmounted, it would reset between commands.
+  registry.mount(sessions(ENVIRONMENT_ID));
   registry.set(
     sessions(ENVIRONMENT_ID),
     AsyncResult.success({
@@ -142,14 +159,52 @@ const makeHarness = Effect.fn("TestProjectCommands.makeHarness")(function* () {
         sessionMethods: [],
         sessionCookieName: "test",
       },
-      scopes: [AuthFilesystemWriteScope],
-      permissions: [AuthFilesystemWriteScope],
+      scopes: [AuthFilesystemWriteScope, AuthOrchestrationOperateScope],
+      permissions: [AuthFilesystemWriteScope, AuthOrchestrationOperateScope],
     }),
   );
   const openScratch = Effect.exit(
     commands.openScratch.run(registry, { environmentId: ENVIRONMENT_ID, input: {} }),
   );
-  return { registry, storedProject, openScratch, commands, metadataRequests, readResponse };
+  return {
+    registry,
+    storedProject,
+    openScratch,
+    commands,
+    metadataRequests,
+    readResponse,
+    topicCalls,
+    topicResponse,
+  };
+});
+
+describe("topic commands", () => {
+  it.effect("renames a project's topic only after its organize settles", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const started = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      h.topicResponse.wait = Deferred.succeed(started, undefined).pipe(
+        Effect.andThen(Deferred.await(release)),
+      );
+      const organizing = yield* h.commands.organizeTopics
+        .run(h.registry, { environmentId: ENVIRONMENT_ID, input: { projectId: PROJECT_ID } })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(started);
+      const renaming = yield* h.commands.renameTopic
+        .run(h.registry, {
+          environmentId: ENVIRONMENT_ID,
+          input: { projectId: PROJECT_ID, from: "Web", to: "Frontend" },
+        })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      expect(h.topicCalls).toEqual(["organize"]);
+
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(organizing);
+      yield* Fiber.join(renaming);
+      expect(h.topicCalls).toEqual(["organize", "organized", "rename"]);
+    }),
+  );
 });
 
 describe("readFile", () => {

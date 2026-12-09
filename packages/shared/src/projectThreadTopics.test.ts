@@ -1,7 +1,10 @@
 ﻿import { expect, it } from "vite-plus/test";
 import {
   groupVisibleThreads,
+  guessThreadTopics,
   indexThreadTopics,
+  isCoinedTopicName,
+  MAX_COINED_TOPIC_LENGTH,
   MAX_PROJECT_TOPICS,
   orderTopicGroups,
   presentTopicBrowser,
@@ -138,6 +141,73 @@ it.each([
   },
 ])("$name", ({ titles, groups }) => {
   expect(grouped(titles)).toEqual(groups);
+});
+
+it("matches a topic named with symbols only where a title names it with them", () => {
+  expect(
+    grouped([
+      { title: "Unity scripts", topic: "C#" },
+      { title: "Native", topic: "C++" },
+      { title: "Port", topic: ".NET" },
+      "Option C for the layout",
+      "USB-C charging",
+      "C# records",
+      "Build C++ module",
+      "Upgrade to .NET 9",
+      "Network status",
+    ]),
+  ).toEqual([
+    ["C#", ["Unity scripts", "C# records"]],
+    ["C++", ["Native", "Build C++ module"]],
+    [".NET", ["Port", "Upgrade to .NET 9"]],
+    [null, ["Option C for the layout", "USB-C charging", "Network status"]],
+  ]);
+});
+
+it("coins a title prefix only when it reads as a topic name, keyed as topics are", () => {
+  expect(
+    grouped([
+      "[<b>XSS</b>] one",
+      "[<b>XSS</b>] two",
+      "[דו״ח חודשי] ינואר",
+      "[דו״ח חודשי] פברואר",
+      "Billing.: totals",
+      "Billing: refunds",
+    ]),
+  ).toEqual([
+    ["XSS", ["[<b>XSS</b>] one", "[<b>XSS</b>] two"]],
+    ["דו״ח חודשי", ["[דו״ח חודשי] ינואר", "[דו״ח חודשי] פברואר"]],
+    ["Billing", ["Billing.: totals", "Billing: refunds"]],
+  ]);
+});
+
+it("never coins a retired topic, leaving its slot to the next candidate", () => {
+  const open = ["Billing totals", "Billing refunds", "Search ranking", "Search filters"].map(
+    (title, index) => ({ threadId: String(index), title }),
+  );
+  const existing = Array.from({ length: MAX_PROJECT_TOPICS - 1 }, (_, n) => `Area${n}`);
+  const guessed = guessThreadTopics(open, existing, new Set(["billing"]));
+  expect([...guessed]).toEqual([
+    ["2", "Search"],
+    ["3", "Search"],
+  ]);
+});
+
+it.each([
+  ["חיפוש", true],
+  ['דו"ח חודשי', true],
+  ["ג׳מיני", true],
+  ["צה״ל", true],
+  ["מס'", true],
+  ["תל־אביב", true],
+  [".NET", true],
+  ["C#", true],
+  ["<b>XSS</b>", false],
+  ["Four words is many", false],
+  ["123", false],
+  ["a".repeat(MAX_COINED_TOPIC_LENGTH + 1), false],
+])("a coined topic name %j is %s", (name, valid) => {
+  expect(isCoinedTopicName(name)).toBe(valid);
 });
 
 it("guesses no more topics than a project shows, largest first", () => {

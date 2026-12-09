@@ -47,10 +47,26 @@ it("keys a topic name without its case, spacing, sentence punctuation, or Unicod
   expect(cleanThreadTopic(' "Android  release." ')).toBe("Android release");
 });
 
+it("keeps Hebrew abbreviation marks and strips only the quotes that wrap a name", () => {
+  // A trailing apostrophe after a Hebrew letter stands in for a geresh.
+  expect(cleanThreadTopic("מס'")).toBe("מס'");
+  expect(cleanThreadTopic("מס'.")).toBe("מס'");
+  expect(cleanThreadTopic('דו"ח חודשי')).toBe('דו"ח חודשי');
+  expect(cleanThreadTopic("ג׳מיני")).toBe("ג׳מיני");
+  expect(cleanThreadTopic("צה״ל")).toBe("צה״ל");
+  // Quotes around a Hebrew name are still quotes.
+  expect(cleanThreadTopic('"חיפוש"')).toBe("חיפוש");
+  expect(cleanThreadTopic("«חיפוש»")).toBe("חיפוש");
+  expect(cleanThreadTopic("Billing'")).toBe("Billing");
+  expect(threadTopicKey("מס'")).not.toBe(threadTopicKey("מס"));
+});
+
 it("round-trips organize results and topic moves over the wire", () => {
   const result = {
     assigned: [{ threadId: "thread:1", topic: "חיפוש" }],
     by: "model",
+    skipped: 0,
+    remaining: 2,
   };
   expect(
     decodeOrganizeResultJson(JSON.parse(JSON.stringify(encodeOrganizeResultJson(result)))),

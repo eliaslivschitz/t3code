@@ -454,6 +454,12 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     ["Organize", "Organizing", "Organized", "project topics"],
     "project-update",
   ),
+  t3_project_topics_list: tool(["List", "Listing", "Listed", "project topics"], "project-read"),
+  t3_project_topics_set: tool(["Move", "Moving", "Moved", "a thread to a topic"], "project-update"),
+  t3_project_topics_rename: tool(
+    ["Rename", "Renaming", "Renamed", "a project topic"],
+    "project-update",
+  ),
   t3_project_create: tool(["Register", "Registering", "Registered", "a project"], "project-create"),
   t3_project_update: tool(["Update", "Updating", "Updated", "a project"], "project-update"),
   t3_project_delete: tool(["Delete", "Deleting", "Deleted", "a project"], "project-delete"),
@@ -542,6 +548,7 @@ const ACTION_TOOLS: Readonly<Record<string, (action: string) => string | undefin
   preview_act: (action) => `preview_${action}`,
   t3_queue: (action) => `t3_queue_${action}`,
   t3_pending_request: (action) => `t3_pending_request_${action}`,
+  t3_project_topics: (action) => `t3_project_topics_${action}`,
   t3_thread_transfer: (action) =>
     ({ fork: "t3_thread_fork", merge_back: "t3_thread_merge_back", status: "t3_thread_transfers" })[
       action
