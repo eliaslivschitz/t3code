@@ -124,6 +124,25 @@ it("lets no stamp from the future hold the visit stamp", () => {
   persistent.box.set("t3.projectVisit." + KEY, JSON.stringify({ seenAt: future, leftAt: T0 }));
   recordProjectVisit(persistent, KEY, JUNE, T0 + 1_000);
   expect(JSON.parse(persistent.box.get("t3.projectVisit." + KEY)!).seenAt).toBe(JUNE);
+  // Nor does a poisoned record hand its future stamp back as a baseline, or keep it when saved.
+  const nextYear = "2027-12-01T09:00:00.000Z";
+  persistent.box.set(
+    "t3.projectVisit." + KEY,
+    JSON.stringify({ seenAt: nextYear, baseline: nextYear, leftAt: T0 }),
+  );
+  expect(beginProjectVisit(persistent, KEY, T0 + 1_000)).toBeNull();
+  recordProjectVisit(persistent, KEY, JUNE, T0 + 2_000);
+  expect(JSON.parse(persistent.box.get("t3.projectVisit." + KEY)!)).toEqual({
+    seenAt: JUNE,
+    baseline: null,
+    leftAt: T0 + 2_000,
+  });
+  persistent.box.set(
+    "t3.projectVisit." + KEY,
+    JSON.stringify({ seenAt: nextYear, baseline: MAY, leftAt: T0 }),
+  );
+  expect(beginProjectVisit(persistent, KEY, T0 + PROJECT_VISIT_HOP_MS)).toBeNull();
+  expect(JSON.parse(persistent.box.get("t3.projectVisit." + KEY)!).baseline).toBeNull();
   const nearlyNow = "2026-12-01T09:01:00.000Z";
   expect(newestSeenUpdatedAt([MAY, future, nearlyNow], T0)).toBe(nearlyNow);
   expect(newestSeenUpdatedAt([future], T0)).toBeNull();

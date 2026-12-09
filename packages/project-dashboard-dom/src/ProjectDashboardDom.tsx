@@ -2,7 +2,7 @@ import type { ProjectDashboard } from "@t3tools/contracts";
 import { type ProjectThreadMark } from "@t3tools/shared/projectThreadLane";
 import { type ProjectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import { formatRelativeActivity } from "@t3tools/shared/projectVisit";
-import { type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { ProjectSinceVisit, ProjectThreadBrowser, useCoarseNow } from "./threadsView.tsx";
 
 export type { ProjectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
@@ -160,7 +160,10 @@ export function ProjectDirectoryBoard<Project extends DirectoryProject>({
   /** The page's one clock, from {@link useCoarseNow}. */
   readonly now: number;
 }) {
-  const relative = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+  const relative = useMemo(
+    () => new Intl.RelativeTimeFormat(locale, { numeric: "auto" }),
+    [locale],
+  );
   return (
     <ul className="pd-board">
       {rows.map(({ project, environmentId, description }) => {
@@ -304,7 +307,10 @@ export function ProjectDashboardDom({
   searchHotkey = false,
 }: ProjectDashboardDomProps) {
   const hasWhatsAppAction = Boolean(client || showWhatsApp);
-  const runAt = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
+  const runAt = useMemo(
+    () => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }),
+    [locale],
+  );
   return (
     <div className="t3-projects pd-dashboard">
       <div className="pd-heading">

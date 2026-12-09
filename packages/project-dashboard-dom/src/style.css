@@ -285,16 +285,7 @@
 }
 @media (pointer: coarse) {
   .t3-projects
-    :is(
-      .pd-refresh,
-      .pd-expand,
-      .pd-more,
-      .pd-project-link,
-      .pd-task-link,
-      .pd-chip,
-      .pd-text-button,
-      .pd-topic-toggle
-    ) {
+    :is(.pd-more, .pd-project-link, .pd-task-link, .pd-chip, .pd-text-button, .pd-topic-toggle) {
     min-height: 2.75rem;
   }
 }
@@ -1499,5 +1490,12 @@
   .pd-topic-nav .pd-chip b {
     color: var(--pd-muted);
     font-weight: 500;
+  }
+}
+/* Last, so a finger-sized target outranks the compact sizes set above. */
+@media (pointer: coarse) {
+  .t3-projects :is(.pd-refresh, .pd-expand, .pd-icon-button) {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
   }
 }

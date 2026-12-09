@@ -27,15 +27,33 @@ function recordMobileVisit(projectKey: string, seenAt: string | null) {
   recordProjectVisit(persistentStorage, projectKey, seenAt, Date.now());
 }
 
-/** The baseline this visit compares against, chosen once when the dashboard mounts. */
+function beginMobileVisit(projectKey: string) {
+  try {
+    return beginProjectVisit(persistentStorage, projectKey, Date.now());
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The baseline this visit compares against. The dashboard stays mounted under a pushed thread
+ * and in the background, so every return asks again: a short hop keeps the baseline, and a
+ * longer absence starts a new visit.
+ */
 export function useMobileProjectVisitBaseline(projectKey: string): string | null {
-  const [lastVisitedAt] = useState(() => {
-    try {
-      return beginProjectVisit(persistentStorage, projectKey, Date.now());
-    } catch {
-      return null;
-    }
-  });
+  const [lastVisitedAt, setLastVisitedAt] = useState(() => beginMobileVisit(projectKey));
+  useFocusEffect(
+    useCallback(() => {
+      setLastVisitedAt(beginMobileVisit(projectKey));
+    }, [projectKey]),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a return to the foreground may start a new visit
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (next) => {
+      if (next === "active") setLastVisitedAt(beginMobileVisit(projectKey));
+    });
+    return () => subscription.remove();
+  }, [projectKey]);
   return lastVisitedAt;
 }
 

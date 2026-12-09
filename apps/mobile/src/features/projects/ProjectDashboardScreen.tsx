@@ -51,6 +51,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
+import { cn } from "../../lib/cn";
 import { AppText } from "../../components/ui/AppText";
 import { Chip } from "../../components/ui/Chip";
 import { ListActionRow } from "../../components/ui/ListActionRow";
@@ -436,6 +437,7 @@ function Disclosure({
   description,
   detail,
   meta,
+  muted,
   expanded,
   onPress,
 }: {
@@ -443,6 +445,7 @@ function Disclosure({
   readonly description?: string;
   readonly detail?: string;
   readonly meta?: ReactNode;
+  readonly muted: boolean;
   readonly expanded: boolean;
   readonly onPress: () => void;
 }) {
@@ -455,6 +458,7 @@ function Disclosure({
     >
       <ListRowLayout
         label={label}
+        tone={muted ? "muted" : "default"}
         {...(description ? { description } : {})}
         {...(detail ? { detail } : {})}
         {...(meta ? { meta } : {})}
@@ -617,6 +621,9 @@ function Dashboard({
   );
   // Every hook runs above this line: React Compiler caches a derivation only when no hook
   // call separates it from its later uses (docs/internals/10_web-ui.md).
+  // A lane or topic left with nothing to show lapses, so it never narrows the list again unasked.
+  if (lane !== model.visibleLane) setLane(model.visibleLane);
+  if (topicFocus !== model.focused) setTopicFocus(model.focused);
   const liveSettled = connected && dashboard.isSuccess && !dashboard.isPending;
   const labels = projectDashboardLabels(m);
   const counts = projectCountLabels(m);
@@ -894,7 +901,7 @@ function Dashboard({
             {canEditTopics && presented.data.threads.length > 0 ? (
               <ListActionRow
                 label={organizingTopics ? labels.organizingTopics : labels.organizeTopics}
-                disabled={organizingTopics}
+                loading={organizingTopics}
                 onPress={() =>
                   refreshAfter(organizeTopics({ environmentId, input: { projectId } }))
                 }
@@ -967,7 +974,7 @@ function Dashboard({
                         />
                       </Pressable>
                     </Pressable>
-                    {legend.length > 0 ? (
+                    {legend.length > 1 ? (
                       <View className="gap-1 px-4 pb-2">
                         <View className="h-1 flex-row gap-px overflow-hidden rounded-full">
                           {legend.map(([id]) => (
@@ -980,9 +987,12 @@ function Dashboard({
                         </View>
                         <View className="flex-row flex-wrap gap-x-3 gap-y-1">
                           {legend.map(([id, word]) => (
-                            <AppText key={id} textRole="caption" className="text-foreground-muted">
-                              {laneCounts[id].toLocaleString(locale)} {word}
-                            </AppText>
+                            <View key={id} className="flex-row items-center gap-1">
+                              <View className={cn("size-1.5 rounded-full", LANE_BAR[id])} />
+                              <AppText textRole="caption" className="text-foreground-muted">
+                                {laneCounts[id].toLocaleString(locale)} {word}
+                              </AppText>
+                            </View>
                           ))}
                         </View>
                       </View>
@@ -1002,6 +1012,7 @@ function Dashboard({
                           const meta = changedSince(thread.updatedAt, visitedAt) ? (
                             <AppText textRole="caption">{labels.updatedSinceVisit}</AppText>
                           ) : undefined;
+                          const done = projectThreadLane(thread, mark) === "done";
                           // A BB record has no thread to open, move or preview, so it does not expand.
                           if (thread.source === "bb")
                             return (
@@ -1009,6 +1020,7 @@ function Dashboard({
                                 <ListRowLayout
                                   label={thread.title}
                                   description={description}
+                                  tone={done ? "muted" : "default"}
                                   {...(meta ? { meta } : {})}
                                 />
                               </View>
@@ -1019,6 +1031,7 @@ function Dashboard({
                                 label={thread.title}
                                 description={description}
                                 meta={meta}
+                                muted={done}
                                 expanded={selected === thread.threadId}
                                 onPress={() =>
                                   setSelected(selected === thread.threadId ? null : thread.threadId)
@@ -1042,10 +1055,13 @@ function Dashboard({
                                       }
                                     />
                                   ) : null}
-                                  <ThreadPreview
-                                    threadId={thread.threadId}
-                                    environmentId={environmentId}
-                                  />
+                                  {/* An archived thread runs no browser preview to open. */}
+                                  {thread.archivedAt ? null : (
+                                    <ThreadPreview
+                                      threadId={thread.threadId}
+                                      environmentId={environmentId}
+                                    />
+                                  )}
                                 </>
                               ) : null}
                             </View>

@@ -52,15 +52,28 @@ function recordWebVisit(projectKey: string, seenAt: string | null) {
   }
 }
 
-/** The baseline this visit compares against, chosen once when the dashboard mounts. */
+function beginWebVisit(projectKey: string) {
+  try {
+    return beginProjectVisit(webVisitStorage(), projectKey, Date.now());
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The baseline this visit compares against. A hidden tab keeps the dashboard mounted, so a
+ * return asks again: a short absence keeps the baseline, and a longer one starts a new visit.
+ */
 function useProjectVisitBaseline(projectKey: string) {
-  const [lastVisitedAt] = useState(() => {
-    try {
-      return beginProjectVisit(webVisitStorage(), projectKey, Date.now());
-    } catch {
-      return null;
-    }
-  });
+  const [lastVisitedAt, setLastVisitedAt] = useState(() => beginWebVisit(projectKey));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a return to the hidden tab may start a new visit
+  useEffect(() => {
+    const onShow = () => {
+      if (document.visibilityState === "visible") setLastVisitedAt(beginWebVisit(projectKey));
+    };
+    document.addEventListener("visibilitychange", onShow);
+    return () => document.removeEventListener("visibilitychange", onShow);
+  }, [projectKey]);
   return lastVisitedAt;
 }
 

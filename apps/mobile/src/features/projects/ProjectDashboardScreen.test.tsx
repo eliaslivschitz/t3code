@@ -281,6 +281,15 @@ vi.mock("../../state/server", () => ({
               usage,
               hours,
             },
+            {
+              threadId: "archived",
+              title: "Archived thread",
+              topic: "Billing",
+              archivedAt: "2026-07-02T00:00:00.000Z",
+              updatedAt: "2026-07-02T00:00:00.000Z",
+              usage,
+              hours,
+            },
           ],
         },
       };
@@ -332,6 +341,17 @@ it("hides usage metrics, opens project settings behind the gear action, and open
     expect(dispatch).toHaveBeenCalledWith({
       name: "Thread",
       params: { environmentId: "remote", threadId: "thread" },
+    });
+    // An archived thread still opens, but never asks for a browser preview.
+    await press("Archived thread");
+    await press("Open thread");
+    expect(dispatch).toHaveBeenLastCalledWith({
+      name: "Thread",
+      params: { environmentId: "remote", threadId: "archived" },
+    });
+    expect(readPreview).not.toHaveBeenCalledWith({
+      environmentId: "remote",
+      input: { threadId: "archived" },
     });
   } finally {
     await act(() => root.unmount());

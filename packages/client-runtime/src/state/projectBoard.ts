@@ -53,6 +53,8 @@ export interface ProjectBoardThread {
 export interface ProjectBoard {
   readonly threads: readonly ProjectBoardThread[];
   readonly counts: Record<"needsYou" | "working" | "open" | "done", number>;
+  /** Threads of this project whose loaded shell is deleted. */
+  readonly deleted: ReadonlySet<string>;
 }
 
 function openPullRequest(thread: ProjectBoardShell) {
@@ -94,13 +96,12 @@ function projectBoard(
   projectId: string,
 ): ProjectBoard {
   const rows: ProjectBoardThread[] = [];
+  const deleted = new Set<string>();
   for (const thread of threads) {
-    if (
-      thread.deletedAt ||
-      (thread.lineage && !isListedThreadLineage(thread.lineage)) ||
-      thread.environmentId !== environmentId ||
-      thread.projectId !== projectId
-    ) {
+    if (thread.environmentId !== environmentId || thread.projectId !== projectId) continue;
+    if (thread.lineage && !isListedThreadLineage(thread.lineage)) continue;
+    if (thread.deletedAt) {
+      deleted.add(thread.id);
       continue;
     }
     rows.push({
@@ -118,7 +119,7 @@ function projectBoard(
   );
   const counts = { needsYou: 0, working: 0, open: 0, done: 0 };
   for (const row of rows) counts[projectThreadLane(row, row.mark)] += 1;
-  return { threads: rows, counts };
+  return { threads: rows, counts, deleted };
 }
 
 function projectBoardMarks(board: ProjectBoard): Record<string, ProjectThreadMark> {
@@ -167,26 +168,46 @@ function localProjectDashboard(board: ProjectBoard): ProjectDashboard {
   };
 }
 
-// A loaded shell's tags follow every topic change as it streams in; the snapshot may be older.
+// A loaded shell follows every rename, archive, topic change and delete as it streams in; the
+// snapshot may be older. A shell missing from the list may just be unloaded, so its row stays.
 function mergeProjectDashboard(
   local: ProjectDashboard,
   remote: ProjectDashboard | null,
+  deleted: ReadonlySet<string>,
 ): ProjectDashboard {
   if (!remote) return local;
-  const live = new Map(local.threads.map((thread) => [thread.threadId, thread.topic]));
+  const live = new Map(local.threads.map((thread) => [thread.threadId, thread]));
   const seen = new Set(remote.threads.map((thread) => thread.threadId));
-  return {
-    ...remote,
-    threads: [
-      ...remote.threads.map((thread) => {
-        const topic = live.get(thread.threadId);
-        return topic === undefined || topic === (thread.topic ?? null)
-          ? thread
-          : { ...thread, topic };
-      }),
-      ...local.threads.filter((thread) => !seen.has(thread.threadId)),
-    ],
-  };
+  const threads: ProjectDashboard["threads"][number][] = [];
+  for (const thread of remote.threads) {
+    if (deleted.has(thread.threadId)) continue;
+    const shell = live.get(thread.threadId);
+    if (!shell) {
+      threads.push(thread);
+      continue;
+    }
+    const topic =
+      shell.topic === undefined || shell.topic === (thread.topic ?? null)
+        ? thread.topic
+        : shell.topic;
+    // A streaming thread's quiet shell holds its `updatedAt` back.
+    const updatedAt =
+      Date.parse(shell.updatedAt) > Date.parse(thread.updatedAt)
+        ? shell.updatedAt
+        : thread.updatedAt;
+    const same =
+      topic === thread.topic &&
+      updatedAt === thread.updatedAt &&
+      shell.title === thread.title &&
+      shell.archivedAt === thread.archivedAt;
+    threads.push(
+      same
+        ? thread
+        : { ...thread, title: shell.title, updatedAt, archivedAt: shell.archivedAt, topic },
+    );
+  }
+  for (const thread of local.threads) if (!seen.has(thread.threadId)) threads.push(thread);
+  return { ...remote, threads };
 }
 
 export function presentedProjectDashboard(
@@ -197,18 +218,14 @@ export function presentedProjectDashboard(
 ) {
   const board = projectBoard(threads, environmentId, projectId);
   const marks = projectBoardMarks(board);
+  const data = mergeProjectDashboard(localProjectDashboard(board), remote, board.deleted);
   // Shell snapshots omit older settled threads; a loaded shell's live mark still wins.
-  for (const thread of remote?.threads ?? []) {
+  for (const thread of data.threads) {
     if (thread.settled && !(thread.threadId in marks)) {
       marks[thread.threadId] = { state: "settled", note: null };
     }
   }
-  return {
-    board,
-    marks,
-    data: mergeProjectDashboard(localProjectDashboard(board), remote),
-    detailPending: remote === null,
-  };
+  return { board, marks, data, detailPending: remote === null };
 }
 
 export interface ProjectClientCard {
