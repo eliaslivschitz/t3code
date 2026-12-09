@@ -57,9 +57,11 @@ describe("Duo list clearance", () => {
 });
 
 describe("workspace root navigation", () => {
-  it("pairs Settings, chats and pull requests with a detail column, and keeps Usage one page", () => {
+  it("pairs Settings, chats and pull requests with a detail column, and keeps Tasks and Usage one page", () => {
+    expect(workspaceUsesColumns("tasks")).toBe(false);
     expect(workspaceUsesColumns("usage")).toBe(false);
     expect(workspaceUsesColumns("workflows")).toBe(false);
+    expect(workspaceUsesColumns("tasks", true)).toBe(true);
     expect(workspaceUsesColumns("usage", true)).toBe(true);
     expect(workspaceUsesColumns("threads")).toBe(true);
     expect(workspaceUsesColumns("pullRequests")).toBe(true);
@@ -68,6 +70,7 @@ describe("workspace root navigation", () => {
   it("preserves the saved order and appends newly registered tabs", () => {
     expect(resolveWorkspaceTabOrder(undefined)).toEqual([
       "threads",
+      "tasks",
       "pullRequests",
       "issues",
       "usage",
@@ -78,6 +81,7 @@ describe("workspace root navigation", () => {
       "usage",
       "issues",
       "threads",
+      "tasks",
       "pullRequests",
       "apps",
       "whatsapp",
@@ -194,7 +198,7 @@ describe("workspace root navigation", () => {
       query: "retained",
       tab: "threads",
     });
-    for (const tab of ["usage"] as const) {
+    for (const tab of ["tasks", "usage"] as const) {
       state = workspaceTabsReducer(state, { type: "select", tab });
       expect(state.selectedTab).toBe(tab);
       expect(workspaceTabsReducer(state, { type: "search" })).toBe(state);
@@ -372,20 +376,23 @@ it("gives WhatsApp the space occupied by the shared Android header", async () =>
   expect(container.querySelector("[data-app-bar]")?.getAttribute("data-app-bar")).toBe("false");
 });
 
-it.each([false, true])("restores the Android dock when leaving a conversation (floating: %s)", async (floating) => {
-  using _actEnvironment = setup(false, floating, selected("whatsapp"));
-  const container = document.createElement("div");
-  const root = createRoot(container);
-  using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
-  const render = async (open: boolean) => {
-    mocks.state = workspaceTabsReducer(mocks.state!, { type: "whatsAppConversation", open });
-    await act(async () => root.render(createElement(WorkspaceRootScreen)));
-  };
-  await render(false);
-  expect(container.querySelector("nav")).not.toBeNull();
-  await render(true);
-  expect(container.querySelector("nav")).toBeNull();
-  expect(pressBack()).toBe(false);
-  await render(false);
-  expect(container.querySelector("nav")).not.toBeNull();
-});
+it.each([false, true])(
+  "restores the Android dock when leaving a conversation (floating: %s)",
+  async (floating) => {
+    using _actEnvironment = setup(false, floating, selected("whatsapp"));
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+    const render = async (open: boolean) => {
+      mocks.state = workspaceTabsReducer(mocks.state!, { type: "whatsAppConversation", open });
+      await act(async () => root.render(createElement(WorkspaceRootScreen)));
+    };
+    await render(false);
+    expect(container.querySelector("nav")).not.toBeNull();
+    await render(true);
+    expect(container.querySelector("nav")).toBeNull();
+    expect(pressBack()).toBe(false);
+    await render(false);
+    expect(container.querySelector("nav")).not.toBeNull();
+  },
+);

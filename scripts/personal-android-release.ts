@@ -151,10 +151,12 @@ export function classifyAndroidReleasePath(file: string): AndroidReleaseSurface 
     fileIs(path, "apps/mobile/index.ts") ||
     fileIs(path, "apps/mobile/metro.config.js") ||
     fileIs(path, "apps/mobile/babel.config.js") ||
+    fileIs(path, "apps/mobile/scripts/generate-device-stream.mts") ||
     fileUnder(path, "packages/client-runtime/") ||
     fileUnder(path, "packages/shared/") ||
     fileUnder(path, "packages/contracts/") ||
-    fileUnder(path, "packages/project-dashboard-dom/")
+    fileUnder(path, "packages/project-dashboard-dom/") ||
+    fileUnder(path, "packages/work-items-dom/")
   ) {
     return "bundle";
   }

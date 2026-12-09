@@ -4,6 +4,7 @@ import {
   ChartNoAxesColumnIcon,
   FoldersIcon,
   LayoutGridIcon,
+  ListTodoIcon,
   SettingsIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -281,6 +282,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     closeMobileSidebar();
     void navigate({ to: "/projects" });
   };
+  const handleTasksClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/tasks" });
+  };
   const handleWhatsAppClick = () => {
     closeMobileSidebar();
     void navigate({ to: "/whatsapp" });
@@ -296,6 +301,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             <LayoutGridIcon />
           </MenuTrigger>
           <MenuPopup side="top" align="start">
+            <MenuItem onClick={handleTasksClick}>
+              <ListTodoIcon />
+              {/* oxlint-disable-next-line t3code/no-untranslated-copy -- English-only label per owner decision */}
+              Tasks
+            </MenuItem>
             <MenuItem onClick={handleWhatsAppClick}>
               <WhatsAppIcon />
               WhatsApp
@@ -341,6 +351,12 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleIssuesClick}
             />
           ) : null}
+          <SidebarUtilityItem
+            icon={<ListTodoIcon />}
+            // oxlint-disable-next-line t3code/no-untranslated-copy -- English-only label per owner decision
+            label="Tasks"
+            onClick={handleTasksClick}
+          />
           <SidebarUtilityItem
             icon={<FoldersIcon />}
             label={gt`Projects`}

@@ -46,6 +46,7 @@ config.resolver = {
     "@t3tools/mobile-preview-stream": generatedPreviewStreamRoot,
     "@t3tools/mobile-project-dashboard": path.join(__dirname, ".generated", "project-dashboard"),
     "@t3tools/mobile-thread-graph": path.join(__dirname, ".generated", "thread-graph"),
+    "@t3tools/mobile-work-items": path.join(__dirname, ".generated", "work-items"),
   },
 };
 
@@ -87,12 +88,18 @@ async function prepareStreamScripts() {
     generatePreviewStreamScript,
     generateProjectDashboard,
     generateThreadGraph,
+    generateWorkItems,
   } = await import(
     pathToFileURL(path.join(__dirname, "scripts", "generate-device-stream.mts")).href
   );
   const generateAll = () =>
     Promise.all([generateDeviceStreamScript(), generatePreviewStreamScript()]);
-  await Promise.all([generateAll(), generateProjectDashboard(), generateThreadGraph()]);
+  await Promise.all([
+    generateAll(),
+    generateProjectDashboard(),
+    generateThreadGraph(),
+    generateWorkItems(),
+  ]);
   if (process.env.NODE_ENV !== "production") {
     let rebuild = Promise.resolve();
     for (const [directory, files, generate] of [
@@ -120,6 +127,8 @@ async function prepareStreamScripts() {
       ["packages/project-dashboard-dom/src", null, generateProjectDashboard],
       ["apps/mobile/src/features/top-git", ["thread-graph.browser.tsx"], generateThreadGraph],
       ["packages/thread-graph-dom/src", null, generateThreadGraph],
+      ["apps/mobile/src/features/work-items", ["work-items.browser.tsx"], generateWorkItems],
+      ["packages/work-items-dom/src", null, generateWorkItems],
     ]) {
       fs.watch(path.join(workspaceRoot, directory), { persistent: false }, (_event, filename) => {
         if (filename && files && !files.includes(String(filename))) return;

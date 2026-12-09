@@ -4,9 +4,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import type { MenuPopupProps } from "../../../components/ui/MenuPopup";
 
 const mocks = vi.hoisted(() => ({
-  selectedTab: "threads" as "threads" | "pullRequests" | "issues" | "usage" | "apps" | "whatsapp",
+  selectedTab: "threads" as
+    | "threads"
+    | "tasks"
+    | "pullRequests"
+    | "issues"
+    | "usage"
+    | "apps"
+    | "whatsapp",
   settingsOpen: false,
-  tabOrder: ["threads", "pullRequests", "apps", "usage", "whatsapp", "issues"] as const,
+  tabOrder: ["threads", "pullRequests", "apps", "tasks", "usage", "whatsapp", "issues"] as const,
   hiddenTabs: ["issues"] as const,
   windowDimensions: { width: 412, height: 915 },
   navFrame: { x: 8, y: 780, width: 296, height: 72 },
@@ -23,6 +30,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("expo", () => ({
+  requireOptionalNativeModule: () => null,
   requireNativeView: () =>
     function MockNativeNavigation(props: {
       readonly selectedTab: string;
@@ -212,6 +220,7 @@ describe("AndroidWorkspaceNavigation Apps floating menu", () => {
 
     expect(container.querySelector("[data-apps-menu-popup='true']")).not.toBeNull();
     expect(mocks.lastMenuPopupProps?.actions.map((action) => action.id)).toEqual([
+      "tasks",
       "whatsapp",
       "projects",
       "usage",
