@@ -104,7 +104,9 @@ function VerificationEntry({ verification }: { readonly verification: WorkItemVe
         {verification.gap !== null ? (
           <span className="wi-verification-gap">{verificationGapLabel(verification.gap)}</span>
         ) : null}
-        {probability !== null ? <span className="wi-tabular">{probability} done</span> : null}
+        {probability !== null ? (
+          <span className="wi-tabular">{probability} likely done</span>
+        ) : null}
         <time className="wi-verification-time" dateTime={verification.createdAt}>
           {formatVerificationTime(verification.createdAt)}
         </time>

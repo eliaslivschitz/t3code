@@ -428,8 +428,8 @@ it("toggles and renders a task's verification history", async () => {
   await expect.element(history.getByText("Needs your confirmation")).toBeVisible();
   await expect.element(history.getByText("Not done")).toBeVisible();
   await expect.element(history.getByText("no evidence")).toBeVisible();
-  await expect.element(history.getByText("55% done")).toBeVisible();
-  await expect.element(history.getByText("12% done")).toBeVisible();
+  await expect.element(history.getByText("55% likely done")).toBeVisible();
+  await expect.element(history.getByText("12% likely done")).toBeVisible();
   await expect.element(history.getByText("Done.")).toBeVisible();
 
   await userEvent.click(history.getByRole("button", { name: "Show more" }));
