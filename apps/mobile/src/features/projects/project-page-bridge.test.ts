@@ -5,6 +5,7 @@ import {
   parseProjectPageAction,
   projectPageOrigin,
 } from "./project-page-bridge";
+import { THREAD_TOPIC_MAX_LENGTH } from "@t3tools/shared/projectDashboardCopy";
 
 it("accepts both WebView forms of the local document origin and rejects other documents", () => {
   expect(isProjectPageUrl(projectPageOrigin)).toBe(true);
@@ -80,4 +81,33 @@ it("only accepts recognized project actions with appropriate identifiers", () =>
   ]) {
     expect(parseProjectPageAction(value)).toBe(null);
   }
+});
+
+it("rejects topic names the server would refuse and trims the rest", () => {
+  const move = (topic: unknown) =>
+    parseProjectPageAction(JSON.stringify({ kind: "moveThread", threadId: "t", topic }));
+  const rename = (from: unknown, to: unknown) =>
+    parseProjectPageAction(JSON.stringify({ kind: "renameTopic", from, to }));
+  expect(move("  Billing ")).toEqual({ kind: "moveThread", threadId: "t", topic: "Billing" });
+  for (const topic of [
+    "",
+    "   ",
+    "two\nlines",
+    "bell\u0007",
+    "a".repeat(THREAD_TOPIC_MAX_LENGTH + 1),
+    7,
+  ]) {
+    expect(move(topic)).toBeNull();
+    expect(rename("Billing", topic)).toBeNull();
+    expect(rename(topic, "Billing")).toBeNull();
+  }
+  expect(move("a".repeat(THREAD_TOPIC_MAX_LENGTH))).not.toBeNull();
+  expect(
+    parseProjectPageAction(JSON.stringify({ kind: "moveThread", threadId: "", topic: null })),
+  ).toBeNull();
+  expect(rename(" Billing", "Payments ")).toEqual({
+    kind: "renameTopic",
+    from: "Billing",
+    to: "Payments",
+  });
 });

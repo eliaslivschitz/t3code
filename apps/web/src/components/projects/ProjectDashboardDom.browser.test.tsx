@@ -5,10 +5,10 @@ import {
   type ProjectDirectorySort,
 } from "@t3tools/project-dashboard-dom";
 import "@t3tools/project-dashboard-dom/style.css";
-import { projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
+import { projectCountLabels, projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import { mFallback } from "gt-react";
 import { expect, it, vi } from "vite-plus/test";
-import { useState } from "react";
+import { useState, type ComponentProps } from "react";
 import { ProjectDirectoryActions } from "./ProjectDirectoryActions";
 import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
@@ -191,6 +191,7 @@ it("opens projects by recent activity and searches folder names without exposing
     const [query, setQuery] = useState<string | null>(null);
     const [sort, setSort] = useState<ProjectDirectorySort>("recent");
     const labels = projectDashboardLabels(mFallback);
+    const counts = projectCountLabels(mFallback);
     return (
       <>
         <ProjectDirectoryActions
@@ -223,6 +224,8 @@ it("opens projects by recent activity and searches folder names without exposing
                   threadCount: 7,
                   activeCount: 2,
                   waitingCount: 1,
+                  activeLabel: counts.activeNow(2),
+                  waitingLabel: counts.needsYou(1),
                   iconDataUrl: icon,
                 },
               ],
@@ -242,8 +245,8 @@ it("opens projects by recent activity and searches folder names without exposing
   await using screen = await render(<Directory />);
   const first = screen.getByRole("link").first();
   await expect.element(first).toHaveAttribute("href", "#b");
-  expect(first.element().textContent).toMatch(/Active now.*2/);
-  expect(first.element().textContent).toMatch(/Needs you.*1/);
+  expect(first.element().textContent).toMatch(/2 active now/);
+  expect(first.element().textContent).toMatch(/1 needs you/);
   expect(first.element().textContent).toMatch(/Threads.*7/);
   expect(first.element().textContent).toMatch(/Last activity/);
   await expect.element(screen.getByRole("heading", { name: "Legion" })).not.toBeInTheDocument();
@@ -288,11 +291,12 @@ function dashboardThread(
   title: string,
   updatedAt: string,
   topic: string | null = null,
+  source: "t3" | "bb" = "t3",
 ) {
   return {
     threadId: ThreadId.make(threadId),
     title,
-    source: "t3" as const,
+    source,
     topic,
     updatedAt,
     archivedAt: null,
@@ -369,11 +373,11 @@ it("groups topics, records a move or rename, and summarizes what changed since t
   await expect.element(screen.getByRole("heading", { name: "Android" })).toBeVisible();
   await screen.getByRole("button", { name: "All topics" }).click();
   await screen.getByRole("button", { name: /Move to topic.*Billing notes/ }).click();
-  await screen.getByRole("button", { name: "Move Android" }).click();
+  await screen.getByRole("button", { name: "Move to Android" }).click();
   expect(onMove).toHaveBeenCalledWith(ThreadId.make("billing"), "Android");
   await screen.getByRole("button", { name: "Rename topic Billing" }).click();
   await screen.getByRole("textbox", { name: "Topic name" }).fill("Payments");
-  await screen.getByRole("button", { name: "Rename" }).click();
+  await screen.getByRole("button", { name: "Rename", exact: true }).click();
   expect(onRename).toHaveBeenCalledWith("Billing", "Payments");
   await screen.getByRole("button", { name: "Organize into topics" }).click();
   expect(onOrganize).toHaveBeenCalledOnce();
@@ -389,14 +393,18 @@ it("groups topics, records a move or rename, and summarizes what changed since t
 
 function renderDashboard(
   threads: ReturnType<typeof dashboardThread>[],
-  extras: { readonly searchHotkey?: boolean } = {},
+  extras: Partial<
+    Pick<
+      ComponentProps<typeof ProjectDashboardDom>,
+      "searchHotkey" | "onMoveThread" | "onRenameTopic" | "locale"
+    >
+  > = {},
 ) {
   return (
     <ProjectDashboardDom
       title="Workspace"
       workspaceRoot="/workspace"
       environmentLabel="Local"
-      searchHotkey={extras.searchHotkey}
       data={{ usage: quietUsage, hours: quietHours, threads }}
       tasks={[]}
       taskStatus={null}
@@ -414,8 +422,13 @@ function renderDashboard(
           {children}
         </a>
       )}
+      {...extras}
     />
   );
+}
+
+function topicRows(topic: string) {
+  return document.querySelectorAll(`section[data-topic="${topic}"] .pd-thread`).length;
 }
 
 it("keeps one row budget and folds topics only when there are many of them", async () => {
@@ -453,6 +466,104 @@ it("opens a collapsed topic when the search matches a thread inside it", async (
   await expect.element(screen.getByRole("link", { name: "Zebra unique" })).toBeVisible();
 });
 
+it("lets a search open a topic the reader closed, and a close under that search hold", async () => {
+  const threads = [
+    dashboardThread("zebra", "Zebra unique", "2024-01-01T00:00:00.000Z", "Zebra"),
+    dashboardThread("yak", "Yak notes", "2024-01-02T00:00:00.000Z", "Yak"),
+  ];
+  await using screen = await render(renderDashboard(threads));
+  const zebra = screen.getByRole("button", { name: "Zebra", exact: true });
+  await expect.element(zebra).toHaveAttribute("aria-expanded", "true");
+  await zebra.click();
+  await expect.element(zebra).toHaveAttribute("aria-expanded", "false");
+  const search = screen.getByRole("searchbox", { name: "Search threads" });
+  await search.fill("zebra");
+  await expect.element(zebra).toHaveAttribute("aria-expanded", "true");
+  await zebra.click();
+  await expect.element(zebra).toHaveAttribute("aria-expanded", "false");
+  await expect.element(screen.getByRole("link", { name: "Zebra unique" })).not.toBeInTheDocument();
+  await search.fill("");
+  await expect.element(zebra).toHaveAttribute("aria-expanded", "false");
+});
+
+it("never opens a topic empty, and shows every row of a topic the reader opens", async () => {
+  const rows = (topic: string, count: number) =>
+    Array.from({ length: count }, (_, at) =>
+      dashboardThread(`${topic}-${at}`, `${topic} ${at}`, "2026-01-01T00:00:00.000Z", topic),
+    );
+  await using screen = await render(
+    renderDashboard([...rows("Alpha", 60), ...rows("Beta", 30), ...rows("Gamma", 3)]),
+  );
+  expect([topicRows("Alpha"), topicRows("Beta"), topicRows("Gamma")]).toEqual([40, 5, 3]);
+  expect(screen.getByRole("button", { name: /Show more/ }).element().textContent).toBe(
+    "Show more 45",
+  );
+  const beta = screen.getByRole("button", { name: "Beta", exact: true });
+  await beta.click();
+  await expect.element(beta).toHaveAttribute("aria-expanded", "false");
+  expect(topicRows("Beta")).toBe(0);
+  await beta.click();
+  await expect.element(beta).toHaveAttribute("aria-expanded", "true");
+  expect([topicRows("Alpha"), topicRows("Beta"), topicRows("Gamma")]).toEqual([40, 30, 3]);
+});
+
+it("offers Move only on live threads, never on BB records", async () => {
+  await using screen = await render(
+    renderDashboard(
+      [
+        dashboardThread("live", "Live work", "2026-02-01T00:00:00.000Z", "Alpha"),
+        dashboardThread("bb:old", "Archived research", "2026-01-01T00:00:00.000Z", "Alpha", "bb"),
+      ],
+      { onMoveThread: vi.fn() },
+    ),
+  );
+  await expect.element(screen.getByText("Archived research")).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: /Move to topic.*Live work/ }))
+    .toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: /Move to topic.*Archived research/ }))
+    .not.toBeInTheDocument();
+});
+
+it("keeps one topic editor open at a time and returns focus when it closes", async () => {
+  const onMove = vi.fn();
+  await using screen = await render(
+    renderDashboard(
+      [
+        dashboardThread("billing", "Billing notes", "2026-02-01T00:00:00.000Z", "Billing"),
+        dashboardThread("android", "Android layout", "2026-01-01T00:00:00.000Z", "Android"),
+      ],
+      { onMoveThread: onMove, onRenameTopic: vi.fn() },
+    ),
+  );
+  const billing = screen.getByRole("button", { name: /Move to topic.*Billing notes/ });
+  const android = screen.getByRole("button", { name: /Move to topic.*Android layout/ });
+  const panel = screen.getByRole("group", { name: /Move to topic.*Billing notes/ });
+  await billing.click();
+  await expect.element(panel).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(panel).not.toBeInTheDocument();
+  await expect.element(billing).toHaveFocus();
+  await billing.click();
+  await expect.element(panel).toBeVisible();
+  document.body.click();
+  await expect.element(panel).not.toBeInTheDocument();
+  await billing.click();
+  await android.click();
+  await expect.element(billing).toHaveAttribute("aria-expanded", "false");
+  await expect.element(android).toHaveAttribute("aria-expanded", "true");
+  const rename = screen.getByRole("button", { name: "Rename topic Billing" });
+  await rename.click();
+  await expect.element(android).toHaveAttribute("aria-expanded", "false");
+  const field = screen.getByRole("textbox", { name: "Topic name" });
+  await expect.element(field).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(field).not.toBeInTheDocument();
+  await expect.element(rename).toHaveFocus();
+  expect(onMove).not.toHaveBeenCalled();
+});
+
 it("leaves the topic list in place when the selected topic disappears", async () => {
   const billing = dashboardThread(
     "billing",
@@ -462,9 +573,9 @@ it("leaves the topic list in place when the selected topic disappears", async ()
   );
   const other = dashboardThread("other", "Open question", "2026-09-01T00:00:00.000Z");
   await using screen = await render(renderDashboard([billing, other]));
-  const billingChip = [...screen.container.querySelectorAll(".pd-topic-nav button")].find(
-    (button) => button.textContent?.includes("Billing"),
-  );
+  const billingChip = [
+    ...screen.container.querySelectorAll<HTMLButtonElement>(".pd-topic-nav button"),
+  ].find((button) => button.textContent?.includes("Billing"));
   billingChip?.click();
   await expect.element(screen.getByRole("link", { name: "Open question" })).not.toBeInTheDocument();
   await screen.rerender(renderDashboard([other]));
@@ -579,13 +690,58 @@ it("keeps a narrow RTL page inside its column when titles and topics are long", 
       />
     </div>,
   );
-  const root = document.querySelector(".pd-dashboard");
-  expect(root).not.toBeNull();
-  expect(root!.scrollWidth).toBeLessThanOrEqual(root!.clientWidth + 1);
+  for (const name of [hebrew, "Notes"]) {
+    const toggle = screen.getByRole("button", { name, exact: true });
+    if (toggle.element().getAttribute("aria-expanded") !== "true") await toggle.click();
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
+  }
+  await expect.element(screen.getByRole("link", { name: hebrew, exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("link", { name: packed, exact: true })).toBeVisible();
   const title = screen.getByRole("heading", { level: 1 });
   await expect.element(title).toHaveAttribute("dir", "auto");
-  const topic = document.querySelector(".pd-topic-name");
+  const root = document.querySelector<HTMLElement>(".pd-dashboard")!;
+  const bounds = root.getBoundingClientRect();
+  expect(bounds.width).toBeLessThanOrEqual(321);
+  const measured = root.querySelectorAll<HTMLElement>(
+    "h1, .pd-topic-head, .pd-topic-name, .pd-thread, .pd-thread-link",
+  );
+  expect(measured.length).toBeGreaterThan(4);
+  for (const node of measured) {
+    const rect = node.getBoundingClientRect();
+    expect(rect.left, node.className).toBeGreaterThanOrEqual(bounds.left - 1);
+    expect(rect.right, node.className).toBeLessThanOrEqual(bounds.right + 1);
+  }
+  const topic = [...root.querySelectorAll(".pd-topic-name")].find(
+    (node) => node.textContent === hebrew,
+  );
   expect(topic?.getAttribute("dir")).toBe("auto");
-  expect(topic!.scrollWidth).toBeLessThanOrEqual(topic!.clientWidth + 1);
   await expect.element(screen.getByRole("heading", { name: "Other" })).not.toBeInTheDocument();
+});
+
+it("matches project names the way the reader's language folds case", async () => {
+  await using screen = await render(
+    <ProjectDirectoryDom
+      query="izmir"
+      sort="recent"
+      groups={[
+        {
+          environmentId: "local",
+          label: "Legion",
+          projects: [
+            { id: "izmir", title: "İzmir ofisi", workspaceRoot: "/work/office" },
+            { id: "other", title: "Ankara", workspaceRoot: "/work/ankara" },
+          ],
+        },
+      ]}
+      locale="tr"
+      labels={projectDashboardLabels(mFallback)}
+      renderLink={(target, children, className) => (
+        <a href={"#" + target.projectId} className={className}>
+          {children}
+        </a>
+      )}
+    />,
+  );
+  await expect.element(screen.getByRole("link", { name: /İzmir ofisi/ })).toBeVisible();
+  await expect.element(screen.getByRole("link", { name: /Ankara/ })).not.toBeInTheDocument();
 });

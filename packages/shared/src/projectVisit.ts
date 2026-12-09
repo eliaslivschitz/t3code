@@ -10,11 +10,11 @@ const RELATIVE_UNITS = [
   ["minute", 60_000],
 ] as const;
 
+/** `format` is shared by every row a render labels; building one per row is the slow part. */
 export function formatRelativeActivity(
   iso: string,
-  locale: string | undefined,
-  now = Date.now(),
-  format = new Intl.RelativeTimeFormat(locale, { numeric: "auto" }),
+  now: number,
+  format: Intl.RelativeTimeFormat,
 ): string | null {
   const then = Date.parse(iso);
   if (!Number.isFinite(then)) return null;
@@ -69,56 +69,95 @@ export interface ProjectVisitStorage {
 const PERSIST_PREFIX = "t3.projectVisit.";
 const SESSION_PREFIX = "t3.projectVisit.session.";
 
-function validStamp(raw: string | null): string | null {
-  return raw !== null && Number.isFinite(Date.parse(raw)) ? raw : null;
+/** A return this soon after leaving (a hop into a thread and back) keeps the visit's baseline. */
+export const PROJECT_VISIT_HOP_MS = 30 * 60_000;
+
+interface ProjectVisitRecord {
+  /** Newest server `updatedAt` the reader saw. */
+  readonly seenAt: string | null;
+  /** Client clock when the reader last left or settled the page. */
+  readonly leftAt: number | null;
 }
 
-function readStamp(storage: ProjectVisitStorage, key: string): string | null {
+function validStamp(raw: unknown): string | null {
+  return typeof raw === "string" && Number.isFinite(Date.parse(raw)) ? raw : null;
+}
+
+function readRecord(storage: ProjectVisitStorage, key: string): ProjectVisitRecord {
+  let raw: string | null;
   try {
-    return validStamp(storage.getItem(key));
+    raw = storage.getItem(key);
   } catch {
-    return null;
+    return { seenAt: null, leftAt: null };
+  }
+  if (raw === null) return { seenAt: null, leftAt: null };
+  // Before the record held both values it was the bare stamp.
+  const bare = validStamp(raw);
+  if (bare) return { seenAt: bare, leftAt: null };
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) return { seenAt: null, leftAt: null };
+    const leftAt = "leftAt" in parsed ? parsed.leftAt : null;
+    return {
+      seenAt: "seenAt" in parsed ? validStamp(parsed.seenAt) : null,
+      leftAt: typeof leftAt === "number" && Number.isFinite(leftAt) ? leftAt : null,
+    };
+  } catch {
+    return { seenAt: null, leftAt: null };
   }
 }
 
 /**
- * The comparison baseline for this app session. The first call reads the stamp
- * persisted on a previous leave; later calls keep that baseline even after a leave
- * writes a newer stamp, so a remount in the same session does not rebase the strip.
+ * The baseline "since your last visit" compares against. A return within
+ * {@link PROJECT_VISIT_HOP_MS} of leaving keeps the baseline this session already chose, so a
+ * hop into a thread does not empty the strip; any other start rebases on the stamp the last
+ * visit stored, which is null on a first visit.
  */
 export function beginProjectVisit(
   persistent: ProjectVisitStorage,
   session: ProjectVisitStorage,
   projectKey: string,
+  now: number,
 ): string | null {
+  const record = readRecord(persistent, PERSIST_PREFIX + projectKey);
   const sessionKey = SESSION_PREFIX + projectKey;
-  try {
-    const raw = session.getItem(sessionKey);
-    if (raw !== null) return validStamp(raw);
-  } catch {
-    // Session storage can be blocked; the durable stamp still starts this view.
+  const hop =
+    record.leftAt !== null && now >= record.leftAt && now - record.leftAt < PROJECT_VISIT_HOP_MS;
+  if (hop) {
+    try {
+      const raw = session.getItem(sessionKey);
+      if (raw !== null) return validStamp(raw);
+    } catch {
+      // Without the session's baseline the stored stamp starts this visit.
+    }
   }
-  const previous = readStamp(persistent, PERSIST_PREFIX + projectKey);
   try {
-    session.setItem(sessionKey, previous ?? "");
+    session.setItem(sessionKey, record.seenAt ?? "");
   } catch {
     // This call still returns the baseline when the session cannot remember it.
   }
-  return previous;
+  return record.seenAt;
 }
 
-/** Persist the newest server time the reader actually saw. A failed load passes null. */
-export function finishProjectVisit(
+/**
+ * Store what the reader saw. Pass only a stamp from a settled live load; null records nothing.
+ * The stored stamp never moves back, so a stale tab or an older load cannot undo a newer visit.
+ */
+export function recordProjectVisit(
   persistent: ProjectVisitStorage,
   projectKey: string,
   seenAt: string | null,
+  now: number,
 ): void {
   const stamp = validStamp(seenAt);
   if (!stamp) return;
+  const key = PERSIST_PREFIX + projectKey;
+  const previous = readRecord(persistent, key).seenAt;
+  const newest = previous !== null && Date.parse(previous) > Date.parse(stamp) ? previous : stamp;
   try {
-    persistent.setItem(PERSIST_PREFIX + projectKey, stamp);
+    persistent.setItem(key, JSON.stringify({ seenAt: newest, leftAt: now }));
   } catch {
-    // Keep the previous stamp when this leave cannot be stored.
+    // Keep the previous record when this one cannot be stored.
   }
 }
 

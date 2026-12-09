@@ -17,13 +17,13 @@ import { ProjectDashboardDom } from "@t3tools/project-dashboard-dom";
 import { projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import {
   beginProjectVisit,
-  finishProjectVisit,
   newestSeenUpdatedAt,
+  recordProjectVisit,
   type ProjectVisitStorage,
 } from "@t3tools/shared/projectVisit";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT, useLocale, useMessages } from "gt-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useEnvironment } from "../../state/environments";
 import { projectEnvironment } from "../../state/projects";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -45,6 +45,69 @@ function webVisitStorage(area: "local" | "session"): ProjectVisitStorage {
   };
 }
 
+function recordWebVisit(projectKey: string, seenAt: string | null) {
+  try {
+    recordProjectVisit(webVisitStorage("local"), projectKey, seenAt, Date.now());
+  } catch {
+    // Leave the previous stamp when storage is blocked.
+  }
+}
+
+/** The baseline this visit compares against, chosen once when the dashboard mounts. */
+function useProjectVisitBaseline(projectKey: string) {
+  const [lastVisitedAt] = useState(() => {
+    try {
+      return beginProjectVisit(
+        webVisitStorage("local"),
+        webVisitStorage("session"),
+        projectKey,
+        Date.now(),
+      );
+    } catch {
+      return null;
+    }
+  });
+  return lastVisitedAt;
+}
+
+/**
+ * Records what the reader saw. `seen` is null until a live load settles; the first settled
+ * stamp is stored at once so a closed tab keeps it, and every hide or leave stores the newest
+ * one. A component, not a hook, so the dashboard calls no hook after its derivations.
+ */
+function ProjectVisitRecorder({
+  projectKey,
+  seen,
+}: {
+  projectKey: string;
+  seen: readonly { readonly updatedAt: string }[] | null;
+}) {
+  const latest = useRef<string | null>(null);
+  const seenAt = seen ? newestSeenUpdatedAt(seen.map((thread) => thread.updatedAt)) : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the newest settled stamp for the leave listeners; the first one is stored right away
+  useEffect(() => {
+    if (seenAt === null) return;
+    const first = latest.current === null;
+    latest.current = seenAt;
+    if (first) recordWebVisit(projectKey, seenAt);
+  }, [projectKey, seenAt]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records the visit when the page hides or unmounts
+  useEffect(() => {
+    const persist = () => recordWebVisit(projectKey, latest.current);
+    const onHide = () => {
+      if (document.visibilityState === "hidden") persist();
+    };
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", persist);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", persist);
+      persist();
+    };
+  }, [projectKey]);
+  return null;
+}
+
 export function ProjectDashboardView({
   project,
   environmentLabel,
@@ -54,6 +117,8 @@ export function ProjectDashboardView({
 }) {
   const gt = useGT();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const projectKey = scopedProjectKey(scopeProjectRef(project.environmentId, project.id));
+  const lastVisitedAt = useProjectVisitBaseline(projectKey);
   const shells = useQuietThreadShells();
   const resolve = useMessages();
   const locale = useLocale();
@@ -99,43 +164,6 @@ export function ProjectDashboardView({
     connected ? serverEnvironment.scheduledTasksLive({ environmentId, input: {} }) : null,
     resolve,
   );
-  const presented = presentedProjectDashboard(shells, environmentId, project.id, result.data);
-  const client = matchProjectWhatsAppChat(project.title, chats.data ?? []);
-  const showWhatsApp = Boolean(connected && canReadWhatsApp && account.data);
-  const projectKey = scopedProjectKey(scopeProjectRef(project.environmentId, project.id));
-  const [lastVisitedAt] = useState(() => {
-    try {
-      return beginProjectVisit(webVisitStorage("local"), webVisitStorage("session"), projectKey);
-    } catch {
-      return null;
-    }
-  });
-  const remoteReady = Boolean(result.data) && !result.error;
-  const seenAt = remoteReady
-    ? newestSeenUpdatedAt(presented.data.threads.map((thread) => thread.updatedAt))
-    : null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records the visit when the page hides or unmounts, after the dashboard loaded
-  useEffect(() => {
-    const key = projectKey;
-    const stamp = seenAt;
-    const persist = () => {
-      try {
-        finishProjectVisit(webVisitStorage("local"), key, stamp);
-      } catch {
-        // Leave the previous stamp when storage is blocked.
-      }
-    };
-    const onHide = () => {
-      if (document.visibilityState === "hidden") persist();
-    };
-    document.addEventListener("visibilitychange", onHide);
-    window.addEventListener("pagehide", persist);
-    return () => {
-      document.removeEventListener("visibilitychange", onHide);
-      window.removeEventListener("pagehide", persist);
-      persist();
-    };
-  }, [projectKey, seenAt]);
   const canEditTopics =
     useEnvironmentScope(environmentId, AuthOrchestrationOperateScope) && connected;
   const organizingTopics = useAtomValue(
@@ -144,11 +172,23 @@ export function ProjectDashboardView({
   const organizeTopics = useOrchestrationCommand(projectEnvironment.organizeTopics);
   const setThreadTopic = useOrchestrationCommand(projectEnvironment.setThreadTopic);
   const renameTopic = useOrchestrationCommand(projectEnvironment.renameTopic);
+  // Every hook runs above this line: React Compiler caches a derivation only when no hook
+  // call separates it from its later uses (docs/internals/10_web-ui.md).
+  const presented = presentedProjectDashboard(shells, environmentId, project.id, result.data);
+  const liveSettled = connected && result.isSuccess && !result.isPending;
+  const client = matchProjectWhatsAppChat(project.title, chats.data ?? []);
+  const showWhatsApp = Boolean(connected && canReadWhatsApp && account.data);
   const labels = projectDashboardLabels(resolve);
   const status = connected ? null : gt`Disconnected`;
   const tasks = scheduled.data?.tasks.filter((task) => task.projectId === project.id) ?? [];
+  // A topic change rewrites thread tags; read the dashboard again so no row keeps its old topic.
+  const refreshAfter = (pending: Promise<unknown>) => void pending.then(result.refresh);
   return (
     <>
+      <ProjectVisitRecorder
+        projectKey={projectKey}
+        seen={liveSettled ? presented.data.threads : null}
+      />
       <ProjectDashboardDom
         title={project.title}
         workspaceRoot={project.workspaceRoot}
@@ -160,9 +200,7 @@ export function ProjectDashboardView({
         showWhatsApp={showWhatsApp}
         liveThreads={connected ? projectLiveThreads(shells, environmentId, project.id) : []}
         tasks={tasks}
-        taskStatus={
-          scheduled.error ?? (scheduled.data && tasks.length === 0 ? labels.noTasks : null)
-        }
+        taskStatus={scheduled.error}
         status={result.error ? null : status}
         error={result.error}
         locale={locale}
@@ -173,14 +211,18 @@ export function ProjectDashboardView({
           ? {
               organizingTopics,
               onOrganizeTopics: () =>
-                void organizeTopics({ environmentId, input: { projectId: project.id } }),
+                refreshAfter(organizeTopics({ environmentId, input: { projectId: project.id } })),
               onMoveThread: (threadId: string, topic: string | null) =>
-                void setThreadTopic({
-                  environmentId,
-                  input: { threadId: ThreadId.make(threadId), topic },
-                }),
+                refreshAfter(
+                  setThreadTopic({
+                    environmentId,
+                    input: { threadId: ThreadId.make(threadId), topic },
+                  }),
+                ),
               onRenameTopic: (from: string, to: string) =>
-                void renameTopic({ environmentId, input: { projectId: project.id, from, to } }),
+                refreshAfter(
+                  renameTopic({ environmentId, input: { projectId: project.id, from, to } }),
+                ),
             }
           : {})}
         searchHotkey

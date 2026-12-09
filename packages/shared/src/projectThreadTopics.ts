@@ -225,21 +225,70 @@ export function orderTopicGroups<T>(
 export const PROJECT_THREAD_ROW_BUDGET = 40;
 export const PROJECT_THREAD_ROW_STEP = 40;
 export const PROJECT_TOPIC_FOLD_AFTER = 10;
+/** Rows an open topic shows even after the shared budget is spent, so open never means empty. */
+export const PROJECT_TOPIC_ROW_FLOOR = 5;
 
-function topicSectionOpen(override: boolean | null, folded: boolean, filtering: boolean): boolean {
-  return override ?? (!folded || filtering);
+/**
+ * Topics the reader opened or closed. Toggles made while browsing hold until changed; toggles
+ * made under a search or lane hold only for that same filter, so a topic closed earlier never
+ * hides a later match.
+ */
+export interface TopicSectionToggles {
+  readonly browsing: Readonly<Record<string, boolean>>;
+  readonly filter: string | null;
+  readonly filtered: Readonly<Record<string, boolean>>;
 }
 
+export const NO_TOPIC_TOGGLES: TopicSectionToggles = { browsing: {}, filter: null, filtered: {} };
+
+export function toggleTopicSection(
+  toggles: TopicSectionToggles,
+  filterKey: string | null,
+  key: string,
+  open: boolean,
+): TopicSectionToggles {
+  if (filterKey === null) return { ...toggles, browsing: { ...toggles.browsing, [key]: open } };
+  const filtered = toggles.filter === filterKey ? toggles.filtered : {};
+  return { ...toggles, filter: filterKey, filtered: { ...filtered, [key]: open } };
+}
+
+/** Whether a topic is open, and whether the reader opened it, which lifts its row cap. */
+function topicSectionOpen(
+  toggles: TopicSectionToggles,
+  key: string,
+  folded: boolean,
+  filterKey: string | null,
+): { readonly open: boolean; readonly opened: boolean } {
+  const chosen =
+    filterKey === null
+      ? toggles.browsing
+      : toggles.filter === filterKey
+        ? toggles.filtered
+        : undefined;
+  const toggle = chosen && Object.hasOwn(chosen, key) ? chosen[key] : undefined;
+  if (toggle !== undefined) return { open: toggle, opened: toggle };
+  // A search or lane opens every topic with a match.
+  return { open: filterKey !== null || !folded, opened: false };
+}
+
+/**
+ * Open topics share one row budget in order. Each still shows its first
+ * {@link PROJECT_TOPIC_ROW_FLOOR} rows, and a topic the reader opened shows all of its rows
+ * without drawing on the budget.
+ */
 function allocateTopicRows(
-  openLengths: readonly number[],
+  sections: readonly { readonly open: boolean; readonly opened: boolean; readonly rows: number }[],
   budget: number,
 ): { readonly limits: number[]; readonly hidden: number } {
   let remaining = Math.max(0, budget);
   let hidden = 0;
-  const limits = openLengths.map((length) => {
-    const shown = Math.min(Math.max(0, length), remaining);
-    remaining -= shown;
-    hidden += Math.max(0, length) - shown;
+  const limits = sections.map(({ open, opened, rows }) => {
+    const length = Math.max(0, rows);
+    if (!open) return 0;
+    if (opened) return length;
+    const shown = Math.max(Math.min(length, PROJECT_TOPIC_ROW_FLOOR), Math.min(length, remaining));
+    remaining = Math.max(0, remaining - shown);
+    hidden += length - shown;
     return shown;
   });
   return { limits, hidden };
@@ -266,6 +315,8 @@ export interface TopicBrowserModel<T> {
   readonly sections: readonly TopicSectionView<T>[];
   readonly hiddenRows: number;
   readonly showNavigator: boolean;
+  /** Null while nothing filters the list; pass it to {@link toggleTopicSection}. */
+  readonly filterKey: string | null;
 }
 
 export function presentTopicBrowser<T extends ListedThread>(input: {
@@ -275,7 +326,7 @@ export function presentTopicBrowser<T extends ListedThread>(input: {
   readonly locale: string;
   readonly lane: "all" | ProjectThreadLane;
   readonly topicIndex: ReadonlyMap<string, string>;
-  readonly overrides: Readonly<Record<string, boolean>>;
+  readonly toggles: TopicSectionToggles;
   readonly rowBudget: number;
   readonly topicFocus: string | null | undefined;
 }): TopicBrowserModel<T> {
@@ -286,7 +337,7 @@ export function presentTopicBrowser<T extends ListedThread>(input: {
   }
   const visibleLane = input.lane !== "all" && laneCounts[input.lane] === 0 ? "all" : input.lane;
   const search = input.query.trim().toLocaleLowerCase(locale);
-  const filtering = search !== "" || visibleLane !== "all";
+  const filterKey = search !== "" || visibleLane !== "all" ? `${visibleLane}:${search}` : null;
   const sortRows = (rows: readonly T[]) =>
     [...rows].sort((left, right) => compareProjectThreads(left, right, marks));
   const rank = (rows: readonly T[]) => topicAttentionRank(rows, marks);
@@ -315,16 +366,10 @@ export function presentTopicBrowser<T extends ListedThread>(input: {
   const opened = visible.map(([topic, rows]) => ({
     topic,
     threads: rows,
-    open: topicSectionOpen(
-      Object.hasOwn(input.overrides, topicKeyOf(topic))
-        ? input.overrides[topicKeyOf(topic)]!
-        : null,
-      fold,
-      filtering,
-    ),
+    ...topicSectionOpen(input.toggles, topicKeyOf(topic), fold, filterKey),
   }));
   const allocated = allocateTopicRows(
-    opened.map((section) => (section.open ? section.threads.length : 0)),
+    opened.map((section) => ({ ...section, rows: section.threads.length })),
     input.rowBudget,
   );
   return {
@@ -342,5 +387,6 @@ export function presentTopicBrowser<T extends ListedThread>(input: {
     })),
     hiddenRows: allocated.hidden,
     showNavigator: ordered.length > 1,
+    filterKey,
   };
 }

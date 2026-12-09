@@ -1,4 +1,5 @@
-import { msg, type M } from "gt-i18n";
+import { THREAD_TOPIC_TAG_PREFIX } from "@t3tools/contracts";
+import { msg, part, plural, type M } from "gt-i18n";
 
 export function projectDashboardLabels(resolve: M) {
   return {
@@ -118,7 +119,7 @@ export function projectDashboardLabels(resolve: M) {
     moveToTopicLabel: resolve(
       msg({
         context: "accessible name, move the thread into this topic",
-      })`Move ${{ topic: "{topic}" }}`,
+      })`Move to ${{ topic: "{topic}" }}`,
     ),
     renameTopicLabel: resolve(
       msg({
@@ -130,16 +131,6 @@ export function projectDashboardLabels(resolve: M) {
         context: "accessible name for the thread details disclosure",
       })`Thread details · ${{ title: "{title}" }}`,
     ),
-    needsYouCount: resolve(
-      msg({ context: "count of threads that need the user" })`Needs you ${{ count: "{count}" }}`,
-    ),
-    activeNowCount: resolve(
-      msg({ context: "count of threads working now" })`Active now ${{ count: "{count}" }}`,
-    ),
-    threadCountLabel: resolve(
-      msg({ context: "count of threads in a project" })`Threads ${{ count: "{count}" }}`,
-    ),
-    whatsAppUnread: resolve(msg`WhatsApp · Unread ${{ count: "{count}" }}`),
     rename: resolve(msg({ context: "verb, change a topic name" })`Rename`),
     cancel: resolve(msg("Cancel")),
     sinceLastVisit: resolve(msg("Since your last visit")),
@@ -153,6 +144,47 @@ export function projectDashboardLabels(resolve: M) {
 }
 
 export type ProjectDashboardLabels = ReturnType<typeof projectDashboardLabels>;
+
+/** Counted labels; clients resolve them per item and hand the strings to the page. */
+export function projectCountLabels(resolve: M) {
+  return {
+    threads: (count: number) =>
+      resolve(
+        msg`${plural({ count }, { one: part`${{ count }} thread`, other: part`${{ count }} threads` })}`,
+      ),
+    needsYou: (count: number) =>
+      resolve(
+        msg`${plural(
+          { count },
+          { one: part`${{ count }} needs you`, other: part`${{ count }} need you` },
+        )}`,
+      ),
+    activeNow: (count: number) =>
+      resolve(
+        msg`${plural(
+          { count },
+          { one: part`${{ count }} active now`, other: part`${{ count }} active now` },
+        )}`,
+      ),
+    unread: (count: number) =>
+      resolve(
+        msg`${plural(
+          { count },
+          { one: part`${{ count }} unread message`, other: part`${{ count }} unread messages` },
+        )}`,
+      ),
+  };
+}
+
+/** The longest name `ThreadTopic` in contracts accepts: a 64-character tag minus `topic:`. */
+export const THREAD_TOPIC_MAX_LENGTH = 64 - THREAD_TOPIC_TAG_PREFIX.length;
+
+/** A typed topic name, trimmed, or null when the server would reject it. */
+export function threadTopicInput(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const name = raw.trim();
+  return name && name.length <= THREAD_TOPIC_MAX_LENGTH && !/\p{Cc}/u.test(name) ? name : null;
+}
 
 /** Substitute one slot in a label resolved before the value was known. */
 export function fillLabel(template: string, token: string, value: string) {

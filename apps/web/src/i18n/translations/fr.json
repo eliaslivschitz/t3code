@@ -5608,24 +5608,24 @@
   "aa287520b2dcf644": "Conversation",
   "3d57efc5e941cd4b": "Conversations",
   "512c0fd8ae5f4b68": "Archivé",
-  "8e4718c779c60cce": "Settled",
+  "8e4718c779c60cce": "Réglé",
   "3ed9c97f8d57c3ee": "Détails du fil",
   "7e0a7c804df9d394": "Aucun fil pour le moment.",
   "c269e209043238c5": "Afficher plus",
-  "4b4347a583a51a97": "Needs you",
-  "0ad4aee87aa4697a": "All",
-  "64caac5b7f93541e": "Open",
-  "113ad15c1b69b21a": "Done",
-  "f90f0350d232b28f": "Filter threads",
-  "c347e6643bb67eae": "Usage loads in the background.",
+  "4b4347a583a51a97": "Vous attendent",
+  "0ad4aee87aa4697a": "Tous",
+  "64caac5b7f93541e": "Ouverts",
+  "113ad15c1b69b21a": "Terminés",
+  "f90f0350d232b28f": "Filtrer les conversations",
+  "c347e6643bb67eae": "L’utilisation se charge en arrière-plan.",
   "3b6ebe5a82709b9b": "WhatsApp",
-  "b47627c5c97af468": "WhatsApp chats",
+  "b47627c5c97af468": "Discussions WhatsApp",
   "48ac658eee08010e": "Paramètres du projet",
-  "33db9717f03232b4": "Unread",
-  "2d84f2abd5fe5225": "Plan ready",
-  "fc237d3746300004": "Guest messages waiting",
-  "babcd4b974e6ebd8": "Open pull request",
-  "20a54f22f3abdeb1": "Linked issue",
+  "33db9717f03232b4": "Non lus",
+  "2d84f2abd5fe5225": "Plan prêt",
+  "fc237d3746300004": "Messages d’invités en attente",
+  "babcd4b974e6ebd8": "Pull request ouverte",
+  "20a54f22f3abdeb1": "Issue liée",
   "9c538a6200a04c7b": "Organiser en sujets",
   "0fc7d6bf50194d16": "Organisation des sujets…",
   "882f835011d46ec4": "Déplacer vers un sujet…",
@@ -5633,14 +5633,59 @@
   "03e4fbcef0214307": "Nom du sujet",
   "a2be1b2b273dc571": "Nouveau sujet",
   "e86c47bd7e69f4b7": "Déplacer",
+  "b3f2dfb2df0c31d0": ["Déplacer vers un sujet… ", ["title"]],
+  "7f497684d621ec9c": ["Déplacer vers ", ["topic"]],
+  "53ef7181b13b94e0": ["Renommer le sujet ", ["topic"]],
+  "dadbdd2f7ccd6fc0": ["Détails du fil · ", ["title"]],
   "579c59aa934610ac": "Renommer",
   "744985ab3a0d1e4e": "Annuler",
   "8c97d7fc6e82e14d": "Depuis votre dernière visite",
   "5e4ce140e81e2139": "Terminés",
   "26ea1bc60a71e117": "En attente de vous",
+  "931bae7ff30b5b69": "Mis à jour",
   "6e2257b5734785b0": "Mis à jour",
   "55fe75cd48007aed": "Sujets",
   "447cd2be540e6bb4": "Tous les sujets",
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " conversation"],
+        "other": [["count"], " conversations"]
+      }
+    ]
+  ],
+  "eb61a3b5f74c6a29": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " a besoin de vous"],
+        "other": [["count"], " ont besoin de vous"]
+      }
+    ]
+  ],
+  "13957a109431f14f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " en cours"],
+        "other": [["count"], " en cours"]
+      }
+    ]
+  ],
+  "740e3a543e1188e9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " message non lu"],
+        "other": [["count"], " messages non lus"]
+      }
+    ]
+  ],
   "b6696b946a92478c": [["name"], " (configuration, à la clôture)"],
   "28876a1af0f91aaf": [["name"], " (configuration)"],
   "88cabe9d3d76aa3c": [["name"], " (à la clôture)"],
@@ -22936,14 +22981,5 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
-  "b3f2dfb2df0c31d0": ["Déplacer vers un sujet… ", ["title"]],
-  "5b20d0d78009806a": ["Déplacer vers ", ["topic"]],
-  "53ef7181b13b94e0": ["Renommer le sujet ", ["topic"]],
-  "dadbdd2f7ccd6fc0": ["Détails du fil · ", ["title"]],
-  "2c5a0d581b22ce16": ["A besoin de vous : ", ["count"]],
-  "a0db8dc7a01064de": ["Actifs maintenant : ", ["count"]],
-  "80c87b9d08e1690c": ["Fils ", ["count"]],
-  "72881ced55361916": ["WhatsApp · Non lus ", ["count"]],
-  "931bae7ff30b5b69": "Mis à jour"
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
 }

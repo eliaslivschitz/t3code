@@ -1,6 +1,11 @@
 // @effect-diagnostics globalDate:off -- Relative labels follow the viewer's clock on a one-minute tick.
 // @effect-diagnostics globalTimers:off -- That tick is a timer, not an Effect clock.
-import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import {
+  StackActions,
+  useIsFocused,
+  useNavigation,
+  type StaticScreenProps,
+} from "@react-navigation/native";
 import {
   AuthOrchestrationOperateScope,
   AuthWhatsAppReadScope,
@@ -12,7 +17,13 @@ import {
   matchProjectWhatsAppChat,
   presentedProjectDashboard,
 } from "@t3tools/client-runtime/state/project-board";
-import { fillLabel, projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
+import {
+  fillLabel,
+  projectCountLabels,
+  projectDashboardLabels,
+  THREAD_TOPIC_MAX_LENGTH,
+  threadTopicInput,
+} from "@t3tools/shared/projectDashboardCopy";
 import {
   projectThreadLane,
   type ProjectThreadLane,
@@ -20,20 +31,19 @@ import {
 } from "@t3tools/shared/projectThreadLane";
 import {
   indexThreadTopics,
+  NO_TOPIC_TOGGLES,
   presentTopicBrowser,
   PROJECT_THREAD_ROW_BUDGET,
   PROJECT_THREAD_ROW_STEP,
+  toggleTopicSection,
 } from "@t3tools/shared/projectThreadTopics";
-import {
-  formatRelativeActivity,
-  newestSeenUpdatedAt,
-  threadsSinceVisit,
-} from "@t3tools/shared/projectVisit";
+import { formatRelativeActivity, threadsSinceVisit } from "@t3tools/shared/projectVisit";
 import { useGT, useLocale, useMessages } from "gt-react-native";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ActionSheetIOS,
   Alert,
+  AppState,
   Pressable,
   ScrollView,
   View,
@@ -53,11 +63,15 @@ import { RefreshControl } from "../../components/ui/RefreshControl";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { SearchField } from "../../components/ui/SearchField";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { projectDirectoryActivity } from "@t3tools/client-runtime/state/thread-inbox";
+import {
+  projectDirectoryActivity,
+  projectLiveThreads,
+} from "@t3tools/client-runtime/state/thread-inbox";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { useProjects, useQuietThreadShells } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
+import { useWorkspaceState } from "../../state/workspace";
 import { previewEnvironment } from "../../state/preview";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope, useEnvironmentSessionState } from "../../state/session";
@@ -67,7 +81,7 @@ import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { ProjectSettingsSheet } from "./ProjectOpenWaMcpSection";
 
-import { beginMobileProjectVisit, useFinishMobileProjectVisit } from "./projectVisitStore";
+import { MobileProjectVisitRecorder, useMobileProjectVisitBaseline } from "./projectVisitStore";
 import { useProjectDirectoryToolbar } from "./useProjectDirectoryToolbar";
 
 const LANE_BAR: Record<ProjectThreadLane, string> = {
@@ -77,13 +91,30 @@ const LANE_BAR: Record<ProjectThreadLane, string> = {
   done: "bg-foreground/15",
 };
 
+/** The screen's one clock: a tick a minute while it is focused and the app is in front. */
 function useMinuteNow() {
+  const focused = useIsFocused();
+  const [foreground, setForeground] = useState(() => AppState.currentState === "active");
   const [now, setNow] = useState(() => Date.now());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- relative labels follow the clock once a minute, not on every frame
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the app in and out of the foreground
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(timer);
+    const subscription = AppState.addEventListener("change", (state) =>
+      setForeground(state === "active"),
+    );
+    return () => subscription.remove();
   }, []);
+  const running = focused && foreground;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- relative labels tick once a minute, and catch up at once on return
+  useEffect(() => {
+    if (!running) return;
+    const tick = () => setNow(Date.now());
+    const resume = setTimeout(tick, 0);
+    const timer = setInterval(tick, 60_000);
+    return () => {
+      clearTimeout(resume);
+      clearInterval(timer);
+    };
+  }, [running]);
   return now;
 }
 
@@ -119,6 +150,24 @@ function threadStatusWord(
   return labels.done;
 }
 
+function noteWord(
+  note: ProjectThreadMark["note"],
+  labels: ReturnType<typeof projectDashboardLabels>,
+) {
+  switch (note) {
+    case "plan":
+      return labels.planReady;
+    case "guest":
+      return labels.guestWaiting;
+    case "pullRequest":
+      return labels.openPullRequest;
+    case "issue":
+      return labels.linkedIssue;
+    default:
+      return null;
+  }
+}
+
 function directorySignals(
   createdAt: string,
   activity:
@@ -129,14 +178,14 @@ function directorySignals(
         readonly lastActiveAt?: string | null;
       }
     | undefined,
-  locale: string,
   now: number,
+  relative: Intl.RelativeTimeFormat,
 ) {
   return {
     count: activity?.threadCount ?? 0,
     active: activity?.activeCount ?? 0,
     waiting: activity?.waitingCount ?? 0,
-    relative: formatRelativeActivity(activity?.lastActiveAt ?? createdAt, locale, now),
+    relative: formatRelativeActivity(activity?.lastActiveAt ?? createdAt, now, relative),
   };
 }
 
@@ -177,6 +226,7 @@ function ProjectDirectoryRow({
   title,
   description,
   meta,
+  accessibilityLabel,
   onPress,
   disabled = false,
 }: {
@@ -184,6 +234,7 @@ function ProjectDirectoryRow({
   readonly title: string;
   readonly description?: string;
   readonly meta?: ReactNode;
+  readonly accessibilityLabel?: string;
   readonly onPress: () => void;
   readonly disabled?: boolean;
 }) {
@@ -192,6 +243,7 @@ function ProjectDirectoryRow({
       label={title}
       description={description}
       meta={meta}
+      {...(accessibilityLabel ? { accessibilityLabel } : {})}
       disabled={disabled}
       leading={
         <ProjectFavicon
@@ -241,17 +293,21 @@ export function ProjectPickerDirectory({
 
 export function ProjectDirectoryScreen() {
   const gt = useGT();
+  const m = useMessages();
   const locale = useLocale();
   const navigation = useNavigation();
   const projects = useProjects();
   const { environments, isReady } = useEnvironments();
-  const activity = projectDirectoryActivity(useQuietThreadShells());
-  const labels = projectDashboardLabels(useMessages());
+  const shells = useQuietThreadShells();
   const now = useMinuteNow();
-  const { query, sort, menus, search } = useProjectDirectoryToolbar(labels);
   const [searchOpen, setSearchOpen] = useState(false);
   const inputRef = useRef<TextInputInstance>(null);
-  const needle = query.trim().toLocaleLowerCase();
+  const labels = projectDashboardLabels(m);
+  const { query, sort, menus, search } = useProjectDirectoryToolbar(labels);
+  const counts = projectCountLabels(m);
+  const activity = projectDirectoryActivity(shells);
+  const relative = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+  const needle = query.trim().toLocaleLowerCase(locale);
   const groups = new Map<EnvironmentId, (typeof projects)[number][]>();
   const activityAt = (p: (typeof projects)[number]) =>
     activity.get(scopedProjectKey(scopeProjectRef(p.environmentId, p.id)))?.lastActiveAt ??
@@ -263,7 +319,7 @@ export function ProjectDirectoryScreen() {
     if (
       needle &&
       ![project.title, project.workspaceRoot, environmentTitle].some((value) =>
-        value.toLocaleLowerCase().includes(needle),
+        value.toLocaleLowerCase(locale).includes(needle),
       )
     )
       continue;
@@ -276,7 +332,7 @@ export function ProjectDirectoryScreen() {
       (a, b) =>
         (sort === "recent" ? activityAt(b).localeCompare(activityAt(a)) : 0) ||
         (sort === "newest" ? b.createdAt.localeCompare(a.createdAt) : 0) ||
-        a.title.localeCompare(b.title),
+        a.title.localeCompare(b.title, locale),
     );
   }
   return (
@@ -327,42 +383,34 @@ export function ProjectDirectoryScreen() {
               const signals = directorySignals(
                 project.createdAt,
                 activity.get(scopedProjectKey(scopeProjectRef(environmentId, project.id))),
-                locale,
                 now,
+                relative,
               );
+              const threadCount = counts.threads(signals.count);
+              const waiting = signals.waiting > 0 ? counts.needsYou(signals.waiting) : null;
+              const active = signals.active > 0 ? counts.activeNow(signals.active) : null;
               return (
                 <ProjectDirectoryRow
                   key={project.id}
                   project={project}
                   title={project.title}
                   description={signals.relative ?? undefined}
+                  accessibilityLabel={[
+                    project.title,
+                    signals.relative,
+                    threadCount,
+                    waiting,
+                    active,
+                  ]
+                    .filter(Boolean)
+                    .join(", ")}
                   meta={
                     <View className="flex-row flex-wrap gap-x-3 gap-y-1">
                       <AppText textRole="caption" className="text-foreground-muted">
-                        {fillLabel(
-                          labels.threadCountLabel,
-                          "{count}",
-                          signals.count.toLocaleString(locale),
-                        )}
+                        {threadCount}
                       </AppText>
-                      {signals.waiting > 0 ? (
-                        <AppText textRole="caption">
-                          {fillLabel(
-                            labels.needsYouCount,
-                            "{count}",
-                            signals.waiting.toLocaleString(locale),
-                          )}
-                        </AppText>
-                      ) : null}
-                      {signals.active > 0 ? (
-                        <AppText textRole="caption">
-                          {fillLabel(
-                            labels.activeNowCount,
-                            "{count}",
-                            signals.active.toLocaleString(locale),
-                          )}
-                        </AppText>
-                      ) : null}
+                      {waiting ? <AppText textRole="caption">{waiting}</AppText> : null}
+                      {active ? <AppText textRole="caption">{active}</AppText> : null}
                     </View>
                   }
                   onPress={() =>
@@ -464,66 +512,28 @@ function Dashboard({
   readonly title: string;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const locale = useLocale();
-  const labels = projectDashboardLabels(useMessages());
   const navigation = useNavigation();
   const selectTab = useSelectWorkspaceTab();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const projectKey = scopedProjectKey(scopeProjectRef(environmentId, projectId));
-  const [lastVisitedAt] = useState(() => beginMobileProjectVisit(projectKey));
+  const lastVisitedAt = useMobileProjectVisitBaseline(projectKey);
   const now = useMinuteNow();
   const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const { environments } = useWorkspaceState();
+  const connected =
+    environments.find((environment) => environment.environmentId === environmentId)
+      ?.connectionState === "connected";
   const { data: session, hasError: sessionError } = useEnvironmentSessionState(environmentId);
   const canReadWhatsApp = useEnvironmentScope(environmentId, AuthWhatsAppReadScope);
-  const canEditTopics = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const organizingTopics = useAtomValue(
     projectEnvironment.organizingTopics({ environmentId, projectId }),
   );
   const organizeTopics = useAtomCommand(projectEnvironment.organizeTopics, "organize topics");
   const setThreadTopic = useAtomCommand(projectEnvironment.setThreadTopic, "move thread topic");
   const renameTopic = useAtomCommand(projectEnvironment.renameTopic, "rename topic");
-  const moveThread = (threadId: ThreadId, topic: string | null) =>
-    void setThreadTopic({ environmentId, input: { threadId, topic } });
-  const promptTopic = (
-    title: string,
-    confirm: string,
-    initial: string,
-    onSubmit: (name: string) => void,
-  ) =>
-    Alert.prompt(
-      title,
-      undefined,
-      [
-        { text: labels.cancel, style: "cancel" },
-        {
-          text: confirm,
-          onPress: (value?: string) => {
-            const name = value?.trim();
-            if (name) onSubmit(name);
-          },
-        },
-      ],
-      "plain-text",
-      initial,
-    );
-  const chooseTopic = (threadId: ThreadId, current: string | null, names: readonly string[]) => {
-    const others = names.filter((name) => name !== current);
-    const options = [
-      ...others,
-      labels.newTopic,
-      ...(current === null ? [] : [labels.other]),
-      labels.cancel,
-    ];
-    ActionSheetIOS.showActionSheetWithOptions(
-      { title: labels.moveToTopic, options, cancelButtonIndex: options.length - 1 },
-      (index) => {
-        if (index < others.length) moveThread(threadId, others[index]!);
-        else if (index === others.length)
-          promptTopic(labels.newTopic, labels.moveThread, "", (name) => moveThread(threadId, name));
-        else if (current !== null && index === others.length + 1) moveThread(threadId, null);
-      },
-    );
-  };
   const dashboard = useEnvironmentQuery(
     session || sessionError
       ? serverEnvironment.projectDashboard(
@@ -551,12 +561,11 @@ function Dashboard({
   const taskList = useEnvironmentQuery(
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
   );
-  const tasks = taskList.data?.tasks.filter((t) => t.projectId === projectId);
   const [selected, setSelected] = useState<ThreadId | null>(null);
   const [lane, setLane] = useState<"all" | ProjectThreadLane>("all");
   const [threadQuery, setThreadQuery] = useState("");
   const [topicFocus, setTopicFocus] = useState<string | null | undefined>(undefined);
-  const [overrides, setOverrides] = useState<Record<string, boolean>>({});
+  const [toggles, setToggles] = useState(NO_TOPIC_TOGGLES);
   const [rowBudget, setRowBudget] = useState(PROJECT_THREAD_ROW_BUDGET);
   const [sinceLimits, setSinceLimits] = useState<Record<string, number>>({});
   const threadSearch = useRef<TextInputInstance | null>(null);
@@ -565,23 +574,7 @@ function Dashboard({
     () => presentedProjectDashboard(shells, environmentId, projectId, dashboard.data ?? null),
     [shells, environmentId, projectId, dashboard.data],
   );
-  const client = useMemo(
-    () => matchProjectWhatsAppChat(title, chats.data ?? []),
-    [title, chats.data],
-  );
-  const showWhatsApp = Boolean(client || (canReadWhatsApp && account.data));
   const topics = useMemo(() => indexThreadTopics(presented.data.threads), [presented.data.threads]);
-  const remoteReady = Boolean(dashboard.data) && !dashboard.error;
-  useFinishMobileProjectVisit(
-    projectKey,
-    remoteReady
-      ? newestSeenUpdatedAt(presented.data.threads.map((thread) => thread.updatedAt))
-      : null,
-  );
-  const since = lastVisitedAt
-    ? threadsSinceVisit(presented.data.threads, presented.marks, lastVisitedAt)
-    : null;
-  const visitedAt = lastVisitedAt ? Date.parse(lastVisitedAt) : Number.NaN;
   const model = useMemo(
     () =>
       presentTopicBrowser({
@@ -591,24 +584,113 @@ function Dashboard({
         locale,
         lane,
         topicIndex: topics,
-        overrides,
+        toggles,
         rowBudget,
         topicFocus,
       }),
     [
       lane,
       locale,
-      overrides,
       presented.data.threads,
       presented.marks,
       rowBudget,
       threadQuery,
+      toggles,
       topicFocus,
       topics,
     ],
   );
+  const since = useMemo(
+    () =>
+      lastVisitedAt
+        ? threadsSinceVisit(presented.data.threads, presented.marks, lastVisitedAt)
+        : null,
+    [lastVisitedAt, presented.data.threads, presented.marks],
+  );
+  const topicNames = useMemo(
+    () => [...new Set(topics.values())].sort((a, b) => a.localeCompare(b, locale)),
+    [locale, topics],
+  );
+  // Every hook runs above this line: React Compiler caches a derivation only when no hook
+  // call separates it from its later uses (docs/internals/10_web-ui.md).
+  const liveSettled = connected && dashboard.isSuccess && !dashboard.isPending;
+  const labels = projectDashboardLabels(m);
+  const counts = projectCountLabels(m);
+  const relative = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+  const canEditTopics = canOperate && connected;
+  const tasks = taskList.data?.tasks.filter((t) => t.projectId === projectId);
+  const client = matchProjectWhatsAppChat(title, chats.data ?? []);
+  const showWhatsApp = Boolean(client || (canReadWhatsApp && account.data));
+  const liveThreads = connected ? projectLiveThreads(shells, environmentId, projectId) : [];
+  const visitedAt = lastVisitedAt ? Date.parse(lastVisitedAt) : Number.NaN;
+  const openThread = (threadId: ThreadId) =>
+    navigation.dispatch(StackActions.push("Thread", { environmentId, threadId }));
+  // A topic change rewrites thread tags; read the dashboard again so no row keeps its old topic.
+  const refreshAfter = (pending: Promise<unknown>) => void pending.then(dashboard.refresh);
+  const moveThread = (threadId: ThreadId, topic: string | null) =>
+    refreshAfter(setThreadTopic({ environmentId, input: { threadId, topic } }));
+  const promptTopic = (
+    heading: string,
+    confirm: string,
+    initial: string,
+    onSubmit: (name: string) => void,
+  ) =>
+    Alert.prompt(
+      heading,
+      undefined,
+      [
+        { text: labels.cancel, style: "cancel" },
+        {
+          text: confirm,
+          onPress: (value?: string) => {
+            if (!value?.trim()) return;
+            const name = threadTopicInput(value);
+            if (name) onSubmit(name);
+            else
+              Alert.alert(
+                heading,
+                gt`Use one line of up to ${{ count: THREAD_TOPIC_MAX_LENGTH }} characters.`,
+              );
+          },
+        },
+      ],
+      "plain-text",
+      initial,
+    );
+  const chooseTopic = (threadId: ThreadId, current: string | null, anchor: number | undefined) => {
+    const others = topicNames.filter((name) => name !== current);
+    const options = [
+      ...others,
+      labels.newTopic,
+      ...(current === null ? [] : [labels.other]),
+      labels.cancel,
+    ];
+    ActionSheetIOS.showActionSheetWithOptions(
+      {
+        title: labels.moveToTopic,
+        options,
+        cancelButtonIndex: options.length - 1,
+        ...(anchor === undefined ? {} : { anchor }),
+      },
+      (index) => {
+        if (index < others.length) moveThread(threadId, others[index]!);
+        else if (index === others.length)
+          promptTopic(labels.newTopic, labels.moveThread, "", (name) => moveThread(threadId, name));
+        else if (current !== null && index === others.length + 1) moveThread(threadId, null);
+      },
+    );
+  };
+  const renameSection = (topic: string) =>
+    promptTopic(labels.renameTopic, labels.rename, topic, (to) => {
+      if (to !== topic)
+        refreshAfter(renameTopic({ environmentId, input: { projectId, from: topic, to } }));
+    });
   return (
     <>
+      <MobileProjectVisitRecorder
+        projectKey={projectKey}
+        seen={liveSettled ? presented.data.threads : null}
+      />
       <SettingsScreen
         title={title}
         actions={[
@@ -640,37 +722,40 @@ function Dashboard({
                 description={
                   client
                     ? (client.lastMessage ??
-                      (client.unread > 0
-                        ? gt`Unread ${{ count: client.unread }}`
-                        : labels.whatsApp))
+                      (client.unread > 0 ? counts.unread(client.unread) : labels.whatsApp))
                     : labels.whatsApp
                 }
-                {...(client && client.unread > 0 ? { detail: String(client.unread) } : {})}
+                {...(client && client.unread > 0
+                  ? {
+                      detail: client.unread.toLocaleString(locale),
+                      accessibilityLabel: `${client.name}, ${counts.unread(client.unread)}`,
+                    }
+                  : {})}
                 onPress={() => selectTab("whatsapp")}
               />
             </ListSection>
           ) : null}
-          <ListSection title={gt`Scheduled tasks`}>
-            {taskList.error ? (
-              <ListActionRow
-                label={gt`Retry`}
-                description={taskList.error}
-                onPress={taskList.refresh}
-              />
-            ) : !tasks ? (
-              <Notice>{gt`Loading tasks…`}</Notice>
-            ) : tasks.length === 0 ? (
-              <Notice>{gt`No tasks in this project.`}</Notice>
-            ) : (
-              tasks.map((task) => (
-                <ListRowLayout
-                  key={task.id}
-                  label={task.title}
-                  detail={task.enabled ? gt`Enabled` : gt`Paused`}
-                />
-              ))
-            )}
-          </ListSection>
+          {liveThreads.length > 0 ? (
+            <ListSection title={labels.activeNow}>
+              {liveThreads.map((thread) => {
+                const state =
+                  thread.state === "working"
+                    ? labels.working
+                    : thread.state === "input"
+                      ? labels.input
+                      : labels.approval;
+                return (
+                  <ListActionRow
+                    key={thread.id}
+                    label={thread.title}
+                    detail={state}
+                    accessibilityLabel={`${thread.title}, ${state}`}
+                    onPress={() => openThread(thread.id)}
+                  />
+                );
+              })}
+            </ListSection>
+          ) : null}
           {since ? (
             <ListSection title={labels.sinceLastVisit}>
               {(
@@ -687,32 +772,29 @@ function Dashboard({
                     <AppText textRole="caption" className="px-4 pt-3 text-foreground-muted">
                       {label} {rows.length.toLocaleString(locale)}
                     </AppText>
-                    {rows.slice(0, cap).map((thread) =>
-                      thread.source === "bb" ? (
-                        <ListRowLayout
-                          key={thread.threadId}
-                          label={thread.title}
-                          description={label}
-                        />
-                      ) : (
-                        <ListActionRow
-                          key={thread.threadId}
-                          label={thread.title}
-                          description={label}
-                          onPress={() =>
-                            navigation.dispatch(
-                              StackActions.push("Thread", {
-                                environmentId,
-                                threadId: thread.threadId,
-                              }),
-                            )
-                          }
-                        />
-                      ),
-                    )}
+                    {rows
+                      .slice(0, cap)
+                      .map((thread) =>
+                        thread.source === "bb" ? (
+                          <ListRowLayout
+                            key={thread.threadId}
+                            label={thread.title}
+                            description={label}
+                          />
+                        ) : (
+                          <ListActionRow
+                            key={thread.threadId}
+                            label={thread.title}
+                            description={label}
+                            onPress={() => openThread(thread.threadId)}
+                          />
+                        ),
+                      )}
                     {rows.length > cap ? (
                       <ListActionRow
                         label={labels.more}
+                        detail={(rows.length - cap).toLocaleString(locale)}
+                        accessibilityLabel={`${labels.more}, ${(rows.length - cap).toLocaleString(locale)}`}
                         onPress={() => setSinceLimits({ ...sinceLimits, [id]: cap + 20 })}
                       />
                     ) : null}
@@ -794,7 +876,9 @@ function Dashboard({
               <ListActionRow
                 label={organizingTopics ? labels.organizingTopics : labels.organizeTopics}
                 disabled={organizingTopics}
-                onPress={() => void organizeTopics({ environmentId, input: { projectId } })}
+                onPress={() =>
+                  refreshAfter(organizeTopics({ environmentId, input: { projectId } }))
+                }
               />
             ) : null}
             {presented.data.threads.length === 0 ? (
@@ -804,9 +888,12 @@ function Dashboard({
             ) : (
               model.sections.map((section) => {
                 const { topic, threads, open, limit, key } = section;
-                const counts = { needsYou: 0, working: 0, open: 0, done: 0 };
+                const name = topic ?? labels.other;
+                const toggle = () =>
+                  setToggles(toggleTopicSection(toggles, model.filterKey, key, !open));
+                const laneCounts = { needsYou: 0, working: 0, open: 0, done: 0 };
                 for (const thread of threads) {
-                  counts[projectThreadLane(thread, presented.marks[thread.threadId])] += 1;
+                  laneCounts[projectThreadLane(thread, presented.marks[thread.threadId])] += 1;
                 }
                 const legend = (
                   [
@@ -815,42 +902,51 @@ function Dashboard({
                     ["open", labels.openLane],
                     ["done", labels.done],
                   ] as const
-                ).filter(([id]) => counts[id] > 0);
-                const topicNames = model.navigation.flatMap((item) =>
-                  item.topic === null ? [] : [item.topic],
-                );
+                ).filter(([id]) => laneCounts[id] > 0);
                 return (
                   <View key={key}>
+                    {/* Not an accessibility element: the header and both buttons are, in order. */}
                     <Pressable
-                      accessibilityRole="button"
-                      accessibilityState={{ expanded: open }}
-                      onPress={() => setOverrides({ ...overrides, [key]: !open })}
-                      {...(canEditTopics && topic !== null
-                        ? {
-                            accessibilityHint: labels.renameTopic,
-                            onLongPress: () =>
-                              promptTopic(labels.renameTopic, labels.rename, topic, (to) => {
-                                if (to !== topic)
-                                  void renameTopic({
-                                    environmentId,
-                                    input: { projectId, from: topic, to },
-                                  });
-                              }),
-                          }
-                        : {})}
-                      className="min-h-11 flex-row items-center gap-2 px-4 py-2"
+                      accessible={false}
+                      onPress={toggle}
+                      className="min-h-11 flex-row items-center gap-2 ps-4 pe-1"
                     >
                       <AppText
                         accessibilityRole="header"
                         textRole="headline"
-                        className="min-w-0 flex-1"
+                        className="min-w-0 flex-1 py-2"
                         style={{ writingDirection: "auto" }}
                       >
-                        {topic ?? labels.other}
+                        {name}
                       </AppText>
                       <AppText textRole="footnote" className="text-foreground-muted">
                         {threads.length.toLocaleString(locale)}
                       </AppText>
+                      {canEditTopics && topic !== null ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={fillLabel(labels.renameTopicLabel, "{topic}", topic)}
+                          onPress={() => renameSection(topic)}
+                          className="min-h-11 justify-center px-2 active:opacity-70"
+                        >
+                          <AppText textRole="footnote" className="text-primary">
+                            {labels.rename}
+                          </AppText>
+                        </Pressable>
+                      ) : null}
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={name}
+                        accessibilityState={{ expanded: open }}
+                        onPress={toggle}
+                        className="size-11 items-center justify-center active:opacity-70"
+                      >
+                        <SymbolView
+                          name={open ? "chevron.up" : "chevron.down"}
+                          size={15}
+                          tintColorClassName="accent-icon-muted"
+                        />
+                      </Pressable>
                     </Pressable>
                     {legend.length > 0 ? (
                       <View className="gap-1 px-4 pb-2">
@@ -859,14 +955,14 @@ function Dashboard({
                             <View
                               key={id}
                               className={LANE_BAR[id]}
-                              style={{ flexGrow: counts[id] }}
+                              style={{ flexGrow: laneCounts[id] }}
                             />
                           ))}
                         </View>
                         <View className="flex-row flex-wrap gap-x-3 gap-y-1">
                           {legend.map(([id, word]) => (
                             <AppText key={id} textRole="caption" className="text-foreground-muted">
-                              {counts[id].toLocaleString(locale)} {word}
+                              {laneCounts[id].toLocaleString(locale)} {word}
                             </AppText>
                           ))}
                         </View>
@@ -875,13 +971,14 @@ function Dashboard({
                     {open && limit > 0
                       ? threads.slice(0, limit).map((thread) => {
                           const mark = presented.marks[thread.threadId];
-                          const when = formatRelativeActivity(thread.updatedAt, locale, now);
+                          const when = formatRelativeActivity(thread.updatedAt, now, relative);
+                          const note = noteWord(mark?.note ?? null, labels);
                           const fresh = changedSince(thread.updatedAt, visitedAt);
                           return (
                             <View key={thread.threadId} className="border-t border-border-subtle">
                               <Disclosure
                                 label={thread.title}
-                                description={when ?? undefined}
+                                description={[when, note].filter(Boolean).join(" · ") || undefined}
                                 detail={threadStatusWord(thread, mark, labels)}
                                 meta={
                                   fresh ? (
@@ -897,20 +994,17 @@ function Dashboard({
                                 <>
                                   <ListActionRow
                                     label={gt`Open thread`}
-                                    onPress={() =>
-                                      navigation.dispatch(
-                                        StackActions.push("Thread", {
-                                          environmentId,
-                                          threadId: thread.threadId,
-                                        }),
-                                      )
-                                    }
+                                    onPress={() => openThread(thread.threadId)}
                                   />
                                   {canEditTopics ? (
                                     <ListActionRow
                                       label={labels.moveToTopic}
-                                      onPress={() =>
-                                        chooseTopic(thread.threadId, topic, topicNames)
+                                      onPress={(event) =>
+                                        chooseTopic(
+                                          thread.threadId,
+                                          topic,
+                                          event.nativeEvent.target,
+                                        )
                                       }
                                     />
                                   ) : null}
@@ -932,10 +1026,30 @@ function Dashboard({
               <ListActionRow
                 label={labels.more}
                 detail={model.hiddenRows.toLocaleString(locale)}
+                accessibilityLabel={`${labels.more}, ${model.hiddenRows.toLocaleString(locale)}`}
                 onPress={() => setRowBudget(rowBudget + PROJECT_THREAD_ROW_STEP)}
               />
             ) : null}
           </ListSection>
+          {taskList.error ? (
+            <ListSection title={labels.scheduledTasks}>
+              <ListActionRow
+                label={gt`Retry`}
+                description={taskList.error}
+                onPress={taskList.refresh}
+              />
+            </ListSection>
+          ) : tasks && tasks.length > 0 ? (
+            <ListSection title={labels.scheduledTasks}>
+              {tasks.map((task) => (
+                <ListRowLayout
+                  key={task.id}
+                  label={task.title}
+                  detail={task.enabled ? labels.enabled : labels.paused}
+                />
+              ))}
+            </ListSection>
+          ) : null}
         </Content>
       </SettingsScreen>
       <ProjectSettingsSheet

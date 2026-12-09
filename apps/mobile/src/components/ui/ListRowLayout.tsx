@@ -5,6 +5,9 @@ import { cn } from "../../lib/cn";
 import { AppText } from "./AppText";
 import { SymbolView, type AppSymbolName } from "./AppSymbol";
 
+// Labels often hold user text, such as a Hebrew thread title in an English list.
+const NATURAL_DIRECTION = { writingDirection: "auto" } as const;
+
 export interface ListRowContentProps {
   readonly icon?: AppSymbolName;
   /** Drawn in the icon column for marks a single symbol can't express. */
@@ -55,11 +58,12 @@ export function ListRowLayout({
         <AppText
           textRole="body"
           className={tone === "danger" ? "text-danger-foreground" : "text-foreground"}
+          style={NATURAL_DIRECTION}
         >
           {label}
         </AppText>
         {description ? (
-          <AppText textRole="footnote" className="text-foreground-muted">
+          <AppText textRole="footnote" className="text-foreground-muted" style={NATURAL_DIRECTION}>
             {description}
           </AppText>
         ) : null}

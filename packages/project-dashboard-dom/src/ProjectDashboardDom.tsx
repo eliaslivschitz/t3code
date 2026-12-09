@@ -1,11 +1,12 @@
 import type { ProjectDashboard } from "@t3tools/contracts";
 import { type ProjectThreadMark } from "@t3tools/shared/projectThreadLane";
-import { fillLabel, type ProjectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
+import { type ProjectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import { formatRelativeActivity } from "@t3tools/shared/projectVisit";
 import { type ReactNode } from "react";
 import { ProjectSinceVisit, ProjectThreadBrowser, useCoarseNow } from "./threadsView.tsx";
 
 export type { ProjectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
+export { useCoarseNow } from "./threadsView.tsx";
 
 export type ProjectDashboardTarget =
   | { kind: "project"; environmentId: string; projectId: string }
@@ -31,6 +32,9 @@ interface DirectoryProject {
   readonly threadCount?: number | undefined;
   readonly activeCount?: number | undefined;
   readonly waitingCount?: number | undefined;
+  /** Counted labels the client resolved, so each language can pluralize them. */
+  readonly activeLabel?: string | undefined;
+  readonly waitingLabel?: string | undefined;
   readonly archivedAt?: string | null | undefined;
 }
 
@@ -79,15 +83,16 @@ export function ProjectDirectoryDom<Project extends DirectoryProject>({
   renderIcon,
   locale,
 }: ProjectDirectoryDomProps<Project>) {
+  const now = useCoarseNow();
   const showGroups = groups.length > 1;
-  const needle = query.trim().toLocaleLowerCase();
+  const needle = query.trim().toLocaleLowerCase(locale);
   const visible = groups
     .map((group) => ({
       ...group,
       projects: group.projects
         .filter((project) =>
           [project.title, project.workspaceRoot, group.label].some((value) =>
-            value.toLocaleLowerCase().includes(needle),
+            value.toLocaleLowerCase(locale).includes(needle),
           ),
         )
         .sort(
@@ -96,7 +101,7 @@ export function ProjectDirectoryDom<Project extends DirectoryProject>({
               ? (lastActivity(b) ?? "").localeCompare(lastActivity(a) ?? "")
               : 0) ||
             (sort === "newest" ? (b.createdAt ?? "").localeCompare(a.createdAt ?? "") : 0) ||
-            a.title.localeCompare(b.title),
+            a.title.localeCompare(b.title, locale),
         ),
     }))
     .filter((group) => group.projects.length > 0);
@@ -129,6 +134,7 @@ export function ProjectDirectoryDom<Project extends DirectoryProject>({
             renderLink={renderLink}
             renderIcon={renderIcon}
             locale={locale}
+            now={now}
           />
         </section>
       ))}
@@ -142,6 +148,7 @@ export function ProjectDirectoryBoard<Project extends DirectoryProject>({
   renderLink,
   renderIcon,
   locale,
+  now,
 }: Pick<ProjectDirectoryDomProps<Project>, "labels" | "renderLink"> & {
   readonly rows: ReadonlyArray<{
     readonly project: Project;
@@ -150,8 +157,9 @@ export function ProjectDirectoryBoard<Project extends DirectoryProject>({
   }>;
   readonly renderIcon?: ProjectDirectoryDomProps<Project>["renderIcon"];
   readonly locale?: string | undefined;
+  /** The page's one clock, from {@link useCoarseNow}. */
+  readonly now: number;
 }) {
-  const now = useCoarseNow();
   const relative = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
   return (
     <ul className="pd-board">
@@ -178,23 +186,11 @@ export function ProjectDirectoryBoard<Project extends DirectoryProject>({
                         <ProjectInitial title={project.title} />
                       ))}
                   </span>
-                  {Boolean(project.activeCount) && (
-                    <small className="pd-running">
-                      {fillLabel(
-                        labels.activeNowCount,
-                        "{count}",
-                        (project.activeCount ?? 0).toLocaleString(locale),
-                      )}
-                    </small>
-                  )}
-                  {Boolean(project.waitingCount) && (
-                    <small className="pd-waiting">
-                      {fillLabel(
-                        labels.needsYouCount,
-                        "{count}",
-                        (project.waitingCount ?? 0).toLocaleString(locale),
-                      )}
-                    </small>
+                  {Boolean(project.activeCount) && project.activeLabel && (
+                    <small className="pd-running">{project.activeLabel}</small>
+                  )}{" "}
+                  {Boolean(project.waitingCount) && project.waitingLabel && (
+                    <small className="pd-waiting">{project.waitingLabel}</small>
                   )}
                   <i className="pd-chevron" aria-hidden />
                 </span>
@@ -210,15 +206,15 @@ export function ProjectDirectoryBoard<Project extends DirectoryProject>({
                 <span className="pd-tile-stats">
                   {project.threadCount !== undefined && (
                     <span>
-                      <small>{labels.threads}</small>
+                      <small>{labels.threads}</small>{" "}
                       <b>{project.threadCount.toLocaleString(locale)}</b>
                     </span>
-                  )}
+                  )}{" "}
                   {activityAt && (
                     <span>
-                      <small>{labels.latestActivity}</small>
+                      <small>{labels.latestActivity}</small>{" "}
                       <time dateTime={activityAt}>
-                        {formatRelativeActivity(activityAt, locale, now, relative) ?? activityAt}
+                        {formatRelativeActivity(activityAt, now, relative) ?? activityAt}
                       </time>
                     </span>
                   )}
@@ -308,6 +304,7 @@ export function ProjectDashboardDom({
   searchHotkey = false,
 }: ProjectDashboardDomProps) {
   const hasWhatsAppAction = Boolean(client || showWhatsApp);
+  const runAt = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
   return (
     <div className="t3-projects pd-dashboard">
       <div className="pd-heading">
@@ -394,21 +391,12 @@ export function ProjectDashboardDom({
                 </svg>
               </span>
               <span className="pd-whatsapp-body">
-                <strong dir="auto">{client ? client.name : labels.whatsAppChats}</strong>
+                <strong dir="auto">{client ? client.name : labels.whatsAppChats}</strong>{" "}
                 <small dir="auto">
-                  {client
-                    ? client.lastMessage
-                      ? client.lastMessage
-                      : client.unread > 0
-                        ? fillLabel(
-                            labels.whatsAppUnread,
-                            "{count}",
-                            client.unread.toLocaleString(locale),
-                          )
-                        : labels.whatsApp
-                    : labels.whatsApp}
+                  {client?.lastMessage ||
+                    (client && client.unread > 0 ? labels.unread : labels.whatsApp)}
                 </small>
-              </span>
+              </span>{" "}
               {client && client.unread > 0 && (
                 <span className="pd-whatsapp-badge">{client.unread.toLocaleString(locale)}</span>
               )}
@@ -429,7 +417,7 @@ export function ProjectDashboardDom({
                 {renderLink(
                   { kind: "thread", threadId: thread.id },
                   <>
-                    <strong dir="auto">{thread.title}</strong>
+                    <strong dir="auto">{thread.title}</strong>{" "}
                     <span data-state={thread.state}>
                       {thread.state === "working"
                         ? labels.working
@@ -487,17 +475,13 @@ export function ProjectDashboardDom({
                     { kind: "task", taskId: task.id },
                     <>
                       <span className="pd-task-name">
-                        <strong dir="auto">{task.title}</strong>
+                        <strong dir="auto">{task.title}</strong>{" "}
                         {task.enabled && task.nextRunAt && (
                           <small>
-                            {labels.nextRun} ·{" "}
-                            {new Intl.DateTimeFormat(locale, {
-                              dateStyle: "medium",
-                              timeStyle: "short",
-                            }).format(Date.parse(task.nextRunAt))}
+                            {labels.nextRun} · {runAt.format(Date.parse(task.nextRunAt))}
                           </small>
                         )}
-                      </span>
+                      </span>{" "}
                       <small>{task.enabled ? labels.enabled : labels.paused}</small>
                     </>,
                     "pd-task-link",

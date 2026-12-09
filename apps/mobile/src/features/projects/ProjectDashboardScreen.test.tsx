@@ -1,6 +1,7 @@
 ﻿import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { THREAD_TOPIC_MAX_LENGTH } from "@t3tools/shared/projectDashboardCopy";
 import { expect, it, vi } from "vite-plus/test";
 import type { AppBarProps } from "../../components/ui/AppBar.types";
 import {
@@ -21,25 +22,66 @@ vi.mock("../../state/projects", async () => {
     },
   };
 });
-const { dispatch, readPreview, selectTab, visit } = vi.hoisted(() => ({
-  dispatch: vi.fn(),
-  readPreview: vi.fn(() => ({ data: { sessions: [] } })),
-  selectTab: vi.fn(),
-  visit: vi.fn(() => null as string | null),
-}));
+const { dispatch, readPreview, selectTab, visit, scopes, prompt, alert, sheet, rename } =
+  vi.hoisted(() => ({
+    dispatch: vi.fn(),
+    readPreview: vi.fn(() => ({ data: { sessions: [] } })),
+    selectTab: vi.fn(),
+    visit: vi.fn(() => null as string | null),
+    scopes: { operate: false },
+    prompt: vi.fn(),
+    alert: vi.fn(),
+    sheet: vi.fn(),
+    rename: vi.fn(() => Promise.resolve()),
+  }));
 function body({ children }: { children?: ReactNode }) {
   return children;
 }
 vi.mock("@react-navigation/native", () => ({
   useNavigation: () => ({ dispatch }),
+  useIsFocused: () => true,
   StackActions: { push: (name: string, params: unknown) => ({ name, params }) },
 }));
 vi.mock("react-native", () => ({
   View: body,
   ScrollView: body,
-  Pressable: ({ children, onPress }: { children: ReactNode; onPress: () => void }) => (
-    <button onClick={onPress}>{children}</button>
-  ),
+  // React Native hands a press to the innermost pressable only.
+  Pressable: ({
+    children,
+    onPress,
+    accessible,
+    accessibilityLabel,
+  }: {
+    children: ReactNode;
+    onPress: () => void;
+    accessible?: boolean;
+    accessibilityLabel?: string;
+  }) =>
+    accessible === false ? (
+      <div onClick={onPress}>{children}</div>
+    ) : (
+      <button
+        aria-label={accessibilityLabel}
+        onClick={(event) => {
+          event.stopPropagation();
+          onPress();
+        }}
+      >
+        {children}
+      </button>
+    ),
+  AppState: { currentState: "active", addEventListener: () => ({ remove: () => undefined }) },
+  Alert: { prompt, alert },
+  ActionSheetIOS: { showActionSheetWithOptions: sheet },
+}));
+vi.mock("../../state/workspace", () => ({
+  useWorkspaceState: () => ({
+    environments: [{ environmentId: "remote", connectionState: "connected" }],
+  }),
+}));
+vi.mock("../../state/use-atom-command", () => ({
+  useAtomCommand: (command: { label: string }) =>
+    command.label === "rename" ? rename : () => Promise.resolve(),
 }));
 vi.mock("../../components/ui/Chip", () => ({
   Chip: ({
@@ -65,8 +107,8 @@ vi.mock("../layout/workspace/useSelectWorkspaceTab", () => ({
   useSelectWorkspaceTab: () => selectTab,
 }));
 vi.mock("./projectVisitStore", () => ({
-  beginMobileProjectVisit: () => visit(),
-  useFinishMobileProjectVisit: () => undefined,
+  useMobileProjectVisitBaseline: () => visit(),
+  MobileProjectVisitRecorder: () => null,
 }));
 vi.mock("./ProjectOpenWaMcpSection", () => ({
   ProjectSettingsSheet: ({ open }: { open: boolean }) => (open ? <div>Settings sheet</div> : null),
@@ -153,7 +195,8 @@ vi.mock("../../state/session", () => ({
   useEnvironmentSessionState: () => ({
     data: { authenticated: true, sessionId: "device-session" },
   }),
-  useEnvironmentScope: () => false,
+  useEnvironmentScope: (_: string, scope: string) =>
+    scope === "orchestration:operate" && scopes.operate,
 }));
 vi.mock("../../state/server", () => ({
   serverEnvironment: {
@@ -191,6 +234,7 @@ vi.mock("../../state/server", () => ({
             {
               threadId: "thread",
               title: "Selected thread",
+              topic: "Billing",
               archivedAt: null,
               updatedAt: "2026-08-02T00:00:00.000Z",
               usage,
@@ -338,6 +382,53 @@ it("filters and orders project rows from the directory app bar", async () => {
     expect(container.querySelector("input")).toBeNull();
     expect(titles()).toEqual(["Alpha", "Zulu"]);
   } finally {
+    await act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("renames a topic from its own button, refuses names the server rejects, and hides empty tasks", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  scopes.operate = true;
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    await act(() =>
+      root.render(
+        <ProjectDashboardScreen
+          route={{ params: { environmentId: "remote", projectId: "project" } }}
+        />,
+      ),
+    );
+    expect(container.textContent).not.toContain("Scheduled tasks");
+    expect(container.querySelector('button[aria-label="Rename topic Other"]')).toBeNull();
+    const renameButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Rename topic Billing"]',
+    );
+    expect(renameButton?.textContent).toBe("Rename");
+    const toggle = container.querySelector<HTMLButtonElement>('button[aria-label="Billing"]');
+    expect(toggle?.contains(renameButton)).toBe(false);
+    await act(() => renameButton!.click());
+    expect(prompt).toHaveBeenCalledOnce();
+    const [, , actions] = prompt.mock.calls[0] as unknown as [
+      string,
+      undefined,
+      ReadonlyArray<{ onPress?: (value?: string) => void }>,
+    ];
+    const confirm = actions[1]!.onPress!;
+    await act(() => confirm("x".repeat(THREAD_TOPIC_MAX_LENGTH + 1)));
+    await act(() => confirm("two\u0007bell"));
+    expect(alert).toHaveBeenCalledTimes(2);
+    expect(rename).not.toHaveBeenCalled();
+    await act(() => confirm("   "));
+    expect(alert).toHaveBeenCalledTimes(2);
+    await act(() => confirm("  Payments "));
+    expect(rename).toHaveBeenCalledWith({
+      environmentId: "remote",
+      input: { projectId: "project", from: "Billing", to: "Payments" },
+    });
+  } finally {
+    scopes.operate = false;
     await act(() => root.unmount());
     vi.unstubAllGlobals();
   }

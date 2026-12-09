@@ -5,7 +5,7 @@ import { projectDirectoryActivity } from "@t3tools/client-runtime/state/thread-i
 import { useState } from "react";
 import { ProjectDirectoryDom, type ProjectDirectorySort } from "@t3tools/project-dashboard-dom";
 import "@t3tools/project-dashboard-dom/style.css";
-import { projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
+import { projectCountLabels, projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import { useGT, useLocale, useMessages } from "gt-react";
 
 import { isElectron } from "../../env";
@@ -31,7 +31,9 @@ import { ProjectDashboardView } from "./ProjectDashboardView";
 export function ProjectsPage() {
   const gt = useGT();
   const locale = useLocale();
-  const labels = projectDashboardLabels(useMessages());
+  const resolve = useMessages();
+  const labels = projectDashboardLabels(resolve);
+  const counts = projectCountLabels(resolve);
   const [query, setQuery] = useState<string | null>(null);
   const [sort, setSort] = useState<ProjectDirectorySort>("recent");
   const search = useSearch({ from: "/_chat/projects" });
@@ -111,12 +113,17 @@ export function ProjectsPage() {
               groups={Array.from(groups, ([environmentId, members]) => ({
                 environmentId,
                 label: environmentLabels.get(environmentId) ?? environmentId,
-                projects: members.map((project) => ({
-                  ...project,
-                  ...(activity.get(
+                projects: members.map((project) => {
+                  const signals = activity.get(
                     scopedProjectKey(scopeProjectRef(project.environmentId, project.id)),
-                  ) ?? { threadCount: 0, activeCount: 0, waitingCount: 0, lastActiveAt: null }),
-                })),
+                  ) ?? { threadCount: 0, activeCount: 0, waitingCount: 0, lastActiveAt: null };
+                  return {
+                    ...project,
+                    ...signals,
+                    activeLabel: counts.activeNow(signals.activeCount),
+                    waitingLabel: counts.needsYou(signals.waitingCount),
+                  };
+                }),
               }))}
               emptyMessage={
                 groups.size ? undefined : bootstrapped ? gt`No projects yet.` : gt`Loading…`
