@@ -20,6 +20,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeZlib from "node:zlib";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as PairingGrantStore from "../auth/PairingGrantStore.ts";
@@ -239,6 +240,105 @@ const runHttpRoute = (
     });
     return yield* Effect.promise(() => handler(req));
   });
+
+const NO_INDEX = 0xffffffff;
+
+/** A minimal compiled AndroidManifest.xml: `<manifest package=...>` plus any extra pool strings. */
+function compiledManifest(packageName: string, extraStrings: ReadonlyArray<string> = []): Buffer {
+  const strings = ["manifest", "package", packageName, ...extraStrings];
+  const encoded = strings.map((value) => {
+    const chars = Buffer.from(value, "utf16le");
+    const out = Buffer.alloc(2 + chars.length + 2);
+    out.writeUInt16LE(value.length, 0);
+    chars.copy(out, 2);
+    return out;
+  });
+  const poolHeader = 28;
+  const stringsStart = poolHeader + strings.length * 4;
+  let data = Buffer.concat(encoded);
+  data = Buffer.concat([data, Buffer.alloc((4 - (data.length % 4)) % 4)]);
+  const pool = Buffer.alloc(stringsStart + data.length);
+  pool.writeUInt16LE(0x0001, 0);
+  pool.writeUInt16LE(poolHeader, 2);
+  pool.writeUInt32LE(pool.length, 4);
+  pool.writeUInt32LE(strings.length, 8);
+  pool.writeUInt32LE(stringsStart, 20);
+  let cursor = 0;
+  encoded.forEach((entry, index) => {
+    pool.writeUInt32LE(cursor, poolHeader + index * 4);
+    cursor += entry.length;
+  });
+  data.copy(pool, stringsStart);
+
+  const element = Buffer.alloc(16 + 20 + 20);
+  element.writeUInt16LE(0x0102, 0);
+  element.writeUInt16LE(16, 2);
+  element.writeUInt32LE(element.length, 4);
+  element.writeUInt32LE(1, 8);
+  element.writeUInt32LE(NO_INDEX, 12);
+  element.writeUInt32LE(NO_INDEX, 16);
+  element.writeUInt32LE(0, 20);
+  element.writeUInt16LE(20, 24);
+  element.writeUInt16LE(20, 26);
+  element.writeUInt16LE(1, 28);
+  element.writeUInt32LE(NO_INDEX, 36);
+  element.writeUInt32LE(1, 40);
+  element.writeUInt32LE(2, 44);
+  element.writeUInt16LE(8, 48);
+  element.writeUInt8(0x03, 51);
+  element.writeUInt32LE(2, 52);
+
+  const header = Buffer.alloc(8);
+  header.writeUInt16LE(0x0003, 0);
+  header.writeUInt16LE(8, 2);
+  header.writeUInt32LE(8 + pool.length + element.length, 4);
+  return Buffer.concat([header, pool, element]);
+}
+
+/** A stored (uncompressed) zip holding the given entries. */
+function storedZip(entries: ReadonlyArray<readonly [name: string, data: Buffer]>): Buffer {
+  const locals: Buffer[] = [];
+  const centrals: Buffer[] = [];
+  let offset = 0;
+  for (const [name, data] of entries) {
+    const nameBytes = Buffer.from(name, "utf8");
+    const crc = NodeZlib.crc32(data);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(nameBytes.length, 26);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(data.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(nameBytes.length, 28);
+    central.writeUInt32LE(offset, 42);
+    locals.push(local, nameBytes, data);
+    centrals.push(central, nameBytes);
+    offset += local.length + nameBytes.length + data.length;
+  }
+  const centralDir = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(centralDir.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, centralDir, end]);
+}
+
+function fakeApk(packageName: string, extraStrings?: ReadonlyArray<string>): Buffer {
+  return storedZip([
+    ["AndroidManifest.xml", compiledManifest(packageName, extraStrings)],
+    ["classes.dex", NodeCrypto.randomBytes(4 * 1024)],
+  ]);
+}
 
 describe("AndroidUpdateMailbox", () => {
   it.live(
@@ -861,8 +961,10 @@ describe("AndroidUpdateMailbox", () => {
             });
 
             const apkPath = NodePath.join(stateDir, "T3Code-plus.apk");
+            const liteApkPath = NodePath.join(stateDir, "T3-Lite.apk");
             const otaPath = NodePath.join(stateDir, "T3Code-lite.t3update");
-            NodeFS.writeFileSync(apkPath, NodeCrypto.randomBytes(8 * 1024));
+            NodeFS.writeFileSync(apkPath, fakeApk("com.t3tools.t3code", ["local.t3.lite"]));
+            NodeFS.writeFileSync(liteApkPath, fakeApk("local.t3.lite", ["com.t3tools.t3code"]));
             NodeFS.writeFileSync(otaPath, NodeCrypto.randomBytes(6 * 1024));
 
             // Offline device appears in android_devices with source: "mailbox".
@@ -878,6 +980,17 @@ describe("AndroidUpdateMailbox", () => {
             ]);
 
             // android_push_file auto-queues .apk and Lite .t3update when phone is offline.
+            // The APK target comes from its package, so a Lite APK is not superseded by a Plus APK.
+            const liteApkPush = yield* pushAndroidFileOrQueueMailbox({
+              clientId: "t3plus-fold-offline",
+              localPath: liteApkPath,
+            });
+            expect(liteApkPush).toMatchObject({
+              queued: true,
+              artifactKind: "apk",
+              target: "lite",
+            });
+
             const apkPush = yield* pushAndroidFileOrQueueMailbox({
               clientId: "t3plus-fold-offline",
               localPath: apkPath,
@@ -904,7 +1017,22 @@ describe("AndroidUpdateMailbox", () => {
             });
 
             const afterDevices = yield* listAndroidDevicesWithMailbox();
-            expect(afterDevices.devices[0]?.pendingUpdateCount).toBe(2);
+            expect(afterDevices.devices[0]?.pendingUpdateCount).toBe(3);
+
+            const mismatchedTarget = yield* pushAndroidFileOrQueueMailbox({
+              clientId: "t3plus-fold-offline",
+              localPath: liteApkPath,
+              updateTarget: "plus",
+            }).pipe(Effect.flip);
+            expect(mismatchedTarget.message).toMatch(/installs T3 Lite/);
+
+            const notAnApk = NodePath.join(stateDir, "random.apk");
+            NodeFS.writeFileSync(notAnApk, NodeCrypto.randomBytes(2 * 1024));
+            const unreadable = yield* pushAndroidFileOrQueueMailbox({
+              clientId: "t3plus-fold-offline",
+              localPath: notAnApk,
+            }).pipe(Effect.flip);
+            expect(unreadable.message).toMatch(/Could not read the APK/);
 
             // Explicit install: false on an APK does NOT route to the update mailbox.
             const nonInstallPush = yield* pushAndroidFileOrQueueMailbox({
