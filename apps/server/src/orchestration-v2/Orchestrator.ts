@@ -4,7 +4,6 @@ import type {
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
   OrchestrationV2ThreadHistoryPage,
-  ProjectId,
   ServerSettings as ServerSettingsValue,
 } from "@t3tools/contracts";
 import {
@@ -75,6 +74,7 @@ import {
   repositoryRewindCheckpoint,
   parseGoalCommand,
   orchestrationV2RunWorkStartedAt,
+  ProjectId,
   ProviderInstanceId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   ProviderInteractionMode,
@@ -356,6 +356,26 @@ export class OrchestratorThreadAboveModeLimitError extends Schema.TaggedError<Or
   }
 }
 
+/** `thread.topic.set` found the thread no longer as its caller read it, so nothing changed. */
+export class OrchestratorTopicPreconditionError extends Schema.TaggedError<OrchestratorTopicPreconditionError>()(
+  "OrchestratorTopicPreconditionError",
+  {
+    commandId: CommandId,
+    threadId: ThreadId,
+    reason: Schema.Literals(["deleted", "moved", "changed"]),
+    /** The thread's project now, when it `moved`. */
+    actualProjectId: Schema.optional(ProjectId),
+  },
+) {
+  override get message(): string {
+    return this.reason === "deleted"
+      ? `Thread ${this.threadId} is deleted.`
+      : this.reason === "moved"
+        ? `Thread ${this.threadId} moved to another project before its topic could be set.`
+        : `Thread ${this.threadId} changed topic before its topic could be set.`;
+  }
+}
+
 export class OrchestratorProviderSelectionBusyError extends Schema.TaggedError<OrchestratorProviderSelectionBusyError>()(
   "OrchestratorProviderSelectionBusyError",
   { commandId: CommandId, threadId: ThreadId },
@@ -430,6 +450,7 @@ export const OrchestratorV2Error = Schema.Union([
   OrchestratorSubagentThreadReadOnlyError,
   OrchestratorThreadMovedError,
   OrchestratorThreadAboveModeLimitError,
+  OrchestratorTopicPreconditionError,
   OrchestratorProviderSelectionBusyError,
   OrchestratorRuntimeModeAboveCeilingError,
 ]);
@@ -4691,6 +4712,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }),
       ),
     );
+    if (command.type === "thread.topic.set") {
+      const reason =
+        thread.deletedAt !== null
+          ? "deleted"
+          : thread.projectId !== command.expectedProjectId
+            ? "moved"
+            : command.expectedTopic !== undefined &&
+                !sameThreadTopic(threadTopicFromTags(thread.tags), command.expectedTopic)
+              ? "changed"
+              : undefined;
+      if (reason !== undefined)
+        return yield* new OrchestratorTopicPreconditionError({
+          commandId: command.commandId,
+          threadId: command.threadId,
+          reason,
+          ...(reason === "moved" ? { actualProjectId: thread.projectId } : {}),
+        });
+    }
     if (thread.deletedAt !== null) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -4771,18 +4810,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         commandType: command.type,
         cause: `Thread ${command.threadId} branch changed before the metadata update could be applied.`,
-      });
-    }
-    if (
-      command.type === "thread.topic.set" &&
-      (thread.projectId !== command.expectedProjectId ||
-        (command.expectedTopic !== undefined &&
-          !sameThreadTopic(threadTopicFromTags(thread.tags), command.expectedTopic)))
-    ) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: `Thread ${command.threadId} changed project or topic before its topic could be set.`,
       });
     }
     if (command.type === "thread.metadata.update" && command.expectedEmpty === true) {
@@ -17420,10 +17447,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
       Effect.catch((cause) =>
         Effect.gen(function* () {
-          // Refusals depend on modes the user can change; a recorded rejection would block the retry.
+          // Refusals depend on modes or a thread's place the user can change; a recorded rejection
+          // would block the retry.
           if (
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
-            cause._tag === "OrchestratorRuntimeModeAboveCeilingError"
+            cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
+            cause._tag === "OrchestratorTopicPreconditionError"
           ) {
             return yield* cause;
           }

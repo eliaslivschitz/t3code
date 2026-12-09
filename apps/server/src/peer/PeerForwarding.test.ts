@@ -67,6 +67,8 @@ interface Seen {
   readonly clones: ReadonlyArray<SourceControlCloneRepositoryInput>;
   /** Commands dispatched and delegated-task stops, as `<type> <threadId>`. */
   readonly stops: ReadonlyArray<string>;
+  /** Topic operations, each as its input with the operation's name. */
+  readonly topics: ReadonlyArray<Readonly<Record<string, unknown>>>;
 }
 const nothingSeen: Seen = {
   sends: [],
@@ -76,6 +78,7 @@ const nothingSeen: Seen = {
   projects: [],
   clones: [],
   stops: [],
+  topics: [],
 };
 
 /** The box user's own thread, which no link started. */
@@ -186,6 +189,22 @@ const boxLaunches = (seen: Ref.Ref<Seen>) =>
       ),
   });
 
+/** B's project topics answer every operation, and record it. */
+const boxTopics = (seen: Ref.Ref<Seen>) => {
+  const record = (operation: string, input: object) =>
+    Ref.update(seen, (current) => ({
+      ...current,
+      topics: [...current.topics, { operation, ...input }],
+    }));
+  return Layer.mock(ProjectTopics.ProjectTopics)({
+    list: (input) =>
+      record("list", input).pipe(Effect.as({ topics: [{ name: "Web", threads: 2 }] })),
+    setThreadTopic: (input) => record("set", input).pipe(Effect.as({ topic: input.topic })),
+    renameTopic: (input) =>
+      record("rename", input).pipe(Effect.as({ topic: input.to, moved: 2, skipped: 0 })),
+  });
+};
+
 /** B clones and registers whatever it is asked to, and records it. */
 const boxProjects = (seen: Ref.Ref<Seen>) =>
   Layer.merge(
@@ -274,10 +293,7 @@ const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
         ),
       ),
       Layer.provide(
-        Layer.merge(
-          Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({}),
-          Layer.mock(ProjectTopics.ProjectTopics)({}),
-        ),
+        Layer.merge(Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({}), boxTopics(seen)),
       ),
       Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
       Layer.provide(ServerSettings.layerTest()),
@@ -659,6 +675,46 @@ it.effect("brings a repository to a linked environment, only through full access
       }
       expect((yield* Ref.get(seen)).clones).toHaveLength(1);
       expect((yield* Ref.get(seen)).projects).toHaveLength(1);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("lists, clears, and renames a linked environment's topics there", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const seen = yield* Ref.make<Seen>(nothingSeen);
+      const linkSession = yield* Ref.make("");
+      const b = yield* serveBox(seen, linkSession);
+      const a = yield* makeLaptop;
+      // Renaming every thread's topic in a project needs a link with full access.
+      yield* linkTo(a.links, b, "full-access");
+      yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
+      const topics = (args: Record<string, unknown>) =>
+        a.call("thread:laptop-full", "t3_project_topics", {
+          environmentId: box.environmentId,
+          ...args,
+        });
+
+      const listed = yield* topics({ action: "list", projectId: boxProject });
+      expect(listed.isError).toBe(false);
+      expect(listed.structuredContent).toEqual({ topics: [{ name: "Web", threads: 2 }] });
+      // A null topic reaches the box as null, which clears it, not as a missing field.
+      const cleared = yield* topics({ action: "set", threadId: boxThread, topic: null });
+      expect(cleared.isError).toBe(false);
+      expect(cleared.structuredContent).toEqual({ topic: null });
+      const renamed = yield* topics({
+        action: "rename",
+        projectId: boxProject,
+        from: "Web",
+        to: "Frontend",
+      });
+      expect(renamed.isError).toBe(false);
+      expect(renamed.structuredContent).toEqual({ topic: "Frontend", moved: 2, skipped: 0 });
+      expect((yield* Ref.get(seen)).topics).toEqual([
+        { operation: "list", projectId: boxProject },
+        { operation: "set", threadId: boxThread, topic: null },
+        { operation: "rename", projectId: boxProject, from: "Web", to: "Frontend" },
+      ]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

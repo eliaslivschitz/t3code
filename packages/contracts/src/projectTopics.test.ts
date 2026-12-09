@@ -33,6 +33,9 @@ it("reads the last topic tag and ignores every other tag", () => {
   expect(threadTopicFromTags(["Android", "release"])).toBeNull();
   expect(threadTopicFromTags(["private", "topic:A", "topic: B "])).toBe("B");
   expect(threadTopicFromTags(["topic:A", "topic:  "])).toBe("A");
+  // A tag `thread.tag.set` accepts can still name nothing once cleaned; an earlier one counts.
+  expect(threadTopicFromTags(["topic:A", "topic:...", 'topic:"!?"'])).toBe("A");
+  expect(threadTopicFromTags(["topic:…", "pinned"])).toBeNull();
   expect(threadTopicFromTags(undefined)).toBeNull();
   expect(["private", "topic:Billing"].map(threadTagText)).toEqual(["private", "Billing"]);
 });
@@ -94,4 +97,7 @@ it("compares topics by key, and no topic only with no topic", () => {
   expect(sameThreadTopic(null, null)).toBe(true);
   expect(sameThreadTopic(null, "Web")).toBe(false);
   expect(sameThreadTopic("Web", null)).toBe(false);
+  // Names that clean to nothing share an empty key, which is no topic at all.
+  expect(sameThreadTopic("...", "!?")).toBe(false);
+  expect(sameThreadTopic("...", "...")).toBe(false);
 });

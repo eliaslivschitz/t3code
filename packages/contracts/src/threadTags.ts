@@ -61,17 +61,21 @@ export const cleanThreadTopic = (name: string) => {
 /** Two names are one topic when their keys match: case, spacing, and Unicode form don't count. */
 export const threadTopicKey = (name: string) => cleanThreadTopic(name).toLowerCase();
 
-/** Whether two topics, either of which may be none, are one topic. */
-export const sameThreadTopic = (a: string | null, b: string | null) =>
-  a === null || b === null ? a === b : threadTopicKey(a) === threadTopicKey(b);
+/** Whether two topics, either of which may be none, are one topic. A name with no key is no topic. */
+export const sameThreadTopic = (a: string | null, b: string | null) => {
+  if (a === null || b === null) return a === b;
+  const key = threadTopicKey(a);
+  return key !== "" && key === threadTopicKey(b);
+};
 
+/** The name of the last topic tag that still names something once cleaned, such as not `topic:...`. */
 export function threadTopicFromTags(tags: ReadonlyArray<string> | null | undefined): string | null {
   if (!tags) return null;
   for (let index = tags.length - 1; index >= 0; index--) {
     const tag = tags[index]!;
     if (!tag.startsWith(THREAD_TOPIC_TAG_PREFIX)) continue;
     const topic = tag.slice(THREAD_TOPIC_TAG_PREFIX.length).trim();
-    if (topic) return topic;
+    if (cleanThreadTopic(topic)) return topic;
   }
   return null;
 }
