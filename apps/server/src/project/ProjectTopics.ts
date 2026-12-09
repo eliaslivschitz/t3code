@@ -10,7 +10,6 @@ import {
   type ProjectTopicsOrganizeResult,
   ProviderInteractionMode,
   RuntimeMode,
-  sameThreadTopic,
   THREAD_TOPIC_TAG_PREFIX,
   ThreadId,
   ThreadTopic,
@@ -47,7 +46,7 @@ import {
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
-import { hasTopic, topicTagColumn } from "./threadTopicSql.ts";
+import { hasTopic, listedThread, topicTagColumn } from "./threadTopicSql.ts";
 
 export class ProjectTopicsProjectNotFoundError extends Schema.TaggedError<ProjectTopicsProjectNotFoundError>()(
   "ProjectTopicsProjectNotFoundError",
@@ -185,7 +184,10 @@ export class ProjectTopics extends Context.Service<
       | ProjectTopicsReadError
       | ProjectTopicsWriteError
     >;
-    /** Renames a topic on every thread of the project, archived ones too; an existing name merges the two. */
+    /**
+     * Renames a topic on every listed thread of the project, archived ones too; an existing name
+     * merges the two and keeps the spelling {@link list} shows for it.
+     */
     readonly renameTopic: (
       input: ProjectTopicRenameInput,
     ) => Effect.Effect<
@@ -351,13 +353,17 @@ const make = Effect.gen(function* () {
     return row === undefined ? undefined : ProjectId.make(row.projectId);
   });
 
-  /** Topics of the project's open threads; archived threads neither name nor count toward them. */
+  /**
+   * Topics of the project's open listed threads; archived threads, subagents, side chats, and
+   * workflow steps neither name nor count toward them.
+   */
   const readTopics = Effect.fn("ProjectTopics.readTopics")(function* (projectId: ProjectId) {
     // MATERIALIZED reads each thread's tags once; a flattened subquery reads them twice.
     const rows = yield* sql<{ tag: string; threads: number }>`
       WITH topics AS MATERIALIZED (
         SELECT ${topicTagColumn(sql)} AS tag FROM orchestration_v2_projection_threads t
         WHERE t.project_id = ${projectId} AND t.deleted_at IS NULL AND t.archived_at IS NULL
+          AND ${listedThread(sql)}
       )
       SELECT tag, COUNT(*) AS threads FROM topics WHERE tag IS NOT NULL GROUP BY tag`.pipe(
       Effect.mapError((cause) => new ProjectTopicsReadError({ cause })),
@@ -380,13 +386,13 @@ const make = Effect.gen(function* () {
     return (yield* readTopics(projectId)).find((topic) => topic.key === key)?.name ?? name;
   });
 
-  /** Open threads of the project without a topic that the caller may change. */
+  /** Open listed threads of the project without a topic that the caller may change. */
   const openThreadsWhere = Effect.fn("ProjectTopics.openThreadsWhere")(function* (
     projectId: ProjectId,
   ) {
     const limit = yield* callerLimit;
     return sql`t.project_id = ${projectId} AND t.deleted_at IS NULL AND t.archived_at IS NULL
-      AND NOT ${hasTopic(sql)} ${
+      AND ${listedThread(sql)} AND NOT ${hasTopic(sql)} ${
         limit === undefined
           ? sql``
           : sql`AND t.runtime_mode IN ${sql.in(
@@ -422,7 +428,10 @@ const make = Effect.gen(function* () {
     return row?.count ?? 0;
   });
 
-  /** Each live thread's topic tags in order, with its modes; `threadId` narrows it to one. */
+  /**
+   * Each live thread's topic tags in order, with its modes: the project's listed threads, or the
+   * one `threadId` names.
+   */
   const readTopicTags = Effect.fn("ProjectTopics.readTopicTags")(function* (
     where: { readonly projectId: ProjectId } | { readonly threadId: ThreadId },
   ) {
@@ -441,7 +450,7 @@ const make = Effect.gen(function* () {
       WHERE t.deleted_at IS NULL AND ${
         "threadId" in where
           ? sql`t.thread_id = ${where.threadId}`
-          : sql`t.project_id = ${where.projectId}`
+          : sql`t.project_id = ${where.projectId} AND ${listedThread(sql)}`
       }
       ORDER BY t.thread_id, j.key`.pipe(
       Effect.mapError((cause) => new ProjectTopicsReadError({ cause })),
@@ -484,28 +493,29 @@ const make = Effect.gen(function* () {
       .pipe(
         Effect.as<Written>({ landed: true }),
         Effect.catch(
-          Effect.fnUntraced(function* (cause) {
-            if (cause._tag === "OrchestratorThreadAboveModeLimitError")
-              return yield* new ProjectTopicsAboveModeLimitError({
-                threadId,
-                runtimeMode: cause.runtimeMode,
-                interactionMode: cause.interactionMode,
-                exceeded: cause.mode,
-              });
-            const failed = new ProjectTopicsWriteError({ threadId, changed: 0, cause });
-            // The command wrote nothing, so the thread as it is now tells a refusal from a fault.
-            const [now] = yield* readTopicTags({ threadId }).pipe(Effect.mapError(() => failed));
-            if (now === undefined) return { landed: false, reason: "gone" } satisfies Written;
-            if (now.projectId !== expected.projectId)
-              return {
-                landed: false,
-                reason: "moved",
-                projectId: now.projectId,
-              } satisfies Written;
-            if (expected.topic !== undefined && !sameThreadTopic(now.topic, expected.topic))
-              return { landed: false, reason: "changed" } satisfies Written;
-            return yield* failed;
-          }),
+          (
+            cause,
+          ): Effect.Effect<Written, ProjectTopicsAboveModeLimitError | ProjectTopicsWriteError> => {
+            switch (cause._tag) {
+              case "OrchestratorTopicPreconditionError":
+                return Effect.succeed<Written>(
+                  cause.actualProjectId !== undefined
+                    ? { landed: false, reason: "moved", projectId: cause.actualProjectId }
+                    : { landed: false, reason: cause.reason === "deleted" ? "gone" : "changed" },
+                );
+              case "OrchestratorThreadAboveModeLimitError":
+                return Effect.fail(
+                  new ProjectTopicsAboveModeLimitError({
+                    threadId,
+                    runtimeMode: cause.runtimeMode,
+                    interactionMode: cause.interactionMode,
+                    exceeded: cause.mode,
+                  }),
+                );
+              default:
+                return Effect.fail(new ProjectTopicsWriteError({ threadId, changed: 0, cause }));
+            }
+          },
         ),
       );
   });
@@ -726,14 +736,9 @@ const make = Effect.gen(function* () {
         );
         if (moving.length === 0)
           return yield* new ProjectTopicsTopicNotFoundError({ projectId, topic: from });
-        // Merging keeps the spelling of the topic merged into.
-        const targetKey = threadTopicKey(target);
+        // Merging keeps the spelling `list` shows for the topic merged into.
         const name =
-          targetKey === fromKey
-            ? target
-            : (summarizeTopics(
-                rows.flatMap((row) => (row.topic === null ? [] : [[row.topic, 1] as const])),
-              ).find((topic) => topic.key === targetKey)?.name ?? target);
+          threadTopicKey(target) === fromKey ? target : yield* existingSpelling(projectId, target);
         // A stray space or a second topic tag is a change too: each thread ends with one tag.
         const changing = moving.filter((row) => !hasOnlyTopic(row.tags, name));
         // Refuse before the first write, so a caller never leaves the topic half renamed.

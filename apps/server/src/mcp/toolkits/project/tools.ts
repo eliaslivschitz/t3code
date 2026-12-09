@@ -105,7 +105,12 @@ const ProjectTopicsTool = Tool.make("t3_project_topics", {
     action: Schema.Literals(["list", "organize", "set", "rename"]).annotate({
       description: `list: topics and thread counts. organize: put the newest ${ProjectTopics.MAX_ORGANIZED_THREADS} unarchived threads without a topic into 1-3 word topics, reusing existing ones; never moves a thread that has one. set: one thread's topic. rename: on every thread of the project.`,
     }),
-    projectId: Schema.optional(ProjectId.annotate({ description: "Default: this thread's." })),
+    projectId: Schema.optional(
+      ProjectId.annotate({
+        description:
+          "list, organize, rename: default this thread's project. set: only checks the thread is in it.",
+      }),
+    ),
     threadId: Schema.optional(ThreadId.annotate({ description: "set. Default: this thread." })),
     topic: Schema.optional(
       Schema.NullOr(ThreadTopic).annotate({ description: "set. null clears it." }),

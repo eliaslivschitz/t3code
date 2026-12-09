@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  type OrchestrationV2AppThreadLineage,
   type OrchestrationV2ServerCommand,
   ProjectId,
   type ProviderInteractionMode,
@@ -25,6 +26,7 @@ import {
 import {
   OrchestratorDispatchError,
   OrchestratorThreadAboveModeLimitError,
+  OrchestratorTopicPreconditionError,
 } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
@@ -40,7 +42,7 @@ type Written = { readonly threadId: string; readonly topic: string | null };
 type BeforeWrite = (
   sql: SqlClient.SqlClient,
   command: TopicCommand,
-) => Effect.Effect<void, OrchestratorDispatchError>;
+) => Effect.Effect<void, OrchestratorDispatchError | OrchestratorTopicPreconditionError>;
 
 const projectId = ProjectId.make("project:topics");
 const at = "2026-12-01T00:00:00.000Z";
@@ -73,8 +75,6 @@ const layerTopics = (
             if (beforeWrite !== undefined) yield* beforeWrite(sql, command);
             // A dispatch commits asynchronously; other fibers run before it lands.
             yield* Effect.yieldNow;
-            const refuse = (cause: string) =>
-              new OrchestratorDispatchError({ commandId, commandType: command.type, cause });
             const [thread] = yield* sql<{
               projectId: string;
               runtimeMode: RuntimeMode;
@@ -83,7 +83,12 @@ const layerTopics = (
                 interaction_mode AS interactionMode
               FROM orchestration_v2_projection_threads
               WHERE thread_id = ${threadId} AND deleted_at IS NULL`.pipe(Effect.orDie);
-            if (thread === undefined) return yield* refuse(`Thread ${threadId} is deleted.`);
+            if (thread === undefined)
+              return yield* new OrchestratorTopicPreconditionError({
+                commandId,
+                threadId,
+                reason: "deleted",
+              });
             const limit = yield* DispatchModeLimit;
             const exceeded =
               limit === undefined ? undefined : exceededDispatchModeLimit(limit, thread);
@@ -96,12 +101,22 @@ const layerTopics = (
                 interactionMode: thread.interactionMode,
               });
             const tags = yield* readTags(sql, threadId).pipe(Effect.orDie);
+            if (thread.projectId !== command.expectedProjectId)
+              return yield* new OrchestratorTopicPreconditionError({
+                commandId,
+                threadId,
+                reason: "moved",
+                actualProjectId: ProjectId.make(thread.projectId),
+              });
             if (
-              thread.projectId !== command.expectedProjectId ||
-              (command.expectedTopic !== undefined &&
-                !sameThreadTopic(threadTopicFromTags(tags), command.expectedTopic))
+              command.expectedTopic !== undefined &&
+              !sameThreadTopic(threadTopicFromTags(tags), command.expectedTopic)
             )
-              return yield* refuse(`Thread ${threadId} changed project or topic.`);
+              return yield* new OrchestratorTopicPreconditionError({
+                commandId,
+                threadId,
+                reason: "changed",
+              });
             commands.push({ threadId, topic: command.topic });
             yield* sql`UPDATE orchestration_v2_projection_threads
               SET payload_json = json_set(payload_json, '$.tags', json(${JSON.stringify(withThreadTopic(tags, command.topic))}))
@@ -136,6 +151,7 @@ const seed = (
     readonly updatedAt?: string;
     readonly archived?: boolean;
     readonly runtimeMode?: string;
+    readonly lineage?: Partial<OrchestrationV2AppThreadLineage>;
   }>,
 ) =>
   Effect.gen(function* () {
@@ -144,9 +160,15 @@ const seed = (
       (project_id,title,workspace_root,scripts_json,created_at,updated_at)
       VALUES (${projectId},'Topics','/topics','[]',${at},${at})`;
     for (const thread of threads) {
+      const lineage = {
+        parentThreadId: null,
+        relationshipToParent: null,
+        rootThreadId: thread.id,
+        ...thread.lineage,
+      };
       yield* sql`INSERT INTO orchestration_v2_projection_threads
         (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,archived_at,payload_json)
-        VALUES (${thread.id},${thread.project ?? projectId},${thread.title},'codex',${thread.runtimeMode ?? "full-access"},'default',${at},${thread.updatedAt ?? at},${thread.archived ? at : null},${JSON.stringify({ tags: thread.tags })})`;
+        VALUES (${thread.id},${thread.project ?? projectId},${thread.title},'codex',${thread.runtimeMode ?? "full-access"},'default',${at},${thread.updatedAt ?? at},${thread.archived ? at : null},${JSON.stringify({ tags: thread.tags, lineage })})`;
     }
     const tagsOf = (...ids: ReadonlyArray<string>) =>
       Effect.forEach(ids, (id) => readTags(sql, id));
@@ -1090,3 +1112,234 @@ it.effect("set takes a topic's stored spelling in any script or Unicode form", (
     ]);
   }).pipe(Effect.provide(layerTopics([], null))),
 );
+
+it.effect(
+  "subagents, side chats, and workflow steps never take a slot, a count, or a rename",
+  () => {
+    const prompts: Array<string> = [];
+    const model = (): Generate => (input) =>
+      Effect.sync(() => {
+        prompts.push(input.prompt);
+        return reply([{ name: "Search", threads: [1, 2] }]);
+      });
+    const subagent = {
+      parentThreadId: ThreadId.make("v1"),
+      relationshipToParent: "subagent" as const,
+    };
+    return Effect.gen(function* () {
+      const { tagsOf } = yield* seed([
+        { id: "v1", title: "Search ranking", tags: [] },
+        // A fork is listed like any thread.
+        { id: "f1", title: "Search filters", tags: [], lineage: { relationshipToParent: "fork" } },
+        { id: "w1", title: "Web shell", tags: ["topic:Web"] },
+        { id: "h1", title: "Subagent", tags: [], lineage: subagent },
+        { id: "h2", title: "Side chat", tags: [], lineage: { sideChat: true } },
+        { id: "h3", title: "Workflow step", tags: [], lineage: { workflowStep: true } },
+        { id: "h4", title: "Hidden topic", tags: ["topic:Hidden"], lineage: subagent },
+        { id: "h5", title: "Hidden web", tags: ["topic:Web"], lineage: { sideChat: true } },
+      ]);
+      const topics = yield* ProjectTopics.ProjectTopics;
+
+      const organized = yield* topics.organize({ projectId });
+
+      assert.deepStrictEqual(promptThreads(prompts[0]!), [
+        [1, "Search filters"],
+        [2, "Search ranking"],
+      ]);
+      assert.deepStrictEqual(organized, {
+        assigned: [
+          { threadId: ThreadId.make("f1"), topic: "Search" },
+          { threadId: ThreadId.make("v1"), topic: "Search" },
+        ],
+        by: "model",
+        skipped: 0,
+        remaining: 0,
+      });
+      assert.deepStrictEqual(yield* topics.list({ projectId }), {
+        topics: [
+          { name: "Search", threads: 2 },
+          { name: "Web", threads: 1 },
+        ],
+      });
+      const hidden = yield* Effect.flip(
+        topics.renameTopic({ projectId, from: "Hidden", to: "Shown" }),
+      );
+      assert.strictEqual(hidden._tag, "ProjectTopicsTopicNotFoundError");
+      assert.deepStrictEqual(
+        yield* topics.renameTopic({ projectId, from: "Web", to: "Frontend" }),
+        {
+          topic: "Frontend",
+          moved: 1,
+          skipped: 0,
+        },
+      );
+      assert.deepStrictEqual(yield* tagsOf("w1", "h1", "h2", "h3", "h4", "h5"), [
+        ["topic:Frontend"],
+        [],
+        [],
+        [],
+        ["topic:Hidden"],
+        ["topic:Web"],
+      ]);
+    }).pipe(Effect.provide(layerTopics([], model)));
+  },
+);
+
+/** Refuses each write to `threadIds` as the orchestrator would, while the thread looks unchanged. */
+const refuseUnchanged =
+  (reason: "deleted" | "changed", ...threadIds: ReadonlyArray<string>): BeforeWrite =>
+  (_sql, command) =>
+    threadIds.includes(command.threadId)
+      ? Effect.fail(
+          new OrchestratorTopicPreconditionError({
+            commandId: command.commandId,
+            threadId: command.threadId,
+            reason,
+          }),
+        )
+      : Effect.void;
+
+it.effect("a write the orchestrator refuses is skipped as it says, without reading again", () => {
+  const model = (): Generate => () => Effect.succeed(reply([{ name: "Search", threads: [1, 2] }]));
+  return Effect.gen(function* () {
+    // Each refused thread changed and changed back before a second read could see it.
+    const { tagsOf } = yield* seed([
+      { id: "o1", title: "Search ranking", tags: [] },
+      { id: "o2", title: "Search filters", tags: [] },
+      { id: "w1", title: "One", tags: ["topic:Web"] },
+      { id: "w2", title: "Two", tags: ["topic:Web"] },
+    ]);
+    const topics = yield* ProjectTopics.ProjectTopics;
+
+    const organized = yield* topics.organize({ projectId });
+    assert.deepStrictEqual(organized.assigned, [
+      { threadId: ThreadId.make("o1"), topic: "Search" },
+    ]);
+    assert.strictEqual(organized.skipped, 1);
+    assert.deepStrictEqual(yield* topics.renameTopic({ projectId, from: "Web", to: "Frontend" }), {
+      topic: "Frontend",
+      moved: 1,
+      skipped: 1,
+    });
+    assert.deepStrictEqual(yield* tagsOf("o1", "o2", "w1", "w2"), [
+      ["topic:Search"],
+      [],
+      ["topic:Frontend"],
+      ["topic:Web"],
+    ]);
+  }).pipe(Effect.provide(layerTopics([], model, refuseUnchanged("changed", "o2", "w2"))));
+});
+
+it.effect("set reports a thread the orchestrator found deleted as not found", () =>
+  Effect.gen(function* () {
+    yield* seed([{ id: "s1", title: "One", tags: [] }]);
+    const topics = yield* ProjectTopics.ProjectTopics;
+
+    const missing = yield* Effect.flip(
+      topics.setThreadTopic({ threadId: ThreadId.make("s1"), topic: "B" }),
+    );
+
+    assert.strictEqual(missing._tag, "ProjectTopicsThreadNotFoundError");
+  }).pipe(Effect.provide(layerTopics([], null, refuseUnchanged("deleted", "s1")))),
+);
+
+/** Moves or deletes each of the threads, then fails its write as a locked database would. */
+const failAfter =
+  (change: Readonly<Record<string, "move" | "delete">>): BeforeWrite =>
+  (sql, command) => {
+    const what = change[command.threadId];
+    if (what === undefined) return Effect.void;
+    return (
+      what === "move"
+        ? sql`UPDATE orchestration_v2_projection_threads SET project_id = ${otherProject} WHERE thread_id = ${command.threadId}`
+        : sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${at} WHERE thread_id = ${command.threadId}`
+    ).pipe(
+      Effect.orDie,
+      Effect.andThen(
+        Effect.fail(
+          new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "database is locked",
+          }),
+        ),
+      ),
+    );
+  };
+
+it.effect("a failed write is reported even when the thread has since moved or gone", () =>
+  Effect.gen(function* () {
+    yield* seed([
+      { id: "s1", title: "One", tags: [] },
+      { id: "w1", title: "Two", tags: ["topic:Web"] },
+    ]);
+    const topics = yield* ProjectTopics.ProjectTopics;
+
+    const setting = yield* Effect.flip(
+      topics.setThreadTopic({ threadId: ThreadId.make("s1"), topic: "B" }),
+    );
+    if (setting._tag !== "ProjectTopicsWriteError") return assert.fail(setting._tag);
+    assert.instanceOf(setting.cause, OrchestratorDispatchError);
+    const renaming = yield* Effect.flip(
+      topics.renameTopic({ projectId, from: "Web", to: "Frontend" }),
+    );
+    if (renaming._tag !== "ProjectTopicsWriteError") return assert.fail(renaming._tag);
+    assert.instanceOf(renaming.cause, OrchestratorDispatchError);
+  }).pipe(Effect.provide(layerTopics([], null, failAfter({ s1: "delete", w1: "move" })))),
+);
+
+it.effect("rename spells a merge as the open threads do, never as archived ones", () =>
+  Effect.gen(function* () {
+    const { tagsOf } = yield* seed([
+      { id: "w1", title: "Web", tags: ["topic:Web"] },
+      { id: "o1", title: "Open", tags: ["topic:frontend"] },
+      ...["a1", "a2", "a3"].map((id) => ({
+        id,
+        title: id,
+        tags: ["topic:FRONTEND"],
+        archived: true,
+      })),
+    ]);
+    const topics = yield* ProjectTopics.ProjectTopics;
+
+    assert.deepStrictEqual(yield* topics.renameTopic({ projectId, from: "Web", to: "Frontend" }), {
+      topic: "frontend",
+      moved: 1,
+      skipped: 0,
+    });
+    assert.deepStrictEqual(yield* topics.list({ projectId }), {
+      topics: [{ name: "frontend", threads: 2 }],
+    });
+    assert.deepStrictEqual(yield* tagsOf("w1", "a1"), [["topic:frontend"], ["topic:FRONTEND"]]);
+  }).pipe(Effect.provide(layerTopics([], null))),
+);
+
+it.effect("a topic tag that names nothing once cleaned leaves the thread unplaced", () => {
+  const prompts: Array<string> = [];
+  const model = (): Generate => (input) =>
+    Effect.sync(() => {
+      prompts.push(input.prompt);
+      return reply([{ name: "Search", threads: [1, 2] }]);
+    });
+  return Effect.gen(function* () {
+    const { tagsOf } = yield* seed([
+      { id: "p1", title: "Search ranking", tags: ["topic:..."] },
+      // U+037E, a Greek question mark, is ";" once normalized.
+      { id: "p2", title: "Search filters", tags: ["topic:Web", "topic: “;” "] },
+      { id: "p3", title: "Placed", tags: ["topic:Web"] },
+    ]);
+    const topics = yield* ProjectTopics.ProjectTopics;
+
+    assert.deepStrictEqual(yield* topics.list({ projectId }), {
+      topics: [{ name: "Web", threads: 2 }],
+    });
+    const organized = yield* topics.organize({ projectId });
+
+    // p2 keeps the topic its earlier tag names.
+    assert.deepStrictEqual(promptThreads(prompts[0]!), [[1, "Search ranking"]]);
+    assert.deepStrictEqual(organized.assigned, [
+      { threadId: ThreadId.make("p1"), topic: "Search" },
+    ]);
+    assert.deepStrictEqual(yield* tagsOf("p1"), [["topic:Search"]]);
+  }).pipe(Effect.provide(layerTopics([], model)));
+});
