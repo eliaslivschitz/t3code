@@ -887,7 +887,7 @@ const readThreadTools = [
   {
     name: "ask_thread",
     description:
-      "Answer a question about what was decided or said earlier in this thread. Pass the caller's question. Speak the tool's answer. If it says the thread does not contain the answer, say so.",
+      "Answer a question about what was decided or said earlier in this thread. Pass the caller's question. In that same turn, say one very short filler in the caller's language and call this tool; never the filler without the call. Speak the tool's answer. If it says the thread does not contain the answer, say so.",
     parameters: {
       type: "OBJECT",
       properties: { question: { type: "STRING" } },

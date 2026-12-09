@@ -26,13 +26,27 @@ export async function openGeminiLive(
   let sink: GainNode | undefined;
   let session: GeminiLiveProtocolSession | undefined;
   const playing = new Set<AudioBufferSourceNode>();
+  const cueSources = new Set<AudioBufferSourceNode>();
   let stopped = false;
   let nextTime = 0;
 
   const stopPlayback = () => {
     for (const source of playing) source.stop();
     playing.clear();
+    cueSources.clear();
     nextTime = 0;
+  };
+  const stopCue = () => {
+    for (const source of cueSources) {
+      try {
+        source.stop();
+      } catch {
+        // The chime can already have ended.
+      }
+      playing.delete(source);
+    }
+    cueSources.clear();
+    if (playing.size === 0) nextTime = output.currentTime;
   };
   const stopCapture = () => {
     if (stopped) return;
@@ -46,6 +60,9 @@ export async function openGeminiLive(
   };
   const play = (frame: GeminiLiveAudioFrame) => {
     if (stopped || signal.aborted || frame.pcm16.length === 0 || output.state !== "running") return;
+    if (frame.cue) {
+      if (cueSources.size === 0 && nextTime > output.currentTime + 0.02) return;
+    } else if (cueSources.size > 0) stopCue();
     if (nextTime - output.currentTime > 10) stopPlayback();
     const buffer = output.createBuffer(1, frame.pcm16.length, frame.sampleRate);
     buffer.copyToChannel(
@@ -56,8 +73,10 @@ export async function openGeminiLive(
     source.buffer = buffer;
     source.connect(output.destination);
     playing.add(source);
+    if (frame.cue) cueSources.add(source);
     source.onended = () => {
       playing.delete(source);
+      cueSources.delete(source);
       source.disconnect();
     };
     nextTime = Math.max(nextTime, output.currentTime);
@@ -132,6 +151,8 @@ export async function openGeminiLive(
       },
       onAudioPcm16: play,
       onInterrupted: stopPlayback,
+      // A wait cue must stop without cutting model speech that is already queued.
+      onFlushPlayback: stopCue,
       onClose,
     });
     return (jpeg: string, force = false) => {

@@ -33,6 +33,11 @@ vi.mock("@t3tools/client-runtime/voice-input", () => ({
   GEMINI_LIVE_VIDEO_FRAME_INTERVAL_MS: 1_000,
   encodePcm16Base64: (bytes: Uint8Array) => Buffer.from(bytes).toString("base64"),
   createGeminiLiveProtocolSession: vi.fn(),
+  createLiveCaptionsStore: () => ({
+    get: () => ({ speaker: null, text: "", action: null, thread: null, reconnecting: false }),
+    subscribe: () => () => {},
+    apply: () => {},
+  }),
   mintGeminiLiveToken: vi.fn(),
 }));
 
@@ -233,7 +238,9 @@ describe("GeminiLiveMobileSession", () => {
     expect(harness.deps.flushAudio).toHaveBeenCalledOnce();
 
     harness.session.hangUp();
-    expect(harness.session.getSnapshot()).toEqual({ phase: "idle", visual: "none", error: null });
+    expect(harness.session.getSnapshot()).toEqual(
+      expect.objectContaining({ phase: "idle", visual: "none", error: null }),
+    );
     expect(harness.unsubscribeFrames).toHaveBeenCalledOnce();
     expect(harness.unsubscribeAppState).toHaveBeenCalledOnce();
     expect(harness.releaseKeepAwake).toHaveBeenCalledOnce();
@@ -247,11 +254,13 @@ describe("GeminiLiveMobileSession", () => {
   it("stops before taking the audio session when the microphone is denied", async () => {
     const harness = setup({ requestMicrophonePermission: vi.fn(async () => false) });
     await harness.session.start(prepared);
-    expect(harness.session.getSnapshot()).toEqual({
-      phase: "idle",
-      visual: "none",
-      error: "microphone_denied",
-    });
+    expect(harness.session.getSnapshot()).toEqual(
+      expect.objectContaining({
+        phase: "idle",
+        visual: "none",
+        error: "microphone_denied",
+      }),
+    );
     expect(harness.deps.acquireAudioSession).not.toHaveBeenCalled();
     expect(harness.deps.mintToken).not.toHaveBeenCalled();
     expect(harness.unsubscribeAppState).toHaveBeenCalledOnce();
@@ -308,7 +317,9 @@ describe("GeminiLiveMobileSession", () => {
     minted.resolve({ token: "late-token" });
     await starting;
     expect(harness.deps.createProtocolSession).not.toHaveBeenCalled();
-    expect(harness.session.getSnapshot()).toEqual({ phase: "idle", visual: "none", error: null });
+    expect(harness.session.getSnapshot()).toEqual(
+      expect.objectContaining({ phase: "idle", visual: "none", error: null }),
+    );
     expect(harness.deps.releaseAudioSession).toHaveBeenCalledOnce();
   });
 
@@ -405,11 +416,13 @@ describe("GeminiLiveMobileSession", () => {
     const harness = setup({ requestCameraPermission: vi.fn(async () => false) });
     await connect(harness);
     expect(await harness.session.startCamera()).toBe(false);
-    expect(harness.session.getSnapshot()).toEqual({
-      phase: "active",
-      visual: "none",
-      error: "camera_denied",
-    });
+    expect(harness.session.getSnapshot()).toEqual(
+      expect.objectContaining({
+        phase: "active",
+        visual: "none",
+        error: "camera_denied",
+      }),
+    );
   });
 
   it("tears the call down when the app goes to the background", async () => {
@@ -419,7 +432,9 @@ describe("GeminiLiveMobileSession", () => {
     harness.emitAppState("inactive");
     expect(harness.session.getSnapshot().phase).toBe("active");
     harness.emitAppState("background");
-    expect(harness.session.getSnapshot()).toEqual({ phase: "idle", visual: "none", error: null });
+    expect(harness.session.getSnapshot()).toEqual(
+      expect.objectContaining({ phase: "idle", visual: "none", error: null }),
+    );
     expect(socket.readyState).toBe(3);
     expect(harness.releaseKeepAwake).toHaveBeenCalledOnce();
     expect(harness.deps.releaseAudioSession).toHaveBeenCalledWith(harness.token);

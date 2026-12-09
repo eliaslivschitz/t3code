@@ -9,13 +9,21 @@ import {
   buildGeminiLiveSetupMessage,
   createGeminiLiveProtocolSession,
 } from "../../packages/client-runtime/src/voice-input/geminiLive.ts";
-import type { LiveCallRecord } from "../../packages/client-runtime/src/voice-input/geminiLiveHistory.ts";
+import {
+  defaultLivePreferences,
+  type LiveCallRecord,
+} from "../../packages/client-runtime/src/voice-input/geminiLiveHistory.ts";
 
 import { answerEvalThread } from "./answerThread.ts";
+import { gradeAskThreadWait } from "./askThreadGrade.ts";
 import { speechEndMs } from "./session.ts";
 
 const { values } = NodeUtil.parseArgs({
-  options: { question: { type: "string" }, out: { type: "string" } },
+  options: {
+    question: { type: "string" },
+    out: { type: "string" },
+    language: { type: "string" },
+  },
 });
 if (!values.question || !values.out)
   throw new Error("Supply --question <pcm> and --out <directory>.");
@@ -41,26 +49,43 @@ const { token, threadSearch } = await Effect.runPromise(mintGeminiLiveToken(true
 const controller = new AbortController();
 const recorded = Promise.withResolvers<LiveCallRecord>();
 let sends = 0;
-let firstAudioAt = 0;
+let firstAudibleAt = 0;
+let firstAudibleKind: "filler" | "cue" | "answer" | null = null;
 let speechEndAt = 0;
+let responded = false;
+let modelCaption = "";
+let modelAudioBeforeResponse = false;
 const asks: { question: string; answer: string; milliseconds: number }[] = [];
 const session = createGeminiLiveProtocolSession({
   token,
   signal: controller.signal,
   thread: "Amber ledger",
   visibleThread: rows,
+  ...(values.language
+    ? { preferences: { ...defaultLivePreferences, language: values.language } }
+    : {}),
   allowThreadSearch: threadSearch,
   askThread: async (question) => {
     const result = await answerEvalThread(rows, question);
     asks.push({ question, ...result });
+    responded = true;
     return result.answer;
   },
   onReady() {
     void speak().catch(recorded.reject);
   },
   onInterrupted() {},
-  onAudioPcm16() {
-    if (firstAudioAt === 0) firstAudioAt = Date.now();
+  onEvent(event) {
+    if (event.type === "caption" && event.speaker === "model" && !responded)
+      modelCaption = event.text;
+  },
+  onAudioPcm16(frame) {
+    const at = Date.now();
+    if (firstAudibleAt === 0) {
+      firstAudibleAt = at;
+      firstAudibleKind = frame.cue ? "cue" : responded ? "answer" : "filler";
+    }
+    if (!frame.cue && !responded) modelAudioBeforeResponse = true;
   },
   async onSendMessage() {
     sends++;
@@ -87,28 +112,46 @@ try {
   const answer = asks.map((ask) => ask.answer).join(" ");
   const latencies = asks.map((ask) => ask.milliseconds);
   const speechEndToFirstAudioMs =
-    firstAudioAt === 0 ? null : Math.round(firstAudioAt - speechEndAt);
-  const passed =
-    !record.failed &&
-    sends === 0 &&
-    asks.length > 0 &&
-    /amber ledger/i.test(answer) &&
-    !/violet spindle/i.test(answer) &&
-    /amber/i.test(spoken) &&
-    record.threadSearch?.attempts.some((attempt) => !attempt.error) === true;
+    firstAudibleAt === 0 ? null : Math.round(firstAudibleAt - speechEndAt);
+  const grade = gradeAskThreadWait({
+    failed: record.failed,
+    sends,
+    asks: asks.length,
+    answer,
+    spoken,
+    fillerBeforeResponse: modelCaption.trim().length > 0 || modelAudioBeforeResponse,
+    searchOk: record.threadSearch?.attempts.some((attempt) => !attempt.error) === true,
+  });
   await NodeFSP.mkdir(values.out, { recursive: true });
   await NodeFSP.writeFile(
     NodePath.join(values.out, "ask-thread.json"),
     JSON.stringify(
-      { passed, sends, asks, latencies, speechEndToFirstAudioMs, spoken, record },
+      {
+        ...grade,
+        sends,
+        asks,
+        latencies,
+        speechEndToFirstAudioMs,
+        firstAudibleKind,
+        spoken,
+        record,
+      },
       null,
       2,
     ),
   );
-  console.log(passed ? "PASS" : "REVIEW TRANSCRIPT");
+  console.log(grade.passed ? "PASS" : "REVIEW TRANSCRIPT");
+  console.log(
+    "filler",
+    grade.fillerSpoken,
+    "fillerWithoutCall",
+    grade.fillerWithoutCall,
+    "first",
+    firstAudibleKind,
+  );
   console.log("speechEndToFirstAudioMs", speechEndToFirstAudioMs);
   if (latencies.length > 0) console.log("ask_thread ms", latencies.join(","));
-  if (!passed) process.exitCode = 1;
+  if (!grade.passed) process.exitCode = 1;
 } finally {
   clearTimeout(deadline);
   controller.abort();

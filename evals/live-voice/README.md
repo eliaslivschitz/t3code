@@ -34,9 +34,9 @@ node evals/live-voice/thread-control.ts --status /path/to/status.pcm --stop /pat
 
 ## Earlier decision
 
-A keyword search of the rows on the phone cannot answer a question about a decision buried under later dialogue. This case hides that decision from the voice prompt and asks what was decided. Passing requires `ask_thread`, an answer that names the amber ledger, no invented detail, and nothing sent to the coding agent. The saved `latencies` are the server answer times in milliseconds.
+A keyword search of the rows on the phone cannot answer a question about a decision buried under later dialogue. This case hides that decision from the voice prompt and asks what was decided. Passing requires `ask_thread`, an answer that names the amber ledger, no invented detail, and nothing sent to the coding agent. Speech with no tool call fails, including a filler word alone. A missing filler does not fail: the client plays a short cue while the tool is still pending. `fillerSpoken`, `fillerWithoutCall`, `firstAudibleKind`, and `speechEndToFirstAudioMs` record the filler, the cue, and the wait. The saved `latencies` are the server answer times in milliseconds.
 
-Supply a 16 kHz mono signed little-endian PCM clip with trailing silence, "What did we decide about the amber ledger earlier?", and configure GEMINI_API_KEY. Run from the repository root:
+Supply a 16 kHz mono signed little-endian PCM clip with trailing silence, "What did we decide about the amber ledger earlier?", and configure GEMINI_API_KEY. For a Hebrew clip, pass `--language he` so the call listens in Hebrew. Run from the repository root:
 
 ```sh
 node evals/live-voice/ask-thread.ts --question /path/to/question.pcm --out evals/runs/live-voice-ask-thread
