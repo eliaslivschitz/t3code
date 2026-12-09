@@ -218,7 +218,6 @@ import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as ManagedProviders from "./policy/managedProviders.ts";
-import * as MagicComposerDecisionPort from "./magicComposer/decisionPort.ts";
 import * as MagicComposer from "./magicComposer/MagicComposer.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import * as TopGitGraphService from "./topGit/topGitGraphService.ts";
@@ -1527,11 +1526,7 @@ export const layerWsRpc = (
       const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
       const projectStore = yield* ProjectStore.ProjectStoreV2;
       const magicComposer = yield* Effect.flatMap(MagicComposer.MagicComposer, Effect.succeed).pipe(
-        Effect.provide(
-          MagicComposer.layer.pipe(
-            Layer.provide(MagicComposerDecisionPort.layerFromDecisionEngine),
-          ),
-        ),
+        Effect.provide(MagicComposer.layer),
       );
       const projectService = yield* ProjectService.ProjectService;
       const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;

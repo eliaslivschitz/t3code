@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
+  DecisionEngineError,
   type DecisionEngineDecideInput,
   type DecisionEngineDecideResult,
   ProjectId,
@@ -9,10 +10,10 @@ import {
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as DecisionPort from "./decisionPort.ts";
 import * as MagicComposer from "./MagicComposer.ts";
 import { extractCandidateSegments } from "./segments.ts";
 
@@ -29,7 +30,32 @@ function makeTestLayer(options: {
     | null;
 }) {
   return MagicComposer.layer.pipe(
-    Layer.provide(DecisionPort.makeTestLayer(options.ask)),
+    Layer.provide(
+      Layer.succeed(
+        DecisionEngine.DecisionEngine,
+        DecisionEngine.DecisionEngine.of({
+          decide: (request) => {
+            if (!options.ask) {
+              return Effect.fail(
+                new DecisionEngineError({
+                  engine: "jev",
+                  reason: "not_configured",
+                  message: "Set the jev key in Settings -> Decision Engine",
+                }),
+              );
+            }
+            const ask = options.ask;
+            return Effect.tryPromise({
+              try: (signal) => ask(request, signal),
+              catch: (error) =>
+                new DecisionEngineError({
+                  message: error instanceof Error ? error.message : String(error),
+                }),
+            });
+          },
+        }),
+      ),
+    ),
     Layer.provide(
       ServerSettings.layerTest({
         magicComposer: {

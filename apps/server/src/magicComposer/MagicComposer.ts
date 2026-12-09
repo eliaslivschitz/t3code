@@ -1,4 +1,5 @@
 import {
+  DecisionEngineError,
   type DecisionChoiceQuestion,
   type DecisionEngineDecideInput,
   type MagicComposerAssessInput,
@@ -13,16 +14,19 @@ import {
 import { shouldSkipMagicAssess } from "@t3tools/shared/magicComposer";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 
+import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as DecisionPort from "./decisionPort.ts";
 import { extractCandidateSegments } from "./segments.ts";
 
 const ASSESS_TIMEOUT_MS = 2_500;
+const isDecisionEngineError = Schema.is(DecisionEngineError);
 const MAX_PROJECT_CANDIDATES = 12;
 const MAX_MODEL_CANDIDATES = 6;
 
@@ -114,9 +118,24 @@ export class MagicComposer extends Context.Service<
 
 const make = Effect.fn("MagicComposer.make")(function* () {
   const settingsService = yield* ServerSettings.ServerSettingsService;
-  const decisionPort = yield* DecisionPort.MagicComposerDecisionPort;
+  const decisionEngine = yield* DecisionEngine.DecisionEngine;
   const projectStore = yield* ProjectStore.ProjectStoreV2;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
+
+  const decideWithTimeout = (request: DecisionEngineDecideInput) =>
+    decisionEngine.decide(request).pipe(
+      Effect.timeout(Duration.millis(ASSESS_TIMEOUT_MS)),
+      Effect.match({
+        onFailure: (error) => ({
+          ok: false as const,
+          reason:
+            isDecisionEngineError(error) && error.reason === "not_configured"
+              ? ("not_configured" as const)
+              : ("timeout_or_error" as const),
+        }),
+        onSuccess: (decision) => ({ ok: true as const, decision }),
+      }),
+    );
 
   const assessExisting = Effect.fn("MagicComposer.assessExisting")(function* (
     text: string,
@@ -138,20 +157,11 @@ const make = Effect.fn("MagicComposer.make")(function* () {
     const instructions = mc?.instructions ?? "";
     const request = buildSplitDecisionRequest(text, segments, instructions);
 
-    const outcome = yield* decisionPort.decide(request, { timeoutMs: ASSESS_TIMEOUT_MS }).pipe(
-      Effect.match({
-        onFailure: (error) => ({ ok: false as const, reason: error.reason }),
-        onSuccess: (decision) => ({ ok: true as const, decision }),
-      }),
-    );
+    const outcome = yield* decideWithTimeout(request);
 
     const nowMs = yield* Clock.currentTimeMillis;
     if (!outcome.ok) {
-      return sendResult(
-        startedAt,
-        nowMs,
-        outcome.reason === "not_configured" ? "not_configured" : "timeout_or_error",
-      );
+      return sendResult(startedAt, nowMs, outcome.reason);
     }
     const { decision } = outcome;
 
@@ -242,28 +252,14 @@ const make = Effect.fn("MagicComposer.make")(function* () {
       instructions.trim().length > 0
         ? `\nUser routing instructions:\n${instructions.trim()}\n`
         : "";
-    const outcome = yield* decisionPort
-      .decide(
-        {
-          state: `New thread draft prompt:\n${text.trim()}${extraGuidance}`,
-          questions,
-        },
-        { timeoutMs: ASSESS_TIMEOUT_MS },
-      )
-      .pipe(
-        Effect.match({
-          onFailure: (error) => ({ ok: false as const, reason: error.reason }),
-          onSuccess: (decision) => ({ ok: true as const, decision }),
-        }),
-      );
+    const outcome = yield* decideWithTimeout({
+      state: `New thread draft prompt:\n${text.trim()}${extraGuidance}`,
+      questions,
+    });
 
     const nowMs = yield* Clock.currentTimeMillis;
     if (!outcome.ok) {
-      return sendResult(
-        startedAt,
-        nowMs,
-        outcome.reason === "not_configured" ? "not_configured" : "timeout_or_error",
-      );
+      return sendResult(startedAt, nowMs, outcome.reason);
     }
     const { decision } = outcome;
 
