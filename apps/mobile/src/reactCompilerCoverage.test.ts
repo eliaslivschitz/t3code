@@ -212,6 +212,7 @@ describe("React Compiler coverage", () => {
     expect(compilerCachedCalls(ios, "presentTopicBrowser")).toEqual([true]);
     expect(compilerCachedCalls(ios, "projectDashboardLabels")).toEqual([true, true]);
     expect(compilerCachedCalls(ios, "threadsSinceVisit")).toEqual([true]);
+    expect(compilerCachedCalls(ios, "indexThreadTopics")).toEqual([true]);
   });
 
   it("lists only files that exist", () => {

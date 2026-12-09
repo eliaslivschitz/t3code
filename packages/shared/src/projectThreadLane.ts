@@ -29,6 +29,16 @@ export function projectThreadLane(
   return "open";
 }
 
+/** How many of `threads` sit in each lane, for a topic's legend. */
+export function topicLaneCounts(
+  threads: readonly RankedThread[],
+  marks: Readonly<Record<string, ProjectThreadMark>> | undefined,
+): Record<ProjectThreadLane, number> {
+  const counts = { needsYou: 0, working: 0, open: 0, done: 0 };
+  for (const thread of threads) counts[projectThreadLane(thread, marks?.[thread.threadId])] += 1;
+  return counts;
+}
+
 const LANE_RANK: Record<ProjectThreadLane, number> = {
   needsYou: 0,
   working: 1,

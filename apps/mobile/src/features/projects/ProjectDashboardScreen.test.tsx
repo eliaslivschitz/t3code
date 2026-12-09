@@ -375,8 +375,10 @@ it("shows the since-visit strip when this session still has an earlier stamp", a
     expect(container.textContent).toContain("Since your last visit");
     expect(container.textContent).toContain("Updated");
     expect(container.textContent).toContain("Selected thread");
-    const lanes = [...container.querySelectorAll("button")].map((node) => node.textContent);
-    expect(lanes.some((label) => label?.startsWith("Open") && label.includes("1"))).toBe(true);
+    // Lane and topic filters are gone; every topic opens or closes at once instead.
+    const buttons = [...container.querySelectorAll("button")].map((node) => node.textContent);
+    expect(buttons.some((label) => label?.startsWith("Open"))).toBe(false);
+    expect(buttons).toEqual(expect.arrayContaining(["Expand all topics", "Collapse all topics"]));
   } finally {
     visit.mockReturnValue(null);
     await act(() => root.unmount());

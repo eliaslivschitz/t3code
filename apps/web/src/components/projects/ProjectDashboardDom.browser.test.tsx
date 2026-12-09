@@ -93,8 +93,7 @@ it("keeps BB records inspectable while opening live T3 threads", async () => {
   await detail.click();
   await expect.element(detail).toHaveAttribute("aria-expanded", "true");
   expect(preview).toHaveBeenCalledWith("mobile");
-  await screen.getByRole("searchbox", { name: "Search threads" }).fill("absent");
-  await expect.element(screen.getByText("No matching threads.")).toBeVisible();
+  await expect.element(screen.getByRole("searchbox")).not.toBeInTheDocument();
 });
 
 it("opens every local thread before usage arrives", async () => {
@@ -179,9 +178,7 @@ it("opens every local thread before usage arrives", async () => {
   await expect.element(screen.getByText("Usage loads in the background.")).not.toBeInTheDocument();
   await expect.element(screen.getByText("Unavailable")).not.toBeInTheDocument();
   expect(document.querySelector(".pd-loading-frame")).toBeNull();
-  await screen.getByRole("button", { name: /Needs you/ }).click();
-  await expect.element(screen.getByRole("link", { name: "Homepage" })).toBeVisible();
-  await expect.element(screen.getByRole("link", { name: "Footer" })).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: /Needs you/ })).not.toBeInTheDocument();
 });
 
 it("opens projects by recent activity and searches folder names without exposing paths in cards", async () => {
@@ -320,7 +317,6 @@ it("groups topics, records a move or rename, and summarizes what changed since t
       title="Workspace"
       workspaceRoot="/workspace"
       environmentLabel="Local"
-      searchHotkey
       lastVisitedAt="2026-01-01T00:00:00.000Z"
       onOrganizeTopics={onOrganize}
       onMoveThread={onMove}
@@ -370,14 +366,6 @@ it("groups topics, records a move or rename, and summarizes what changed since t
     .element(screen.getByRole("link", { name: /Updated.*Old note/ }))
     .not.toBeInTheDocument();
   await expect.element(screen.getByRole("link", { name: /Updated.*Billing notes/ })).toBeVisible();
-  const nav = document.querySelector(".pd-topic-nav");
-  const android = [...(nav?.querySelectorAll("button") ?? [])].find((button) =>
-    button.textContent?.includes("Android"),
-  );
-  android?.click();
-  await expect.element(screen.getByRole("heading", { name: "Billing" })).not.toBeInTheDocument();
-  await expect.element(screen.getByRole("heading", { name: "Android" })).toBeVisible();
-  await screen.getByRole("button", { name: "All topics" }).click();
   await screen.getByRole("button", { name: /Move to topic.*Billing notes/ }).click();
   await screen.getByRole("button", { name: isolated("Move to", "Android") }).click();
   expect(onMove).toHaveBeenCalledWith(ThreadId.make("billing"), "Android");
@@ -387,14 +375,6 @@ it("groups topics, records a move or rename, and summarizes what changed since t
   expect(onRename).toHaveBeenCalledWith("Billing", "Payments");
   await screen.getByRole("button", { name: "Organize into topics" }).click();
   expect(onOrganize).toHaveBeenCalledOnce();
-  await userEvent.keyboard("/");
-  const search = screen.getByRole("searchbox", { name: "Search threads" });
-  await expect.element(search).toHaveFocus();
-  await userEvent.keyboard("zzzz");
-  await expect.element(screen.getByText("No matching threads.")).toBeVisible();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(search).toHaveValue("");
-  await expect.element(screen.getByRole("link", { name: "Old note" })).toBeVisible();
 });
 
 /** An accessible name whose user text sits inside Unicode isolates. */
@@ -407,7 +387,7 @@ function renderDashboard(
   extras: Partial<
     Pick<
       ComponentProps<typeof ProjectDashboardDom>,
-      "searchHotkey" | "onMoveThread" | "onRenameTopic" | "locale" | "marks" | "lastVisitedAt"
+      "liveThreads" | "onMoveThread" | "onRenameTopic" | "locale" | "marks" | "lastVisitedAt"
     >
   > = {},
 ) {
@@ -456,7 +436,9 @@ it("caps a long topic and shows the rest from its own Show more", async () => {
   const live = dashboardThread("live", "Batch live", "2024-01-01T00:00:00.000Z", "Batch");
   const marks = { live: { state: "settled" as const, note: null } };
   await using screen = await render(renderDashboard([...records("Batch", 44), live], { marks }));
-  await expect.element(screen.getByRole("button", { name: "All topics" })).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("button", { name: "Expand all topics" }))
+    .not.toBeInTheDocument();
   await expect
     .element(screen.getByRole("button", { name: "Batch" }))
     .toHaveAttribute("aria-expanded", "true");
@@ -471,40 +453,7 @@ it("caps a long topic and shows the rest from its own Show more", async () => {
   await expect.element(screen.getByRole("button", { name: "Archive", exact: true })).toHaveFocus();
 });
 
-it("lets a lane or topic choice lapse once nothing is left in it", async () => {
-  const threads = [
-    dashboardThread("billing", "Billing notes", "2026-02-01T00:00:00.000Z", "Billing"),
-    dashboardThread("android", "Android layout", "2026-01-01T00:00:00.000Z", "Android"),
-  ];
-  const waiting = { billing: { state: "input" as const, note: null } };
-  await using screen = await render(renderDashboard(threads, { marks: waiting }));
-  const android = screen.getByRole("link", { name: "Android layout" });
-  await screen.getByRole("button", { name: /Needs you/ }).click();
-  await expect.element(android).not.toBeInTheDocument();
-  await screen.rerender(renderDashboard(threads, { marks: {} }));
-  await expect.element(android).toBeVisible();
-  // A new thread needing the reader does not narrow the list again on its own.
-  await screen.rerender(renderDashboard(threads, { marks: waiting }));
-  await expect.element(android).toBeVisible();
-  await expect
-    .element(screen.getByRole("button", { name: "All 2", exact: true }))
-    .toHaveAttribute("aria-pressed", "true");
-  const billingChip = [
-    ...screen.container.querySelectorAll<HTMLButtonElement>(".pd-topic-nav button"),
-  ].find((button) => button.textContent?.includes("Billing"));
-  billingChip?.click();
-  await expect.element(android).not.toBeInTheDocument();
-  const search = screen.getByRole("searchbox", { name: "Search threads" });
-  await search.fill("android");
-  await expect.element(android).toBeVisible();
-  await search.fill("");
-  await expect.element(android).toBeVisible();
-  await expect
-    .element(screen.getByRole("button", { name: "All topics" }))
-    .toHaveAttribute("aria-pressed", "true");
-});
-
-it("opens a collapsed topic when the search matches a thread inside it", async () => {
+it("expands and collapses every topic at once", async () => {
   const threads = [
     dashboardThread("zebra", "Zebra unique", "2024-01-01T00:00:00.000Z", "Zebra"),
     ...Array.from({ length: 10 }, (_, index) =>
@@ -518,31 +467,35 @@ it("opens a collapsed topic when the search matches a thread inside it", async (
   ];
   await using screen = await render(renderDashboard(threads, { marks: settledMarks(threads) }));
   const zebra = screen.getByRole("button", { name: "Zebra" });
+  const expand = screen.getByRole("button", { name: "Expand all topics" });
+  const collapse = screen.getByRole("button", { name: "Collapse all topics" });
   await expect.element(zebra).toHaveAttribute("aria-expanded", "false");
-  await expect.element(screen.getByRole("link", { name: "Zebra unique" })).not.toBeInTheDocument();
-  await screen.getByRole("searchbox", { name: "Search threads" }).fill("zebra");
+  await expect.element(collapse).toBeDisabled();
+  await expand.click();
   await expect.element(zebra).toHaveAttribute("aria-expanded", "true");
   await expect.element(screen.getByRole("link", { name: "Zebra unique" })).toBeVisible();
+  expect(screen.container.querySelectorAll(".pd-thread").length).toBe(11);
+  await expect.element(expand).toBeDisabled();
+  await collapse.click();
+  expect(screen.container.querySelectorAll(".pd-thread").length).toBe(0);
+  await zebra.click();
+  await expect.element(zebra).toHaveAttribute("aria-expanded", "true");
 });
 
-it("lets a search open a topic the reader closed, and a close under that search hold", async () => {
-  const threads = [
-    dashboardThread("zebra", "Zebra unique", "2024-01-01T00:00:00.000Z", "Zebra"),
-    dashboardThread("yak", "Yak notes", "2024-01-02T00:00:00.000Z", "Yak"),
-  ];
-  await using screen = await render(renderDashboard(threads));
-  const zebra = screen.getByRole("button", { name: "Zebra", exact: true });
-  await expect.element(zebra).toHaveAttribute("aria-expanded", "true");
-  await zebra.click();
-  await expect.element(zebra).toHaveAttribute("aria-expanded", "false");
-  const search = screen.getByRole("searchbox", { name: "Search threads" });
-  await search.fill("zebra");
-  await expect.element(zebra).toHaveAttribute("aria-expanded", "true");
-  await zebra.click();
-  await expect.element(zebra).toHaveAttribute("aria-expanded", "false");
-  await expect.element(screen.getByRole("link", { name: "Zebra unique" })).not.toBeInTheDocument();
-  await search.fill("");
-  await expect.element(zebra).toHaveAttribute("aria-expanded", "false");
+it("folds and unfolds the threads working now", async () => {
+  await using screen = await render(
+    renderDashboard([dashboardThread("one", "Only thread", "2026-01-01T00:00:00.000Z")], {
+      liveThreads: [{ id: "one", title: "Running build", state: "working" }],
+    }),
+  );
+  const live = screen.getByRole("link", { name: /Running build/ });
+  const details = document.querySelector<HTMLDetailsElement>("details.pd-live")!;
+  await expect.element(live).toBeVisible();
+  details.querySelector("summary")!.click();
+  expect(details.open).toBe(false);
+  await expect.element(live).not.toBeInTheDocument();
+  details.querySelector("summary")!.click();
+  await expect.element(live).toBeVisible();
 });
 
 it("gives every open topic its own Show more instead of feeding the first topic", async () => {
@@ -698,68 +651,7 @@ it("keeps a topic name the server would refuse in its field with an error", asyn
   expect(onMove).not.toHaveBeenCalled();
 });
 
-it("leaves the topic list in place when the selected topic disappears", async () => {
-  const billing = dashboardThread(
-    "billing",
-    "Billing notes",
-    "2026-08-01T00:00:00.000Z",
-    "Billing",
-  );
-  const other = dashboardThread("other", "Open question", "2026-09-01T00:00:00.000Z");
-  await using screen = await render(renderDashboard([billing, other]));
-  const billingChip = [
-    ...screen.container.querySelectorAll<HTMLButtonElement>(".pd-topic-nav button"),
-  ].find((button) => button.textContent?.includes("Billing"));
-  billingChip?.click();
-  await expect.element(screen.getByRole("link", { name: "Open question" })).not.toBeInTheDocument();
-  await screen.rerender(renderDashboard([other]));
-  await expect.element(screen.getByText("No matching threads.")).not.toBeInTheDocument();
-  await expect.element(screen.getByRole("link", { name: "Open question" })).toBeVisible();
-});
-
-it("ignores slash while typing and still opens search from a shifted slash", async () => {
-  await using screen = await render(
-    <>
-      <input aria-label="Notes" />
-      <div contentEditable="true" role="textbox" aria-label="Draft" />
-      <dialog />
-      {renderDashboard(
-        [dashboardThread("one", "Only thread", "2026-01-01T00:00:00.000Z", "Notes")],
-        { searchHotkey: true },
-      )}
-    </>,
-  );
-  const search = screen.getByRole("searchbox", { name: "Search threads" });
-  const notes = screen.getByRole("textbox", { name: "Notes" });
-  notes
-    .element()
-    .dispatchEvent(new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true }));
-  await expect.element(search).not.toHaveFocus();
-  screen
-    .getByRole("textbox", { name: "Draft" })
-    .element()
-    .dispatchEvent(new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true }));
-  await expect.element(search).not.toHaveFocus();
-  const blocked = new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true });
-  blocked.preventDefault();
-  document.body.dispatchEvent(blocked);
-  await expect.element(search).not.toHaveFocus();
-  document.body.dispatchEvent(
-    new KeyboardEvent("keydown", { key: "/", shiftKey: true, bubbles: true, cancelable: true }),
-  );
-  await expect.element(search).toHaveFocus();
-  search.element().blur();
-  const dialog = document.createElement("dialog");
-  dialog.open = true;
-  document.body.append(dialog);
-  document.body.dispatchEvent(
-    new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true }),
-  );
-  await expect.element(search).not.toHaveFocus();
-  dialog.remove();
-});
-
-it("shows an empty project without search or topic controls", async () => {
+it("shows an empty project without topic controls", async () => {
   await using screen = await render(
     <ProjectDashboardDom
       title="Workspace"
@@ -778,7 +670,9 @@ it("shows an empty project without search or topic controls", async () => {
     />,
   );
   await expect.element(screen.getByText("No threads yet.")).toBeVisible();
-  await expect.element(screen.getByRole("searchbox")).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("button", { name: "Collapse all topics" }))
+    .not.toBeInTheDocument();
   await expect
     .element(screen.getByRole("button", { name: "Organize into topics" }))
     .not.toBeInTheDocument();

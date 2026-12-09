@@ -45,19 +45,11 @@ function webVisitStorage(): ProjectVisitStorage {
 }
 
 function recordWebVisit(projectKey: string, seenAt: string | null) {
-  try {
-    recordProjectVisit(webVisitStorage(), projectKey, seenAt, Date.now());
-  } catch {
-    // Leave the previous stamp when storage is blocked.
-  }
+  recordProjectVisit(webVisitStorage(), projectKey, seenAt, Date.now());
 }
 
 function beginWebVisit(projectKey: string) {
-  try {
-    return beginProjectVisit(webVisitStorage(), projectKey, Date.now());
-  } catch {
-    return null;
-  }
+  return beginProjectVisit(webVisitStorage(), projectKey, Date.now());
 }
 
 /**
@@ -236,7 +228,6 @@ export function ProjectDashboardView({
                 ),
             }
           : {})}
-        searchHotkey
         onRefresh={result.refresh}
         onOpenSettings={() => setSettingsOpen(true)}
         icon={<ProjectFavicon project={project} className="mt-1 size-8" />}

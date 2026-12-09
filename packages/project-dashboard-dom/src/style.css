@@ -153,6 +153,18 @@
 .pd-usage {
   border-block: 1px solid var(--pd-border);
 }
+.pd-live > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 2.25rem;
+  margin-bottom: 0.5rem;
+  cursor: pointer;
+  list-style: none;
+}
+.pd-live > summary h2 {
+  margin: 0;
+}
 .pd-usage summary,
 .pd-methods summary {
   cursor: pointer;
@@ -968,13 +980,6 @@
 .pd-whatsapp-button .pd-chevron {
   color: var(--pd-muted);
 }
-.pd-lanes {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-  min-width: 0;
-  margin: 0 0 0.85rem;
-}
 .pd-chip {
   display: inline-flex;
   align-items: baseline;
@@ -1074,19 +1079,13 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.pd-toolbar {
+.pd-topic-tools {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 0.75rem;
-  min-width: 0;
-  max-width: 100%;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-block-end: 0.5rem;
 }
-.pd-toolbar .pd-lanes {
-  flex: 1 1 auto;
-  margin: 0;
-}
-.pd-toolbar input,
 .pd-rename input,
 .pd-move-panel input {
   flex: 1 1 12rem;
@@ -1101,27 +1100,6 @@
   font-size: max(1rem, 16px);
   line-height: 1.4;
   padding: 0.35rem 0.6rem;
-}
-.pd-topic-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0.85rem;
-  min-width: 0;
-}
-.pd-topic-nav {
-  display: flex;
-  flex-wrap: nowrap;
-  gap: 0.35rem;
-  min-width: 0;
-  max-width: 100%;
-  overflow-x: auto;
-  padding-block-end: 0.15rem;
-  padding-inline-end: 0.25rem;
-  scroll-padding-inline: 0.25rem;
-}
-.pd-topic-nav .pd-chip {
-  flex: 0 0 auto;
-  max-width: 12rem;
 }
 .pd-topic-list {
   min-width: 0;
@@ -1409,31 +1387,6 @@
 .pd-muted {
   text-wrap: pretty;
 }
-@container (min-width: 52rem) {
-  .pd-topic-layout {
-    grid-template-columns: minmax(9rem, 14rem) minmax(0, 1fr);
-    gap: 1.25rem;
-    align-items: start;
-  }
-  .pd-topic-nav {
-    position: sticky;
-    top: 0.5rem;
-    flex-direction: column;
-    align-items: stretch;
-    max-height: min(70dvh, 40rem);
-    overflow: auto;
-  }
-  .pd-topic-nav .pd-chip {
-    flex: 1 1 auto;
-    width: 100%;
-    max-width: 100%;
-    justify-content: space-between;
-  }
-  .pd-topic-nav .pd-chip > span {
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-}
 .pd-icon-button {
   display: inline-grid;
   place-items: center;
@@ -1467,29 +1420,6 @@
   .pd-topic-head:focus-within .pd-quiet,
   .pd-quiet:focus-visible {
     opacity: 1;
-  }
-}
-@container (min-width: 52rem) {
-  .pd-topic-nav {
-    gap: 0.1rem;
-  }
-  .pd-topic-nav .pd-chip {
-    min-height: 2rem;
-    border-color: transparent;
-    background: transparent;
-  }
-  .pd-topic-nav .pd-chip:hover {
-    background: var(--pd-hover);
-  }
-  .pd-topic-nav .pd-chip[aria-pressed="true"] {
-    border-color: transparent;
-    background: var(--pd-hover);
-    color: var(--foreground, CanvasText);
-    font-weight: 600;
-  }
-  .pd-topic-nav .pd-chip b {
-    color: var(--pd-muted);
-    font-weight: 500;
   }
 }
 /* Last, so a finger-sized target outranks the compact sizes set above. */

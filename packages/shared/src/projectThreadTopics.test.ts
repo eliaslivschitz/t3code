@@ -10,10 +10,10 @@ import {
   orderTopicGroups,
   presentTopicBrowser,
   NO_EXTRA_TOPIC_ROWS,
-  PROJECT_FOLD_AFTER_TOPICS,
   PROJECT_THREAD_ROW_BUDGET,
   PROJECT_THREAD_ROW_STEP,
   showMoreTopicRows,
+  toggleAllTopicSections,
   toggleTopicSection,
   type TopicExtraRows,
   type TopicSectionToggles,
@@ -67,8 +67,9 @@ it("orders topics by attention rank, then name, and keeps Other last", () => {
   expect(groups.map(([topic]) => topic)).toEqual(["Alpha", "Middle", "Zebra", null]);
   // Names sort the way the reader's language does: Swedish puts Ö after Z, German beside O.
   const threads = [listed("o", "Öl list", "2026-01-01"), listed("z", "Zebra list", "2026-01-01")];
-  expect(browse(threads, { locale: "sv" }).order).toEqual(["Zebra", "Öl"]);
-  expect(browse(threads, { locale: "de" }).order).toEqual(["Öl", "Zebra"]);
+  const order = (locale: string) => browse(threads, { locale }).map((section) => section.topic);
+  expect(order("sv")).toEqual(["Zebra", "Öl"]);
+  expect(order("de")).toEqual(["Öl", "Zebra"]);
 });
 
 it("does not move a topic because a thread inside it updated", () => {
@@ -265,40 +266,39 @@ const rowsOf = (topic: string, count: number, updatedAt = "2026-01-01T00:00:00.0
 function browse(
   threads: ReturnType<typeof listed>[],
   options: {
-    readonly marks?: Record<string, ProjectThreadMark>;
-    readonly query?: string;
+    readonly marks?: Record<string, ProjectThreadMark> | undefined;
     readonly toggles?: TopicSectionToggles;
     readonly extraRows?: TopicExtraRows;
     readonly lastVisitedAt?: string;
     readonly locale?: string;
-    readonly topicFocus?: string | null;
+    readonly topicIndex?: ReadonlyMap<string, string>;
   } = {},
 ) {
   return presentTopicBrowser({
     threads,
     marks: options.marks,
-    query: options.query ?? "",
     locale: options.locale ?? "en",
-    lane: "all",
-    topicIndex: new Map(threads.map((thread) => [thread.threadId, thread.title.split(" ")[0]!])),
+    topicIndex:
+      options.topicIndex ??
+      new Map(threads.map((thread) => [thread.threadId, thread.title.split(" ")[0]!])),
     toggles: options.toggles ?? NO_TOPIC_TOGGLES,
     extraRows: options.extraRows ?? NO_EXTRA_TOPIC_ROWS,
-    topicFocus: options.topicFocus,
     lastVisitedAt: options.lastVisitedAt,
   });
 }
 
-const limits = (model: ReturnType<typeof browse>) =>
-  Object.fromEntries(model.sections.map((section) => [section.key, section.limit]));
-const hidden = (model: ReturnType<typeof browse>) =>
-  Object.fromEntries(model.sections.map((section) => [section.key, section.hidden]));
-const painted = (model: ReturnType<typeof browse>) =>
-  model.sections.reduce((sum, section) => sum + section.limit, 0);
+const limits = (sections: ReturnType<typeof browse>) =>
+  Object.fromEntries(sections.map((section) => [section.key, section.limit]));
+const hidden = (sections: ReturnType<typeof browse>) =>
+  Object.fromEntries(sections.map((section) => [section.key, section.hidden]));
+const painted = (sections: ReturnType<typeof browse>) =>
+  sections.reduce((sum, section) => sum + section.limit, 0);
+const openKeys = (sections: ReturnType<typeof browse>) =>
+  sections.filter((section) => section.open).map((section) => section.key);
 
 it("caps a small project's rows and lets each topic show its own rest", () => {
   const one = browse(rowsOf("Batch", 50));
-  expect(one.showNavigator).toBe(false);
-  expect(one.sections[0]).toMatchObject({
+  expect(one[0]).toMatchObject({
     open: true,
     limit: PROJECT_THREAD_ROW_BUDGET,
     hidden: 10,
@@ -325,7 +325,7 @@ it("opens only the topics with unfinished or new threads in a large project", ()
     threads.map((thread) => [thread.threadId, { state: "settled" as const, note: null }]),
   );
   const quiet = browse(threads, { marks: settled });
-  expect(quiet.sections.every((section) => !section.open && section.hidden === 0)).toBe(true);
+  expect(quiet.every((section) => !section.open && section.hidden === 0)).toBe(true);
 
   const visited = "2026-03-01T00:00:00.000Z";
   const updated = listed("Golf-new", "Golf new", "2026-04-01T00:00:00.000Z");
@@ -337,27 +337,21 @@ it("opens only the topics with unfinished or new threads in a large project", ()
     },
     lastVisitedAt: visited,
   });
-  expect(busy.sections.filter((section) => section.open).map((section) => section.key)).toEqual([
-    "Beta",
-    "Echo",
-    "Golf",
-  ]);
+  expect(openKeys(busy)).toEqual(["Beta", "Echo", "Golf"]);
   expect(painted(busy)).toBeLessThanOrEqual(PROJECT_THREAD_ROW_BUDGET);
-  expect(busy.sections.every((section) => !section.open || section.limit > 0)).toBe(true);
+  expect(busy.every((section) => !section.open || section.limit > 0)).toBe(true);
 
   // The reader opening a quiet topic gives it rows of its own.
   const alpha = browse(threads, {
     marks: settled,
-    toggles: toggleTopicSection(NO_TOPIC_TOGGLES, null, "Alpha", true),
+    toggles: toggleTopicSection(NO_TOPIC_TOGGLES, "Alpha", true),
   });
   expect(limits(alpha).Alpha).toBe(20);
 
   // An idle open thread is unfinished work, so its topic opens too.
   const { "Delta-5": _idle, ...allButDelta } = settled;
   const idle = browse(threads, { marks: allButDelta });
-  expect(idle.sections.filter((section) => section.open).map((section) => section.key)).toEqual([
-    "Delta",
-  ]);
+  expect(openKeys(idle)).toEqual(["Delta"]);
 });
 
 it("keeps first paint inside the budget when every topic needs a look", () => {
@@ -367,107 +361,41 @@ it("keeps first paint inside the budget when every topic needs a look", () => {
     names.map((name) => [`${name}-0`, { state: "working" as const, note: null }]),
   );
   const model = browse(threads, { marks });
-  expect(model.sections.every((section) => section.open && section.limit > 0)).toBe(true);
+  expect(model.every((section) => section.open && section.limit > 0)).toBe(true);
   expect(painted(model)).toBe(PROJECT_THREAD_ROW_BUDGET);
 });
 
-it("folds past the topic count and opens a collapsed topic for a search hit", () => {
-  const threads = Array.from({ length: PROJECT_FOLD_AFTER_TOPICS + 1 }, (_, index) =>
-    listed(
-      "topic-" + index,
-      index === 3 ? "Zebra unique" : "Quiet " + index,
-      "2026-01-0" + ((index % 9) + 1),
-    ),
-  );
-  const index = new Map(threads.map((thread, position) => [thread.threadId, "Topic " + position]));
-  const settled = Object.fromEntries(
+it("expands and collapses every topic at once, and a later toggle still wins", () => {
+  const names = ["Alpha", "Beta", "Gamma", "Delta", "Echo", "Foxtrot", "Golf"];
+  const threads = names.flatMap((name) => rowsOf(name, 3));
+  const marks = Object.fromEntries(
     threads.map((thread) => [thread.threadId, { state: "settled" as const, note: null }]),
   );
-  const view = (query: string, toggles: TopicSectionToggles) =>
-    presentTopicBrowser({
-      threads,
-      marks: settled,
-      query,
-      locale: "en",
-      lane: "all",
-      topicIndex: index,
-      toggles,
-      extraRows: NO_EXTRA_TOPIC_ROWS,
-      topicFocus: undefined,
-    });
-  const folded = view("", NO_TOPIC_TOGGLES);
-  expect(folded.sections.every((section) => !section.open)).toBe(true);
-  expect(folded.filterKey).toBeNull();
-  const found = view("zebra", NO_TOPIC_TOGGLES);
-  expect(found.sections).toHaveLength(1);
-  expect(found.sections[0]).toMatchObject({ open: true, topic: "Topic 3" });
-  // Closed while browsing, before the search: the match still shows.
-  const closedEarlier = toggleTopicSection(NO_TOPIC_TOGGLES, null, "Topic 3", false);
-  expect(view("zebra", closedEarlier).sections[0]).toMatchObject({ open: true, limit: 1 });
-  // Closed under this same search: the reader's choice holds.
-  const closedNow = toggleTopicSection(closedEarlier, found.filterKey, "Topic 3", false);
-  expect(view("zebra", closedNow).sections[0]?.open).toBe(false);
-  // A different search drops that choice again.
-  const other = view("zebra u", closedNow);
-  expect(other.sections[0]?.open).toBe(true);
-  expect(found.filterKey).not.toBe(other.filterKey);
+  const folded = browse(threads, { marks });
+  expect(openKeys(folded)).toEqual([]);
+
+  const expanded = browse(threads, { marks, toggles: toggleAllTopicSections(folded, true) });
+  expect(openKeys(expanded)).toEqual([...names].sort());
+  // Every topic the reader opened shows its own rows, not a share of the budget.
+  expect(expanded.every((section) => section.limit === 3)).toBe(true);
+
+  const collapsed = toggleAllTopicSections(expanded, false);
+  expect(openKeys(browse(threads, { marks, toggles: collapsed }))).toEqual([]);
+  const beta = toggleTopicSection(collapsed, "Beta", true);
+  expect(openKeys(browse(threads, { marks, toggles: beta }))).toEqual(["Beta"]);
 });
 
-it("drops a selected topic that is no longer visible and orders attention before name", () => {
+it("orders topics with something to look at before the rest, then by name", () => {
   const threads = [
     listed("needs", "Needs a look", "2026-01-01T00:00:00.000Z"),
     listed("quiet", "Quiet note", "2026-08-01T00:00:00.000Z"),
   ];
-  const index = new Map<string, string>([
+  const topicIndex = new Map<string, string>([
     ["needs", "Beta"],
     ["quiet", "Alpha"],
   ]);
-  const marks = { needs: { state: "input" as const, note: null } };
-  const first = presentTopicBrowser({
-    threads,
-    marks,
-    query: "",
-    locale: "en",
-    lane: "all",
-    topicIndex: index,
-    toggles: NO_TOPIC_TOGGLES,
-    extraRows: NO_EXTRA_TOPIC_ROWS,
-    topicFocus: "Missing",
-  });
-  expect(first.focused).toBeUndefined();
-  expect(first.navigation.map((item) => item.topic)).toEqual(["Beta", "Alpha"]);
-  expect(first.sections[0]?.threads.map((thread) => thread.threadId)).toEqual(["needs"]);
-  const held = presentTopicBrowser({
-    threads: [
-      listed("needs", "Needs a look", "2026-01-01T00:00:00.000Z"),
-      listed("quiet", "Quiet note", "2026-09-01T00:00:00.000Z"),
-    ],
-    marks: undefined,
-    query: "",
-    locale: "en",
-    lane: "all",
-    topicIndex: index,
-    toggles: NO_TOPIC_TOGGLES,
-    extraRows: NO_EXTRA_TOPIC_ROWS,
-    topicFocus: "Beta",
-  });
-  expect(held.focused).toBe("Beta");
-  expect(held.navigation.map((item) => item.topic)).toEqual(["Alpha", "Beta"]);
-});
-
-it("opens a focused topic the reader closed while browsing, and holds a close made there", () => {
-  const threads = [...rowsOf("Alpha", 3), ...rowsOf("Beta", 2)];
-  const closed = toggleTopicSection(NO_TOPIC_TOGGLES, null, "Beta", false);
-  const focused = browse(threads, { toggles: closed, topicFocus: "Beta" });
-  expect(focused.sections).toMatchObject([{ key: "Beta", open: true, limit: 2 }]);
-  const closedThere = toggleTopicSection(closed, focused.filterKey, "Beta", false);
-  expect(browse(threads, { toggles: closedThere, topicFocus: "Beta" }).sections[0]?.open).toBe(
-    false,
-  );
-  // Back to every topic, the choice made while browsing holds again.
-  const all = browse(threads, { toggles: closedThere });
-  expect(all.sections.map((section) => [section.key, section.open])).toEqual([
-    ["Alpha", true],
-    ["Beta", false],
-  ]);
+  const order = (marks?: Record<string, ProjectThreadMark>) =>
+    browse(threads, { marks, topicIndex }).map((section) => section.topic);
+  expect(order({ needs: { state: "input", note: null } })).toEqual(["Beta", "Alpha"]);
+  expect(order()).toEqual(["Alpha", "Beta"]);
 });

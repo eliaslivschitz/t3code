@@ -274,7 +274,6 @@ export interface ProjectDashboardDomProps {
   readonly onMoveThread?: (threadId: string, topic: string | null) => void;
   readonly onRenameTopic?: (from: string, to: string) => void;
   readonly lastVisitedAt?: string | null;
-  readonly searchHotkey?: boolean;
 }
 
 export function ProjectDashboardDom({
@@ -304,7 +303,6 @@ export function ProjectDashboardDom({
   onMoveThread,
   onRenameTopic,
   lastVisitedAt,
-  searchHotkey = false,
 }: ProjectDashboardDomProps) {
   const hasWhatsAppAction = Boolean(client || showWhatsApp);
   const runAt = useMemo(
@@ -413,10 +411,13 @@ export function ProjectDashboardDom({
         </section>
       )}
       {liveThreads && liveThreads.length > 0 && (
-        <section className="pd-live">
-          <h2>
-            {labels.activeNow} <small>{liveThreads.length.toLocaleString(locale)}</small>
-          </h2>
+        <details className="pd-live" open>
+          <summary>
+            <i className="pd-chevron" aria-hidden />
+            <h2>
+              {labels.activeNow} <small>{liveThreads.length.toLocaleString(locale)}</small>
+            </h2>
+          </summary>
           <ul className="pd-rows">
             {liveThreads.map((thread) => (
               <li key={thread.id}>
@@ -437,7 +438,7 @@ export function ProjectDashboardDom({
               </li>
             ))}
           </ul>
-        </section>
+        </details>
       )}
       {data && (
         <ProjectSinceVisit
@@ -463,7 +464,6 @@ export function ProjectDashboardDom({
           organizingTopics={organizingTopics}
           onMoveThread={onMoveThread}
           onRenameTopic={onRenameTopic}
-          searchHotkey={searchHotkey}
           lastVisitedAt={lastVisitedAt}
         />
       )}

@@ -26,6 +26,12 @@ export function formatRelativeActivity(
   return format.format(0, "second");
 }
 
+/** Whether a thread changed after the visit began; false when there is no baseline. */
+export function changedSince(updatedAt: string, visitedAt: number): boolean {
+  const updated = Date.parse(updatedAt);
+  return Number.isFinite(visitedAt) && Number.isFinite(updated) && updated > visitedAt;
+}
+
 type VisitThread = {
   readonly threadId: string;
   readonly updatedAt: string;
