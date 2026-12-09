@@ -897,6 +897,136 @@ it.effect(
 );
 
 it.effect(
+  "delivers a delete committed during subscribe's snapshot or delta-resume readScratchKeys yield",
+  () =>
+    Effect.gen(function* () {
+      let enteredRealPath = yield* Deferred.make<void>();
+      let releaseRealPath = yield* Deferred.make<void>();
+      let interceptCountdown = 0;
+
+      const gatedFileSystemLayer = Layer.effect(
+        FileSystem.FileSystem,
+        Effect.gen(function* () {
+          const base = yield* FileSystem.FileSystem;
+          return FileSystem.FileSystem.of({
+            ...base,
+            realPath: (targetPath) =>
+              Effect.gen(function* () {
+                if (interceptCountdown > 0) {
+                  interceptCountdown -= 1;
+                  if (interceptCountdown === 0) {
+                    const entered = enteredRealPath;
+                    const release = releaseRealPath;
+                    yield* Deferred.succeed(entered, undefined);
+                    yield* Deferred.await(release);
+                  }
+                }
+                return yield* base.realPath(targetPath);
+              }),
+          });
+        }),
+      );
+
+      const gatedLayer = WorkItemService.layer.pipe(
+        Layer.provideMerge(gatedFileSystemLayer),
+        Layer.provideMerge(SqlitePersistence.layerMemory),
+        Layer.provideMerge(
+          ServerConfig.layerTest(process.cwd(), { prefix: "work-items-sub-yield-" }),
+        ),
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      );
+
+      const applyEvent = (
+        state: Map<WorkItemId, WorkItemSummary>,
+        event: WorkItemFeedEvent,
+      ): void => {
+        if (event._tag === "snapshot") {
+          state.clear();
+          for (const item of event.items) state.set(item.id, item);
+        } else if (event._tag === "upsert") {
+          for (const item of event.items) state.set(item.id, item);
+        } else {
+          for (const id of event.ids) state.delete(id);
+        }
+      };
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const service = yield* WorkItemService.WorkItemService;
+
+          // 1. Delete during initial snapshot's readScratchKeys() yield after SQL rows are read.
+          const { item: victim1 } = yield* service.create({
+            title: "Deleted during snapshot yield",
+          });
+          const s1Events = yield* Queue.unbounded<WorkItemFeedEvent>();
+          interceptCountdown = 1;
+          const s1Fiber = yield* service.subscribe({ scope: { _tag: "all" } }).pipe(
+            Stream.runForEach((event) => Queue.offer(s1Events, event)),
+            Effect.forkScoped,
+          );
+          yield* Deferred.await(enteredRealPath);
+
+          yield* service.delete({ id: victim1.id });
+          yield* Deferred.succeed(releaseRealPath, undefined);
+
+          const { item: sentinel1 } = yield* service.create({ title: "Sentinel 1" });
+          const s1State = new Map<WorkItemId, WorkItemSummary>();
+          let sawVictimInSnapshot = false;
+          let sawVictimRemoved = false;
+          let cursorAfterSentinel1: string | undefined;
+          while (!s1State.has(sentinel1.id)) {
+            const event = yield* Queue.take(s1Events);
+            if (event._tag === "snapshot" && event.items.some((item) => item.id === victim1.id)) {
+              sawVictimInSnapshot = true;
+            }
+            if (event._tag === "remove" && event.ids.includes(victim1.id)) {
+              sawVictimRemoved = true;
+            }
+            applyEvent(s1State, event);
+            if (event.cursor !== undefined) cursorAfterSentinel1 = event.cursor;
+          }
+          expect(sawVictimInSnapshot).toBe(true);
+          expect(sawVictimRemoved).toBe(true);
+          expect([...s1State.keys()]).toEqual([sentinel1.id]);
+          expect(cursorAfterSentinel1).toBeDefined();
+          yield* Fiber.interrupt(s1Fiber);
+
+          // 2. Delete during delta-resume's readScratchKeys() yield after SQL resume rows are read.
+          yield* service.update({ id: sentinel1.id, title: "Updated while disconnected" });
+          enteredRealPath = yield* Deferred.make<void>();
+          releaseRealPath = yield* Deferred.make<void>();
+          const s2Events = yield* Queue.unbounded<WorkItemFeedEvent>();
+          const s2State = new Map<WorkItemId, WorkItemSummary>(s1State);
+          interceptCountdown = 1;
+          const s2Fiber = yield* service
+            .subscribe({ scope: { _tag: "all" }, afterCursor: cursorAfterSentinel1 })
+            .pipe(
+              Stream.runForEach((event) => Queue.offer(s2Events, event)),
+              Effect.forkScoped,
+            );
+          yield* Deferred.await(enteredRealPath);
+
+          yield* service.delete({ id: sentinel1.id });
+          yield* Deferred.succeed(releaseRealPath, undefined);
+
+          const { item: sentinel2 } = yield* service.create({ title: "Sentinel 2" });
+          let sawSentinel1Removed = false;
+          while (!s2State.has(sentinel2.id)) {
+            const event = yield* Queue.take(s2Events);
+            if (event._tag === "remove" && event.ids.includes(sentinel1.id)) {
+              sawSentinel1Removed = true;
+            }
+            applyEvent(s2State, event);
+          }
+          expect(sawSentinel1Removed).toBe(true);
+          expect([...s2State.keys()]).toEqual([sentinel2.id]);
+          yield* Fiber.interrupt(s2Fiber);
+        }),
+      ).pipe(Effect.provide(gatedLayer));
+    }),
+);
+
+it.effect(
   "enforces last-write-wins on status-only updates, rejects conflicting duplicate create ids, and bounds per-home root sort keys",
   () =>
     Effect.gen(function* () {

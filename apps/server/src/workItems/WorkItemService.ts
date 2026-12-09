@@ -247,6 +247,9 @@ const make = Effect.gen(function* () {
   // Linearizes broadcaster fetches/publishes against new subscriber registration + snapshots so a
   // reconnecting client can never receive a batch fetched before its snapshot.
   const broadcastGate = Semaphore.makeUnsafe(1);
+  // Serializes SQLite commits + feedCursor advances against subscribe snapshot/resume SQL reads.
+  // Always acquired after broadcastGate when both are held.
+  const writeGate = Semaphore.makeUnsafe(1);
   const feedEpoch = yield* random.uuidV4();
   let subscriberCount = 0;
   let feedCursor = 0;
@@ -412,9 +415,9 @@ const make = Effect.gen(function* () {
     return rowToDetail(row, scratchKeys);
   });
 
-  const fetchSummariesByIds = Effect.fnUntraced(function* (ids: ReadonlyArray<WorkItemId>) {
-    if (ids.length === 0) return new Map<WorkItemId, WorkItemSummary>();
-    const rows = yield* sql<WorkItemDbRow>`
+  const fetchSummaryRowsByIds = Effect.fnUntraced(function* (ids: ReadonlyArray<WorkItemId>) {
+    if (ids.length === 0) return [] as ReadonlyArray<WorkItemDbRow>;
+    return yield* sql<WorkItemDbRow>`
       WITH child_counts AS (
         SELECT
           parent_id,
@@ -438,6 +441,11 @@ const make = Effect.gen(function* () {
       WHERE w.id IN ${sql.in(ids)}
       ORDER BY w.sort_key ASC, w.id ASC
     `.pipe(NodeSqliteClient.readOnly);
+  });
+
+  const fetchSummariesByIds = Effect.fnUntraced(function* (ids: ReadonlyArray<WorkItemId>) {
+    if (ids.length === 0) return new Map<WorkItemId, WorkItemSummary>();
+    const rows = yield* fetchSummaryRowsByIds(ids);
     const scratchKeys = yield* readScratchKeys();
     const map = new Map<WorkItemId, WorkItemSummary>();
     for (const row of rows) {
@@ -448,11 +456,11 @@ const make = Effect.gen(function* () {
   });
 
   // Prioritizes most-recently-updated open items under the snapshot cap and pulls in in-scope ancestors so children are never orphaned.
-  const queryScopedSnapshot = Effect.fnUntraced(function* (
+  const queryScopedSnapshotRows = Effect.fnUntraced(function* (
     scope: WorkItemSubscribeScope,
     limit: number,
   ) {
-    const rows = yield* (
+    return yield* (
       scope._tag === "all"
         ? sql<WorkItemSnapshotDbRow>`
             WITH base_selected AS (
@@ -551,6 +559,15 @@ const make = Effect.gen(function* () {
             ORDER BY w.sort_key ASC, w.id ASC
           `
     ).pipe(NodeSqliteClient.readOnly);
+  });
+
+  const queryScopedSnapshotWithCursor = Effect.fnUntraced(function* (
+    scope: WorkItemSubscribeScope,
+    limit: number,
+  ) {
+    const { rows, seq } = yield* writeGate.withPermit(
+      queryScopedSnapshotRows(scope, limit).pipe(Effect.map((rows) => ({ rows, seq: feedCursor }))),
+    );
     const scratchKeys = yield* readScratchKeys();
     const allItems = rows.map((row) => rowToSummary(row, scratchKeys));
     const totalCount = Number(rows[0]?.scope_total_count ?? 0);
@@ -559,6 +576,7 @@ const make = Effect.gen(function* () {
       items,
       totalCount,
       truncated: items.length < totalCount,
+      seq,
     };
   });
 
@@ -921,15 +939,17 @@ const make = Effect.gen(function* () {
       R
     >,
   ) =>
-    Effect.uninterruptibleMask((restore) =>
-      Effect.gen(function* () {
-        const outcome = yield* restore(sql.withTransaction(tx));
-        yield* enqueueBatch({
-          changedIds: outcome.changedIds,
-          removedIds: outcome.removedIds,
-        });
-        return outcome.result;
-      }),
+    writeGate.withPermit(
+      Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const outcome = yield* restore(sql.withTransaction(tx));
+          yield* enqueueBatch({
+            changedIds: outcome.changedIds,
+            removedIds: outcome.removedIds,
+          });
+          return outcome.result;
+        }),
+      ),
     );
 
   const create: WorkItemService["Service"]["create"] = Effect.fn("WorkItemService.create")(
@@ -1945,10 +1965,12 @@ const make = Effect.gen(function* () {
         WHERE home_kind = 'thread' AND home_thread_id IN ${sql.in(uniqueThreadIds)}
       `.pipe(NodeSqliteClient.readOnly);
       if (rows.length === 0) return;
-      yield* enqueueBatch({
-        changedIds: rows.map((row) => WorkItemId.make(row.id)),
-        removedIds: [],
-      });
+      yield* writeGate.withPermit(
+        enqueueBatch({
+          changedIds: rows.map((row) => WorkItemId.make(row.id)),
+          removedIds: [],
+        }),
+      );
     },
     Effect.mapError(mapOperationError("touch-threads")),
   );
@@ -2010,65 +2032,82 @@ const make = Effect.gen(function* () {
                   }),
               );
               const subscription = yield* PubSub.subscribe(changes);
-              const afterSeq = parseFeedCursor(input.afterCursor);
-              const canResume =
-                afterSeq !== undefined &&
-                afterSeq <= feedCursor &&
-                (afterSeq === feedCursor ||
-                  (recentFeedDeltas.length > 0 && afterSeq >= recentFeedDeltas[0]!.seq - 1));
+              const resumeRead = yield* writeGate.withPermit(
+                Effect.gen(function* () {
+                  const snapshotSeq = feedCursor;
+                  const afterSeq = parseFeedCursor(input.afterCursor);
+                  const canResume =
+                    afterSeq !== undefined &&
+                    afterSeq <= snapshotSeq &&
+                    (afterSeq === snapshotSeq ||
+                      (recentFeedDeltas.length > 0 && afterSeq >= recentFeedDeltas[0]!.seq - 1));
+                  if (!canResume) return undefined;
 
-              if (canResume) {
-                const mergedChanged = new Set<WorkItemId>();
-                const mergedRemoved = new Set<WorkItemId>();
-                for (const delta of recentFeedDeltas) {
-                  if (delta.seq <= afterSeq) continue;
-                  for (const id of delta.removedIds) {
-                    mergedRemoved.add(id);
-                    mergedChanged.delete(id);
-                  }
-                  for (const id of delta.changedIds) {
-                    mergedRemoved.delete(id);
-                    mergedChanged.add(id);
-                  }
-                }
-                if (mergedChanged.size <= WORK_ITEM_SUBSCRIBE_SNAPSHOT_LIMIT) {
-                  const deliveredIds = yield* queryScopedDeliveredIds(input.scope).pipe(
-                    Effect.mapError(mapOperationError("subscribe")),
-                  );
-                  const fetched = yield* fetchSummariesByIds([...mergedChanged]).pipe(
-                    Effect.mapError(mapOperationError("subscribe")),
-                  );
-                  const upserts: Array<WorkItemSummary> = [];
-                  const removes = new Set<WorkItemId>(mergedRemoved);
-                  for (const id of mergedChanged) {
-                    const item = fetched.get(id);
-                    if (item !== undefined && deliveredIds.has(id)) {
-                      upserts.push(item);
-                    } else {
-                      removes.add(id);
+                  const mergedChanged = new Set<WorkItemId>();
+                  const mergedRemoved = new Set<WorkItemId>();
+                  for (const delta of recentFeedDeltas) {
+                    if (delta.seq <= afterSeq || delta.seq > snapshotSeq) continue;
+                    for (const id of delta.removedIds) {
+                      mergedRemoved.add(id);
+                      mergedChanged.delete(id);
+                    }
+                    for (const id of delta.changedIds) {
+                      mergedRemoved.delete(id);
+                      mergedChanged.add(id);
                     }
                   }
-                  const resumeCursor = formatFeedCursor(feedCursor);
-                  const events: Array<WorkItemFeedEvent> = [];
-                  if (upserts.length > 0) {
-                    events.push({ _tag: "upsert", items: upserts, cursor: resumeCursor });
-                  }
-                  if (removes.size > 0) {
-                    events.push({ _tag: "remove", ids: [...removes], cursor: resumeCursor });
-                  }
-                  if (events.length === 0) {
-                    events.push({ _tag: "upsert", items: [], cursor: resumeCursor });
-                  }
+                  if (mergedChanged.size > WORK_ITEM_SUBSCRIBE_SNAPSHOT_LIMIT) return undefined;
+                  const deliveredIds = yield* queryScopedDeliveredIds(input.scope);
+                  const summaryRows = yield* fetchSummaryRowsByIds([...mergedChanged]);
                   return {
-                    subscription,
-                    initialEvents: events,
-                    initialDelivered: deliveredIds,
-                    resumedThroughSeq: feedCursor,
+                    snapshotSeq,
+                    deliveredIds,
+                    summaryRows,
+                    mergedChanged,
+                    mergedRemoved,
                   };
+                }).pipe(Effect.mapError(mapOperationError("subscribe"))),
+              );
+
+              if (resumeRead !== undefined) {
+                const fetched = new Map<WorkItemId, WorkItemSummary>();
+                if (resumeRead.summaryRows.length > 0) {
+                  const scratchKeys = yield* readScratchKeys();
+                  for (const row of resumeRead.summaryRows) {
+                    const summary = rowToSummary(row, scratchKeys);
+                    fetched.set(summary.id, summary);
+                  }
                 }
+                const upserts: Array<WorkItemSummary> = [];
+                const removes = new Set<WorkItemId>(resumeRead.mergedRemoved);
+                for (const id of resumeRead.mergedChanged) {
+                  const item = fetched.get(id);
+                  if (item !== undefined && resumeRead.deliveredIds.has(id)) {
+                    upserts.push(item);
+                  } else {
+                    removes.add(id);
+                  }
+                }
+                const resumeCursor = formatFeedCursor(resumeRead.snapshotSeq);
+                const events: Array<WorkItemFeedEvent> = [];
+                if (upserts.length > 0) {
+                  events.push({ _tag: "upsert", items: upserts, cursor: resumeCursor });
+                }
+                if (removes.size > 0) {
+                  events.push({ _tag: "remove", ids: [...removes], cursor: resumeCursor });
+                }
+                if (events.length === 0) {
+                  events.push({ _tag: "upsert", items: [], cursor: resumeCursor });
+                }
+                return {
+                  subscription,
+                  initialEvents: events,
+                  initialDelivered: resumeRead.deliveredIds,
+                  resumedThroughSeq: resumeRead.snapshotSeq,
+                };
               }
 
-              const snapshot = yield* queryScopedSnapshot(
+              const snapshot = yield* queryScopedSnapshotWithCursor(
                 input.scope,
                 WORK_ITEM_SUBSCRIBE_SNAPSHOT_LIMIT,
               ).pipe(Effect.mapError(mapOperationError("subscribe")));
@@ -2077,20 +2116,21 @@ const make = Effect.gen(function* () {
                 items: snapshot.items,
                 truncated: snapshot.truncated,
                 totalCount: snapshot.totalCount,
-                cursor: formatFeedCursor(feedCursor),
+                cursor: formatFeedCursor(snapshot.seq),
               };
               return {
                 subscription,
                 initialEvents: [snapshotEvent] as ReadonlyArray<WorkItemFeedEvent>,
                 initialDelivered: new Set<WorkItemId>(snapshot.items.map((item) => item.id)),
-                resumedThroughSeq: feedCursor,
+                resumedThroughSeq: snapshot.seq,
               };
             }),
           );
         let delivered: ReadonlySet<WorkItemId> = initialDelivered;
+        let minLiveSeq = resumedThroughSeq;
         const live = Stream.fromSubscription(subscription).pipe(
-          Stream.filter((batch) => batch.seq > resumedThroughSeq),
           Stream.flatMap((batch) => {
+            if (batch.seq <= minLiveSeq) return Stream.empty;
             const delta = computeWorkItemScopeDelta({
               delivered,
               scope: input.scope,
@@ -2113,17 +2153,20 @@ const make = Effect.gen(function* () {
             // getting stuck in a non-retryable Failure state.
             const resyncSnapshot = Stream.unwrap(
               broadcastGate
-                .withPermit(queryScopedSnapshot(input.scope, WORK_ITEM_SUBSCRIBE_SNAPSHOT_LIMIT))
+                .withPermit(
+                  queryScopedSnapshotWithCursor(input.scope, WORK_ITEM_SUBSCRIBE_SNAPSHOT_LIMIT),
+                )
                 .pipe(
                   Effect.retry({ times: 2 }),
                   Effect.map((fresh) => {
                     delivered = new Set(fresh.items.map((item) => item.id));
+                    minLiveSeq = Math.max(minLiveSeq, fresh.seq);
                     const event: WorkItemFeedEvent = {
                       _tag: "snapshot",
                       items: fresh.items,
                       truncated: fresh.truncated,
                       totalCount: fresh.totalCount,
-                      cursor: formatFeedCursor(feedCursor),
+                      cursor: formatFeedCursor(fresh.seq),
                     };
                     return Stream.make(event);
                   }),
