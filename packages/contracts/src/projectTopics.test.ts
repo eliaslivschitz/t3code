@@ -4,11 +4,13 @@ import * as Schema from "effect/Schema";
 import { ProjectTopicsOrganizeResult, ThreadTopicSetInput } from "./projectTopics.ts";
 import {
   cleanThreadTopic,
+  sameThreadTopic,
   ThreadTopic,
   threadTagText,
   threadTopicFromTags,
   threadTopicKey,
   threadTopicTag,
+  withThreadTopic,
 } from "./threadTags.ts";
 
 const decodeTopic = Schema.decodeUnknownSync(ThreadTopic);
@@ -76,4 +78,20 @@ it("round-trips organize results and topic moves over the wire", () => {
     threadId: "thread:1",
     topic: null,
   });
+});
+
+it("replaces every topic tag with one, last, and keeps the other tags in order", () => {
+  const tags = ["topic:Old", "pinned", "topic:", "topic: Web ", "later"];
+  expect(withThreadTopic(tags, "Frontend")).toEqual(["pinned", "later", "topic:Frontend"]);
+  expect(withThreadTopic(tags, null)).toEqual(["pinned", "later"]);
+  expect(withThreadTopic([], "Web")).toEqual(["topic:Web"]);
+});
+
+it("compares topics by key, and no topic only with no topic", () => {
+  expect(sameThreadTopic(" web.", "Web")).toBe(true);
+  expect(sameThreadTopic("Édition", "e\u0301dition")).toBe(true);
+  expect(sameThreadTopic("Web", "Mobile")).toBe(false);
+  expect(sameThreadTopic(null, null)).toBe(true);
+  expect(sameThreadTopic(null, "Web")).toBe(false);
+  expect(sameThreadTopic("Web", null)).toBe(false);
 });

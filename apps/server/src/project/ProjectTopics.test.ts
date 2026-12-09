@@ -1,11 +1,15 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  type OrchestrationV2ServerCommand,
   ProjectId,
   type ProviderInteractionMode,
   type RuntimeMode,
+  sameThreadTopic,
   TextGenerationError,
   ThreadId,
+  threadTopicFromTags,
+  withThreadTopic,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -30,7 +34,13 @@ import { MAX_PROJECT_TOPICS } from "@t3tools/shared/projectThreadTopics";
 import * as ProjectTopics from "./ProjectTopics.ts";
 
 type Generate = TextGeneration.TextGeneration["Service"]["generateTranscriptionPostProcessing"];
-type TagCommand = { readonly threadId: string; readonly tag: string; readonly tagged: boolean };
+type TopicCommand = Extract<OrchestrationV2ServerCommand, { readonly type: "thread.topic.set" }>;
+/** A topic write that landed. */
+type Written = { readonly threadId: string; readonly topic: string | null };
+type BeforeWrite = (
+  sql: SqlClient.SqlClient,
+  command: TopicCommand,
+) => Effect.Effect<void, OrchestratorDispatchError>;
 
 const projectId = ProjectId.make("project:topics");
 const at = "2026-12-01T00:00:00.000Z";
@@ -42,14 +52,15 @@ const readTags = (sql: SqlClient.SqlClient, threadId: string) =>
   );
 
 /**
- * Threads apply `thread.tag.set` to the projection the way the orchestrator's reducer does, and
- * refuse a deleted thread or one above the caller's `DispatchModeLimit` as it does. `beforeWrite`
- * runs first, as another writer would between two writes. The model sees the same database.
+ * Threads apply `thread.topic.set` to the projection as the orchestrator does, in one write, and
+ * refuse it as it does: a deleted thread, one above the caller's `DispatchModeLimit`, or one no
+ * longer in the expected project or topic. `beforeWrite` runs first, as another writer would
+ * between the read and the write, and may fail the command. The model sees the same database.
  */
 const layerTopics = (
-  commands: Array<TagCommand>,
+  commands: Array<Written>,
   model: ((sql: SqlClient.SqlClient) => Generate) | null,
-  beforeWrite?: (sql: SqlClient.SqlClient, command: TagCommand) => Effect.Effect<void>,
+  beforeWrite?: BeforeWrite,
 ) => {
   const layerFakes = Layer.unwrap(
     Effect.gen(function* () {
@@ -57,23 +68,22 @@ const layerTopics = (
       const threads = Layer.mock(ThreadManagement.ThreadManagementService)({
         dispatch: (command) =>
           Effect.gen(function* () {
-            if (command.type !== "thread.tag.set") return yield* Effect.die(command.type);
-            const { commandId, threadId, tag, tagged } = command;
-            if (beforeWrite !== undefined) yield* beforeWrite(sql, { threadId, tag, tagged });
+            if (command.type !== "thread.topic.set") return yield* Effect.die(command.type);
+            const { commandId, threadId } = command;
+            if (beforeWrite !== undefined) yield* beforeWrite(sql, command);
             // A dispatch commits asynchronously; other fibers run before it lands.
             yield* Effect.yieldNow;
+            const refuse = (cause: string) =>
+              new OrchestratorDispatchError({ commandId, commandType: command.type, cause });
             const [thread] = yield* sql<{
+              projectId: string;
               runtimeMode: RuntimeMode;
               interactionMode: ProviderInteractionMode;
-            }>`SELECT runtime_mode AS runtimeMode, interaction_mode AS interactionMode
+            }>`SELECT project_id AS projectId, runtime_mode AS runtimeMode,
+                interaction_mode AS interactionMode
               FROM orchestration_v2_projection_threads
               WHERE thread_id = ${threadId} AND deleted_at IS NULL`.pipe(Effect.orDie);
-            if (thread === undefined)
-              return yield* new OrchestratorDispatchError({
-                commandId,
-                commandType: command.type,
-                cause: `Thread ${threadId} is deleted.`,
-              });
+            if (thread === undefined) return yield* refuse(`Thread ${threadId} is deleted.`);
             const limit = yield* DispatchModeLimit;
             const exceeded =
               limit === undefined ? undefined : exceededDispatchModeLimit(limit, thread);
@@ -82,17 +92,19 @@ const layerTopics = (
                 commandId,
                 threadId,
                 mode: exceeded,
-                ...thread,
+                runtimeMode: thread.runtimeMode,
+                interactionMode: thread.interactionMode,
               });
-            commands.push({ threadId, tag, tagged });
             const tags = yield* readTags(sql, threadId).pipe(Effect.orDie);
-            const next = tagged
-              ? tags.includes(tag)
-                ? tags
-                : [...tags, tag]
-              : tags.filter((existing) => existing !== tag);
+            if (
+              thread.projectId !== command.expectedProjectId ||
+              (command.expectedTopic !== undefined &&
+                !sameThreadTopic(threadTopicFromTags(tags), command.expectedTopic))
+            )
+              return yield* refuse(`Thread ${threadId} changed project or topic.`);
+            commands.push({ threadId, topic: command.topic });
             yield* sql`UPDATE orchestration_v2_projection_threads
-              SET payload_json = json_set(payload_json, '$.tags', json(${JSON.stringify(next)}))
+              SET payload_json = json_set(payload_json, '$.tags', json(${JSON.stringify(withThreadTopic(tags, command.topic))}))
               WHERE thread_id = ${threadId}`.pipe(Effect.orDie);
             return { sequence: commands.length, storedEvents: [] };
           }),
@@ -152,7 +164,7 @@ const promptThreads = (prompt: string): Array<[number, string]> =>
 it.effect(
   "organize asks the model once about open threads, reuses stored spelling, and never moves a placed thread",
   () => {
-    const commands: Array<TagCommand> = [];
+    const commands: Array<Written> = [];
     const prompts: Array<string> = [];
     const model =
       (sql: SqlClient.SqlClient): Generate =>
@@ -205,7 +217,11 @@ it.effect(
         [],
         ["topic:Legacy"],
       ]);
-      assert.isTrue(commands.every((command) => command.tagged));
+      // "d" was filed while the model ran, so organize never wrote it.
+      assert.deepStrictEqual(commands, [
+        { threadId: "b", topic: "Android" },
+        { threadId: "c", topic: "Billing" },
+      ]);
     }).pipe(Effect.provide(layerTopics(commands, model)));
   },
 );
@@ -411,7 +427,7 @@ it.effect.each([
 );
 
 it.effect("rename moves every thread of the topic in the project and keeps other tags", () => {
-  const commands: Array<TagCommand> = [];
+  const commands: Array<Written> = [];
   return Effect.gen(function* () {
     const { tagsOf } = yield* seed([
       { id: "r1", title: "One", tags: ["pinned", "topic:Web"] },
@@ -432,14 +448,10 @@ it.effect("rename moves every thread of the topic in the project and keeps other
       ["topic:Web"],
       ["topic:Frontend"],
     ]);
-    // The new topic lands before the old ones go, so the thread is never shown without one.
+    // Each thread changes in one write, so none is ever seen half renamed.
     assert.deepStrictEqual(
-      commands.filter((command) => command.threadId === "r2"),
-      [
-        { threadId: "r2", tag: "topic:Frontend", tagged: true },
-        { threadId: "r2", tag: "topic:Old", tagged: false },
-        { threadId: "r2", tag: "topic:Web", tagged: false },
-      ],
+      commands.map((command) => command.threadId),
+      ["r1", "r2", "r5"],
     );
   }).pipe(Effect.provide(layerTopics(commands, null)));
 });
@@ -498,7 +510,7 @@ it.effect("rename matches a topic however it is cased, spaced, punctuated, or co
 );
 
 it.effect("rename refuses a caller below a thread's modes before changing any thread", () => {
-  const commands: Array<TagCommand> = [];
+  const commands: Array<Written> = [];
   return Effect.gen(function* () {
     const { tagsOf } = yield* seed([
       { id: "low", title: "One", tags: ["topic:Web"], runtimeMode: "approval-required" },
@@ -522,7 +534,7 @@ it.effect("rename refuses a caller below a thread's modes before changing any th
 });
 
 it.effect("set moves a thread, clears it, and rejects an empty name or a missing thread", () => {
-  const commands: Array<TagCommand> = [];
+  const commands: Array<Written> = [];
   return Effect.gen(function* () {
     const { tagsOf } = yield* seed([
       { id: "s1", title: "One", tags: ["topic:A", "pinned"] },
@@ -532,10 +544,7 @@ it.effect("set moves a thread, clears it, and rejects an empty name or a missing
     const threadId = ThreadId.make("s1");
 
     assert.deepStrictEqual(yield* topics.setThreadTopic({ threadId, topic: "B" }), { topic: "B" });
-    assert.deepStrictEqual(commands, [
-      { threadId: "s1", tag: "topic:B", tagged: true },
-      { threadId: "s1", tag: "topic:A", tagged: false },
-    ]);
+    assert.deepStrictEqual(commands, [{ threadId: "s1", topic: "B" }]);
     assert.deepStrictEqual(yield* tagsOf("s1"), [["pinned", "topic:B"]]);
 
     // A name that matches an existing topic takes its spelling.
@@ -623,7 +632,9 @@ it.effect("rename skips a thread deleted or raised mid-write and reports both co
 
 it.effect("set reports a thread raised above the caller mid-write instead of skipping it", () =>
   Effect.gen(function* () {
-    yield* seed([{ id: "s1", title: "One", tags: [], runtimeMode: "approval-required" }]);
+    const { tagsOf } = yield* seed([
+      { id: "s1", title: "One", tags: [], runtimeMode: "approval-required" },
+    ]);
     const topics = yield* ProjectTopics.ProjectTopics;
 
     const refused = yield* Effect.flip(
@@ -633,6 +644,7 @@ it.effect("set reports a thread raised above the caller mid-write instead of ski
     );
 
     assert.strictEqual(refused._tag, "ProjectTopicsAboveModeLimitError");
+    assert.deepStrictEqual(yield* tagsOf("s1"), [[]]);
   }).pipe(Effect.provide(layerTopics([], null, raiseAndDelete("s1", "none")))),
 );
 
@@ -700,7 +712,7 @@ it.effect("a second organize of the project joins the first instead of asking ag
 });
 
 it.effect("operations on one project write one at a time", () => {
-  const commands: Array<TagCommand> = [];
+  const commands: Array<Written> = [];
   return Effect.gen(function* () {
     yield* seed([
       { id: "w1", title: "One", tags: ["topic:Web"] },
@@ -722,7 +734,7 @@ it.effect("operations on one project write one at a time", () => {
 
     assert.deepStrictEqual(
       commands.map((command) => command.threadId),
-      ["w1", "w1", "w2", "w2", "s1", "s1", "s2"],
+      ["w1", "w2", "s1", "s2"],
     );
   }).pipe(Effect.provide(layerTopics(commands, null)));
 });
@@ -769,7 +781,7 @@ it.effect("title keywords never write markup from a title prefix as a topic", ()
 );
 
 it.effect("rename checks the old name too and tidies stray spacing and extra topic tags", () => {
-  const commands: Array<TagCommand> = [];
+  const commands: Array<Written> = [];
   return Effect.gen(function* () {
     const { tagsOf } = yield* seed([
       { id: "d1", title: "One", tags: ["topic: Web "] },
@@ -816,5 +828,265 @@ it.effect("list counts each topic's unarchived threads, most first", () =>
       topics.list({ projectId: ProjectId.make("project:missing") }),
     );
     assert.strictEqual(missing._tag, "ProjectTopicsProjectNotFoundError");
+  }).pipe(Effect.provide(layerTopics([], null))),
+);
+
+/** Raises a thread above `autoCaller` before any second write to it, as its user would. */
+const raiseAfterFirstWrite = (): BeforeWrite => {
+  const written = new Set<string>();
+  return (sql, command) =>
+    written.has(command.threadId)
+      ? sql`UPDATE orchestration_v2_projection_threads SET runtime_mode = 'full-access' WHERE thread_id = ${command.threadId}`.pipe(
+          Effect.asVoid,
+          Effect.orDie,
+        )
+      : Effect.sync(() => void written.add(command.threadId));
+};
+
+it.effect(
+  "a thread raised after its first write still ends with exactly the topic reported",
+  () => {
+    const commands: Array<Written> = [];
+    return Effect.gen(function* () {
+      const { tagsOf } = yield* seed(
+        [
+          { id: "x1", tags: ["topic:Old", "pinned", "topic:Web"] },
+          { id: "x2", tags: ["topic:Web"] },
+          { id: "s1", tags: ["topic:A"] },
+        ].map((thread) => ({ ...thread, title: thread.id, runtimeMode: "approval-required" })),
+      );
+      const topics = yield* ProjectTopics.ProjectTopics;
+      const asCaller = Effect.provideService(DispatchModeLimit, autoCaller);
+
+      assert.deepStrictEqual(
+        yield* topics.renameTopic({ projectId, from: "Web", to: "Frontend" }).pipe(asCaller),
+        { topic: "Frontend", moved: 2, skipped: 0 },
+      );
+      assert.deepStrictEqual(
+        yield* topics.setThreadTopic({ threadId: ThreadId.make("s1"), topic: "B" }).pipe(asCaller),
+        { topic: "B" },
+      );
+      assert.deepStrictEqual(yield* tagsOf("x1", "x2", "s1"), [
+        ["pinned", "topic:Frontend"],
+        ["topic:Frontend"],
+        ["topic:B"],
+      ]);
+      assert.deepStrictEqual(
+        commands.map((command) => command.threadId),
+        ["x1", "x2", "s1"],
+      );
+    }).pipe(Effect.provide(layerTopics(commands, null, raiseAfterFirstWrite())));
+  },
+);
+
+/** Fails the first write to each of `threadIds` as a full disk or a locked database would. */
+const failOnce = (...threadIds: ReadonlyArray<string>): BeforeWrite => {
+  const failing = new Set(threadIds);
+  return (_sql, command) =>
+    Effect.suspend(() =>
+      failing.delete(command.threadId)
+        ? Effect.fail(
+            new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: "database is locked",
+            }),
+          )
+        : Effect.void,
+    );
+};
+
+it.effect("a write that fails for another reason reports its cause and how far it got", () =>
+  Effect.gen(function* () {
+    const { tagsOf } = yield* seed([
+      { id: "w1", title: "One", tags: ["topic:Web"] },
+      { id: "w2", title: "Two", tags: ["topic:Web"] },
+      { id: "w3", title: "Three", tags: ["topic:Web"] },
+      { id: "s1", title: "Four", tags: ["topic:A"] },
+    ]);
+    const topics = yield* ProjectTopics.ProjectTopics;
+
+    const renaming = yield* Effect.flip(
+      topics.renameTopic({ projectId, from: "Web", to: "Frontend" }),
+    );
+    if (renaming._tag !== "ProjectTopicsWriteError") return assert.fail(renaming._tag);
+    assert.strictEqual(
+      renaming.message,
+      'Could not change the topic of thread "w2" after changing it on 1 other thread; run it again to finish.',
+    );
+    assert.instanceOf(renaming.cause, OrchestratorDispatchError);
+    assert.deepStrictEqual(yield* tagsOf("w1", "w2", "w3"), [
+      ["topic:Frontend"],
+      ["topic:Web"],
+      ["topic:Web"],
+    ]);
+    assert.deepStrictEqual(yield* topics.renameTopic({ projectId, from: "Web", to: "Frontend" }), {
+      topic: "Frontend",
+      moved: 2,
+      skipped: 0,
+    });
+
+    // The thread is still there, so this is a failed write, not a missing thread.
+    const setting = yield* Effect.flip(
+      topics.setThreadTopic({ threadId: ThreadId.make("s1"), topic: "B" }),
+    );
+    assert.strictEqual(
+      setting.message,
+      'Could not change the topic of thread "s1", so no topic was changed.',
+    );
+    assert.deepStrictEqual(yield* tagsOf("s1"), [["topic:A"]]);
+  }).pipe(Effect.provide(layerTopics([], null, failOnce("w2", "s1")))),
+);
+
+/** Moves `threadId` into each of `projects` in turn, once before each of its writes. */
+const moveBeforeWrites = (threadId: string, projects: ReadonlyArray<string>): BeforeWrite => {
+  const next = [...projects];
+  return (sql, command) => {
+    const project = command.threadId === threadId ? next.shift() : undefined;
+    return project === undefined
+      ? Effect.void
+      : sql`UPDATE orchestration_v2_projection_threads SET project_id = ${project} WHERE thread_id = ${threadId}`.pipe(
+          Effect.asVoid,
+          Effect.orDie,
+        );
+  };
+};
+const otherProject = "project:other";
+
+it.effect("set follows a thread moved to another project and spells the topic as it does", () => {
+  const commands: Array<Written> = [];
+  return Effect.gen(function* () {
+    const { tagsOf } = yield* seed([
+      { id: "m1", title: "Moving", tags: ["topic:Old"] },
+      { id: "a1", title: "Here", tags: ["topic:releases"] },
+      { id: "b1", title: "There", tags: ["topic:Releases"], project: otherProject },
+    ]);
+    const topics = yield* ProjectTopics.ProjectTopics;
+    const threadId = ThreadId.make("m1");
+
+    const elsewhere = yield* Effect.flip(
+      topics.setThreadTopic({ threadId, topic: "B", projectId: ProjectId.make(otherProject) }),
+    );
+    assert.strictEqual(
+      elsewhere.message,
+      `The thread is in project ${projectId}, not ${otherProject}, so no topic was changed.`,
+    );
+
+    // The thread moves after its project's spelling was read; the write there is refused.
+    assert.deepStrictEqual(yield* topics.setThreadTopic({ threadId, topic: "RELEASES" }), {
+      topic: "Releases",
+    });
+    assert.deepStrictEqual(yield* tagsOf("m1"), [["topic:Releases"]]);
+    assert.deepStrictEqual(commands, [{ threadId: "m1", topic: "Releases" }]);
+  }).pipe(Effect.provide(layerTopics(commands, null, moveBeforeWrites("m1", [otherProject]))));
+});
+
+it.effect("set gives up on a thread that keeps moving between projects", () => {
+  const commands: Array<Written> = [];
+  const hops = Array.from({ length: ProjectTopics.MAX_SET_MOVES + 1 }, (_, n) =>
+    n % 2 === 0 ? otherProject : projectId,
+  );
+  return Effect.gen(function* () {
+    const { tagsOf } = yield* seed([{ id: "m1", title: "Moving", tags: ["topic:Old"] }]);
+    const topics = yield* ProjectTopics.ProjectTopics;
+
+    const refused = yield* Effect.flip(
+      topics.setThreadTopic({ threadId: ThreadId.make("m1"), topic: "B" }),
+    );
+
+    assert.strictEqual(refused._tag, "ProjectTopicsWriteError");
+    assert.deepStrictEqual(commands, []);
+    assert.deepStrictEqual(yield* tagsOf("m1"), [["topic:Old"]]);
+  }).pipe(Effect.provide(layerTopics(commands, null, moveBeforeWrites("m1", hops))));
+});
+
+/** Files each thread under a topic just before its write, as another client would. */
+const fileBeforeWrite =
+  (topics: Readonly<Record<string, string>>): BeforeWrite =>
+  (sql, command) => {
+    const topic = topics[command.threadId];
+    return topic === undefined
+      ? Effect.void
+      : sql`UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(payload_json, '$.tags', json(${JSON.stringify([`topic:${topic}`])}))
+          WHERE thread_id = ${command.threadId}`.pipe(Effect.asVoid, Effect.orDie);
+  };
+
+it.effect("organize and rename leave a thread whose topic another client just changed", () => {
+  const model = (): Generate => () => Effect.succeed(reply([{ name: "Search", threads: [1, 2] }]));
+  return Effect.gen(function* () {
+    const { tagsOf } = yield* seed([
+      { id: "o1", title: "Search ranking", tags: [] },
+      { id: "o2", title: "Search filters", tags: [] },
+      { id: "w1", title: "One", tags: ["topic:Web"] },
+      { id: "w2", title: "Two", tags: ["topic:Web"] },
+    ]);
+    const topics = yield* ProjectTopics.ProjectTopics;
+
+    const organized = yield* topics.organize({ projectId });
+    assert.deepStrictEqual(organized.assigned, [
+      { threadId: ThreadId.make("o1"), topic: "Search" },
+    ]);
+    assert.strictEqual(organized.skipped, 1);
+    assert.deepStrictEqual(yield* topics.renameTopic({ projectId, from: "Web", to: "Frontend" }), {
+      topic: "Frontend",
+      moved: 1,
+      skipped: 1,
+    });
+    assert.deepStrictEqual(yield* tagsOf("o1", "o2", "w1", "w2"), [
+      ["topic:Search"],
+      ["topic:Manual"],
+      ["topic:Frontend"],
+      ["topic:Other"],
+    ]);
+  }).pipe(Effect.provide(layerTopics([], model, fileBeforeWrite({ o2: "Manual", w2: "Other" }))));
+});
+
+it.effect("an organize that fails leaves the next one free to run", () => {
+  const prompts: Array<string> = [];
+  const model = (): Generate => (input) =>
+    Effect.sync(() => {
+      prompts.push(input.prompt);
+      return reply([{ name: "Search", threads: [1, 2] }]);
+    });
+  return Effect.gen(function* () {
+    const { tagsOf } = yield* seed([
+      { id: "a", title: "Search ranking", tags: [] },
+      { id: "b", title: "Search filters", tags: [] },
+    ]);
+    const topics = yield* ProjectTopics.ProjectTopics;
+
+    const failed = yield* Effect.flip(topics.organize({ projectId }));
+    assert.strictEqual(failed._tag, "ProjectTopicsWriteError");
+    const result = yield* topics.organize({ projectId });
+
+    assert.strictEqual(prompts.length, 2);
+    assert.strictEqual(result.assigned.length, 2);
+    assert.deepStrictEqual(yield* tagsOf("a", "b"), [["topic:Search"], ["topic:Search"]]);
+  }).pipe(Effect.provide(layerTopics([], model, failOnce("a"))));
+});
+
+it.effect("set takes a topic's stored spelling in any script or Unicode form", () =>
+  Effect.gen(function* () {
+    const { tagsOf } = yield* seed([
+      { id: "e1", title: "One", tags: ["topic:Édition"] },
+      { id: "r1", title: "Two", tags: ["topic:Ошибки"] },
+      { id: "n1", title: "Three", tags: [] },
+      { id: "n2", title: "Four", tags: [] },
+      { id: "n3", title: "Five", tags: [] },
+    ]);
+    const topics = yield* ProjectTopics.ProjectTopics;
+    const set = (id: string, topic: string) =>
+      topics.setThreadTopic({ threadId: ThreadId.make(id), topic });
+
+    assert.deepStrictEqual(yield* set("n1", "édition"), { topic: "Édition" });
+    // "e" followed by a combining acute accent.
+    assert.deepStrictEqual(yield* set("n2", "E\u0301DITION"), { topic: "Édition" });
+    assert.deepStrictEqual(yield* set("n3", "ОШИБКИ"), { topic: "Ошибки" });
+    assert.deepStrictEqual(yield* tagsOf("n1", "n2", "n3"), [
+      ["topic:Édition"],
+      ["topic:Édition"],
+      ["topic:Ошибки"],
+    ]);
   }).pipe(Effect.provide(layerTopics([], null))),
 );

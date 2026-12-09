@@ -59,6 +59,7 @@ const isAboveCeilingError = Schema.is(OrchestratorRuntimeModeAboveCeilingError);
 const topicsFailureCodes = {
   ProjectTopicsProjectNotFoundError: "invalid_request",
   ProjectTopicsThreadNotFoundError: "thread_not_found",
+  ProjectTopicsThreadNotInProjectError: "invalid_request",
   ProjectTopicsInvalidNameError: "invalid_request",
   ProjectTopicsTopicNotFoundError: "invalid_request",
   ProjectTopicsReadError: "orchestration_error",
@@ -726,19 +727,13 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 code: "target_required",
                 message: "Pass threadId: this MCP client is not running inside a T3 thread.",
               });
-            if (input.projectId !== undefined) {
-              const shell = yield* context.threads
-                .getThreadShell(threadId)
-                .pipe(Effect.mapError(unavailable));
-              if (shell !== null && shell.deletedAt === null && shell.projectId !== input.projectId)
-                return yield* new OrchestratorMcpFailure({
-                  code: "invalid_request",
-                  message: `The thread is in project ${shell.projectId}, not ${input.projectId}. Nothing was changed.`,
-                });
-            }
             const topics = yield* ProjectTopics.ProjectTopics;
             return yield* topics
-              .setThreadTopic({ threadId, topic: input.topic })
+              .setThreadTopic({
+                threadId,
+                topic: input.topic,
+                ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
+              })
               .pipe(Effect.mapError(topicsFailure));
           }),
       ),
