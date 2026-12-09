@@ -1,6 +1,8 @@
+import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
 import { Pressable, View } from "react-native";
 
+import { SymbolView as AppSymbol } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import {
   formatEv,
@@ -56,6 +58,14 @@ export function CameraSettingsSheet(props: {
   const shortSide = props.mode ? Math.min(props.mode.width, props.mode.height) : undefined;
   const rates = options.find((option) => option.shortSide === shortSide)?.fps ?? [];
   const evText = ev === 0 ? gt`Auto` : `${formatEv(ev, props.lens.evStep)} EV`;
+  // The buttons move a third of a stop, the step cameras print on their dials.
+  const thirdStop = Math.max(1, Math.round(1 / (3 * props.lens.evStep)));
+  const stepEv = (direction: 1 | -1) => {
+    const next = Math.min(props.lens.evMax, Math.max(props.lens.evMin, ev + direction * thirdStop));
+    if (next === ev) return;
+    void Haptics.selectionAsync();
+    props.onControls({ ev: next });
+  };
   const canStabilize =
     props.lens.videoStabilization ||
     props.lens.previewStabilization ||
@@ -69,7 +79,13 @@ export function CameraSettingsSheet(props: {
       onClose={props.onClose}
     >
       <SheetSection title={gt`Brightness`} detail={evText}>
-        <View className="flex-row items-center gap-3">
+        <View className="flex-row items-center gap-2">
+          <StepButton
+            icon="minus"
+            label={gt`Darker`}
+            disabled={ev <= props.lens.evMin}
+            onPress={() => stepEv(-1)}
+          />
           <View className="flex-1">
             <ExposureSlider
               ev={ev}
@@ -81,6 +97,12 @@ export function CameraSettingsSheet(props: {
               onChange={(next) => props.onControls({ ev: next })}
             />
           </View>
+          <StepButton
+            icon="plus"
+            label={gt`Brighter`}
+            disabled={ev >= props.lens.evMax}
+            onPress={() => stepEv(1)}
+          />
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={gt`Set brightness to automatic`}
@@ -164,5 +186,26 @@ export function CameraSettingsSheet(props: {
         </SheetSection>
       ) : null}
     </CameraSheet>
+  );
+}
+
+function StepButton(props: {
+  readonly icon: "minus" | "plus";
+  readonly label: string;
+  readonly disabled: boolean;
+  readonly onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={props.label}
+      disabled={props.disabled}
+      onPress={props.onPress}
+      hitSlop={6}
+      className="h-9 w-9 items-center justify-center rounded-full bg-white/10 active:scale-95 active:bg-white/20"
+      style={{ opacity: props.disabled ? 0.35 : 1 }}
+    >
+      <AppSymbol name={props.icon} size={16} tintColor="white" />
+    </Pressable>
   );
 }
