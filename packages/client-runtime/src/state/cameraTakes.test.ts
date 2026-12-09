@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 
 import { cameraTakeUploadInput, takesAwaitingUpload, type LocalCameraTake } from "./cameraTakes.ts";
 

@@ -177,17 +177,13 @@ export function SettingsDecisionEngineRouteScreen() {
   const savePatch = async (patch: DecisionEngineSettingsPatch) => {
     if (!canWriteSettings || displayTargets.length === 0 || saving) return;
     setSaving(true);
-    try {
-      await writeSettings(
-        displayTargets,
-        displayTargets.map((target) => ({
-          environmentId: target.environment.environmentId,
-          patch: { decisionEngine: patch },
-        })),
-      );
-    } finally {
-      setSaving(false);
-    }
+    await writeSettings(
+      displayTargets,
+      displayTargets.map((target) => ({
+        environmentId: target.environment.environmentId,
+        patch: { decisionEngine: patch },
+      })),
+    ).finally(() => setSaving(false));
   };
 
   return (

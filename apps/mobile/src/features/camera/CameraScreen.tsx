@@ -156,25 +156,25 @@ export function CameraScreen({ route }: Props) {
     if (busy) return;
     setBusy(true);
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    try {
-      if (recording) {
-        const take = await camera.stopRecording();
-        if (take) setLastTake(take);
-      } else {
-        // Recording never waits on a project: without one the take is filed in the Inbox.
-        rememberProject(project?.id);
-        await camera.startRecording(
-          project?.id ?? INBOX_PROJECT_ID,
-          project?.title ?? gt`Inbox`,
-          newTakeId(),
-          true,
-        );
-      }
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setBusy(false);
-    }
+    const stopTake = async () => {
+      const take = await camera.stopRecording();
+      if (take) setLastTake(take);
+    };
+    const startTake = async () => {
+      // Recording never waits on a project: without one the take is filed in the Inbox.
+      rememberProject(project?.id);
+      await camera.startRecording(
+        project?.id ?? INBOX_PROJECT_ID,
+        project?.title ?? gt`Inbox`,
+        newTakeId(),
+        true,
+      );
+    };
+    await (recording ? stopTake() : startTake())
+      .catch((cause: unknown) => {
+        setError(cause instanceof Error ? cause.message : String(cause));
+      })
+      .finally(() => setBusy(false));
   };
 
   const otherFacing = lenses.find((candidate) => candidate.facing !== lens?.facing);

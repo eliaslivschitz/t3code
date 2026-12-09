@@ -3406,6 +3406,7 @@ const makeTopicsClient = Effect.fn("test.makeTopicsClient")(function* (
     layerUnusedConfigRpcServices,
     Layer.mock(ExternalLauncher.ExternalLauncher)({}),
     Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+    Layer.mock(CameraTakes.CameraTakes)({ mediaRoot: process.cwd() }),
     Layer.mock(UsageLimitSources.UsageLimitSources)({}),
     Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
     Layer.mock(DirectEndpoints.DirectEndpoints)({}),
