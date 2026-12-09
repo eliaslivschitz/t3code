@@ -173,6 +173,24 @@ export const MagicComposerSegment = Schema.Struct({
 });
 export type MagicComposerSegment = typeof MagicComposerSegment.Type;
 
+/** Where one task of a prompt goes. `fork` branches from the thread the prompt was written in. */
+export const MagicComposerDestination = Schema.Union([
+  Schema.TaggedStruct("here", {}),
+  Schema.TaggedStruct("thread", { threadId: ThreadId, projectId: ProjectId, title: Schema.String }),
+  Schema.TaggedStruct("fork", { projectId: ProjectId }),
+  Schema.TaggedStruct("new", { projectId: ProjectId }),
+]);
+export type MagicComposerDestination = typeof MagicComposerDestination.Type;
+
+export const MagicComposerRouteTask = Schema.Struct({
+  ...MagicComposerSegment.fields,
+  destination: MagicComposerDestination,
+  /** For `new` and `fork`: the model and effort picked from the rotation. */
+  modelSelection: Schema.optionalKey(ModelSelection),
+  confidence: Schema.Number,
+});
+export type MagicComposerRouteTask = typeof MagicComposerRouteTask.Type;
+
 export const MagicComposerDraftFill = Schema.Struct({
   projectId: Schema.optionalKey(ProjectId),
   envMode: Schema.optionalKey(MagicComposerEnvMode),
@@ -185,6 +203,10 @@ export const MagicComposerAssessResult = Schema.Struct({
   outcome: Schema.Literals(["send", "propose"]),
   segments: Schema.Array(MagicComposerSegment),
   fill: Schema.optionalKey(MagicComposerDraftFill),
+  /** The routing plan, one entry per task. Absent from servers before routing. */
+  tasks: Schema.optionalKey(Schema.Array(MagicComposerRouteTask)),
+  /** At or above `autoConfidence`: run behind an undo chip instead of asking first. */
+  autoApply: Schema.optionalKey(Schema.Boolean),
   confidence: Schema.optionalKey(Schema.Number),
   engine: Schema.optionalKey(Schema.Literals(["jev", "gemini"])),
   latencyMs: Schema.Number,

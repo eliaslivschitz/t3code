@@ -1,47 +1,57 @@
 import {
   DecisionEngineError,
-  type DecisionChoiceQuestion,
   type DecisionEngineDecideInput,
   type MagicComposerAssessInput,
   type MagicComposerAssessResult,
   type MagicComposerDraftFill,
   type MagicComposerImportBbResult,
   MagicComposerOperationError,
+  type MagicComposerRouteTask,
   type MagicComposerSegment,
-  type ModelSelection,
+  type MagicComposerSettings,
+  type OrchestrationV2ThreadShell,
   type ProjectId,
-  type ServerProvider,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { shouldSkipMagicAssess } from "@t3tools/shared/magicComposer";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { ContinuityMemoryService } from "../continuityMemory/ContinuityMemoryService.ts";
 import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { defaultBbDatabasePath, planBbImport, readBbMagicComposeStore } from "./bbImport.ts";
+import {
+  buildExecOptions,
+  buildRoutePlan,
+  previewOf,
+  readRouteAnswers,
+  type RouteContext,
+  type RouteProject,
+  type RouteThread,
+} from "./routing.ts";
 import { extractCandidateSegments } from "./segments.ts";
 
 const ASSESS_TIMEOUT_MS = 2_500;
+/** Memory gets this long; the recall keeps running and fills its cache for the next send. */
+const MEMORY_WAIT_MS = 1_200;
 const isDecisionEngineError = Schema.is(DecisionEngineError);
-const MAX_PROJECT_CANDIDATES = 12;
-const MAX_MODEL_CANDIDATES = 6;
-
-function folderBasename(workspaceRoot: string): string {
-  const parts = workspaceRoot.split(/[\\/]/).filter((part) => part.length > 0);
-  return parts[parts.length - 1] ?? workspaceRoot;
-}
 
 function sendResult(
   startedAt: number,
   nowMs: number,
   reason: string,
-  extra?: Partial<Pick<MagicComposerAssessResult, "confidence" | "engine">>,
+  extra?: Partial<Pick<MagicComposerAssessResult, "confidence" | "engine" | "tasks">>,
 ): MagicComposerAssessResult {
   return {
     outcome: "send",
@@ -50,63 +60,40 @@ function sendResult(
     reason,
     ...(extra?.confidence !== undefined ? { confidence: extra.confidence } : {}),
     ...(extra?.engine !== undefined ? { engine: extra.engine } : {}),
+    ...(extra?.tasks !== undefined ? { tasks: extra.tasks } : {}),
   };
 }
 
-function buildSplitDecisionRequest(
-  text: string,
-  segments: ReadonlyArray<MagicComposerSegment>,
-  instructions: string,
-): DecisionEngineDecideInput {
-  const segmentLines = segments.map((segment, index) => `${index + 1}. ${segment.text}`).join("\n");
-  const extraGuidance =
-    instructions.trim().length > 0 ? `\nUser routing instructions:\n${instructions.trim()}\n` : "";
-  return {
-    state: `User message being sent to an existing coding-agent thread:\n${text.trim()}\n\nCandidate split segments:\n${segmentLines}${extraGuidance}`,
-    questions: {
-      split: {
-        type: "choice",
-        instructions:
-          "Decide whether this message contains multiple independent tasks/topics that should be split into separate threads, or is one cohesive request that belongs in the current thread.",
-        criteria: {
-          multi_topic_split:
-            "The message asks for 2 or more genuinely independent tasks, bugs, or features that can be executed in separate threads.",
-          single_topic:
-            "The message is one cohesive task, related steps of one change, a question, or a short follow-up that belongs together in one thread.",
-        },
-      },
-    },
-  };
+function isRoutableThread(shell: OrchestrationV2ThreadShell): boolean {
+  return (
+    shell.archivedAt === null &&
+    shell.lineage.relationshipToParent !== "subagent" &&
+    shell.lineage.workflowStep !== true
+  );
 }
 
-interface ModelCandidate {
-  readonly key: string;
-  readonly label: string;
-  readonly selection: ModelSelection;
+function toRouteThread(shell: OrchestrationV2ThreadShell): RouteThread {
+  return { id: shell.id, title: shell.title, preview: previewOf(shell.latestVisibleMessage?.text) };
 }
 
-function collectModelCandidates(
-  providers: ReadonlyArray<ServerProvider>,
-): ReadonlyArray<ModelCandidate> {
-  const out: ModelCandidate[] = [];
-  for (const provider of providers) {
-    if (!provider.enabled || provider.status === "error") continue;
-    for (const model of provider.models) {
-      if (model.isCustom) continue;
-      const key = `${provider.instanceId}:${model.slug}`;
-      const providerLabel = provider.displayName ?? provider.driver;
-      out.push({
-        key,
-        label: `${providerLabel} / ${model.name}`,
-        selection: {
-          instanceId: provider.instanceId,
-          model: model.slug,
-        },
-      });
-      if (out.length >= MAX_MODEL_CANDIDATES) return out;
-    }
+/** A new-thread draft fills only what the user has not picked by hand. */
+function draftFillFor(
+  tasks: ReadonlyArray<MagicComposerRouteTask>,
+  target: Extract<MagicComposerAssessInput["target"], { readonly kind: "new" }>,
+): MagicComposerDraftFill | undefined {
+  const [only] = tasks;
+  if (tasks.length !== 1 || only === undefined || only.destination._tag !== "new") {
+    return undefined;
   }
-  return out;
+  const fill: MagicComposerDraftFill = {
+    ...(!target.explicitProject && only.destination.projectId !== target.projectId
+      ? { projectId: only.destination.projectId }
+      : {}),
+    ...(!target.explicitModel && only.modelSelection !== undefined
+      ? { modelSelection: only.modelSelection }
+      : {}),
+  };
+  return Object.keys(fill).length > 0 ? fill : undefined;
 }
 
 export class MagicComposer extends Context.Service<
@@ -128,6 +115,8 @@ const make = Effect.fn("MagicComposer.make")(function* () {
   const decisionEngine = yield* DecisionEngine.DecisionEngine;
   const projectStore = yield* ProjectStore.ProjectStoreV2;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
+  const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+  const memory = yield* Effect.serviceOption(ContinuityMemoryService);
 
   const decideWithTimeout = (request: DecisionEngineDecideInput) =>
     decisionEngine.decide(request).pipe(
@@ -144,187 +133,166 @@ const make = Effect.fn("MagicComposer.make")(function* () {
       }),
     );
 
-  const assessExisting = Effect.fn("MagicComposer.assessExisting")(function* (
-    text: string,
-    dryRun: boolean,
-    startedAt: number,
-  ) {
-    const settings = yield* settingsService.getSettings.pipe(Effect.orElseSucceed(() => null));
-    const mc = settings?.magicComposer;
-    if (!dryRun && (!mc || !mc.enabled)) {
-      return sendResult(startedAt, yield* Clock.currentTimeMillis, "disabled");
-    }
-
-    const segments = extractCandidateSegments(text);
-    if (segments.length < 2) {
-      return sendResult(startedAt, yield* Clock.currentTimeMillis, "short_or_single");
-    }
-
-    const minConfidence = mc?.minConfidence ?? 0.7;
-    const instructions = mc?.instructions ?? "";
-    const request = buildSplitDecisionRequest(text, segments, instructions);
-
-    const outcome = yield* decideWithTimeout(request);
-
-    const nowMs = yield* Clock.currentTimeMillis;
-    if (!outcome.ok) {
-      return sendResult(startedAt, nowMs, outcome.reason);
-    }
-    const { decision } = outcome;
-
-    const answer = decision.answers.split;
-    if (!answer || answer.type !== "choice") {
-      return sendResult(startedAt, nowMs, "invalid_answer", { engine: decision.engine });
-    }
-
-    if (answer.choice === "multi_topic_split" && answer.confidence >= minConfidence) {
-      return {
-        outcome: "propose" as const,
-        segments,
-        confidence: answer.confidence,
-        engine: decision.engine,
-        latencyMs: Math.max(0, nowMs - startedAt),
-        reason: "multi_topic_split",
-      };
-    }
-
-    return sendResult(startedAt, nowMs, "single_topic", {
-      confidence: answer.confidence,
-      engine: decision.engine,
+  const gatherContext = Effect.fn("MagicComposer.gatherContext")(function* (input: {
+    readonly text: string;
+    readonly currentProjectId: ProjectId;
+    readonly currentThreadId: ThreadId | null;
+    readonly settings: MagicComposerSettings;
+  }) {
+    const projectIds = [
+      input.currentProjectId,
+      ...input.settings.systemProjectIds.filter((id) => id !== input.currentProjectId),
+    ];
+    const memoryFiber = yield* (
+      Option.isSome(memory)
+        ? memory.value.recallForRouting({ text: input.text, projectId: input.currentProjectId })
+        : Effect.succeed("")
+    ).pipe(Effect.forkDetach);
+    const [shells, threadsByProject, currentShell, providers] = yield* Effect.all(
+      [
+        projectStore.listShells({ projectIds }).pipe(Effect.orElseSucceed(() => [])),
+        Effect.forEach(projectIds, (projectId) =>
+          threadManagement
+            .getShellSnapshot({ location: "active", projectId, unsettledOnly: true })
+            .pipe(
+              Effect.map((snapshot) =>
+                snapshot.threads
+                  .filter(isRoutableThread)
+                  .toSorted(
+                    (a, b) =>
+                      DateTime.toEpochMillis(b.updatedAt) - DateTime.toEpochMillis(a.updatedAt),
+                  )
+                  .map(toRouteThread),
+              ),
+              Effect.orElseSucceed(() => [] as ReadonlyArray<RouteThread>),
+            ),
+        ),
+        input.currentThreadId === null
+          ? Effect.succeed(null)
+          : threadManagement
+              .getThreadShell(input.currentThreadId)
+              .pipe(Effect.orElseSucceed(() => null)),
+        providerRegistry.getProviders.pipe(Effect.orElseSucceed(() => [])),
+      ],
+      { concurrency: "unbounded" },
+    );
+    const memoryText = yield* Fiber.join(memoryFiber).pipe(
+      Effect.timeoutOption(Duration.millis(MEMORY_WAIT_MS)),
+      Effect.map(Option.getOrElse(() => "")),
+    );
+    const projects: RouteProject[] = projectIds.flatMap((projectId, index) => {
+      const shell = shells.find((candidate) => candidate.id === projectId);
+      return shell === undefined
+        ? []
+        : [
+            {
+              id: projectId,
+              title: shell.title,
+              isSystem: input.settings.systemProjectIds.includes(projectId),
+              threads: threadsByProject[index] ?? [],
+            },
+          ];
     });
+    const context: RouteContext = {
+      currentThread: currentShell === null ? null : toRouteThread(currentShell),
+      currentProjectId: input.currentProjectId,
+      projects,
+      memory: memoryText,
+      instructions: input.settings.instructions,
+      projectInstructions: input.settings.projectInstructions,
+      modelInstructions: input.settings.modelInstructions,
+      execOptions: buildExecOptions({
+        rotation: input.settings.modelRotation,
+        providers,
+        allowedEfforts: input.settings.allowedEfforts,
+      }),
+    };
+    return context;
   });
 
-  const assessNew = Effect.fn("MagicComposer.assessNew")(function* (
-    text: string,
-    target: Extract<MagicComposerAssessInput["target"], { readonly kind: "new" }>,
-    dryRun: boolean,
+  const route = Effect.fn("MagicComposer.route")(function* (
+    input: MagicComposerAssessInput,
     startedAt: number,
   ) {
+    const target = input.target;
     const settings = yield* settingsService.getSettings.pipe(Effect.orElseSucceed(() => null));
     const mc = settings?.magicComposer;
-    if (!dryRun && (!mc || !mc.newThreadEnabled)) {
+    const enabled = target.kind === "existing" ? mc?.enabled : mc?.newThreadEnabled;
+    if (mc === undefined || (input.dryRun !== true && enabled !== true)) {
       return sendResult(startedAt, yield* Clock.currentTimeMillis, "disabled");
     }
-
-    if (shouldSkipMagicAssess(text, "new")) {
+    if (shouldSkipMagicAssess(input.text, target.kind)) {
       return sendResult(startedAt, yield* Clock.currentTimeMillis, "short_text");
     }
 
-    const questions: Record<string, DecisionChoiceQuestion> = {};
-    const projectIdsByKey = new Map<string, ProjectId>();
-    const modelByKey = new Map<string, ModelSelection>();
-
-    if (!target.explicitProject) {
-      const projects = yield* projectStore.list().pipe(Effect.orElseSucceed(() => []));
-      const candidates = projects.slice(0, MAX_PROJECT_CANDIDATES);
-      if (candidates.length >= 2) {
-        const criteria: Record<string, string> = {};
-        for (const project of candidates) {
-          const folder = folderBasename(project.workspaceRoot);
-          criteria[project.projectId] = `${project.title} (${folder})`;
-          projectIdsByKey.set(project.projectId, project.projectId);
-        }
-        questions.project = {
-          type: "choice",
-          instructions: "Pick the project on this machine that best matches the user's request.",
-          criteria,
-        };
-      }
+    const currentShell =
+      target.kind === "existing"
+        ? yield* threadManagement
+            .getThreadShell(target.threadId)
+            .pipe(Effect.orElseSucceed(() => null))
+        : null;
+    const currentProjectId =
+      target.kind === "existing" ? currentShell?.projectId : target.projectId;
+    if (currentProjectId === undefined) {
+      return sendResult(startedAt, yield* Clock.currentTimeMillis, "no_project");
     }
 
-    if (!target.explicitModel) {
-      const providers = yield* providerRegistry.getProviders.pipe(Effect.orElseSucceed(() => []));
-      const candidates = collectModelCandidates(providers);
-      if (candidates.length >= 2) {
-        const criteria: Record<string, string> = {};
-        for (const candidate of candidates) {
-          criteria[candidate.key] = candidate.label;
-          modelByKey.set(candidate.key, candidate.selection);
-        }
-        questions.model = {
-          type: "choice",
-          instructions:
-            "Pick the best coding model for this request (faster models for simple edits, stronger models for complex design or debugging).",
-          criteria,
-        };
-      }
-    }
-
-    if (Object.keys(questions).length === 0) {
-      return sendResult(startedAt, yield* Clock.currentTimeMillis, "nothing_to_fill");
-    }
-
-    const instructions = mc?.instructions ?? "";
-    const extraGuidance =
-      instructions.trim().length > 0
-        ? `\nUser routing instructions:\n${instructions.trim()}\n`
-        : "";
-    const outcome = yield* decideWithTimeout({
-      state: `New thread draft prompt:\n${text.trim()}${extraGuidance}`,
-      questions,
+    const segments = extractCandidateSegments(input.text);
+    const tasks: ReadonlyArray<MagicComposerSegment> =
+      segments.length >= 2
+        ? segments
+        : [{ id: "task-1", title: previewOf(input.text), text: input.text.trim() }];
+    const context = yield* gatherContext({
+      text: input.text,
+      currentProjectId,
+      currentThreadId: target.kind === "existing" ? target.threadId : null,
+      settings: mc,
     });
-
+    const plan = buildRoutePlan(input.text, tasks, context);
+    const outcome = yield* decideWithTimeout(plan.request);
     const nowMs = yield* Clock.currentTimeMillis;
-    if (!outcome.ok) {
-      return sendResult(startedAt, nowMs, outcome.reason);
+    if (!outcome.ok) return sendResult(startedAt, nowMs, outcome.reason);
+
+    const routed = readRouteAnswers(plan, tasks, context, outcome.decision);
+    if (routed === null) {
+      return sendResult(startedAt, nowMs, "invalid_answer", { engine: outcome.decision.engine });
     }
-    const { decision } = outcome;
-
-    const minConfidence = mc?.minConfidence ?? 0.7;
-    let pickedProjectId: ProjectId | undefined;
-    let pickedModelSelection: ModelSelection | undefined;
-    let maxConfidence = 0;
-
-    const projectAnswer = decision.answers.project;
-    if (
-      projectAnswer &&
-      projectAnswer.type === "choice" &&
-      projectAnswer.confidence >= minConfidence
-    ) {
-      const matched = projectIdsByKey.get(projectAnswer.choice);
-      if (matched && matched !== target.projectId) {
-        pickedProjectId = matched;
-        maxConfidence = Math.max(maxConfidence, projectAnswer.confidence);
-      }
-    }
-
-    const modelAnswer = decision.answers.model;
-    if (modelAnswer && modelAnswer.type === "choice" && modelAnswer.confidence >= minConfidence) {
-      const matched = modelByKey.get(modelAnswer.choice);
-      if (matched) {
-        pickedModelSelection = matched;
-        maxConfidence = Math.max(maxConfidence, modelAnswer.confidence);
-      }
-    }
-
-    if (pickedProjectId === undefined && pickedModelSelection === undefined) {
-      return sendResult(startedAt, nowMs, "low_confidence", { engine: decision.engine });
-    }
-
-    const draftFill: MagicComposerDraftFill = {
-      ...(pickedProjectId !== undefined ? { projectId: pickedProjectId } : {}),
-      ...(pickedModelSelection !== undefined ? { modelSelection: pickedModelSelection } : {}),
+    const extra = {
+      confidence: routed.confidence,
+      engine: outcome.decision.engine,
+      tasks: routed.tasks,
     };
-
+    const staysHere =
+      target.kind === "existing" && routed.tasks.every((task) => task.destination._tag === "here");
+    const fill = target.kind === "new" ? draftFillFor(routed.tasks, target) : undefined;
+    const draftOnly =
+      target.kind === "new" &&
+      routed.tasks.length === 1 &&
+      routed.tasks[0]?.destination._tag === "new" &&
+      routed.tasks[0].destination.projectId === currentProjectId;
+    if (staysHere || routed.confidence < mc.minConfidence) {
+      return sendResult(startedAt, nowMs, staysHere ? "stays_here" : "low_confidence", extra);
+    }
+    if (draftOnly) {
+      return {
+        ...sendResult(startedAt, nowMs, "draft_fill", extra),
+        ...(fill !== undefined ? { outcome: "propose" as const, fill } : {}),
+      };
+    }
     return {
       outcome: "propose" as const,
-      segments: [],
-      fill: draftFill,
-      confidence: maxConfidence,
-      engine: decision.engine,
+      segments: tasks,
+      ...(fill !== undefined ? { fill } : {}),
+      ...extra,
+      autoApply: routed.confidence >= mc.autoConfidence,
       latencyMs: Math.max(0, nowMs - startedAt),
-      reason: "draft_fill",
+      reason: "route",
     };
   });
 
   return MagicComposer.of({
     assess: Effect.fn("MagicComposer.assess")(function* (input) {
-      const startedAt = yield* Clock.currentTimeMillis;
-      const dryRun = input.dryRun === true;
-      if (input.target.kind === "existing") {
-        return yield* assessExisting(input.text, dryRun, startedAt);
-      }
-      return yield* assessNew(input.text, input.target, dryRun, startedAt);
+      return yield* route(input, yield* Clock.currentTimeMillis);
     }),
     importFromBb: Effect.fn("MagicComposer.importFromBb")(function* () {
       const store = yield* Effect.try({

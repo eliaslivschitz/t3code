@@ -120,6 +120,11 @@ export interface ContinuityMemoryServiceShape {
     readonly projectId: ProjectId | null;
     readonly sourceRef?: string | undefined;
   }) => Effect.Effect<LocalMemoryItem, ContinuityMemoryError>;
+  /** Memory relevant to where a prompt belongs, for Magic Composer routing. Empty when off or no match. */
+  readonly recallForRouting: (input: {
+    readonly text: string;
+    readonly projectId: ProjectId | null;
+  }) => Effect.Effect<string>;
   readonly forget: (input: {
     readonly idOrSourceRef: string;
   }) => Effect.Effect<
@@ -1068,6 +1073,31 @@ export const makeLayer = (
         return res;
       });
 
+      const recallForRouting: ContinuityMemoryServiceShape["recallForRouting"] = Effect.fn(
+        "ContinuityMemoryService.recallForRouting",
+      )(function* (input) {
+        const currentSettings = yield* readSettings;
+        if (currentSettings?.enableContinuityMemory !== true) return "";
+        const queryText = sanitizeOwnerMessageText(input.text);
+        if (queryText.length === 0) return "";
+        const allLocal = yield* listAllLocalItems.pipe(Effect.orElseSucceed(() => []));
+        const localCandidates = selectLocalRecallCandidates({
+          activeLocal: allLocal.filter((item) => item.status === "active"),
+          queryTokens: tokenizeForMatch(queryText),
+          currentProjectId: input.projectId,
+        });
+        const { candidates: remoteCandidates } = yield* recallRemote({
+          queryText,
+          currentSettings,
+        });
+        const fused = fuseMemoryCandidates({
+          candidates: [...localCandidates, ...remoteCandidates],
+          localItems: allLocal,
+          currentProjectId: input.projectId,
+        });
+        return formatMemoryContextBlock(fused).text;
+      });
+
       const extract: ContinuityMemoryServiceShape["extract"] = Effect.fn(
         "ContinuityMemoryService.extract",
       )(function* (input) {
@@ -1271,6 +1301,7 @@ export const makeLayer = (
 
       return ContinuityMemoryService.of({
         contextForTurn,
+        recallForRouting,
         remember,
         forget,
         listActive,
@@ -1296,6 +1327,10 @@ export const layerDisabled: Layer.Layer<ContinuityMemoryService> = Layer.succeed
         injectedIds: [],
         bytes: 0,
       };
+    }),
+    recallForRouting: Effect.fn("ContinuityMemoryService.recallForRoutingDisabled")(function* () {
+      yield* Effect.void;
+      return "";
     }),
     remember: Effect.fn("ContinuityMemoryService.rememberDisabled")(function* () {
       return yield* new ContinuityMemoryError({
