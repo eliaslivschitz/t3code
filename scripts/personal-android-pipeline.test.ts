@@ -392,6 +392,29 @@ it.live(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it("does not rebuild a SHA that was already attempted", async () => {
+  let started = 0;
+  const controller = new MainReleaseWatchController(
+    {
+      resolveMainSha: async () => SHA_2,
+      startBuild: () => {
+        started += 1;
+        return {
+          sha: SHA_2,
+          pid: 1,
+          done: Promise.resolve({ code: 0, signal: null }),
+          cancel: async () => undefined,
+        };
+      },
+    },
+    { debounceMs: 0, initialCompletedSha: SHA_1, initialAttemptedSha: SHA_2 },
+  );
+
+  await controller.initialize(0);
+  expect((await controller.tick(10_000)).action).toBe("idle");
+  expect(started).toBe(0);
+});
+
 it("cancels an in-flight build when main advances and restarts on the newest SHA", async () => {
   let currentSha = SHA_1;
   const events: Array<WatcherEvent> = [];

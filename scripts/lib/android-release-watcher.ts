@@ -119,6 +119,7 @@ export class MainReleaseWatchController {
   private readonly options: {
     readonly debounceMs: number;
     readonly initialCompletedSha?: string;
+    readonly initialAttemptedSha?: string;
     readonly buildOnStart?: boolean;
   };
   private lastCompletedSha: string | undefined;
@@ -135,12 +136,14 @@ export class MainReleaseWatchController {
     options: {
       readonly debounceMs: number;
       readonly initialCompletedSha?: string;
+      readonly initialAttemptedSha?: string;
       readonly buildOnStart?: boolean;
     },
   ) {
     this.runner = runner;
     this.options = options;
     this.lastCompletedSha = options.initialCompletedSha;
+    this.lastAttemptedSha = options.initialAttemptedSha;
   }
 
   getActiveSha(): string | undefined {
