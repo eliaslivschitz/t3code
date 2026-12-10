@@ -36,20 +36,21 @@ export function RouteTaskList({
     const destination = task.destination;
     switch (destination._tag) {
       case "here":
-        return gt`here`;
+        return gt`Stays here`;
       case "thread":
-        return gt`thread "${{ title: destination.title }}"`;
+        return gt`To "${{ title: destination.title }}"`;
       case "fork":
-        return gt`a fork of this thread`;
+        return gt`Fork of this thread`;
       case "new":
-        return gt`new thread in ${{ project: projectTitle(destination.projectId) }}`;
+        return gt`New thread in ${{ project: projectTitle(destination.projectId) }}`;
     }
   };
   return (
     <ul className="space-y-0.5">
       {tasks.map((task) => (
         <li key={task.id} className="truncate">
-          {task.title} <span className="text-muted-foreground">→ {where(task)}</span>
+          <span className="font-medium text-foreground">{where(task)}</span>
+          <span className="text-muted-foreground"> · {task.title}</span>
         </li>
       ))}
     </ul>

@@ -132,16 +132,16 @@ export function MagicRouteCard(props: {
     const destination = task.destination;
     switch (destination._tag) {
       case "here":
-        return gt`here`;
+        return gt`Stays here`;
       case "thread":
-        return gt`thread "${{ title: destination.title }}"`;
+        return gt`To "${{ title: destination.title }}"`;
       case "fork":
-        return gt`a fork of this thread`;
+        return gt`Fork of this thread`;
       case "new": {
         const project =
           projects.find((candidate) => candidate.id === destination.projectId)?.title ??
           destination.projectId;
-        return gt`new thread in ${{ project }}`;
+        return gt`New thread in ${{ project }}`;
       }
     }
   };
@@ -154,7 +154,8 @@ export function MagicRouteCard(props: {
       </Text>
       {props.tasks.map((task) => (
         <Text key={task.id} numberOfLines={1} className="text-2xs text-foreground-muted">
-          {task.title} → {where(task)}
+          <Text className="font-t3-medium text-foreground">{where(task)}</Text>
+          {` · ${task.title}`}
         </Text>
       ))}
       <View className="flex-row items-center gap-1.5">

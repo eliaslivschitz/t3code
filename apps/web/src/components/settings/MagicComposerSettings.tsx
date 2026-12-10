@@ -17,6 +17,7 @@ import { magicComposerEnvironment } from "../../state/magicComposer";
 import { RouteTaskList } from "../chat/ComposerMagicSplitBanner";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
 import { Textarea } from "../ui/textarea";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
@@ -93,13 +94,17 @@ function MagicComposerInstructionsField({
 
 function TryItSection({
   environmentId,
-  projectId,
+  projects,
+  defaultProjectId,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly projectId: ProjectId | undefined;
+  readonly projects: ReadonlyArray<{ readonly id: ProjectId; readonly title: string }>;
+  readonly defaultProjectId: ProjectId | undefined;
 }) {
   const gt = useGT();
   const [prompt, setPrompt] = useState("");
+  const [pickedProjectId, setPickedProjectId] = useState<ProjectId | null>(null);
+  const projectId = pickedProjectId ?? defaultProjectId;
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<MagicComposerAssessResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -141,9 +146,30 @@ function TryItSection({
           onChange={(event) => setPrompt(event.target.value)}
         />
         <div className="flex items-center justify-between gap-2">
-          <span className="text-2xs text-muted-foreground">
-            <T>This preview never creates a thread or sends a message.</T>
-          </span>
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="shrink-0 text-2xs text-muted-foreground">
+              <T>Written in</T>
+            </span>
+            <Select
+              value={projectId ?? ""}
+              onValueChange={(value) => {
+                if (value !== null) setPickedProjectId(value as ProjectId);
+              }}
+            >
+              <SelectTrigger aria-label={gt`Project the prompt is written in`} size="sm">
+                <SelectValue>
+                  {projects.find((project) => project.id === projectId)?.title}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                {projects.map((project) => (
+                  <SelectItem key={project.id} value={project.id}>
+                    {project.title}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          </div>
           <Button
             size="xs"
             disabled={!canAssess || running || prompt.trim().length === 0}
@@ -192,6 +218,7 @@ export function MagicComposerSettings() {
 
   const environmentId =
     environment?.connection.phase === "connected" ? environment.environmentId : null;
+  const environmentProjects = projects.filter((project) => project.environmentId === environmentId);
   const mc: MagicComposerSettingsData = settings.magicComposer ?? DEFAULT_MAGIC_COMPOSER_SETTINGS;
 
   const updateMc = (patch: Partial<MagicComposerSettingsData>) => {
@@ -358,9 +385,12 @@ export function MagicComposerSettings() {
       {environmentId !== null ? (
         <TryItSection
           environmentId={environmentId}
-          projectId={
-            mc.systemProjectIds[0] ??
-            projects.find((project) => project.environmentId === environmentId)?.id
+          projects={environmentProjects}
+          defaultProjectId={
+            (
+              environmentProjects.find((project) => !mc.systemProjectIds.includes(project.id)) ??
+              environmentProjects[0]
+            )?.id
           }
         />
       ) : null}

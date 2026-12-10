@@ -3349,7 +3349,11 @@ export default function ChatView(props: ChatViewProps) {
     projectId: activeProject?.id,
     isServerThread,
     isLocalDraftThread,
-    modelSelection: composerSelectedModelSelection,
+    readModelSelection: () =>
+      composerRef.current?.getSendContext().selectedModelSelection ??
+      composerSelectedModelSelection ??
+      activeThread?.modelSelection ??
+      null,
     runtimeMode,
     interactionMode: activeThread?.interactionMode ?? "default",
     setPromptText: (nextText) => {

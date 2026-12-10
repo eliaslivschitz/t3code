@@ -42,7 +42,8 @@ export function useMagicComposerGate(input: {
   readonly projectId: ProjectId | undefined;
   readonly isServerThread: boolean;
   readonly isLocalDraftThread: boolean;
-  readonly modelSelection: ModelSelection | null;
+  /** Read when a plan runs, so it uses what the composer would send with right now. */
+  readonly readModelSelection: () => ModelSelection | null;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
   readonly setPromptText: (text: string) => void;
@@ -86,14 +87,15 @@ export function useMagicComposerGate(input: {
 
   const applyRoute = (current: MagicComposerRouteProposal) => {
     clearAutoTimer();
-    if (routing || !input.modelSelection) return;
+    const modelSelection = input.readModelSelection();
+    if (routing || modelSelection === null) return;
     setRouting(true);
     void applyMagicRoutePlan({
       environmentId: input.environmentId,
       creationSource: "web",
       source: {
         threadId: input.threadId,
-        modelSelection: input.modelSelection,
+        modelSelection,
         runtimeMode: input.runtimeMode,
         interactionMode: input.interactionMode,
       },

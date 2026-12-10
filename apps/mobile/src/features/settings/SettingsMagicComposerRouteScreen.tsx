@@ -122,9 +122,12 @@ export function SettingsMagicComposerRouteScreen() {
   };
 
   const instructionsDirty = instructionsDraft !== mc.instructions;
-  const tryItProjectId =
-    mc.systemProjectIds[0] ??
-    projects.find((project) => project.environmentId === environmentId)?.id;
+  const environmentProjects = projects.filter((project) => project.environmentId === environmentId);
+  // Written from a working project, so system projects show up as places to send work.
+  const tryItProjectId = (
+    environmentProjects.find((project) => !mc.systemProjectIds.includes(project.id)) ??
+    environmentProjects[0]
+  )?.id;
 
   return (
     <SettingsScreen title={gt`Magic Composer`} menus={[environmentMenu]}>
