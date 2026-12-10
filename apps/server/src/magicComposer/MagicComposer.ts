@@ -105,6 +105,9 @@ function draftFillFor(
   return Object.keys(fill).length > 0 ? fill : undefined;
 }
 
+/** Guesses weaker than this are not worth a card; the plain send goes through. */
+const SUGGEST_FLOOR = 0.5;
+
 export class MagicComposer extends Context.Service<
   MagicComposer,
   {
@@ -302,7 +305,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
       routed.tasks.length === 1 &&
       routed.tasks[0]?.destination._tag === "new" &&
       routed.tasks[0].destination.projectId === currentProjectId;
-    if (staysHere || routed.confidence < mc.minConfidence) {
+    if (staysHere || routed.confidence < SUGGEST_FLOOR) {
       return sendResult(startedAt, nowMs, staysHere ? "stays_here" : "low_confidence", extra);
     }
     if (draftOnly) {

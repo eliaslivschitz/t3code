@@ -57,7 +57,6 @@ const AllowedEfforts = Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLen
 export const DEFAULT_MAGIC_COMPOSER_SETTINGS = {
   enabled: false,
   newThreadEnabled: false,
-  minConfidence: 0.7,
   autoConfidence: 0.85,
   instructions: "",
   projectInstructions: "",
@@ -70,8 +69,7 @@ export const DEFAULT_MAGIC_COMPOSER_SETTINGS = {
 const MagicComposerSettingsFields = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   newThreadEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  minConfidence: Confidence.pipe(Schema.withDecodingDefault(Effect.succeed(0.7))),
-  /** At or above this, a routing plan runs on its own behind an undo chip. */
+  /** At or above this, a routing plan runs on its own behind an undo chip; below it, you confirm. */
   autoConfidence: Confidence.pipe(Schema.withDecodingDefault(Effect.succeed(0.85))),
   instructions: Instructions.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   projectInstructions: Instructions.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
@@ -88,6 +86,7 @@ const MagicComposerSettingsInput = Schema.Struct({
   enabled: Schema.optional(Schema.Boolean),
   newThreadEnabled: Schema.optional(Schema.Boolean),
   splitMode: Schema.optional(Schema.String),
+  /** Retired: one threshold now decides between confirming and routing on its own. */
   minConfidence: Schema.optional(Schema.Finite),
   autoConfidence: Schema.optional(Schema.Finite),
   instructions: Schema.optional(Schema.String),
@@ -104,7 +103,7 @@ export const MagicComposerSettings = MagicComposerSettingsInput.pipe(
   Schema.decodeTo(
     MagicComposerSettingsFields,
     SchemaTransformation.transform({
-      decode: ({ splitMode, ...rest }) => ({
+      decode: ({ splitMode, minConfidence: _retired, ...rest }) => ({
         ...rest,
         ...(splitMode === "off" ? { enabled: false } : {}),
       }),
@@ -117,7 +116,6 @@ export type MagicComposerSettings = typeof MagicComposerSettings.Type;
 export const MagicComposerSettingsPatch = Schema.Struct({
   enabled: Schema.optionalKey(Schema.Boolean),
   newThreadEnabled: Schema.optionalKey(Schema.Boolean),
-  minConfidence: Schema.optionalKey(Confidence),
   autoConfidence: Schema.optionalKey(Confidence),
   instructions: Schema.optionalKey(Instructions),
   projectInstructions: Schema.optionalKey(Instructions),

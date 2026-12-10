@@ -149,8 +149,8 @@ export function SettingsMagicComposerRouteScreen() {
             onValueChange={(newThreadEnabled) => void saveMcPatch({ newThreadEnabled })}
           />
           <ListRow
-            label={gt`Minimum confidence`}
-            detail={`${Math.round(mc.minConfidence * 100)}%`}
+            label={gt`Run on its own above`}
+            detail={`${Math.round(mc.autoConfidence * 100)}%`}
             disabled={!canWriteSettings || saving}
             onPress={() => setConfidenceSheetOpen(true)}
           />
@@ -253,14 +253,14 @@ export function SettingsMagicComposerRouteScreen() {
       </ScrollView>
 
       {confidenceSheetOpen ? (
-        <Sheet title={gt`Minimum confidence`} onClose={() => setConfidenceSheetOpen(false)}>
+        <Sheet title={gt`Run on its own above`} onClose={() => setConfidenceSheetOpen(false)}>
           {CONFIDENCE_PERCENT_OPTIONS.map((pct) => (
             <ListChoiceRow
               key={pct}
               label={`${pct}%`}
-              selected={Math.round(mc.minConfidence * 100) === pct}
+              selected={Math.round(mc.autoConfidence * 100) === pct}
               onPress={() => {
-                void saveMcPatch({ minConfidence: pct / 100 });
+                void saveMcPatch({ autoConfidence: pct / 100 });
                 setConfidenceSheetOpen(false);
               }}
             />

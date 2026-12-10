@@ -683,14 +683,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("magic composer live fill project model draft pause")],
   },
   {
-    id: "magic-composer-min-confidence",
-    title: msg("Minimum confidence"),
-    to: "/settings/magic-composer",
-    scope: "environment",
-    environmentOnly: true,
-    searchTerms: [msg("magic composer threshold confidence decision engine")],
-  },
-  {
     id: "magic-composer-instructions",
     title: msg("Routing instructions"),
     to: "/settings/magic-composer",
@@ -704,7 +696,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/magic-composer",
     scope: "environment",
     environmentOnly: true,
-    searchTerms: [msg("magic composer auto confidence undo automatic route")],
+    searchTerms: [msg("magic composer threshold confidence undo automatic route decision engine")],
   },
   {
     id: "magic-composer-project-instructions",

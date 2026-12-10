@@ -130,7 +130,6 @@ function makeTestLayer(options: {
         magicComposer: {
           enabled: options.enabled ?? true,
           newThreadEnabled: true,
-          minConfidence: 0.7,
           autoConfidence: 0.85,
           systemProjectIds: [T3],
           modelRotation: ROTATION,

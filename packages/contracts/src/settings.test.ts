@@ -610,6 +610,11 @@ describe("Magic Composer server settings", () => {
       }).magicComposer.enabled,
     ).toBe(false);
 
+    // The retired suggest threshold in an older settings.json is dropped, not rejected.
+    expect(decodeServerSettings({ magicComposer: { minConfidence: 0.6 } }).magicComposer).toEqual(
+      DEFAULT_MAGIC_COMPOSER_SETTINGS,
+    );
+
     // Sparse settings after stripping defaults must encode cleanly when writing settings.json.
     expect(encodeUnknownServerSettings({ magicComposer: { enabled: true } })).toEqual({
       magicComposer: { enabled: true },
@@ -622,7 +627,7 @@ describe("Magic Composer server settings", () => {
           personalView: true,
         },
         magicComposer: {
-          minConfidence: 0.75,
+          autoConfidence: 0.9,
           instructions: "Ask before splitting UI work.",
         },
       }),
@@ -631,7 +636,7 @@ describe("Magic Composer server settings", () => {
         personalView: true,
       },
       magicComposer: {
-        minConfidence: 0.75,
+        autoConfidence: 0.9,
         instructions: "Ask before splitting UI work.",
       },
     });

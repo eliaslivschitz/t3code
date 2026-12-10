@@ -225,8 +225,6 @@ export function MagicComposerSettings() {
     updateSettings({ magicComposer: patch });
   };
 
-  const minPercent = Math.round(mc.minConfidence * 100);
-  const defaultMinPercent = Math.round(DEFAULT_MAGIC_COMPOSER_SETTINGS.minConfidence * 100);
   const autoPercent = Math.round(mc.autoConfidence * 100);
   const defaultAutoPercent = Math.round(DEFAULT_MAGIC_COMPOSER_SETTINGS.autoConfidence * 100);
 
@@ -266,46 +264,8 @@ export function MagicComposerSettings() {
         <SettingsRow
           serverScoped
           settingKeys={["magicComposer"]}
-          {...searchableSetting("magic-composer-min-confidence")}
-          description={gt`Only propose a split or draft fill when the Decision Engine meets this threshold (50–95%).`}
-          resetAction={
-            minPercent !== defaultMinPercent ? (
-              <SettingResetButton
-                ariaLabel={gt`Reset minimum confidence to default`}
-                onClick={() =>
-                  updateMc({ minConfidence: DEFAULT_MAGIC_COMPOSER_SETTINGS.minConfidence })
-                }
-              />
-            ) : null
-          }
-          control={
-            <NumberField
-              min={50}
-              max={95}
-              step={5}
-              format={NO_GROUPING}
-              value={minPercent}
-              onValueCommitted={(next) => {
-                if (typeof next !== "number" || !Number.isFinite(next)) return;
-                const clamped = Math.min(95, Math.max(50, Math.round(next))) / 100;
-                updateMc({ minConfidence: clamped });
-              }}
-            >
-              <NumberFieldGroup className="w-20">
-                <NumberFieldInput
-                  aria-label={gt`Minimum confidence (%)`}
-                  onKeyDown={commitNumberFieldOnEnter}
-                />
-              </NumberFieldGroup>
-            </NumberField>
-          }
-        />
-
-        <SettingsRow
-          serverScoped
-          settingKeys={["magicComposer"]}
           {...searchableSetting("magic-composer-auto-confidence")}
-          description={gt`At or above this confidence, routing runs on its own with a few seconds to undo. Below it, you confirm first.`}
+          description={gt`At or above this confidence, routing runs on its own with a few seconds to undo. Below it, you see a card and choose.`}
           resetAction={
             autoPercent !== defaultAutoPercent ? (
               <SettingResetButton
