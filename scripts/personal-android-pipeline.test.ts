@@ -25,7 +25,12 @@ import {
   type WatcherEvent,
 } from "./lib/android-release-watcher.ts";
 import { allocateAndroidVersionCode } from "./lib/android-version-allocator.ts";
-import { escalateReleaseFailure } from "./run-personal-android-release.ts";
+import {
+  escalateReleaseFailure,
+  linkInstalledModules,
+  readCommittedAndroidVersionFloor,
+  releaseFailureDisposition,
+} from "./run-personal-android-release.ts";
 
 const SHA_1 = "1".repeat(40);
 const SHA_2 = "2".repeat(40);
@@ -112,6 +117,14 @@ it.live(
       expect([p1.versionCode, p2.versionCode, p3.versionCode].sort((a, b) => a - b)).toEqual([
         24, 25, 26,
       ]);
+
+      const floored = yield* allocateAndroidVersionCode({
+        stateDir,
+        packageName: "com.t3tools.t3code",
+        sourceSha: "3".repeat(40),
+        floorVersionCode: 50,
+      });
+      expect(floored.versionCode).toBe(51);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
@@ -275,6 +288,108 @@ it.effect("escalates failures via webhook and always persists a local failure re
       stage: "build-apk:plus",
     });
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it("retries a build failure once, then repairs quietly or alerts the owner", () => {
+  expect(releaseFailureDisposition({ attempt: 1, stage: "build-apk:plus" })).toBe("retry-silently");
+  expect(releaseFailureDisposition({ attempt: 2, stage: "build-apk:lite" })).toBe("alert-owner");
+  expect(
+    releaseFailureDisposition({
+      attempt: 2,
+      stage: "build-apk:plus",
+      repairThreadId: "repair-thread",
+    }),
+  ).toBe("repair-quietly");
+  expect(releaseFailureDisposition({ attempt: 1, stage: "preflight" })).toBe("alert-owner");
+  expect(releaseFailureDisposition({ attempt: 1, stage: "planner" })).toBe("alert-owner");
+  expect(
+    releaseFailureDisposition({
+      attempt: 1,
+      stage: "planner",
+      repairThreadId: "  ",
+    }),
+  ).toBe("alert-owner");
+});
+
+it.effect("reads Plus and Lite version floors from app.config.ts", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const source = yield* fs.readFileString(
+      path.join(path.resolve(import.meta.dirname, ".."), "apps/mobile/app.config.ts"),
+    );
+    expect(readCommittedAndroidVersionFloor(source, "plus")).toBe(50);
+    expect(readCommittedAndroidVersionFloor(source, "lite")).toBe(32);
+    expect(readCommittedAndroidVersionFloor("versionCode: 1", "plus")).toBeUndefined();
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.live(
+  "asks a repair thread to fix a failure and does not alert the owner when that send works",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const stateDir = yield* fs.makeTempDirectoryScoped();
+      const tempDir = yield* fs.makeTempDirectoryScoped();
+      const logPath = path.join(tempDir, "mcp-log.jsonl");
+      const helperScript = path.join(tempDir, "fake-acp-mcp.mjs");
+      yield* fs.writeFileString(
+        helperScript,
+        [
+          'import * as fs from "node:fs";',
+          'const toolName = process.argv[2] ?? "";',
+          'const args = process.argv[3] ?? "";',
+          `fs.appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({ toolName, args }) + "\\n");`,
+          "process.stdout.write(JSON.stringify({ ok: true }));",
+        ].join("\n"),
+      );
+      const isWin = (yield* HostProcess.Platform) === "win32";
+      const nodeExecutable = yield* HostProcess.ExecutablePath;
+      const fakeCmd = path.join(tempDir, isWin ? "fake-acp-mcp.cmd" : "fake-acp-mcp.sh");
+      if (isWin) {
+        yield* fs.writeFileString(
+          fakeCmd,
+          `@echo off\r\n"${nodeExecutable}" "${helperScript}" %*\r\n`,
+        );
+      } else {
+        yield* fs.writeFileString(
+          fakeCmd,
+          `#!/bin/sh\nexec "${nodeExecutable}" "${helperScript}" "$@"\n`,
+        );
+        yield* Effect.promise(() =>
+          import("node:fs/promises").then((nodeFs) => nodeFs.chmod(fakeCmd, 0o755)),
+        );
+      }
+
+      const result = yield* escalateReleaseFailure({
+        stateDir,
+        payload: {
+          sourceSha: SHA_1,
+          stage: "build-apk:plus",
+          message: "gradlew exited with 1",
+        },
+        threadId: "owner-thread",
+        repairThreadId: "repair-thread",
+        notify: "repair",
+        mcpCallCommand: fakeCmd,
+      });
+
+      expect(result.channel).toBe("repair-thread");
+      const calls = (yield* fs.readFileString(logPath))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as { toolName: string; args: string });
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.toolName).toBe("t3_thread_send");
+      const sent = JSON.parse(calls[0]?.args ?? "{}") as {
+        threadId?: string;
+        message?: string;
+      };
+      expect(sent.threadId).toBe("repair-thread");
+      expect(sent.message).toContain("Do not message Elias when you fix this");
+      expect(sent.message).not.toContain("בניית האנדרואיד נכשלה");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it("cancels an in-flight build when main advances and restarts on the newest SHA", async () => {
@@ -578,4 +693,28 @@ it.effect(
       const afterConfirm = yield* getDeliveryQueueStatus(fallbackStateDir);
       expect(afterConfirm.items[0]!.state).toBe("installed");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.live("links installed node_modules into a detached build worktree", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const repoRoot = yield* fs.makeTempDirectoryScoped();
+    const worktreeDir = yield* fs.makeTempDirectoryScoped();
+    const source = path.join(repoRoot, "scripts", "node_modules");
+    yield* fs.makeDirectory(source, { recursive: true });
+    yield* fs.writeFileString(path.join(source, "marker.txt"), "ok");
+
+    yield* linkInstalledModules(repoRoot, worktreeDir);
+    const linked = yield* fs.readFileString(
+      path.join(worktreeDir, "scripts", "node_modules", "marker.txt"),
+    );
+    expect(linked).toBe("ok");
+
+    yield* linkInstalledModules(repoRoot, worktreeDir);
+    const again = yield* fs.readFileString(
+      path.join(worktreeDir, "scripts", "node_modules", "marker.txt"),
+    );
+    expect(again).toBe("ok");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

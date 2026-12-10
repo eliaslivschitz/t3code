@@ -44,6 +44,18 @@ if ($InstallScheduledTask) {
   exit 0
 }
 
+$drainLoopScript = Join-Path $PSScriptRoot "drain-android-release-loop.ps1"
+$drainCommand = Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" |
+  Where-Object { $_.CommandLine -like "*drain-android-release-loop.ps1*" }
+if (-not $drainCommand -and (Test-Path -LiteralPath $drainLoopScript)) {
+  $drainStart = New-Object System.Diagnostics.ProcessStartInfo
+  $drainStart.FileName = "powershell.exe"
+  $drainStart.Arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$drainLoopScript`""
+  $drainStart.UseShellExecute = $false
+  $drainStart.CreateNoWindow = $true
+  [void][System.Diagnostics.Process]::Start($drainStart)
+}
+
 Write-Host "Starting Android main release watcher for $repoRoot (poll=${PollMs}ms, debounce=${DebounceMs}ms)..."
 & $nodeCmd $watcherScript --repo-root $repoRoot --poll-ms $PollMs --debounce-ms $DebounceMs @(if ($StateDir) { "--state-dir", $StateDir }) @(if ($BuildOnStart) { "--build-on-start" }) @(if ($DryRun) { "--dry-run" })
 exit $LASTEXITCODE
