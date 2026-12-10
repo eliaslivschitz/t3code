@@ -1,3 +1,4 @@
+import * as NodeFS from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
@@ -718,7 +719,7 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.live("links installed node_modules into a detached build worktree", () =>
+it.live("copies installed modules into a detached build worktree", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -728,11 +729,56 @@ it.live("links installed node_modules into a detached build worktree", () =>
     yield* fs.makeDirectory(source, { recursive: true });
     yield* fs.writeFileString(path.join(source, "marker.txt"), "ok");
 
+    const packageDir = path.join(repoRoot, "packages", "contracts");
+    yield* fs.makeDirectory(packageDir, { recursive: true });
+    yield* fs.writeFileString(path.join(packageDir, "marker.txt"), "pkg");
+    const mobileScope = path.join(repoRoot, "apps", "mobile", "node_modules", "@t3tools");
+    yield* fs.makeDirectory(mobileScope, { recursive: true });
+    NodeFS.symlinkSync(packageDir, path.join(mobileScope, "contracts"), "junction");
+
+    const storeDir = path.join(
+      repoRoot,
+      "node_modules",
+      ".pnpm",
+      "effect",
+      "node_modules",
+      "effect",
+    );
+    yield* fs.makeDirectory(storeDir, { recursive: true });
+    NodeFS.symlinkSync(
+      storeDir,
+      path.join(repoRoot, "apps", "mobile", "node_modules", "effect"),
+      "junction",
+    );
+
     yield* linkInstalledModules(repoRoot, worktreeDir);
     const linked = yield* fs.readFileString(
       path.join(worktreeDir, "scripts", "node_modules", "marker.txt"),
     );
     expect(linked).toBe("ok");
+    expect(
+      NodeFS.lstatSync(path.join(worktreeDir, "apps", "mobile", "node_modules")).isSymbolicLink(),
+    ).toBe(false);
+
+    const copiedPackage = path.join(
+      worktreeDir,
+      "apps",
+      "mobile",
+      "node_modules",
+      "@t3tools",
+      "contracts",
+    );
+    expect(NodeFS.readlinkSync(copiedPackage).toLowerCase()).toBe(
+      path.join(worktreeDir, "packages", "contracts").toLowerCase(),
+    );
+    expect(
+      NodeFS.readlinkSync(
+        path.join(worktreeDir, "apps", "mobile", "node_modules", "effect"),
+      ).toLowerCase(),
+    ).toBe(storeDir.toLowerCase());
+    expect(NodeFS.readlinkSync(path.join(mobileScope, "contracts")).toLowerCase()).toBe(
+      packageDir.toLowerCase(),
+    );
 
     yield* linkInstalledModules(repoRoot, worktreeDir);
     const again = yield* fs.readFileString(

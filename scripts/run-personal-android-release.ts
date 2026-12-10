@@ -3,6 +3,7 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -92,29 +93,117 @@ export function defaultWorktreeRoot(): string {
 
 const INSTALLED_MODULE_DIRS = ["scripts", "apps/mobile"] as const;
 
+// A junction into the main checkout is the same directory. pnpm rewrites those
+// workspace links in place, so the main install starts pointing at the release tree.
+export const retargetInstalledPath = (
+  repoRoot: string,
+  worktreeDir: string,
+  linkTarget: string,
+): string => {
+  const root = NodePath.resolve(repoRoot);
+  const absolute = NodePath.resolve(linkTarget);
+  const relative = NodePath.relative(root, absolute);
+  if (relative.startsWith("..") || NodePath.isAbsolute(relative)) return absolute;
+  const storePrefix = `node_modules${NodePath.sep}`;
+  if (relative === "node_modules" || relative.toLowerCase().startsWith(storePrefix.toLowerCase())) {
+    return absolute;
+  }
+  return NodePath.join(worktreeDir, relative);
+};
+
+const rewriteCopiedModuleText = (repoRoot: string, worktreeDir: string, filePath: string) => {
+  const bytes = NodeFS.readFileSync(filePath);
+  if (bytes.includes(0)) return;
+  const text = bytes.toString("utf8");
+  const rootVariants = [
+    NodePath.resolve(repoRoot),
+    NodePath.resolve(repoRoot).replaceAll("\\", "/"),
+  ];
+  let next = text;
+  for (const root of rootVariants) {
+    const needle = root;
+    let cursor = 0;
+    let rebuilt = "";
+    const lower = next.toLowerCase();
+    const lowerNeedle = needle.toLowerCase();
+    while (cursor < next.length) {
+      const found = lower.indexOf(lowerNeedle, cursor);
+      if (found < 0) {
+        rebuilt += next.slice(cursor);
+        break;
+      }
+      rebuilt += next.slice(cursor, found);
+      const rest = next.slice(found + needle.length);
+      const keepsStore =
+        rest.startsWith("\\node_modules") ||
+        rest.startsWith("/node_modules") ||
+        rest.toLowerCase().startsWith("\\node_modules") ||
+        rest.toLowerCase().startsWith("/node_modules");
+      rebuilt += keepsStore ? next.slice(found, found + needle.length) : worktreeDir;
+      cursor = found + needle.length;
+    }
+    next = rebuilt;
+  }
+  if (next !== text) NodeFS.writeFileSync(filePath, next);
+};
+
+const copyInstalledEntry = (repoRoot: string, worktreeDir: string, from: string, to: string) => {
+  const stat = NodeFS.lstatSync(from);
+  if (stat.isSymbolicLink()) {
+    const link = NodeFS.readlinkSync(from);
+    const absolute = NodePath.isAbsolute(link)
+      ? link
+      : NodePath.resolve(NodePath.dirname(from), link);
+    const next = retargetInstalledPath(repoRoot, worktreeDir, absolute);
+    const followed = NodeFS.statSync(absolute);
+    NodeFS.symlinkSync(next, to, followed.isDirectory() ? "junction" : "file");
+    return;
+  }
+  if (stat.isDirectory()) {
+    NodeFS.mkdirSync(to, { recursive: true });
+    for (const name of NodeFS.readdirSync(from)) {
+      copyInstalledEntry(repoRoot, worktreeDir, NodePath.join(from, name), NodePath.join(to, name));
+    }
+    return;
+  }
+  NodeFS.copyFileSync(from, to);
+  rewriteCopiedModuleText(repoRoot, worktreeDir, to);
+};
+
+const materializeInstalledModules = (
+  repoRoot: string,
+  worktreeDir: string,
+  relativeDir: string,
+) => {
+  const source = NodePath.join(repoRoot, relativeDir, "node_modules");
+  const target = NodePath.join(worktreeDir, relativeDir, "node_modules");
+  if (!NodeFS.existsSync(source)) return;
+  if (NodeFS.existsSync(target)) {
+    if (!NodeFS.lstatSync(target).isSymbolicLink()) return;
+    NodeFS.unlinkSync(target);
+  }
+  NodeFS.mkdirSync(NodePath.dirname(target), { recursive: true });
+  copyInstalledEntry(repoRoot, worktreeDir, source, target);
+};
+
 export const linkInstalledModules = Effect.fn("linkInstalledModules")(function* (
   repoRoot: string,
   worktreeDir: string,
 ) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const linkType = HostProcess.Platform.defaultValue() === "win32" ? "junction" : "dir";
-  for (const relativeDir of INSTALLED_MODULE_DIRS) {
-    const source = path.join(repoRoot, relativeDir, "node_modules");
-    const target = path.join(worktreeDir, relativeDir, "node_modules");
-    if (!(yield* fs.exists(source)) || (yield* fs.exists(target))) continue;
-    yield* fs.makeDirectory(path.dirname(target), { recursive: true });
-    yield* Effect.try({
-      try: () => NodeFS.symlinkSync(source, target, linkType),
-      catch: (error) =>
-        new PipelineError({
-          stage: "worktree",
-          message: `Could not link ${relativeDir}/node_modules into the build worktree: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
-        }),
-    });
-  }
+  yield* Effect.try({
+    try: () => {
+      for (const relativeDir of INSTALLED_MODULE_DIRS) {
+        materializeInstalledModules(repoRoot, worktreeDir, relativeDir);
+      }
+    },
+    catch: (error) =>
+      new PipelineError({
+        stage: "worktree",
+        message: `Could not copy installed modules into the build worktree: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      }),
+  });
 });
 
 export function resolveVariantUpdateKeyPath(variant: PersonalAndroidVariant): string {
