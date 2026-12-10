@@ -15,9 +15,12 @@ import {
   buildWorkspaceAppMenuActions,
   isWorkspaceAppId,
   isWorkspaceRouteApp,
+  isWorkspaceSettingsApp,
   workspaceAppRoute,
+  workspaceAppSettingsPage,
 } from "../layout/workspace/workspace-apps-menu";
 import { nativeCamera } from "../camera/nativeCamera";
+import { openSettings } from "./settings-navigation";
 import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
@@ -216,6 +219,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const appsMenuActions = buildWorkspaceAppMenuActions({
     labels: {
       projects: gt`Projects`,
+      beads: gt`Beads`,
       usage: gt`Usage limits`,
       // desktop-only: the native camera module is Android-only; iOS has no T3Camera build yet.
       camera: Platform.OS === "android" && nativeCamera ? gt`Camera` : undefined,
@@ -252,7 +256,9 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
                     actions={appsMenuActions}
                     onPressAction={({ nativeEvent }) => {
                       if (!isWorkspaceAppId(nativeEvent.event)) return;
-                      if (isWorkspaceRouteApp(nativeEvent.event)) {
+                      if (isWorkspaceSettingsApp(nativeEvent.event)) {
+                        openSettings(navigation, workspaceAppSettingsPage(nativeEvent.event));
+                      } else if (isWorkspaceRouteApp(nativeEvent.event)) {
                         navigation.navigate(workspaceAppRoute(nativeEvent.event));
                       } else {
                         selectTab(nativeEvent.event);

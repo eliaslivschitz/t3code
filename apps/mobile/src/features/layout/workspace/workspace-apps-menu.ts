@@ -1,11 +1,17 @@
 import type { MenuAction } from "@react-native-menu/menu";
 
 import type { VerticalHinge } from "../../../lib/layout";
+import type { SettingsPageName } from "../../settings/settings-navigation";
 import type { WorkspaceTab } from "./workspace-tabs-state";
 
-export type WorkspaceAppId = "whatsapp" | "projects" | "camera" | "usage";
+export type WorkspaceAppId = "whatsapp" | "projects" | "camera" | "beads" | "usage";
 export type WorkspaceAppAnchorMode = "floating" | "bar" | "rail";
-export type WorkspaceAppIcon = "whatsapp" | "folder" | "camera" | "chart.bar.xaxis";
+export type WorkspaceAppIcon =
+  | "whatsapp"
+  | "folder"
+  | "camera"
+  | "circle.inset.filled"
+  | "chart.bar.xaxis";
 
 export interface WorkspaceAppsAnchorRect {
   readonly x: number;
@@ -35,7 +41,13 @@ const RAIL_BOTTOM_PADDING = 12;
 const RAIL_MENU_GAP = 8;
 
 export function isWorkspaceAppId(value: string): value is WorkspaceAppId {
-  return value === "whatsapp" || value === "projects" || value === "camera" || value === "usage";
+  return (
+    value === "whatsapp" ||
+    value === "projects" ||
+    value === "camera" ||
+    value === "beads" ||
+    value === "usage"
+  );
 }
 
 const WORKSPACE_APP_ROUTES = { projects: "ProjectDirectory", camera: "Camera" } as const;
@@ -49,9 +61,29 @@ export function workspaceAppRoute(app: keyof typeof WORKSPACE_APP_ROUTES) {
   return WORKSPACE_APP_ROUTES[app];
 }
 
+const WORKSPACE_APP_SETTINGS_PAGES = {
+  beads: "SettingsBeads",
+} as const satisfies Partial<Record<WorkspaceAppId, SettingsPageName>>;
+
+/** Apps that open a Settings page. */
+export function isWorkspaceSettingsApp(
+  app: WorkspaceAppId,
+): app is keyof typeof WORKSPACE_APP_SETTINGS_PAGES {
+  return app in WORKSPACE_APP_SETTINGS_PAGES;
+}
+
+export function workspaceAppSettingsPage(app: keyof typeof WORKSPACE_APP_SETTINGS_PAGES) {
+  return WORKSPACE_APP_SETTINGS_PAGES[app];
+}
+
 export function buildWorkspaceAppEntries(input: {
   /** `camera` is set only where the native camera is built in (Android). */
-  readonly labels: { readonly projects: string; readonly usage: string; readonly camera?: string };
+  readonly labels: {
+    readonly projects: string;
+    readonly beads: string;
+    readonly usage: string;
+    readonly camera?: string;
+  };
   readonly selectedTab: WorkspaceTab;
   readonly settingsOpen: boolean;
 }): readonly WorkspaceAppEntry[] {
@@ -79,6 +111,12 @@ export function buildWorkspaceAppEntries(input: {
         ]
       : []),
     {
+      id: "beads",
+      title: input.labels.beads,
+      icon: "circle.inset.filled",
+      selected: false,
+    },
+    {
       id: "usage",
       title: input.labels.usage,
       icon: "chart.bar.xaxis",
@@ -88,7 +126,12 @@ export function buildWorkspaceAppEntries(input: {
 }
 
 export function buildWorkspaceAppMenuActions(input: {
-  readonly labels: { readonly projects: string; readonly usage: string; readonly camera?: string };
+  readonly labels: {
+    readonly projects: string;
+    readonly beads: string;
+    readonly usage: string;
+    readonly camera?: string;
+  };
   readonly selectedTab: WorkspaceTab;
   readonly settingsOpen: boolean;
   readonly nativeIosMenu?: boolean;

@@ -51,7 +51,7 @@ function WorkspaceAppsMenuPortal(
   };
 
   const entries = buildWorkspaceAppEntries({
-    labels: { projects: gt`Projects`, usage: gt`Usage limits` },
+    labels: { projects: gt`Projects`, beads: gt`Beads`, usage: gt`Usage limits` },
     selectedTab: props.selectedTab,
     settingsOpen: props.settingsOpen,
   });

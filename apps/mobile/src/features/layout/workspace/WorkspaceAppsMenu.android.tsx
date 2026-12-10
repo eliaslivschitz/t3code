@@ -54,6 +54,7 @@ function WorkspaceAppsMenuPortal(
   const actions = buildWorkspaceAppMenuActions({
     labels: {
       projects: gt`Projects`,
+      beads: gt`Beads`,
       usage: gt`Usage limits`,
       camera: nativeCamera ? gt`Camera` : undefined,
     },
