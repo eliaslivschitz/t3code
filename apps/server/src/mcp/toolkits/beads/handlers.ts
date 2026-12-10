@@ -7,6 +7,7 @@ import {
 import * as Effect from "effect/Effect";
 
 import * as BeadsService from "../../../beads/BeadsService.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
 import { assertNotLinked } from "../../linkOrigin.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { assertLiveCaller, loadCaller } from "../../threadAccess.ts";
@@ -77,7 +78,62 @@ const issuePath = (id: string, suffix = "") => `/issues/${encodeURIComponent(id)
 const defined = <T extends Record<string, unknown>>(record: T) =>
   Object.fromEntries(Object.entries(record).filter(([, value]) => value !== undefined));
 
+const setupStatus = Effect.fn("BeadsToolkit.setupStatus")(function* () {
+  const beads = yield* BeadsService.BeadsService;
+  const { projectId } = yield* callerOf(false);
+  const { enabled, binary, projects } = yield* beads.status;
+  const project = projects.find((entry) => entry.projectId === projectId);
+  return {
+    enabled,
+    bd: { path: binary.path, version: binary.version },
+    dolt: yield* beads.dolt,
+    project:
+      project === undefined
+        ? null
+        : {
+            name: project.name,
+            state: project.state,
+            beadsDir: project.beadsDir,
+            error: project.error,
+          },
+  };
+});
+
+const setEnabled = Effect.fn("BeadsToolkit.setEnabled")(function* (enabled: boolean) {
+  const settings = yield* ServerSettings.ServerSettingsService;
+  yield* settings.updateSettings({ beads: { enabled } }).pipe(Effect.mapError(toFailure));
+});
+
+const initProject = Effect.fn("BeadsToolkit.initProject")(function* () {
+  const settings = yield* ServerSettings.ServerSettingsService;
+  const current = yield* settings.getSettings.pipe(Effect.mapError(toFailure));
+  if (!current.beads.enabled) {
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: 'Beads is off on this environment. Call beads_setup with action "enable" first.',
+    });
+  }
+  const { projectId } = yield* callerOf(false);
+  if (projectId === null) {
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: "This thread has no project, so there is nowhere to create a Beads database.",
+    });
+  }
+  const beads = yield* BeadsService.BeadsService;
+  yield* beads.initialize(projectId).pipe(Effect.mapError(toFailure));
+});
+
 export const layer = McpToolAccess.toLayer(BeadsToolkit, {
+  beads_setup: McpToolAccess.either(
+    ({ action }) => action === "status",
+    McpToolAccess.readsAsCaller(() => setupStatus()),
+    McpToolAccess.writesEnvironment(({ action }) =>
+      (action === "init" ? initProject() : setEnabled(action === "enable")).pipe(
+        Effect.andThen(setupStatus()),
+      ),
+    ),
+  ),
   beads_ready: McpToolAccess.readsAsCaller(({ scope, limit }) =>
     Effect.gen(function* () {
       const caller = yield* callerOf(false);

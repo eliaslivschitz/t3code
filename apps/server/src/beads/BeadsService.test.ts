@@ -101,11 +101,11 @@ function fakeBeads(
   const killWaiters: Array<{ readonly count: number; readonly resolve: () => void }> = [];
   const deps: BeadsRuntimeDeps = {
     resolveBinary: (explicitPath) => (explicitPath === "" ? "C:\\tools\\bd.exe" : explicitPath),
-    findDolt: () => options.dolt ?? true,
+    findDolt: () => ((options.dolt ?? true) ? "C:\\tools\\dolt.exe" : null),
     childPath: () => "C:\\tools",
     readMode: (root) => modes.get(root) ?? "none",
     freePort: async () => nextPort++,
-    spawn: (_binary, args, spawnOptions) => {
+    spawn: (binary, args, spawnOptions) => {
       const child = fakeChild();
       const port = args[0] === "serve" ? Number(args[2]?.split(":")[1]) : null;
       if (port !== null) byPort.set(port, spawnOptions.cwd);
@@ -116,7 +116,8 @@ function fakeBeads(
         child.exit(0);
       }
       if (args[0] === "version") {
-        child.stdout?.push("bd version 1.3.4 (abc)\n");
+        const tool = binary.endsWith("dolt.exe") ? "dolt version 1.9.0" : "bd version 1.3.4 (abc)";
+        child.stdout?.push(`${tool}\n`);
         child.exit(0);
       }
       if (args[0] === "dolt") child.exitNow(0);
@@ -285,6 +286,15 @@ it.effect("initializes nothing on its own; a project without .beads asks for Set
     });
     expect(fake.spawned.filter((entry) => entry.args[0] !== "version")).toEqual([]);
   }).pipe(Effect.provide(layerFor(fake.deps, { enabled: true })));
+});
+
+it.effect("reads dolt's path and version without starting a server", () => {
+  const fake = fakeBeads();
+  return Effect.gen(function* () {
+    const beads = yield* BeadsService;
+    expect(yield* beads.dolt).toEqual({ path: "C:\\tools\\dolt.exe", version: "1.9.0" });
+    expect(fake.spawned.map((entry) => entry.args)).toEqual([["version"]]);
+  }).pipe(Effect.provide(layerFor(fake.deps, { enabled: false })));
 });
 
 it.effect("refuses to create a database without dolt, which bd serve needs", () => {

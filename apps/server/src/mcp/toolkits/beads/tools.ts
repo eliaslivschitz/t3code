@@ -4,6 +4,7 @@ import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as BeadsService from "../../../beads/BeadsService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const shared = {
@@ -162,7 +163,22 @@ const BeadsCommentTool = Tool.make("beads_comment", {
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileBeadsOff);
 
+/** Listed while Beads is off, or nothing could turn it on. */
+const BeadsSetupTool = Tool.make("beads_setup", {
+  ...shared,
+  dependencies: [...shared.dependencies, ServerSettings.ServerSettingsService],
+  description:
+    "Set up Beads, the issue tracker for projects here. Use only when the user asks to set it up or turn it on or off. `status` reports and starts nothing; `enable`/`disable` switch it for every project. `init` creates this project's database: `bd init` adds a `.beads` folder to its repository and commits it, so only when the user asked for a database on this project.",
+  parameters: Schema.Struct({
+    action: Schema.Literals(["status", "enable", "disable", "init"]),
+  }),
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
 export const BeadsToolkit = Toolkit.make(
+  BeadsSetupTool,
   BeadsReadyTool,
   BeadsListTool,
   BeadsShowTool,

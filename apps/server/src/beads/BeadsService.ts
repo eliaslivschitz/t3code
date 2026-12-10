@@ -71,7 +71,7 @@ interface Serve {
 
 export interface BeadsRuntimeDeps {
   readonly resolveBinary: (explicitPath: string) => string | null;
-  readonly findDolt: (binary: string) => boolean;
+  readonly findDolt: (binary: string | null) => string | null;
   readonly childPath: (binary: string) => string;
   readonly readMode: (root: string) => BeadsMode;
   readonly freePort: () => Promise<number>;
@@ -253,6 +253,8 @@ export class BeadsService extends Context.Service<
   {
     /** This server's `bd`, and each project's Beads state. Starts nothing. */
     readonly status: Effect.Effect<BeadsStatus>;
+    /** The `dolt` that `bd` would run. */
+    readonly dolt: Effect.Effect<{ readonly path: string | null; readonly version: string | null }>;
     /** One project's database; starts its `bd serve` when it has one. */
     readonly projectStatus: (projectId: ProjectId) => Effect.Effect<BeadsProjectStatus>;
     /** Runs `bd init --server` in the project's root when it has no `.beads`, then starts it. */
@@ -502,17 +504,26 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
     return body;
   };
 
+  /** `bd version` and `dolt version` need no workspace. */
+  const versionOf = (binary: string, name: "bd" | "dolt") =>
+    Effect.promise(() =>
+      runBd(binary, process.cwd(), ["version"], 15_000)
+        .then(({ output }) => new RegExp(`${name} version (\\S+)`).exec(output)?.[1] ?? null)
+        .catch(() => null),
+    );
+
   const binaryOf = Effect.fn("BeadsService.binaryOf")(function* (settings: BeadsSettings) {
     const binary = deps.resolveBinary(settings.binaryPath);
     if (binary === null) return { path: null, version: null, doltFound: false };
-    const version = yield* Effect.promise(() =>
-      // `bd version` needs no workspace.
-      runBd(binary, process.cwd(), ["version"], 15_000)
-        .then(({ output }) => /bd version (\S+)/.exec(output)?.[1] ?? null)
-        .catch(() => null),
-    );
-    return { path: binary, version, doltFound: deps.findDolt(binary) };
+    const version = yield* versionOf(binary, "bd");
+    return { path: binary, version, doltFound: deps.findDolt(binary) !== null };
   });
+
+  const dolt = Effect.gen(function* () {
+    const settings = yield* readSettings;
+    const path = deps.findDolt(deps.resolveBinary(settings.binaryPath));
+    return { path, version: path === null ? null : yield* versionOf(path, "dolt") };
+  }).pipe(Effect.withSpan("BeadsService.dolt"));
 
   const summaryOf = (
     settings: BeadsSettings,
@@ -631,7 +642,7 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
     if (resolved.kind === "blocked") {
       const binary = deps.resolveBinary(settings.binaryPath);
       if (binary === null) return yield* new BeadsError({ message: "`bd` was not found." });
-      if (!deps.findDolt(binary)) {
+      if (deps.findDolt(binary) === null) {
         return yield* new BeadsError({
           message:
             "`bd serve` needs Dolt server mode, and `dolt` was not found. Install Dolt (docs.dolthub.com) or put `dolt` next to `bd`.",
@@ -710,7 +721,7 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
     }).pipe(Effect.timeout(Duration.seconds(20)), Effect.ignore),
   );
 
-  return BeadsService.of({ status, projectStatus, initialize, restart, request });
+  return BeadsService.of({ status, dolt, projectStatus, initialize, restart, request });
 });
 
 export const layer = Layer.effect(BeadsService, makeBeadsService());
