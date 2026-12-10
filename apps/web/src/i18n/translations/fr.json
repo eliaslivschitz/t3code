@@ -15910,6 +15910,8 @@
   "e54adfff78a85069": "Binary",
   "fd5b4099e084e133": "bd not found.",
   "6ed05746b7975011": [["path"], " · dolt not found"],
+  "6531b8741817a322": "Could not load Beads",
+  "ad53b731b2569481": "Loading Beads…",
   "1151eed26257dc24": "No projects on this environment yet.",
   "a0d75de85fd165b5": "Runs bd init in the project folder. bd adds a .beads folder and commits it to the repository.",
   "a9259586993dea80": "Creating…",

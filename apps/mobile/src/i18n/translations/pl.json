@@ -11137,6 +11137,8 @@
   "6ed05746b7975011": [["path"], " · dolt not found"],
   "56d3f4a265db57b9": "Refreshing…",
   "31fdc3a499d85f54": "Create database runs bd init in the project folder. bd adds a .beads folder and commits it to the repository.",
+  "6531b8741817a322": "Could not load Beads",
+  "ad53b731b2569481": "Loading Beads…",
   "1151eed26257dc24": "No projects on this environment yet.",
   "4ebc1bf1ffc9dfd2": "Create database",
   "9f7e11e10f43ec0f": "Restart",
