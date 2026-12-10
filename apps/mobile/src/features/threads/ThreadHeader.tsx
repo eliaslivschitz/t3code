@@ -1,6 +1,6 @@
 import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
-import { AuthOrchestrationOperateScope, EnvironmentId } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, EnvironmentId, type ProjectId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 
@@ -16,6 +16,7 @@ import {
   useAdaptiveWorkspaceLayout,
   useWorkspacePaneState,
 } from "../layout/adaptive-workspace-context";
+import { useThreadBeadsMenu } from "../beads/useThreadBeadsMenu";
 import type { ThreadInspectorMode } from "./thread-inspector-navigation";
 import {
   useWorkspaceBackAffordance,
@@ -31,6 +32,7 @@ export function ThreadHeader(props: {
   readonly title: string;
   readonly subtitle: string;
   readonly gitControls: ThreadGitControlsProps;
+  readonly projectId: ProjectId | null;
   readonly onReturnToThread?: () => void;
   readonly draft?: boolean;
   readonly hasThreadCwd: boolean;
@@ -49,6 +51,11 @@ export function ThreadHeader(props: {
   const environmentId = EnvironmentId.make(String(props.gitControls.environmentId));
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const beadsMenu = useThreadBeadsMenu({
+    environmentId,
+    projectId: props.projectId,
+    gitMenu,
+  });
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
   const actions: AppBarAction[] = props.hasThreadCwd
@@ -83,7 +90,8 @@ export function ThreadHeader(props: {
       },
     });
   }
-  const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);
+  const primaryMenu = beadsMenu ?? gitMenu;
+  const menus = [primaryMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);
 
   return (
     <AppBar

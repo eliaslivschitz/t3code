@@ -31,6 +31,7 @@ import {
   DecisionEngineSettings,
   DecisionEngineSettingsPatch,
 } from "./decisionEngine.ts";
+import { BeadsSettings, BeadsSettingsPatch, DEFAULT_BEADS_SETTINGS } from "./beads.ts";
 import { EnvironmentMachineKind, ThreadEnvMode, WorktreeSubmodules } from "./environment.ts";
 import { KeybindingShortcut } from "./keybindings.ts";
 import {
@@ -1494,6 +1495,7 @@ export const ServerSettings = Schema.Struct({
   decisionEngine: DecisionEngineSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_DECISION_ENGINE_SETTINGS)),
   ),
+  beads: BeadsSettings.pipe(Schema.withDecodingDefault(Effect.succeed(DEFAULT_BEADS_SETTINGS))),
   speechEngine: SpeechEngine.pipe(Schema.withDecodingDefault(Effect.succeed("builtin" as const))),
   hexLive: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   hexLanguage: HexLanguage.pipe(Schema.withDecodingDefault(Effect.succeed("auto" as const))),
@@ -2000,6 +2002,7 @@ export const ServerSettingsPatch = Schema.Struct({
     }),
   ),
   decisionEngine: Schema.optionalKey(DecisionEngineSettingsPatch),
+  beads: Schema.optionalKey(BeadsSettingsPatch),
   speechEngine: Schema.optionalKey(SpeechEngine),
   hexLive: Schema.optionalKey(Schema.Boolean),
   hexLanguage: Schema.optionalKey(HexLanguage),
@@ -2198,7 +2201,9 @@ export function requiredScopesForServerSettingsPatch(
       // A server is a command T3 runs for every agent, like a provider binary.
       key === "mcpServers" ||
       // Custom Hex executable path launches a local binary on the environment.
-      key === "hexPath"
+      key === "hexPath" ||
+      // So does the `bd` path; switching Beads on or off is a setting.
+      (key === "beads" && patch.beads?.binaryPath !== undefined)
     ) {
       changesProviders = true;
     } else {

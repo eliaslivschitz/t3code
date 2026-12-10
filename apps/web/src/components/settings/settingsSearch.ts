@@ -32,6 +32,7 @@ export type SettingsPath =
   | "/settings/snap-shot"
   | "/settings/providers"
   | "/settings/memory"
+  | "/settings/beads"
   | "/settings/mcp"
   | "/settings/threads"
   | "/settings/browser"
@@ -114,6 +115,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/snap-shot": msg("SnapShots"),
   "/settings/providers": msg("Providers"),
   "/settings/memory": msg("Memory"),
+  "/settings/beads": msg("Beads"),
   "/settings/mcp": msg("MCP servers"),
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
@@ -166,6 +168,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     paths: [
       "/settings/providers",
       "/settings/memory",
+      "/settings/beads",
       "/settings/mcp",
       "/settings/magic-composer",
       "/settings/decision-engine",
@@ -1689,6 +1692,30 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("continuity memory extraction model dedicated text generation")],
   },
   {
+    id: "beads-server",
+    title: msg("Beads"),
+    to: "/settings/beads",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: [msg("beads bd issues tracker ready work git button")],
+  },
+  {
+    id: "beads-health",
+    title: msg("Beads health"),
+    to: "/settings/beads",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: [msg("beads bd dolt version binary path health")],
+  },
+  {
+    id: "beads-projects",
+    title: msg("Beads projects"),
+    to: "/settings/beads",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: [msg("beads project database create init restart bd serve .beads folder")],
+  },
+  {
     id: "memory-engines",
     title: msg("Memory engines"),
     to: "/settings/memory",
@@ -1755,6 +1782,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/keybindings": null,
   "/settings/providers": null,
   "/settings/memory": "environment",
+  "/settings/beads": "environment",
   "/settings/mcp": null,
   "/settings/threads": null,
   "/settings/browser": null,

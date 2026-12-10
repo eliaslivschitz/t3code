@@ -27,7 +27,7 @@ import type {
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
-import { memo, useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import { memo, useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react";
 import { useDeadlinePassed } from "../hooks/useDeadline";
 import { useNowSecond } from "../hooks/useNowSecond";
 import { flushSync } from "react-dom";
@@ -159,6 +159,8 @@ export interface GitActionsBranchFollower {
 interface GitActionsViewProps {
   compact?: boolean;
   showActions?: boolean;
+  /** Takes the main button's place (Beads); the menu beside it keeps every Git action. */
+  primary?: ReactNode;
   showChanges?: boolean;
   onOpenChanges?: () => void;
   workspaceMutationId?: string | null;
@@ -1008,6 +1010,7 @@ function CheckoutGitActionsControl({
   showChanges = true,
   onOpenChanges,
   workspaceMutationId = null,
+  primary,
 }: GitActionsControlProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -1580,6 +1583,9 @@ function CheckoutGitActionsControl({
 
   return (
     <>
+      {showActions && !isRepo && primary ? (
+        <div className={cn("shrink-0", THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS)}>{primary}</div>
+      ) : null}
       {!showActions ? null : !isRepo ? (
         <ThreadDetailsControl
           size="xs"
@@ -1594,7 +1600,8 @@ function CheckoutGitActionsControl({
             {initAction.isPending ? <T>Initializing...</T> : <T>Initialize Git</T>}
           </span>
         </ThreadDetailsControl>
-      ) : quietEmptyDraft || (compact && !gitActionProgress && !visibleInlineSuccess) ? null : (
+      ) : quietEmptyDraft ||
+        (compact && !gitActionProgress && !visibleInlineSuccess && !primary) ? null : (
         <div
           role="group"
           aria-label={target ? gt`Git actions for ${{ name: target.name }}` : gt`Git actions`}
@@ -1623,6 +1630,8 @@ function CheckoutGitActionsControl({
             <ThreadDetailsControl part="primary" multiline disabled size="xs" variant="ghost">
               <GitActionSuccessButtonContent success={visibleInlineSuccess} />
             </ThreadDetailsControl>
+          ) : primary ? (
+            primary
           ) : quickActionDisabledReason ? (
             <Popover>
               <PopoverTrigger

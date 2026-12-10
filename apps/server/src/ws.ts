@@ -1,5 +1,6 @@
 import {
   AgentToolsListError,
+  BeadsError,
   McpServerOAuthError,
   PhoneBridgeError,
   GitCommandError,
@@ -15,6 +16,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import { listAgentTools } from "./mcp/resolveAgentTools.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as DecisionEngine from "./decisionEngine/DecisionEngine.ts";
+import * as BeadsService from "./beads/BeadsService.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
@@ -1705,6 +1707,13 @@ export const layerWsRpc = (
       const sourceControlDiscovery = yield* SourceControlDiscovery.SourceControlDiscovery;
       const secretCheck = yield* SecretCheck.SecretCheck;
       const decisionEngine = yield* DecisionEngine.DecisionEngine;
+      const beadsService = yield* Effect.serviceOption(BeadsService.BeadsService);
+      const withBeads = <A, E>(
+        use: (beads: BeadsService.BeadsService["Service"]) => Effect.Effect<A, E>,
+      ) =>
+        Option.isSome(beadsService)
+          ? use(beadsService.value)
+          : Effect.fail(new BeadsError({ message: "Beads is not available on this server." }));
       const otlpEndpointCheck = yield* OtlpEndpointCheck.OtlpEndpointCheck;
       const textGenerators = yield* TextGenerators.TextGenerators;
       const sourceControlRepositories =
@@ -3834,6 +3843,13 @@ export const layerWsRpc = (
           threadViewers.watchPreviewTheme(threadId, theme),
         [WS_METHODS.deviceConfigure]: (input) => deviceService.configure(input),
         [WS_METHODS.decisionEngineDecide]: (input) => decisionEngine.decide(input),
+        [WS_METHODS.beadsStatus]: () => withBeads((beads) => beads.status),
+        [WS_METHODS.beadsProjectStatus]: ({ projectId }) =>
+          withBeads((beads) => beads.projectStatus(projectId)),
+        [WS_METHODS.beadsInitialize]: ({ projectId }) =>
+          withBeads((beads) => beads.initialize(projectId)),
+        [WS_METHODS.beadsRestart]: ({ projectId }) =>
+          withBeads((beads) => beads.restart(projectId)),
         [WS_METHODS.deviceTestHost]: (input) => deviceService.testHost(input),
         [WS_METHODS.deviceEasAccount]: (input) => deviceService.easAccount(input),
         [WS_METHODS.deviceSimlockIdentity]: (input) => deviceService.simlockIdentity(input),

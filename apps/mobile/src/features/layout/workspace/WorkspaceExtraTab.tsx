@@ -3,6 +3,7 @@ import { useGT } from "gt-react-native";
 import { SettingsRow } from "../../settings/components/SettingsRow";
 import { SettingsScreen } from "../../settings/components/SettingsScreen";
 import { SettingsSection } from "../../settings/components/SettingsSection";
+import { openSettings } from "../../settings/settings-navigation";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import { type NavigationTab } from "./navigation-tab-order";
 import { NativeStackScreenOptions } from "../../../native/StackHeader";
@@ -42,6 +43,11 @@ function WorkspaceApps() {
           icon="folder"
           label={gt`Projects`}
           onPress={() => navigation.navigate("ProjectDirectory")}
+        />
+        <SettingsRow
+          icon="circle.inset.filled"
+          label={gt`Beads`}
+          onPress={() => openSettings(navigation, "SettingsBeads")}
         />
         <SettingsRow
           icon="chart.bar.xaxis"

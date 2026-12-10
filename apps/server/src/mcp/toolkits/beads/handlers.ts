@@ -1,0 +1,241 @@
+import {
+  BEADS_THREAD_KEY,
+  OrchestratorMcpFailure,
+  type ProjectId,
+  type ThreadId,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+
+import * as BeadsService from "../../../beads/BeadsService.ts";
+import { assertNotLinked } from "../../linkOrigin.ts";
+import * as McpToolAccess from "../../McpToolAccess.ts";
+import { assertLiveCaller, loadCaller } from "../../threadAccess.ts";
+import { BeadsToolkit } from "./tools.ts";
+
+type Scope = "project" | "thread";
+
+interface BeadsCaller {
+  readonly threadId: ThreadId | null;
+  readonly projectId: ProjectId | null;
+  /** Beads' audit actor and claim assignee. */
+  readonly actor: string;
+}
+
+const DEFAULT_LIMIT = 20;
+
+const toFailure = (error: { readonly message: string }) =>
+  new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message });
+
+const callerOf = Effect.fn("BeadsToolkit.caller")(function* (writes: boolean) {
+  const caller = yield* loadCaller();
+  if (writes) {
+    yield* assertLiveCaller(caller);
+    yield* assertNotLinked(caller, "change Beads issues");
+  }
+  const threadId = caller.caller?.id ?? caller.scope.thread?.threadId ?? null;
+  return {
+    threadId,
+    projectId: caller.caller?.projectId ?? null,
+    actor: threadId === null ? "t3" : `t3:${threadId}`,
+  } satisfies BeadsCaller;
+});
+
+/** The whole project database, or the beads this thread made; never another project's. */
+const scopeFilters = (caller: BeadsCaller, scope: Scope | undefined) => {
+  if ((scope ?? "project") === "project") return Effect.succeed<ReadonlyArray<string>>([]);
+  if (caller.threadId === null) {
+    return Effect.fail(
+      new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: 'This caller is not a thread. Use scope "project".',
+      }),
+    );
+  }
+  return Effect.succeed([`${BEADS_THREAD_KEY}=${caller.threadId}`]);
+};
+
+/** Each call goes to the caller's own project database. */
+const send = (caller: BeadsCaller, request: BeadsService.BeadsHttpRequest) => {
+  const { projectId } = caller;
+  if (projectId === null) {
+    return Effect.fail(
+      new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message:
+          "This thread has no project, so it has no Beads database. Beads databases belong to projects and are created in Settings → Beads.",
+      }),
+    );
+  }
+  return Effect.flatMap(BeadsService.BeadsService, (beads) =>
+    beads.request(projectId, request),
+  ).pipe(Effect.mapError(toFailure));
+};
+
+const issuePath = (id: string, suffix = "") => `/issues/${encodeURIComponent(id)}${suffix}`;
+
+/** Only the keys the agent passed, so a PATCH changes nothing else. */
+const defined = <T extends Record<string, unknown>>(record: T) =>
+  Object.fromEntries(Object.entries(record).filter(([, value]) => value !== undefined));
+
+export const layer = McpToolAccess.toLayer(BeadsToolkit, {
+  beads_ready: McpToolAccess.readsAsCaller(({ scope, limit }) =>
+    Effect.gen(function* () {
+      const caller = yield* callerOf(false);
+      return yield* send(caller, {
+        method: "GET",
+        path: "/ready",
+        query: {
+          metadata_field: yield* scopeFilters(caller, scope),
+          limit: limit ?? DEFAULT_LIMIT,
+          brief: true,
+          sort: "priority",
+        },
+      });
+    }),
+  ),
+  beads_list: McpToolAccess.readsAsCaller(({ scope, status, query, assignee, limit }) =>
+    Effect.gen(function* () {
+      const caller = yield* callerOf(false);
+      return yield* send(caller, {
+        method: "GET",
+        path: "/issues",
+        query: {
+          metadata_field: yield* scopeFilters(caller, scope),
+          status,
+          q: query,
+          assignee,
+          limit: limit ?? DEFAULT_LIMIT,
+          brief: true,
+        },
+      });
+    }),
+  ),
+  beads_show: McpToolAccess.readsAsCaller(({ id }) =>
+    Effect.gen(function* () {
+      const caller = yield* callerOf(false);
+      return yield* send(caller, {
+        method: "GET",
+        path: issuePath(id),
+        query: { include_comments: true, include_dependents: true, brief_deps: true },
+      });
+    }),
+  ),
+  beads_create: McpToolAccess.actsAsCaller(
+    ({ title, description, type, priority, labels, parentId, dependsOn }) =>
+      Effect.gen(function* () {
+        const caller = yield* callerOf(true);
+        return yield* send(caller, {
+          method: "POST",
+          path: "/issues",
+          body: defined({
+            actor: caller.actor,
+            title,
+            description,
+            // bd refuses a create without a type, and its own default priority is 0 (highest).
+            issue_type: type ?? "task",
+            priority: priority ?? 2,
+            labels,
+            parent_id: parentId,
+            dependencies: dependsOn?.map((id) => ({ depends_on_id: id, type: "blocks" })),
+            metadata: defined({ [BEADS_THREAD_KEY]: caller.threadId ?? undefined }),
+          }),
+        });
+      }),
+  ),
+  beads_claim: McpToolAccess.actsAsCaller(({ id }) =>
+    Effect.gen(function* () {
+      const caller = yield* callerOf(true);
+      return yield* send(caller, {
+        method: "POST",
+        path: issuePath(id, ":claim"),
+        body: { actor: caller.actor },
+      });
+    }),
+  ),
+  beads_update: McpToolAccess.actsAsCaller(
+    ({
+      id,
+      title,
+      description,
+      appendNotes,
+      status,
+      priority,
+      assignee,
+      addLabels,
+      removeLabels,
+    }) =>
+      Effect.gen(function* () {
+        const caller = yield* callerOf(true);
+        const patch = defined({
+          title,
+          description,
+          append_notes: appendNotes,
+          status,
+          priority,
+          assignee,
+          add_labels: addLabels,
+          remove_labels: removeLabels,
+        });
+        if (Object.keys(patch).length === 0) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "Pass at least one field to change.",
+          });
+        }
+        return yield* send(caller, {
+          method: "PATCH",
+          path: issuePath(id),
+          body: { actor: caller.actor, patch },
+        });
+      }),
+  ),
+  beads_close: McpToolAccess.actsAsCaller(({ id, reason }) =>
+    Effect.gen(function* () {
+      const caller = yield* callerOf(true);
+      return yield* send(caller, {
+        method: "POST",
+        path: issuePath(id, ":close"),
+        body: defined({ actor: caller.actor, reason }),
+      });
+    }),
+  ),
+  beads_reopen: McpToolAccess.actsAsCaller(({ id, reason }) =>
+    Effect.gen(function* () {
+      const caller = yield* callerOf(true);
+      return yield* send(caller, {
+        method: "POST",
+        path: issuePath(id, ":reopen"),
+        body: defined({ actor: caller.actor, reason }),
+      });
+    }),
+  ),
+  beads_dep: McpToolAccess.actsAsCaller(({ action, issueId, dependsOnId, type }) =>
+    Effect.gen(function* () {
+      const caller = yield* callerOf(true);
+      return yield* action === "add"
+        ? send(caller, {
+            method: "POST",
+            path: "/dependencies:add",
+            body: {
+              actor: caller.actor,
+              edges: [{ issue_id: issueId, depends_on_id: dependsOnId, type: type ?? "blocks" }],
+            },
+          })
+        : send(caller, {
+            method: "POST",
+            path: "/dependencies:remove",
+            body: { actor: caller.actor, issue_id: issueId, depends_on_id: dependsOnId },
+          });
+    }),
+  ),
+  beads_comment: McpToolAccess.actsAsCaller(({ id, text }) =>
+    Effect.gen(function* () {
+      const caller = yield* callerOf(true);
+      return yield* send(caller, {
+        method: "POST",
+        path: issuePath(id, "/comments"),
+        body: { author: caller.actor, text },
+      });
+    }),
+  ),
+});

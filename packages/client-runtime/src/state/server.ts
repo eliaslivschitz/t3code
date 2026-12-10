@@ -1647,6 +1647,30 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:mcp:memory-diagnostics",
       tag: WS_METHODS.memoryDiagnostics,
     }),
+    beadsStatus: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:beads:status",
+      tag: WS_METHODS.beadsStatus,
+    }),
+    beadsProjectStatus: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:beads:project-status",
+      tag: WS_METHODS.beadsProjectStatus,
+    }),
+    beadsInitialize: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:beads:initialize",
+      tag: WS_METHODS.beadsInitialize,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.projectId]),
+      },
+    }),
+    beadsRestart: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:beads:restart",
+      tag: WS_METHODS.beadsRestart,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.projectId]),
+      },
+    }),
     mcpOAuthStatus: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:mcp:oauth-status",
       tag: WS_METHODS.mcpOAuthStatus,

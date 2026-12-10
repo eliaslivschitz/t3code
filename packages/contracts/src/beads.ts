@@ -1,0 +1,96 @@
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+import { ProjectId } from "./baseSchemas.ts";
+
+export const BeadsSettings = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Empty finds `bd` on PATH. */
+  binaryPath: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+});
+export type BeadsSettings = typeof BeadsSettings.Type;
+
+export const DEFAULT_BEADS_SETTINGS: BeadsSettings = { enabled: false, binaryPath: "" };
+
+export const BeadsSettingsPatch = Schema.Struct({
+  enabled: Schema.optionalKey(Schema.Boolean),
+  binaryPath: Schema.optionalKey(Schema.String),
+});
+export type BeadsSettingsPatch = typeof BeadsSettingsPatch.Type;
+
+/**
+ * One project's Beads, worst first: off, no `bd`, no `.beads` in the project, a `.beads` that
+ * `bd serve` cannot open (embedded Dolt), then the state of the project's `bd serve`.
+ */
+export const BeadsState = Schema.Literals([
+  "off",
+  "no-binary",
+  "not-initialized",
+  "embedded",
+  "stopped",
+  "starting",
+  "running",
+  "failed",
+]);
+export type BeadsState = typeof BeadsState.Type;
+
+/** True once the project has a database, so Beads takes the thread's main control even while it is down. */
+export const beadsIsSetUp = (state: BeadsState): boolean =>
+  state !== "off" && state !== "no-binary" && state !== "not-initialized";
+
+export const BeadsIssueBrief = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  status: Schema.String,
+  priority: Schema.Number,
+  issueType: Schema.NullOr(Schema.String),
+  assignee: Schema.NullOr(Schema.String),
+});
+export type BeadsIssueBrief = typeof BeadsIssueBrief.Type;
+
+/** A project's Beads without starting anything, for Settings. */
+export const BeadsProjectSummary = Schema.Struct({
+  projectId: ProjectId,
+  name: Schema.String,
+  state: BeadsState,
+  error: Schema.NullOr(Schema.String),
+  /** The project's `.beads` folder, where `bd init` puts it. */
+  beadsDir: Schema.String,
+});
+export type BeadsProjectSummary = typeof BeadsProjectSummary.Type;
+
+export const BeadsStatus = Schema.Struct({
+  enabled: Schema.Boolean,
+  binary: Schema.Struct({
+    path: Schema.NullOr(Schema.String),
+    version: Schema.NullOr(Schema.String),
+    /** `bd serve` needs Dolt server mode, which needs `dolt`. */
+    doltFound: Schema.Boolean,
+  }),
+  projects: Schema.Array(BeadsProjectSummary),
+});
+export type BeadsStatus = typeof BeadsStatus.Type;
+
+/** One project's database: its state and, while running, its counts and ready beads. */
+export const BeadsProjectStatus = Schema.Struct({
+  projectId: ProjectId,
+  state: BeadsState,
+  error: Schema.NullOr(Schema.String),
+  /** Null when the project is unknown on this server. */
+  beadsDir: Schema.NullOr(Schema.String),
+  /** Set while running. */
+  counts: Schema.NullOr(Schema.Struct({ ready: Schema.Number, inProgress: Schema.Number })),
+  /** The first ready beads, highest priority first; empty unless running. */
+  ready: Schema.Array(BeadsIssueBrief),
+});
+export type BeadsProjectStatus = typeof BeadsProjectStatus.Type;
+
+export const BeadsProjectInput = Schema.Struct({ projectId: ProjectId });
+export type BeadsProjectInput = typeof BeadsProjectInput.Type;
+
+/** Issue metadata key that records the thread that created a bead. */
+export const BEADS_THREAD_KEY = "t3_thread";
+
+export class BeadsError extends Schema.TaggedError<BeadsError>()("BeadsError", {
+  message: Schema.String,
+}) {}

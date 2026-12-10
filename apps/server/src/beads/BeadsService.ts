@@ -1,0 +1,716 @@
+// @effect-diagnostics nodeBuiltinImport:off globalFetch:off globalFetchInEffect:off globalTimers:off globalTimersInEffect:off globalDate:off - supervises one `bd serve` child per project and calls its loopback HTTP API.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeNet from "node:net";
+import * as NodePath from "node:path";
+import {
+  BeadsError,
+  type BeadsIssueBrief,
+  type BeadsProjectStatus,
+  type BeadsProjectSummary,
+  type BeadsSettings,
+  type BeadsState,
+  type BeadsStatus,
+  type ProjectId,
+} from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
+import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import {
+  beadsChildPath,
+  type BeadsMode,
+  findDolt,
+  readBeadsMode,
+  resolveBeadsBinary,
+} from "./binary.ts";
+
+const START_TIMEOUT_MS = 30_000;
+const START_POLL_MS = 250;
+const REQUEST_TIMEOUT_MS = 30_000;
+const INIT_TIMEOUT_MS = 120_000;
+const DOLT_STOP_TIMEOUT_MS = 15_000;
+/** A failed start is retried on the next request after this long, not on every request. */
+const RETRY_AFTER_MS = 15_000;
+/** Each project's `bd serve` and Dolt server stop after this long without a call. */
+export const IDLE_STOP_MS = 10 * 60_000;
+export const IDLE_SWEEP_INTERVAL = Duration.minutes(1);
+const READY_PREVIEW_LIMIT = 8;
+const IN_PROGRESS_COUNT_LIMIT = 100;
+
+export type BeadsQueryValue = string | number | boolean | ReadonlyArray<string> | undefined;
+
+export interface BeadsHttpRequest {
+  readonly method: "GET" | "POST" | "PATCH";
+  /** Under `/v0/beads`, e.g. `/issues/proj-1:claim`. */
+  readonly path: string;
+  readonly query?: Readonly<Record<string, BeadsQueryValue>>;
+  readonly body?: unknown;
+}
+
+type ServeState = "starting" | "running" | "failed" | "stopped";
+
+interface Serve {
+  readonly root: string;
+  readonly binary: string;
+  url: string | null;
+  child: NodeChildProcess.ChildProcess | null;
+  up: Promise<void>;
+  state: ServeState;
+  error: string | null;
+  endedAt: number | null;
+  usedAt: number;
+}
+
+export interface BeadsRuntimeDeps {
+  readonly resolveBinary: (explicitPath: string) => string | null;
+  readonly findDolt: (binary: string) => boolean;
+  readonly childPath: (binary: string) => string;
+  readonly readMode: (root: string) => BeadsMode;
+  readonly freePort: () => Promise<number>;
+  readonly spawn: (
+    command: string,
+    args: ReadonlyArray<string>,
+    options: { readonly cwd: string; readonly pathEnv: string },
+  ) => NodeChildProcess.ChildProcess;
+  /** Ends `bd serve` and the proxy child it starts. */
+  readonly killTree: (child: NodeChildProcess.ChildProcess) => Promise<void>;
+  readonly fetch: typeof globalThis.fetch;
+  readonly now: () => number;
+  readonly wait: (ms: number) => Promise<void>;
+}
+
+/**
+ * `bd` finds its database from its working directory, like `git`. A `BEADS_DIR` inherited from
+ * the user's shell would send every project to that one database, so it never reaches `bd`.
+ */
+export const beadsChildEnv = (
+  base: NodeJS.ProcessEnv,
+  pathEnv: string,
+): Record<string, string | undefined> => {
+  const env: Record<string, string | undefined> = {};
+  for (const [key, value] of Object.entries(base)) {
+    const upper = key.toUpperCase();
+    if (upper === "BEADS_DIR" || upper === "BEADS_DB" || upper === "PATH") continue;
+    env[key] = value;
+  }
+  return { ...env, PATH: pathEnv, BD_NON_INTERACTIVE: "1", NO_COLOR: "1" };
+};
+
+/** Windows paths differ in case and slash style for the same folder. */
+const rootKey = (root: string, platform: NodeJS.Platform) =>
+  platform === "win32"
+    ? NodePath.win32.resolve(root).toLowerCase()
+    : NodePath.posix.resolve(root).replace(/\/+$/, "") || "/";
+
+const freePort = () =>
+  new Promise<number>((resolve, reject) => {
+    const server = NodeNet.createServer();
+    server.unref();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const port = typeof address === "object" && address !== null ? address.port : 0;
+      server.close(() => (port > 0 ? resolve(port) : reject(new Error("No free port."))));
+    });
+  });
+
+const exitOf = (child: NodeChildProcess.ChildProcess) =>
+  new Promise<number | null>((resolve, reject) => {
+    if (child.exitCode !== null) return resolve(child.exitCode);
+    child.on("error", reject);
+    child.on("exit", (code) => resolve(code));
+  });
+
+const makeDefaultDeps = (platform: NodeJS.Platform): BeadsRuntimeDeps => {
+  const env = () => ({ platform, pathEnv: process.env.PATH ?? process.env.Path ?? "" });
+  return {
+    resolveBinary: (explicitPath) => resolveBeadsBinary(explicitPath, env()),
+    findDolt: (binary) => findDolt(binary, env()),
+    childPath: (binary) => beadsChildPath(binary, env()),
+    readMode: readBeadsMode,
+    freePort,
+    spawn: (command, args, options) =>
+      NodeChildProcess.spawn(command, [...args], {
+        cwd: options.cwd,
+        env: beadsChildEnv(process.env, options.pathEnv),
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+        // `bd.cmd` (the npm shim) only runs through a shell on Windows.
+        shell: platform === "win32" && command.toLowerCase().endsWith(".cmd"),
+      }),
+    killTree: async (child) => {
+      if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+      if (platform !== "win32") {
+        // bd serve shuts down gracefully, with its proxy child, on SIGTERM.
+        child.kill("SIGTERM");
+        return;
+      }
+      const code = await exitOf(
+        NodeChildProcess.spawn(
+          windowsSystem32Path(process.env, "taskkill.exe"),
+          ["/pid", String(child.pid), "/T", "/F"],
+          { stdio: "ignore", windowsHide: true },
+        ),
+      ).catch(() => null);
+      if (code !== 0) child.kill();
+    },
+    fetch: globalThis.fetch,
+    now: () => Date.now(),
+    wait: (ms) =>
+      new Promise((resolve) => {
+        const timer = setTimeout(resolve, ms);
+        timer.unref?.();
+      }),
+  };
+};
+
+const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** The first lines of `bd` output that say what went wrong, without its usage text. */
+const summarizeOutput = (text: string) =>
+  text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== "" && !line.startsWith("-"))
+    .filter((line) => !/^(Usage:|Flags:|Global Flags:|bd \w+ \[flags\])/.test(line))
+    .slice(0, 2)
+    .join(" ")
+    .slice(0, 400);
+
+const asRecord = (value: unknown): Record<string, unknown> | null =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+
+/** Problem+json from `bd serve`, read as one line for an agent or the screen. */
+const problemMessage = (status: number, body: unknown): string => {
+  const record = asRecord(body);
+  if (record === null) return `Beads answered HTTP ${status}.`;
+  const title = typeof record.title === "string" ? record.title : `HTTP ${status}`;
+  const detail = typeof record.detail === "string" ? record.detail : "";
+  const param = typeof record.param === "string" ? ` (${record.param})` : "";
+  return detail === "" ? `${title}${param}` : `${title}: ${detail}${param}`;
+};
+
+const buildUrl = (base: string, request: BeadsHttpRequest) => {
+  const url = new URL(`/v0/beads${request.path}`, base);
+  for (const [key, value] of Object.entries(request.query ?? {})) {
+    if (value === undefined) continue;
+    if (Array.isArray(value)) {
+      for (const item of value) url.searchParams.append(key, item);
+    } else {
+      url.searchParams.set(key, String(value));
+    }
+  }
+  return url;
+};
+
+const toBrief = (item: unknown): BeadsIssueBrief | null => {
+  const record = asRecord(item);
+  if (record === null || typeof record.id !== "string" || typeof record.title !== "string") {
+    return null;
+  }
+  return {
+    id: record.id,
+    title: record.title,
+    status: typeof record.status === "string" ? record.status : "open",
+    priority: typeof record.priority === "number" ? record.priority : 2,
+    issueType: typeof record.issue_type === "string" ? record.issue_type : null,
+    assignee: typeof record.assignee === "string" ? record.assignee : null,
+  };
+};
+
+const itemsOf = (page: unknown): ReadonlyArray<unknown> => {
+  const items = asRecord(page)?.items;
+  return Array.isArray(items) ? items : [];
+};
+
+const isBeadsError = Schema.is(BeadsError);
+
+interface Project {
+  readonly projectId: ProjectId;
+  readonly name: string;
+  readonly root: string;
+  readonly beadsDir: string;
+}
+
+const notInitializedMessage = (project: Project) =>
+  `Project "${project.name}" has no Beads database yet. Create it in Settings → Beads.`;
+
+const embeddedMessage = (project: Project) =>
+  `The Beads database in ${project.beadsDir} uses embedded Dolt, and bd serve needs Dolt server mode. Re-create it with \`bd init --server\` to use it from T3.`;
+
+export class BeadsService extends Context.Service<
+  BeadsService,
+  {
+    /** This server's `bd`, and each project's Beads state. Starts nothing. */
+    readonly status: Effect.Effect<BeadsStatus>;
+    /** One project's database; starts its `bd serve` when it has one. */
+    readonly projectStatus: (projectId: ProjectId) => Effect.Effect<BeadsProjectStatus>;
+    /** Runs `bd init --server` in the project's root when it has no `.beads`, then starts it. */
+    readonly initialize: (projectId: ProjectId) => Effect.Effect<BeadsProjectStatus, BeadsError>;
+    readonly restart: (projectId: ProjectId) => Effect.Effect<BeadsProjectStatus>;
+    /** One call to the project's `bd serve`, started on demand. */
+    readonly request: (
+      projectId: ProjectId,
+      request: BeadsHttpRequest,
+    ) => Effect.Effect<unknown, BeadsError>;
+  }
+>()("t3/beads/BeadsService") {}
+
+export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
+  customDeps?: BeadsRuntimeDeps,
+) {
+  const platform = yield* HostProcess.Platform;
+  const deps = customDeps ?? makeDefaultDeps(platform);
+  const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const projects = yield* ProjectStore.ProjectStoreV2;
+  /** Keyed by `rootKey`, one per project in use. */
+  const serves = new Map<string, Serve>();
+  /** Keyed by `rootKey`: a root's teardown still in flight. Its next start waits for it. */
+  const stopping = new Map<string, Promise<void>>();
+  let closing = false;
+
+  const toProject = (row: ProjectStore.ProjectRow): Project => ({
+    projectId: row.projectId,
+    name: row.title,
+    root: row.workspaceRoot,
+    beadsDir: NodePath.join(row.workspaceRoot, ".beads"),
+  });
+
+  /** A thread in a worktree still names its project, so it lands on the project root's database. */
+  const findProject = (projectId: ProjectId) =>
+    projects.get(projectId).pipe(
+      Effect.map(Option.map(toProject)),
+      Effect.orElseSucceed(() => Option.none<Project>()),
+    );
+
+  const isAlive = (child: NodeChildProcess.ChildProcess | null) =>
+    child !== null && child.exitCode === null && child.signalCode === null;
+
+  const runBd = async (
+    binary: string,
+    root: string,
+    args: ReadonlyArray<string>,
+    timeoutMs: number,
+  ) => {
+    let output = "";
+    const child = deps.spawn(binary, args, { cwd: root, pathEnv: deps.childPath(binary) });
+    const collect = (chunk: Buffer | string) => {
+      output = (output + chunk.toString()).slice(-4_000);
+    };
+    child.stdout?.on("data", collect);
+    child.stderr?.on("data", collect);
+    const timer = setTimeout(() => child.kill(), timeoutMs);
+    timer.unref?.();
+    const code = await exitOf(child).finally(() => clearTimeout(timer));
+    return { code, output };
+  };
+
+  /** Takes the serve out of the map at once; the processes end in the background. */
+  const stopServe = (serve: Serve): Promise<void> => {
+    const key = rootKey(serve.root, platform);
+    if (serves.get(key) === serve) serves.delete(key);
+    serve.state = "stopped";
+    const done = (stopping.get(key) ?? Promise.resolve())
+      .then(async () => {
+        // bd leaves a server-mode database's `dolt sql-server` running after bd serve exits.
+        await runBd(serve.binary, serve.root, ["dolt", "stop"], DOLT_STOP_TIMEOUT_MS).catch(
+          () => undefined,
+        );
+        if (isAlive(serve.child) && serve.child !== null) await deps.killTree(serve.child);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (stopping.get(key) === done) stopping.delete(key);
+      });
+    stopping.set(key, done);
+    return done;
+  };
+
+  /** Turning Beads off or pointing at another `bd` ends every server it started. */
+  const reconcile = (settings: BeadsSettings) => {
+    if (serves.size === 0) return;
+    const binary = settings.enabled ? deps.resolveBinary(settings.binaryPath) : null;
+    for (const serve of serves.values()) {
+      if (serve.binary !== binary) void stopServe(serve);
+    }
+  };
+
+  const readSettings: Effect.Effect<BeadsSettings> = serverSettings.getSettings.pipe(
+    Effect.map((settings) => settings.beads),
+    Effect.orElseSucceed(() => ({ enabled: false, binaryPath: "" })),
+    Effect.tap((settings) => Effect.sync(() => reconcile(settings))),
+  );
+
+  const stopAll = () => Promise.all([...serves.values()].map(stopServe)).then(() => undefined);
+
+  const start = (binary: string, root: string): Serve => {
+    let output = "";
+    const next: Serve = {
+      root,
+      binary,
+      url: null,
+      child: null,
+      up: Promise.resolve(),
+      state: "starting",
+      error: null,
+      endedAt: null,
+      usedAt: deps.now(),
+    };
+    // A function, so the loop rereads what `stopServe` and the exit handler set meanwhile.
+    const ended = () => closing || next.state === "stopped";
+    const launch = async () => {
+      // A `bd serve` started while this root's last one and its Dolt server are still being
+      // stopped loses its database connection and exits.
+      await stopping.get(rootKey(root, platform));
+      const startedAt = deps.now();
+      const port = await deps.freePort();
+      if (ended()) throw new Error("Beads stopped.");
+      const url = `http://127.0.0.1:${port}`;
+      const child = deps.spawn(binary, ["serve", "--addr", `127.0.0.1:${port}`], {
+        cwd: root,
+        pathEnv: deps.childPath(binary),
+      });
+      next.url = url;
+      next.child = child;
+      const collect = (chunk: Buffer | string) => {
+        output = (output + chunk.toString()).slice(-4_000);
+      };
+      child.stdout?.on("data", collect);
+      child.stderr?.on("data", collect);
+      child.on("error", (error) => {
+        output = `${output}\n${error.message}`;
+      });
+      child.on("exit", (code) => {
+        next.endedAt = deps.now();
+        if (next.state === "stopped") return;
+        next.state = "failed";
+        next.error =
+          summarizeOutput(output) || `bd serve exited${code === null ? "" : ` with code ${code}`}.`;
+      });
+      while (deps.now() - startedAt < START_TIMEOUT_MS) {
+        if (ended()) throw new Error("Beads stopped.");
+        if (!isAlive(child) || next.endedAt !== null) {
+          throw new Error(next.error ?? (summarizeOutput(output) || "bd serve exited."));
+        }
+        try {
+          // 503 until the database answers; /healthz is up before that.
+          const response = await deps.fetch(`${url}/v0/beads/ready:count`, {
+            signal: AbortSignal.timeout(2_000),
+          });
+          if (response.ok) {
+            next.state = "running";
+            next.error = null;
+            return;
+          }
+        } catch {
+          // Not listening yet.
+        }
+        await deps.wait(START_POLL_MS);
+      }
+      throw new Error("bd serve did not become ready in time.");
+    };
+    next.up = launch().catch((error: unknown) => {
+      if (next.state !== "stopped") {
+        next.state = "failed";
+        next.error = next.error ?? errorMessage(error);
+        next.endedAt = next.endedAt ?? deps.now();
+        if (isAlive(next.child) && next.child !== null) void deps.killTree(next.child);
+      }
+      throw error;
+    });
+    next.up.catch(() => {});
+    serves.set(rootKey(root, platform), next);
+    return next;
+  };
+
+  type Resolved =
+    | { readonly kind: "blocked"; readonly state: BeadsState; readonly error: string | null }
+    | { readonly kind: "ready"; readonly binary: string };
+
+  /** `known` is a binary already resolved for these settings, so a list resolves it once. */
+  const resolve = (settings: BeadsSettings, project: Project, known?: string | null): Resolved => {
+    if (!settings.enabled) return { kind: "blocked", state: "off", error: null };
+    const binary = known === undefined ? deps.resolveBinary(settings.binaryPath) : known;
+    if (binary === null) {
+      return {
+        kind: "blocked",
+        state: "no-binary",
+        error:
+          settings.binaryPath.trim() === ""
+            ? "`bd` was not found on PATH. Install Beads or set its path in Settings → Beads."
+            : "No `bd` executable was found at the configured path.",
+      };
+    }
+    const mode = deps.readMode(project.root);
+    if (mode === "none") return { kind: "blocked", state: "not-initialized", error: null };
+    if (mode === "embedded") {
+      return { kind: "blocked", state: "embedded", error: embeddedMessage(project) };
+    }
+    return { kind: "ready", binary };
+  };
+
+  const serveOf = (project: Project) => serves.get(rootKey(project.root, platform)) ?? null;
+
+  const ensure = (binary: string, project: Project): Serve => {
+    const current = serveOf(project);
+    if (current !== null) {
+      const keep =
+        current.binary === binary &&
+        ((current.state === "running" && isAlive(current.child)) ||
+          current.state === "starting" ||
+          (current.state === "failed" && deps.now() - (current.endedAt ?? 0) < RETRY_AFTER_MS));
+      if (keep) {
+        current.usedAt = deps.now();
+        return current;
+      }
+      void stopServe(current);
+    }
+    return start(binary, project.root);
+  };
+
+  const call = async (target: Serve, request: BeadsHttpRequest): Promise<unknown> => {
+    await target.up;
+    // `up` stays resolved after the child dies; its state says whether it still answers.
+    if (target.state !== "running" || target.url === null) {
+      throw new Error(target.error ?? "bd serve is not running.");
+    }
+    target.usedAt = deps.now();
+    const response = await deps.fetch(buildUrl(target.url, request), {
+      method: request.method,
+      headers: request.body === undefined ? {} : { "content-type": "application/json" },
+      ...(request.body === undefined ? {} : { body: JSON.stringify(request.body) }),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    const text = await response.text();
+    let body: unknown = text;
+    try {
+      body = text === "" ? null : JSON.parse(text);
+    } catch {
+      // Not JSON; keep the text.
+    }
+    if (!response.ok) throw new BeadsError({ message: problemMessage(response.status, body) });
+    return body;
+  };
+
+  const binaryOf = Effect.fn("BeadsService.binaryOf")(function* (settings: BeadsSettings) {
+    const binary = deps.resolveBinary(settings.binaryPath);
+    if (binary === null) return { path: null, version: null, doltFound: false };
+    const version = yield* Effect.promise(() =>
+      // `bd version` needs no workspace.
+      runBd(binary, process.cwd(), ["version"], 15_000)
+        .then(({ output }) => /bd version (\S+)/.exec(output)?.[1] ?? null)
+        .catch(() => null),
+    );
+    return { path: binary, version, doltFound: deps.findDolt(binary) };
+  });
+
+  const summaryOf = (
+    settings: BeadsSettings,
+    project: Project,
+    binary: string | null,
+  ): BeadsProjectSummary => {
+    const resolved = resolve(settings, project, binary);
+    const current = serveOf(project);
+    return {
+      projectId: project.projectId,
+      name: project.name,
+      beadsDir: project.beadsDir,
+      state: resolved.kind === "blocked" ? resolved.state : (current?.state ?? "stopped"),
+      error: resolved.kind === "blocked" ? resolved.error : (current?.error ?? null),
+    };
+  };
+
+  const status = Effect.gen(function* () {
+    const settings = yield* readSettings;
+    const binary = yield* binaryOf(settings);
+    const rows = yield* projects.list().pipe(Effect.orElseSucceed(() => []));
+    return {
+      enabled: settings.enabled,
+      binary,
+      projects: rows
+        .filter((row) => row.archivedAt === null && row.deletedAt === null)
+        .map((row) => summaryOf(settings, toProject(row), binary.path)),
+    } satisfies BeadsStatus;
+  }).pipe(Effect.withSpan("BeadsService.status"));
+
+  const unknownProject = (projectId: ProjectId): BeadsProjectStatus => ({
+    projectId,
+    state: "not-initialized",
+    error: "This project is not on this server.",
+    beadsDir: null,
+    counts: null,
+    ready: [],
+  });
+
+  const projectStatus = Effect.fn("BeadsService.projectStatus")(function* (projectId: ProjectId) {
+    const found = yield* findProject(projectId);
+    if (Option.isNone(found)) return unknownProject(projectId);
+    const project = found.value;
+    const settings = yield* readSettings;
+    const resolved = resolve(settings, project);
+    const base = { projectId, beadsDir: project.beadsDir, counts: null, ready: [] };
+    if (resolved.kind === "blocked") {
+      return { ...base, state: resolved.state, error: resolved.error };
+    }
+    const target = ensure(resolved.binary, project);
+    return yield* Effect.promise(async (): Promise<BeadsProjectStatus> => {
+      try {
+        await target.up;
+        const [readyCount, readyPage, inProgressPage] = await Promise.all([
+          call(target, { method: "GET", path: "/ready:count" }),
+          call(target, {
+            method: "GET",
+            path: "/ready",
+            query: { limit: READY_PREVIEW_LIMIT, brief: true, sort: "priority" },
+          }),
+          call(target, {
+            method: "GET",
+            path: "/issues",
+            query: { status: ["in_progress"], limit: IN_PROGRESS_COUNT_LIMIT, brief: true },
+          }),
+        ]);
+        const total = asRecord(readyCount)?.total;
+        return {
+          ...base,
+          state: "running",
+          error: null,
+          counts: {
+            ready: typeof total === "number" ? total : 0,
+            inProgress: itemsOf(inProgressPage).length,
+          },
+          ready: itemsOf(readyPage).flatMap((item) => {
+            const brief = toBrief(item);
+            return brief === null ? [] : [brief];
+          }),
+        };
+      } catch (error) {
+        return { ...base, state: target.state, error: target.error ?? errorMessage(error) };
+      }
+    });
+  });
+
+  const restart = Effect.fn("BeadsService.restart")(function* (projectId: ProjectId) {
+    const found = yield* findProject(projectId);
+    if (Option.isSome(found)) {
+      const current = serveOf(found.value);
+      if (current !== null) yield* Effect.promise(() => stopServe(current));
+    }
+    return yield* projectStatus(projectId);
+  });
+
+  const blockedMessage = (state: BeadsState, error: string | null, project: Project) =>
+    state === "off"
+      ? "Beads is off on this environment. Turn it on in Settings → Beads."
+      : state === "not-initialized"
+        ? notInitializedMessage(project)
+        : (error ?? "Beads is unavailable.");
+
+  const initialize = Effect.fn("BeadsService.initialize")(function* (projectId: ProjectId) {
+    const found = yield* findProject(projectId);
+    if (Option.isNone(found)) {
+      return yield* new BeadsError({ message: "This project is not on this server." });
+    }
+    const project = found.value;
+    const settings = yield* readSettings;
+    const resolved = resolve(settings, project);
+    if (resolved.kind === "blocked" && resolved.state !== "not-initialized") {
+      return yield* new BeadsError({
+        message: blockedMessage(resolved.state, resolved.error, project),
+      });
+    }
+    if (resolved.kind === "blocked") {
+      const binary = deps.resolveBinary(settings.binaryPath);
+      if (binary === null) return yield* new BeadsError({ message: "`bd` was not found." });
+      if (!deps.findDolt(binary)) {
+        return yield* new BeadsError({
+          message:
+            "`bd serve` needs Dolt server mode, and `dolt` was not found. Install Dolt (docs.dolthub.com) or put `dolt` next to `bd`.",
+        });
+      }
+      yield* Effect.tryPromise({
+        try: async () => {
+          // Beads' own prefix (the folder name); T3 delivers the tools over MCP, so no agent
+          // files or git hooks.
+          const { code, output } = await runBd(
+            binary,
+            project.root,
+            ["init", "--server", "--non-interactive", "--skip-agents", "--skip-hooks", "--quiet"],
+            INIT_TIMEOUT_MS,
+          );
+          if (code !== 0 || deps.readMode(project.root) !== "server") {
+            throw new Error(summarizeOutput(output) || `bd init exited with code ${code}.`);
+          }
+        },
+        catch: (cause) => new BeadsError({ message: `bd init failed: ${errorMessage(cause)}` }),
+      });
+    }
+    return yield* projectStatus(projectId);
+  });
+
+  const request = Effect.fn("BeadsService.request")(function* (
+    projectId: ProjectId,
+    httpRequest: BeadsHttpRequest,
+  ) {
+    const found = yield* findProject(projectId);
+    if (Option.isNone(found)) {
+      return yield* new BeadsError({ message: "This thread's project is not on this server." });
+    }
+    const project = found.value;
+    const settings = yield* readSettings;
+    const resolved = resolve(settings, project);
+    if (resolved.kind === "blocked") {
+      return yield* new BeadsError({
+        message: blockedMessage(resolved.state, resolved.error, project),
+      });
+    }
+    const target = ensure(resolved.binary, project);
+    return yield* Effect.tryPromise({
+      try: () => call(target, httpRequest),
+      catch: (cause) =>
+        isBeadsError(cause)
+          ? cause
+          : new BeadsError({
+              message: `Beads is not running: ${target.error ?? errorMessage(cause)}`,
+            }),
+    });
+  });
+
+  const stopIdle = Effect.sync(() => {
+    const now = deps.now();
+    for (const serve of serves.values()) {
+      if (now - serve.usedAt >= IDLE_STOP_MS) void stopServe(serve);
+    }
+  });
+  yield* Effect.sleep(IDLE_SWEEP_INTERVAL).pipe(
+    Effect.andThen(stopIdle),
+    Effect.forever,
+    Effect.forkScoped,
+  );
+
+  // Also on every call, so a change is applied even if this stream is not running.
+  yield* serverSettings.streamChanges.pipe(
+    Stream.runForEach((settings) => Effect.sync(() => reconcile(settings.beads))),
+    Effect.forkScoped,
+  );
+
+  yield* Effect.addFinalizer(() =>
+    Effect.promise(() => {
+      closing = true;
+      return stopAll();
+    }).pipe(Effect.timeout(Duration.seconds(20)), Effect.ignore),
+  );
+
+  return BeadsService.of({ status, projectStatus, initialize, restart, request });
+});
+
+export const layer = Layer.effect(BeadsService, makeBeadsService());

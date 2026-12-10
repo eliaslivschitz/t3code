@@ -126,6 +126,14 @@ const SETTINGS_SEARCH_TERMS = {
     "lobu",
     "dream",
   ],
+  SettingsBeads: [
+    "beads",
+    "bd",
+    "dolt",
+    msg({ context: "settings search keyword" })`issues`,
+    msg({ context: "settings search keyword" })`ready work`,
+    msg({ context: "settings search keyword" })`project database`,
+  ],
   SettingsMcpServers: [
     "mcp",
     msg({ context: "settings search keyword" })`tools`,
