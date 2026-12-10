@@ -41,7 +41,39 @@ export const BbHistoryStatus = Schema.Literals([
 ]);
 export type BbHistoryStatus = typeof BbHistoryStatus.Type;
 
+const AndroidReleaseFlavor = Schema.Struct({
+  lastVersionCode: Schema.NullOr(NonNegativeInt),
+  installedVersionCode: Schema.NullOr(NonNegativeInt),
+  installed: Schema.NullOr(Schema.Boolean),
+});
+
+const AndroidReleaseSigning = Schema.Struct({
+  present: Schema.Boolean,
+  storeFile: Schema.NullOr(Schema.String),
+  certSha256: Schema.NullOr(Schema.String),
+});
+
+export const ProjectAndroidRelease = Schema.Struct({
+  title: Schema.String,
+  home: Schema.String,
+  updatedAt: Schema.NullOr(Schema.String),
+  status: Schema.Literals(["idle", "building", "failed"]),
+  watcherRunning: Schema.Boolean,
+  lastCompletedSha: Schema.NullOr(Schema.String),
+  lastAttemptedSha: Schema.NullOr(Schema.String),
+  plus: AndroidReleaseFlavor,
+  lite: AndroidReleaseFlavor,
+  failure: Schema.NullOr(Schema.Struct({ stage: Schema.String, message: Schema.String })),
+  signing: Schema.Struct({
+    plus: Schema.NullOr(AndroidReleaseSigning),
+    lite: Schema.NullOr(AndroidReleaseSigning),
+  }),
+});
+export type ProjectAndroidRelease = typeof ProjectAndroidRelease.Type;
+
 export const ProjectDashboard = Schema.Struct({
+  /** Present only for an owner diagnostics session on the host that runs the personal Android watcher. */
+  androidRelease: Schema.optional(ProjectAndroidRelease),
   history: Schema.optional(
     Schema.Struct({
       bbStatus: BbHistoryStatus,

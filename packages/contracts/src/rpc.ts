@@ -10,6 +10,7 @@ import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
 import {
   MagicComposerAssessInput,
   MagicComposerAssessResult,
+  MagicComposerImportBbResult,
   MagicComposerOperationError,
 } from "./magicComposer.ts";
 import {
@@ -164,6 +165,11 @@ import {
 import {
   CameraTakeCreateUploadUrlInput,
   CameraTakeCreateUploadUrlResult,
+  CameraTakeDeliverEditInput,
+  CameraTakeDeliverEditResult,
+  CameraTakeEdit,
+  CameraTakeEditError,
+  CameraTakeReadEditInput,
   CameraTakeStorageError,
 } from "./cameraTakes.ts";
 import {
@@ -609,6 +615,8 @@ export const WS_METHODS = {
   attachmentsCreateUploadUrl: "attachments.createUploadUrl",
   attachmentsDelete: "attachments.delete",
   cameraTakesCreateUploadUrl: "cameraTakes.createUploadUrl",
+  cameraTakesReadEdit: "cameraTakes.readEdit",
+  cameraTakesDeliverEdit: "cameraTakes.deliverEdit",
 
   mcpAppsCallTool: "mcpApps.callTool",
   mcpAppsToolInfo: "mcpApps.toolInfo",
@@ -820,6 +828,7 @@ export const WS_METHODS = {
   topGitUnlinkThreads: "topGit.unlinkThreads",
 
   magicComposerAssess: "magicComposer.assess",
+  magicComposerImportBb: "magicComposer.importBb",
 
   // Issue tracking methods
   issuesList: "issues.list",
@@ -2085,6 +2094,18 @@ const WsCameraTakesCreateUploadUrlRpc = Rpc.make(WS_METHODS.cameraTakesCreateUpl
   error: Schema.Union([CameraTakeStorageError, EnvironmentAuthorizationError]),
 });
 
+const WsCameraTakesReadEditRpc = Rpc.make(WS_METHODS.cameraTakesReadEdit, {
+  payload: CameraTakeReadEditInput,
+  success: CameraTakeEdit,
+  error: Schema.Union([CameraTakeStorageError, EnvironmentAuthorizationError]),
+});
+
+const WsCameraTakesDeliverEditRpc = Rpc.make(WS_METHODS.cameraTakesDeliverEdit, {
+  payload: CameraTakeDeliverEditInput,
+  success: CameraTakeDeliverEditResult,
+  error: Schema.Union([CameraTakeEditError, EnvironmentAuthorizationError]),
+});
+
 const WsMcpAppsCallToolRpc = Rpc.make(WS_METHODS.mcpAppsCallTool, {
   payload: McpAppCallToolInput,
   success: McpAppCallToolResult,
@@ -2980,6 +3001,12 @@ const WsMagicComposerAssessRpc = Rpc.make(WS_METHODS.magicComposerAssess, {
   error: Schema.Union([MagicComposerOperationError, EnvironmentAuthorizationError]),
 });
 
+const WsMagicComposerImportBbRpc = Rpc.make(WS_METHODS.magicComposerImportBb, {
+  payload: Schema.Struct({}),
+  success: MagicComposerImportBbResult,
+  error: Schema.Union([MagicComposerOperationError, EnvironmentAuthorizationError]),
+});
+
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
   "t3/contracts/RpcScopeAuthorization",
   { error: EnvironmentAuthorizationError },
@@ -3185,6 +3212,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsAttachmentsCreateUploadUrlRpc,
   WsAttachmentsDeleteRpc,
   WsCameraTakesCreateUploadUrlRpc,
+  WsCameraTakesReadEditRpc,
+  WsCameraTakesDeliverEditRpc,
   WsMcpAppsCallToolRpc,
   WsMcpAppsToolInfoRpc,
   WsMcpAppsReadResourceRpc,
@@ -3288,4 +3317,5 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
   WsMagicComposerAssessRpc,
+  WsMagicComposerImportBbRpc,
 ).middleware(RpcScopeAuthorization);

@@ -30,7 +30,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import type * as SqlClient from "effect/sql/SqlClient";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Semaphore from "effect/Semaphore";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
@@ -48,6 +48,7 @@ import type {
   UsageRecord,
 } from "@t3tools/provider-core/server/usage";
 import { grokUsageFormat } from "./grokTranscriptUsage.ts";
+import { readPersonalAndroidRelease } from "./personalAndroidRelease.ts";
 import { readProjectDashboard } from "./projectDashboard.ts";
 import {
   canonicalModelFilter,
@@ -181,6 +182,7 @@ export class UsageService extends Context.Service<
       input: ProjectDashboardInput,
       allowBbHistory?: boolean,
       allowTranscriptUsage?: boolean,
+      includeLocalAutomations?: boolean,
     ) => Effect.Effect<ProjectDashboard, UsageReadError, SqlClient.SqlClient>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
   }
@@ -1366,9 +1368,10 @@ export const make = Effect.gen(function* () {
     input: ProjectDashboardInput,
     allowBbHistory?: boolean,
     allowTranscriptUsage = allowBbHistory,
+    includeLocalAutomations = false,
   ) {
     const settings = yield* readSettings;
-    return yield* readProjectDashboard(
+    const dashboard = yield* readProjectDashboard(
       input,
       allowBbHistory,
       allowTranscriptUsage
@@ -1392,6 +1395,24 @@ export const make = Effect.gen(function* () {
             })
         : undefined,
     );
+    if (!includeLocalAutomations) return dashboard;
+    const sql = yield* SqlClient.SqlClient;
+    const projects = yield* sql<{ workspaceRoot: string }>`
+      SELECT workspace_root AS workspaceRoot FROM projection_projects
+      WHERE project_id = ${input.projectId} AND deleted_at IS NULL`.pipe(
+      Effect.orElseSucceed(() => []),
+    );
+    const workspaceRoot = projects[0]?.workspaceRoot;
+    if (!workspaceRoot) return dashboard;
+    const androidRelease = yield* readPersonalAndroidRelease({
+      baseDir: config.baseDir,
+      workspaceRoot,
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+      Effect.provideService(HostProcess.Platform, hostPlatform),
+    );
+    return androidRelease ? { ...dashboard, androidRelease } : dashboard;
   });
   return { readSummary, refreshRates, awaitPersisted, projectDashboard } as const;
 });

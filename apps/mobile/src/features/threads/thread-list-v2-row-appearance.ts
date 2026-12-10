@@ -4,12 +4,12 @@ import type { ViewStyle } from "react-native";
 import { m, type MessageResolver } from "../../i18n/messages";
 import type { MobileThemeVariables } from "../../lib/mobileTheme";
 
-export const THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME = "px-5 py-2.5";
+export const THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME = "px-3 py-1";
 export const THREAD_LIST_V2_ROW_DIVIDERS = true;
 export const THREAD_LIST_V2_SIDEBAR_ROW_STYLE = {
   borderRadius: 12,
-  paddingHorizontal: 12,
-  paddingVertical: 10,
+  paddingHorizontal: 8,
+  paddingVertical: 4,
 } satisfies ViewStyle;
 export const THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE = {
   borderRadius: 12,

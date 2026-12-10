@@ -16,12 +16,17 @@ import {
   subscribeAndroidBridgeState,
 } from "../../connection/android-bridge";
 import {
+  readBackgroundThreadSyncEnabled,
+  setBackgroundThreadSyncEnabled,
+} from "../../connection/background-thread-sync";
+import {
   ANDROID_BRIDGE_CAPABILITIES,
   dispatchAndroidBridge,
   getAndroidControlStatus,
   getAndroidMailboxStatus,
   isAndroidControlAvailable,
   isAndroidUpdateMailboxAvailable,
+  isThreadSyncControlAvailable,
   openAndroidControlScreen,
   openStagedAndroidUpdateInstaller,
   requestAndroidRole,
@@ -134,6 +139,10 @@ export function SettingsAndroidRouteScreen() {
   const [mailboxStatus, setMailboxStatus] = useState<AndroidMailboxStatusSummary | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const mailboxSupported = isAndroidUpdateMailboxAvailable();
+  const threadSyncAvailable = isThreadSyncControlAvailable();
+  const [threadSyncEnabled, setThreadSyncEnabled] = useState(() =>
+    threadSyncAvailable ? readBackgroundThreadSyncEnabled() : false,
+  );
 
   const refreshStatus = useCallback(async () => {
     if (!available) return;
@@ -151,8 +160,9 @@ export function SettingsAndroidRouteScreen() {
 
   useFocusEffect(
     useCallback(() => {
+      if (threadSyncAvailable) setThreadSyncEnabled(readBackgroundThreadSyncEnabled());
       void refreshStatus();
-    }, [refreshStatus]),
+    }, [refreshStatus, threadSyncAvailable]),
   );
 
   const connectedNames = bridge.connectedEnvironmentIds.map((envId) => {
@@ -219,6 +229,18 @@ export function SettingsAndroidRouteScreen() {
   async function handleHomeRole() {
     setBusyKey("role:home");
     await requestAndroidRole("home").finally(refreshAfterAction);
+  }
+
+  async function handleToggleThreadSync() {
+    const next = !threadSyncEnabled;
+    setBusyKey("thread-sync");
+    try {
+      await setBackgroundThreadSyncEnabled(next);
+    } catch {
+      // The native side turns the preference back off when the service cannot start.
+    }
+    setThreadSyncEnabled(readBackgroundThreadSyncEnabled());
+    setBusyKey(null);
   }
 
   async function handleToggleBackgroundUpdates() {
@@ -298,6 +320,24 @@ export function SettingsAndroidRouteScreen() {
             onPress={() => reconnectAndroidBridge()}
           />
         </SettingsSection>
+
+        {threadSyncAvailable ? (
+          <SettingsSection
+            title={gt`Thread sync`}
+            footer={gt`Android keeps a quiet notification while this is on and uses a little more battery. A force stop in system settings ends it until the next open. If the phone still drops the connection, allow unrestricted battery under Special access.`}
+          >
+            <ListActionRow
+              icon="arrow.clockwise"
+              label={gt`Keep threads in sync`}
+              description={gt`Stay connected while the phone is locked or T3Code+ is closed, so opening it does not start over with a reconnect and a thread sync.`}
+              detail={threadSyncEnabled ? gt`On` : gt`Off`}
+              loading={busyKey === "thread-sync"}
+              onPress={() => {
+                void handleToggleThreadSync();
+              }}
+            />
+          </SettingsSection>
+        ) : null}
 
         {mailboxSupported ? (
           <SettingsSection

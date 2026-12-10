@@ -47,6 +47,7 @@ import { PreviewBrowser } from "../preview/PreviewBrowser.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectCloneTracker } from "../project/ProjectCloneTracker.ts";
 import { ProjectService } from "../project/ProjectService.ts";
+import { ProjectStoreV2 } from "../orchestration-v2/ProjectStore.ts";
 import { ProjectSetupScriptRunner } from "../project/ProjectSetupScriptRunner.ts";
 import { ProjectTopics } from "../project/ProjectTopics.ts";
 import { IssueService } from "../issue/IssueService.ts";
@@ -98,6 +99,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(ProjectCloneTracker)({}),
   Layer.mock(ProjectService)({}),
   Layer.mock(ProjectSetupScriptRunner)({}),
+  Layer.mock(ProjectStoreV2)({}),
   Layer.mock(ProjectTopics)({}),
   Layer.mock(ProviderAdapterRegistryV2)({}),
   Layer.mock(ProviderRegistry)({}),
@@ -193,6 +195,7 @@ it.effect("agent context matches the committed budget", () =>
                 enabledWhen !== McpInvocationContext.hiddenFromThreads &&
                 enabledWhen !== McpInvocationContext.hiddenWhileContinuityMemoryOff &&
                 enabledWhen !== McpInvocationContext.hiddenWhileBeadsOff &&
+                enabledWhen !== McpInvocationContext.hiddenWhileMagicComposerOff &&
                 enabledWhen !== McpInvocationContext.linkedCallersOnly
               );
             })

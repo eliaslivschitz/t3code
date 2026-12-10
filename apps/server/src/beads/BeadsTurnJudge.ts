@@ -1,0 +1,374 @@
+import {
+  BEADS_THREAD_KEY,
+  type DecisionEngineDecideInput,
+  type DecisionEngineQuestion,
+  type DecisionEngineSettings,
+  type MessageId,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
+  type OrchestrationV2TurnItem,
+  type ProjectId,
+  type ThreadId,
+} from "@t3tools/contracts";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { hasPendingBackgroundSubagent } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+
+import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { forkParked } from "../serverActivation.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as BeadsService from "./BeadsService.ts";
+
+/** A bead closes only when the engine is this sure it is done, and this confident in that. */
+const JUDGE_DONE_THRESHOLD = 0.8;
+const JUDGE_CONFIDENCE_THRESHOLD = 0.6;
+const JUDGE_ACTOR = "t3:judge";
+const JUDGE_TIMEOUT = Duration.seconds(30);
+const OPEN_BEADS_LIMIT = 20;
+/** Runs read for evidence, newest first, when the oldest open bead came from long ago. */
+const EVIDENCE_RUN_LIMIT = 20;
+const TITLE_IN_QUESTION_CHARS = 300;
+const DESCRIPTION_CHARS = 2_000;
+const SOURCE_MESSAGE_CHARS = 4_000;
+const TASKS_CHARS = 50_000;
+const EVIDENCE_CHARS = 30_000;
+const EVIDENCE_LINE_CHARS = 400;
+const CLOSING_MESSAGE_CHARS = 8_000;
+
+const ACTIVE_RUN_STATUSES = ["queued", "preparing", "starting", "running", "waiting"] as const;
+const WORK_ITEM_TYPES = ["file_change", "command_execution", "dynamic_tool", "subagent"] as const;
+type WorkItem = Extract<
+  OrchestrationV2TurnItem,
+  { readonly type: (typeof WORK_ITEM_TYPES)[number] }
+>;
+
+const isWorkItem = (item: OrchestrationV2TurnItem): item is WorkItem =>
+  (WORK_ITEM_TYPES as ReadonlyArray<string>).includes(item.type);
+
+const clip = (text: string, max: number) =>
+  text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+
+const hasDecisionKey = (decisionEngine: DecisionEngineSettings) => {
+  const key = decisionEngine.engine === "jev" ? decisionEngine.jevKey : decisionEngine.geminiKey;
+  return typeof key === "string" ? key.trim() !== "" : true;
+};
+
+const evidenceLine = (item: WorkItem): string => {
+  switch (item.type) {
+    case "command_execution": {
+      const outcome =
+        item.exitCode !== undefined
+          ? `exit ${item.exitCode}`
+          : item.outputIndicatesFailure === true
+            ? `${item.status}, output shows failure`
+            : item.status;
+      return `$ ${clip(oneLine(item.input), EVIDENCE_LINE_CHARS)} → ${outcome}`;
+    }
+    case "file_change": {
+      const counts =
+        item.additions === undefined && item.deletions === undefined
+          ? ""
+          : ` +${item.additions ?? 0} -${item.deletions ?? 0}`;
+      const paths = item.changes?.map((change) => change.path) ?? [item.fileName];
+      return `changed ${clip(paths.join(", "), EVIDENCE_LINE_CHARS)}${counts} (${item.status})`;
+    }
+    case "dynamic_tool":
+      return `tool ${item.toolName ?? item.title ?? "unknown"} (${item.status})`;
+    case "subagent":
+      return `subagent (${item.status}): ${clip(oneLine(item.prompt), 200)}`;
+  }
+};
+
+/** Newest lines kept when the evidence is longer than its budget. */
+const keepNewest = (lines: ReadonlyArray<string>, max: number) => {
+  const kept: Array<string> = [];
+  let size = 0;
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const line = lines[index]!;
+    if (size + line.length + 1 > max) break;
+    kept.unshift(line);
+    size += line.length + 1;
+  }
+  return kept.length < lines.length
+    ? [`(${lines.length - kept.length} older entries left out)`, ...kept]
+    : kept;
+};
+
+interface OpenBead {
+  readonly id: string;
+  readonly title: string;
+  readonly description: string;
+  readonly sourceMessageId: MessageId | null;
+}
+
+const questionFor = (bead: OpenBead): DecisionEngineQuestion => ({
+  type: "noul",
+  instructions: `Is task ${bead.id} "${clip(oneLine(bead.title), TITLE_IN_QUESTION_CHARS)}" finished?`,
+  criteria: {
+    true: "The recorded evidence shows the work this task asks for was carried out and nothing in it is left to do. The agent saying so is not enough.",
+    false:
+      "Work remains, it failed, it was only planned or discussed, or the evidence does not show it.",
+  },
+});
+
+/** After a thread's turn that did work, asks the Decision Engine which of its open beads are done and closes those. */
+export class BeadsTurnJudge extends Context.Service<
+  BeadsTurnJudge,
+  {
+    readonly start: () => Effect.Effect<void, never, Scope.Scope>;
+    /** Judges the turn the event settled, when it is one; never fails. */
+    readonly handle: (event: OrchestrationV2DomainEvent) => Effect.Effect<void>;
+  }
+>()("t3/beads/BeadsTurnJudge") {}
+
+const make = Effect.gen(function* () {
+  const engine = yield* Orchestrator.OrchestratorV2;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const beads = yield* BeadsService.BeadsService;
+  const decisionEngine = yield* DecisionEngine.DecisionEngine;
+  const serverSettings = yield* ServerSettings.ServerSettingsService;
+  // A restart replays settled runs; only those settled since this server started are judged.
+  const since = yield* DateTime.now;
+
+  const settledRun = (event: OrchestrationV2DomainEvent): OrchestrationV2Run | null => {
+    if (event.type !== "run.updated") return null;
+    const run = event.payload;
+    if (run.status !== "completed" || run.startedAt === null || run.completedAt === null) {
+      return null;
+    }
+    return DateTime.isGreaterThanOrEqualTo(run.completedAt, since) ? run : null;
+  };
+
+  const openBeadsOf = (projectId: ProjectId, threadId: ThreadId) =>
+    beads
+      .request(projectId, {
+        method: "GET",
+        path: "/issues",
+        // Not brief: brief rows drop the description, which the judge reads.
+        query: {
+          metadata_field: [`${BEADS_THREAD_KEY}=${threadId}`],
+          status: ["open", "in_progress"],
+          limit: OPEN_BEADS_LIMIT,
+        },
+      })
+      .pipe(
+        Effect.map((page) => {
+          const rawItems = (page as { readonly items?: unknown } | null)?.items;
+          const items: ReadonlyArray<unknown> = Array.isArray(rawItems) ? rawItems : [];
+          const descriptions = new Map<string, string>();
+          for (const item of items) {
+            const record = item as { readonly id?: unknown; readonly description?: unknown };
+            if (typeof record?.id === "string" && typeof record.description === "string") {
+              descriptions.set(record.id, record.description);
+            }
+          }
+          return BeadsService.toThreadIssues(items).map((issue): OpenBead => ({
+            id: issue.id,
+            title: issue.title,
+            description: descriptions.get(issue.id) ?? "",
+            sourceMessageId: issue.sourceMessageId,
+          }));
+        }),
+        Effect.orElseSucceed((): ReadonlyArray<OpenBead> => []),
+      );
+
+  const buildState = Effect.fn("BeadsTurnJudge.buildState")(function* (
+    threadId: ThreadId,
+    run: OrchestrationV2Run,
+    open: ReadonlyArray<OpenBead>,
+  ) {
+    const sourceIds = [
+      ...new Set(
+        open.flatMap((bead) => (bead.sourceMessageId === null ? [] : [bead.sourceMessageId])),
+      ),
+    ];
+    const sources =
+      sourceIds.length === 0
+        ? new Map<MessageId, { readonly text: string }>()
+        : yield* projections.getMessagesById(threadId, sourceIds);
+
+    const taskBlocks: Array<string> = [];
+    const shownSources = new Map<MessageId, string>();
+    let taskChars = 0;
+    for (const bead of open) {
+      const lines = [`Task ${bead.id}: ${bead.title}`];
+      const description = bead.description.trim();
+      if (description !== "") lines.push(`Description:\n${clip(description, DESCRIPTION_CHARS)}`);
+      const sourceId = bead.sourceMessageId;
+      const sourceText = sourceId === null ? undefined : sources.get(sourceId)?.text.trim();
+      if (sourceId !== null && sourceText !== undefined && sourceText !== "") {
+        const earlier = shownSources.get(sourceId);
+        if (earlier !== undefined) {
+          lines.push(`Asked for in the same user message as task ${earlier}.`);
+        } else if (taskChars + sourceText.length < TASKS_CHARS - DESCRIPTION_CHARS) {
+          lines.push(`User message that asked for it:\n${clip(sourceText, SOURCE_MESSAGE_CHARS)}`);
+          shownSources.set(sourceId, bead.id);
+        }
+      }
+      const block = lines.join("\n");
+      taskChars += block.length;
+      taskBlocks.push(block);
+    }
+
+    // From the run of the oldest open bead's source message through this one.
+    const { runs } = yield* projections.getThreadRecords(threadId, ["runs"], {
+      latestRunLimit: EVIDENCE_RUN_LIMIT,
+    });
+    const sourceSet = new Set<MessageId>(sourceIds);
+    const window = runs.filter((candidate) => candidate.ordinal <= run.ordinal);
+    const sourceRuns = window.filter((candidate) => sourceSet.has(candidate.userMessageId));
+    // A source run older than the window starts the evidence at the window's oldest run.
+    const firstOrdinal = Math.min(
+      run.ordinal,
+      ...(sourceRuns.length < sourceSet.size ? window : sourceRuns).map(
+        (candidate) => candidate.ordinal,
+      ),
+    );
+    const evidenceRunIds = window
+      .filter((candidate) => candidate.ordinal >= firstOrdinal)
+      .map((candidate) => candidate.id);
+    const { turnItems } = yield* projections.getThreadRecords(threadId, ["turnItems"], {
+      turnItemRunIds: evidenceRunIds.length === 0 ? [run.id] : evidenceRunIds,
+      turnItemTypes: WORK_ITEM_TYPES,
+    });
+    const evidence = keepNewest(
+      turnItems
+        .filter(isWorkItem)
+        .toSorted((a, b) => a.ordinal - b.ordinal)
+        .map(evidenceLine),
+      EVIDENCE_CHARS,
+    );
+
+    const { messages } = yield* projections.getThreadRecords(threadId, ["messages"], {
+      messageRunIds: [run.id],
+      messageRoles: ["assistant"],
+    });
+    const closing = messages
+      .toSorted((a, b) => DateTime.toEpochMillis(a.createdAt) - DateTime.toEpochMillis(b.createdAt))
+      .at(-1)
+      ?.text.trim();
+
+    return [
+      `Open tasks:\n\n${taskBlocks.join("\n\n")}`,
+      `Recorded by the server:\n${evidence.length === 0 ? "(nothing)" : evidence.join("\n")}`,
+      `Agent's closing message (a claim, not evidence):\n${
+        closing === undefined || closing === "" ? "(none)" : clip(closing, CLOSING_MESSAGE_CHARS)
+      }`,
+    ].join("\n\n");
+  });
+
+  const judge = Effect.fn("BeadsTurnJudge.judge")(function* (
+    threadId: ThreadId,
+    run: OrchestrationV2Run,
+  ) {
+    const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
+    if (settings === null || !settings.beads.enabled || !hasDecisionKey(settings.decisionEngine))
+      return;
+
+    const shell = yield* projections.getThreadShell(threadId);
+    if (shell === null || shell.archivedAt !== null || shell.deletedAt !== null) return;
+    if (shell.lineage.relationshipToParent === "subagent") return;
+    if (hasPendingBackgroundSubagent(shell.pendingBackgroundTasks, run.providerInstanceId)) return;
+    const active = yield* projections.getThreadRecords(threadId, ["runs"], {
+      runStatuses: ACTIVE_RUN_STATUSES,
+    });
+    if (active.runs.some((other) => other.id !== run.id)) return;
+
+    const work = yield* projections.getThreadRecords(threadId, ["turnItems"], {
+      turnItemRunId: run.id,
+      turnItemTypes: WORK_ITEM_TYPES,
+    });
+    if (!work.turnItems.some(isWorkItem)) return;
+
+    const open = yield* openBeadsOf(shell.projectId, threadId);
+    if (open.length === 0) return;
+
+    const input: DecisionEngineDecideInput = {
+      state: yield* buildState(threadId, run, open),
+      questions: Object.fromEntries(open.map((bead) => [bead.id, questionFor(bead)])),
+    };
+    const result = yield* decisionEngine.decide(input).pipe(
+      Effect.timeout(JUDGE_TIMEOUT),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("judging a thread's beads failed", { threadId, cause }).pipe(
+          Effect.as(null),
+        ),
+      ),
+    );
+    if (result === null) return;
+
+    yield* Effect.forEach(
+      open,
+      (bead) => {
+        const answer = result.answers[bead.id];
+        if (
+          answer?.type !== "noul" ||
+          answer.noul < JUDGE_DONE_THRESHOLD ||
+          answer.confidence < JUDGE_CONFIDENCE_THRESHOLD
+        ) {
+          return Effect.void;
+        }
+        return beads
+          .request(shell.projectId, {
+            method: "POST",
+            path: `/issues/${encodeURIComponent(bead.id)}:close`,
+            body: {
+              actor: JUDGE_ACTOR,
+              reason: `Judged done after this thread's turn (${result.engine} ${result.model}, ${answer.noul.toFixed(2)})`,
+            },
+          })
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("closing a judged bead failed", {
+                threadId,
+                beadId: bead.id,
+                cause,
+              }),
+            ),
+          );
+      },
+      { discard: true },
+    );
+  });
+
+  const handle: BeadsTurnJudge["Service"]["handle"] = Effect.fn("BeadsTurnJudge.handle")(
+    function* (event) {
+      const run = settledRun(event);
+      if (run === null) return;
+      yield* judge(event.threadId, run);
+    },
+    (effect, event) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("judging a thread's beads failed", { threadId: event.threadId, cause }),
+        ),
+      ),
+  );
+
+  const start: BeadsTurnJudge["Service"]["start"] = Effect.fn("BeadsTurnJudge.start")(function* () {
+    const threads = yield* KeyedLock.makeRunner<ThreadId>();
+    yield* forkParked(
+      Stream.runForEach(engine.streamDomainEvents, (event) =>
+        settledRun(event) === null ? Effect.void : threads.run(event.threadId, handle(event)),
+      ).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("beads turn judge event stream failed", { cause }),
+        ),
+      ),
+    );
+  });
+
+  return BeadsTurnJudge.of({ start, handle });
+});
+
+export const layer = Layer.effect(BeadsTurnJudge, make);

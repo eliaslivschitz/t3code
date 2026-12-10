@@ -481,6 +481,7 @@ const THREAD_ONLY = new Set<unknown>([
   McpInvocationContext.hiddenWhileContinuityMemoryOff,
   McpInvocationContext.hiddenWhileDecisionEngineUnconfigured,
   McpInvocationContext.hiddenWhileBeadsOff,
+  McpInvocationContext.hiddenWhileMagicComposerOff,
 ]);
 
 /**

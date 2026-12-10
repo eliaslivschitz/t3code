@@ -27,6 +27,7 @@ export function useReviewHeaderPresentation(props: {
   readonly selectedThreadCwd: string | null;
   readonly selectedSection: ReviewSectionItem | null;
   readonly onRefresh: () => Promise<void>;
+  readonly onReturnToThread: () => void;
 }): ReviewHeaderPresentation {
   const { selectedThread, selectedThreadProject } = useThreadSelection();
   const gitState = useSelectedThreadGitState();
@@ -56,7 +57,9 @@ export function useReviewHeaderPresentation(props: {
   const beadsMenu = useThreadBeadsMenu({
     environmentId: props.environmentId,
     projectId: gitMenuAvailable ? selectedThread.projectId : null,
+    threadId: gitMenuAvailable ? selectedThread.id : null,
     gitMenu: available,
+    onOpenTask: props.onReturnToThread,
   });
   return {
     title: props.title,

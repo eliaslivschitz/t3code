@@ -153,6 +153,58 @@ describe("CameraTakes", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("reads a finished edit and refuses a file outside the media folder", () =>
+    Effect.gen(function* () {
+      const cameraTakes = yield* CameraTakes.CameraTakes;
+      const minted = yield* cameraTakes.createUploadUrl(input({ takeId: "take-0005-abcd" }));
+      const claims = yield* cameraTakes.validateToken(tokenOf(minted.relativeUrl));
+      const stored = yield* cameraTakes.appendChunk(claims!, 0, Stream.make(bytes));
+      const source = stored.ok ? stored.state.path! : "";
+      expect((yield* cameraTakes.readEdit("take-0005-abcd")).status).toBe("waiting");
+
+      const captioned = source.replace(/\.mp4$/u, ".captioned.mp4");
+      NodeFS.writeFileSync(captioned, bytes);
+      NodeFS.writeFileSync(
+        `${source}.t3edit.json`,
+        JSON.stringify({
+          version: 1,
+          takeId: "take-0005-abcd",
+          status: "ready",
+          hook: "Stop scrolling",
+          caption: "A short caption",
+          outputPath: captioned,
+          error: null,
+          updatedAt: "2026-12-10T00:00:00.000Z",
+          attempt: 1,
+        }),
+      );
+      expect(yield* cameraTakes.readEdit("take-0005-abcd")).toMatchObject({
+        status: "ready",
+        hook: "Stop scrolling",
+        caption: "A short caption",
+      });
+      const file = yield* cameraTakes.editedFile("take-0005-abcd");
+      expect(file.fileName.endsWith(".mp4")).toBe(true);
+
+      NodeFS.writeFileSync(
+        `${source}.t3edit.json`,
+        JSON.stringify({
+          version: 1,
+          takeId: "take-0005-abcd",
+          status: "ready",
+          hook: null,
+          caption: null,
+          outputPath: NodePath.join(NodeOS.tmpdir(), "outside.mp4"),
+          error: null,
+          updatedAt: "2026-12-10T00:00:00.000Z",
+          attempt: 1,
+        }),
+      );
+      const refused = yield* Effect.flip(cameraTakes.editedFile("take-0005-abcd"));
+      expect(refused).toMatchObject({ _tag: "CameraTakeEditError", reason: "unsafe-path" });
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it("keeps folder names valid on Windows", () => {
     expect(CameraTakes.safePathSegment("a/b:c*?", "fallback")).toBe("a_b_c__");
     expect(CameraTakes.safePathSegment("CON", "fallback")).toBe("fallback");

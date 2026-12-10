@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { ProjectId } from "./baseSchemas.ts";
+import { MessageId, ProjectId, ThreadId } from "./baseSchemas.ts";
 
 export const BeadsSettings = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
@@ -48,6 +48,13 @@ export const BeadsIssueBrief = Schema.Struct({
 });
 export type BeadsIssueBrief = typeof BeadsIssueBrief.Type;
 
+/** A bead this thread made, with the user message whose run created it when that is known. */
+export const BeadsThreadIssue = Schema.Struct({
+  ...BeadsIssueBrief.fields,
+  sourceMessageId: Schema.NullOr(MessageId),
+});
+export type BeadsThreadIssue = typeof BeadsThreadIssue.Type;
+
 /** A project's Beads without starting anything, for Settings. */
 export const BeadsProjectSummary = Schema.Struct({
   projectId: ProjectId,
@@ -80,16 +87,27 @@ export const BeadsProjectStatus = Schema.Struct({
   beadsDir: Schema.NullOr(Schema.String),
   /** Set while running. */
   counts: Schema.NullOr(Schema.Struct({ ready: Schema.Number, inProgress: Schema.Number })),
-  /** The first ready beads, highest priority first; empty unless running. */
+  /**
+   * The project's first ready beads, highest priority first. Empty unless running, and empty
+   * when the request named a thread.
+   */
   ready: Schema.Array(BeadsIssueBrief),
+  /** The requested thread's beads in display order; empty without a thread or unless running. */
+  thread: Schema.Array(BeadsThreadIssue).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
 });
 export type BeadsProjectStatus = typeof BeadsProjectStatus.Type;
 
-export const BeadsProjectInput = Schema.Struct({ projectId: ProjectId });
+export const BeadsProjectInput = Schema.Struct({
+  projectId: ProjectId,
+  threadId: Schema.optionalKey(ThreadId),
+});
 export type BeadsProjectInput = typeof BeadsProjectInput.Type;
 
 /** Issue metadata key that records the thread that created a bead. */
 export const BEADS_THREAD_KEY = "t3_thread";
+
+/** Issue metadata key that records the user message whose run created a bead. */
+export const BEADS_MESSAGE_KEY = "t3_message";
 
 export class BeadsError extends Schema.TaggedError<BeadsError>()("BeadsError", {
   message: Schema.String,

@@ -605,6 +605,7 @@ describe("UsageService", () => {
           assert.strictEqual(dashboard.usage.costUsd, bucket.costUsd);
           assert.isAbove(bucket.costUsd, 0);
           assert.deepStrictEqual(dashboard.threads[0]?.usage, dashboard.usage);
+          assert.strictEqual("androidRelease" in dashboard, false);
           assert.strictEqual(
             (yield* service.projectDashboard(request, false, false)).usage.costUsd,
             null,

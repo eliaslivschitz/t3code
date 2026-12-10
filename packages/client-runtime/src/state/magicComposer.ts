@@ -6,7 +6,7 @@ import {
   type MagicComposerAssessInput,
   type MagicComposerAssessResult,
   type MagicComposerDraftFill,
-  type MagicComposerSegment,
+  type MagicComposerRouteTask,
   type ModelSelection,
   type ProjectId,
   type ProviderInteractionMode,
@@ -18,7 +18,7 @@ import * as Hex from "effect/encoding/Hex";
 import { Atom } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
-import type { StartThreadTurnInput } from "../operations/commands.ts";
+import type { ForkSideChatInput, StartThreadTurnInput } from "../operations/commands.ts";
 import { createEnvironmentRpcCommand, type AtomCommandResult } from "./runtime.ts";
 
 export function mergeDraftFillWithExplicitChoices(
@@ -58,93 +58,158 @@ function randomUuidV4(): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-export interface LaunchMagicSplitSegmentsResult {
-  readonly staySegment: MagicComposerSegment | null;
-  readonly failedSegments: ReadonlyArray<MagicComposerSegment>;
+/** How long an automatic route waits for Undo before it runs. */
+export const MAGIC_ROUTE_UNDO_MS = 6_000;
+
+/**
+ * Tasks to route away, or null when everything stays. In a new-thread draft a task headed
+ * for a new thread in the draft's own project is the draft itself, so it counts as staying.
+ */
+export function routeTasksToApply(
+  tasks: ReadonlyArray<MagicComposerRouteTask> | undefined,
+  draftProjectId: ProjectId | null,
+): ReadonlyArray<MagicComposerRouteTask> | null {
+  if (tasks === undefined) return null;
+  const mapped = tasks.map((task) =>
+    draftProjectId !== null &&
+    task.destination._tag === "new" &&
+    task.destination.projectId === draftProjectId
+      ? { ...task, destination: { _tag: "here" as const } }
+      : task,
+  );
+  return mapped.some((task) => task.destination._tag !== "here") ? mapped : null;
+}
+
+export interface ApplyMagicRoutePlanResult {
+  /** Text of the tasks that stay in the current thread, for the caller's normal send. */
+  readonly hereText: string;
+  readonly failedTasks: ReadonlyArray<MagicComposerRouteTask>;
   readonly launchedCount: number;
-  readonly remainingDraftText: string;
 }
 
 /**
- * Launches each split segment after the first as a new thread via `startTurn` with
- * `bootstrap.createThread`. If any launch fails, returns those segments and keeps both
- * the stay segment and failed segments in `remainingDraftText` so the caller does not
- * auto-send or lose user text.
+ * Runs a routing plan: each task leaving the current thread is sent to an open thread,
+ * a fork of the current thread, or a new thread. A failed send is returned so its text
+ * goes back into the draft instead of being lost.
  */
-export async function launchMagicSplitSegments<E>(input: {
+export async function applyMagicRoutePlan<E>(input: {
   readonly environmentId: EnvironmentId;
   readonly creationSource: "web" | "mobile";
-  readonly projectId: ProjectId;
-  readonly modelSelection: ModelSelection;
-  readonly runtimeMode: RuntimeMode;
-  readonly interactionMode: ProviderInteractionMode;
-  readonly segments: ReadonlyArray<MagicComposerSegment>;
+  readonly source: {
+    readonly threadId: ThreadId | null;
+    readonly modelSelection: ModelSelection;
+    readonly runtimeMode: RuntimeMode;
+    readonly interactionMode: ProviderInteractionMode;
+  };
+  readonly tasks: ReadonlyArray<MagicComposerRouteTask>;
   readonly startTurn: (request: {
     readonly environmentId: EnvironmentId;
     readonly input: StartThreadTurnInput;
   }) => Promise<AtomCommandResult<unknown, E>>;
+  readonly forkThread: (request: {
+    readonly environmentId: EnvironmentId;
+    readonly input: ForkSideChatInput;
+  }) => Promise<AtomCommandResult<unknown, E>>;
+  readonly newId?: () => string;
   readonly createdAt?: string;
-}): Promise<LaunchMagicSplitSegmentsResult> {
-  const [first, ...rest] = input.segments;
-  if (!first) {
-    return { staySegment: null, failedSegments: [], launchedCount: 0, remainingDraftText: "" };
-  }
-
+}): Promise<ApplyMagicRoutePlanResult> {
+  const newId = input.newId ?? randomUuidV4;
   const createdAt = input.createdAt ?? DateTime.formatIso(DateTime.nowUnsafe());
-  const outcomes = await Promise.all(
-    rest.map(async (segment) => {
-      const outcome = await input.startTurn({
-        environmentId: input.environmentId,
-        input: {
-          creationSource: input.creationSource,
-          threadId: ThreadId.make(randomUuidV4()),
-          titleSeed: segment.title,
-          message: {
-            messageId: MessageId.make(randomUuidV4()),
-            role: "user",
-            text: segment.text,
-            attachments: [],
+  const message = (text: string) => ({
+    messageId: MessageId.make(newId()),
+    role: "user" as const,
+    text,
+    attachments: [],
+  });
+  const turn = (threadId: ThreadId, task: MagicComposerRouteTask) => ({
+    creationSource: input.creationSource,
+    threadId,
+    message: message(task.text),
+    runtimeMode: input.source.runtimeMode,
+    interactionMode: input.source.interactionMode,
+    dispatchMode: "queue" as const,
+  });
+
+  const sendTask = async (task: MagicComposerRouteTask): Promise<ThreadId | null> => {
+    const destination = task.destination;
+    switch (destination._tag) {
+      case "here":
+        return input.source.threadId;
+      case "thread": {
+        const outcome = await input.startTurn({
+          environmentId: input.environmentId,
+          input: turn(destination.threadId, task),
+        });
+        return outcome._tag === "Success" ? destination.threadId : null;
+      }
+      case "fork": {
+        if (input.source.threadId === null) return null;
+        const threadId = ThreadId.make(newId());
+        const forked = await input.forkThread({
+          environmentId: input.environmentId,
+          input: {
+            creationSource: input.creationSource,
+            sourceThreadId: input.source.threadId,
+            targetThreadId: threadId,
+            title: task.title,
           },
-          modelSelection: input.modelSelection,
-          runtimeMode: input.runtimeMode,
-          interactionMode: input.interactionMode,
-          createdAt,
-          bootstrap: {
-            createThread: {
-              projectId: input.projectId,
-              title: segment.title,
-              modelSelection: input.modelSelection,
-              runtimeMode: input.runtimeMode,
-              interactionMode: input.interactionMode,
-              branch: null,
-              worktreePath: null,
-              createdAt,
+        });
+        if (forked._tag !== "Success") return null;
+        const outcome = await input.startTurn({
+          environmentId: input.environmentId,
+          input: {
+            ...turn(threadId, task),
+            ...(task.modelSelection !== undefined ? { modelSelection: task.modelSelection } : {}),
+          },
+        });
+        return outcome._tag === "Success" ? threadId : null;
+      }
+      case "new": {
+        const threadId = ThreadId.make(newId());
+        const modelSelection = task.modelSelection ?? input.source.modelSelection;
+        const outcome = await input.startTurn({
+          environmentId: input.environmentId,
+          input: {
+            ...turn(threadId, task),
+            titleSeed: task.title,
+            modelSelection,
+            createdAt,
+            dispatchMode: "start",
+            bootstrap: {
+              createThread: {
+                projectId: destination.projectId,
+                title: task.title,
+                modelSelection,
+                runtimeMode: input.source.runtimeMode,
+                interactionMode: input.source.interactionMode,
+                branch: null,
+                worktreePath: null,
+                createdAt,
+              },
             },
           },
-        },
-      });
-      return { segment, ok: outcome._tag === "Success" };
-    }),
+        });
+        return outcome._tag === "Success" ? threadId : null;
+      }
+    }
+  };
+
+  const outcomes = await Promise.all(
+    input.tasks.map(async (task) => ({ task, threadId: await sendTask(task) })),
   );
 
-  const failedSegments: MagicComposerSegment[] = [];
-  let launchedCount = 0;
-  for (const item of outcomes) {
-    if (item.ok) launchedCount += 1;
-    else failedSegments.push(item.segment);
-  }
+  const failedTasks = outcomes
+    .filter((outcome) => outcome.threadId === null)
+    .map((outcome) => outcome.task);
+  const launchedCount = outcomes.filter(
+    (outcome) => outcome.threadId !== null && outcome.task.destination._tag !== "here",
+  ).length;
 
-  const remainingDraftText =
-    failedSegments.length === 0
-      ? first.text
-      : [first, ...failedSegments].map((segment) => segment.text).join("\n\n");
-
-  return {
-    staySegment: first,
-    failedSegments,
-    launchedCount,
-    remainingDraftText,
-  };
+  const hereText = input.tasks
+    .filter((task) => task.destination._tag === "here")
+    .map((task) => task.text)
+    .join("\n\n");
+  return { hereText, failedTasks, launchedCount };
 }
 
 const MAGIC_LIVE_FILL_PAUSE_MS = 900;
@@ -165,6 +230,8 @@ export interface MagicLiveFillScheduleInput<E = unknown> {
     readonly input: MagicComposerAssessInput;
   }) => Promise<AtomCommandResult<MagicComposerAssessResult, E>>;
   readonly onApply: (fill: MagicComposerDraftFill) => void;
+  /** Every answer for the latest text, so a send can reuse its routing plan without waiting. */
+  readonly onResult?: (text: string, result: MagicComposerAssessResult) => void;
 }
 
 export interface MagicLiveFillController {
@@ -215,6 +282,7 @@ export function createMagicLiveFillController(options?: {
         })
         .then((outcome) => {
           if (seq !== currentSeq) return;
+          if (outcome._tag === "Success") input.onResult?.(input.text, outcome.value);
           if (outcome._tag !== "Success" || outcome.value.outcome !== "propose") return;
           const merged = mergeDraftFillWithExplicitChoices(outcome.value.fill, input.explicit);
           if (merged) {
@@ -234,6 +302,10 @@ export function createMagicComposerEnvironmentAtoms<R, E>(
     assess: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:magic-composer:assess",
       tag: WS_METHODS.magicComposerAssess,
+    }),
+    importBb: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:magic-composer:import-bb",
+      tag: WS_METHODS.magicComposerImportBb,
     }),
   };
 }

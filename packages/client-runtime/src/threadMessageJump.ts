@@ -1,3 +1,4 @@
+// @effect-diagnostics globalDate:off - A UI request that lapses by wall clock, outside an Effect runtime.
 import type { MessageId } from "@t3tools/contracts";
 
 // A palette message result opens its thread at that message. The thread

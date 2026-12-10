@@ -66,7 +66,7 @@ import { freshSessionBannerItem } from "./chat/ComposerFreshSession";
 import { heldComposerSendBannerItem } from "./chat/ComposerHeldSendBanner";
 import {
   magicComposerAssessingBannerItem,
-  magicComposerSplitBannerItem,
+  magicComposerRouteBannerItem,
 } from "./chat/ComposerMagicSplitBanner";
 import { useMagicComposerGate } from "./chat/useMagicComposerGate";
 import { armFreshSession, disarmFreshSession, useFreshSessionArmed } from "./chat/freshSessionArms";
@@ -3349,9 +3349,14 @@ export default function ChatView(props: ChatViewProps) {
     projectId: activeProject?.id,
     isServerThread,
     isLocalDraftThread,
-    modelSelection: composerSelectedModelSelection,
+    readModelSelection: () =>
+      composerRef.current?.getSendContext().selectedModelSelection ??
+      composerSelectedModelSelection ??
+      activeThread?.modelSelection ??
+      null,
     runtimeMode,
     interactionMode: activeThread?.interactionMode ?? "default",
+    readPromptText: () => promptRef.current,
     setPromptText: (nextText) => {
       promptRef.current = nextText;
       setComposerDraftPrompt(composerDraftTarget, nextText);
@@ -3372,11 +3377,12 @@ export default function ChatView(props: ChatViewProps) {
   const magicComposerBannerItems: ReadonlyArray<ComposerBannerStackItem> =
     magicComposerGate.proposal
       ? [
-          magicComposerSplitBannerItem(
+          magicComposerRouteBannerItem(
             {
-              segments: magicComposerGate.proposal.segments,
-              busy: magicComposerGate.splitting,
-              onSplit: magicComposerGate.confirmSplit,
+              tasks: magicComposerGate.proposal.tasks,
+              auto: magicComposerGate.proposal.auto,
+              busy: magicComposerGate.routing,
+              onRoute: magicComposerGate.confirmRoute,
               onSendHere: magicComposerGate.confirmSendHere,
               onCancel: magicComposerGate.cancelProposal,
             },
@@ -3391,10 +3397,28 @@ export default function ChatView(props: ChatViewProps) {
       ? composerBannerItems
       : [...composerBannerItems, ...magicComposerBannerItems];
   const onComposerSendStable = useStableCallback((...args: Parameters<typeof onSend>) => {
+    const proceed = () => {
+      void onSend(...args);
+    };
+    const sendContext = composerRef.current?.getSendContext();
+    // Routing moves only text, so anything attached or an answer to a question stays here.
+    const carriesMoreThanText =
+      sendContext !== undefined &&
+      (sendContext.answeringPendingUserInput ||
+        sendContext.multipleModelSelections !== null ||
+        [
+          sendContext.images,
+          sendContext.files,
+          sendContext.terminalContexts,
+          sendContext.previewAnnotations,
+          sendContext.reviewComments,
+          sendContext.threadContexts,
+          sendContext.environmentContexts,
+        ].some((items) => items.length > 0));
+    if (carriesMoreThanText) return onSend(...args);
     if (
-      magicComposerGate.interceptExistingThreadSend(promptRef.current, () => {
-        void onSend(...args);
-      })
+      magicComposerGate.interceptExistingThreadSend(promptRef.current, proceed) ||
+      magicComposerGate.interceptNewThreadSend(promptRef.current, proceed)
     ) {
       return;
     }

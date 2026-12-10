@@ -44,6 +44,8 @@ data class CameraControls(
   val awbMode: Int = CameraMetadata.CONTROL_AWB_MODE_AUTO,
   val awbLocked: Boolean = false,
   val stabilization: Boolean = true,
+  /** Front lens only. Preview and file stay in step: both mirrored, or neither. */
+  val mirrorFront: Boolean = true,
 )
 
 /**
@@ -147,8 +149,7 @@ object CameraEngine {
     focusRegion = null
     val gl = ensureRenderer()
     gl.setInputSize(requestedMode.width, requestedMode.height, target.sensorOrientation)
-    // The viewfinder mirrors like a mirror for the front lens; the file is never mirrored.
-    gl.mirrorPreview = target.facing == "front"
+    gl.mirrorPreview = target.facing == "front" && controls.mirrorFront
     frameClockBoot = null
     val opened = suspendCancellableCoroutine { continuation ->
       manager.openCamera(lensId, executor, object : CameraDevice.StateCallback() {
@@ -290,6 +291,7 @@ object CameraEngine {
         controls = controls.copy(focusDistance = lastResult?.get(CaptureResult.LENS_FOCUS_DISTANCE))
       }
       if (!controls.focusLocked) controls = controls.copy(focusDistance = null)
+      renderer?.mirrorPreview = lens?.facing == "front" && controls.mirrorFront
       applyRequest()
     }
   }
@@ -306,7 +308,7 @@ object CameraEngine {
         if (lens.facing == "front") lens.sensorOrientation + displayRotation else lens.sensorOrientation - displayRotation,
         360,
       )
-      var sx = if (lens.facing == "front") 1f - x else x
+      var sx = if (lens.facing == "front" && controls.mirrorFront) 1f - x else x
       var sy = y
       repeat(rotation / 90) {
         val nextX = sy
@@ -406,7 +408,15 @@ object CameraEngine {
       capture.put("videoCodec", if (video.mimeType.endsWith("hevc")) "hevc" else "h264")
       capture.put("videoBitrate", video.bitrate)
       store.save(take.json)
-      gl.startEncoding(video.inputSurface, width, height, drawRotation, mode.fps)
+      gl.startEncoding(
+        video.inputSurface,
+        width,
+        height,
+        drawRotation,
+        mode.fps,
+        lens.facing == "front" && controls.mirrorFront,
+        rotation,
+      )
       audio?.attachEncoder(writer)
     } catch (error: Throwable) {
       runCatching { gl.stopEncoding() }
@@ -518,6 +528,7 @@ object CameraEngine {
       "awbLocked" to controls.awbLocked,
       "manual" to (controls.manualIso != null),
       "stabilization" to controls.stabilization,
+      "mirrorFront" to controls.mirrorFront,
       "thermal" to thermal,
       "freeBytes" to freeBytes().toDouble(),
       "width" to mode?.width,

@@ -6,6 +6,8 @@ export type ConnectionWakeup =
   | "application-active"
   | "application-active-probe"
   | "application-active-long"
+  // The process and its timers stayed awake, so subscriptions did not miss events.
+  | "application-active-held"
   | "application-focused"
   | "credentials-changed"
   | "network-changed";
@@ -19,7 +21,11 @@ function isApplicationActiveWakeup(reason: ConnectionWakeup): boolean {
 }
 
 export function resetsRetryBackoff(reason: ConnectionWakeup): boolean {
-  return isApplicationActiveWakeup(reason) || reason === "network-changed";
+  return (
+    isApplicationActiveWakeup(reason) ||
+    reason === "application-active-held" ||
+    reason === "network-changed"
+  );
 }
 
 export function shouldResubscribeAfterWakeup(reason: ConnectionWakeup): boolean {

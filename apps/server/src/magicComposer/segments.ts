@@ -53,9 +53,34 @@ export function extractCandidateSegments(text: string): ReadonlyArray<MagicCompo
 
   if (parts.length < 2) return [];
 
-  return parts.slice(0, MAX_SEGMENTS).map((segmentText, index) => ({
+  if (parts.length > MAX_SEGMENTS) return [];
+
+  return parts.map((segmentText, index) => ({
     id: `segment-${index + 1}`,
     title: summarizeTitle(segmentText),
     text: segmentText,
   }));
+}
+
+const CONNECTIVES = /\b(?:also|separately|on another note)\b|בנוסף|וגם\s+בנפרד/giu;
+
+/**
+ * True when the segments hold every word of the prompt. Routing sends segments, not the
+ * prompt, so a preamble or closing line outside them would otherwise be lost.
+ */
+export function segmentsCoverPrompt(
+  text: string,
+  segments: ReadonlyArray<MagicComposerSegment>,
+): boolean {
+  let rest = text;
+  for (const segment of segments) {
+    const at = rest.indexOf(segment.text);
+    if (at === -1) return false;
+    rest = rest.slice(0, at) + rest.slice(at + segment.text.length);
+  }
+  const leftover = rest
+    .replace(CONNECTIVES, "")
+    .replace(/^\s*(?:\d+[.)]|[-*•])\s+/gmu, "")
+    .replace(/[\s\p{P}]/gu, "");
+  return leftover.length === 0;
 }

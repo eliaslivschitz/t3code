@@ -2,22 +2,26 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   DEFAULT_MAGIC_COMPOSER_SETTINGS,
   MAGIC_COMPOSER_INSTRUCTIONS_MAX_CHARS,
-  ThreadId,
   type EnvironmentId,
   type MagicComposerAssessResult,
   type MagicComposerSettings as MagicComposerSettingsData,
+  type ProjectId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { T, useGT } from "gt-react";
 import { SplitIcon } from "lucide-react";
 import { useState } from "react";
 
+import { useProjects } from "../../state/entities";
 import { magicComposerEnvironment } from "../../state/magicComposer";
+import { RouteTaskList } from "../chat/ComposerMagicSplitBanner";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
 import { Textarea } from "../ui/textarea";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
+import { MagicComposerRoutingSettings } from "./MagicComposerRoutingSettings";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { useSettingsScope } from "./SettingsScopeContext";
 import {
@@ -43,11 +47,14 @@ function formatErrorMessage(cause: Cause.Cause<unknown>): string {
 function MagicComposerInstructionsField({
   value,
   onSave,
+  label,
+  placeholder,
 }: {
   readonly value: string;
   readonly onSave: (next: string) => void;
+  readonly label: string;
+  readonly placeholder: string;
 }) {
-  const gt = useGT();
   const [draft, setDraft] = useState(value);
   const [prevValue, setPrevValue] = useState(value);
   if (prevValue !== value) {
@@ -59,10 +66,10 @@ function MagicComposerInstructionsField({
   return (
     <div className="space-y-2 px-4 pb-3">
       <Textarea
-        aria-label={gt`Routing instructions`}
+        aria-label={label}
         rows={4}
         maxLength={MAGIC_COMPOSER_INSTRUCTIONS_MAX_CHARS}
-        placeholder={gt`Optional guidance for the Decision Engine, e.g. "Keep quick questions in the same thread. Split independent features or bug fixes into separate threads."`}
+        placeholder={placeholder}
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
       />
@@ -85,9 +92,19 @@ function MagicComposerInstructionsField({
   );
 }
 
-function TryItSection({ environmentId }: { readonly environmentId: EnvironmentId }) {
+function TryItSection({
+  environmentId,
+  projects,
+  defaultProjectId,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly projects: ReadonlyArray<{ readonly id: ProjectId; readonly title: string }>;
+  readonly defaultProjectId: ProjectId | undefined;
+}) {
   const gt = useGT();
   const [prompt, setPrompt] = useState("");
+  const [pickedProjectId, setPickedProjectId] = useState<ProjectId | null>(null);
+  const projectId = pickedProjectId ?? defaultProjectId;
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<MagicComposerAssessResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -103,7 +120,7 @@ function TryItSection({ environmentId }: { readonly environmentId: EnvironmentId
       environmentId,
       input: {
         text: trimmed,
-        target: { kind: "existing", threadId: ThreadId.make("dry-run") },
+        target: { kind: "new", ...(projectId !== undefined ? { projectId } : {}) },
         dryRun: true,
       },
     })
@@ -124,14 +141,35 @@ function TryItSection({ environmentId }: { readonly environmentId: EnvironmentId
         <Textarea
           aria-label={gt`Sample prompt`}
           rows={3}
-          placeholder={gt`Paste a multi-topic message to preview how Magic Composer evaluates it without sending or creating threads…`}
+          placeholder={gt`Paste a prompt to preview where Magic Composer would send each task, without sending or creating threads…`}
           value={prompt}
           onChange={(event) => setPrompt(event.target.value)}
         />
         <div className="flex items-center justify-between gap-2">
-          <span className="text-2xs text-muted-foreground">
-            <T>This preview never creates a thread or sends a message.</T>
-          </span>
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="shrink-0 text-2xs text-muted-foreground">
+              <T>Written in</T>
+            </span>
+            <Select
+              value={projectId ?? ""}
+              onValueChange={(value) => {
+                if (value !== null) setPickedProjectId(value as ProjectId);
+              }}
+            >
+              <SelectTrigger aria-label={gt`Project the prompt is written in`} size="sm">
+                <SelectValue>
+                  {projects.find((project) => project.id === projectId)?.title}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                {projects.map((project) => (
+                  <SelectItem key={project.id} value={project.id}>
+                    {project.title}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          </div>
           <Button
             size="xs"
             disabled={!canAssess || running || prompt.trim().length === 0}
@@ -146,8 +184,8 @@ function TryItSection({ environmentId }: { readonly environmentId: EnvironmentId
           <div className="space-y-1.5 rounded-md border border-border bg-muted/30 px-3 py-2 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-medium text-foreground">
-                {result.outcome === "propose"
-                  ? gt`Would propose a split (${{ count: result.segments.length }} topics)`
+                {result.tasks !== undefined && result.tasks.length > 0
+                  ? gt`Would route ${{ count: result.tasks.length }} tasks`
                   : gt`Would send as-is`}
               </span>
               <span className="text-2xs text-muted-foreground tabular-nums">
@@ -160,12 +198,8 @@ function TryItSection({ environmentId }: { readonly environmentId: EnvironmentId
                 {result.engine ? ` · ${result.engine}` : ""}
               </span>
             </div>
-            {result.segments.length > 0 ? (
-              <ul className="list-disc space-y-0.5 pl-4 text-muted-foreground">
-                {result.segments.map((segment) => (
-                  <li key={segment.id}>{segment.title}</li>
-                ))}
-              </ul>
+            {result.tasks !== undefined && result.tasks.length > 0 ? (
+              <RouteTaskList tasks={result.tasks} />
             ) : null}
           </div>
         ) : null}
@@ -180,9 +214,11 @@ export function MagicComposerSettings() {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const { environment } = useSettingsScope();
+  const projects = useProjects();
 
   const environmentId =
     environment?.connection.phase === "connected" ? environment.environmentId : null;
+  const environmentProjects = projects.filter((project) => project.environmentId === environmentId);
   const mc: MagicComposerSettingsData = settings.magicComposer ?? DEFAULT_MAGIC_COMPOSER_SETTINGS;
 
   const updateMc = (patch: Partial<MagicComposerSettingsData>) => {
@@ -191,6 +227,8 @@ export function MagicComposerSettings() {
 
   const minPercent = Math.round(mc.minConfidence * 100);
   const defaultMinPercent = Math.round(DEFAULT_MAGIC_COMPOSER_SETTINGS.minConfidence * 100);
+  const autoPercent = Math.round(mc.autoConfidence * 100);
+  const defaultAutoPercent = Math.round(DEFAULT_MAGIC_COMPOSER_SETTINGS.autoConfidence * 100);
 
   return (
     <SettingsPageContainer>
@@ -266,16 +304,96 @@ export function MagicComposerSettings() {
         <SettingsRow
           serverScoped
           settingKeys={["magicComposer"]}
+          {...searchableSetting("magic-composer-auto-confidence")}
+          description={gt`At or above this confidence, routing runs on its own with a few seconds to undo. Below it, you confirm first.`}
+          resetAction={
+            autoPercent !== defaultAutoPercent ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset automatic routing confidence to default`}
+                onClick={() =>
+                  updateMc({ autoConfidence: DEFAULT_MAGIC_COMPOSER_SETTINGS.autoConfidence })
+                }
+              />
+            ) : null
+          }
+          control={
+            <NumberField
+              min={50}
+              max={99}
+              step={1}
+              format={NO_GROUPING}
+              value={autoPercent}
+              onValueCommitted={(next) => {
+                if (typeof next !== "number" || !Number.isFinite(next)) return;
+                updateMc({ autoConfidence: Math.min(99, Math.max(50, Math.round(next))) / 100 });
+              }}
+            >
+              <NumberFieldGroup className="w-20">
+                <NumberFieldInput
+                  aria-label={gt`Automatic routing confidence (%)`}
+                  onKeyDown={commitNumberFieldOnEnter}
+                />
+              </NumberFieldGroup>
+            </NumberField>
+          }
+        />
+
+        <SettingsRow
+          serverScoped
+          settingKeys={["magicComposer"]}
           {...searchableSetting("magic-composer-instructions")}
           description={gt`Custom guidance passed to the Decision Engine for both split checks and draft fill.`}
         />
         <MagicComposerInstructionsField
+          label={gt`Routing instructions`}
+          placeholder={gt`Optional guidance for the Decision Engine, e.g. "Keep quick questions in the same thread. Split independent features or bug fixes into separate threads."`}
           value={mc.instructions}
           onSave={(next) => updateMc({ instructions: next })}
         />
+
+        <SettingsRow
+          serverScoped
+          settingKeys={["magicComposer"]}
+          {...searchableSetting("magic-composer-project-instructions")}
+          description={gt`Which project owns which kind of work.`}
+        />
+        <MagicComposerInstructionsField
+          label={gt`Project instructions`}
+          placeholder={gt`e.g. "Bugs in T3 Code itself go to the T3 project, even when found while working on another project."`}
+          value={mc.projectInstructions}
+          onSave={(next) => updateMc({ projectInstructions: next })}
+        />
+
+        <SettingsRow
+          serverScoped
+          settingKeys={["magicComposer"]}
+          {...searchableSetting("magic-composer-model-instructions")}
+          description={gt`How to pick a model and effort for a new thread.`}
+        />
+        <MagicComposerInstructionsField
+          label={gt`Model instructions`}
+          placeholder={gt`e.g. "Implementation and debugging go to a strong coding model at medium effort."`}
+          value={mc.modelInstructions}
+          onSave={(next) => updateMc({ modelInstructions: next })}
+        />
       </SettingsSection>
 
-      {environmentId !== null ? <TryItSection environmentId={environmentId} /> : null}
+      {environmentId !== null ? (
+        <MagicComposerRoutingSettings environmentId={environmentId} mc={mc} updateMc={updateMc} />
+      ) : null}
+
+      {environmentId !== null ? (
+        <TryItSection
+          environmentId={environmentId}
+          projects={environmentProjects}
+          defaultProjectId={
+            (
+              environmentProjects.find((project) => !mc.systemProjectIds.includes(project.id)) ??
+              environmentProjects[0]
+            )?.id
+          }
+        />
+      ) : null}
     </SettingsPageContainer>
   );
 }

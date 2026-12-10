@@ -1,4 +1,5 @@
 import { Button } from "../../components/ui/Button";
+import { MagicRouteCard, useMagicRoute, type MagicDraftRoute } from "./MagicRouteCard";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -7,9 +8,8 @@ import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime
 import { AsyncResult } from "effect/reactivity";
 import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
 import { serverEnvironment } from "../../state/server";
-import { threadEnvironment } from "../../state/threads";
 import { magicComposerEnvironment } from "../../state/magicComposer";
-import { launchMagicSplitSegments } from "@t3tools/client-runtime/state/magic-composer";
+import { routeTasksToApply } from "@t3tools/client-runtime/state/magic-composer";
 import { shouldSkipMagicAssess } from "@t3tools/shared/magicComposer";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomValue } from "@effect/atom-react";
@@ -21,7 +21,6 @@ import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type EnvironmentId,
-  type MagicComposerSegment,
   type MessageId,
   type ModelSelection,
   type ServerConfig as T3ServerConfig,
@@ -152,6 +151,7 @@ const NO_MACHINES: ReadonlyArray<ComposerEnvironmentCandidate> = [];
 
 export interface ThreadComposerProps {
   readonly isDraft?: boolean;
+  readonly takeDraftMagicRoute?: ((text: string) => MagicDraftRoute | null) | undefined;
   readonly canOperateThread: boolean;
   readonly placeholder: string;
   readonly contentMaxWidth?: number;
@@ -405,16 +405,21 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     magicComposerEnvironment.assess.permissionAtom(props.environmentId),
   );
   const runMagicAssess = useAtomCommand(magicComposerEnvironment.assess);
-  const runMagicStartTurn = useAtomCommand(threadEnvironment.startTurn, {
-    reportFailure: true,
-  });
   const magicComposerSettings =
     props.serverConfig?.settings.magicComposer ?? DEFAULT_MAGIC_COMPOSER_SETTINGS;
-  const [magicSplitProposal, setMagicSplitProposal] = useState<{
-    readonly segments: ReadonlyArray<MagicComposerSegment>;
-    readonly followUp?: ActiveTurnComposerAction;
-  } | null>(null);
-  const [magicSplitting, setMagicSplitting] = useState(false);
+  const magicRoute = useMagicRoute<ActiveTurnComposerAction | undefined>({
+    environmentId: props.environmentId,
+    threadId: props.selectedThread.id,
+    modelSelection: currentModelSelection,
+    runtimeMode: props.selectedThread.runtimeMode,
+    interactionMode: props.selectedThread.interactionMode,
+    readText: () => getComposerDraftSnapshot(composerDraftKey).text,
+    onDone: (unsentText, sendHere, followUp) => {
+      setComposerDraftText(composerDraftKey, unsentText);
+      onChangeDraftMessage(unsentText);
+      if (sendHere) void handleSend(followUp, { skipMagicGate: true });
+    },
+  });
   // Updating a queued message saves `/usage-limits` as its text.
   const usageLimitsOffered =
     queuedEdit === null &&
@@ -622,7 +627,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     followUp?: ActiveTurnComposerAction,
     options?: { readonly skipMagicGate?: boolean },
   ) => {
-    if (isSubmissionLocked || sendBlockedReason !== null) return;
+    if (isSubmissionLocked || sendBlockedReason !== null || magicRoute.routing) return;
+    // A send while the card shows replaces its plan with one for the current text.
+    if (!options?.skipMagicGate && magicRoute.proposal !== null) magicRoute.cancel();
     // Atomic Send during Hex Live: drain mic + final Hex phrase before submitting.
     if (
       voiceInput.isLiveMode &&
@@ -643,9 +650,24 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     inFlightThreadIdsRef.current.add(threadKey);
     await inputRef.current?.flushPendingInput();
     const draftAtSend = getComposerDraftSnapshot(composerDraftKey);
+    const draftRoute =
+      !options?.skipMagicGate && props.isDraft && draftAtSend.attachments.length === 0
+        ? (props.takeDraftMagicRoute?.(draftAtSend.text) ?? null)
+        : null;
+    if (draftRoute !== null) {
+      inFlightThreadIdsRef.current.delete(threadKey);
+      magicRoute.propose({
+        ...draftRoute,
+        threadId: props.selectedThread.id,
+        text: draftAtSend.text,
+        followUp,
+      });
+      return;
+    }
     if (
       !options?.skipMagicGate &&
       !props.isDraft &&
+      draftAtSend.attachments.length === 0 &&
       magicComposerSettings.enabled &&
       canMagicAssess &&
       !shouldSkipMagicAssess(draftAtSend.text, "existing")
@@ -657,13 +679,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           target: { kind: "existing", threadId: props.selectedThread.id },
         },
       });
-      if (
-        assessOutcome._tag === "Success" &&
-        assessOutcome.value.outcome === "propose" &&
-        assessOutcome.value.segments.length >= 2
-      ) {
+      const assessed = assessOutcome._tag === "Success" ? assessOutcome.value : null;
+      const routeTasks =
+        assessed?.outcome === "propose" ? routeTasksToApply(assessed.tasks, null) : null;
+      if (assessed !== null && routeTasks !== null) {
         inFlightThreadIdsRef.current.delete(threadKey);
-        setMagicSplitProposal({ segments: assessOutcome.value.segments, followUp });
+        magicRoute.propose({
+          threadId: props.selectedThread.id,
+          text: draftAtSend.text,
+          tasks: routeTasks,
+          auto: assessed.autoApply === true,
+          followUp,
+        });
         return;
       }
     }
@@ -940,67 +967,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               </Text>
             </View>
           ) : null}
-          {magicSplitProposal ? (
-            <View className="mb-1.5 gap-1.5 rounded-xl border border-border bg-subtle px-3 py-2">
-              <Text className="text-xs font-t3-medium text-foreground">
-                {gt`Split into ${{ count: magicSplitProposal.segments.length }} threads?`}
-              </Text>
-              <Text numberOfLines={2} className="text-2xs text-foreground-muted">
-                {magicSplitProposal.segments
-                  .map((segment, index) => `${index + 1}. ${segment.title}`)
-                  .join(" · ")}
-              </Text>
-              <View className="flex-row items-center gap-1.5">
-                <Button
-                  size="compact"
-                  tone="primary"
-                  label={gt`Split`}
-                  disabled={magicSplitting}
-                  onPress={() => {
-                    const current = magicSplitProposal;
-                    if (current.segments.length === 0 || magicSplitting) return;
-                    setMagicSplitting(true);
-                    void launchMagicSplitSegments({
-                      environmentId: props.environmentId,
-                      creationSource: "mobile",
-                      projectId: props.selectedThread.projectId,
-                      modelSelection: currentModelSelection,
-                      runtimeMode: props.selectedThread.runtimeMode,
-                      interactionMode: props.selectedThread.interactionMode,
-                      segments: current.segments,
-                      startTurn: runMagicStartTurn,
-                    })
-                      .then((result) => {
-                        setMagicSplitProposal(null);
-                        setComposerDraftText(composerDraftKey, result.remainingDraftText);
-                        onChangeDraftMessage(result.remainingDraftText);
-                        if (result.failedSegments.length === 0) {
-                          void handleSend(current.followUp, { skipMagicGate: true });
-                        }
-                      })
-                      .finally(() => setMagicSplitting(false));
-                  }}
-                />
-                <Button
-                  size="compact"
-                  tone="text"
-                  label={gt`Send here`}
-                  disabled={magicSplitting}
-                  onPress={() => {
-                    const current = magicSplitProposal;
-                    setMagicSplitProposal(null);
-                    void handleSend(current.followUp, { skipMagicGate: true });
-                  }}
-                />
-                <Button
-                  size="compact"
-                  tone="text"
-                  label={gt`Cancel`}
-                  disabled={magicSplitting}
-                  onPress={() => setMagicSplitProposal(null)}
-                />
-              </View>
-            </View>
+          {magicRoute.proposal ? (
+            <MagicRouteCard
+              tasks={magicRoute.proposal.tasks}
+              auto={magicRoute.proposal.auto}
+              busy={magicRoute.routing}
+              onRoute={magicRoute.route}
+              onSendHere={() => {
+                const current = magicRoute.keepHere();
+                if (current) void handleSend(current.followUp, { skipMagicGate: true });
+              }}
+              onCancel={magicRoute.cancel}
+            />
           ) : null}
           <View
             onLayout={(event) => {

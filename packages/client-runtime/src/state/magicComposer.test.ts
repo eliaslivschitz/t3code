@@ -3,6 +3,7 @@ import {
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
+  ThreadId,
   type MagicComposerAssessInput,
   type MagicComposerDraftFill,
 } from "@t3tools/contracts";
@@ -10,8 +11,8 @@ import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 
 import {
+  applyMagicRoutePlan,
   createMagicLiveFillController,
-  launchMagicSplitSegments,
   mergeDraftFillWithExplicitChoices,
 } from "./magicComposer.ts";
 
@@ -37,44 +38,81 @@ describe("magicComposer client helpers", () => {
     assert.isNull(allExplicit);
   });
 
-  it("returns failed segments and preserves unsent text when a split launch fails", async () => {
-    const startedTexts: string[] = [];
-    const result = await launchMagicSplitSegments({
+  it("sends each routed task to its destination", async () => {
+    const calls: string[] = [];
+    let id = 0;
+    const opus = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus-5-5" };
+    const result = await applyMagicRoutePlan({
       environmentId: EnvironmentId.make("env-1"),
       creationSource: "web",
-      projectId: ProjectId.make("proj-1"),
-      modelSelection: {
-        instanceId: ProviderInstanceId.make("claudeAgent"),
-        model: "claude-opus-5-5",
+      source: {
+        threadId: ThreadId.make("clinic"),
+        modelSelection: opus,
+        runtimeMode: "full-access",
+        interactionMode: "default",
       },
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      segments: [
-        { id: "segment-1", title: "First", text: "Fix the login timeout bug" },
-        { id: "segment-2", title: "Second", text: "Add dark mode toggle" },
-        { id: "segment-3", title: "Third", text: "Update billing webhook retries" },
+      tasks: [
+        {
+          id: "1",
+          title: "Slots",
+          text: "Add booking slots",
+          destination: { _tag: "here" },
+          confidence: 0.9,
+        },
+        {
+          id: "2",
+          title: "Drafts",
+          text: "Composer drops drafts",
+          destination: {
+            _tag: "thread",
+            threadId: ThreadId.make("t3-drafts"),
+            projectId: ProjectId.make("t3"),
+            title: "Drafts",
+          },
+          confidence: 0.9,
+        },
+        {
+          id: "3",
+          title: "Export",
+          text: "Export bookings to CSV",
+          destination: { _tag: "fork", projectId: ProjectId.make("clinic") },
+          confidence: 0.9,
+        },
+        {
+          id: "4",
+          title: "Voice",
+          text: "Voice notes crash",
+          destination: { _tag: "new", projectId: ProjectId.make("t3") },
+          modelSelection: opus,
+          confidence: 0.9,
+        },
       ],
+      newId: () => `id-${++id}`,
       startTurn: async ({ input }) => {
-        startedTexts.push(input.message.text);
-        assert.isDefined(input.bootstrap?.createThread);
-        if (input.message.text === "Add dark mode toggle") {
-          return AsyncResult.failure(Cause.fail("network error"));
-        }
+        calls.push(
+          `turn ${input.threadId} ${input.message.text}${input.bootstrap?.createThread ? ` new:${input.bootstrap.createThread.projectId}` : ""}`,
+        );
+        return input.message.text === "Voice notes crash"
+          ? AsyncResult.failure(Cause.fail("offline"))
+          : AsyncResult.success(undefined);
+      },
+      forkThread: async ({ input }) => {
+        calls.push(`fork ${input.sourceThreadId}->${input.targetThreadId}`);
         return AsyncResult.success(undefined);
       },
     });
 
-    assert.deepStrictEqual(startedTexts, [
-      "Add dark mode toggle",
-      "Update billing webhook retries",
+    assert.deepStrictEqual(calls.toSorted(), [
+      "fork clinic->id-2",
+      "turn id-2 Export bookings to CSV",
+      "turn id-3 Voice notes crash new:t3",
+      "turn t3-drafts Composer drops drafts",
     ]);
-    assert.strictEqual(result.launchedCount, 1);
-    assert.deepStrictEqual(result.failedSegments, [
-      { id: "segment-2", title: "Second", text: "Add dark mode toggle" },
-    ]);
-    assert.strictEqual(
-      result.remainingDraftText,
-      "Fix the login timeout bug\n\nAdd dark mode toggle",
+    assert.strictEqual(result.hereText, "Add booking slots");
+    assert.strictEqual(result.launchedCount, 2);
+    assert.deepStrictEqual(
+      result.failedTasks.map((task) => task.id),
+      ["4"],
     );
   });
 

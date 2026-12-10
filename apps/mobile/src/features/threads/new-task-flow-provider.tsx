@@ -42,10 +42,13 @@ import { scopedProjectKey } from "../../lib/scopedEntities";
 import { useAtomValue } from "@effect/atom-react";
 import {
   createMagicLiveFillController,
+  routeTasksToApply,
   type MagicLiveFillController,
   type MagicLiveFillExplicitChoices,
 } from "@t3tools/client-runtime/state/magic-composer";
+import type { MagicComposerAssessResult } from "@t3tools/contracts";
 import { appAtomRegistry } from "../../state/atom-registry";
+import type { MagicDraftRoute } from "./MagicRouteCard";
 import { magicComposerEnvironment } from "../../state/magicComposer";
 import { projectEnvironment } from "../../state/projects";
 import { useLinkedEnvironments } from "../../state/peerLinks";
@@ -183,6 +186,7 @@ type NewTaskFlowContextValue = {
   readonly availableBranches: ReadonlyArray<VcsRef>;
   readonly currentCheckoutBranchName: string | null;
   readonly runtimeMode: RuntimeMode;
+  readonly takeMagicRoute: (text: string) => MagicDraftRoute | null;
   readonly expandedProvider: string | null;
   readonly environments: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
@@ -526,6 +530,19 @@ export function NewTaskFlowProvider(
   });
   const magicLiveFillRef = useRef<MagicLiveFillController | null>(null);
   const explicitMagicChoicesRef = useRef(new Map<string, MagicLiveFillExplicitChoices>());
+  const lastMagicAnswerRef = useRef<{
+    readonly text: string;
+    readonly result: MagicComposerAssessResult;
+  } | null>(null);
+  /** A draft reuses the plan its last pause produced; a send never waits on the engine. */
+  const takeMagicRoute = (text: string): MagicDraftRoute | null => {
+    const answer = lastMagicAnswerRef.current;
+    if (answer === null || answer.text !== text || answer.result.outcome !== "propose") return null;
+    const tasks = routeTasksToApply(answer.result.tasks, selectedProject?.id ?? null);
+    if (tasks === null) return null;
+    lastMagicAnswerRef.current = null;
+    return { tasks, auto: answer.result.autoApply === true };
+  };
   const markExplicitMagicChoice = (draftKey: string, patch: MagicLiveFillExplicitChoices) => {
     const current = explicitMagicChoicesRef.current.get(draftKey) ?? {};
     explicitMagicChoicesRef.current.set(draftKey, { ...current, ...patch });
@@ -598,12 +615,16 @@ export function NewTaskFlowProvider(
     const targetDraftKey = selectedProjectDraftKey;
     const targetEnvironmentId = selectedEnvironmentId;
     const explicit = explicitMagicChoicesRef.current.get(targetDraftKey) ?? {};
+    lastMagicAnswerRef.current = null;
     controller.schedule({
       environmentId: targetEnvironmentId,
       text: value,
       projectId: selectedProject?.id,
       explicit,
       assess: runMagicAssess,
+      onResult: (text, result) => {
+        lastMagicAnswerRef.current = { text, result };
+      },
       onApply: (fill) => {
         let nextDraftKey = targetDraftKey;
         if (fill.projectId !== undefined) {
@@ -1020,6 +1041,7 @@ export function NewTaskFlowProvider(
     availableBranches,
     currentCheckoutBranchName,
     runtimeMode,
+    takeMagicRoute,
     expandedProvider,
     environments,
     selectedProject,

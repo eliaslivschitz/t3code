@@ -88,9 +88,12 @@ import * as OnDemandMcpHandlers from "./toolkits/onDemandMcp/handlers.ts";
 import { ContinuityMemoryToolkit } from "./toolkits/memory/tools.ts";
 import * as ContinuityMemoryHandlers from "./toolkits/memory/handlers.ts";
 import { DecisionToolkit } from "./toolkits/decision/tools.ts";
+import { MagicComposerToolkit } from "./toolkits/magicComposer/tools.ts";
 import { BeadsToolkit } from "./toolkits/beads/tools.ts";
 import * as BeadsHandlers from "./toolkits/beads/handlers.ts";
 import * as DecisionHandlers from "./toolkits/decision/handlers.ts";
+import * as MagicComposer from "../magicComposer/MagicComposer.ts";
+import * as MagicComposerHandlers from "./toolkits/magicComposer/handlers.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
 import { AndroidToolkit } from "./toolkits/android/tools.ts";
@@ -325,13 +328,17 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
         settings.decisionEngine.engine === "jev"
           ? settings.decisionEngine.jevKey
           : settings.decisionEngine.geminiKey;
+      const decisionEngine = typeof activeKey !== "string" || activeKey.length > 0;
       return {
         linkedEnvironments: settings.linkedEnvironmentsEnabled,
         agentFeedback: settings.agentFeedback.mode,
         workflows: settings.workflowsEnabled,
         continuityMemory: settings.enableContinuityMemory,
-        decisionEngine: typeof activeKey !== "string" || activeKey.length > 0,
+        decisionEngine,
         beads: settings.beads.enabled,
+        magicComposer:
+          decisionEngine &&
+          (settings.magicComposer.enabled || settings.magicComposer.newThreadEnabled),
       };
     }),
     Effect.orElseSucceed(() => ({
@@ -341,6 +348,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       continuityMemory: false,
       decisionEngine: false,
       beads: false,
+      magicComposer: false,
     })),
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
@@ -423,6 +431,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       continuityMemory,
       decisionEngine,
       beads,
+      magicComposer,
     } = yield* settingsFlags;
     if (limited.client?.linked === true && !linkedEnvironments) return linkedEnvironmentsOff;
     const origin = Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
@@ -446,6 +455,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       continuityMemory,
       decisionEngine,
       beads,
+      magicComposer,
       origin,
       ...(forge === undefined ? {} : { forge }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
@@ -1603,6 +1613,10 @@ const layerContinuityMemoryToolkit = toolkitRegistration(
   ContinuityMemoryHandlers.layer,
 );
 const layerDecisionToolkit = toolkitRegistration(DecisionToolkit, DecisionHandlers.layer);
+const layerMagicComposerToolkit = toolkitRegistration(
+  MagicComposerToolkit,
+  MagicComposerHandlers.layer,
+).pipe(Layer.provide(MagicComposer.layer));
 const layerBeadsToolkit = toolkitRegistration(BeadsToolkit, BeadsHandlers.layer);
 
 const layerThemeToolkit = toolkitRegistration(ThemeToolkit, ThemeHandlers.layer).pipe(
@@ -1696,6 +1710,7 @@ export const layerTools = Layer.mergeAll(
   layerOnDemandMcpToolkit,
   layerContinuityMemoryToolkit,
   layerDecisionToolkit,
+  layerMagicComposerToolkit,
   layerBeadsToolkit,
   layerThemeToolkit,
   layerAndroidToolkit,
