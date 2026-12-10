@@ -9675,6 +9675,25 @@
   "8d40bf8ecb2e9bb9": "Custom secondary model id",
   "68130d591eff12f7": "Hex executable path",
   "367d6eada6cd6d2e": "Auto-detect",
+  "fe80ed08abc9a707": "When to use this model",
+  "20ef7845b99603bb": "Importing…",
+  "7c1a43f10d7a2e5f": [
+    "Imported ",
+    ["count"],
+    " models and ",
+    ["instructions"],
+    " instruction fields."
+  ],
+  "1137e95d12b339a5": "BB",
+  "480d63300f626cb3": "Copy the model rotation, notes, instructions and effort levels from BB Magic Compose on the host machine.",
+  "b1434f54d71d6c86": "Import from BB",
+  "73910033ce56fe07": "System projects",
+  "170d626436c4c9d8": "Besides the project you are working in, Magic Composer can hand work to these projects, such as a T3 Code bug noticed while working elsewhere.",
+  "bc8fdbc6a01106d3": "Models & effort",
+  "a66d52d950b61a87": "Models Magic Composer may pick for new threads. The note tells it when to use each one.",
+  "e67fe0f46b00a2a3": "Add model",
+  "455e6947c3fa3971": "Allowed effort levels",
+  "dbc862a0c8f62916": "Ultra and ultracode cost far more, so they start off.",
   "27466aeeff56956a": ["Uppdatera ", ["environment"], "?"],
   "c3e3275eb18a9258": [
     "Installera ",
@@ -10206,7 +10225,7 @@
   "34d3b1b06dbf46c7": "Paste a multi-topic prompt to preview how Magic Composer evaluates it…",
   "89a321c3ea154a32": "This preview never creates a thread or sends a message.",
   "a375dcd0b23c850d": "Preview",
-  "bcb145179cd29bec": ["Would propose a split (", ["count"], " topics)"],
+  "ad1e714ffca8e278": ["Would route ", ["count"], " tasks"],
   "782e7cc1ec35da51": "Would send as-is",
   "508537d6723850e3": "Set a Decision Engine key in Settings → Decision Engine.",
   "1c1fdf673b840bff": "Du kan växla ärvda servrar för det här projektet, men att lägga till eller redigera MCP-serverdefinitioner kräver behörighet för leverantörshantering.",
@@ -11290,6 +11309,22 @@
     ": Inställningar → Delning och åtkomst → Auktoriserade klienter → Skapa länk och klistra sedan in dess kod här."
   ],
   "f4df93b2da86737f": "En agent här får aldrig mer där än sitt eget läge här heller. Trådar den startar där kan inte ändra den miljöns egna trådar, projekt eller inställningar.",
+  "2932e3ee22f23816": "Stays here",
+  "c5290eae8325ca13": ["To \"", ["title"], "\""],
+  "5749963f7f6c2c11": "Fork of this thread",
+  "abdd97ca952d13f7": "Routing now. Undo to keep it all here.",
+  "002469f8e2dfc87f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Send this somewhere else?",
+        "other": ["Split into ", ["count"], " tasks?"]
+      }
+    ]
+  ],
+  "f72cec1f7e18e8f7": "Route",
+  "bb9c368dd15e5118": "Send here",
   "182f9f0359f6e72d": [["denial"], " Byt trådens läge för att fortsätta."],
   "15fbf832826c8bb5": ["Byt till ", ["mode"]],
   "191fbce0f977ee6b": "App",
@@ -11804,9 +11839,6 @@
   "efecdbff3e0124d7": "Komprimerar först",
   "7ad36fe589384935": "Behåller hela historiken",
   "13f7bdd4cffdd47c": "Modellen är inte tillgänglig. Öppna modellinställningarna.",
-  "d3e914b2179f1a3f": ["Split into ", ["count"], " threads?"],
-  "5600ce2fd1864bc8": "Split",
-  "bb9c368dd15e5118": "Send here",
   "7761fa9716fb211b": "Den inklistrade texten är för stor för det här meddelandet",
   "9b670a4e1fb62e4a": "Ta bort lite text eller en bilaga och klistra sedan in igen.",
   "3731005840e1f431": "Stoppa agenten",
