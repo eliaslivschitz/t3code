@@ -432,6 +432,7 @@ class T3WorkspaceNavigationView(
     "apps" -> "Apps"
     "whatsapp" -> "WhatsApp"
     "usage" -> "Usage"
+    "beads" -> "Beads"
     else -> "Settings"
   }
 
@@ -448,6 +449,7 @@ class T3WorkspaceNavigationView(
       "apps" -> R.drawable.t3_apps
       "whatsapp" -> R.drawable.t3_whatsapp
       "usage" -> R.drawable.t3_usage
+      "beads" -> R.drawable.t3_beads
       else -> R.drawable.t3_settings
     }
   )

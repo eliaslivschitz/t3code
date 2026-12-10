@@ -91,6 +91,7 @@ function createWorkspaceTabsModel(selectedTab?: WorkspaceTab) {
     usage: 0,
     apps: 0,
     whatsapp: 0,
+    beads: 0,
     settings: 0,
   };
   return {

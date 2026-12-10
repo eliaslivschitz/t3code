@@ -3,18 +3,16 @@ import { useGT } from "gt-react-native";
 import { SettingsRow } from "../../settings/components/SettingsRow";
 import { SettingsScreen } from "../../settings/components/SettingsScreen";
 import { SettingsSection } from "../../settings/components/SettingsSection";
-import { openSettings } from "../../settings/settings-navigation";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
-import { type NavigationTab } from "./navigation-tab-order";
+import type { WorkspacePageTab } from "./workspace-tabs-state";
 import { NativeStackScreenOptions } from "../../../native/StackHeader";
 import { UsageRouteScreen } from "../../usage/UsageRouteScreen";
 import { WorkflowsScreen } from "../../workflows/WorkflowsScreen";
+import { BeadsScreen } from "../../beads/BeadsScreen";
 
 import { WhatsAppScreen } from "../../whatsapp/WhatsAppScreen";
 
-export function WorkspaceExtraTab(props: {
-  tab: Extract<NavigationTab, "usage" | "workflows" | "whatsapp" | "apps">;
-}) {
+export function WorkspaceExtraTab(props: { tab: WorkspacePageTab }) {
   return (
     <>
       <NativeStackScreenOptions options={{ headerSearchBarOptions: undefined }} />
@@ -24,6 +22,8 @@ export function WorkspaceExtraTab(props: {
         <WhatsAppScreen />
       ) : props.tab === "workflows" ? (
         <WorkflowsScreen />
+      ) : props.tab === "beads" ? (
+        <BeadsScreen workspace />
       ) : (
         <UsageRouteScreen workspace />
       )}
@@ -47,7 +47,7 @@ function WorkspaceApps() {
         <SettingsRow
           icon="circle.inset.filled"
           label={gt`Beads`}
-          onPress={() => openSettings(navigation, "SettingsBeads")}
+          onPress={() => selectTab("beads")}
         />
         <SettingsRow
           icon="chart.bar.xaxis"

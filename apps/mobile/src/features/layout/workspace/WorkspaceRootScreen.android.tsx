@@ -29,7 +29,11 @@ import { WorkspaceTabPanes } from "./WorkspaceTabPanes";
 import { WorkspaceAppBarScope } from "../../../components/ui/WorkspaceAppBar.android";
 import { usePaneRole } from "../../../components/ui/Pane";
 import { AndroidWorkspaceSidebar } from "./AndroidWorkspaceSidebar.android";
-import { workspaceUsesColumns, type WorkspaceTab } from "./workspace-tabs-state";
+import {
+  isWorkspacePageTab,
+  workspaceUsesColumns,
+  type WorkspaceTab,
+} from "./workspace-tabs-state";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import { useHardwareBack } from "../../../lib/backHandler";
 
@@ -105,7 +109,7 @@ function WorkspaceRoot() {
   const renderPane = (tab: WorkspaceTab) =>
     tab === "threads" ? (
       <HomeRouteScreen />
-    ) : tab === "usage" || tab === "workflows" || tab === "whatsapp" || tab === "apps" ? (
+    ) : isWorkspacePageTab(tab) ? (
       <WorkspacePageFrame width={tab === "whatsapp" ? null : (workspacePageWidth ?? null)}>
         <WorkspaceExtraTab tab={tab} />
       </WorkspacePageFrame>
