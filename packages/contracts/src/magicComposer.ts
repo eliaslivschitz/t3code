@@ -220,3 +220,46 @@ export class MagicComposerOperationError extends Schema.TaggedError<MagicCompose
     message: Schema.String,
   },
 ) {}
+
+const MAGIC_COMPOSER_BACKTEST_MAX_SAMPLES = 25;
+
+/** MCP dry run: where Magic Composer would send `text`, without sending anything. */
+export const MagicComposerRouteToolInput = Schema.Struct({
+  text: TrimmedNonEmptyString,
+  /** Route as if written in this open thread. Defaults to the calling thread. */
+  threadId: Schema.optionalKey(ThreadId),
+  /** Route as a new-thread draft in this project instead of from a thread. */
+  newThreadProjectId: Schema.optionalKey(ProjectId),
+});
+export type MagicComposerRouteToolInput = typeof MagicComposerRouteToolInput.Type;
+
+export const MagicComposerBacktestInput = Schema.Struct({
+  /** Recent user-started threads to replay, newest first. */
+  limit: Schema.optionalKey(
+    Schema.Int.check(
+      Schema.isBetween({ minimum: 1, maximum: MAGIC_COMPOSER_BACKTEST_MAX_SAMPLES }),
+    ),
+  ),
+});
+export type MagicComposerBacktestInput = typeof MagicComposerBacktestInput.Type;
+
+export const MagicComposerBacktestSample = Schema.Struct({
+  threadId: ThreadId,
+  title: Schema.String,
+  expectedProjectId: ProjectId,
+  /** Projects the plan sent the opening message to; empty when it fell back to a plain send. */
+  routedProjectIds: Schema.Array(ProjectId),
+  match: Schema.Boolean,
+  reason: Schema.String,
+  confidence: Schema.optionalKey(Schema.Number),
+});
+export type MagicComposerBacktestSample = typeof MagicComposerBacktestSample.Type;
+
+export const MagicComposerBacktestResult = Schema.Struct({
+  replayed: Schema.Number,
+  matched: Schema.Number,
+  /** Replays the engine answered; timeouts and errors count as replayed but not answered. */
+  answered: Schema.Number,
+  samples: Schema.Array(MagicComposerBacktestSample),
+});
+export type MagicComposerBacktestResult = typeof MagicComposerBacktestResult.Type;

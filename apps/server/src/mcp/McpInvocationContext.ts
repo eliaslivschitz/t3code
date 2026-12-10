@@ -168,6 +168,8 @@ export interface McpInvocationScope {
   readonly decisionEngine?: boolean;
   /** True while Beads is on here; `/mcp` reads it per request. Unset is off. */
   readonly beads?: boolean;
+  /** True while Magic Composer is on and the Decision Engine has a key; read per request. */
+  readonly magicComposer?: boolean;
   /**
    * The origin this `/mcp` request reached, e.g. a T3 Connect tunnel. Hosted clients cannot
    * see the URL they were configured with, so links they must fetch carry it. Unset in-process.
@@ -288,6 +290,13 @@ export const hiddenWhileBeadsOff = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope !== undefined && scope.client === undefined && scope.beads === true;
+};
+
+/** `McpSchema.EnabledWhen` for Magic Composer tools: threads only, while it can route. */
+export const hiddenWhileMagicComposerOff = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope !== undefined && scope.client === undefined && scope.magicComposer === true;
 };
 
 /** `McpSchema.EnabledWhen` for `t3_decide`, hidden while the active engine has no key. */

@@ -1,6 +1,8 @@
 import {
   DecisionEngineError,
   type DecisionEngineDecideInput,
+  type MagicComposerBacktestInput,
+  type MagicComposerBacktestResult,
   type MagicComposerAssessInput,
   type MagicComposerAssessResult,
   type MagicComposerDraftFill,
@@ -30,6 +32,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { backtestCandidates, openingUserText, scoreSample, summarizeBacktest } from "./backtest.ts";
 import { defaultBbDatabasePath, planBbImport, readBbMagicComposeStore } from "./bbImport.ts";
 import {
   buildExecOptions,
@@ -45,6 +48,7 @@ import { extractCandidateSegments } from "./segments.ts";
 const ASSESS_TIMEOUT_MS = 2_500;
 /** Memory gets this long; the recall keeps running and fills its cache for the next send. */
 const MEMORY_WAIT_MS = 1_200;
+const BACKTEST_DEFAULT_SAMPLES = 10;
 const isDecisionEngineError = Schema.is(DecisionEngineError);
 
 function sendResult(
@@ -102,6 +106,13 @@ export class MagicComposer extends Context.Service<
     readonly assess: (
       input: MagicComposerAssessInput,
     ) => Effect.Effect<MagicComposerAssessResult, MagicComposerOperationError>;
+    /**
+     * Replays the opening message of recent user-started threads in `projectId` and its system
+     * projects as a draft written in `projectId`, and checks each lands in its real project.
+     */
+    readonly backtest: (
+      input: MagicComposerBacktestInput & { readonly projectId: ProjectId },
+    ) => Effect.Effect<MagicComposerBacktestResult, MagicComposerOperationError>;
     /** One-time copy of BB Magic Compose's rotation, notes and instructions into these settings. */
     readonly importFromBb: () => Effect.Effect<
       MagicComposerImportBbResult,
@@ -138,6 +149,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
     readonly currentProjectId: ProjectId;
     readonly currentThreadId: ThreadId | null;
     readonly settings: MagicComposerSettings;
+    readonly excludeThreadId: ThreadId | null;
   }) {
     const projectIds = [
       input.currentProjectId,
@@ -157,7 +169,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
             .pipe(
               Effect.map((snapshot) =>
                 snapshot.threads
-                  .filter(isRoutableThread)
+                  .filter((shell) => isRoutableThread(shell) && shell.id !== input.excludeThreadId)
                   .toSorted(
                     (a, b) =>
                       DateTime.toEpochMillis(b.updatedAt) - DateTime.toEpochMillis(a.updatedAt),
@@ -213,6 +225,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
   const route = Effect.fn("MagicComposer.route")(function* (
     input: MagicComposerAssessInput,
     startedAt: number,
+    excludeThreadId: ThreadId | null = null,
   ) {
     const target = input.target;
     const settings = yield* settingsService.getSettings.pipe(Effect.orElseSucceed(() => null));
@@ -247,6 +260,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
       currentProjectId,
       currentThreadId: target.kind === "existing" ? target.threadId : null,
       settings: mc,
+      excludeThreadId,
     });
     const plan = buildRoutePlan(input.text, tasks, context);
     const outcome = yield* decideWithTimeout(plan.request);
@@ -293,6 +307,43 @@ const make = Effect.fn("MagicComposer.make")(function* () {
   return MagicComposer.of({
     assess: Effect.fn("MagicComposer.assess")(function* (input) {
       return yield* route(input, yield* Clock.currentTimeMillis);
+    }),
+    backtest: Effect.fn("MagicComposer.backtest")(function* (input) {
+      const settings = yield* settingsService.getSettings.pipe(
+        Effect.mapError(
+          () => new MagicComposerOperationError({ message: "Settings are unavailable." }),
+        ),
+      );
+      const projectIds = [
+        input.projectId,
+        ...settings.magicComposer.systemProjectIds.filter((id) => id !== input.projectId),
+      ];
+      const shells = yield* Effect.forEach(projectIds, (projectId) =>
+        threadManagement.getShellSnapshot({ location: "active", projectId }).pipe(
+          Effect.map((snapshot) => snapshot.threads),
+          Effect.orElseSucceed(() => []),
+        ),
+      );
+      const candidates = backtestCandidates(shells.flat(), input.limit ?? BACKTEST_DEFAULT_SAMPLES);
+      const samples = yield* Effect.forEach(
+        candidates,
+        (shell) =>
+          Effect.gen(function* () {
+            const records = yield* threadManagement
+              .getThreadRecords(shell.id, ["messages"], { messageRoles: ["user"] })
+              .pipe(Effect.orElseSucceed(() => null));
+            const text = records === null ? null : openingUserText(records.messages);
+            if (text === null) return [];
+            const result = yield* route(
+              { text, target: { kind: "new", projectId: input.projectId }, dryRun: true },
+              yield* Clock.currentTimeMillis,
+              shell.id,
+            );
+            return [scoreSample({ shell, result, writtenInProjectId: input.projectId })];
+          }),
+        { concurrency: 2 },
+      );
+      return summarizeBacktest(samples.flat());
     }),
     importFromBb: Effect.fn("MagicComposer.importFromBb")(function* () {
       const store = yield* Effect.try({

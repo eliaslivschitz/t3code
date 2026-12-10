@@ -53,6 +53,8 @@ const shell = (input: {
   id: input.id,
   projectId: input.projectId,
   title: input.title,
+  createdBy: "user",
+  forkedFrom: null,
   archivedAt: null,
   lineage: {
     parentThreadId: null,
@@ -71,6 +73,11 @@ const SHELLS = [
   shell({ id: ThreadId.make("sub"), projectId: CLINIC, title: "Subagent work", subagent: true }),
   shell({ id: T3_THREAD, projectId: T3, title: "Composer drafts" }),
 ];
+
+const OPENINGS: Record<string, string> = {
+  [CLINIC_THREAD]: "Add Saturday morning booking slots to the clinic calendar for the new doctor.",
+  [T3_THREAD]: BUG_PROMPT,
+};
 
 const effortModel = (slug: string, name: string) => ({
   slug,
@@ -144,6 +151,17 @@ function makeTestLayer(options: {
       Layer.succeed(ThreadManagementService.ThreadManagementService, {
         getThreadShell: (threadId: ThreadId) =>
           Effect.succeed(SHELLS.find((candidate) => candidate.id === threadId) ?? null),
+        getThreadRecords: (threadId: ThreadId) =>
+          Effect.succeed({
+            messages: [
+              {
+                role: "user",
+                createdBy: "user",
+                text: OPENINGS[threadId] ?? "",
+                createdAt: DateTime.makeUnsafe(0),
+              },
+            ],
+          }),
         getShellSnapshot: (input: { projectId: ProjectId }) =>
           Effect.succeed({
             threads: SHELLS.filter((candidate) => candidate.projectId === input.projectId),
@@ -315,5 +333,30 @@ describe("MagicComposer.assess", () => {
       const result = yield* composer.assess(existing(BUG_PROMPT));
       assert.strictEqual(result.reason, "disabled");
     }).pipe(Effect.provide(makeTestLayer({ enabled: false, answer: choose({}, 1) }))),
+  );
+});
+
+describe("backtest", () => {
+  it.effect(
+    "replays openings from the calling project and scores the project each landed in",
+    () => {
+      const requests: DecisionEngineDecideInput[] = [];
+      return Effect.gen(function* () {
+        const composer = yield* MagicComposer.MagicComposer;
+        const result = yield* composer.backtest({ projectId: CLINIC });
+        assert.strictEqual(result.replayed, 2);
+        assert.strictEqual(result.answered, 2);
+        assert.strictEqual(result.matched, 1);
+        const t3 = result.samples.find((sample) => sample.threadId === T3_THREAD);
+        assert.strictEqual(t3?.match, true);
+        assert.deepStrictEqual(t3?.routedProjectIds, [T3]);
+        const replayOfT3 = requests.find((request) => request.state.includes(BUG_PROMPT));
+        assert.notOk(replayOfT3?.state.includes("Composer drafts"));
+      }).pipe(
+        Effect.provide(
+          makeTestLayer({ requests, answer: choose({ destination_0: `new:${T3}` }, 0.9) }),
+        ),
+      );
+    },
   );
 });
