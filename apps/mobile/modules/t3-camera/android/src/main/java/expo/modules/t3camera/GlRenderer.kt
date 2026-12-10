@@ -53,8 +53,12 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
   @Volatile var contentWidth = 1920
   @Volatile var contentHeight = 1080
   @Volatile var displayRotationDegrees = 0
+  /** Left-right flip of the viewfinder. Applied in screen space, not sensor space. */
   @Volatile var mirrorPreview = false
   private var encoderRotationDegrees = 0
+  /** Left-right mirror of the played-back file, expressed in the encoder buffer's axes. */
+  @Volatile private var encoderMirrorX = false
+  @Volatile private var encoderMirrorY = false
   private var encoderFrameNs = 33_333_333L
   private var encoderFirstNs = -1L
   private var encoderLastIndex = -1L
@@ -141,11 +145,18 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
     height: Int,
     rotationDegrees: Int,
     fps: Int,
+    mirror: Boolean,
+    containerRotation: Int,
   ) {
     runBlocking {
       encoder?.let { releaseTarget(it) }
       encoder = createTarget(surface, width, height)
       encoderRotationDegrees = rotationDegrees
+      // The buffer is stored on its side whenever playback rotates by 90 or 270, so a
+      // left-right mirror of the upright picture is a vertical flip of that buffer.
+      val swapped = mirror && Math.floorMod(containerRotation, 180) == 90
+      encoderMirrorX = mirror && !swapped
+      encoderMirrorY = swapped
       encoderFrameNs = 1_000_000_000L / fps
       encoderFirstNs = -1L
       encoderLastIndex = -1L
@@ -164,6 +175,8 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
       encoderPaused = false
       encoder?.let { releaseTarget(it) }
       encoder = null
+      encoderMirrorX = false
+      encoderMirrorY = false
     }
   }
 
@@ -197,12 +210,20 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
     preview?.let { target ->
       if (!EGL14.eglMakeCurrent(display, target.egl, target.egl, context)) return@let
       val (sx, sy) = fitScale(target.width, target.height, displayRotationDegrees)
-      draw(target.width, target.height, sx, sy, -displayRotationDegrees, mirrorPreview)
+      draw(target.width, target.height, sx, sy, -displayRotationDegrees, mirrorPreview, false)
       EGL14.eglSwapBuffers(display, target.egl)
     }
     encoder?.takeUnless { encoderPaused }?.let { target ->
       if (!EGL14.eglMakeCurrent(display, target.egl, target.egl, context)) return@let
-      draw(target.width, target.height, 1f, 1f, -encoderRotationDegrees, false)
+      draw(
+        target.width,
+        target.height,
+        1f,
+        1f,
+        -encoderRotationDegrees,
+        encoderMirrorX,
+        encoderMirrorY,
+      )
       EGLExt.eglPresentationTimeANDROID(display, target.egl, constantRateTimestamp(timestampNs))
       EGL14.eglSwapBuffers(display, target.egl)
     }
@@ -231,18 +252,29 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
     else contentAspect / targetAspect to 1f
   }
 
-  private fun draw(width: Int, height: Int, sx: Float, sy: Float, rotationDegrees: Int, mirror: Boolean) {
+  private fun draw(
+    width: Int,
+    height: Int,
+    sx: Float,
+    sy: Float,
+    rotationDegrees: Int,
+    mirrorX: Boolean,
+    mirrorY: Boolean,
+  ) {
     GLES20.glViewport(0, 0, width, height)
     GLES20.glClearColor(0f, 0f, 0f, 1f)
     GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
     GLES20.glUseProgram(program)
-    val position = FloatArray(16).also { Matrix.setIdentityM(it, 0); Matrix.scaleM(it, 0, sx, sy, 1f) }
-    // Rotate and mirror the sampled image about the texture centre, then apply the stream transform.
+    // Flip the finished picture. A scale inside the texture matrix is in sensor space, and the
+    // stream transform turns that into a vertical flip, so the selfie never looks mirrored.
+    val position = FloatArray(16).also {
+      Matrix.setIdentityM(it, 0)
+      Matrix.scaleM(it, 0, if (mirrorX) -sx else sx, if (mirrorY) -sy else sy, 1f)
+    }
     val rotate = FloatArray(16).also {
       Matrix.setIdentityM(it, 0)
       Matrix.translateM(it, 0, 0.5f, 0.5f, 0f)
       Matrix.rotateM(it, 0, rotationDegrees.toFloat(), 0f, 0f, 1f)
-      if (mirror) Matrix.scaleM(it, 0, -1f, 1f, 1f)
       Matrix.translateM(it, 0, -0.5f, -0.5f, 0f)
     }
     val texMatrix = FloatArray(16)

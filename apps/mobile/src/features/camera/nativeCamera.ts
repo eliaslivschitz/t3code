@@ -65,6 +65,7 @@ export interface CameraStatus {
   readonly awbLocked: boolean;
   readonly manual: boolean;
   readonly stabilization: boolean;
+  readonly mirrorFront: boolean;
   readonly thermal: number;
   readonly freeBytes: number;
   readonly fps: number | null;
@@ -82,6 +83,7 @@ export interface CameraControlUpdate {
   readonly awb?: WhiteBalance;
   readonly awbLocked?: boolean;
   readonly stabilization?: boolean;
+  readonly mirrorFront?: boolean;
   readonly manual?: { readonly iso: number; readonly exposureNs: number } | null;
 }
 
@@ -122,6 +124,8 @@ interface T3CameraModule {
   takeThumbnail(takeId: string): Promise<string | null>;
   hashTake(takeId: string): Promise<string>;
   uploadTake(takeId: string, url: string, offset: number): Promise<UploadState>;
+  /** Opens Android's share sheet for an edited take already in Download/T3 Camera. */
+  shareEditedTake(phonePath: string): void;
   addListener(event: "onCameraStatus", listener: (status: CameraStatus) => void): EventSubscription;
   addListener(
     event: "onCameraError",

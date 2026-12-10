@@ -5,6 +5,8 @@ import {
   CAMERA_TAKE_UPLOAD_ROUTE_PREFIX,
   CAMERA_TAKE_UPLOAD_URL_TTL_MS,
   CameraTakeCapture,
+  CameraTakeEdit,
+  CameraTakeEditError,
   CameraTakeId,
   CameraTakeRecord,
   CameraTakeStorageError,
@@ -27,6 +29,9 @@ import * as Stream from "effect/Stream";
 
 import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
 import * as AssetSigner from "../assets/AssetSigner.ts";
+import { editedDownloadName, isInsideDirectory, parseEditSidecar } from "./editSidecar.ts";
+
+type TakeId = typeof CameraTakeId.Type;
 
 const MEDIA_ROOT_ENV = "T3_CAMERA_MEDIA_DIR";
 const JOURNAL_FILE = "journal.jsonl";
@@ -109,6 +114,13 @@ export class CameraTakes extends Context.Service<
       offset: number,
       body: Stream.Stream<Uint8Array, E>,
     ) => Effect.Effect<CameraTakeAppendResult>;
+    readonly readEdit: (takeId: TakeId) => Effect.Effect<CameraTakeEdit, CameraTakeStorageError>;
+    readonly editedFile: (
+      takeId: TakeId,
+    ) => Effect.Effect<
+      { readonly outputPath: string; readonly fileName: string },
+      CameraTakeEditError | CameraTakeStorageError
+    >;
   }
 >()("t3/cameraTakes/CameraTakes") {}
 
@@ -347,7 +359,92 @@ const make = Effect.gen(function* () {
       );
   });
 
-  return CameraTakes.of({ mediaRoot, createUploadUrl, validateToken, status, appendChunk });
+  const storageError = (cause: unknown) =>
+    new CameraTakeStorageError({ operation: "status", cause });
+
+  const recordFor = Effect.fnUntraced(function* (takeId: TakeId) {
+    let found: CameraTakeRecord | undefined;
+    for (const record of yield* readJournal) {
+      if (record.takeId === takeId) found = record;
+    }
+    return found;
+  });
+
+  const readEdit = Effect.fn("CameraTakes.readEdit")(function* (takeId: TakeId) {
+    const empty = {
+      takeId,
+      status: "waiting" as const,
+      hook: null,
+      caption: null,
+      error: null,
+    } satisfies CameraTakeEdit;
+    const record = yield* recordFor(takeId);
+    if (!record) return empty;
+    const file = `${record.path}.t3edit.json`;
+    if (!(yield* fileSystem.exists(file))) return empty;
+    const text = yield* fileSystem.readFileString(file);
+    const parsed = parseEditSidecar(text);
+    if (!parsed || parsed.takeId !== takeId) return empty;
+    return {
+      takeId,
+      status: parsed.status,
+      hook: parsed.hook,
+      caption: parsed.caption,
+      error: parsed.error ? parsed.error.slice(0, 500) : null,
+    } satisfies CameraTakeEdit;
+  }, Effect.mapError(storageError));
+
+  const editedFile = Effect.fn("CameraTakes.editedFile")(function* (takeId: TakeId) {
+    const record = yield* recordFor(takeId).pipe(Effect.mapError(storageError));
+    if (!record) {
+      return yield* new CameraTakeEditError({
+        reason: "missing",
+        detail: "This take is not on the computer.",
+      });
+    }
+    const file = `${record.path}.t3edit.json`;
+    if (!(yield* fileSystem.exists(file).pipe(Effect.mapError(storageError)))) {
+      return yield* new CameraTakeEditError({
+        reason: "not-ready",
+        detail: "The edited video is not ready.",
+      });
+    }
+    const parsed = parseEditSidecar(
+      yield* fileSystem.readFileString(file).pipe(Effect.mapError(storageError)),
+    );
+    if (!parsed || parsed.status !== "ready" || !parsed.outputPath) {
+      return yield* new CameraTakeEditError({
+        reason: "not-ready",
+        detail: "The edited video is not ready.",
+      });
+    }
+    if (!isInsideDirectory(mediaRoot, parsed.outputPath)) {
+      return yield* new CameraTakeEditError({
+        reason: "unsafe-path",
+        detail: "The edited video is outside the camera folder.",
+      });
+    }
+    if (!(yield* fileSystem.exists(parsed.outputPath).pipe(Effect.mapError(storageError)))) {
+      return yield* new CameraTakeEditError({
+        reason: "missing",
+        detail: "The edited file is missing.",
+      });
+    }
+    return {
+      outputPath: parsed.outputPath,
+      fileName: editedDownloadName(path.basename(parsed.outputPath)),
+    };
+  });
+
+  return CameraTakes.of({
+    mediaRoot,
+    createUploadUrl,
+    validateToken,
+    status,
+    appendChunk,
+    readEdit,
+    editedFile,
+  });
 });
 
 export const layer = Layer.effect(CameraTakes, make);

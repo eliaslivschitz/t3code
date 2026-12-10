@@ -1,5 +1,7 @@
 import { useFocusEffect, useNavigation } from "@react-navigation/native";
+import type { CameraTakeEdit } from "@t3tools/contracts";
 import type { LocalCameraTake } from "@t3tools/client-runtime/state/camera-takes";
+import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { Image } from "expo-image";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { LegendList } from "@legendapp/list/react-native";
@@ -30,14 +32,34 @@ import {
 } from "./cameraFormat";
 import { CAMERA_COLORS } from "./CameraControls";
 import {
+  cameraTakeEnvironment,
+  connectedCameraEnvironmentId,
   uploadPendingTakes,
   type CameraUploadOutcome,
   type CameraUploadReason,
 } from "./cameraUploads";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { nativeCamera } from "./nativeCamera";
 import { forgetThumbnail, useTakeThumbnail } from "./takeThumbnails";
 
 type GT = ReturnType<typeof useGT>;
+
+function editStatusText(status: CameraTakeEdit["status"], gt: GT): string {
+  switch (status) {
+    case "waiting":
+      return gt`Waiting for the computer to start`;
+    case "queued":
+      return gt`Queued on the computer`;
+    case "transcribing":
+      return gt`Transcribing`;
+    case "rendering":
+      return gt`Adding subtitles`;
+    case "ready":
+      return gt`Subtitles are ready`;
+    case "failed":
+      return gt`Editing failed`;
+  }
+}
 type GridItem =
   | { readonly kind: "day"; readonly key: string; readonly day: string }
   | { readonly kind: "row"; readonly key: string; readonly takes: ReadonlyArray<LocalCameraTake> };
@@ -370,6 +392,70 @@ function TakeViewer(props: {
     formatBytes(take.sizeBytes),
   ].filter((part) => part !== null);
   const mic = micLabel(capture.audioKind, capture.audioDevice, gt);
+  const [edit, setEdit] = useState<CameraTakeEdit | null>(null);
+  const [delivered, setDelivered] = useState<{ takeId: string; phonePath: string } | null>(null);
+  const [delivering, setDelivering] = useState(false);
+  const [editError, setEditError] = useState<{ takeId: string; message: string } | null>(null);
+  const phonePath = delivered?.takeId === take.takeId ? delivered.phonePath : null;
+  const shownError = editError?.takeId === take.takeId ? editError.message : null;
+  const shownEdit = edit?.takeId === take.takeId ? edit : null;
+  const verified = take.upload.state === "verified";
+  const pollGeneration = useRef(0);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the computer finishes the edit after this screen opens, so the status is polled while it is open
+  useEffect(() => {
+    if (!verified) return;
+    const environmentId = connectedCameraEnvironmentId();
+    if (!environmentId) return;
+    const generation = pollGeneration.current + 1;
+    pollGeneration.current = generation;
+    const load = () => {
+      void runAtomCommand(
+        appAtomRegistry,
+        cameraTakeEnvironment.readEdit,
+        { environmentId, input: { takeId: take.takeId } },
+        { reportFailure: false },
+      ).then((result) => {
+        if (pollGeneration.current !== generation) return;
+        if (result._tag === "Failure") return;
+        setEdit(result.value);
+      });
+    };
+    load();
+    const timer = setInterval(load, 4_000);
+    return () => {
+      pollGeneration.current += 1;
+      clearInterval(timer);
+    };
+  }, [take.takeId, verified]);
+
+  const download = () => {
+    const environmentId = connectedCameraEnvironmentId();
+    if (!environmentId) {
+      setEditError({ takeId: take.takeId, message: gt`Not connected to the computer.` });
+      return;
+    }
+    setDelivering(true);
+    setEditError(null);
+    void runAtomCommand(
+      appAtomRegistry,
+      cameraTakeEnvironment.deliverEdit,
+      { environmentId, input: { takeId: take.takeId } },
+      { reportFailure: false },
+    )
+      .then((result) => {
+        if (result._tag === "Failure") {
+          const error = squashAtomCommandFailure(result);
+          setEditError({
+            takeId: take.takeId,
+            message: error instanceof Error ? error.message : gt`The download did not finish.`,
+          });
+          return;
+        }
+        setDelivered({ takeId: take.takeId, phonePath: result.value.phonePath });
+      })
+      .finally(() => setDelivering(false));
+  };
+
   const when = new Date(take.capturedAt).toLocaleString([], {
     weekday: "short",
     day: "numeric",
@@ -459,7 +545,62 @@ function TakeViewer(props: {
             .filter(Boolean)
             .join(" · ")}
         </AppText>
+        {verified && shownEdit ? (
+          <View className="gap-2">
+            <AppText className="text-white">{editStatusText(shownEdit.status, gt)}</AppText>
+            {shownEdit.error ? (
+              <AppText className="text-sm text-white/70">{shownEdit.error}</AppText>
+            ) : null}
+            {shownEdit.hook ? (
+              <AppText className="text-sm text-white/80" numberOfLines={4}>
+                {`${gt`Hook`}: ${shownEdit.hook}`}
+              </AppText>
+            ) : null}
+            {shownEdit.caption ? (
+              <AppText className="text-sm text-white/80" numberOfLines={4}>
+                {`${gt`Caption`}: ${shownEdit.caption}`}
+              </AppText>
+            ) : null}
+            {shownError ? <AppText className="text-sm text-white/70">{shownError}</AppText> : null}
+          </View>
+        ) : null}
         <View className="flex-row gap-2">
+          {verified && shownEdit?.status === "ready" && !phonePath ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={download}
+              disabled={delivering}
+              className="h-11 flex-1 flex-row items-center justify-center rounded-xl bg-white active:opacity-80"
+            >
+              {delivering ? (
+                <ActivityIndicator size="small" color="black" />
+              ) : (
+                <AppText className="font-semibold text-black">{gt`Download`}</AppText>
+              )}
+            </Pressable>
+          ) : null}
+          {phonePath ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                if (!nativeCamera) {
+                  setEditError({ takeId: take.takeId, message: gt`Sharing is unavailable.` });
+                  return;
+                }
+                try {
+                  nativeCamera.shareEditedTake(phonePath);
+                } catch (cause) {
+                  setEditError({
+                    takeId: take.takeId,
+                    message: cause instanceof Error ? cause.message : gt`Sharing is unavailable.`,
+                  });
+                }
+              }}
+              className="h-11 flex-1 flex-row items-center justify-center rounded-xl bg-white active:opacity-80"
+            >
+              <AppText className="font-semibold text-black">{gt`Share`}</AppText>
+            </Pressable>
+          ) : null}
           {take.upload.state !== "verified" && take.state !== "recording" ? (
             <Pressable
               accessibilityRole="button"
@@ -514,26 +655,28 @@ function TakePlayer(props: {
   });
   const playbackRef = useRef<ReturnType<typeof createAudioPlaybackSession> | null>(null);
   if (playbackRef.current === null) playbackRef.current = createAudioPlaybackSession(player, true);
+  const pageAlive = useRef(0);
   const [failedUri, setFailedUri] = useState<string | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads this take into the native player and releases the audio session when the page changes
   useEffect(() => {
     const playback = playbackRef.current;
     if (!playback) return;
-    let cancelled = false;
+    const generation = pageAlive.current + 1;
+    pageAlive.current = generation;
     const subscription = player.addListener("statusChange", ({ status }) => {
       if (status === "error") setFailedUri(props.uri);
     });
     void player
       .replaceAsync({ uri: props.uri, contentType: "progressive" })
       .then(() => {
-        if (!cancelled) return playback.play();
+        if (pageAlive.current === generation) return playback.play();
       })
       .catch(() => {
-        if (!cancelled) setFailedUri(props.uri);
+        if (pageAlive.current === generation) setFailedUri(props.uri);
       });
     return () => {
-      cancelled = true;
+      pageAlive.current += 1;
       subscription.remove();
       playback.pause();
     };

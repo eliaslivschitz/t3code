@@ -116,6 +116,7 @@ import {
   AssetWorkspaceContextNotFoundError,
   AssetWorkspaceContextResolutionError,
   SOURCE_CONTROL_MEDIA_ASSET,
+  CameraTakeEditError,
   ChatAttachmentId,
   PersistChatAttachmentsError,
   RpcClientId,
@@ -3556,6 +3557,23 @@ export const layerWsRpc = (
         [WS_METHODS.attachmentsCreateUploadUrl]: (input) => issueAttachmentUploadUrl(input),
         [WS_METHODS.attachmentsDelete]: (input) => deletePendingAttachment(input.attachmentId),
         [WS_METHODS.cameraTakesCreateUploadUrl]: (input) => cameraTakes.createUploadUrl(input),
+        [WS_METHODS.cameraTakesReadEdit]: (input) => cameraTakes.readEdit(input.takeId),
+        [WS_METHODS.cameraTakesDeliverEdit]: Effect.fn("CameraTakes.deliverEdit")(
+          function* (input) {
+            const file = yield* cameraTakes.editedFile(input.takeId);
+            const delivered = yield* PhoneBridgeBroker.pushFile({
+              localPath: file.outputPath,
+              phonePath: `/sdcard/Download/T3 Camera/${file.fileName}`,
+            });
+            if (!("phonePath" in delivered)) {
+              return yield* new CameraTakeEditError({
+                reason: "delivery-failed",
+                detail: "The phone did not accept the edited video.",
+              });
+            }
+            return { phonePath: delivered.phonePath };
+          },
+        ),
         [WS_METHODS.agentSessionsScan]: () => agentSessionScanner.scan,
         [WS_METHODS.agentSessionsImport]: (input) =>
           agentSessionImporter.importRecentAgentThreads(input),

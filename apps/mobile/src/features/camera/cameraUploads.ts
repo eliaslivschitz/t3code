@@ -17,6 +17,12 @@ import { nativeCamera } from "./nativeCamera";
 
 export const cameraTakeEnvironment = createCameraTakeEnvironmentAtoms(connectionAtomRuntime);
 
+/** The computer the phone is talking to. Takes are not tied to one project. */
+export function connectedCameraEnvironmentId() {
+  const projects = appAtomRegistry.get(environmentProjects.projectsAtom);
+  return projects[0]?.environmentId ?? null;
+}
+
 /** Why a take did not send: this app's own codes, or a message the phone or computer wrote. */
 export type CameraUploadReason =
   | "offline"
