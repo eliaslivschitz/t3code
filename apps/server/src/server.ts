@@ -3,6 +3,7 @@ import * as DatabaseMigrationProgress from "./persistence/DatabaseMigrationProgr
 import type { RelayManagedEndpointRuntimeConfig } from "@t3tools/contracts/relay";
 import * as Random from "effect/Random";
 import * as EnvironmentKeys from "./cloud/environmentKeys.ts";
+import * as CameraEdit from "./cameraTakes/CameraEdit.ts";
 import * as CameraTakes from "./cameraTakes/CameraTakes.ts";
 import * as CameraTakesHttp from "./cameraTakes/CameraTakesHttp.ts";
 import * as AssetSigner from "./assets/AssetSigner.ts";
@@ -880,6 +881,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(layerServerEnvironment),
   Layer.provideMerge(layerAuth),
   Layer.provideMerge(CameraTakes.layer),
+  Layer.provideMerge(CameraEdit.layer),
   Layer.provideMerge(
     Layer.mergeAll(AssetSigner.layer, EnvironmentKeys.layer, WorkspacePreviewRevisions.layer),
   ),
