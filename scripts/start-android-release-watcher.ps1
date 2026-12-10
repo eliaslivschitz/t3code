@@ -56,6 +56,10 @@ if (-not $drainCommand -and (Test-Path -LiteralPath $drainLoopScript)) {
   [void][System.Diagnostics.Process]::Start($drainStart)
 }
 
+$logDir = Join-Path $env:USERPROFILE ".t3\android-release"
+New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+$watcherLog = Join-Path $logDir "watcher.log"
+$watcherErr = Join-Path $logDir "watcher.err.log"
 Write-Host "Starting Android main release watcher for $repoRoot (poll=${PollMs}ms, debounce=${DebounceMs}ms)..."
-& $nodeCmd $watcherScript --repo-root $repoRoot --poll-ms $PollMs --debounce-ms $DebounceMs @(if ($StateDir) { "--state-dir", $StateDir }) @(if ($BuildOnStart) { "--build-on-start" }) @(if ($DryRun) { "--dry-run" })
+& $nodeCmd $watcherScript --repo-root $repoRoot --poll-ms $PollMs --debounce-ms $DebounceMs @(if ($StateDir) { "--state-dir", $StateDir }) @(if ($BuildOnStart) { "--build-on-start" }) @(if ($DryRun) { "--dry-run" }) 1>> $watcherLog 2>> $watcherErr
 exit $LASTEXITCODE
