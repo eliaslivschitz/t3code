@@ -152,7 +152,16 @@ function EnvironmentBeadsSection(props: {
         title={gt`Projects`}
         footer={gt`Create database runs bd init in the project folder. bd adds a .beads folder and commits it to the repository.`}
       >
-        {data === null || data.projects.length === 0 ? (
+        {status.error ? (
+          <View className="gap-1 px-4 py-3">
+            <Text className="text-sm text-foreground">{gt`Could not load Beads`}</Text>
+            <Text className="text-xs text-danger-foreground">{status.error}</Text>
+          </View>
+        ) : data === null ? (
+          <View className="px-4 py-3">
+            <Text className="text-sm text-foreground-muted">{gt`Loading Beads…`}</Text>
+          </View>
+        ) : data.projects.length === 0 ? (
           <View className="px-4 py-3">
             <Text className="text-sm text-foreground-muted">
               {gt`No projects on this environment yet.`}

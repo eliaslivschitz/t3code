@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   dispatchTab: vi.fn(),
   dispatchNavigation: vi.fn(),
   navigate: vi.fn(),
+  openSettings: vi.fn(),
   onSelect: vi.fn(),
   lastNativeNavProps: null as null | {
     readonly selectedTab: string;
@@ -120,6 +121,9 @@ vi.mock("../../settings/appearance/AppearancePreferencesProvider", () => ({
     },
   }),
 }));
+vi.mock("../../settings/settings-navigation", () => ({
+  openSettings: mocks.openSettings,
+}));
 vi.mock("../../keyboard/useSoftKeyboardShowing", () => ({
   useSoftKeyboardShowing: () => false,
 }));
@@ -164,6 +168,7 @@ beforeEach(() => {
   mocks.dispatchTab.mockReset();
   mocks.dispatchNavigation.mockReset();
   mocks.navigate.mockReset();
+  mocks.openSettings.mockReset();
   mocks.onSelect.mockReset();
   mocks.lastNativeNavProps = null;
   mocks.lastMenuPopupProps = null;
@@ -215,6 +220,7 @@ describe("AndroidWorkspaceNavigation Apps floating menu", () => {
     expect(mocks.lastMenuPopupProps?.actions.map((action) => action.id)).toEqual([
       "whatsapp",
       "projects",
+      "beads",
       "usage",
     ]);
     expect(mocks.lastMenuPopupProps?.cornerRadius).toBe(16);
@@ -227,7 +233,7 @@ describe("AndroidWorkspaceNavigation Apps floating menu", () => {
     expect(mocks.lastNativeNavProps?.selectedTab).toBe("threads");
   });
 
-  it("selects WhatsApp, opens Projects on the root stack, and selects Usage from the floating menu", () => {
+  it("selects WhatsApp, opens Projects on the root stack, opens Beads Settings, and selects Usage from the floating menu", () => {
     const { container } = mountFloatingDock();
 
     act(() => {
@@ -257,6 +263,18 @@ describe("AndroidWorkspaceNavigation Apps floating menu", () => {
       payload: { name: "ProjectDirectory" },
       target: "root-key",
     });
+
+    // Reopen and pick Beads, which opens its Settings page.
+    act(() => {
+      mocks.lastNativeNavProps!.onTabSelected({ nativeEvent: { tab: "apps" } });
+    });
+    triggerOverlayLayout(container);
+
+    const beadsAction = mocks.lastMenuPopupProps!.actions.find((a) => a.id === "beads")!;
+    act(() => {
+      mocks.lastMenuPopupProps!.onPress(beadsAction);
+    });
+    expect(mocks.openSettings).toHaveBeenCalledWith(expect.anything(), "SettingsBeads");
 
     // Reopen and pick Usage limits.
     act(() => {

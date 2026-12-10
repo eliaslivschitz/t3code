@@ -44,9 +44,12 @@ import { useWorkspaceAppsMenuAnchor } from "./useWorkspaceAppsMenuAnchor";
 import {
   deriveWorkspaceTabAnchorRect,
   isWorkspaceRouteApp,
+  isWorkspaceSettingsApp,
   workspaceAppRoute,
+  workspaceAppSettingsPage,
   type WorkspaceAppId,
 } from "./workspace-apps-menu";
+import { openSettings } from "../../settings/settings-navigation";
 
 const IOS_TAB_BAR_HEIGHT = 49;
 
@@ -232,6 +235,10 @@ export function WorkspaceNativeTabs(props: {
     appsMenu.close();
   }
   const handleSelectApp = (app: WorkspaceAppId) => {
+    if (isWorkspaceSettingsApp(app)) {
+      openSettings(navigation, workspaceAppSettingsPage(app));
+      return;
+    }
     if (isWorkspaceRouteApp(app)) {
       navigation.navigate(workspaceAppRoute(app));
       return;

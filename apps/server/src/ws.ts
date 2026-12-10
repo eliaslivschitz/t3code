@@ -1,6 +1,5 @@
 import {
   AgentToolsListError,
-  BeadsError,
   McpServerOAuthError,
   PhoneBridgeError,
   GitCommandError,
@@ -1707,13 +1706,7 @@ export const layerWsRpc = (
       const sourceControlDiscovery = yield* SourceControlDiscovery.SourceControlDiscovery;
       const secretCheck = yield* SecretCheck.SecretCheck;
       const decisionEngine = yield* DecisionEngine.DecisionEngine;
-      const beadsService = yield* Effect.serviceOption(BeadsService.BeadsService);
-      const withBeads = <A, E>(
-        use: (beads: BeadsService.BeadsService["Service"]) => Effect.Effect<A, E>,
-      ) =>
-        Option.isSome(beadsService)
-          ? use(beadsService.value)
-          : Effect.fail(new BeadsError({ message: "Beads is not available on this server." }));
+      const beads = yield* BeadsService.BeadsService;
       const otlpEndpointCheck = yield* OtlpEndpointCheck.OtlpEndpointCheck;
       const textGenerators = yield* TextGenerators.TextGenerators;
       const sourceControlRepositories =
@@ -3843,13 +3836,10 @@ export const layerWsRpc = (
           threadViewers.watchPreviewTheme(threadId, theme),
         [WS_METHODS.deviceConfigure]: (input) => deviceService.configure(input),
         [WS_METHODS.decisionEngineDecide]: (input) => decisionEngine.decide(input),
-        [WS_METHODS.beadsStatus]: () => withBeads((beads) => beads.status),
-        [WS_METHODS.beadsProjectStatus]: ({ projectId }) =>
-          withBeads((beads) => beads.projectStatus(projectId)),
-        [WS_METHODS.beadsInitialize]: ({ projectId }) =>
-          withBeads((beads) => beads.initialize(projectId)),
-        [WS_METHODS.beadsRestart]: ({ projectId }) =>
-          withBeads((beads) => beads.restart(projectId)),
+        [WS_METHODS.beadsStatus]: () => beads.status,
+        [WS_METHODS.beadsProjectStatus]: ({ projectId }) => beads.projectStatus(projectId),
+        [WS_METHODS.beadsInitialize]: ({ projectId }) => beads.initialize(projectId),
+        [WS_METHODS.beadsRestart]: ({ projectId }) => beads.restart(projectId),
         [WS_METHODS.deviceTestHost]: (input) => deviceService.testHost(input),
         [WS_METHODS.deviceEasAccount]: (input) => deviceService.easAccount(input),
         [WS_METHODS.deviceSimlockIdentity]: (input) => deviceService.simlockIdentity(input),
@@ -4231,6 +4221,7 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+    const beads = yield* BeadsService.BeadsService;
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
       "GET",
@@ -4337,6 +4328,7 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
               Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
+              Layer.provide(Layer.succeed(BeadsService.BeadsService, beads)),
               Layer.provide(
                 SourceControlDiscovery.layer.pipe(
                   Layer.provide(

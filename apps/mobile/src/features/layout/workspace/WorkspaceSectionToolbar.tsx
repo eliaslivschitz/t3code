@@ -16,8 +16,11 @@ import { useCompactWorkspaceTabs, useSidebarWorkspaceTabs } from "./useSystemWor
 import {
   buildWorkspaceAppEntries,
   isWorkspaceRouteApp,
+  isWorkspaceSettingsApp,
   workspaceAppRoute,
+  workspaceAppSettingsPage,
 } from "./workspace-apps-menu";
+import { openSettings } from "../../settings/settings-navigation";
 
 const PULL_REQUEST_ICON = require("../../../../assets/icons/pull-request.png");
 const WHATSAPP_ICON = require("../../../../assets/icons/whatsapp.png");
@@ -39,7 +42,7 @@ export function WorkspaceTabToolbarButtons() {
   );
   const selectedTint = useControlTheme().colors["--color-primary"];
   const appEntries = buildWorkspaceAppEntries({
-    labels: { projects: gt`Projects`, usage: gt`Usage limits` },
+    labels: { projects: gt`Projects`, beads: gt`Beads`, usage: gt`Usage limits` },
     selectedTab: workspace.state.selectedTab,
     settingsOpen: workspace.settingsOpen,
   });
@@ -64,9 +67,11 @@ export function WorkspaceTabToolbarButtons() {
                 }
                 isOn={entry.selected}
                 onPress={() =>
-                  isWorkspaceRouteApp(entry.id)
-                    ? navigation.navigate(workspaceAppRoute(entry.id))
-                    : selectTab(entry.id)
+                  isWorkspaceSettingsApp(entry.id)
+                    ? openSettings(navigation, workspaceAppSettingsPage(entry.id))
+                    : isWorkspaceRouteApp(entry.id)
+                      ? navigation.navigate(workspaceAppRoute(entry.id))
+                      : selectTab(entry.id)
                 }
               >
                 {entry.title}

@@ -173,7 +173,11 @@ function BeadsSettingsBody(props: { readonly environmentId: EnvironmentId }) {
       </SettingsSection>
 
       <SettingsSection {...setting("beads-projects")}>
-        {data === null || data.projects.length === 0 ? (
+        {status.error ? (
+          <SettingsRow title={gt`Could not load Beads`} description={status.error} />
+        ) : data === null ? (
+          <SettingsRow title={gt`Loading Beads…`} role="status" />
+        ) : data.projects.length === 0 ? (
           <SettingsRow title={gt`No projects on this environment yet.`} />
         ) : (
           data.projects.map((project) => (

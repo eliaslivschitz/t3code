@@ -39,6 +39,7 @@ import {
   WsServerRefreshProvidersRpc,
   WsSubscribeServerConfigRpc,
   type AuthAccessStreamEvent,
+  type BeadsStatus,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2StoredEvent,
@@ -98,6 +99,7 @@ import * as PhoneBridgeBroker from "./mcp/PhoneBridgeBroker.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
+import * as BeadsService from "./beads/BeadsService.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
@@ -895,7 +897,7 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
 );
 
 // Build the production RPC layer; unrelated capabilities fail if this test calls them.
-const layerUnusedConfigRpcServices = Layer.mergeAll(
+const layerUnusedRuntimeServices = Layer.mergeAll(
   Layer.succeed(BuiltInDrivers.SourceControlDrivers, []),
   Layer.mock(DocumentText.DocumentText)({}),
   Layer.mock(ServerSecretStore.ServerSecretStore)({}),
@@ -996,6 +998,10 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   FeatureFlags.layerTest(),
 );
 
+// server.ts provides BeadsService to the routes inside `HttpRouter.serve`, not to the runtime.
+const layerUnusedBeads = Layer.mock(BeadsService.BeadsService)({});
+const layerUnusedConfigRpcServices = Layer.merge(layerUnusedRuntimeServices, layerUnusedBeads);
+
 const layerConfigSources = Layer.mergeAll(
   Keybindings.layer,
   AssetSigner.layer.pipe(Layer.provide(ServerSecretStore.layer)),
@@ -1013,98 +1019,168 @@ const layerConfigSources = Layer.mergeAll(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
+const layerWsSocketFixtureServices = (session: {
+  readonly subject: "desktop-bootstrap" | "one-time-token" | "cloud-connect";
+  readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
+}) =>
+  Layer.mergeAll(
+    layerUnusedRuntimeServices,
+    Layer.mock(ServerBrowser.ServerBrowser)({
+      profileReporter: Effect.succeed(() => Effect.void),
+    }),
+    Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+      authenticateWebSocketUpgrade: () =>
+        Effect.succeed({
+          sessionId: AuthSessionId.make("compression-test"),
+          subject: session.subject,
+          method: "bearer-access-token",
+          scopes: session.scopes,
+        }),
+    }),
+    Layer.mock(SessionStore.SessionStore)({
+      cookieName: "compression-test",
+      legacyCookieName: undefined,
+      markConnected: () => Effect.void,
+      markDisconnected: () => Effect.void,
+      awaitInvalidation: () => Effect.never,
+    }),
+    Layer.mock(AnalyticsService.AnalyticsService)({ recordOwners: () => Effect.void }),
+    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+      namedProjectsRoot: process.cwd(),
+    }),
+    Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+    Layer.mock(ProjectTopics.ProjectTopics)({}),
+    Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+    Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+    Layer.mock(CameraTakes.CameraTakes)({ mediaRoot: process.cwd() }),
+    Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+    Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+    Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+    Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+    Layer.mock(VcsProcess.VcsProcess)({
+      run: (input) =>
+        Effect.fail(
+          new VcsProcessSpawnError({
+            operation: input.operation,
+            command: input.command,
+            cwd: input.cwd,
+            cause: "No VCS commands in the compression fixture",
+          }),
+        ),
+    }),
+    ProviderInstallationGate.layer,
+    FetchHttpClient.layer,
+  );
+
+/** Serves the WebSocket routes on a real socket and returns its `ws://` origin. */
+const serveWsFixture = <E, R>(
+  routes: Layer.Layer<never, E, R>,
+  session: Parameters<typeof layerWsSocketFixtureServices>[0],
+) =>
+  Layer.build(
+    HttpRouter.serve(routes, { disableListenLog: true }).pipe(
+      Layer.provideMerge(
+        NodeHttpServer.layer(NodeHttp.createServer, {
+          host: "127.0.0.1",
+          port: 0,
+          websocket: { perMessageDeflate: true },
+        }),
+      ),
+      Layer.provide(layerWsSocketFixtureServices(session)),
+      Layer.provide(layerConfigSources),
+    ),
+  ).pipe(
+    Effect.map((context) =>
+      HttpServer.formatAddress(Context.get(context, HttpServer.HttpServer).address).replace(
+        /^http/,
+        "ws",
+      ),
+    ),
+  );
+
+const openFixtureSocket = (origin: string, framed = false) =>
+  Effect.gen(function* () {
+    const socket = yield* Effect.acquireRelease(
+      Effect.sync(
+        () =>
+          new WebSocket(
+            `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}${framed ? `&${SOCKET_FRAME_PARTS_QUERY_PARAM}=1` : ""}`,
+            { origin: "t3code://app" },
+          ),
+      ),
+      (socket) => Effect.sync(() => socket.terminate()),
+    );
+    yield* Effect.promise(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          socket.once("open", resolve);
+          socket.once("error", reject);
+        }),
+    );
+    return socket;
+  });
+
 it.live.each([
   { subject: "desktop-bootstrap", extensions: "", framed: false },
   { subject: "desktop-bootstrap", extensions: "", framed: true },
   { subject: "one-time-token", extensions: "permessage-deflate", framed: false },
   { subject: "cloud-connect", extensions: "permessage-deflate", framed: false },
-])(
+] as const)(
   "negotiates compression for $subject sessions (framed=$framed)",
   ({ subject, extensions, framed }) =>
     Effect.gen(function* () {
-      const services = Layer.mergeAll(
-        layerUnusedConfigRpcServices,
-        Layer.mock(ServerBrowser.ServerBrowser)({
-          profileReporter: Effect.succeed(() => Effect.void),
-        }),
-        Layer.mock(EnvironmentAuth.EnvironmentAuth)({
-          authenticateWebSocketUpgrade: () =>
-            Effect.succeed({
-              sessionId: AuthSessionId.make("compression-test"),
-              subject,
-              method: "bearer-access-token",
-              scopes: [],
-            }),
-        }),
-        Layer.mock(SessionStore.SessionStore)({
-          cookieName: "compression-test",
-          legacyCookieName: undefined,
-          markConnected: () => Effect.void,
-          markDisconnected: () => Effect.void,
-          awaitInvalidation: () => Effect.never,
-        }),
-        Layer.mock(AnalyticsService.AnalyticsService)({ recordOwners: () => Effect.void }),
-        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-          namedProjectsRoot: process.cwd(),
-        }),
-        Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
-        Layer.mock(ProjectTopics.ProjectTopics)({}),
-        Layer.mock(ProviderRegistry.ProviderRegistry)({}),
-        Layer.mock(UsageLimitSources.UsageLimitSources)({}),
-        Layer.mock(CameraTakes.CameraTakes)({ mediaRoot: process.cwd() }),
-        Layer.mock(ExternalLauncher.ExternalLauncher)({}),
-        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
-        Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-        Layer.mock(ServerEnvironment.ServerEnvironment)({}),
-        Layer.mock(VcsProcess.VcsProcess)({
-          run: (input) =>
-            Effect.fail(
-              new VcsProcessSpawnError({
-                operation: input.operation,
-                command: input.command,
-                cwd: input.cwd,
-                cause: "No VCS commands in the compression fixture",
-              }),
-            ),
-        }),
-        ProviderInstallationGate.layer,
-        FetchHttpClient.layer,
-      );
-      const context = yield* Layer.build(
-        HttpRouter.serve(Ws.layer, { disableListenLog: true }).pipe(
-          Layer.provideMerge(
-            NodeHttpServer.layer(NodeHttp.createServer, {
-              host: "127.0.0.1",
-              port: 0,
-              websocket: { perMessageDeflate: true },
-            }),
-          ),
-          Layer.provide(services),
-          Layer.provide(layerConfigSources),
+      const origin = yield* serveWsFixture(Ws.layer.pipe(Layer.provide(layerUnusedBeads)), {
+        subject,
+        scopes: [],
+      });
+      const socket = yield* openFixtureSocket(origin, framed);
+      assert.equal(socket.extensions, extensions);
+    }).pipe(Effect.scoped),
+);
+
+it.live(
+  "answers beads.status when BeadsService reaches only the route layer, as in server.ts",
+  () =>
+    Effect.gen(function* () {
+      const status: BeadsStatus = {
+        enabled: true,
+        binary: { path: "/usr/local/bin/bd", version: "1.0.0", doltFound: true },
+        projects: [],
+      };
+      const origin = yield* serveWsFixture(
+        Ws.layer.pipe(
+          Layer.provide(Layer.mock(BeadsService.BeadsService)({ status: Effect.succeed(status) })),
         ),
+        { subject: "one-time-token", scopes: [AuthOrchestrationReadScope] },
       );
-      const server = Context.get(context, HttpServer.HttpServer);
-      const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
-      const socket = yield* Effect.acquireRelease(
-        Effect.sync(
-          () =>
-            new WebSocket(
-              `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}${framed ? `&${SOCKET_FRAME_PARTS_QUERY_PARAM}=1` : ""}`,
-              {
-                origin: "t3code://app",
-              },
-            ),
-        ),
-        (socket) => Effect.sync(() => socket.terminate()),
-      );
-      yield* Effect.promise(
+      const socket = yield* openFixtureSocket(origin);
+      const exit = yield* Effect.promise(
         () =>
-          new Promise<void>((resolve, reject) => {
-            socket.once("open", resolve);
-            socket.once("error", reject);
+          new Promise<unknown>((resolve, reject) => {
+            socket.on("error", reject);
+            socket.on("message", (data) => {
+              let decoded: unknown;
+              try {
+                decoded = JSON.parse(String(data));
+              } catch {
+                return;
+              }
+              for (const message of Array.isArray(decoded) ? decoded : [decoded]) {
+                if (message?._tag === "Exit" && message.requestId === "1") resolve(message.exit);
+              }
+            });
+            socket.send(
+              JSON.stringify({
+                _tag: "Request",
+                id: "1",
+                tag: WS_METHODS.beadsStatus,
+                payload: {},
+                headers: [],
+              }),
+            );
           }),
       );
-      assert.equal(socket.extensions, extensions);
+      assert.deepStrictEqual(exit, { _tag: "Success", value: status });
     }).pipe(Effect.scoped),
 );
 
