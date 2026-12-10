@@ -16,11 +16,8 @@ import { useCompactWorkspaceTabs, useSidebarWorkspaceTabs } from "./useSystemWor
 import {
   buildWorkspaceAppEntries,
   isWorkspaceRouteApp,
-  isWorkspaceSettingsApp,
   workspaceAppRoute,
-  workspaceAppSettingsPage,
 } from "./workspace-apps-menu";
-import { openSettings } from "../../settings/settings-navigation";
 
 const PULL_REQUEST_ICON = require("../../../../assets/icons/pull-request.png");
 const WHATSAPP_ICON = require("../../../../assets/icons/whatsapp.png");
@@ -67,11 +64,9 @@ export function WorkspaceTabToolbarButtons() {
                 }
                 isOn={entry.selected}
                 onPress={() =>
-                  isWorkspaceSettingsApp(entry.id)
-                    ? openSettings(navigation, workspaceAppSettingsPage(entry.id))
-                    : isWorkspaceRouteApp(entry.id)
-                      ? navigation.navigate(workspaceAppRoute(entry.id))
-                      : selectTab(entry.id)
+                  isWorkspaceRouteApp(entry.id)
+                    ? navigation.navigate(workspaceAppRoute(entry.id))
+                    : selectTab(entry.id)
                 }
               >
                 {entry.title}

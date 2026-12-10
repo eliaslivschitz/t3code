@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  NAVIGATION_TAB_LABELS,
   NAVIGATION_TAB_ORDER,
   navigationCustomizationAvailable,
   moveNavigationTab,
@@ -25,7 +26,7 @@ describe("navigation tab order", () => {
   it("fills missing sections and drops removed placeholders, duplicates, and Settings", () => {
     expect(
       resolveNavigationTabOrder(["usage", "home", "inbox", "settings", "usage", null]),
-    ).toEqual(["usage", "threads", "pullRequests", "issues", "apps", "whatsapp"]);
+    ).toEqual(["usage", "threads", "pullRequests", "issues", "apps", "whatsapp", "beads"]);
     expect(resolveNavigationTabOrder()).toEqual(NAVIGATION_TAB_ORDER);
   });
 
@@ -52,7 +53,7 @@ describe("navigation tab order", () => {
     // Pull requests and issues share a place, so the bar is always given one of them as hidden.
     const absent = ["issues"];
     expect(visibleNavigationTabs(undefined, absent)).toEqual(["threads", "pullRequests", "usage"]);
-    expect(overflowNavigationTabs(undefined, absent)).toEqual(["apps", "whatsapp"]);
+    expect(overflowNavigationTabs(undefined, absent)).toEqual(["apps", "whatsapp", "beads"]);
     expect(selectedNavigationTab(undefined, "threads", true)).toBe("settings");
     expect(selectedNavigationTab(undefined, "whatsapp", false, absent)).toBe("settings");
     expect(selectedNavigationTab(undefined, "pullRequests", false, absent)).toBe("pullRequests");
@@ -75,6 +76,7 @@ describe("navigation tab order", () => {
       "whatsapp",
       "pullRequests",
       "apps",
+      "beads",
     ]);
   });
 
@@ -87,6 +89,7 @@ describe("navigation tab order", () => {
       "issues",
       "apps",
       "whatsapp",
+      "beads",
     ]);
     expect(toggleNavigationTabVisibility(hidden, "usage")).toEqual([]);
     expect(visibleNavigationTabs(order, [], NAVIGATION_TAB_ORDER.length)).toEqual(order);
@@ -101,5 +104,25 @@ describe("navigation tab order", () => {
     expect(
       resolveSelectedNavigationTab(undefined, NAVIGATION_TAB_ORDER, "threads"),
     ).toBeUndefined();
+  });
+
+  it("offers Beads to a saved order from before it existed, and lets it move, hide, and reset", () => {
+    const saved = ["usage", "threads", "pullRequests", "issues", "apps", "whatsapp"];
+    expect(resolveNavigationTabOrder(saved)).toEqual([...saved, "beads"]);
+    expect(enabledNavigationTabs(saved, ["issues"])).toContain("beads");
+    expect(NAVIGATION_TAB_LABELS.beads).toBeDefined();
+
+    const moved = moveNavigationTab(saved, "beads", 1);
+    expect(moved.slice(0, 2)).toEqual(["usage", "beads"]);
+    expect(visibleNavigationTabs(moved, ["issues"])).toEqual(["usage", "beads", "threads"]);
+
+    const hidden = toggleNavigationTabVisibility([], "beads");
+    expect(enabledNavigationTabs(moved, hidden)).not.toContain("beads");
+    expect(resolveSelectedNavigationTab(moved, hidden, "beads")).toBe("usage");
+    expect(toggleNavigationTabVisibility(hidden, "beads")).toEqual([]);
+
+    // Reset saves empty lists.
+    expect(enabledNavigationTabs([], [])).toEqual(NAVIGATION_TAB_ORDER);
+    expect(NAVIGATION_TAB_ORDER).toContain("beads");
   });
 });

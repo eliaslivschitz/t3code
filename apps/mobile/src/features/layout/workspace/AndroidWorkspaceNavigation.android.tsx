@@ -41,12 +41,9 @@ import { useWorkspaceAppsMenuAnchor } from "./useWorkspaceAppsMenuAnchor";
 import {
   deriveWorkspaceTabAnchorRect,
   isWorkspaceRouteApp,
-  isWorkspaceSettingsApp,
   workspaceAppRoute,
-  workspaceAppSettingsPage,
   type WorkspaceAppId,
 } from "./workspace-apps-menu";
-import { openSettings } from "../../settings/settings-navigation";
 
 // Matches RAIL_WIDTH in the native rail.
 export const ANDROID_WORKSPACE_RAIL_WIDTH = 72;
@@ -169,11 +166,6 @@ export function AndroidWorkspaceNavigation(props: {
   };
 
   const handleSelectApp = (app: WorkspaceAppId) => {
-    if (isWorkspaceSettingsApp(app)) {
-      Keyboard.dismiss();
-      openSettings(navigation, workspaceAppSettingsPage(app));
-      return;
-    }
     if (isWorkspaceRouteApp(app)) {
       const route = workspaceAppRoute(app);
       Keyboard.dismiss();
