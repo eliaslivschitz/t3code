@@ -228,8 +228,8 @@ export const MagicComposerRouteToolInput = Schema.Struct({
   text: TrimmedNonEmptyString,
   /** Route as if written in this open thread. Defaults to the calling thread. */
   threadId: Schema.optionalKey(ThreadId),
-  /** Route as a new-thread draft in this project instead of from a thread. */
-  newThreadProjectId: Schema.optionalKey(ProjectId),
+  /** Route as a new-thread draft in the calling thread's project instead of from a thread. */
+  asNewThread: Schema.optionalKey(Schema.Boolean),
 });
 export type MagicComposerRouteToolInput = typeof MagicComposerRouteToolInput.Type;
 

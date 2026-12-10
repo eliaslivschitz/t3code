@@ -33,7 +33,12 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { backtestCandidates, openingUserText, scoreSample, summarizeBacktest } from "./backtest.ts";
-import { defaultBbDatabasePath, planBbImport, readBbMagicComposeStore } from "./bbImport.ts";
+import {
+  defaultBbDatabasePath,
+  isT3CodeRepository,
+  planBbImport,
+  readBbMagicComposeStore,
+} from "./bbImport.ts";
 import {
   buildExecOptions,
   buildRoutePlan,
@@ -43,7 +48,7 @@ import {
   type RouteProject,
   type RouteThread,
 } from "./routing.ts";
-import { extractCandidateSegments } from "./segments.ts";
+import { extractCandidateSegments, segmentsCoverPrompt } from "./segments.ts";
 
 const ASSESS_TIMEOUT_MS = 2_500;
 /** Memory gets this long; the recall keeps running and fills its cache for the next send. */
@@ -128,6 +133,16 @@ const make = Effect.fn("MagicComposer.make")(function* () {
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const memory = yield* Effect.serviceOption(ContinuityMemoryService);
+
+  /** Settings with no system project picked route to T3 Code when it is a project here. */
+  const withSystemProjects = Effect.fn("MagicComposer.withSystemProjects")(function* (
+    settings: MagicComposerSettings,
+  ) {
+    if (settings.systemProjectIds.length > 0) return settings;
+    const shells = yield* projectStore.listShells().pipe(Effect.orElseSucceed(() => []));
+    const t3 = shells.find(isT3CodeRepository);
+    return t3 === undefined ? settings : { ...settings, systemProjectIds: [t3.id] };
+  });
 
   const decideWithTimeout = (request: DecisionEngineDecideInput) =>
     decisionEngine.decide(request).pipe(
@@ -252,17 +267,20 @@ const make = Effect.fn("MagicComposer.make")(function* () {
 
     const segments = extractCandidateSegments(input.text);
     const tasks: ReadonlyArray<MagicComposerSegment> =
-      segments.length >= 2
+      segments.length >= 2 && segmentsCoverPrompt(input.text, segments)
         ? segments
         : [{ id: "task-1", title: previewOf(input.text), text: input.text.trim() }];
     const context = yield* gatherContext({
       text: input.text,
       currentProjectId,
       currentThreadId: target.kind === "existing" ? target.threadId : null,
-      settings: mc,
+      settings: yield* withSystemProjects(mc),
       excludeThreadId,
     });
     const plan = buildRoutePlan(input.text, tasks, context);
+    if (Object.keys(plan.request.questions).length === 0) {
+      return sendResult(startedAt, yield* Clock.currentTimeMillis, "single_option");
+    }
     const outcome = yield* decideWithTimeout(plan.request);
     const nowMs = yield* Clock.currentTimeMillis;
     if (!outcome.ok) return sendResult(startedAt, nowMs, outcome.reason);
@@ -314,9 +332,10 @@ const make = Effect.fn("MagicComposer.make")(function* () {
           () => new MagicComposerOperationError({ message: "Settings are unavailable." }),
         ),
       );
+      const { systemProjectIds } = yield* withSystemProjects(settings.magicComposer);
       const projectIds = [
         input.projectId,
-        ...settings.magicComposer.systemProjectIds.filter((id) => id !== input.projectId),
+        ...systemProjectIds.filter((id) => id !== input.projectId),
       ];
       const shells = yield* Effect.forEach(projectIds, (projectId) =>
         threadManagement.getShellSnapshot({ location: "active", projectId }).pipe(

@@ -537,7 +537,7 @@ export function NewTaskFlowProvider(
   /** A draft reuses the plan its last pause produced; a send never waits on the engine. */
   const takeMagicRoute = (text: string): MagicDraftRoute | null => {
     const answer = lastMagicAnswerRef.current;
-    if (answer === null || answer.text !== text) return null;
+    if (answer === null || answer.text !== text || answer.result.outcome !== "propose") return null;
     const tasks = routeTasksToApply(answer.result.tasks, selectedProject?.id ?? null);
     if (tasks === null) return null;
     lastMagicAnswerRef.current = null;

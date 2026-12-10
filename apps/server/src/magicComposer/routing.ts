@@ -247,11 +247,14 @@ export function buildRoutePlan(
   const questions: Record<string, DecisionChoiceQuestion> = {};
   tasks.forEach((task, index) => {
     const about = tasks.length > 1 ? `task ${index + 1} ("${clip(task.text, 300)}")` : "the prompt";
-    questions[`destination_${index}`] = {
-      type: "choice",
-      instructions: `Where should ${about} go? Keep it where it is unless it clearly belongs elsewhere.`,
-      criteria: destinationCriteria,
-    };
+    // One destination leaves nothing to choose, and a choice needs at least two options.
+    if (destinations.size >= 2) {
+      questions[`destination_${index}`] = {
+        type: "choice",
+        instructions: `Where should ${about} go? Keep it where it is unless it clearly belongs elsewhere.`,
+        criteria: destinationCriteria,
+      };
+    }
     if (ctx.execOptions.length >= 2) {
       questions[`model_${index}`] = {
         type: "choice",
@@ -280,10 +283,11 @@ export function readRouteAnswers(
   let confidence = 1;
   for (const [index, task] of tasks.entries()) {
     const answer = decision.answers[`destination_${index}`];
-    if (answer?.type !== "choice") return null;
-    const destination = plan.destinations.get(answer.choice);
+    const only = plan.destinations.size === 1 ? [...plan.destinations.values()][0] : undefined;
+    const destination = answer?.type === "choice" ? plan.destinations.get(answer.choice) : only;
     if (destination === undefined) return null;
-    confidence = Math.min(confidence, answer.confidence);
+    const taskConfidence = answer?.type === "choice" ? answer.confidence : 1;
+    confidence = Math.min(confidence, taskConfidence);
     const startsThread = destination._tag === "new" || destination._tag === "fork";
     const execAnswer = decision.answers[`model_${index}`];
     const exec =
@@ -295,7 +299,7 @@ export function readRouteAnswers(
     routed.push({
       ...task,
       destination,
-      confidence: answer.confidence,
+      confidence: taskConfidence,
       ...(startsThread && exec !== undefined ? { modelSelection: exec.selection } : {}),
     });
   }

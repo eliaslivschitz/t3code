@@ -38,7 +38,7 @@ describe("magicComposer client helpers", () => {
     assert.isNull(allExplicit);
   });
 
-  it("sends each routed task to its destination and records it as a work item there", async () => {
+  it("sends each routed task to its destination", async () => {
     const calls: string[] = [];
     let id = 0;
     const opus = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus-5-5" };

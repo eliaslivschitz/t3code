@@ -10,7 +10,7 @@ import type {
   RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
-import { useGT } from "gt-react-native";
+import { part, plural, useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Text, View } from "react-native";
 
@@ -25,6 +25,9 @@ export interface MagicDraftRoute {
 }
 
 export interface MagicRouteProposal<F> {
+  /** The thread and prompt the plan was made for; a switch or an edit since then drops it. */
+  readonly threadId: ThreadId;
+  readonly text: string;
   readonly tasks: ReadonlyArray<MagicComposerRouteTask>;
   readonly auto: boolean;
   readonly followUp: F;
@@ -37,6 +40,7 @@ export function useMagicRoute<F>(input: {
   readonly modelSelection: ModelSelection;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
+  readonly readText: () => string;
   /** Gets the text left in the current thread; sends it when the whole plan went through. */
   readonly onDone: (unsentText: string, sendHere: boolean, followUp: F) => void;
 }) {
@@ -45,18 +49,22 @@ export function useMagicRoute<F>(input: {
   const [proposal, setProposal] = useState<MagicRouteProposal<F> | null>(null);
   const [routing, setRouting] = useState(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const shownThreadRef = useRef<ThreadId | null>(null);
 
   const clearTimer = () => {
     if (timerRef.current !== null) clearTimeout(timerRef.current);
     timerRef.current = null;
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the pending auto-route timer on unmount
-  useEffect(
-    () => () => {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops a pending plan and its auto-route timer when the composer switches threads or unmounts
+  useEffect(() => {
+    shownThreadRef.current = input.threadId;
+    return () => {
+      shownThreadRef.current = null;
       if (timerRef.current !== null) clearTimeout(timerRef.current);
-    },
-    [],
-  );
+      timerRef.current = null;
+      setProposal(null);
+    };
+  }, [input.threadId]);
 
   const run = (tasks: ReadonlyArray<MagicComposerRouteTask>) =>
     applyMagicRoutePlan({
@@ -75,6 +83,11 @@ export function useMagicRoute<F>(input: {
 
   const apply = (current: MagicRouteProposal<F>) => {
     clearTimer();
+    if (routing) return;
+    if (shownThreadRef.current !== current.threadId || input.readText() !== current.text) {
+      setProposal(null);
+      return;
+    }
     setRouting(true);
     void run(current.tasks)
       .then((result) => {
@@ -95,6 +108,8 @@ export function useMagicRoute<F>(input: {
     proposal,
     routing,
     propose: (next: MagicRouteProposal<F>) => {
+      // An assessment that finished after the composer moved on is stale.
+      if (shownThreadRef.current !== next.threadId) return;
       clearTimer();
       setProposal(next);
       if (next.auto) {
@@ -150,7 +165,13 @@ export function MagicRouteCard(props: {
       <Text className="text-xs font-t3-medium text-foreground">
         {props.auto
           ? gt`Routing now. Undo to keep it all here.`
-          : gt`Split into ${{ count: props.tasks.length }} tasks?`}
+          : gt`${plural(
+              { count: props.tasks.length },
+              {
+                one: "Send this somewhere else?",
+                other: part`Split into ${{ count: props.tasks.length }} tasks?`,
+              },
+            )}`}
       </Text>
       {props.tasks.map((task) => (
         <Text key={task.id} numberOfLines={1} className="text-2xs text-foreground-muted">

@@ -29,6 +29,8 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 
 export interface MagicComposerRouteProposal {
+  /** The prompt the plan was made for; an edit since then drops the plan. */
+  readonly text: string;
   readonly tasks: ReadonlyArray<MagicComposerRouteTask>;
   /** Runs on its own after the undo window unless the user acts first. */
   readonly auto: boolean;
@@ -46,6 +48,7 @@ export function useMagicComposerGate(input: {
   readonly readModelSelection: () => ModelSelection | null;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
+  readonly readPromptText: () => string;
   readonly setPromptText: (text: string) => void;
   readonly applyDraftFill?: (fill: MagicComposerDraftFill) => void;
 }) {
@@ -68,6 +71,7 @@ export function useMagicComposerGate(input: {
   const assessSeqRef = useRef(0);
   const pendingProceedRef = useRef<(() => void) | null>(null);
   const autoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const shownThreadRef = useRef<ThreadId | null>(null);
   const lastDraftAnswerRef = useRef<{
     readonly text: string;
     readonly result: MagicComposerAssessResult;
@@ -87,6 +91,11 @@ export function useMagicComposerGate(input: {
 
   const applyRoute = (current: MagicComposerRouteProposal) => {
     clearAutoTimer();
+    // `input` is from the render that proposed, so a thread switch since then drops the plan.
+    if (shownThreadRef.current !== input.threadId || input.readPromptText() !== current.text) {
+      setProposal(null);
+      return;
+    }
     const modelSelection = input.readModelSelection();
     if (routing || modelSelection === null) return;
     setRouting(true);
@@ -124,13 +133,27 @@ export function useMagicComposerGate(input: {
     }
   };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the pending auto-route timer on unmount
-  useEffect(
-    () => () => {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops a pending plan and its auto-route timer when the composer switches threads or unmounts
+  useEffect(() => {
+    shownThreadRef.current = input.threadId;
+    return () => {
+      shownThreadRef.current = null;
       if (autoTimerRef.current !== null) clearTimeout(autoTimerRef.current);
-    },
-    [],
-  );
+      autoTimerRef.current = null;
+      assessSeqRef.current += 1;
+      pendingProceedRef.current = null;
+      lastDraftAnswerRef.current = null;
+      setProposal(null);
+      setAssessing(false);
+    };
+  }, [input.threadId]);
+
+  /** A send while a plan is being made or applied is ignored; one while the card shows replaces it. */
+  const busyWithEarlierSend = (): boolean => {
+    if (assessing || routing) return true;
+    if (proposal !== null) cancelProposal();
+    return false;
+  };
 
   const cancelAssessingAndSend = () => {
     assessSeqRef.current += 1;
@@ -149,6 +172,7 @@ export function useMagicComposerGate(input: {
     ) {
       return false;
     }
+    if (busyWithEarlierSend()) return true;
 
     const seq = (assessSeqRef.current += 1);
     pendingProceedRef.current = proceedSend;
@@ -167,7 +191,7 @@ export function useMagicComposerGate(input: {
       const result = outcome._tag === "Success" ? outcome.value : null;
       const tasks = result?.outcome === "propose" ? routeTasksToApply(result.tasks, null) : null;
       if (result !== null && tasks !== null) {
-        propose({ tasks, auto: result.autoApply === true, proceedSend });
+        propose({ text: promptText, tasks, auto: result.autoApply === true, proceedSend });
         return;
       }
       proceedSend();
@@ -179,11 +203,15 @@ export function useMagicComposerGate(input: {
   /** A draft reuses the plan its last pause produced; a send never waits on the engine. */
   const interceptNewThreadSend = (promptText: string, proceedSend: () => void): boolean => {
     const answer = lastDraftAnswerRef.current;
-    if (!input.isLocalDraftThread || answer === null || answer.text !== promptText) return false;
+    if (!input.isLocalDraftThread) return false;
+    if (busyWithEarlierSend()) return true;
+    if (answer === null || answer.text !== promptText || answer.result.outcome !== "propose") {
+      return false;
+    }
     const tasks = routeTasksToApply(answer.result.tasks, input.projectId ?? null);
     if (tasks === null) return false;
     lastDraftAnswerRef.current = null;
-    propose({ tasks, auto: answer.result.autoApply === true, proceedSend });
+    propose({ text: promptText, tasks, auto: answer.result.autoApply === true, proceedSend });
     return true;
   };
 

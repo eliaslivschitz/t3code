@@ -20,7 +20,10 @@ const BB_PROVIDER_DRIVERS: Readonly<Record<string, string>> = {
   "acp-grok": "grok",
 };
 
-const T3_REPOSITORY_KEY = "github.com/pingdotgg/t3code";
+/** T3 Code itself, or a fork of it: the system project when none is picked. */
+export const isT3CodeRepository = (project: {
+  readonly repositoryIdentity?: { readonly canonicalKey: string } | null | undefined;
+}): boolean => project.repositoryIdentity?.canonicalKey.endsWith("/t3code") === true;
 
 export interface BbMagicComposeStore {
   readonly preferences: unknown;
@@ -141,9 +144,7 @@ export function planBbImport(input: {
 
   const t3Project =
     input.currentSystemProjectIds.length === 0
-      ? input.projects.find(
-          (project) => project.repositoryIdentity?.canonicalKey === T3_REPOSITORY_KEY,
-        )
+      ? input.projects.find(isT3CodeRepository)
       : undefined;
 
   const patch: MagicComposerSettingsPatch = {

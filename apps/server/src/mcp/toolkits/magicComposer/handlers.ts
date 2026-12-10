@@ -28,11 +28,11 @@ export const layer = McpToolAccess.toLayer(MagicComposerToolkit, {
     Effect.gen(function* () {
       const { thread, threads } = yield* callerThread;
       const composer = yield* MagicComposer.MagicComposer;
-      if (input.newThreadProjectId !== undefined) {
+      if (input.asNewThread === true) {
         return yield* composer
           .assess({
             text: input.text,
-            target: { kind: "new", projectId: input.newThreadProjectId },
+            target: { kind: "new", projectId: thread.projectId },
             dryRun: true,
           })
           .pipe(Effect.mapError(toMcpFailure));

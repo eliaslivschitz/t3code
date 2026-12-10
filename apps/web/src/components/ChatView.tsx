@@ -3356,6 +3356,7 @@ export default function ChatView(props: ChatViewProps) {
       null,
     runtimeMode,
     interactionMode: activeThread?.interactionMode ?? "default",
+    readPromptText: () => promptRef.current,
     setPromptText: (nextText) => {
       promptRef.current = nextText;
       setComposerDraftPrompt(composerDraftTarget, nextText);
@@ -3399,6 +3400,22 @@ export default function ChatView(props: ChatViewProps) {
     const proceed = () => {
       void onSend(...args);
     };
+    const sendContext = composerRef.current?.getSendContext();
+    // Routing moves only text, so anything attached or an answer to a question stays here.
+    const carriesMoreThanText =
+      sendContext !== undefined &&
+      (sendContext.answeringPendingUserInput ||
+        sendContext.multipleModelSelections !== null ||
+        [
+          sendContext.images,
+          sendContext.files,
+          sendContext.terminalContexts,
+          sendContext.previewAnnotations,
+          sendContext.reviewComments,
+          sendContext.threadContexts,
+          sendContext.environmentContexts,
+        ].some((items) => items.length > 0));
+    if (carriesMoreThanText) return onSend(...args);
     if (
       magicComposerGate.interceptExistingThreadSend(promptRef.current, proceed) ||
       magicComposerGate.interceptNewThreadSend(promptRef.current, proceed)

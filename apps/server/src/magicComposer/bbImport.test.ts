@@ -1,7 +1,7 @@
 import type { OrchestrationProjectShell, ServerProvider } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { planBbImport } from "./bbImport.ts";
+import { isT3CodeRepository, planBbImport } from "./bbImport.ts";
 
 const provider = (instanceId: string, driver: string, slugs: string[]) =>
   ({
@@ -88,5 +88,20 @@ describe("planBbImport", () => {
     });
     expect(plan.patch).toEqual({});
     expect(plan.systemProject).toBe(false);
+  });
+});
+
+describe("isT3CodeRepository", () => {
+  it("recognizes T3 Code and forks of it by repository name", () => {
+    expect(
+      isT3CodeRepository({ repositoryIdentity: { canonicalKey: "github.com/pingdotgg/t3code" } }),
+    ).toBe(true);
+    expect(
+      isT3CodeRepository({ repositoryIdentity: { canonicalKey: "github.com/someone/t3code" } }),
+    ).toBe(true);
+    expect(
+      isT3CodeRepository({ repositoryIdentity: { canonicalKey: "github.com/someone/clinic" } }),
+    ).toBe(false);
+    expect(isT3CodeRepository({ repositoryIdentity: null })).toBe(false);
   });
 });

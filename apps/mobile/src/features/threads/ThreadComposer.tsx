@@ -413,6 +413,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     modelSelection: currentModelSelection,
     runtimeMode: props.selectedThread.runtimeMode,
     interactionMode: props.selectedThread.interactionMode,
+    readText: () => getComposerDraftSnapshot(composerDraftKey).text,
     onDone: (unsentText, sendHere, followUp) => {
       setComposerDraftText(composerDraftKey, unsentText);
       onChangeDraftMessage(unsentText);
@@ -626,7 +627,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     followUp?: ActiveTurnComposerAction,
     options?: { readonly skipMagicGate?: boolean },
   ) => {
-    if (isSubmissionLocked || sendBlockedReason !== null) return;
+    if (isSubmissionLocked || sendBlockedReason !== null || magicRoute.routing) return;
+    // A send while the card shows replaces its plan with one for the current text.
+    if (!options?.skipMagicGate && magicRoute.proposal !== null) magicRoute.cancel();
     // Atomic Send during Hex Live: drain mic + final Hex phrase before submitting.
     if (
       voiceInput.isLiveMode &&
@@ -653,12 +656,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         : null;
     if (draftRoute !== null) {
       inFlightThreadIdsRef.current.delete(threadKey);
-      magicRoute.propose({ ...draftRoute, followUp });
+      magicRoute.propose({
+        ...draftRoute,
+        threadId: props.selectedThread.id,
+        text: draftAtSend.text,
+        followUp,
+      });
       return;
     }
     if (
       !options?.skipMagicGate &&
       !props.isDraft &&
+      draftAtSend.attachments.length === 0 &&
       magicComposerSettings.enabled &&
       canMagicAssess &&
       !shouldSkipMagicAssess(draftAtSend.text, "existing")
@@ -675,7 +684,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         assessed?.outcome === "propose" ? routeTasksToApply(assessed.tasks, null) : null;
       if (assessed !== null && routeTasks !== null) {
         inFlightThreadIdsRef.current.delete(threadKey);
-        magicRoute.propose({ tasks: routeTasks, auto: assessed.autoApply === true, followUp });
+        magicRoute.propose({
+          threadId: props.selectedThread.id,
+          text: draftAtSend.text,
+          tasks: routeTasks,
+          auto: assessed.autoApply === true,
+          followUp,
+        });
         return;
       }
     }

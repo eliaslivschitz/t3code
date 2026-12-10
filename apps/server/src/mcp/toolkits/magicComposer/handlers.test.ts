@@ -83,6 +83,7 @@ it.effect("dry-runs from the caller's project and backtests the caller's project
       expect(
         yield* call("t3_magic_route", { text: "Fix the composer", threadId: elsewhereId }),
       ).toMatchObject({ code: "thread_not_found" });
+      yield* call("t3_magic_route", { text: "Fix the composer", asNewThread: true });
       yield* call("t3_magic_backtest", { limit: 3 });
 
       expect(assessed).toEqual([
@@ -94,6 +95,11 @@ it.effect("dry-runs from the caller's project and backtests the caller's project
         {
           text: "Fix the composer",
           target: { kind: "existing", threadId: siblingId },
+          dryRun: true,
+        },
+        {
+          text: "Fix the composer",
+          target: { kind: "new", projectId: callerProject },
           dryRun: true,
         },
       ]);
