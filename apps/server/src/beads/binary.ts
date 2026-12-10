@@ -45,11 +45,13 @@ export function beadsChildPath(
   return [NodePath.dirname(binary), env.pathEnv].filter((part) => part !== "").join(delimiter);
 }
 
+/** The `dolt` that `bd` would run; without a `bd`, the one on PATH. */
 export function findDolt(
-  binary: string,
+  binary: string | null,
   env: { readonly platform: NodeJS.Platform; readonly pathEnv: string },
-): boolean {
-  return findOnPath("dolt", env.platform, beadsChildPath(binary, env)) !== null;
+): string | null {
+  const pathEnv = binary === null ? env.pathEnv : beadsChildPath(binary, env);
+  return findOnPath("dolt", env.platform, pathEnv);
 }
 
 /** How a project's `.beads` stores its data; `bd serve` refuses an embedded one. */

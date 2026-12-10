@@ -1,17 +1,22 @@
 import { expect, it } from "@effect/vitest";
 import {
   BeadsError,
+  type BeadsState,
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
+  type RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import { McpSchema } from "effect/ai";
 
 import * as BeadsService from "../../../beads/BeadsService.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { liveThreadShell } from "../../McpToolAccess.testkit.ts";
@@ -50,9 +55,12 @@ const harness = (
   options: {
     readonly thread?: ThreadId | undefined;
     readonly answer?: (projectId: ProjectId) => Effect.Effect<unknown, BeadsError>;
+    readonly enabled?: boolean;
+    readonly runtimeMode?: RuntimeMode;
   } = {},
 ) => {
   const sent: Array<Sent> = [];
+  const initialized: Array<ProjectId> = [];
   const thread = "thread" in options ? options.thread : threadId;
   const layer = McpToolAccess.HandlersLayer.layer(BeadsHandlers.layer).pipe(
     Layer.provideMerge(
@@ -61,20 +69,61 @@ const harness = (
         Layer.mock(ThreadManagement.ThreadManagementService)({
           getThreadShell: (id) =>
             Effect.succeed({
-              ...liveThreadShell(id),
+              ...liveThreadShell(
+                id,
+                options.runtimeMode === undefined ? {} : { runtimeMode: options.runtimeMode },
+              ),
               projectId: id === otherThreadId ? otherProjectId : projectId,
             }),
         }),
-        Layer.mock(BeadsService.BeadsService)({
-          request: (project, request) => {
-            sent.push({ projectId: project, request });
-            return options.answer?.(project) ?? Effect.succeed({});
-          },
-        }),
+        Layer.unwrap(
+          Effect.map(ServerSettings.ServerSettingsService, (settings) =>
+            Layer.mock(BeadsService.BeadsService)({
+              // `projectStatus`, `restart` and `request` start a `bd serve`; `status` must call none.
+              status: settings.getSettings.pipe(
+                Effect.orDie,
+                Effect.map((settings) => {
+                  const state: BeadsState = settings.beads.enabled ? "not-initialized" : "off";
+                  return {
+                    enabled: settings.beads.enabled,
+                    binary: { path: "/bin/bd", version: "1.3.4", doltFound: true },
+                    projects: [otherProjectId, projectId].map((id) => ({
+                      projectId: id,
+                      name: id,
+                      state,
+                      error: null,
+                      beadsDir: `/work/${id}/.beads`,
+                    })),
+                  };
+                }),
+              ),
+              dolt: Effect.succeed({ path: "/bin/dolt", version: "1.9.0" }),
+              initialize: (project) => {
+                initialized.push(project);
+                return Effect.succeed({
+                  projectId: project,
+                  state: "running",
+                  error: null,
+                  beadsDir: null,
+                  counts: null,
+                  ready: [],
+                });
+              },
+              request: (project, request) => {
+                sent.push({ projectId: project, request });
+                return options.answer?.(project) ?? Effect.succeed({});
+              },
+            }),
+          ),
+        ).pipe(
+          Layer.provideMerge(
+            ServerSettings.layerTest({ beads: { enabled: options.enabled ?? true } }),
+          ),
+        ),
       ),
     ),
   );
-  return { sent, layer };
+  return { sent, initialized, layer };
 };
 
 const callTool = Effect.fn("callTool")(function* (name: string, params: unknown) {
@@ -231,5 +280,97 @@ it.effect("returns Beads failures to the agent instead of failing the turn", () 
       code: "invalid_request",
     });
     expect(sent).toHaveLength(1);
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("lists only beads_setup while Beads is off", () =>
+  Effect.sync(() => {
+    const listed = Object.values(BeadsToolkit.tools).filter((tool) => {
+      const enabledWhen = Context.getOrUndefined(tool.annotations, McpSchema.EnabledWhen);
+      return (
+        enabledWhen?.({
+          protocolVersion: "2025-06-18",
+          capabilities: {},
+          clientInfo: { name: "test", version: "0" },
+        }) !== false
+      );
+    });
+    expect(listed.map((tool) => tool.name)).toEqual(["beads_setup"]);
+  }).pipe(
+    Effect.provideService(McpInvocationContext.McpInvocationContext, {
+      ...scopeFor(threadId),
+      beads: false,
+    }),
+  ),
+);
+
+it.effect("reports Beads setup for the caller's project without starting or changing it", () => {
+  const { sent, initialized, layer } = harness({
+    enabled: false,
+    runtimeMode: "approval-required",
+  });
+  return Effect.gen(function* () {
+    expect(yield* callTool("beads_setup", { action: "status" })).toEqual({
+      enabled: false,
+      bd: { path: "/bin/bd", version: "1.3.4" },
+      dolt: { path: "/bin/dolt", version: "1.9.0" },
+      project: {
+        name: projectId,
+        state: "off",
+        beadsDir: `/work/${projectId}/.beads`,
+        error: null,
+      },
+    });
+    expect(sent).toEqual([]);
+    expect(initialized).toEqual([]);
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("turns the Beads setting on and off", () => {
+  const { initialized, layer } = harness({ enabled: false });
+  return Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    expect(yield* callTool("beads_setup", { action: "enable" })).toMatchObject({ enabled: true });
+    expect((yield* settings.getSettings).beads.enabled).toBe(true);
+    expect(yield* callTool("beads_setup", { action: "disable" })).toMatchObject({ enabled: false });
+    expect((yield* settings.getSettings).beads.enabled).toBe(false);
+    expect(initialized).toEqual([]);
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("refuses init while Beads is off and leaves it off", () => {
+  const { initialized, layer } = harness({ enabled: false });
+  return Effect.gen(function* () {
+    expect(yield* callTool("beads_setup", { action: "init" })).toMatchObject({
+      code: "invalid_request",
+      message: 'Beads is off on this environment. Call beads_setup with action "enable" first.',
+    });
+    const settings = yield* ServerSettings.ServerSettingsService;
+    expect((yield* settings.getSettings).beads.enabled).toBe(false);
+    expect(initialized).toEqual([]);
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("creates the database of the calling thread's own project", () => {
+  const { initialized, layer } = harness({ thread: otherThreadId });
+  return Effect.gen(function* () {
+    expect(yield* callTool("beads_setup", { action: "init" })).toMatchObject({
+      project: { name: otherProjectId },
+    });
+    expect(initialized).toEqual([otherProjectId]);
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("changes nothing for a thread without full access", () => {
+  const { initialized, layer } = harness({ runtimeMode: "approval-required" });
+  return Effect.gen(function* () {
+    for (const action of ["disable", "init"]) {
+      expect(yield* callTool("beads_setup", { action })).toMatchObject({
+        code: "capability_denied",
+      });
+    }
+    const settings = yield* ServerSettings.ServerSettingsService;
+    expect((yield* settings.getSettings).beads.enabled).toBe(true);
+    expect(initialized).toEqual([]);
   }).pipe(Effect.provide(layer));
 });
