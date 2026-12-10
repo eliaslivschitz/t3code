@@ -17,10 +17,13 @@ import { nativeCamera } from "./nativeCamera";
 
 export const cameraTakeEnvironment = createCameraTakeEnvironmentAtoms(connectionAtomRuntime);
 
-/** The computer the phone is talking to. Takes are not tied to one project. */
-export function connectedCameraEnvironmentId() {
+/** The computer that holds this take: its project when that computer is connected, otherwise the inbox. */
+export function cameraTakeEnvironmentId(take: Pick<LocalCameraTake, "projectId">) {
   const projects = appAtomRegistry.get(environmentProjects.projectsAtom);
-  return projects[0]?.environmentId ?? null;
+  const project =
+    projects.find((candidate) => candidate.id === take.projectId) ??
+    (take.projectId === INBOX_PROJECT_ID ? projects[0] : undefined);
+  return project?.environmentId ?? null;
 }
 
 /** Why a take did not send: this app's own codes, or a message the phone or computer wrote. */

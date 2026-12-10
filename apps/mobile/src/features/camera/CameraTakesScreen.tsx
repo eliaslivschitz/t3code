@@ -33,11 +33,12 @@ import {
 import { CAMERA_COLORS } from "./CameraControls";
 import {
   cameraTakeEnvironment,
-  connectedCameraEnvironmentId,
+  cameraTakeEnvironmentId,
   uploadPendingTakes,
   type CameraUploadOutcome,
   type CameraUploadReason,
 } from "./cameraUploads";
+import { getAndroidBridgeSnapshot } from "../../connection/android-bridge";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { nativeCamera } from "./nativeCamera";
 import { forgetThumbnail, useTakeThumbnail } from "./takeThumbnails";
@@ -400,11 +401,13 @@ function TakeViewer(props: {
   const shownError = editError?.takeId === take.takeId ? editError.message : null;
   const shownEdit = edit?.takeId === take.takeId ? edit : null;
   const verified = take.upload.state === "verified";
+  const takeId = take.takeId;
+  const projectId = take.projectId;
   const pollGeneration = useRef(0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the computer finishes the edit after this screen opens, so the status is polled while it is open
   useEffect(() => {
     if (!verified) return;
-    const environmentId = connectedCameraEnvironmentId();
+    const environmentId = cameraTakeEnvironmentId({ projectId });
     if (!environmentId) return;
     const generation = pollGeneration.current + 1;
     pollGeneration.current = generation;
@@ -412,7 +415,7 @@ function TakeViewer(props: {
       void runAtomCommand(
         appAtomRegistry,
         cameraTakeEnvironment.readEdit,
-        { environmentId, input: { takeId: take.takeId } },
+        { environmentId, input: { takeId } },
         { reportFailure: false },
       ).then((result) => {
         if (pollGeneration.current !== generation) return;
@@ -426,20 +429,27 @@ function TakeViewer(props: {
       pollGeneration.current += 1;
       clearInterval(timer);
     };
-  }, [take.takeId, verified]);
+  }, [projectId, takeId, verified]);
 
   const download = () => {
-    const environmentId = connectedCameraEnvironmentId();
+    const environmentId = cameraTakeEnvironmentId(take);
     if (!environmentId) {
       setEditError({ takeId: take.takeId, message: gt`Not connected to the computer.` });
       return;
     }
     setDelivering(true);
     setEditError(null);
+    const clientId = getAndroidBridgeSnapshot().clientId;
     void runAtomCommand(
       appAtomRegistry,
       cameraTakeEnvironment.deliverEdit,
-      { environmentId, input: { takeId: take.takeId } },
+      {
+        environmentId,
+        input: {
+          takeId: take.takeId,
+          ...(clientId ? { clientId } : {}),
+        },
+      },
       { reportFailure: false },
     )
       .then((result) => {

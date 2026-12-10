@@ -33,6 +33,8 @@ import { editedDownloadName, isInsideDirectory, parseEditSidecar } from "./editS
 
 type TakeId = typeof CameraTakeId.Type;
 
+const isCameraTakeEditError = Schema.is(CameraTakeEditError);
+
 const MEDIA_ROOT_ENV = "T3_CAMERA_MEDIA_DIR";
 const JOURNAL_FILE = "journal.jsonl";
 const INCOMING_DIR = ".incoming";
@@ -359,8 +361,23 @@ const make = Effect.gen(function* () {
       );
   });
 
-  const storageError = (cause: unknown) =>
-    new CameraTakeStorageError({ operation: "status", cause });
+  const loggedStorageError = <A, E>(effect: Effect.Effect<A, E>) =>
+    effect.pipe(
+      Effect.tapError((cause) => Effect.logError("Could not read a camera take edit.", { cause })),
+      Effect.mapError(
+        () => new CameraTakeStorageError({ operation: "status", cause: "camera-take-storage" }),
+      ),
+    );
+
+  const keepEditError = <A, E>(effect: Effect.Effect<A, E>) =>
+    effect.pipe(
+      Effect.tapError((cause) => Effect.logError("Could not read a camera take edit.", { cause })),
+      Effect.mapError((cause) =>
+        isCameraTakeEditError(cause)
+          ? cause
+          : new CameraTakeStorageError({ operation: "status", cause: "camera-take-storage" }),
+      ),
+    );
 
   const recordFor = Effect.fnUntraced(function* (takeId: TakeId) {
     let found: CameraTakeRecord | undefined;
@@ -392,10 +409,10 @@ const make = Effect.gen(function* () {
       caption: parsed.caption,
       error: parsed.error ? parsed.error.slice(0, 500) : null,
     } satisfies CameraTakeEdit;
-  }, Effect.mapError(storageError));
+  }, loggedStorageError);
 
   const editedFile = Effect.fn("CameraTakes.editedFile")(function* (takeId: TakeId) {
-    const record = yield* recordFor(takeId).pipe(Effect.mapError(storageError));
+    const record = yield* recordFor(takeId);
     if (!record) {
       return yield* new CameraTakeEditError({
         reason: "missing",
@@ -403,16 +420,14 @@ const make = Effect.gen(function* () {
       });
     }
     const file = `${record.path}.t3edit.json`;
-    if (!(yield* fileSystem.exists(file).pipe(Effect.mapError(storageError)))) {
+    if (!(yield* fileSystem.exists(file))) {
       return yield* new CameraTakeEditError({
         reason: "not-ready",
         detail: "The edited video is not ready.",
       });
     }
-    const parsed = parseEditSidecar(
-      yield* fileSystem.readFileString(file).pipe(Effect.mapError(storageError)),
-    );
-    if (!parsed || parsed.status !== "ready" || !parsed.outputPath) {
+    const parsed = parseEditSidecar(yield* fileSystem.readFileString(file));
+    if (!parsed || parsed.takeId !== takeId || parsed.status !== "ready" || !parsed.outputPath) {
       return yield* new CameraTakeEditError({
         reason: "not-ready",
         detail: "The edited video is not ready.",
@@ -424,17 +439,25 @@ const make = Effect.gen(function* () {
         detail: "The edited video is outside the camera folder.",
       });
     }
-    if (!(yield* fileSystem.exists(parsed.outputPath).pipe(Effect.mapError(storageError)))) {
+    if (!(yield* fileSystem.exists(parsed.outputPath))) {
       return yield* new CameraTakeEditError({
         reason: "missing",
         detail: "The edited file is missing.",
       });
     }
+    const root = yield* fileSystem.realPath(mediaRoot);
+    const resolved = yield* fileSystem.realPath(parsed.outputPath);
+    if (!isInsideDirectory(root, resolved)) {
+      return yield* new CameraTakeEditError({
+        reason: "unsafe-path",
+        detail: "The edited video is outside the camera folder.",
+      });
+    }
     return {
-      outputPath: parsed.outputPath,
-      fileName: editedDownloadName(path.basename(parsed.outputPath)),
+      outputPath: resolved,
+      fileName: editedDownloadName(path.basename(resolved)),
     };
-  });
+  }, keepEditError);
 
   return CameraTakes.of({
     mediaRoot,

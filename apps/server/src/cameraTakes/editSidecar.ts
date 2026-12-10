@@ -38,7 +38,16 @@ export function parseEditSidecar(text: string): EditSidecar | null {
 }
 
 function portablePath(value: string): string {
-  return value.replaceAll("\\", "/").replace(/\/+$/u, "").toLowerCase();
+  const parts: Array<string> = [];
+  for (const part of value.replaceAll("\\", "/").split("/")) {
+    if (part === "" || part === ".") continue;
+    if (part === "..") {
+      parts.pop();
+      continue;
+    }
+    parts.push(part);
+  }
+  return parts.join("/").toLowerCase();
 }
 
 /** True when candidate is a file under root, including across Windows slash styles. */

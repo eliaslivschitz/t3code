@@ -101,6 +101,12 @@ export const CameraTakeReadEditInput = Schema.Struct({
 });
 export type CameraTakeReadEditInput = typeof CameraTakeReadEditInput.Type;
 
+export const CameraTakeDeliverEditInput = Schema.Struct({
+  takeId: CameraTakeId,
+  clientId: Schema.optional(Schema.String),
+});
+export type CameraTakeDeliverEditInput = typeof CameraTakeDeliverEditInput.Type;
+
 export const CameraTakeDeliverEditResult = Schema.Struct({
   phonePath: Schema.String,
 });
@@ -112,7 +118,11 @@ export class CameraTakeEditError extends Schema.TaggedError<CameraTakeEditError>
     reason: Schema.Literals(["missing", "not-ready", "unsafe-path", "delivery-failed"]),
     detail: Schema.String,
   },
-) {}
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
 
 export class CameraTakeStorageError extends Schema.TaggedError<CameraTakeStorageError>()(
   "CameraTakeStorageError",

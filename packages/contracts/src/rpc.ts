@@ -164,6 +164,7 @@ import {
 import {
   CameraTakeCreateUploadUrlInput,
   CameraTakeCreateUploadUrlResult,
+  CameraTakeDeliverEditInput,
   CameraTakeDeliverEditResult,
   CameraTakeEdit,
   CameraTakeEditError,
@@ -2098,14 +2099,9 @@ const WsCameraTakesReadEditRpc = Rpc.make(WS_METHODS.cameraTakesReadEdit, {
 });
 
 const WsCameraTakesDeliverEditRpc = Rpc.make(WS_METHODS.cameraTakesDeliverEdit, {
-  payload: CameraTakeReadEditInput,
+  payload: CameraTakeDeliverEditInput,
   success: CameraTakeDeliverEditResult,
-  error: Schema.Union([
-    CameraTakeEditError,
-    CameraTakeStorageError,
-    PhoneBridgeError,
-    EnvironmentAuthorizationError,
-  ]),
+  error: Schema.Union([CameraTakeEditError, EnvironmentAuthorizationError]),
 });
 
 const WsMcpAppsCallToolRpc = Rpc.make(WS_METHODS.mcpAppsCallTool, {

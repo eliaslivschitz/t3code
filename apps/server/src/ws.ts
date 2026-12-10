@@ -3560,11 +3560,36 @@ export const layerWsRpc = (
         [WS_METHODS.cameraTakesReadEdit]: (input) => cameraTakes.readEdit(input.takeId),
         [WS_METHODS.cameraTakesDeliverEdit]: Effect.fn("CameraTakes.deliverEdit")(
           function* (input) {
-            const file = yield* cameraTakes.editedFile(input.takeId);
+            const file = yield* cameraTakes.editedFile(input.takeId).pipe(
+              Effect.mapError((cause) =>
+                cause._tag === "CameraTakeEditError"
+                  ? cause
+                  : new CameraTakeEditError({
+                      reason: "delivery-failed",
+                      detail: "The edited video could not be read.",
+                    }),
+              ),
+            );
+            const clientId = input.clientId?.trim();
             const delivered = yield* PhoneBridgeBroker.pushFile({
               localPath: file.outputPath,
               phonePath: `/sdcard/Download/T3 Camera/${file.fileName}`,
-            });
+              ...(clientId ? { clientId } : {}),
+            }).pipe(
+              Effect.tapError((cause) =>
+                Effect.logError("Could not copy the edited camera take to the phone.", {
+                  takeId: input.takeId,
+                  cause,
+                }),
+              ),
+              Effect.mapError(
+                () =>
+                  new CameraTakeEditError({
+                    reason: "delivery-failed",
+                    detail: "The phone did not accept the edited video.",
+                  }),
+              ),
+            );
             if (!("phonePath" in delivered)) {
               return yield* new CameraTakeEditError({
                 reason: "delivery-failed",

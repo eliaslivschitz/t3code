@@ -33,6 +33,9 @@ describe("camera take edit sidecar", () => {
       isInsideDirectory("C:/Videos/T3 Camera", "C:/Videos/T3 Camera/Camera/clip.captioned.mp4"),
     ).toBe(true);
     expect(isInsideDirectory("C:/Videos/T3 Camera", "C:/Windows/notepad.exe")).toBe(false);
+    expect(isInsideDirectory("C:/Videos/T3 Camera", "C:/Videos/T3 Camera/../outside.mp4")).toBe(
+      false,
+    );
     expect(isInsideDirectory("C:/Videos/T3 Camera", "C:/Videos/T3 Camera")).toBe(false);
     expect(editedDownloadName("../clip.captioned.mp4")).toBe("clip.captioned.mp4");
     expect(editedDownloadName("take name.mp4")).toBe("take_name.mp4");
