@@ -165,6 +165,11 @@ import {
 import {
   CameraTakeCreateUploadUrlInput,
   CameraTakeCreateUploadUrlResult,
+  CameraTakeDeliverEditInput,
+  CameraTakeDeliverEditResult,
+  CameraTakeEdit,
+  CameraTakeEditError,
+  CameraTakeReadEditInput,
   CameraTakeStorageError,
 } from "./cameraTakes.ts";
 import {
@@ -610,6 +615,8 @@ export const WS_METHODS = {
   attachmentsCreateUploadUrl: "attachments.createUploadUrl",
   attachmentsDelete: "attachments.delete",
   cameraTakesCreateUploadUrl: "cameraTakes.createUploadUrl",
+  cameraTakesReadEdit: "cameraTakes.readEdit",
+  cameraTakesDeliverEdit: "cameraTakes.deliverEdit",
 
   mcpAppsCallTool: "mcpApps.callTool",
   mcpAppsToolInfo: "mcpApps.toolInfo",
@@ -2087,6 +2094,18 @@ const WsCameraTakesCreateUploadUrlRpc = Rpc.make(WS_METHODS.cameraTakesCreateUpl
   error: Schema.Union([CameraTakeStorageError, EnvironmentAuthorizationError]),
 });
 
+const WsCameraTakesReadEditRpc = Rpc.make(WS_METHODS.cameraTakesReadEdit, {
+  payload: CameraTakeReadEditInput,
+  success: CameraTakeEdit,
+  error: Schema.Union([CameraTakeStorageError, EnvironmentAuthorizationError]),
+});
+
+const WsCameraTakesDeliverEditRpc = Rpc.make(WS_METHODS.cameraTakesDeliverEdit, {
+  payload: CameraTakeDeliverEditInput,
+  success: CameraTakeDeliverEditResult,
+  error: Schema.Union([CameraTakeEditError, EnvironmentAuthorizationError]),
+});
+
 const WsMcpAppsCallToolRpc = Rpc.make(WS_METHODS.mcpAppsCallTool, {
   payload: McpAppCallToolInput,
   success: McpAppCallToolResult,
@@ -3193,6 +3212,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsAttachmentsCreateUploadUrlRpc,
   WsAttachmentsDeleteRpc,
   WsCameraTakesCreateUploadUrlRpc,
+  WsCameraTakesReadEditRpc,
+  WsCameraTakesDeliverEditRpc,
   WsMcpAppsCallToolRpc,
   WsMcpAppsToolInfoRpc,
   WsMcpAppsReadResourceRpc,

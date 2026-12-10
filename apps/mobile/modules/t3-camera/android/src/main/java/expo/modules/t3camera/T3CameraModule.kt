@@ -1,8 +1,13 @@
 package expo.modules.t3camera
 
+import android.content.ClipData
+import android.content.Intent
 import android.hardware.camera2.CameraMetadata
 import android.os.Build
+import android.os.Environment
+import androidx.core.content.FileProvider
 import expo.modules.kotlin.functions.Coroutine
+import java.io.File
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import kotlinx.coroutines.Dispatchers
@@ -79,6 +84,7 @@ class T3CameraModule : Module() {
         (update["focusLocked"] as? Boolean)?.let { next = next.copy(focusLocked = it) }
         (update["awbLocked"] as? Boolean)?.let { next = next.copy(awbLocked = it) }
         (update["stabilization"] as? Boolean)?.let { next = next.copy(stabilization = it) }
+        (update["mirrorFront"] as? Boolean)?.let { next = next.copy(mirrorFront = it) }
         (update["awb"] as? String)?.let { mode -> awbModes[mode]?.let { next = next.copy(awbMode = it) } }
         if (update.containsKey("manual")) {
           val manual = update["manual"] as? Map<*, *>
@@ -98,6 +104,23 @@ class T3CameraModule : Module() {
     Function("resetFocus") { engine().resetFocus() }
 
     Function("setAudioInput") { uid: String -> engine().selectAudio(uid) }
+
+    Function("shareEditedTake") { phonePath: String ->
+      val context = appContext.reactContext ?: error("The app is not active.")
+      val root = File(Environment.getExternalStorageDirectory(), "Download/T3 Camera")
+      val file = File(phonePath).canonicalFile
+      require(file.isFile && file.path.startsWith(root.canonicalPath + File.separator)) {
+        "The edited take is not in T3 Camera downloads."
+      }
+      val uri = FileProvider.getUriForFile(context, "${context.packageName}.t3camera", file)
+      val send = Intent(Intent.ACTION_SEND).apply {
+        type = "video/mp4"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        clipData = ClipData.newRawUri("take", uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+      context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
 
     AsyncFunction("startRecording") { projectId: String, projectTitle: String, takeId: String, hevc: Boolean ->
       engine().startRecording(projectId, projectTitle, takeId, hevc)

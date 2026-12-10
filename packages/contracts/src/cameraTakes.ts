@@ -77,6 +77,53 @@ export const CameraTakeRecord = Schema.Struct({
 });
 export type CameraTakeRecord = typeof CameraTakeRecord.Type;
 
+export const CameraTakeEditStatus = Schema.Literals([
+  "waiting",
+  "queued",
+  "transcribing",
+  "rendering",
+  "ready",
+  "failed",
+]);
+export type CameraTakeEditStatus = typeof CameraTakeEditStatus.Type;
+
+export const CameraTakeEdit = Schema.Struct({
+  takeId: CameraTakeId,
+  status: CameraTakeEditStatus,
+  hook: Schema.NullOr(Schema.String),
+  caption: Schema.NullOr(Schema.String),
+  error: Schema.NullOr(Schema.String),
+});
+export type CameraTakeEdit = typeof CameraTakeEdit.Type;
+
+export const CameraTakeReadEditInput = Schema.Struct({
+  takeId: CameraTakeId,
+});
+export type CameraTakeReadEditInput = typeof CameraTakeReadEditInput.Type;
+
+export const CameraTakeDeliverEditInput = Schema.Struct({
+  takeId: CameraTakeId,
+  clientId: Schema.optional(Schema.String),
+});
+export type CameraTakeDeliverEditInput = typeof CameraTakeDeliverEditInput.Type;
+
+export const CameraTakeDeliverEditResult = Schema.Struct({
+  phonePath: Schema.String,
+});
+export type CameraTakeDeliverEditResult = typeof CameraTakeDeliverEditResult.Type;
+
+export class CameraTakeEditError extends Schema.TaggedError<CameraTakeEditError>()(
+  "CameraTakeEditError",
+  {
+    reason: Schema.Literals(["missing", "not-ready", "unsafe-path", "delivery-failed"]),
+    detail: Schema.String,
+  },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
 export class CameraTakeStorageError extends Schema.TaggedError<CameraTakeStorageError>()(
   "CameraTakeStorageError",
   {
