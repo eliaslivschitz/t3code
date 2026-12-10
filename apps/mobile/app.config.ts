@@ -395,8 +395,8 @@ const config: ExpoConfig = {
         ? "./assets/android-icon-lite.png"
         : variant.assets.appIcon,
     package: variant.androidPackage,
-    ...(APP_VARIANT === "lite" ? { versionCode: resolvePersonalAndroidVersionCode(33) } : {}),
-    ...(isPlusVariant ? { versionCode: resolvePersonalAndroidVersionCode(51) } : {}),
+    ...(APP_VARIANT === "lite" ? { versionCode: resolvePersonalAndroidVersionCode(34) } : {}),
+    ...(isPlusVariant ? { versionCode: resolvePersonalAndroidVersionCode(52) } : {}),
     ...(repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE
       ? { googleServicesFile: repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE }
       : {}),
