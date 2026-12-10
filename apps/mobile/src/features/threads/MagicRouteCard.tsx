@@ -42,7 +42,12 @@ export function useMagicRoute<F>(input: {
   readonly interactionMode: ProviderInteractionMode;
   readonly readText: () => string;
   /** Gets the text left in the current thread; sends it when the whole plan went through. */
-  readonly onDone: (unsentText: string, sendHere: boolean, followUp: F) => void;
+  readonly onDone: (
+    unsentText: string,
+    sendHere: boolean,
+    followUp: F,
+    soleDestinationThreadId: ThreadId | null,
+  ) => void;
 }) {
   const startTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: true });
   const forkThread = useAtomCommand(threadEnvironment.forkThreadAtLatest, { reportFailure: true });
@@ -99,6 +104,7 @@ export function useMagicRoute<F>(input: {
           unsent,
           result.failedTasks.length === 0 && result.hereText.length > 0,
           current.followUp,
+          result.soleDestinationThreadId,
         );
       })
       .finally(() => setRouting(false));

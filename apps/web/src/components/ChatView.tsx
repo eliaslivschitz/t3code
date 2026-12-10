@@ -3357,6 +3357,12 @@ export default function ChatView(props: ChatViewProps) {
     runtimeMode,
     interactionMode: activeThread?.interactionMode ?? "default",
     readPromptText: () => promptRef.current,
+    openThread: (routedThreadId) => {
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(scopeThreadRef(environmentId, routedThreadId)),
+      });
+    },
     setPromptText: (nextText) => {
       promptRef.current = nextText;
       setComposerDraftPrompt(composerDraftTarget, nextText);

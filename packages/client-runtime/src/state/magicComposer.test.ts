@@ -114,6 +114,35 @@ describe("magicComposer client helpers", () => {
       result.failedTasks.map((task) => task.id),
       ["4"],
     );
+    assert.strictEqual(result.soleDestinationThreadId, null);
+  });
+
+  it("names the one thread that got the whole prompt", async () => {
+    const opus = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus-5-5" };
+    const drafts = ThreadId.make("t3-drafts");
+    const destination = {
+      _tag: "thread" as const,
+      threadId: drafts,
+      projectId: ProjectId.make("t3"),
+      title: "Drafts",
+    };
+    const result = await applyMagicRoutePlan({
+      environmentId: EnvironmentId.make("env-1"),
+      creationSource: "web",
+      source: {
+        threadId: ThreadId.make("clinic"),
+        modelSelection: opus,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      },
+      tasks: [
+        { id: "1", title: "A", text: "Composer drops drafts", destination, confidence: 0.9 },
+        { id: "2", title: "B", text: "Drafts lose images", destination, confidence: 0.9 },
+      ],
+      startTurn: async () => AsyncResult.success(undefined),
+      forkThread: async () => AsyncResult.success(undefined),
+    });
+    assert.strictEqual(result.soleDestinationThreadId, drafts);
   });
 
   it("debounces live-fill, drops stale responses, and respects explicit picks", async () => {

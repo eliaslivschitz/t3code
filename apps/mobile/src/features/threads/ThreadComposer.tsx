@@ -414,10 +414,19 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     runtimeMode: props.selectedThread.runtimeMode,
     interactionMode: props.selectedThread.interactionMode,
     readText: () => getComposerDraftSnapshot(composerDraftKey).text,
-    onDone: (unsentText, sendHere, followUp) => {
+    onDone: (unsentText, sendHere, followUp, soleDestinationThreadId) => {
       setComposerDraftText(composerDraftKey, unsentText);
       onChangeDraftMessage(unsentText);
       if (sendHere) void handleSend(followUp, { skipMagicGate: true });
+      // The whole prompt went to one thread, so show it there instead of an empty composer.
+      if (soleDestinationThreadId !== null && unsentText.length === 0) {
+        navigation.dispatch(
+          StackActions.push("Thread", {
+            environmentId: props.environmentId,
+            threadId: soleDestinationThreadId,
+          }),
+        );
+      }
     },
   });
   // Updating a queued message saves `/usage-limits` as its text.

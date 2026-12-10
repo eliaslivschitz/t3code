@@ -85,6 +85,8 @@ export interface ApplyMagicRoutePlanResult {
   readonly hereText: string;
   readonly failedTasks: ReadonlyArray<MagicComposerRouteTask>;
   readonly launchedCount: number;
+  /** The one thread that got the whole prompt, so the caller can open it. */
+  readonly soleDestinationThreadId: ThreadId | null;
 }
 
 /**
@@ -209,7 +211,11 @@ export async function applyMagicRoutePlan<E>(input: {
     .filter((task) => task.destination._tag === "here")
     .map((task) => task.text)
     .join("\n\n");
-  return { hereText, failedTasks, launchedCount };
+  const destinations = new Set(outcomes.map((outcome) => outcome.threadId));
+  const [only] = destinations;
+  const soleDestinationThreadId =
+    hereText.length === 0 && destinations.size === 1 && only !== undefined ? only : null;
+  return { hereText, failedTasks, launchedCount, soleDestinationThreadId };
 }
 
 const MAGIC_LIVE_FILL_PAUSE_MS = 900;

@@ -51,6 +51,7 @@ export function useMagicComposerGate(input: {
   readonly readPromptText: () => string;
   readonly setPromptText: (text: string) => void;
   readonly applyDraftFill?: (fill: MagicComposerDraftFill) => void;
+  readonly openThread: (threadId: ThreadId) => void;
 }) {
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(input.environmentId));
   const mcSettings = serverConfig?.settings.magicComposer ?? DEFAULT_MAGIC_COMPOSER_SETTINGS;
@@ -120,6 +121,10 @@ export function useMagicComposerGate(input: {
         input.setPromptText(unsent);
         if (result.failedTasks.length === 0 && result.hereText.length > 0) {
           current.proceedSend();
+        }
+        // The whole prompt went to one thread, so show it there instead of an empty composer.
+        if (result.soleDestinationThreadId !== null && unsent.length === 0) {
+          input.openThread(result.soleDestinationThreadId);
         }
       })
       .finally(() => setRouting(false));
