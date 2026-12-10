@@ -541,9 +541,9 @@ export function sidebarCardHeightRem(input: {
   reservesWrappedTitle: boolean;
 }): number {
   return (
-    (16 +
+    (8 +
       20 +
-      (input.middleFolds ? 0 : 24) +
+      (input.middleFolds ? 0 : 22) +
       (input.bottomFolds ? 0 : input.titleLine === "bottom" ? 22 : 18) +
       (input.reservesWrappedTitle ? 20 : 0)) /
     16
@@ -754,7 +754,7 @@ function ThreadRenameInput(props: {
       onClick={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()}
       className={cn(
-        "min-w-0 flex-1 rounded-sm bg-card px-1 text-sm font-medium text-card-foreground outline-none ring-1 ring-inset ring-input focus:ring-foreground",
+        "min-w-0 flex-1 rounded-sm bg-card px-1 text-sm leading-5 font-medium text-card-foreground outline-none ring-1 ring-inset ring-input focus:ring-foreground",
         props.className,
       )}
     />
@@ -1225,7 +1225,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     <span
       ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
       className={cn(
-        "min-w-0 text-start text-sm transition-opacity motion-reduce:transition-none",
+        "min-w-0 text-start text-sm leading-5 transition-opacity motion-reduce:transition-none",
         sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, titleStretches),
         shouldRecede ? "font-normal" : "font-medium",
         isRegeneratingTitle
@@ -1602,7 +1602,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       case "time":
         return (
           // Inline, the status shrinks last rather than spilling, and its icon matches the line's text.
-          <span className="min-w-0 shrink-[0.01] truncate text-secondary-label text-xs tabular-nums [&_svg]:size-3.5">
+          <span className="min-w-0 shrink-[0.01] truncate whitespace-nowrap text-secondary-label text-2xs tabular-nums [&_svg]:size-3.5">
             {statusNode ?? activityTime}
           </span>
         );
@@ -1693,7 +1693,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     <div
       className={cn(
         // A kept line holds its height with nothing on it.
-        "mt-0.5 flex min-h-4 min-w-0 items-center gap-1.5 overflow-x-clip text-secondary-label text-xs",
+        "mt-0.5 flex min-h-4 min-w-0 items-center gap-1 overflow-x-clip text-secondary-label text-2xs",
         // Clipped across only: the line can be shorter than the badge's reach below the icon.
         LINE_BADGE_ROOM_CLASS_NAME,
         titleLine === "bottom" &&
@@ -1726,8 +1726,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         {...sortableRootProps}
         {...(fileDropHandlers ?? {})}
         className={cn(
-          "list-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(9)]",
-          metaLine !== null && multiline && "[contain-intrinsic-size:auto_--spacing(13.5)]",
+          "list-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(8)]",
+          metaLine !== null && multiline && "[contain-intrinsic-size:auto_--spacing(12)]",
           sortable?.isDragging && "relative z-20",
         )}
       >
@@ -1748,8 +1748,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               className={cn(
                 rowSurfaceClassName,
                 multiline
-                  ? "flex flex-col justify-center px-2.5 py-1.5"
-                  : "flex h-9 items-center gap-2.5 px-2.5",
+                  ? "flex flex-col justify-center px-2 py-1"
+                  : "flex h-8 items-center gap-2 px-2",
                 // Lines titles up with the folder name, past its chevron and icon.
                 inFolder && "ps-9",
               )}
@@ -1764,7 +1764,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           }
         >
           {/* `contents` keeps one-line rows a single flex row. */}
-          <div className={multiline ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
+          <div className={multiline ? "flex h-5 min-w-0 items-center gap-2" : "contents"}>
             {inFolder ? null : (
               <span
                 className={cn(
@@ -1795,7 +1795,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             ) : (
               <span
                 className={cn(
-                  "relative ml-auto flex h-6 min-w-8 shrink-0 items-center justify-end",
+                  "relative ml-auto flex h-5 min-w-6 shrink-0 items-center justify-end text-2xs whitespace-nowrap",
                   props.sweepAction !== null && "hidden",
                   jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
                 )}
@@ -2002,14 +2002,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             unstyled contents would overflow a fixed height onto the next card. */}
         <div
           className={cn(
-            "relative z-10 px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)",
+            "relative z-10 px-2 py-1",
             titleGrows ? "min-h-(--sidebar-card-height)" : "h-(--sidebar-card-height)",
           )}
           style={{ "--sidebar-card-height": cardHeight } as CSSProperties}
         >
           <div
             className={cn(
-              "flex min-w-0 gap-1.5",
+              "flex min-w-0 gap-1",
               titleWraps && titleLine === "top" ? "h-10 items-start" : "h-5 items-center",
             )}
           >
@@ -2017,7 +2017,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 the card. */}
             <div
               className={cn(
-                "flex min-w-0 flex-1 items-center gap-1.5 overflow-x-clip",
+                "flex min-w-0 flex-1 items-center gap-1 overflow-x-clip",
                 LINE_BADGE_ROOM_CLASS_NAME,
               )}
             >
@@ -2034,9 +2034,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             ) : (
               <span
                 className={cn(
-                  "group/sidebar-status-slot relative ml-auto flex h-5 shrink-0 items-stretch justify-end text-xs",
+                  "group/sidebar-status-slot relative ml-auto flex h-5 shrink-0 items-stretch justify-end whitespace-nowrap text-2xs",
                   // Room for the time or status only when the slot shows one.
-                  statusInSlot && "min-w-8",
+                  statusInSlot && "min-w-6",
                   props.sweepAction !== null && "hidden",
                   jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
                 )}
@@ -2125,7 +2125,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           {middleFolds ? null : (
             <div
               className={cn(
-                "mt-1 flex min-w-0 gap-1.5 overflow-hidden",
+                "mt-0.5 flex min-w-0 gap-1 overflow-hidden",
                 LINE_BADGE_ROOM_CLASS_NAME,
                 titleWraps && titleLine === "middle"
                   ? titleGrows
@@ -2302,7 +2302,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
               );
             }}
             className={cn(
-              "group/sidebar-row group/v2-row flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1 text-left text-sm outline-none",
+              "group/sidebar-row group/v2-row flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left text-sm leading-5 outline-none",
               props.isHighlighted || props.isRouteActive
                 ? "bg-sidebar-row-active text-sidebar-foreground"
                 : "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
@@ -2351,7 +2351,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                 settled={props.isSettled}
               />
             </span>
-            <span className="min-w-8 shrink-0 text-right text-xs text-muted-foreground/55 tabular-nums">
+            <span className="min-w-6 shrink-0 whitespace-nowrap text-right text-2xs text-muted-foreground/55 tabular-nums">
               <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
             </span>
           </span>

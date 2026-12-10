@@ -86,4 +86,8 @@
     <string name="media_read_toast">T3Code+ read this phone\'s photos and media</string>
     <string name="location_read_toast">T3Code+ read this phone\'s location</string>
     <string name="calendar_event_added_toast">T3Code+ added a calendar event</string>
+    <string name="thread_sync_channel">Thread sync</string>
+    <string name="thread_sync_channel_description">Keeps T3Code+ connected so threads stay current while the phone is locked.</string>
+    <string name="thread_sync_title">T3Code+ is keeping threads in sync</string>
+    <string name="thread_sync_body">Stays connected while the phone is locked or the app is closed.</string>
 </resources>

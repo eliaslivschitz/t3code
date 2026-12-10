@@ -4,7 +4,7 @@ import * as NodeEvents from "node:events";
 import * as NodeStream from "node:stream";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { ProjectId } from "@t3tools/contracts";
+import { MessageId, ProjectId, ThreadId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -21,6 +21,7 @@ import {
   IDLE_STOP_MS,
   IDLE_SWEEP_INTERVAL,
   makeBeadsService,
+  toThreadIssues,
   type BeadsRuntimeDeps,
 } from "./BeadsService.ts";
 
@@ -87,10 +88,16 @@ const json = (body: unknown, status = 200) =>
  * the issues of the folder it was started in.
  */
 function fakeBeads(
-  options: { readonly dolt?: boolean; readonly modes?: Record<string, BeadsMode> } = {},
+  options: {
+    readonly dolt?: boolean;
+    readonly modes?: Record<string, BeadsMode>;
+    /** What `GET /issues` answers for a thread's metadata query. */
+    readonly threadIssues?: ReadonlyArray<unknown>;
+  } = {},
 ) {
   const modes = new Map<string, BeadsMode>(Object.entries(options.modes ?? {}));
   const issues = new Map<string, Array<{ id: string; title: string }>>();
+  const requests: Array<{ readonly method: string; readonly path: string; readonly url: URL }> = [];
   let clock = 0;
   let nextPort = 41_000;
   const spawned: Array<Spawned> = [];
@@ -136,6 +143,10 @@ function fakeBeads(
       issues.set(root, mine);
       const method = init?.method ?? "GET";
       const path = url.pathname.replace("/v0/beads", "");
+      requests.push({ method, path, url });
+      if (path === "/issues" && url.searchParams.has("metadata_field")) {
+        return json({ has_more: false, items: options.threadIssues ?? [] });
+      }
       if (path === "/ready:count") return json({ total: mine.length });
       if (path === "/ready" || (path === "/issues" && method === "GET")) {
         return json({ has_more: false, items: mine.map((issue) => ({ ...issue, priority: 1 })) });
@@ -161,6 +172,8 @@ function fakeBeads(
     deps,
     spawned,
     order,
+    /** Every HTTP request `bd serve` got, in order. */
+    requests: () => requests,
     serves: () => spawned.filter((entry) => entry.args[0] === "serve"),
     doltStops: () => spawned.filter((entry) => entry.args[0] === "dolt").map((entry) => entry.cwd),
     advance: (ms: number) => {
@@ -474,4 +487,151 @@ it.effect("stops every bd serve and Dolt when the server shuts down", () => {
     expect(fake.serves().map((entry) => entry.child.wasKilled())).toEqual([true, true]);
     expect(fake.doltStops().toSorted()).toEqual([ALPHA_ROOT, BETA_ROOT]);
   });
+});
+
+/** A bead the way `bd serve` lists it, with the description and metadata a thread read needs. */
+const issueRow = (fields: {
+  readonly id: string;
+  readonly title: string;
+  readonly status: string;
+  readonly priority?: number;
+  readonly metadata?: Record<string, unknown>;
+  readonly description?: string;
+  readonly closed_at?: string;
+  readonly updated_at?: string;
+}) => ({
+  issue_type: "task",
+  assignee: null,
+  priority: 2,
+  description: "",
+  metadata: {},
+  ...fields,
+});
+
+const threadId = ThreadId.make("thread:beads-owner");
+const sourceMessageId = MessageId.make("message:beads-source");
+
+it.effect("reads a thread's beads in one request, with no counts or project ready list", () => {
+  const fake = fakeBeads({
+    modes: { [ALPHA_ROOT]: "server" },
+    threadIssues: [
+      issueRow({
+        id: "app-a1",
+        title: "Fix login",
+        status: "in_progress",
+        priority: 1,
+        metadata: { t3_thread: threadId, t3_message: sourceMessageId },
+      }),
+    ],
+  });
+  return Effect.gen(function* () {
+    const beads = yield* BeadsService;
+    const status = yield* beads.projectStatus(alpha, threadId);
+    expect(status).toMatchObject({ state: "running", counts: null, ready: [] });
+    expect(status.thread).toEqual([
+      {
+        id: "app-a1",
+        title: "Fix login",
+        status: "in_progress",
+        priority: 1,
+        issueType: "task",
+        assignee: null,
+        sourceMessageId,
+      },
+    ]);
+    // Not brief: brief rows drop the description, which can hold the source message.
+    const reads = fake.requests().filter((request) => request.path === "/issues");
+    expect(reads).toHaveLength(1);
+    expect(reads[0]?.method).toBe("GET");
+    expect(reads[0]?.url.searchParams.getAll("metadata_field")).toEqual([`t3_thread=${threadId}`]);
+    expect(reads[0]?.url.searchParams.getAll("status")).toEqual([
+      "open",
+      "in_progress",
+      "blocked",
+      "deferred",
+      "closed",
+    ]);
+    expect(reads[0]?.url.searchParams.get("limit")).toBe("30");
+    expect(reads[0]?.url.searchParams.has("brief")).toBe(false);
+  }).pipe(Effect.provide(layerFor(fake.deps, { enabled: true })));
+});
+
+it.effect("keeps the project's counts and ready list without a thread, and thread empty", () => {
+  const fake = fakeBeads({
+    modes: { [ALPHA_ROOT]: "server" },
+    threadIssues: [issueRow({ id: "app-a1", title: "Unused", status: "open" })],
+  });
+  return Effect.gen(function* () {
+    yield* create(alpha, "alpha work");
+    const status = yield* (yield* BeadsService).projectStatus(alpha);
+    expect(status.counts).toEqual({ ready: 1, inProgress: 1 });
+    expect(status.ready.map((issue) => issue.title)).toEqual(["alpha work"]);
+    expect(status.thread).toEqual([]);
+    expect(fake.requests().some((request) => request.url.searchParams.has("metadata_field"))).toBe(
+      false,
+    );
+  }).pipe(Effect.provide(layerFor(fake.deps, { enabled: true })));
+});
+
+it("lists a thread's beads in progress, open, blocked, deferred, then the newest five closed", () => {
+  const row = (id: string, status: string, priority = 2, fields = {}) =>
+    issueRow({ id, title: id, status, priority, ...fields });
+  const closed = (id: string, day: number) =>
+    row(id, "closed", 2, { closed_at: `2026-12-${String(day).padStart(2, "0")}T00:00:00Z` });
+  const ids = toThreadIssues([
+    closed("closed-1", 1),
+    row("open-p2", "open", 2),
+    row("progress-p3", "in_progress", 3),
+    row("blocked-p0", "blocked", 0),
+    row("deferred-p1", "deferred", 1),
+    row("review", "review", 0),
+    closed("closed-2", 2),
+    row("open-p1", "open", 1),
+    row("progress-p1", "in_progress", 1),
+    closed("closed-3", 3),
+    closed("closed-4", 4),
+    closed("closed-5", 5),
+    closed("closed-6", 6),
+    // No closed_at: its updated_at stands in, and it is the newest.
+    row("closed-updated", "closed", 2, { updated_at: "2026-12-08T00:00:00Z" }),
+  ]).map((issue) => issue.id);
+  expect(ids).toEqual([
+    "progress-p1",
+    "progress-p3",
+    "open-p1",
+    "open-p2",
+    "blocked-p0",
+    "deferred-p1",
+    "closed-updated",
+    "closed-6",
+    "closed-5",
+    "closed-4",
+    "closed-3",
+  ]);
+});
+
+it("names each bead's source message from its stamp, else its description's source_message line", () => {
+  const stamped = MessageId.make("message:stamped");
+  const written = MessageId.make("message:written");
+  const issues = toThreadIssues([
+    issueRow({
+      id: "stamped",
+      title: "Stamped",
+      status: "open",
+      metadata: { t3_message: stamped },
+      description: "source_message: message:written",
+    }),
+    issueRow({
+      id: "written",
+      title: "Written",
+      status: "open",
+      description: "Check the logs.\nsource_message: message:written extra",
+    }),
+    issueRow({ id: "none", title: "None", status: "open", description: "No source here" }),
+  ]);
+  expect(issues.map((issue) => [issue.id, issue.sourceMessageId])).toEqual([
+    ["stamped", stamped],
+    ["written", written],
+    ["none", null],
+  ]);
 });

@@ -1,12 +1,13 @@
+import { useAtomValue } from "@effect/atom-react";
 import { lazy, Suspense, useState } from "react";
-import { usePrimaryEnvironmentId } from "../../state/environments";
+import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
 
 const WhatsAppPage = lazy(async () => ({
   default: (await import("./WhatsAppPage")).WhatsAppPage,
 }));
 
 export function WhatsAppWorkspace({ visible }: { visible: boolean }) {
-  const environmentId = usePrimaryEnvironmentId();
+  const environmentId = useAtomValue(localEnvironmentIdAtom);
   return <EnvironmentInbox key={environmentId} visible={visible} />;
 }
 

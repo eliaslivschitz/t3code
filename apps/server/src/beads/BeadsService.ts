@@ -3,6 +3,8 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
 import {
+  BEADS_MESSAGE_KEY,
+  BEADS_THREAD_KEY,
   BeadsError,
   type BeadsIssueBrief,
   type BeadsProjectStatus,
@@ -10,7 +12,10 @@ import {
   type BeadsSettings,
   type BeadsState,
   type BeadsStatus,
+  type BeadsThreadIssue,
+  MessageId,
   type ProjectId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
@@ -44,6 +49,9 @@ export const IDLE_STOP_MS = 10 * 60_000;
 export const IDLE_SWEEP_INTERVAL = Duration.minutes(1);
 const READY_PREVIEW_LIMIT = 8;
 const IN_PROGRESS_COUNT_LIMIT = 100;
+const THREAD_ISSUE_LIMIT = 30;
+const THREAD_CLOSED_SHOWN = 5;
+const THREAD_STATUSES = ["open", "in_progress", "blocked", "deferred", "closed"];
 
 export type BeadsQueryValue = string | number | boolean | ReadonlyArray<string> | undefined;
 
@@ -233,6 +241,54 @@ const itemsOf = (page: unknown): ReadonlyArray<unknown> => {
   return Array.isArray(items) ? items : [];
 };
 
+const isMessageId = Schema.is(MessageId);
+const SOURCE_MESSAGE_LINE = /^source_message:\s*(\S+)/m;
+
+/** The `t3_message` stamp, else a `source_message:` line an agent wrote into the description. */
+const sourceMessageOf = (record: Record<string, unknown>): MessageId | null => {
+  const stamped = asRecord(record.metadata)?.[BEADS_MESSAGE_KEY];
+  if (isMessageId(stamped)) return stamped;
+  const description = typeof record.description === "string" ? record.description : "";
+  const written = SOURCE_MESSAGE_LINE.exec(description)?.[1];
+  return isMessageId(written) ? written : null;
+};
+
+const OPEN_RANK: Readonly<Record<string, number>> = {
+  in_progress: 0,
+  open: 1,
+  blocked: 2,
+  deferred: 3,
+};
+
+const closedAtOf = (record: Record<string, unknown>) => {
+  const at = typeof record.closed_at === "string" ? record.closed_at : record.updated_at;
+  return typeof at === "string" ? Date.parse(at) || 0 : 0;
+};
+
+/**
+ * A thread's beads in the order clients show them: in progress, open by priority, blocked,
+ * deferred, then the newest few closed.
+ */
+export const toThreadIssues = (items: ReadonlyArray<unknown>): ReadonlyArray<BeadsThreadIssue> => {
+  const live: Array<{ readonly issue: BeadsThreadIssue; readonly rank: number }> = [];
+  const closed: Array<{ readonly issue: BeadsThreadIssue; readonly at: number }> = [];
+  for (const item of items) {
+    const record = asRecord(item);
+    const brief = toBrief(item);
+    if (record === null || brief === null) continue;
+    const issue = { ...brief, sourceMessageId: sourceMessageOf(record) };
+    if (brief.status === "closed") closed.push({ issue, at: closedAtOf(record) });
+    const rank = OPEN_RANK[brief.status];
+    if (rank !== undefined) live.push({ issue, rank });
+  }
+  live.sort((a, b) => a.rank - b.rank || a.issue.priority - b.issue.priority);
+  closed.sort((a, b) => b.at - a.at);
+  return [
+    ...live.map((entry) => entry.issue),
+    ...closed.slice(0, THREAD_CLOSED_SHOWN).map((entry) => entry.issue),
+  ];
+};
+
 const isBeadsError = Schema.is(BeadsError);
 
 interface Project {
@@ -255,8 +311,14 @@ export class BeadsService extends Context.Service<
     readonly status: Effect.Effect<BeadsStatus>;
     /** The `dolt` that `bd` would run. */
     readonly dolt: Effect.Effect<{ readonly path: string | null; readonly version: string | null }>;
-    /** One project's database; starts its `bd serve` when it has one. */
-    readonly projectStatus: (projectId: ProjectId) => Effect.Effect<BeadsProjectStatus>;
+    /**
+     * One project's database; starts its `bd serve` when it has one. With a thread, only that
+     * thread's beads: no counts and no project ready list.
+     */
+    readonly projectStatus: (
+      projectId: ProjectId,
+      threadId?: ThreadId,
+    ) => Effect.Effect<BeadsProjectStatus>;
     /** Runs `bd init --server` in the project's root when it has no `.beads`, then starts it. */
     readonly initialize: (projectId: ProjectId) => Effect.Effect<BeadsProjectStatus, BeadsError>;
     readonly restart: (projectId: ProjectId) => Effect.Effect<BeadsProjectStatus>;
@@ -561,15 +623,19 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
     beadsDir: null,
     counts: null,
     ready: [],
+    thread: [],
   });
 
-  const projectStatus = Effect.fn("BeadsService.projectStatus")(function* (projectId: ProjectId) {
+  const projectStatus = Effect.fn("BeadsService.projectStatus")(function* (
+    projectId: ProjectId,
+    threadId?: ThreadId,
+  ) {
     const found = yield* findProject(projectId);
     if (Option.isNone(found)) return unknownProject(projectId);
     const project = found.value;
     const settings = yield* readSettings;
     const resolved = resolve(settings, project);
-    const base = { projectId, beadsDir: project.beadsDir, counts: null, ready: [] };
+    const base = { projectId, beadsDir: project.beadsDir, counts: null, ready: [], thread: [] };
     if (resolved.kind === "blocked") {
       return { ...base, state: resolved.state, error: resolved.error };
     }
@@ -577,6 +643,20 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
     return yield* Effect.promise(async (): Promise<BeadsProjectStatus> => {
       try {
         await target.up;
+        if (threadId !== undefined) {
+          // Not brief: bd 1.3.4's brief rows keep metadata but drop the description, which can
+          // hold the source message.
+          const page = await call(target, {
+            method: "GET",
+            path: "/issues",
+            query: {
+              metadata_field: [`${BEADS_THREAD_KEY}=${threadId}`],
+              status: THREAD_STATUSES,
+              limit: THREAD_ISSUE_LIMIT,
+            },
+          });
+          return { ...base, state: "running", error: null, thread: toThreadIssues(itemsOf(page)) };
+        }
         const [readyCount, readyPage, inProgressPage] = await Promise.all([
           call(target, { method: "GET", path: "/ready:count" }),
           call(target, {

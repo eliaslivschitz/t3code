@@ -88,4 +88,8 @@
     <string name="media_read_toast">T3Code+ קרא את התמונות והמדיה בטלפון</string>
     <string name="location_read_toast">T3Code+ קרא את מיקום הטלפון</string>
     <string name="calendar_event_added_toast">T3Code+ הוסיף אירוע ליומן</string>
+    <string name="thread_sync_channel">סנכרון טרדים</string>
+    <string name="thread_sync_channel_description">שומר את T3Code+ מחובר כדי שהטרדים יישארו מעודכנים כשהטלפון נעול.</string>
+    <string name="thread_sync_title">T3Code+ שומר על סנכרון הטרדים</string>
+    <string name="thread_sync_body">נשאר מחובר כשהטלפון נעול או שהאפליקציה סגורה.</string>
 </resources>

@@ -272,6 +272,25 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
     }
 
     @ReactMethod
+    fun setThreadSyncEnabled(enabled: Boolean, promise: Promise) {
+        val appCtx = reactContext.applicationContext
+        try {
+            ThreadSyncStore.setEnabled(appCtx, enabled)
+            if (enabled) ThreadSyncService.start(appCtx) else ThreadSyncService.stop(appCtx)
+            promise.resolve(enabled)
+        } catch (error: Exception) {
+            if (enabled) ThreadSyncStore.setEnabled(appCtx, false)
+            promise.reject("THREAD_SYNC", error)
+        }
+    }
+
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun isThreadSyncEnabled(): Boolean = ThreadSyncStore.isEnabled(reactContext)
+
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun isThreadSyncHolding(): Boolean = ThreadSyncService.isHolding()
+
+    @ReactMethod
     fun addListener(@Suppress("UNUSED_PARAMETER") eventName: String) = Unit
 
     @ReactMethod

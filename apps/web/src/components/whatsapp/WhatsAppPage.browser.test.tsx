@@ -14,9 +14,10 @@ const fixture = vi.hoisted(() => ({
   send: vi.fn(),
   history: vi.fn(),
 }));
-vi.mock("../../state/environments", () => ({
-  usePrimaryEnvironmentId: () => EnvironmentId.make("fixture"),
-}));
+vi.mock("../../state/primaryEnvironment", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return { localEnvironmentIdAtom: Atom.make(EnvironmentId.make("fixture")) };
+});
 vi.mock("../../state/session", async () => {
   const { useSyncExternalStore } = await import("react");
   return { useEnvironmentScope: () => useSyncExternalStore(subscribeScope, () => fixture.allowed) };

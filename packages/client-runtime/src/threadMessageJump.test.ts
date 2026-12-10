@@ -1,7 +1,7 @@
 import { MessageId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { pendingThreadMessageJump, requestThreadMessageJump } from "./threadMessageJump";
+import { pendingThreadMessageJump, requestThreadMessageJump } from "./threadMessageJump.ts";
 
 describe("threadMessageJump", () => {
   it("lets a jump lapse when its thread never showed", () => {

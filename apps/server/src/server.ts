@@ -59,6 +59,7 @@ import * as PullRequestHttp from "./pullRequest/http.ts";
 import * as SpeechModelStore from "./speech/SpeechModelStore.ts";
 import * as HexService from "./speech/hex/HexService.ts";
 import * as BeadsService from "./beads/BeadsService.ts";
+import * as BeadsTurnJudge from "./beads/BeadsTurnJudge.ts";
 import * as SpeechService from "./speech/SpeechService.ts";
 import * as CloudSpeech from "./speech/CloudSpeech.ts";
 import * as DecisionEngine from "./decisionEngine/DecisionEngine.ts";
@@ -800,6 +801,16 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       yield* (yield* OrchestrationMilestones.OrchestrationMilestones).start();
     }),
   ).pipe(Layer.provide(OrchestrationMilestones.layer), Layer.provide(ProjectionStoreV2.layer)),
+  // The same BeadsService the routes use, by layer memoization, so one `bd serve` per project.
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      yield* (yield* BeadsTurnJudge.BeadsTurnJudge).start();
+    }),
+  ).pipe(
+    Layer.provide(BeadsTurnJudge.layer),
+    Layer.provide(BeadsService.layer),
+    Layer.provide(ProjectionStoreV2.layer),
+  ),
   ProviderUsageLimitsIngestion.layer,
   layerProviderInstallationRefresh,
   ProviderInstallation.layer,

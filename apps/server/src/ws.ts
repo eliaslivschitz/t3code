@@ -3133,6 +3133,7 @@ export const layerWsRpc = (
               currentSession.scopes.includes(AuthFilesystemReadScope) &&
                 currentSession.scopes.includes(AuthDiagnosticsReadScope),
               currentSession.scopes.includes(AuthDiagnosticsReadScope),
+              currentSession.scopes.includes(AuthDiagnosticsReadScope),
             )
             .pipe(Effect.provideService(SqlClient.SqlClient, sql)),
         [WS_METHODS.serverRefreshUsageRates]: (_input) => usage.refreshRates,
@@ -3881,7 +3882,8 @@ export const layerWsRpc = (
         [WS_METHODS.deviceConfigure]: (input) => deviceService.configure(input),
         [WS_METHODS.decisionEngineDecide]: (input) => decisionEngine.decide(input),
         [WS_METHODS.beadsStatus]: () => beads.status,
-        [WS_METHODS.beadsProjectStatus]: ({ projectId }) => beads.projectStatus(projectId),
+        [WS_METHODS.beadsProjectStatus]: ({ projectId, threadId }) =>
+          beads.projectStatus(projectId, threadId),
         [WS_METHODS.beadsInitialize]: ({ projectId }) => beads.initialize(projectId),
         [WS_METHODS.beadsRestart]: ({ projectId }) => beads.restart(projectId),
         [WS_METHODS.deviceTestHost]: (input) => deviceService.testHost(input),

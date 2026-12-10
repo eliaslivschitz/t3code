@@ -16,7 +16,7 @@ import upstreamHtml from "../../../../../packages/shared/assets/openwa-personal.
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { randomUUID } from "../../lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { usePrimaryEnvironmentId } from "../../state/environments";
+import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
@@ -26,7 +26,7 @@ import { WhatsAppIcon } from "./WhatsAppIcon";
 import { Button } from "../ui/button";
 
 export function WhatsAppPage({ visible = true }: { visible?: boolean }) {
-  const environmentId = usePrimaryEnvironmentId();
+  const environmentId = useAtomValue(localEnvironmentIdAtom);
   const allowed = useEnvironmentScope(environmentId, AuthWhatsAppReadScope);
   const account = useEnvironmentQuery(
     environmentId && allowed

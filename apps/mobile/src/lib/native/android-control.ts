@@ -46,6 +46,9 @@ interface NativeT3PlusAndroidControl {
   openNativeScreen(screen: AndroidControlScreen): void;
   consumePendingNavigation(): Promise<string | null>;
   dispatchBridge(messageJson: string): Promise<string>;
+  setThreadSyncEnabled?(enabled: boolean): Promise<boolean>;
+  isThreadSyncEnabled?(): boolean;
+  isThreadSyncHolding?(): boolean;
 }
 
 export interface AndroidMailboxStagedApk {
@@ -150,6 +153,36 @@ function getNativeModule(): NativeT3PlusAndroidControl | null {
 
 export function isAndroidControlAvailable(): boolean {
   return getNativeModule() !== null;
+}
+
+export function isThreadSyncControlAvailable(): boolean {
+  return typeof getNativeModule()?.setThreadSyncEnabled === "function";
+}
+
+export function isThreadSyncEnabled(): boolean {
+  const read = getNativeModule()?.isThreadSyncEnabled;
+  if (typeof read !== "function") return false;
+  try {
+    return read() === true;
+  } catch {
+    return false;
+  }
+}
+
+export function isThreadSyncHolding(): boolean {
+  const read = getNativeModule()?.isThreadSyncHolding;
+  if (typeof read !== "function") return false;
+  try {
+    return read() === true;
+  } catch {
+    return false;
+  }
+}
+
+export function setThreadSyncEnabled(enabled: boolean): Promise<boolean> {
+  const write = getNativeModule()?.setThreadSyncEnabled;
+  if (typeof write !== "function") return Promise.resolve(false);
+  return write(enabled);
 }
 
 export async function getAndroidControlStatus(): Promise<AndroidControlStatusSummary | null> {

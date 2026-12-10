@@ -1,4 +1,8 @@
 import { injectHtmlRenderBootstrap } from "@t3tools/shared/htmlRender";
+import {
+  pendingThreadMessageJump,
+  requestThreadMessageJump,
+} from "@t3tools/client-runtime/thread-message-jump";
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { AudioPreview } from "../files/AudioPreview";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
@@ -1047,6 +1051,25 @@ describe("MessagesTimeline messages", () => {
     });
     await expect.element(screen.getByText("Visible reply", { exact: true })).toBeVisible();
     expect(liveThreadRef.current?.()).toContain("assistant: Visible reply");
+  });
+
+  it("scrolls a requested message into view, then clears the request", async () => {
+    const props = baseProps();
+    const entries = Array.from({ length: 80 }, (_, index) =>
+      message(`Turn ${index}`, { role: index % 2 === 0 ? "user" : "assistant" }, `turn-${index}`),
+    );
+    await using screen = await renderElement(
+      <MessagesTimeline {...props} timelineEntries={entries} />,
+    );
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    requestThreadMessageJump(props.routeThreadKey, MessageId.make("turn-10"));
+    await vi.waitFor(() => {
+      const row = screen.getByText("Turn 10", { exact: true }).element().getBoundingClientRect();
+      const view = viewport.getBoundingClientRect();
+      expect(row.top).toBeGreaterThanOrEqual(view.top);
+      expect(row.bottom).toBeLessThanOrEqual(view.bottom);
+    });
+    expect(pendingThreadMessageJump(props.routeThreadKey)).toBeNull();
   });
 
   it("shows the empty-response fallback when a whitespace-only reply finishes streaming", async () => {

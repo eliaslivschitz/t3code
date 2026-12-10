@@ -1,5 +1,7 @@
 import {
+  BEADS_MESSAGE_KEY,
   BEADS_THREAD_KEY,
+  type MessageId,
   OrchestratorMcpFailure,
   type ProjectId,
   type ThreadId,
@@ -20,6 +22,8 @@ interface BeadsCaller {
   readonly projectId: ProjectId | null;
   /** Beads' audit actor and claim assignee. */
   readonly actor: string;
+  /** The user message of the caller's active run, which a new bead records as its source. */
+  readonly sourceMessage: Effect.Effect<MessageId | undefined>;
 }
 
 const DEFAULT_LIMIT = 20;
@@ -34,10 +38,19 @@ const callerOf = Effect.fn("BeadsToolkit.caller")(function* (writes: boolean) {
     yield* assertNotLinked(caller, "change Beads issues");
   }
   const threadId = caller.caller?.id ?? caller.scope.thread?.threadId ?? null;
+  const shell = caller.caller;
+  const runId = shell?.activeRunId ?? null;
   return {
     threadId,
-    projectId: caller.caller?.projectId ?? null,
+    projectId: shell?.projectId ?? null,
     actor: threadId === null ? "t3" : `t3:${threadId}`,
+    sourceMessage:
+      shell === undefined || runId === null
+        ? Effect.undefined
+        : caller.threads.getThreadRecords(shell.id, ["runs"], { runIds: [runId] }).pipe(
+            Effect.map(({ runs }) => runs.find((run) => run.id === runId)?.userMessageId),
+            Effect.orElseSucceed(() => undefined),
+          ),
   } satisfies BeadsCaller;
 });
 
@@ -180,6 +193,7 @@ export const layer = McpToolAccess.toLayer(BeadsToolkit, {
     ({ title, description, type, priority, labels, parentId, dependsOn }) =>
       Effect.gen(function* () {
         const caller = yield* callerOf(true);
+        const sourceMessageId = yield* caller.sourceMessage;
         return yield* send(caller, {
           method: "POST",
           path: "/issues",
@@ -193,7 +207,10 @@ export const layer = McpToolAccess.toLayer(BeadsToolkit, {
             labels,
             parent_id: parentId,
             dependencies: dependsOn?.map((id) => ({ depends_on_id: id, type: "blocks" })),
-            metadata: defined({ [BEADS_THREAD_KEY]: caller.threadId ?? undefined }),
+            metadata: defined({
+              [BEADS_THREAD_KEY]: caller.threadId ?? undefined,
+              [BEADS_MESSAGE_KEY]: sourceMessageId,
+            }),
           }),
         });
       }),

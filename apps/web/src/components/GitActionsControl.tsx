@@ -84,7 +84,15 @@ import {
   DialogTitle,
 } from "~/components/ui/dialog";
 import { Input } from "~/components/ui/input";
-import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "~/components/ui/menu";
+import {
+  Menu,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuItemLabel,
+  MenuPopup,
+  MenuTrigger,
+} from "~/components/ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { Textarea } from "~/components/ui/textarea";
@@ -1500,6 +1508,16 @@ function CheckoutGitActionsControl({
       );
     })();
   };
+  const detachedHeadWarning = isDetachedHead
+    ? gt`Detached HEAD: create and check out a branch to enable push and ${select(
+        { term: changeRequestTermKind(changeRequestTerminology) },
+        {
+          mr: "merge request",
+          cr: "change request",
+          other: "pull request",
+        },
+      )} actions.`
+    : null;
   const gitItems = (
     <>
       {gitActionMenuItems.map((item) => {
@@ -1558,24 +1576,27 @@ function CheckoutGitActionsControl({
           </MenuItemLabel>
         </MenuItem>
       ) : null}
-      {isDetachedHead && (
-        <p className="px-2 py-1.5 text-xs text-warning">
-          {gt`Detached HEAD: create and check out a branch to enable push and ${select(
-            { term: changeRequestTermKind(changeRequestTerminology) },
-            {
-              mr: "merge request",
-              cr: "change request",
-              other: "pull request",
-            },
-          )} actions.`}
-        </p>
+      {detachedHeadWarning !== null && (
+        <Tooltip>
+          <TooltipTrigger render={<p className="truncate px-2 py-1.5 text-xs text-warning" />}>
+            {detachedHeadWarning}
+          </TooltipTrigger>
+          <TooltipPopup side="left">{detachedHeadWarning}</TooltipPopup>
+        </Tooltip>
       )}
       {isCleanAndBehind && (
-        <p className="px-2 py-1.5 text-xs text-warning">
+        <p className="truncate px-2 py-1.5 text-xs text-warning">
           <T>Behind upstream. Pull/rebase first.</T>
         </p>
       )}
-      {gitStatusError && <p className="px-2 py-1.5 text-xs text-destructive">{gitStatusError}</p>}
+      {gitStatusError && (
+        <Tooltip>
+          <TooltipTrigger render={<p className="truncate px-2 py-1.5 text-xs text-destructive" />}>
+            {gitStatusError}
+          </TooltipTrigger>
+          <TooltipPopup side="left">{gitStatusError}</TooltipPopup>
+        </Tooltip>
+      )}
     </>
   );
 
@@ -1732,7 +1753,25 @@ function CheckoutGitActionsControl({
                   />
                 </SharedTooltipTrigger>
                 <MenuPopup align="end" anchor={panelAnchorRef} className="w-(--anchor-width)">
-                  {gitItems}
+                  {primary ? (
+                    <MenuGroup>
+                      <MenuGroupLabel>
+                        <span className="flex min-w-0 items-baseline justify-between gap-3">
+                          <span className="shrink-0">
+                            <T>Git</T>
+                          </span>
+                          {gitStatusForActions?.refName ? (
+                            <span className="min-w-0 truncate font-normal">
+                              {gitStatusForActions.refName}
+                            </span>
+                          ) : null}
+                        </span>
+                      </MenuGroupLabel>
+                      {gitItems}
+                    </MenuGroup>
+                  ) : (
+                    gitItems
+                  )}
                 </MenuPopup>
               </Menu>
             </>

@@ -3,8 +3,10 @@ import {
   BeadsError,
   type BeadsState,
   EnvironmentId,
+  MessageId,
   ProjectId,
   ProviderInstanceId,
+  RunId,
   type RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
@@ -15,6 +17,7 @@ import * as Stream from "effect/Stream";
 import { McpSchema } from "effect/ai";
 
 import * as BeadsService from "../../../beads/BeadsService.ts";
+import { OrchestratorProjectionError } from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -28,6 +31,8 @@ const threadId = ThreadId.make("thread:beads");
 const otherThreadId = ThreadId.make("thread:other");
 const projectId = ProjectId.make("project:mcp-test");
 const otherProjectId = ProjectId.make("project:other");
+const runId = RunId.make("run:mcp-test");
+const sourceMessageId = MessageId.make("message:beads-source");
 
 const scopeFor = (thread: ThreadId | undefined): McpInvocationContext.McpInvocationScope => ({
   environmentId,
@@ -57,6 +62,11 @@ const harness = (
     readonly answer?: (projectId: ProjectId) => Effect.Effect<unknown, BeadsError>;
     readonly enabled?: boolean;
     readonly runtimeMode?: RuntimeMode;
+    /** The caller's active run, which a new bead records as its source; null for none. */
+    readonly activeRunId?: RunId | null;
+    /** A background subagent of the caller's provider keeps a run-less thread a live caller. */
+    readonly pendingBackgroundSubagent?: boolean;
+    readonly runLookupFails?: boolean;
   } = {},
 ) => {
   const sent: Array<Sent> = [];
@@ -69,12 +79,37 @@ const harness = (
         Layer.mock(ThreadManagement.ThreadManagementService)({
           getThreadShell: (id) =>
             Effect.succeed({
-              ...liveThreadShell(
-                id,
-                options.runtimeMode === undefined ? {} : { runtimeMode: options.runtimeMode },
-              ),
+              ...liveThreadShell(id, {
+                ...(options.runtimeMode === undefined ? {} : { runtimeMode: options.runtimeMode }),
+                ...(options.activeRunId === undefined ? {} : { activeRunId: options.activeRunId }),
+              }),
+              ...(options.pendingBackgroundSubagent === true
+                ? {
+                    pendingBackgroundTasks: [
+                      {
+                        kind: "subagent" as const,
+                        taskId: "task:beads-background",
+                        providerInstanceId: ProviderInstanceId.make("codex"),
+                      },
+                    ],
+                  }
+                : {}),
               projectId: id === otherThreadId ? otherProjectId : projectId,
             }),
+          // Only the caller's active run is looked up; it is the one run this harness knows.
+          // Only the runs are read here, so the projection's other fields are left out.
+          getThreadRecords: ((
+            threadId: ThreadId,
+            _fields: ReadonlyArray<string>,
+            filter: { readonly runIds?: ReadonlyArray<RunId> } | undefined,
+          ) =>
+            options.runLookupFails
+              ? Effect.fail(new OrchestratorProjectionError({ threadId }))
+              : Effect.succeed({
+                  runs: [{ id: runId, userMessageId: sourceMessageId }].filter((run) =>
+                    filter?.runIds?.includes(run.id),
+                  ),
+                })) as unknown as ThreadManagement.ThreadManagementService["Service"]["getThreadRecords"],
         }),
         Layer.unwrap(
           Effect.map(ServerSettings.ServerSettingsService, (settings) =>
@@ -107,6 +142,7 @@ const harness = (
                   beadsDir: null,
                   counts: null,
                   ready: [],
+                  thread: [],
                 });
               },
               request: (project, request) => {
@@ -158,11 +194,40 @@ it.effect("stamps the creating thread on a new bead, with bd's required fields",
             issue_type: "task",
             priority: 2,
             dependencies: [{ depends_on_id: "app-z9", type: "blocks" }],
-            metadata: { t3_thread: threadId },
+            metadata: { t3_thread: threadId, t3_message: sourceMessageId },
           },
         },
       },
     ]);
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("leaves the source message off a bead made outside any active run", () => {
+  // No run, yet a live caller: its background subagent is still pending.
+  const { sent, layer } = harness({
+    activeRunId: null,
+    pendingBackgroundSubagent: true,
+    answer: () => Effect.succeed({ id: "app-a2", title: "Tidy up" }),
+  });
+  return Effect.gen(function* () {
+    yield* callTool("beads_create", { title: "Tidy up" });
+    expect(sent[0]?.request.body).toMatchObject({ metadata: { t3_thread: threadId } });
+    expect(sent[0]?.request.body).not.toHaveProperty(["metadata", "t3_message"]);
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("still creates the bead when the active run cannot be read", () => {
+  const { sent, layer } = harness({
+    runLookupFails: true,
+    answer: () => Effect.succeed({ id: "app-a3", title: "Tidy up" }),
+  });
+  return Effect.gen(function* () {
+    expect(yield* callTool("beads_create", { title: "Tidy up" })).toEqual({
+      id: "app-a3",
+      title: "Tidy up",
+    });
+    expect(sent[0]?.request.body).toMatchObject({ metadata: { t3_thread: threadId } });
+    expect(sent[0]?.request.body).not.toHaveProperty(["metadata", "t3_message"]);
   }).pipe(Effect.provide(layer));
 });
 
