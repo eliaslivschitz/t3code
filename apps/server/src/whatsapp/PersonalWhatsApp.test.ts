@@ -2,11 +2,56 @@ import * as Effect from "effect/Effect";
 import { ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
-import { MAX_AGENT_DRAFTS, makePersonalWhatsApp } from "./PersonalWhatsApp.ts";
+import * as TestClock from "effect/testing/TestClock";
+import { MAX_AGENT_DRAFTS, makeGatewayKeeper, makePersonalWhatsApp } from "./PersonalWhatsApp.ts";
 
 const account = { sessionId: "2766afda-dc04-4f43-a345-be2c34dbf131", phone: "+12025550101" };
 const binding = { ...account, apiUrl: "https://fixture.invalid/api", apiKey: "fixture" };
 const session = { id: account.sessionId, phone: account.phone.slice(1), status: "ready" };
+
+describe("WhatsApp gateway keeper", () => {
+  const down = vi.fn<typeof fetch>(async () => {
+    throw new TypeError("fetch failed");
+  });
+  const startCommand = ["fixture-host", "start"];
+
+  it.effect("starts a gateway that does not answer, once per cooldown", () =>
+    Effect.gen(function* () {
+      const started: Array<ReadonlyArray<string>> = [];
+      const check = makeGatewayKeeper(
+        Effect.succeed({ ...binding, startCommand }),
+        (command) => Effect.sync(() => void started.push(command)),
+        down,
+      );
+      yield* check;
+      yield* check;
+      expect(started).toEqual([startCommand]);
+      yield* TestClock.adjust("5 minutes");
+      yield* check;
+      expect(started).toEqual([startCommand, startCommand]);
+    }),
+  );
+  it.effect("leaves a gateway alone when it answers, even with an error status", () =>
+    Effect.gen(function* () {
+      const start = vi.fn(() => Effect.void);
+      yield* makeGatewayKeeper(
+        Effect.succeed({ ...binding, startCommand }),
+        start,
+        vi.fn<typeof fetch>(async () => new Response(null, { status: 404 })),
+      );
+      expect(start).not.toHaveBeenCalled();
+    }),
+  );
+  it.effect("does nothing without a start command or without a binding", () =>
+    Effect.gen(function* () {
+      const start = vi.fn(() => Effect.void);
+      yield* makeGatewayKeeper(Effect.succeed(binding), start, down);
+      yield* makeGatewayKeeper(Effect.fail("missing"), start, down);
+      expect(start).not.toHaveBeenCalled();
+      expect(down).not.toHaveBeenCalled();
+    }),
+  );
+});
 
 describe("personal WhatsApp", () => {
   it.effect(

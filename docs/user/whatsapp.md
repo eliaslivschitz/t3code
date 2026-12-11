@@ -21,3 +21,13 @@ On the machine running the T3 server, place `openwa.json` beside that server’s
 Use a key that can read the session, chats and messages. Sending also needs permission to send text. The gateway must support idempotent sends and cursor pagination. With BB, use its configured OpenWA session and a scoped key. The original dashboard configuration remains managed by BB.
 
 Grant paired T3 clients **Read WhatsApp** and, for clients used to send messages, **Send WhatsApp messages**. Agent access is a separate setting. List permitted thread IDs under `agentThreadIds`, or set `allowAgentReadAndDraft` to `true` to authorize agent threads throughout this environment, including threads started by schedules. Remove the grant to revoke agent access. The server rereads the binding on each operation.
+
+## Keep the gateway running
+
+When OpenWA runs on the T3 host, add `startCommand` to `openwa.json` so the server brings it up. While the gateway does not answer, the server runs the command, at most once every five minutes. For OpenWA in Docker Desktop with a restart policy on the container:
+
+```json
+"startCommand": ["docker", "desktop", "start"]
+```
+
+The command should start the gateway's host and return. Remove the field to stop the server from starting it.
