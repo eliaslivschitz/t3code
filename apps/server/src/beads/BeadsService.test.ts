@@ -77,6 +77,8 @@ interface Spawned {
   readonly child: FakeChild;
 }
 
+const isServe = (entry: Spawned) => entry.args[0] === "serve";
+
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
     status,
@@ -93,9 +95,17 @@ function fakeBeads(
     readonly modes?: Record<string, BeadsMode>;
     /** What `GET /issues` answers for a thread's metadata query. */
     readonly threadIssues?: ReadonlyArray<unknown>;
+    /** Text the nth `bd serve` (from 0) exits with instead of answering. */
+    readonly serveFails?: (nth: number) => string | undefined;
   } = {},
 ) {
   const modes = new Map<string, BeadsMode>(Object.entries(options.modes ?? {}));
+  /** Each root's `.beads/dolt/proxy.pid`, and every other running process by PID. */
+  const proxyPids = new Map<string, number>();
+  const processes = new Map<number, { commandLine: string; parentCommandLine: string | null }>();
+  /** Each failing serve by its port: it refuses connections, then exits. */
+  const failingPorts = new Map<number, FakeChild>();
+  const changed: Array<() => boolean> = [];
   const issues = new Map<string, Array<{ id: string; title: string }>>();
   const requests: Array<{ readonly method: string; readonly path: string; readonly url: URL }> = [];
   let clock = 0;
@@ -105,19 +115,32 @@ function fakeBeads(
   let kills = 0;
   /** Spawns and kills in the order they happened. */
   const order: Array<string> = [];
+  const record = (entry: string) => {
+    order.push(entry);
+    const waiting = changed.splice(0);
+    changed.push(...waiting.filter((settle) => !settle()));
+  };
   const killWaiters: Array<{ readonly count: number; readonly resolve: () => void }> = [];
   const deps: BeadsRuntimeDeps = {
     resolveBinary: (explicitPath) => (explicitPath === "" ? "C:\\tools\\bd.exe" : explicitPath),
     findDolt: () => ((options.dolt ?? true) ? "C:\\tools\\dolt.exe" : null),
     childPath: () => "C:\\tools",
     readMode: (root) => modes.get(root) ?? "none",
+    readProxyPid: (root) => proxyPids.get(root) ?? null,
+    processInfo: async (pid) => processes.get(pid) ?? null,
     freePort: async () => nextPort++,
     spawn: (binary, args, spawnOptions) => {
       const child = fakeChild();
       const port = args[0] === "serve" ? Number(args[2]?.split(":")[1]) : null;
+      const failure =
+        port === null ? undefined : options.serveFails?.(spawned.filter(isServe).length);
       if (port !== null) byPort.set(port, spawnOptions.cwd);
       spawned.push({ args, cwd: spawnOptions.cwd, port, child });
-      if (args[0] === "serve" || args[0] === "dolt") order.push(args[0]);
+      if (args[0] === "serve" || args[0] === "dolt") record(args[0]);
+      if (port !== null && failure !== undefined) {
+        failingPorts.set(port, child);
+        child.exit(1, failure);
+      }
       if (args[0] === "init") {
         modes.set(spawnOptions.cwd, "server");
         child.exit(0);
@@ -133,11 +156,21 @@ function fakeBeads(
     killTree: async (child) => {
       child.kill();
       kills += 1;
-      order.push("kill");
+      record("kill");
       for (const waiter of killWaiters.filter((entry) => entry.count <= kills)) waiter.resolve();
+    },
+    killPid: async (pid) => {
+      processes.delete(pid);
+      record(`kill ${pid}`);
     },
     fetch: async (input, init) => {
       const url = new URL(String(input));
+      const failing = failingPorts.get(Number(url.port));
+      if (failing !== undefined) {
+        if (failing.exitCode === null)
+          await new Promise((resolve) => failing.once("exit", resolve));
+        throw new Error("connect ECONNREFUSED");
+      }
       const root = byPort.get(Number(url.port)) ?? "?";
       const mine = issues.get(root) ?? [];
       issues.set(root, mine);
@@ -172,9 +205,28 @@ function fakeBeads(
     deps,
     spawned,
     order,
+    /** A process running under `pid`; with a root, that root's proxy.pid names it. */
+    leave: (pid: number, commandLine: string, root?: string, parentCommandLine?: string) => {
+      processes.set(pid, { commandLine, parentCommandLine: parentCommandLine ?? null });
+      if (root !== undefined) proxyPids.set(root, pid);
+    },
+    running: (pid: number) => processes.has(pid),
+    /** Resolves once `order` satisfies the check, for work that ends in the background. */
+    reached: (check: (order: ReadonlyArray<string>) => boolean) =>
+      Effect.promise(
+        () =>
+          new Promise<void>((resolve) => {
+            const settle = () => {
+              if (!check(order)) return false;
+              resolve();
+              return true;
+            };
+            if (!settle()) changed.push(settle);
+          }),
+      ),
     /** Every HTTP request `bd serve` got, in order. */
     requests: () => requests,
-    serves: () => spawned.filter((entry) => entry.args[0] === "serve"),
+    serves: () => spawned.filter(isServe),
     doltStops: () => spawned.filter((entry) => entry.args[0] === "dolt").map((entry) => entry.cwd),
     advance: (ms: number) => {
       clock += ms;
@@ -487,6 +539,103 @@ it.effect("stops every bd serve and Dolt when the server shuts down", () => {
     expect(fake.serves().map((entry) => entry.child.wasKilled())).toEqual([true, true]);
     expect(fake.doltStops().toSorted()).toEqual([ALPHA_ROOT, BETA_ROOT]);
   });
+});
+
+/** How `bd serve` starts its proxy child; Go quotes `--root` when the path has a space. */
+const proxyLine = (root: string) =>
+  `C:\\tools\\bd.exe db-proxy-child --root "${root}\\.beads\\dolt" --port 0 --idle-timeout -1ns --backend external --external-host 127.0.0.1 --external-port 62983`;
+
+const frontsOtherUpstream = (root: string) =>
+  `Error: bd serve: uow: get proxy endpoint: proxy at ${root}\\.beads\\dolt fronts upstream f4a4220dbd5b, not 178ec28fa9af\nError: exit code 1\n`;
+
+it.effect("clears the proxy and Dolt a killed T3 left for a root before starting bd serve", () => {
+  const fake = fakeBeads({ modes: { [ALPHA_ROOT]: "server" } });
+  fake.leave(777, proxyLine(ALPHA_ROOT), ALPHA_ROOT);
+  return Effect.gen(function* () {
+    expect((yield* (yield* BeadsService).projectStatus(alpha)).state).toBe("running");
+    expect(fake.order).toEqual(["kill 777", "dolt", "serve"]);
+  }).pipe(Effect.provide(layerFor(fake.deps, { enabled: true })));
+});
+
+it.effect("kills a leftover proxy only when its PID is that root's bd db-proxy-child", () => {
+  const fake = fakeBeads({ modes: { [ALPHA_ROOT]: "server", [BETA_ROOT]: "server" } });
+  // Unquoted, in another case, and under a parent that is not bd.
+  fake.leave(
+    701,
+    "c:\\tools\\bd.exe db-proxy-child --root c:\\REPOS\\alpha\\.beads\\dolt",
+    ALPHA_ROOT,
+    "C:\\Windows\\explorer.exe",
+  );
+  // Another database's proxy, in a folder whose name starts with beta's.
+  fake.leave(702, proxyLine(`${BETA_ROOT}\\.beads\\dolt-copy`), BETA_ROOT);
+  return Effect.gen(function* () {
+    const beads = yield* BeadsService;
+    yield* beads.projectStatus(alpha);
+    yield* beads.projectStatus(beta);
+    // Another T3's bd serve still runs on it.
+    fake.leave(703, proxyLine(BETA_ROOT), BETA_ROOT, '"C:\\Program Files\\bd\\bd.exe" serve');
+    yield* beads.restart(beta);
+    // The proxy is gone and Windows gave its PID to something else.
+    fake.leave(704, "C:\\Windows\\System32\\notepad.exe", BETA_ROOT);
+    yield* beads.restart(beta);
+    expect(fake.order.filter((entry) => entry.startsWith("kill "))).toEqual(["kill 701"]);
+    expect([701, 702, 703, 704].map(fake.running)).toEqual([false, true, true, true]);
+  }).pipe(Effect.provide(layerFor(fake.deps, { enabled: true })));
+});
+
+it.effect("stops what a failed start left running instead of waiting for the next start", () => {
+  const fake = fakeBeads({
+    modes: { [ALPHA_ROOT]: "server" },
+    serveFails: () => {
+      // On Windows a bd serve that exits leaves its proxy child and Dolt server running.
+      fake.leave(801, proxyLine(ALPHA_ROOT), ALPHA_ROOT);
+      return "Error: database is locked\n";
+    },
+  });
+  return Effect.gen(function* () {
+    const status = yield* (yield* BeadsService).projectStatus(alpha);
+    expect(status).toMatchObject({ state: "failed", error: "Error: database is locked" });
+    yield* fake.reached((order) => order.includes("kill 801"));
+    expect(fake.order).toEqual(["serve", "dolt", "kill 801"]);
+  }).pipe(Effect.provide(layerFor(fake.deps, { enabled: true })));
+});
+
+it.effect("recovers once from a proxy that fronts another Dolt server", () => {
+  const fake = fakeBeads({
+    modes: { [ALPHA_ROOT]: "server", [BETA_ROOT]: "server" },
+    // alpha's first serve (0) meets such a proxy, its retry (1) does not; both of beta's (2, 3) do.
+    serveFails: (nth) => {
+      if (nth === 1 || nth > 3) return undefined;
+      const root = nth === 0 ? ALPHA_ROOT : BETA_ROOT;
+      fake.leave(900 + nth, proxyLine(root), root);
+      return frontsOtherUpstream(root);
+    },
+  });
+  return Effect.gen(function* () {
+    const beads = yield* BeadsService;
+    expect((yield* beads.projectStatus(alpha)).state).toBe("running");
+    expect(fake.order).toEqual(["serve", "kill 900", "dolt", "serve"]);
+
+    const down = yield* beads.projectStatus(beta);
+    expect(down.state).toBe("failed");
+    expect(down.error).toContain("fronts upstream");
+    yield* fake.reached((order) => order.includes("kill 903"));
+    expect(fake.order.slice(4)).toEqual(["serve", "kill 902", "dolt", "serve", "dolt", "kill 903"]);
+  }).pipe(Effect.provide(layerFor(fake.deps, { enabled: true })));
+});
+
+it.effect("ends a proxy bd serve adopted, which its tree kill misses, when Beads stops", () => {
+  const fake = fakeBeads({ modes: { [ALPHA_ROOT]: "server" } });
+  return Effect.gen(function* () {
+    const beads = yield* BeadsService;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    yield* beads.projectStatus(alpha);
+    fake.leave(950, proxyLine(ALPHA_ROOT), ALPHA_ROOT);
+    yield* settings.updateSettings({ beads: { enabled: false } });
+    expect((yield* beads.projectStatus(alpha)).state).toBe("off");
+    yield* fake.reached((order) => order.includes("kill 950"));
+    expect(fake.order).toEqual(["serve", "dolt", "kill", "kill 950"]);
+  }).pipe(Effect.provide(layerFor(fake.deps, { enabled: true })));
 });
 
 /** A bead the way `bd serve` lists it, with the description and metadata a thread read needs. */

@@ -18,7 +18,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
+import { windowsPowerShellPath, windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -34,6 +34,7 @@ import {
   type BeadsMode,
   findDolt,
   readBeadsMode,
+  readProxyPid,
   resolveBeadsBinary,
 } from "./binary.ts";
 
@@ -47,6 +48,8 @@ const RETRY_AFTER_MS = 15_000;
 /** Each project's `bd serve` and Dolt server stop after this long without a call. */
 export const IDLE_STOP_MS = 10 * 60_000;
 export const IDLE_SWEEP_INTERVAL = Duration.minutes(1);
+/** A command line whose program is `bd`, quoted or not. */
+const BD_PROGRAM = /^\s*(?:"(?:[^"]*[\\/])?bd(?:\.exe)?"|(?:[^"\s]*[\\/])?bd(?:\.exe)?)(?:\s|$)/i;
 const READY_PREVIEW_LIMIT = 8;
 const IN_PROGRESS_COUNT_LIMIT = 100;
 const THREAD_ISSUE_LIMIT = 30;
@@ -77,11 +80,19 @@ interface Serve {
   usedAt: number;
 }
 
+export interface ProcessInfo {
+  readonly commandLine: string;
+  readonly parentCommandLine: string | null;
+}
+
 export interface BeadsRuntimeDeps {
   readonly resolveBinary: (explicitPath: string) => string | null;
   readonly findDolt: (binary: string | null) => string | null;
   readonly childPath: (binary: string) => string;
   readonly readMode: (root: string) => BeadsMode;
+  readonly readProxyPid: (root: string) => number | null;
+  /** A running process's command line and its running parent's; null when no process has that PID. */
+  readonly processInfo: (pid: number) => Promise<ProcessInfo | null>;
   readonly freePort: () => Promise<number>;
   readonly spawn: (
     command: string,
@@ -90,6 +101,8 @@ export interface BeadsRuntimeDeps {
   ) => NodeChildProcess.ChildProcess;
   /** Ends `bd serve` and the proxy child it starts. */
   readonly killTree: (child: NodeChildProcess.ChildProcess) => Promise<void>;
+  /** Ends a proxy that outlived the `bd serve` that started it. */
+  readonly killPid: (pid: number) => Promise<void>;
   readonly fetch: typeof globalThis.fetch;
   readonly now: () => number;
   readonly wait: (ms: number) => Promise<void>;
@@ -137,13 +150,89 @@ const exitOf = (child: NodeChildProcess.ChildProcess) =>
     child.on("exit", (code) => resolve(code));
   });
 
+const isRunning = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error instanceof Error && "code" in error && error.code === "EPERM";
+  }
+};
+
+const capture = (command: string, args: ReadonlyArray<string>) =>
+  new Promise<string | null>((resolve) => {
+    NodeChildProcess.execFile(
+      command,
+      [...args],
+      { encoding: "utf8", timeout: 10_000, windowsHide: true },
+      (error, stdout) => resolve(error === null ? stdout.trim() || null : null),
+    );
+  });
+
+/** Windows reuses PIDs, so a parent created after the process is not its parent. */
+const windowsProcessInfoScript = (pid: number) =>
+  [
+    "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)",
+    `$p = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}'`,
+    "if ($p) {",
+    '  $q = Get-CimInstance Win32_Process -Filter "ProcessId=$($p.ParentProcessId)"',
+    "  $parent = if ($q -and $q.CreationDate -le $p.CreationDate) { $q.CommandLine } else { $null }",
+    "  @{ commandLine = $p.CommandLine; parentCommandLine = $parent } | ConvertTo-Json -Compress",
+    "}",
+  ].join("\n");
+
+const psProcess = async (pid: number) => {
+  const match = /^(\d+)\s+(.+)$/s.exec(
+    (await capture("ps", ["-o", "ppid=,command=", "-p", String(pid)])) ?? "",
+  );
+  return match === null ? null : { parentPid: Number(match[1]), commandLine: match[2] ?? "" };
+};
+
 const makeDefaultDeps = (platform: NodeJS.Platform): BeadsRuntimeDeps => {
   const env = () => ({ platform, pathEnv: process.env.PATH ?? process.env.Path ?? "" });
+  const taskkillTree = (pid: number) =>
+    exitOf(
+      NodeChildProcess.spawn(
+        windowsSystem32Path(process.env, "taskkill.exe"),
+        ["/pid", String(pid), "/T", "/F"],
+        { stdio: "ignore", windowsHide: true },
+      ),
+    ).catch(() => null);
   return {
     resolveBinary: (explicitPath) => resolveBeadsBinary(explicitPath, env()),
     findDolt: (binary) => findDolt(binary, env()),
     childPath: (binary) => beadsChildPath(binary, env()),
     readMode: readBeadsMode,
+    readProxyPid,
+    processInfo: async (pid) => {
+      if (!isRunning(pid)) return null;
+      if (platform !== "win32") {
+        const self = await psProcess(pid);
+        if (self === null) return null;
+        // An orphan's parent becomes init (or a subreaper), never a reused PID.
+        const parent = self.parentPid > 1 ? await psProcess(self.parentPid) : null;
+        return { commandLine: self.commandLine, parentCommandLine: parent?.commandLine ?? null };
+      }
+      const output = await capture(windowsPowerShellPath(process.env), [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        windowsProcessInfoScript(pid),
+      ]);
+      try {
+        const parsed = asRecord(JSON.parse(output ?? ""));
+        const commandLine = parsed?.commandLine;
+        const parentCommandLine = parsed?.parentCommandLine;
+        return typeof commandLine === "string"
+          ? {
+              commandLine,
+              parentCommandLine: typeof parentCommandLine === "string" ? parentCommandLine : null,
+            }
+          : null;
+      } catch {
+        return null;
+      }
+    },
     freePort,
     spawn: (command, args, options) =>
       NodeChildProcess.spawn(command, [...args], {
@@ -161,14 +250,18 @@ const makeDefaultDeps = (platform: NodeJS.Platform): BeadsRuntimeDeps => {
         child.kill("SIGTERM");
         return;
       }
-      const code = await exitOf(
-        NodeChildProcess.spawn(
-          windowsSystem32Path(process.env, "taskkill.exe"),
-          ["/pid", String(child.pid), "/T", "/F"],
-          { stdio: "ignore", windowsHide: true },
-        ),
-      ).catch(() => null);
-      if (code !== 0) child.kill();
+      if ((await taskkillTree(child.pid)) !== 0) child.kill();
+    },
+    killPid: async (pid) => {
+      if (platform === "win32") {
+        await taskkillTree(pid);
+        return;
+      }
+      try {
+        process.kill(pid, "SIGTERM");
+      } catch {
+        // Already gone.
+      }
     },
     fetch: globalThis.fetch,
     now: () => Date.now(),
@@ -379,18 +472,44 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
     return { code, output };
   };
 
-  /** Takes the serve out of the map at once; the processes end in the background. */
-  const stopServe = (serve: Serve): Promise<void> => {
+  const stopDolt = (binary: string, root: string) =>
+    runBd(binary, root, ["dolt", "stop"], DOLT_STOP_TIMEOUT_MS).catch(() => undefined);
+
+  /** Only `bd db-proxy-child` for this root's database, never a process that reused its PID. */
+  const isProxyOf = (commandLine: string, root: string) => {
+    const fold = (text: string) => (platform === "win32" ? text.toLowerCase() : text);
+    const path = platform === "win32" ? NodePath.win32 : NodePath.posix;
+    // Go quotes `--root` when the path has a space.
+    const line = fold(` ${commandLine.replaceAll('"', "").replaceAll("--root=", "--root ")} `);
+    return (
+      line.includes(" db-proxy-child ") &&
+      line.includes(` --root ${fold(path.join(root, ".beads", "dolt"))} `)
+    );
+  };
+
+  /**
+   * Ends the root's proxy once no `bd` that started it runs: a hard-killed T3 leaves it, and a
+   * serve that adopted it does not take it down. A live parent `bd`, such as another T3's
+   * serve, still uses it. True when there was one.
+   */
+  const clearProxy = async (root: string) => {
+    const pid = deps.readProxyPid(root);
+    const info = pid === null ? null : await deps.processInfo(pid);
+    if (pid === null || info === null || !isProxyOf(info.commandLine, root)) return false;
+    if (info.parentCommandLine !== null && BD_PROGRAM.test(info.parentCommandLine)) return false;
+    await deps.killPid(pid);
+    return true;
+  };
+
+  /** Ends what a serve started, in the background; the root's next start waits for it. */
+  const teardown = (serve: Serve): Promise<void> => {
     const key = rootKey(serve.root, platform);
-    if (serves.get(key) === serve) serves.delete(key);
-    serve.state = "stopped";
     const done = (stopping.get(key) ?? Promise.resolve())
       .then(async () => {
         // bd leaves a server-mode database's `dolt sql-server` running after bd serve exits.
-        await runBd(serve.binary, serve.root, ["dolt", "stop"], DOLT_STOP_TIMEOUT_MS).catch(
-          () => undefined,
-        );
+        await stopDolt(serve.binary, serve.root);
         if (isAlive(serve.child) && serve.child !== null) await deps.killTree(serve.child);
+        await clearProxy(serve.root);
       })
       .catch(() => undefined)
       .finally(() => {
@@ -398,6 +517,14 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
       });
     stopping.set(key, done);
     return done;
+  };
+
+  /** Takes the serve out of the map at once; the processes end in the background. */
+  const stopServe = (serve: Serve): Promise<void> => {
+    const key = rootKey(serve.root, platform);
+    if (serves.get(key) === serve) serves.delete(key);
+    serve.state = "stopped";
+    return teardown(serve);
   };
 
   /** Turning Beads off or pointing at another `bd` ends every server it started. */
@@ -432,10 +559,29 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
     };
     // A function, so the loop rereads what `stopServe` and the exit handler set meanwhile.
     const ended = () => closing || next.state === "stopped";
+    // bd serve refuses a live proxy that fronts another Dolt server, such as one a hard-killed
+    // T3 left behind after its Dolt server went away.
+    const clearLeftovers = async () => {
+      if (await clearProxy(root)) await stopDolt(binary, root);
+    };
     const launch = async () => {
       // A `bd serve` started while this root's last one and its Dolt server are still being
       // stopped loses its database connection and exits.
       await stopping.get(rootKey(root, platform));
+      await clearLeftovers();
+      try {
+        await attempt();
+      } catch (error) {
+        if (ended() || !/fronts upstream/.test(output)) throw error;
+        await clearLeftovers();
+        output = "";
+        next.state = "starting";
+        next.error = null;
+        next.endedAt = null;
+        await attempt();
+      }
+    };
+    const attempt = async () => {
       const startedAt = deps.now();
       const port = await deps.freePort();
       if (ended()) throw new Error("Beads stopped.");
@@ -488,7 +634,8 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
         next.state = "failed";
         next.error = next.error ?? errorMessage(error);
         next.endedAt = next.endedAt ?? deps.now();
-        if (isAlive(next.child) && next.child !== null) void deps.killTree(next.child);
+        // So repeated failed starts do not each leave a Dolt server and proxy running.
+        void teardown(next);
       }
       throw error;
     });
