@@ -80,6 +80,7 @@ import {
   withoutRemovedSecretProviderReferences,
   withoutRedirectedSecrets,
   SECRET_REDACTED,
+  isRedactedEcho,
   type SettingsSecret,
 } from "./settingsSecrets.ts";
 
@@ -210,7 +211,7 @@ function withEchoedSecretReferences(current: ServerSettings, next: ServerSetting
   });
   if (references.size === 0) return next;
   return mapSettingsSecretValues(next, (value, secretName) =>
-    value === SECRET_REDACTED ? (references.get(secretName) ?? value) : value,
+    isRedactedEcho(value) ? (references.get(secretName) ?? SECRET_REDACTED) : value,
   );
 }
 
