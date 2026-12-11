@@ -25,8 +25,10 @@ describe("WhatsApp gateway keeper", () => {
       );
       yield* check;
       yield* check;
+      yield* TestClock.adjust("299 seconds");
+      yield* check;
       expect(started).toEqual([startCommand]);
-      yield* TestClock.adjust("5 minutes");
+      yield* TestClock.adjust("1 second");
       yield* check;
       expect(started).toEqual([startCommand, startCommand]);
     }),
@@ -39,13 +41,30 @@ describe("WhatsApp gateway keeper", () => {
         start,
         vi.fn<typeof fetch>(async () => new Response(null, { status: 404 })),
       );
+      yield* makeGatewayKeeper(
+        Effect.succeed({ ...binding, startCommand }),
+        start,
+        vi.fn<typeof fetch>(async (_url, init) => {
+          expect(init?.redirect).toBe("manual");
+          return new Response(null, {
+            status: 302,
+            headers: { location: "https://other.invalid" },
+          });
+        }),
+      );
       expect(start).not.toHaveBeenCalled();
     }),
   );
-  it.effect("does nothing without a start command or without a binding", () =>
+  it.effect("does nothing without a valid start command or without a binding", () =>
     Effect.gen(function* () {
       const start = vi.fn(() => Effect.void);
       yield* makeGatewayKeeper(Effect.succeed(binding), start, down);
+      yield* makeGatewayKeeper(Effect.succeed({ ...binding, startCommand: [] }), start, down);
+      yield* makeGatewayKeeper(
+        Effect.succeed({ ...binding, apiUrl: "127.0.0.1:2785/api", startCommand }),
+        start,
+        down,
+      );
       yield* makeGatewayKeeper(Effect.fail("missing"), start, down);
       expect(start).not.toHaveBeenCalled();
       expect(down).not.toHaveBeenCalled();

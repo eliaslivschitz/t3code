@@ -24,6 +24,7 @@ import { ServerConfig } from "../config.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as FileSystem from "effect/FileSystem";
 import { ThreadId } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 
 const Binding = Schema.Struct({
   ...WhatsAppAccount.fields,
@@ -37,7 +38,8 @@ const FileBinding = Schema.Struct({
   apiKey: Schema.optionalKey(Schema.NonEmptyString),
   apiKeyFile: Schema.optionalKey(Schema.NonEmptyString),
   clientApiKeyFile: Schema.optionalKey(Schema.NonEmptyString),
-  startCommand: Schema.optionalKey(Schema.NonEmptyArray(Schema.NonEmptyString)),
+  // Checked by the gateway keeper alone, so a bad value cannot take the inbox down.
+  startCommand: Schema.optionalKey(Schema.Unknown),
 });
 const GatewayStart = Schema.Struct({
   apiUrl: Schema.String,
@@ -77,13 +79,17 @@ export function makeGatewayKeeper<E>(
       Effect.option,
     );
     if (binding._tag === "None") return;
-    const { apiUrl, startCommand } = binding.value;
+    const { startCommand } = binding.value;
+    // An address that can never answer would otherwise run the command forever.
+    const apiUrl = URL.parse(binding.value.apiUrl);
+    if (!apiUrl || (apiUrl.protocol !== "http:" && apiUrl.protocol !== "https:")) return;
     const answers = yield* Effect.tryPromise({
       try: (signal) =>
         transport(apiUrl, {
           signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
           cache: "no-store",
-        }).then((response) => response.body?.cancel()),
+          redirect: "manual",
+        }).then((response) => void response.body?.cancel().catch(() => {})),
       catch: () => fail("unavailable"),
     }).pipe(
       Effect.as(true),
@@ -91,10 +97,12 @@ export function makeGatewayKeeper<E>(
     );
     if (answers) return;
     const now = yield* Clock.currentTimeMillis;
-    if (startedAt !== undefined && now - startedAt < GATEWAY_START_COOLDOWN_MS) return;
+    // A clock set back must not stretch the wait, so only a forward gap counts as cooldown.
+    const waited = startedAt === undefined ? undefined : now - startedAt;
+    if (waited !== undefined && waited >= 0 && waited < GATEWAY_START_COOLDOWN_MS) return;
     startedAt = now;
     yield* Effect.logWarning("WhatsApp gateway is not answering; running its start command", {
-      apiUrl,
+      origin: apiUrl.origin,
     });
     yield* start(startCommand);
   });
@@ -367,11 +375,18 @@ export const layer = Layer.effect(
         .pipe(Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(FileBinding)))),
     );
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    // Inherited ELECTRON_RUN_AS_NODE would make an Electron host such as Docker Desktop run as Node and exit.
+    const { ELECTRON_RUN_AS_NODE: _runAsNode, ...env } = yield* HostProcess.Environment;
     // The command only asks the host to start and returns; the gateway outlives this server.
+    // `detached: false` keeps POSIX scope cleanup from signalling what a finished command started.
     const start = ([command, ...args]: readonly [string, ...Array<string>]) =>
       spawner
         .spawn(
           ChildProcess.make(command, args, {
+            detached: false,
+            forceKillAfter: "5 seconds",
+            env,
+            extendEnv: false,
             shell: false,
             stdin: "ignore",
             stdout: "ignore",
@@ -382,10 +397,16 @@ export const layer = Layer.effect(
           Effect.flatMap((child) => child.exitCode),
           Effect.timeout(Duration.minutes(2)),
           Effect.scoped,
+          Effect.flatMap((exitCode) =>
+            exitCode === 0
+              ? Effect.void
+              : Effect.logWarning("WhatsApp gateway start command exited with an error", {
+                  exitCode,
+                }),
+          ),
           Effect.catchCause((cause) =>
             Effect.logWarning("WhatsApp gateway start command failed", { cause }),
           ),
-          Effect.asVoid,
         );
     yield* forkParked(
       makeGatewayKeeper(stored, start).pipe(Effect.repeat(Schedule.spaced(Duration.minutes(1)))),

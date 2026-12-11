@@ -27,7 +27,7 @@ Grant paired T3 clients **Read WhatsApp** and, for clients used to send messages
 When OpenWA runs on the T3 host, add `startCommand` to `openwa.json` so the server brings it up. While the gateway does not answer, the server runs the command, at most once every five minutes. For OpenWA in Docker Desktop with a restart policy on the container:
 
 ```json
-"startCommand": ["docker", "desktop", "start"]
+"startCommand": ["docker", "desktop", "start", "--detach"]
 ```
 
-The command should start the gateway's host and return. Remove the field to stop the server from starting it.
+The command must ask the gateway's host to start and return right away; the server stops a command that is still running after two minutes, along with anything it started. If the server's `PATH` does not include the program, give its full path. Remove the field to stop the server from starting it.
