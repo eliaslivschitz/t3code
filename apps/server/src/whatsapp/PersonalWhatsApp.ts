@@ -10,12 +10,18 @@ import {
 } from "@t3tools/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Hash each sidebar row synchronously while traversing the gateway page.
 import * as NodeCrypto from "node:crypto";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Path from "effect/Path";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { ServerConfig } from "../config.ts";
+import { forkParked } from "../serverActivation.ts";
 import * as FileSystem from "effect/FileSystem";
 import { ThreadId } from "@t3tools/contracts";
 
@@ -31,6 +37,11 @@ const FileBinding = Schema.Struct({
   apiKey: Schema.optionalKey(Schema.NonEmptyString),
   apiKeyFile: Schema.optionalKey(Schema.NonEmptyString),
   clientApiKeyFile: Schema.optionalKey(Schema.NonEmptyString),
+  startCommand: Schema.optionalKey(Schema.NonEmptyArray(Schema.NonEmptyString)),
+});
+const GatewayStart = Schema.Struct({
+  apiUrl: Schema.String,
+  startCommand: Schema.NonEmptyArray(Schema.NonEmptyString),
 });
 const Session = Schema.Struct({
   id: Schema.String,
@@ -46,6 +57,48 @@ const encodeSendBody = Schema.encodeEffect(
 const Receipt = Schema.Struct({ messageId: Schema.NonEmptyString });
 const fail = (reason: WhatsAppError["reason"]) => new WhatsAppError({ reason });
 export const MAX_AGENT_DRAFTS = 256;
+
+// A gateway host such as Docker Desktop takes minutes to answer after it is started.
+const GATEWAY_START_COOLDOWN_MS = 5 * 60_000;
+
+/**
+ * One check: when the binding names a `startCommand` and the gateway does not answer, run it.
+ * Any HTTP response counts as answering; only a failed connection means the gateway is down.
+ */
+export function makeGatewayKeeper<E>(
+  loadBinding: Effect.Effect<unknown, E>,
+  start: (command: readonly [string, ...Array<string>]) => Effect.Effect<void>,
+  transport = fetch,
+) {
+  let startedAt: number | undefined;
+  return Effect.gen(function* () {
+    const binding = yield* loadBinding.pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(GatewayStart)),
+      Effect.option,
+    );
+    if (binding._tag === "None") return;
+    const { apiUrl, startCommand } = binding.value;
+    const answers = yield* Effect.tryPromise({
+      try: (signal) =>
+        transport(apiUrl, {
+          signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
+          cache: "no-store",
+        }).then((response) => response.body?.cancel()),
+      catch: () => fail("unavailable"),
+    }).pipe(
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
+    );
+    if (answers) return;
+    const now = yield* Clock.currentTimeMillis;
+    if (startedAt !== undefined && now - startedAt < GATEWAY_START_COOLDOWN_MS) return;
+    startedAt = now;
+    yield* Effect.logWarning("WhatsApp gateway is not answering; running its start command", {
+      apiUrl,
+    });
+    yield* start(startCommand);
+  });
+}
 
 export function makePersonalWhatsApp(
   loadBinding: Effect.Effect<unknown, WhatsAppError>,
@@ -308,21 +361,46 @@ export const layer = Layer.effect(
     const fs = yield* FileSystem.FileSystem;
     const config = yield* ServerConfig;
     const path = yield* Path.Path;
-    const binding = (client: boolean) =>
-      Effect.suspend(() => {
-        const file = path.join(config.stateDir, "openwa.json");
-        return fs.readFileString(file).pipe(
-          Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(FileBinding))),
-          Effect.flatMap(
-            Effect.fnUntraced(function* (stored) {
-              const keyFile = (client && stored.clientApiKeyFile) || stored.apiKeyFile;
-              const apiKey = keyFile ? (yield* fs.readFileString(keyFile)).trim() : stored.apiKey;
-              return { ...stored, apiKey };
-            }),
+    const stored = Effect.suspend(() =>
+      fs
+        .readFileString(path.join(config.stateDir, "openwa.json"))
+        .pipe(Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(FileBinding)))),
+    );
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    // The command only asks the host to start and returns; the gateway outlives this server.
+    const start = ([command, ...args]: readonly [string, ...Array<string>]) =>
+      spawner
+        .spawn(
+          ChildProcess.make(command, args, {
+            shell: false,
+            stdin: "ignore",
+            stdout: "ignore",
+            stderr: "ignore",
+          }),
+        )
+        .pipe(
+          Effect.flatMap((child) => child.exitCode),
+          Effect.timeout(Duration.minutes(2)),
+          Effect.scoped,
+          Effect.catchCause((cause) =>
+            Effect.logWarning("WhatsApp gateway start command failed", { cause }),
           ),
-          Effect.mapError(() => fail("unconfigured")),
+          Effect.asVoid,
         );
-      });
+    yield* forkParked(
+      makeGatewayKeeper(stored, start).pipe(Effect.repeat(Schedule.spaced(Duration.minutes(1)))),
+    );
+    const binding = (client: boolean) =>
+      stored.pipe(
+        Effect.flatMap(
+          Effect.fnUntraced(function* (file) {
+            const keyFile = (client && file.clientApiKeyFile) || file.apiKeyFile;
+            const apiKey = keyFile ? (yield* fs.readFileString(keyFile)).trim() : file.apiKey;
+            return { ...file, apiKey };
+          }),
+        ),
+        Effect.mapError(() => fail("unconfigured")),
+      );
     return makePersonalWhatsApp(binding(false), fetch, binding(true));
   }),
 );
