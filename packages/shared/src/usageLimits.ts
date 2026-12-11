@@ -542,6 +542,15 @@ function hasDuplicateCursorTotal(pool: LimitPool): boolean {
   );
 }
 
+/** The session window and the weekly window, session first, when a pool reports them. */
+export function sessionAndWeeklyWindows<Window extends { readonly kind: string }>(
+  windows: readonly Window[],
+): readonly Window[] {
+  const session = windows.find((window) => window.kind === "session");
+  const weekly = windows.find((window) => window.kind === "weekly");
+  return [session, weekly].filter((window) => window !== undefined);
+}
+
 export function displayLimitWindows(pool: LimitPool) {
   if (pool.driver !== "cursor") return pool.windows;
   const hasAuto = pool.windows.some((window) => window.id === "autoPercentUsed");

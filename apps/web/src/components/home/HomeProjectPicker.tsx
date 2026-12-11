@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopedProjectKey } from "@t3tools/client-runtime/environment";
+import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   groupIconFallbacks,
   pickableProjectGroups,
@@ -9,7 +9,7 @@ import { projectDirectoryActivity } from "@t3tools/client-runtime/state/thread-i
 import { ProjectDirectoryDom } from "@t3tools/project-dashboard-dom";
 import "@t3tools/project-dashboard-dom/style.css";
 import { projectCountLabels, projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
-import { T, useGT, useLocale, useMessages } from "gt-react";
+import { useGT, useLocale, useMessages } from "gt-react";
 
 import { isElectron } from "../../env";
 import { useClientSettings } from "../../hooks/useSettings";
@@ -23,9 +23,23 @@ import { useAllEnvironmentProjectSnapshotsReady, useQuietThreadShells } from "..
 import { useThreadSelectionStore } from "../../threadSelectionStore";
 import { useUiStateStore } from "../../uiStateStore";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { ProjectDashboardView } from "../projects/ProjectDashboardView";
+import { UsageLimitsStrip } from "../usage/UsageLimitsStrip";
+import {
+  WorkspaceBreadcrumb,
+  WorkspaceBreadcrumbItem,
+  WorkspaceBreadcrumbSeparator,
+} from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
-import { Button } from "../ui/button";
+
+function environmentLabelFor(group: SidebarProjectSnapshot) {
+  const member =
+    group.memberProjects.find(
+      (item) => item.id === group.id && item.environmentId === group.environmentId,
+    ) ?? group.memberProjects[0];
+  return member?.environmentLabel ?? group.environmentId;
+}
 
 function sameScope(left: readonly string[], right: readonly string[]) {
   return left.length === right.length && left.every((key, index) => key === right[index]);
@@ -94,6 +108,11 @@ export function HomeProjectPicker() {
     }).filter((key) => !archivedKeys.has(key)),
   );
   const projects = pickable.map((group) => directoryProject(group, activity, counts));
+  const chosen =
+    selected.size === 1 ? pickable.find((group) => selected.has(group.projectKey)) : undefined;
+  const drilled =
+    selected.size > 1 ? undefined : (chosen ?? (pickable.length === 1 ? pickable[0] : undefined));
+  const showBack = chosen !== undefined && pickable.length > 1;
 
   const choose = (keys: readonly string[]) => {
     if (sameScope(keys, scopeKeys)) return;
@@ -110,40 +129,78 @@ export function HomeProjectPicker() {
       {isElectron ? <WorkspacePageHeader electron className="border-b border-border" /> : null}
       <div className="min-h-0 flex-1 overflow-y-auto">
         <WorkspacePageContainer width="wide">
-          <div className="flex">
-            <Button
-              size="sm"
-              variant={selected.size === 0 ? "secondary" : "outline"}
-              aria-pressed={selected.size === 0}
-              onClick={() => choose([])}
-            >
-              <T>All projects</T>
-            </Button>
-          </div>
-          <ProjectDirectoryDom
-            sort="recent"
-            locale={locale}
-            labels={labels}
-            emptyMessage={projects.length === 0 ? gt`No projects yet` : undefined}
-            groups={projects.length === 0 ? [] : [{ environmentId: "home", label: "", projects }]}
-            renderIcon={(_environmentId, project) => (
-              <ProjectFavicon
-                project={project.group}
-                fallbackProjects={groupIconFallbacks(project.group.memberProjects, project.group)}
-                className="size-8"
+          <UsageLimitsStrip />
+          {drilled ? (
+            <>
+              {showBack ? (
+                <div className="mb-4">
+                  <WorkspaceBreadcrumb ariaLabel={gt`All projects`}>
+                    <WorkspaceBreadcrumbItem>
+                      <button
+                        type="button"
+                        className="rounded-sm hover:text-foreground focus-visible:outline-2"
+                        onClick={() => choose([])}
+                      >
+                        {gt`All projects`}
+                      </button>
+                    </WorkspaceBreadcrumbItem>
+                    <WorkspaceBreadcrumbSeparator />
+                    <WorkspaceBreadcrumbItem current>
+                      <span className="truncate">{drilled.displayName}</span>
+                    </WorkspaceBreadcrumbItem>
+                  </WorkspaceBreadcrumb>
+                </div>
+              ) : null}
+              <ProjectDashboardView
+                key={scopedProjectKey(scopeProjectRef(drilled.environmentId, drilled.id))}
+                project={drilled}
+                environmentLabel={environmentLabelFor(drilled)}
               />
-            )}
-            renderLink={(target, children, className) => (
-              <button
-                type="button"
-                className={className}
-                aria-pressed={selected.has(target.projectId)}
-                onClick={() => choose([target.projectId])}
-              >
-                {children}
-              </button>
-            )}
-          />
+            </>
+          ) : (
+            <>
+              {selected.size > 1 ? (
+                <div className="mb-3">
+                  <button
+                    type="button"
+                    className="rounded-sm text-sm text-muted-foreground hover:text-foreground focus-visible:outline-2"
+                    onClick={() => choose([])}
+                  >
+                    {gt`All projects`}
+                  </button>
+                </div>
+              ) : null}
+              <ProjectDirectoryDom
+                sort="recent"
+                locale={locale}
+                labels={labels}
+                emptyMessage={projects.length === 0 ? gt`No projects yet` : undefined}
+                groups={
+                  projects.length === 0 ? [] : [{ environmentId: "home", label: "", projects }]
+                }
+                renderIcon={(_environmentId, project) => (
+                  <ProjectFavicon
+                    project={project.group}
+                    fallbackProjects={groupIconFallbacks(
+                      project.group.memberProjects,
+                      project.group,
+                    )}
+                    className="size-8"
+                  />
+                )}
+                renderLink={(target, children, className) => (
+                  <button
+                    type="button"
+                    className={className}
+                    aria-pressed={selected.has(target.projectId)}
+                    onClick={() => choose([target.projectId])}
+                  >
+                    {children}
+                  </button>
+                )}
+              />
+            </>
+          )}
         </WorkspacePageContainer>
       </div>
     </div>

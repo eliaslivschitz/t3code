@@ -74,12 +74,21 @@ type DefaultStoredLayout = Readonly<Record<SidebarRowLine, ReadonlyArray<string>
 };
 
 // Stored as "id" or "id:form". Spacers may repeat; every other item appears once.
-// One line per thread: the title, then a small time. A saved `{}` follows this.
+// The card as it looked before rows could be arranged, so nobody's sidebar changes until they edit
+// it. Running subagents is new; it only shows while a thread runs some.
 const DEFAULT_STORED_LAYOUT: DefaultStoredLayout = {
-  top: ["projectIcon", "title", "pullRequest", "issues", "agents", "time"],
-  middle: [],
-  bottom: [],
-  hidden: ["projectName", "environment:wide", "branch:wide", "terminals", "subagents"],
+  top: ["projectIcon", "projectName", "spacer", "time"],
+  middle: ["title"],
+  bottom: [
+    "environment:wide",
+    "spacer",
+    "terminals",
+    "subagents",
+    "pullRequest",
+    "issues",
+    "agents",
+  ],
+  hidden: ["branch:wide"],
 };
 
 const ITEM_IDS = new Set<string>(SIDEBAR_ROW_ITEMS.map((item) => item.id));
@@ -94,12 +103,21 @@ function parseToken(stored: string): Omit<SidebarRowToken, "key"> | null {
   };
 }
 
-/** Mobile's thread list is one line until someone edits the layout. */
+/** Two lines: the title, then metadata that keeps its height when a thread has none. */
 export const MOBILE_DEFAULT_STORED_LAYOUT: DefaultStoredLayout = {
-  top: ["projectIcon", "title:truncate", "pullRequest", "agents", "time"],
+  top: ["projectIcon", "title:truncate"],
   middle: [],
-  bottom: [],
-  hidden: ["projectName", "environment:wide", "branch:wide", "terminals", "subagents", "issues"],
+  bottom: ["pullRequest", "subagents"],
+  hidden: [
+    "projectName",
+    "environment:wide",
+    "branch:wide",
+    "terminals",
+    "issues",
+    "agents",
+    "time",
+  ],
+  keep: ["middle", "bottom"],
 };
 
 export function resolveSidebarRowLayout(

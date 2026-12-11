@@ -149,9 +149,19 @@ describe.each([
 describe("mobile thread row defaults", () => {
   it("saves an unchanged mobile layout as empty, so later default changes reach it", () => {
     const layout = resolveSidebarRowLayout({}, MOBILE_DEFAULT_STORED_LAYOUT);
-    expect(ids(layout.top)).toEqual(["projectIcon", "title", "pullRequest", "agents", "time"]);
+    expect(ids(layout.top)).toEqual(["projectIcon", "title"]);
     expect(layout.top.find((token) => token.id === "title")?.form).toBe("truncate");
-    expect(layout.keepLines).toEqual([]);
+    expect(ids(layout.bottom)).toEqual(["pullRequest", "subagents"]);
+    expect(ids(layout.hidden)).toEqual([
+      "projectName",
+      "environment",
+      "branch",
+      "terminals",
+      "issues",
+      "agents",
+      "time",
+    ]);
+    expect(layout.keepLines).toEqual(["middle", "bottom"]);
     expect(storedSidebarRowLayout(layout, MOBILE_DEFAULT_STORED_LAYOUT)).toEqual({});
   });
 });
@@ -161,9 +171,7 @@ describe("item forms", () => {
     const layout = resolveSidebarRowLayout({});
     expect(storedSidebarRowLayout(layout)).toEqual({});
     const stored = storedSidebarRowLayout(setSidebarRowTokenForm(layout, "environment", "compact"));
-    expect(stored.hidden).toContain("environment:compact");
-    expect(
-      resolveSidebarRowLayout(stored).hidden.find((token) => token.id === "environment")?.form,
-    ).toBe("compact");
+    expect(stored.bottom?.[0]).toBe("environment:compact");
+    expect(resolveSidebarRowLayout(stored).bottom[0]?.form).toBe("compact");
   });
 });

@@ -197,6 +197,7 @@ export function ProjectDirectoryBoard<Project extends DirectoryProject>({
     <ul className="pd-board">
       {rows.map(({ project, environmentId, description }) => {
         const activityAt = lastActivity(project);
+        const threadCount = project.threadCount ?? 0;
         return (
           <li
             key={JSON.stringify([environmentId, project.id])}
@@ -207,49 +208,46 @@ export function ProjectDirectoryBoard<Project extends DirectoryProject>({
             {renderLink(
               { kind: "project", environmentId, projectId: project.id },
               <>
-                <span className="pd-tile-top">
-                  <span className="pd-tile-icon">
-                    {renderIcon?.(environmentId, project) ??
-                      (project.iconDataUrl ? (
-                        <img src={project.iconDataUrl} alt="" />
-                      ) : project.iconText ? (
-                        <span aria-hidden>{project.iconText}</span>
-                      ) : (
-                        <ProjectInitial title={project.title} />
-                      ))}
-                  </span>
-                  {Boolean(project.activeCount) && project.activeLabel && (
-                    <small className="pd-running">{project.activeLabel}</small>
-                  )}{" "}
-                  {Boolean(project.waitingCount) && project.waitingLabel && (
-                    <small className="pd-waiting">{project.waitingLabel}</small>
-                  )}
-                  <i className="pd-chevron" aria-hidden />
+                <span className="pd-tile-icon">
+                  {renderIcon?.(environmentId, project) ??
+                    (project.iconDataUrl ? (
+                      <img src={project.iconDataUrl} alt="" />
+                    ) : project.iconText ? (
+                      <span aria-hidden>{project.iconText}</span>
+                    ) : (
+                      <ProjectInitial title={project.title} />
+                    ))}
                 </span>
-                <strong className="pd-tile-title" dir="auto">
-                  {project.title}
-                </strong>
-                {description && (
-                  <small className="pd-destination" dir="auto">
-                    {description}
-                  </small>
-                )}
-                {project.archivedAt && <small>{labels.archived}</small>}
-                <span className="pd-tile-stats">
-                  {project.threadCount !== undefined && (
-                    <span>
-                      <small>{labels.threads}</small>{" "}
-                      <b>{project.threadCount.toLocaleString(locale)}</b>
-                    </span>
-                  )}{" "}
-                  {activityAt && (
-                    <span>
-                      <small>{labels.latestActivity}</small>{" "}
-                      <time dateTime={activityAt}>
+                <span className="pd-tile-copy">
+                  <span className="pd-tile-line">
+                    <strong className="pd-tile-title" dir="auto">
+                      {project.title}
+                    </strong>
+                    {activityAt && (
+                      <time className="pd-tile-activity" dateTime={activityAt}>
                         {formatRelativeActivity(activityAt, now, relative) ?? activityAt}
                       </time>
-                    </span>
-                  )}
+                    )}
+                  </span>
+                  <span className="pd-tile-stats">
+                    {Boolean(project.activeCount) && project.activeLabel && (
+                      <small className="pd-running">{project.activeLabel}</small>
+                    )}
+                    {Boolean(project.waitingCount) && project.waitingLabel && (
+                      <small className="pd-waiting">{project.waitingLabel}</small>
+                    )}
+                    {threadCount > 0 && (
+                      <span>
+                        <small>{labels.threads}</small> <b>{threadCount.toLocaleString(locale)}</b>
+                      </span>
+                    )}
+                    {description && (
+                      <small className="pd-destination" dir="auto">
+                        {description}
+                      </small>
+                    )}
+                    {project.archivedAt && <small>{labels.archived}</small>}
+                  </span>
                 </span>
               </>,
               "pd-project-link",
