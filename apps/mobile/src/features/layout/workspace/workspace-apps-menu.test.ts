@@ -6,9 +6,8 @@ import {
   deriveWorkspaceTabAnchorRect,
   isWorkspaceAppId,
   isWorkspaceRouteApp,
-  isWorkspaceSettingsApp,
-  workspaceAppSettingsPage,
 } from "./workspace-apps-menu";
+import { NAVIGATION_TAB_ORDER } from "./navigation-tab-order";
 
 describe("workspace apps menu", () => {
   it("builds app entries with active state only when not in Settings", () => {
@@ -73,13 +72,20 @@ describe("workspace apps menu", () => {
     expect(isWorkspaceAppId("apps")).toBe(false);
   });
 
-  it("opens Beads as a Settings page and Projects and Camera as routes", () => {
-    expect(isWorkspaceSettingsApp("beads")).toBe(true);
-    expect(workspaceAppSettingsPage("beads")).toBe("SettingsBeads");
-    expect(isWorkspaceRouteApp("beads")).toBe(false);
-    for (const app of ["whatsapp", "projects", "camera", "usage"] as const) {
-      expect(isWorkspaceSettingsApp(app)).toBe(false);
+  it("selects the Beads tab, like WhatsApp and Usage, and opens Projects and Camera as routes", () => {
+    for (const app of ["whatsapp", "beads", "usage"] as const) {
+      expect(isWorkspaceRouteApp(app)).toBe(false);
+      expect(NAVIGATION_TAB_ORDER).toContain(app);
     }
+    expect(isWorkspaceRouteApp("projects")).toBe(true);
+    expect(isWorkspaceRouteApp("camera")).toBe(true);
+    expect(
+      buildWorkspaceAppEntries({
+        labels: { projects: "Projects", beads: "Beads", usage: "Usage limits" },
+        selectedTab: "beads",
+        settingsOpen: false,
+      }).filter((entry) => entry.selected),
+    ).toMatchObject([{ id: "beads" }]);
   });
 
   it("lists Camera before Beads where the native camera is built in", () => {

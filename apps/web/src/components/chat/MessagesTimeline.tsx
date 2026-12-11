@@ -104,6 +104,7 @@ import {
 } from "./MessagesTimeline.logic";
 import { type ThreadFindMatch } from "./threadFind";
 import { useThreadFindNavigation } from "./useThreadFindNavigation";
+import { useThreadMessageJump } from "./useThreadMessageJump";
 import { TooltipProvider, TooltipScrollDismissArea } from "../ui/tooltip";
 import { WorktreeSetupCard } from "./WorktreeSetupCard";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
@@ -1314,6 +1315,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
     rowIndex: activeFindMatch ? rows.findIndex((row) => row.id === activeFindMatch.entryId) : -1,
     listRef,
     contentInsetEndAdjustment,
+  });
+
+  useThreadMessageJump({
+    threadKey: listIdentityKey,
+    rows,
+    listRef,
+    listReady: findListReady && !restoringThreadPosition,
+    navigate: navigateTimeline,
+    historyControls,
   });
 
   // LegendList moves rows one commit late; per-row providers prevent thread context leaks.

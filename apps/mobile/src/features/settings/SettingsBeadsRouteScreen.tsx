@@ -4,7 +4,6 @@ import {
   AuthSettingsWriteScope,
   beadsIsSetUp,
   DEFAULT_SERVER_SETTINGS,
-  type BeadsState,
   type EnvironmentId,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
@@ -20,35 +19,12 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useBeadsStateLabel } from "../beads/useBeadsStateLabel";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
-
-function useBeadsStateLabel() {
-  const gt = useGT();
-  return (state: BeadsState): string => {
-    switch (state) {
-      case "off":
-        return gt`Off`;
-      case "no-binary":
-        return gt`bd not found`;
-      case "not-initialized":
-        return gt`No database yet`;
-      case "embedded":
-        return gt`Embedded mode`;
-      case "stopped":
-        return gt({ context: "process state" })`Stopped`;
-      case "starting":
-        return gt`Starting…`;
-      case "running":
-        return gt({ context: "process state" })`Running`;
-      case "failed":
-        return gt({ context: "process state" })`Failed`;
-    }
-  };
-}
 
 function EnvironmentBeadsSection(props: {
   readonly environmentId: EnvironmentId;

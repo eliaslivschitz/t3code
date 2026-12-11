@@ -1,6 +1,11 @@
 import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
-import { AuthOrchestrationOperateScope, EnvironmentId, type ProjectId } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  EnvironmentId,
+  ThreadId,
+  type ProjectId,
+} from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 
@@ -54,7 +59,9 @@ export function ThreadHeader(props: {
   const beadsMenu = useThreadBeadsMenu({
     environmentId,
     projectId: props.projectId,
+    threadId: ThreadId.make(String(props.gitControls.threadId)),
     gitMenu,
+    onOpenTask: props.onReturnToThread,
   });
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;

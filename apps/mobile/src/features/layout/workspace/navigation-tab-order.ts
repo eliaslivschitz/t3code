@@ -7,6 +7,7 @@ export const NAVIGATION_TAB_ORDER = [
   "usage",
   "apps",
   "whatsapp",
+  "beads",
 ] as const;
 /** Settings is the last button. Three sections beside it is what the bar was drawn for. */
 export const NAVIGATION_DOCK_CAPACITY = 3;
@@ -44,6 +45,7 @@ export const NAVIGATION_TAB_LABELS: Readonly<Record<NavigationTab, string | Msg>
   apps: msg("Apps"),
   whatsapp: "WhatsApp",
   usage: msg({ context: "navigation tab, provider usage limits" })`Usage`,
+  beads: msg({ context: "navigation tab, Beads work tracker" })`Beads`,
 };
 
 function isNavigationTab(value: unknown): value is NavigationTab {

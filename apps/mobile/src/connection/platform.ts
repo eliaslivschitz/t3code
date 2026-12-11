@@ -20,6 +20,7 @@ import * as Network from "expo-network";
 import { AppState } from "react-native";
 
 import { authClientMetadata } from "../lib/authClientMetadata";
+import { isThreadSyncHolding } from "../lib/native/android-control";
 import * as Runtime from "../lib/runtime";
 import * as MobileStorage from "../persistence/mobile-storage";
 import { appAtomRegistry } from "../state/atom-registry";
@@ -115,7 +116,9 @@ const networkPathChanges = Stream.callback<"network-changed">((queue) =>
 const layerWakeups = Wakeups.layer({
   changes: Stream.mergeAll(
     [
-      Stream.callback<"application-active-probe" | "application-active-long">((queue) =>
+      Stream.callback<
+        "application-active-probe" | "application-active-long" | "application-active-held"
+      >((queue) =>
         Effect.acquireRelease(
           Effect.gen(function* () {
             const nowMs = yield* Clock.currentTimeMillis;
@@ -126,7 +129,11 @@ const layerWakeups = Wakeups.layer({
                 return;
               }
               if (state === "active") {
-                const wakeup = mobileApplicationActiveWakeup(backgroundedAtMs, Date.now());
+                const wakeup = mobileApplicationActiveWakeup(
+                  backgroundedAtMs,
+                  Date.now(),
+                  isThreadSyncHolding(),
+                );
                 if (wakeup !== null) Queue.offerUnsafe(queue, wakeup);
                 backgroundedAtMs = null;
               }

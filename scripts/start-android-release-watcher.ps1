@@ -44,6 +44,22 @@ if ($InstallScheduledTask) {
   exit 0
 }
 
+$drainLoopScript = Join-Path $PSScriptRoot "drain-android-release-loop.ps1"
+$drainCommand = Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" |
+  Where-Object { $_.CommandLine -like "*drain-android-release-loop.ps1*" }
+if (-not $drainCommand -and (Test-Path -LiteralPath $drainLoopScript)) {
+  $drainStart = New-Object System.Diagnostics.ProcessStartInfo
+  $drainStart.FileName = "powershell.exe"
+  $drainStart.Arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$drainLoopScript`""
+  $drainStart.UseShellExecute = $false
+  $drainStart.CreateNoWindow = $true
+  [void][System.Diagnostics.Process]::Start($drainStart)
+}
+
+$logDir = Join-Path $env:USERPROFILE ".t3\android-release"
+New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+$watcherLog = Join-Path $logDir "watcher.log"
+$watcherErr = Join-Path $logDir "watcher.err.log"
 Write-Host "Starting Android main release watcher for $repoRoot (poll=${PollMs}ms, debounce=${DebounceMs}ms)..."
-& $nodeCmd $watcherScript --repo-root $repoRoot --poll-ms $PollMs --debounce-ms $DebounceMs @(if ($StateDir) { "--state-dir", $StateDir }) @(if ($BuildOnStart) { "--build-on-start" }) @(if ($DryRun) { "--dry-run" })
+& $nodeCmd $watcherScript --repo-root $repoRoot --poll-ms $PollMs --debounce-ms $DebounceMs @(if ($StateDir) { "--state-dir", $StateDir }) @(if ($BuildOnStart) { "--build-on-start" }) @(if ($DryRun) { "--dry-run" }) 1>> $watcherLog 2>> $watcherErr
 exit $LASTEXITCODE

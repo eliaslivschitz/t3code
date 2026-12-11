@@ -1,19 +1,48 @@
 import type { ProjectDashboard } from "@t3tools/contracts";
-import { type ProjectThreadMark } from "@t3tools/shared/projectThreadLane";
-import { type ProjectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
+import { minuteTick } from "@t3tools/client-runtime/clock";
+import {
+  laneWord,
+  stateWord,
+  type ProjectDashboardLabels,
+} from "@t3tools/shared/projectDashboardCopy";
+import { projectThreadLane, type ProjectThreadMark } from "@t3tools/shared/projectThreadLane";
 import { formatRelativeActivity } from "@t3tools/shared/projectVisit";
-import { useMemo, type ReactNode } from "react";
-import { ProjectSinceVisit, ProjectThreadBrowser, useCoarseNow } from "./threadsView.tsx";
+import {
+  Fragment,
+  memo,
+  useId,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
+
+import { AutomationsBlock } from "./AutomationsBlock.tsx";
+import {
+  compactNumber,
+  messageDays,
+  projectOverview,
+  usd,
+  type OverviewGroup,
+  type OverviewThread,
+} from "./overview.ts";
 
 export type { ProjectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
-export { useCoarseNow } from "./threadsView.tsx";
+export { AutomationsBlock };
+
+/** The clock for relative labels: epoch ms floored to the minute, shared with the rest of the app. */
+export function useCoarseNow() {
+  const minute = useSyncExternalStore(
+    minuteTick.subscribe,
+    minuteTick.getSnapshot,
+    minuteTick.getSnapshot,
+  );
+  return Date.parse(`${minute}:00Z`);
+}
 
 export type ProjectDashboardTarget =
   | { kind: "project"; environmentId: string; projectId: string }
-  | { kind: "thread"; threadId: string }
-  | { kind: "task"; taskId: string }
-  | { kind: "whatsapp" }
-  | { kind: "archive" };
+  | { kind: "thread"; threadId: string };
 
 export type DomLink<T extends ProjectDashboardTarget = ProjectDashboardTarget> = (
   target: T,
@@ -232,23 +261,212 @@ export function ProjectDirectoryBoard<Project extends DirectoryProject>({
   );
 }
 
+function MessagesPerDay({
+  days,
+  locale,
+  labels,
+}: {
+  readonly days: NonNullable<ProjectDashboard["days"]>;
+  readonly locale: string;
+  readonly labels: ProjectDashboardLabels;
+}) {
+  // @effect-diagnostics-next-line globalDate:off -- The chart is the viewer's local days, not a UTC instant.
+  const week = messageDays(days, new Date(useCoarseNow()));
+  const most = Math.max(1, ...week.map((entry) => entry.messages));
+  // A date without a zone offset parses as local time, so the day number matches the key.
+  // @effect-diagnostics-next-line globalDate:off -- A date-only key parses as local midnight so the day number matches.
+  const dates = week.map((entry) => new Date(`${entry.day}T00:00:00`));
+  const range = new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" }).formatRange(
+    dates[0]!,
+    dates.at(-1)!,
+  );
+  const values = week.map((entry) => entry.messages.toLocaleString(locale)).join(", ");
+  return (
+    <div className="pd-messages">
+      <small>
+        {labels.messages}, {range}
+      </small>
+      <div
+        className="pd-days"
+        role="img"
+        aria-label={`${labels.messagesPerDay}, ${range}: ${values}`}
+      >
+        {week.map((entry, index) => (
+          <span key={entry.day}>
+            <b>{entry.messages.toLocaleString(locale)}</b>
+            <span>
+              <i style={{ height: `${Math.round((entry.messages / most) * 100)}%` }} />
+            </span>
+            <small>{dates[index]!.getDate().toLocaleString(locale)}</small>
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+type ThreadLink = DomLink<Extract<ProjectDashboardTarget, { kind: "thread" }>>;
+
+const GroupThreads = memo(function GroupThreads({
+  id,
+  threads,
+  marks,
+  locale,
+  labels,
+  renderLink,
+}: {
+  readonly id: string;
+  readonly threads: readonly OverviewThread[];
+  readonly marks: Readonly<Record<string, ProjectThreadMark>> | undefined;
+  readonly locale: string;
+  readonly labels: ProjectDashboardLabels;
+  readonly renderLink: ThreadLink;
+}) {
+  const now = useCoarseNow();
+  const relative = useMemo(
+    () => new Intl.RelativeTimeFormat(locale, { numeric: "auto" }),
+    [locale],
+  );
+  return (
+    <ul className="pd-group-threads" id={id}>
+      {threads.map((thread) => {
+        const mark = marks?.[thread.threadId];
+        const word =
+          stateWord(mark, labels) ??
+          (thread.archivedAt ? labels.archived : laneWord(projectThreadLane(thread, mark), labels));
+        const when = formatRelativeActivity(thread.updatedAt, now, relative);
+        const { totalTokens, estimatedCostUsd } = thread.usage;
+        const content = (
+          <>
+            <span className="pd-row-line">
+              <strong>
+                <span dir="auto">{thread.title}</span>
+              </strong>{" "}
+              <span className="pd-row-when">
+                {word}
+                {when && (
+                  <>
+                    {" · "}
+                    <time dateTime={thread.updatedAt}>{when}</time>
+                  </>
+                )}
+              </span>
+            </span>{" "}
+            {(totalTokens > 0 || estimatedCostUsd !== null) && (
+              <span className="pd-group-cap">
+                {totalTokens > 0 && <b>{compactNumber(totalTokens, locale)}</b>}
+                {totalTokens > 0 && estimatedCostUsd !== null && " · "}
+                {estimatedCostUsd !== null && <b>{usd(estimatedCostUsd, locale)}</b>}
+              </span>
+            )}
+          </>
+        );
+        return (
+          <li key={thread.threadId}>
+            {thread.source === "bb" ? (
+              <div className="pd-thread-row">{content}</div>
+            ) : (
+              renderLink({ kind: "thread", threadId: thread.threadId }, content, "pd-thread-row")
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+});
+
+function TopicGroup({
+  group,
+  open,
+  onToggle,
+  marks,
+  locale,
+  labels,
+  renderLink,
+}: {
+  readonly group: OverviewGroup;
+  readonly open: boolean;
+  readonly onToggle: () => void;
+  readonly marks: Readonly<Record<string, ProjectThreadMark>> | undefined;
+  readonly locale: string;
+  readonly labels: ProjectDashboardLabels;
+  readonly renderLink: ThreadLink;
+}) {
+  const listId = useId();
+  const count = (value: number, word: string) => (
+    <>
+      <b>{value.toLocaleString(locale)}</b> {word}
+    </>
+  );
+  const caption: ReadonlyArray<readonly [string, ReactNode]> = [
+    ["open", group.open > 0 && count(group.open, labels.openWord)],
+    ["settled", group.done > 0 && count(group.done, labels.settledWord)],
+    ["unloaded", group.partial && labels.moreNotLoaded],
+    ["tokens", group.tokens > 0 && <b>{compactNumber(group.tokens, locale)}</b>],
+    [
+      "cost",
+      group.estimatedUsd !== null && (
+        <>
+          <b>{usd(group.estimatedUsd, locale)}</b> {labels.estimatedWord}
+        </>
+      ),
+    ],
+  ];
+  return (
+    <section className="pd-group">
+      <button
+        type="button"
+        className="pd-group-row"
+        aria-expanded={open}
+        aria-controls={open ? listId : undefined}
+        onClick={onToggle}
+      >
+        <span className="pd-group-mark" data-tone={group.tone} aria-hidden />
+        <span className="pd-group-body">
+          <span className="pd-group-line">
+            <strong className="pd-group-name" dir="auto">
+              {group.topic ?? labels.other}
+            </strong>{" "}
+            <span className="pd-group-count">{group.total.toLocaleString(locale)}</span>
+          </span>{" "}
+          <span className="pd-progress" aria-hidden>
+            {group.done > 0 && <i data-kind="done" style={{ flexGrow: group.done }} />}
+            {group.open > 0 && <i data-kind="open" style={{ flexGrow: group.open }} />}
+            {group.partial && <i data-kind="unloaded" />}
+          </span>
+          <span className="pd-group-cap">
+            {caption
+              .filter(([, part]) => part)
+              .map(([key, part], index) => (
+                <Fragment key={key}>
+                  {index > 0 && " · "}
+                  {part}
+                </Fragment>
+              ))}
+          </span>
+        </span>
+      </button>
+      {open && (
+        <GroupThreads
+          id={listId}
+          threads={group.rows}
+          marks={marks}
+          locale={locale}
+          labels={labels}
+          renderLink={renderLink}
+        />
+      )}
+    </section>
+  );
+}
+
 export interface ProjectDashboardDomProps {
   readonly title: string;
-  readonly workspaceRoot: string;
   readonly environmentLabel: string;
   readonly data: ProjectDashboard | null;
-  readonly tasks: ReadonlyArray<{
-    id: string;
-    title: string;
-    enabled: boolean;
-    nextRunAt?: string | null;
-  }>;
-  readonly liveThreads?: readonly {
-    id: string;
-    title: string;
-    state: "approval" | "input" | "working";
-  }[];
-  readonly taskStatus: string | null;
+  readonly marks?: Readonly<Record<string, ProjectThreadMark>>;
+  /** The full read has not arrived, so older settled threads may be missing. */
+  readonly detailPending?: boolean;
   readonly status: string | null;
   readonly error: string | null;
   readonly locale: string;
@@ -256,33 +474,17 @@ export interface ProjectDashboardDomProps {
   readonly refreshDisabled: boolean;
   readonly onRefresh: () => void;
   readonly onOpenSettings?: () => void;
-  readonly renderLink: DomLink<Exclude<ProjectDashboardTarget, { kind: "project" }>>;
-  readonly onExpandThread?: (threadId: string | null) => void;
-  readonly renderThreadPreview?: (threadId: string) => ReactNode;
-  readonly preview?: ReactNode;
+  readonly renderLink: ThreadLink;
   readonly icon?: ReactNode;
-  readonly detailPending?: boolean;
-  readonly marks?: Readonly<Record<string, ProjectThreadMark>>;
-  readonly client?: {
-    readonly name: string;
-    readonly unread: number;
-    readonly lastMessage: string | null;
-  } | null;
-  readonly showWhatsApp?: boolean;
-  readonly onOrganizeTopics?: () => void;
-  readonly organizingTopics?: boolean;
-  readonly onMoveThread?: (threadId: string, topic: string | null) => void;
-  readonly onRenameTopic?: (from: string, to: string) => void;
-  readonly lastVisitedAt?: string | null;
+  readonly onOpenAutomationHome?: (() => void) | undefined;
 }
 
 export function ProjectDashboardDom({
   title,
   environmentLabel,
   data,
-  tasks,
-  taskStatus,
-  liveThreads,
+  marks,
+  detailPending = false,
   status,
   error,
   locale,
@@ -291,24 +493,21 @@ export function ProjectDashboardDom({
   onRefresh,
   onOpenSettings,
   renderLink,
-  onExpandThread,
-  renderThreadPreview,
-  preview,
   icon,
-  marks,
-  client = null,
-  showWhatsApp = false,
-  onOrganizeTopics,
-  organizingTopics,
-  onMoveThread,
-  onRenameTopic,
-  lastVisitedAt,
+  onOpenAutomationHome,
 }: ProjectDashboardDomProps) {
-  const hasWhatsAppAction = Boolean(client || showWhatsApp);
-  const runAt = useMemo(
-    () => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }),
-    [locale],
+  const [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(() => new Set());
+  const threads = data?.threads;
+  const overview = useMemo(
+    () => threads && projectOverview({ threads, marks, locale, partial: detailPending }),
+    [threads, marks, locale, detailPending],
   );
+  const toggle = (key: string) =>
+    setOpenGroups((current) => {
+      const next = new Set(current);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
   return (
     <div className="t3-projects pd-dashboard">
       <div className="pd-heading">
@@ -316,6 +515,19 @@ export function ProjectDashboardDom({
         <div className="pd-title">
           <small dir="auto">{environmentLabel}</small>
           <h1 dir="auto">{title}</h1>
+          {overview && overview.tokens > 0 && (
+            <p className="pd-totals">
+              <b>{compactNumber(overview.tokens, locale)}</b> {labels.tokensWord}
+              {overview.estimatedUsd !== null && (
+                <>
+                  {" · "}
+                  <b>{usd(overview.estimatedUsd, locale)}</b> {labels.estimatedWord}
+                  {overview.unpriced && ` (${labels.partialWord})`}
+                </>
+              )}
+              {detailPending && ` · ${labels.loadedOnly}`}
+            </p>
+          )}
         </div>
         <div className="pd-heading-actions">
           {onOpenSettings && (
@@ -375,130 +587,63 @@ export function ProjectDashboardDom({
           {status}
         </p>
       )}
-      {hasWhatsAppAction && (
-        <section className="pd-whatsapp">
-          {renderLink(
-            { kind: "whatsapp" },
-            <>
-              <span className="pd-whatsapp-icon" aria-hidden>
-                <svg
-                  width="18"
-                  height="18"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
-                </svg>
-              </span>
-              <span className="pd-whatsapp-body">
-                <strong dir="auto">{client ? client.name : labels.whatsAppChats}</strong>{" "}
-                <small dir="auto">
-                  {client?.lastMessage ||
-                    (client && client.unread > 0 ? labels.unread : labels.whatsApp)}
-                </small>
-              </span>{" "}
-              {client && client.unread > 0 && (
-                <span className="pd-whatsapp-badge">{client.unread.toLocaleString(locale)}</span>
-              )}
-              <i className="pd-chevron" aria-hidden />
-            </>,
-            "pd-whatsapp-button",
-          )}
-        </section>
-      )}
-      {liveThreads && liveThreads.length > 0 && (
-        <details className="pd-live" open>
-          <summary>
-            <i className="pd-chevron" aria-hidden />
-            <h2>
-              {labels.activeNow} <small>{liveThreads.length.toLocaleString(locale)}</small>
-            </h2>
-          </summary>
-          <ul className="pd-rows">
-            {liveThreads.map((thread) => (
-              <li key={thread.id}>
-                {renderLink(
-                  { kind: "thread", threadId: thread.id },
-                  <>
-                    <strong dir="auto">{thread.title}</strong>{" "}
-                    <span data-state={thread.state}>
-                      {thread.state === "working"
-                        ? labels.working
-                        : thread.state === "input"
-                          ? labels.input
-                          : labels.approval}
-                    </span>
-                  </>,
-                  "pd-live-link",
-                )}
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
-      {data && (
-        <ProjectSinceVisit
-          threads={data.threads}
-          marks={marks}
-          lastVisitedAt={lastVisitedAt}
-          labels={labels}
-          locale={locale}
-          renderLink={renderLink}
-        />
-      )}
-      {preview}
-      {data && (
-        <ProjectThreadBrowser
-          threads={data.threads}
-          marks={marks}
-          labels={labels}
-          locale={locale}
-          renderLink={renderLink}
-          renderThreadPreview={renderThreadPreview}
-          onExpandThread={onExpandThread}
-          onOrganizeTopics={onOrganizeTopics}
-          organizingTopics={organizingTopics}
-          onMoveThread={onMoveThread}
-          onRenameTopic={onRenameTopic}
-          lastVisitedAt={lastVisitedAt}
-        />
-      )}
-      {(tasks.length > 0 || taskStatus) && (
-        <section>
-          <h2>
-            {labels.scheduledTasks}{" "}
-            <small>{tasks.length > 0 && tasks.length.toLocaleString(locale)}</small>
-          </h2>
-          {tasks.length ? (
-            <ul className="pd-rows">
-              {tasks.map((task) => (
-                <li key={task.id}>
-                  {renderLink(
-                    { kind: "task", taskId: task.id },
-                    <>
-                      <span className="pd-task-name">
-                        <strong dir="auto">{task.title}</strong>{" "}
-                        {task.enabled && task.nextRunAt && (
-                          <small>
-                            {labels.nextRun} · {runAt.format(Date.parse(task.nextRunAt))}
-                          </small>
-                        )}
-                      </span>{" "}
-                      <small>{task.enabled ? labels.enabled : labels.paused}</small>
-                    </>,
-                    "pd-task-link",
-                  )}
-                </li>
-              ))}
-            </ul>
+      {data && overview && (
+        <>
+          <div className="pd-band">
+            <div className="pd-health">
+              <small>{labels.health}</small>
+              <svg width="52" height="52" viewBox="0 0 52 52" aria-hidden>
+                <circle cx="26" cy="26" r="20" fill="none" strokeWidth="5" strokeDasharray="3 4" />
+              </svg>
+              <span>{labels.notChecked}</span>
+            </div>
+            {data.days && <MessagesPerDay days={data.days} locale={locale} labels={labels} />}
+          </div>
+          {data.threads.length === 0 ? (
+            <p className="pd-empty">{labels.noThreads}</p>
           ) : (
-            <p className="pd-muted">{taskStatus ?? labels.noTasks}</p>
+            <>
+              <p className="pd-legend">
+                <span>
+                  <i data-kind="done" aria-hidden />
+                  {labels.settled}
+                </span>{" "}
+                <span>
+                  <i data-kind="open" aria-hidden />
+                  {labels.openLane}
+                </span>{" "}
+                {detailPending && (
+                  <span>
+                    <i data-kind="unloaded" aria-hidden />
+                    {labels.notLoaded}
+                  </span>
+                )}
+              </p>
+              <div>
+                {overview.groups.map((group) => (
+                  <TopicGroup
+                    key={group.key}
+                    group={group}
+                    open={openGroups.has(group.key)}
+                    onToggle={() => toggle(group.key)}
+                    marks={marks}
+                    locale={locale}
+                    labels={labels}
+                    renderLink={renderLink}
+                  />
+                ))}
+              </div>
+            </>
           )}
-        </section>
+          {data.androidRelease && (
+            <AutomationsBlock
+              release={data.androidRelease}
+              labels={labels}
+              locale={locale}
+              {...(onOpenAutomationHome ? { onOpenHome: onOpenAutomationHome } : {})}
+            />
+          )}
+        </>
       )}
     </div>
   );

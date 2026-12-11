@@ -1,20 +1,26 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import {
+  AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   beadsIsSetUp,
   type BeadsProjectStatus,
+  type BeadsThreadIssue,
   type EnvironmentId,
   type ProjectId,
+  type ScopedThreadRef,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { CircleDotIcon, TriangleAlertIcon } from "lucide-react";
+import { CheckIcon, CircleDotIcon, CircleIcon, TriangleAlertIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useEnvironmentSettings } from "~/hooks/useSettings";
 import { useEnvironmentQuery } from "~/state/query";
 import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
+import { useAtomCommand } from "~/state/use-atom-command";
 import { cn } from "~/lib/utils";
 import { ThreadDetailsControl } from "../chat/ThreadDetailsControl";
 import {
@@ -31,24 +37,64 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 
+/** A task as a sentence that opens the prompt it came from, with its state as quiet metadata. */
+function BeadsTaskItem(props: {
+  readonly issue: BeadsThreadIssue;
+  readonly threadRef: ScopedThreadRef;
+}) {
+  const gt = useGT();
+  const { issue, threadRef } = props;
+  const { sourceMessageId } = issue;
+  const [Icon, statusLabel] =
+    issue.status === "closed"
+      ? [CheckIcon, gt({ context: "task status" })`Done`]
+      : issue.status === "in_progress"
+        ? [CircleDotIcon, gt({ context: "task status" })`In progress`]
+        : issue.status === "blocked"
+          ? [CircleIcon, gt({ context: "task status" })`Blocked`]
+          : issue.status === "deferred"
+            ? [CircleIcon, gt({ context: "task status" })`Deferred`]
+            : [CircleIcon, gt({ context: "task status" })`Open`];
+  return (
+    <MenuItem
+      disabled={sourceMessageId === null}
+      onClick={() => {
+        if (sourceMessageId !== null) {
+          requestThreadMessageJump(scopedThreadKey(threadRef), sourceMessageId);
+        }
+      }}
+    >
+      <Icon aria-hidden />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="line-clamp-2 wrap-anywhere">{issue.title}</span>
+        <span className="text-xs text-muted-foreground">
+          {statusLabel} · P{issue.priority}
+        </span>
+      </span>
+    </MenuItem>
+  );
+}
+
 /**
- * The thread's main control while the project has a Beads database: its ready and in-progress
- * counts, and its ready beads. The Git menu stays beside it.
+ * The thread's main control while the project has a Beads database: the tasks this thread made,
+ * each opening its prompt. The Git menu stays beside it.
  */
 function BeadsThreadControl(props: {
   readonly status: BeadsProjectStatus;
   readonly onOpen: () => void;
+  readonly threadRef: ScopedThreadRef;
 }) {
   const gt = useGT();
   const navigate = useNavigate();
-  const { copyToClipboard } = useCopyToClipboard();
-  const { status } = props;
-  const counts = status.counts;
+  const { status, threadRef } = props;
+  const { environmentId } = threadRef;
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const restart = useAtomCommand(serverEnvironment.beadsRestart, { label: "restart beads" });
   const unhealthy = status.state !== "running";
-  const summary =
-    counts === null
-      ? null
-      : gt`${{ ready: counts.ready }} ready · ${{ inProgress: counts.inProgress }} active`;
+  const openTasks = status.thread.filter((issue) => issue.status !== "closed");
+  const doneTasks = status.thread.filter((issue) => issue.status === "closed");
+  const summary = openTasks.length === 0 ? null : gt`${{ count: openTasks.length }} open`;
+  const openSettings = () => void navigate({ to: "/settings/beads" });
 
   return (
     <Menu
@@ -83,48 +129,68 @@ function BeadsThreadControl(props: {
         ) : null}
       </MenuTrigger>
       <MenuPopup align="start" className="w-80">
-        {unhealthy ? (
-          <MenuGroup>
-            <MenuGroupLabel>
-              {status.state === "embedded" ? (
-                <T>Beads cannot open this database</T>
-              ) : (
+        {status.state === "embedded" ? (
+          <MenuItem onClick={openSettings}>
+            <TriangleAlertIcon aria-hidden />
+            <span className="min-w-0 flex-1">
+              <T>Beads cannot open this database</T>
+            </span>
+          </MenuItem>
+        ) : unhealthy ? (
+          <MenuItem
+            onClick={() => {
+              if (!canOperate) {
+                props.onOpen();
+                return;
+              }
+              void restart({ environmentId, input: { projectId: status.projectId } }).then(
+                props.onOpen,
+              );
+            }}
+          >
+            <TriangleAlertIcon aria-hidden />
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span>
                 <T>Beads is not running</T>
-              )}
-            </MenuGroupLabel>
-            <p className="px-2 pb-1.5 text-xs text-muted-foreground wrap-anywhere">
-              {status.error ?? gt`It starts the next time a thread or agent uses it.`}
-            </p>
-          </MenuGroup>
-        ) : status.ready.length === 0 ? (
-          <MenuItem disabled>
-            <T>Nothing ready in this project</T>
+              </span>
+              <span className="line-clamp-3 text-xs text-muted-foreground wrap-anywhere">
+                {status.error ?? gt`It starts the next time a thread or agent uses it.`}
+              </span>
+            </span>
           </MenuItem>
         ) : (
-          <MenuGroup>
-            <MenuGroupLabel>
-              <T>Ready in this project</T>
-            </MenuGroupLabel>
-            {status.ready.map((issue) => (
-              <MenuItem
-                key={issue.id}
-                title={gt`Copy ${{ id: issue.id }}`}
-                onClick={() => copyToClipboard(issue.id, undefined)}
-              >
-                <span className="w-7 shrink-0 font-mono text-xs text-muted-foreground">
-                  P{issue.priority}
-                </span>
-                <span className="min-w-0 flex-1 truncate">{issue.title}</span>
-                <span className="shrink-0 font-mono text-xs text-muted-foreground">{issue.id}</span>
-              </MenuItem>
-            ))}
-          </MenuGroup>
+          <>
+            <MenuGroup>
+              <MenuGroupLabel>
+                <T>This thread</T>
+              </MenuGroupLabel>
+              {status.thread.length === 0 ? (
+                <MenuItem disabled>
+                  <T>No tasks from this thread yet</T>
+                </MenuItem>
+              ) : (
+                openTasks.map((issue) => (
+                  <BeadsTaskItem key={issue.id} issue={issue} threadRef={threadRef} />
+                ))
+              )}
+            </MenuGroup>
+            {doneTasks.length > 0 ? (
+              <MenuGroup>
+                <MenuGroupLabel>
+                  <T context="task status">Done</T>
+                </MenuGroupLabel>
+                {doneTasks.map((issue) => (
+                  <BeadsTaskItem key={issue.id} issue={issue} threadRef={threadRef} />
+                ))}
+              </MenuGroup>
+            ) : null}
+          </>
         )}
         <MenuSeparator />
-        <MenuItem onClick={props.onOpen}>
+        <MenuItem variant="ghost" onClick={props.onOpen}>
           <T>Refresh</T>
         </MenuItem>
-        <MenuItem onClick={() => void navigate({ to: "/settings/beads" })}>
+        <MenuItem variant="ghost" onClick={openSettings}>
           <T>Beads settings</T>
         </MenuItem>
       </MenuPopup>
@@ -136,17 +202,26 @@ function BeadsThreadControl(props: {
 export function beadsPrimaryFor(
   status: BeadsProjectStatus | null,
   onOpen: () => void,
+  threadRef: ScopedThreadRef,
 ): ReactNode | undefined {
   if (status === null || !beadsIsSetUp(status.state)) return undefined;
-  return <BeadsThreadControl status={status} onOpen={onOpen} />;
+  return <BeadsThreadControl status={status} onOpen={onOpen} threadRef={threadRef} />;
 }
 
-export function useBeadsPrimary(environmentId: EnvironmentId, projectId: ProjectId) {
+export function useBeadsPrimary(
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+  threadId: ThreadId,
+) {
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const enabled =
     useEnvironmentSettings(environmentId, (settings) => settings.beads.enabled) && canRead;
   const query = useEnvironmentQuery(
-    enabled ? serverEnvironment.beadsProjectStatus({ environmentId, input: { projectId } }) : null,
+    enabled
+      ? serverEnvironment.beadsProjectStatus({ environmentId, input: { projectId, threadId } })
+      : null,
   );
-  return enabled ? beadsPrimaryFor(query.data, query.refresh) : undefined;
+  return enabled
+    ? beadsPrimaryFor(query.data, query.refresh, { environmentId, threadId })
+    : undefined;
 }

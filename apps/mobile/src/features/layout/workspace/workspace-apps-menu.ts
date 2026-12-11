@@ -1,7 +1,6 @@
 import type { MenuAction } from "@react-native-menu/menu";
 
 import type { VerticalHinge } from "../../../lib/layout";
-import type { SettingsPageName } from "../../settings/settings-navigation";
 import type { WorkspaceTab } from "./workspace-tabs-state";
 
 export type WorkspaceAppId = "whatsapp" | "projects" | "camera" | "beads" | "usage";
@@ -61,21 +60,6 @@ export function workspaceAppRoute(app: keyof typeof WORKSPACE_APP_ROUTES) {
   return WORKSPACE_APP_ROUTES[app];
 }
 
-const WORKSPACE_APP_SETTINGS_PAGES = {
-  beads: "SettingsBeads",
-} as const satisfies Partial<Record<WorkspaceAppId, SettingsPageName>>;
-
-/** Apps that open a Settings page. */
-export function isWorkspaceSettingsApp(
-  app: WorkspaceAppId,
-): app is keyof typeof WORKSPACE_APP_SETTINGS_PAGES {
-  return app in WORKSPACE_APP_SETTINGS_PAGES;
-}
-
-export function workspaceAppSettingsPage(app: keyof typeof WORKSPACE_APP_SETTINGS_PAGES) {
-  return WORKSPACE_APP_SETTINGS_PAGES[app];
-}
-
 export function buildWorkspaceAppEntries(input: {
   /** `camera` is set only where the native camera is built in (Android). */
   readonly labels: {
@@ -114,7 +98,7 @@ export function buildWorkspaceAppEntries(input: {
       id: "beads",
       title: input.labels.beads,
       icon: "circle.inset.filled",
-      selected: false,
+      selected: !input.settingsOpen && input.selectedTab === "beads",
     },
     {
       id: "usage",

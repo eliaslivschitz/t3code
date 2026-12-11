@@ -4,7 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import type { MenuPopupProps } from "../../../components/ui/MenuPopup";
 
 const mocks = vi.hoisted(() => ({
-  selectedTab: "threads" as "threads" | "pullRequests" | "issues" | "usage" | "apps" | "whatsapp",
+  selectedTab: "threads" as
+    | "threads"
+    | "pullRequests"
+    | "issues"
+    | "usage"
+    | "apps"
+    | "whatsapp"
+    | "beads",
   settingsOpen: false,
   tabOrder: ["threads", "pullRequests", "apps", "usage", "whatsapp", "issues"] as const,
   hiddenTabs: ["issues"] as const,
@@ -233,7 +240,7 @@ describe("AndroidWorkspaceNavigation Apps floating menu", () => {
     expect(mocks.lastNativeNavProps?.selectedTab).toBe("threads");
   });
 
-  it("selects WhatsApp, opens Projects on the root stack, opens Beads Settings, and selects Usage from the floating menu", () => {
+  it("selects WhatsApp, opens Projects on the root stack, and selects Beads and Usage from the floating menu", () => {
     const { container } = mountFloatingDock();
 
     act(() => {
@@ -264,7 +271,7 @@ describe("AndroidWorkspaceNavigation Apps floating menu", () => {
       target: "root-key",
     });
 
-    // Reopen and pick Beads, which opens its Settings page.
+    // Reopen and pick Beads, which selects its tab rather than opening Settings.
     act(() => {
       mocks.lastNativeNavProps!.onTabSelected({ nativeEvent: { tab: "apps" } });
     });
@@ -274,7 +281,8 @@ describe("AndroidWorkspaceNavigation Apps floating menu", () => {
     act(() => {
       mocks.lastMenuPopupProps!.onPress(beadsAction);
     });
-    expect(mocks.openSettings).toHaveBeenCalledWith(expect.anything(), "SettingsBeads");
+    expect(mocks.dispatchTab).toHaveBeenCalledWith({ type: "select", tab: "beads" });
+    expect(mocks.openSettings).not.toHaveBeenCalled();
 
     // Reopen and pick Usage limits.
     act(() => {

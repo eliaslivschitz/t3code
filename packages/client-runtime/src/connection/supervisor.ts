@@ -788,7 +788,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         if (next.reason === "application-active-long") {
           return LONG_RESUME_PROBE_TIMEOUT;
         }
-        if (next.reason !== "application-active-probe" && next.reason !== "network-changed") {
+        // Held sync kept timers running, so this is a short return, not a suspension.
+        if (
+          next.reason !== "application-active-probe" &&
+          next.reason !== "application-active-held" &&
+          next.reason !== "network-changed"
+        ) {
           return undefined;
         }
         // Only loopback and LAN answer within 3 seconds reliably. A tailnet

@@ -31,6 +31,10 @@
       "types": "./src/workspaceBasenameLookup.ts",
       "default": "./src/workspaceBasenameLookup.ts"
     },
+    "./thread-message-jump": {
+      "types": "./src/threadMessageJump.ts",
+      "default": "./src/threadMessageJump.ts"
+    },
     "./thread-row-layout": {
       "types": "./src/threadRowLayout.ts",
       "default": "./src/threadRowLayout.ts"

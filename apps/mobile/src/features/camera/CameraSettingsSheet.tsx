@@ -175,6 +175,18 @@ export function CameraSettingsSheet(props: {
         </View>
       </SheetSection>
 
+      {props.lens.facing === "front" ? (
+        <SheetSection title={gt({ context: "camera settings section" })`Selfie`}>
+          <SheetToggle
+            label={gt({ context: "camera setting" })`Mirror selfie`}
+            detail={gt`The preview and the saved take match`}
+            value={props.status?.mirrorFront ?? true}
+            disabled={recording}
+            onChange={(mirrorFront) => props.onControls({ mirrorFront })}
+          />
+        </SheetSection>
+      ) : null}
+
       {canStabilize ? (
         <SheetSection title={gt`Stabilization`}>
           <SheetToggle

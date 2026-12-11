@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 artifact hashing requires node:crypto.
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
@@ -89,6 +90,33 @@ export function defaultWorktreeRoot(): string {
   return HostProcess.Platform.defaultValue() === "win32" ? "C:/t3rel" : `${NodeOS.tmpdir()}/t3rel`;
 }
 
+const INSTALLED_MODULE_DIRS = ["scripts", "apps/mobile"] as const;
+
+export const linkInstalledModules = Effect.fn("linkInstalledModules")(function* (
+  repoRoot: string,
+  worktreeDir: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const linkType = HostProcess.Platform.defaultValue() === "win32" ? "junction" : "dir";
+  for (const relativeDir of INSTALLED_MODULE_DIRS) {
+    const source = path.join(repoRoot, relativeDir, "node_modules");
+    const target = path.join(worktreeDir, relativeDir, "node_modules");
+    if (!(yield* fs.exists(source)) || (yield* fs.exists(target))) continue;
+    yield* fs.makeDirectory(path.dirname(target), { recursive: true });
+    yield* Effect.try({
+      try: () => NodeFS.symlinkSync(source, target, linkType),
+      catch: (error) =>
+        new PipelineError({
+          stage: "worktree",
+          message: `Could not link ${relativeDir}/node_modules into the build worktree: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        }),
+    });
+  }
+});
+
 export function resolveVariantUpdateKeyPath(variant: PersonalAndroidVariant): string {
   const envKey =
     variant === "lite"
@@ -106,11 +134,83 @@ export interface EscalationPayload {
   readonly logTail?: string;
 }
 
+const SILENT_RETRY_STAGES = new Set(["worktree", "resolve-main", "unexpected"]);
+
+function isSilentRetryStage(stage: string): boolean {
+  return (
+    SILENT_RETRY_STAGES.has(stage) ||
+    stage.startsWith("version-alloc:") ||
+    stage.startsWith("enqueue:") ||
+    stage.startsWith("measure-apk:") ||
+    stage.startsWith("build-apk:") ||
+    stage.startsWith("pack-ota:")
+  );
+}
+
+export function releaseFailureDisposition(input: {
+  readonly attempt: number;
+  readonly stage: string;
+  readonly repairThreadId?: string;
+}): "retry-silently" | "repair-quietly" | "alert-owner" {
+  if (input.attempt < 2 && isSilentRetryStage(input.stage)) return "retry-silently";
+  if (input.repairThreadId !== undefined && input.repairThreadId.trim().length > 0) {
+    return "repair-quietly";
+  }
+  return "alert-owner";
+}
+
+const VERSION_FLOOR_PATTERNS = {
+  lite: /APP_VARIANT === "lite"\s*\?\s*\{[^}]*versionCode:\s*(?:resolvePersonalAndroidVersionCode\()?\s*(\d+)/,
+  plus: /isPlusVariant\s*\?\s*\{[^}]*versionCode:\s*(?:resolvePersonalAndroidVersionCode\()?\s*(\d+)/,
+} as const;
+
+export function readCommittedAndroidVersionFloor(
+  appConfigSource: string,
+  variant: PersonalAndroidVariant,
+): number | undefined {
+  const match = VERSION_FLOOR_PATTERNS[variant].exec(appConfigSource);
+  if (match?.[1] === undefined) return undefined;
+  const parsed = Number.parseInt(match[1], 10);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+function ownerAlertText(payload: EscalationPayload, recordPath: string): string {
+  return [
+    "בניית האנדרואיד נכשלה.",
+    `SHA: ${payload.sourceSha}`,
+    `שלב: ${payload.stage}`,
+    `שגיאה: ${payload.message}`,
+    `רשומה: ${recordPath}`,
+    ...(payload.logTail ? ["", "זנב הלוג:", "```", payload.logTail, "```"] : []),
+  ].join("\n");
+}
+
+function repairRequestText(
+  payload: EscalationPayload,
+  recordPath: string,
+  ownerThreadId: string | undefined,
+): string {
+  const owner = ownerThreadId?.trim();
+  return [
+    "Internal Android release repair. Do not message Elias when you fix this, and do not report success.",
+    owner
+      ? `Message thread ${owner} only if you cannot fix it. One short alert: SHA, stage, and what is still broken.`
+      : "If you cannot fix it, stop after the local failure record. Do not send a success note.",
+    `SHA: ${payload.sourceSha}`,
+    `Stage: ${payload.stage}`,
+    `Error: ${payload.message}`,
+    `Failure record: ${recordPath}`,
+    ...(payload.logTail ? ["", "Log tail:", "```", payload.logTail, "```"] : []),
+  ].join("\n");
+}
+
 export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(function* (options: {
   readonly stateDir: string;
   readonly payload: EscalationPayload;
   readonly webhookUrl?: string;
   readonly threadId?: string;
+  readonly repairThreadId?: string;
+  readonly notify?: "owner" | "repair";
   readonly mcpCallCommand?: string;
   readonly fetchImpl?: typeof fetch;
 }) {
@@ -127,21 +227,48 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
   const record = { ...options.payload, recordedAt: now };
   yield* fs.writeFileString(recordPath, `${yield* encodeJson(record)}\n`);
 
-  const summaryText = [
-    `[Android Release Pipeline Failure]`,
-    `SHA: ${options.payload.sourceSha}`,
-    `Stage: ${options.payload.stage}`,
-    `Error: ${options.payload.message}`,
-    `Failure record: ${recordPath}`,
-    ...(options.payload.logTail ? ["", "Log tail:", "```", options.payload.logTail, "```"] : []),
-  ].join("\n");
+  const alertText = ownerAlertText(options.payload, recordPath);
+  const notify = options.notify ?? "owner";
+  const repairThreadId = options.repairThreadId?.trim();
+
+  if (notify === "repair" && repairThreadId) {
+    const sent = yield* callAcpMcpTool(
+      "t3_thread_send",
+      {
+        threadId: repairThreadId,
+        message: repairRequestText(options.payload, recordPath, options.threadId),
+        mode: "queue",
+        clientRequestId: `android-release-repair:${options.payload.sourceSha}:${options.payload.stage}`,
+      },
+      options.mcpCallCommand,
+    ).pipe(Effect.option);
+    if (Option.isSome(sent)) {
+      return { escalated: true, channel: "repair-thread" as const, recordPath };
+    }
+  }
+
+  if (options.threadId && notify === "owner") {
+    const sent = yield* callAcpMcpTool(
+      "t3_thread_send",
+      {
+        threadId: options.threadId,
+        message: alertText,
+        mode: "queue",
+        clientRequestId: `android-release-failure:${options.payload.sourceSha}:${options.payload.stage}`,
+      },
+      options.mcpCallCommand,
+    ).pipe(Effect.option);
+    if (Option.isSome(sent)) {
+      return { escalated: true, channel: "t3_thread_send" as const, recordPath };
+    }
+  }
 
   if (options.webhookUrl) {
     const doFetch = options.fetchImpl ?? fetch;
     const webhookBody = yield* encodeJson({
       event: "android_release_failed",
       ...record,
-      messageText: summaryText,
+      messageText: alertText,
     });
     const response = yield* Effect.tryPromise({
       try: () =>
@@ -161,12 +288,12 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
     }
   }
 
-  if (options.threadId) {
+  if (options.threadId && notify === "repair") {
     const sent = yield* callAcpMcpTool(
       "t3_thread_send",
       {
         threadId: options.threadId,
-        message: summaryText,
+        message: alertText,
         mode: "queue",
         clientRequestId: `android-release-failure:${options.payload.sourceSha}:${options.payload.stage}`,
       },
@@ -254,6 +381,8 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
     );
   }
 
+  yield* linkInstalledModules(options.repoRoot, worktreeDir);
+
   const executeInWorktree = Effect.gen(function* () {
     const plannerStdout = yield* runCommandCapture(
       "planner",
@@ -273,6 +402,13 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
       ],
       { cwd: worktreeDir },
     );
+    if (plannerStdout.trim().length === 0) {
+      return yield* new PipelineError({
+        stage: "planner",
+        message:
+          "Planner produced no JSON. The detached build worktree could not load the installed script dependencies.",
+      });
+    }
 
     const parsedPlan = yield* decodePlannerOutput(plannerStdout.trim()).pipe(
       Effect.mapError(
@@ -296,6 +432,10 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
     yield* fs.makeDirectory(artifactsDir, { recursive: true });
     yield* fs.makeDirectory(releasesDir, { recursive: true });
 
+    const appConfigPath = path.join(worktreeDir, "apps", "mobile", "app.config.ts");
+    const appConfigSource = (yield* fs.exists(appConfigPath))
+      ? yield* fs.readFileString(appConfigPath)
+      : "";
     const builtJobs: Array<Record<string, unknown>> = [];
 
     for (const job of parsedPlan.plan.jobs) {
@@ -375,10 +515,12 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
         continue;
       }
 
+      const floorVersionCode = readCommittedAndroidVersionFloor(appConfigSource, job.variant);
       const allocation = yield* allocateAndroidVersionCode({
         stateDir: options.stateDir,
         packageName: job.package,
         sourceSha: job.sourceSha,
+        ...(floorVersionCode !== undefined ? { floorVersionCode } : {}),
       }).pipe(
         Effect.mapError(
           (error) =>
@@ -503,6 +645,7 @@ const command = Command.make(
     escalateThread: Flag.String("escalate-thread").pipe(
       Flag.withDefault(process.env.T3_ANDROID_ESCALATION_THREAD_ID ?? DEFAULT_ESCALATION_THREAD_ID),
     ),
+    repairThread: Flag.String("repair-thread").pipe(Flag.optional),
     noEscalate: Flag.Boolean("no-escalate").pipe(Flag.withDefault(false)),
   },
   ({
@@ -515,6 +658,7 @@ const command = Command.make(
     clientId,
     escalateWebhook,
     escalateThread,
+    repairThread,
     noEscalate,
   }) =>
     Effect.gen(function* () {
@@ -530,8 +674,14 @@ const command = Command.make(
       ).pipe(Effect.orElseSucceed(() => Option.none<string>()));
       const webhookUrl =
         Option.getOrUndefined(escalateWebhook) ?? Option.getOrUndefined(envWebhook)?.trim();
+      const envRepair = yield* Config.option(Config.String("T3_ANDROID_REPAIR_THREAD_ID")).pipe(
+        Effect.orElseSucceed(() => Option.none<string>()),
+      );
+      const repairThreadId = (
+        Option.getOrUndefined(repairThread) ?? Option.getOrUndefined(envRepair)
+      )?.trim();
 
-      const outcome = yield* runPipeline({
+      const pipelineOptions = {
         repoRoot,
         sourceSha,
         stateDir,
@@ -540,35 +690,53 @@ const command = Command.make(
         skipDelivery,
         keepWorktree,
         ...(Option.isSome(clientId) ? { preferredClientId: clientId.value } : {}),
-      }).pipe(
-        Effect.catch((error) =>
-          Effect.gen(function* () {
-            const payload: EscalationPayload = isPipelineError(error)
-              ? {
-                  sourceSha,
-                  stage: error.stage,
-                  message: error.message,
-                  ...(error.logTail ? { logTail: error.logTail } : {}),
-                }
-              : {
-                  sourceSha,
-                  stage: "unexpected",
-                  message: error instanceof Error ? error.message : String(error),
-                };
-            const escalation = noEscalate
-              ? { escalated: false, channel: "disabled" as const }
-              : yield* escalateReleaseFailure({
-                  stateDir,
-                  payload,
-                  ...(webhookUrl ? { webhookUrl } : {}),
-                  threadId: escalateThread,
-                });
-            yield* Console.error(yield* encodeJson({ status: "failed", ...payload, escalation }));
-            return yield* error;
-          }),
-        ),
-      );
-      yield* Console.log(yield* encodeJson(outcome));
+      };
+
+      let attempt = 0;
+      while (true) {
+        const outcome = yield* Effect.result(runPipeline(pipelineOptions));
+        if (outcome._tag === "Success") {
+          yield* Console.log(yield* encodeJson(outcome.success));
+          return;
+        }
+
+        attempt += 1;
+        const error = outcome.failure;
+        const payload: EscalationPayload = isPipelineError(error)
+          ? {
+              sourceSha,
+              stage: error.stage,
+              message: error.message,
+              ...(error.logTail ? { logTail: error.logTail } : {}),
+            }
+          : {
+              sourceSha,
+              stage: "unexpected",
+              message: error instanceof Error ? error.message : String(error),
+            };
+        const disposition = releaseFailureDisposition({
+          attempt,
+          stage: payload.stage,
+          ...(repairThreadId ? { repairThreadId } : {}),
+        });
+        if (disposition === "retry-silently") {
+          yield* Console.error(yield* encodeJson({ status: "retrying", attempt, ...payload }));
+          continue;
+        }
+
+        const escalation = noEscalate
+          ? { escalated: false, channel: "disabled" as const }
+          : yield* escalateReleaseFailure({
+              stateDir,
+              payload,
+              ...(webhookUrl ? { webhookUrl } : {}),
+              threadId: escalateThread,
+              ...(repairThreadId ? { repairThreadId } : {}),
+              notify: disposition === "repair-quietly" ? "repair" : "owner",
+            });
+        yield* Console.error(yield* encodeJson({ status: "failed", ...payload, escalation }));
+        return yield* error;
+      }
     }),
 );
 

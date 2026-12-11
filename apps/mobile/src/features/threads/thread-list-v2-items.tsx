@@ -703,7 +703,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
         ) : null}
         <Text
           className={cn(
-            "flex-1 text-base font-t3-medium",
+            "flex-1 text-sm font-t3-medium",
             selected
               ? selectedThreadRowColors.foregroundClassName
               : rowAppearance.foregroundClassName,
@@ -1566,7 +1566,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     environmentId: thread.environmentId,
     title: thread.title,
     titleClassName: cn(
-      "text-base",
+      "text-sm",
       !recede && "font-t3-medium",
       selected ? selectedThreadRowColors.foregroundClassName : rowAppearance.foregroundClassName,
       isRegeneratingTitle && "opacity-55",
@@ -1761,7 +1761,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           <View className="min-w-0 flex-1">
             <Text
               className={cn(
-                "text-base",
+                "text-sm",
                 selected
                   ? selectedThreadRowColors.foregroundClassName
                   : rowAppearance.mutedForegroundClassName,
@@ -1797,7 +1797,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
           <Text
             className={cn(
-              "font-mono text-sm tabular-nums",
+              "text-2xs tabular-nums",
               selected
                 ? selectedThreadRowColors.mutedForegroundClassName
                 : snoozedRow
@@ -2101,7 +2101,9 @@ export function threadRowItemNode(
       ) : null;
     case "time":
       return content.timeLabel ? (
-        <Text className={cn("text-xs tabular-nums", tone.time)}>{content.timeLabel}</Text>
+        <Text className={cn("text-2xs tabular-nums", tone.time)} numberOfLines={1}>
+          {content.timeLabel}
+        </Text>
       ) : null;
     case "spacer":
       return <View className="flex-1" />;
@@ -2199,7 +2201,10 @@ export function ThreadRowLines(props: {
         return (
           <View key={line}>
             <View
-              className={cn("flex-row gap-2", isTitleLine ? "items-start" : "mt-1 items-center")}
+              className={cn(
+                "flex-row gap-1.5",
+                isTitleLine ? "items-start" : "mt-0.5 items-center",
+              )}
               style={{
                 // A kept line holds one line of metadata even when it has nothing to show.
                 minHeight: isTitleLine ? metrics.titleLineHeight : metrics.metadataLineHeight,

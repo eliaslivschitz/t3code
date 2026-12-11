@@ -15,12 +15,9 @@ import {
   buildWorkspaceAppMenuActions,
   isWorkspaceAppId,
   isWorkspaceRouteApp,
-  isWorkspaceSettingsApp,
   workspaceAppRoute,
-  workspaceAppSettingsPage,
 } from "../layout/workspace/workspace-apps-menu";
 import { nativeCamera } from "../camera/nativeCamera";
-import { openSettings } from "./settings-navigation";
 import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
@@ -256,9 +253,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
                     actions={appsMenuActions}
                     onPressAction={({ nativeEvent }) => {
                       if (!isWorkspaceAppId(nativeEvent.event)) return;
-                      if (isWorkspaceSettingsApp(nativeEvent.event)) {
-                        openSettings(navigation, workspaceAppSettingsPage(nativeEvent.event));
-                      } else if (isWorkspaceRouteApp(nativeEvent.event)) {
+                      if (isWorkspaceRouteApp(nativeEvent.event)) {
                         navigation.navigate(workspaceAppRoute(nativeEvent.event));
                       } else {
                         selectTab(nativeEvent.event);

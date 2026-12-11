@@ -33,6 +33,7 @@ export const NAVIGATION_TAB_ICONS = {
   apps: "square.grid.2x2",
   whatsapp: "whatsapp",
   usage: "chart.bar.xaxis",
+  beads: "circle.inset.filled",
 } as const satisfies Readonly<Record<NavigationTab, AppSymbolName>>;
 
 export function useNavigationTabOrder() {

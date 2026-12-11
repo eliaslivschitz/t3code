@@ -89,6 +89,9 @@ const command = Command.make(
           ...(previousState?.lastCompletedSha
             ? { initialCompletedSha: previousState.lastCompletedSha }
             : {}),
+          ...(previousState?.lastAttemptedSha
+            ? { initialAttemptedSha: previousState.lastAttemptedSha }
+            : {}),
           buildOnStart,
         },
       );
