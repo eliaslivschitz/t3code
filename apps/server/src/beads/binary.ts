@@ -57,6 +57,20 @@ export function findDolt(
 /** How a project's `.beads` stores its data; `bd serve` refuses an embedded one. */
 export type BeadsMode = "none" | "server" | "embedded";
 
+/** The PID in `.beads/dolt/proxy.pid`: the proxy `bd serve` starts, which can outlive it. */
+export function readProxyPid(root: string): number | null {
+  try {
+    const parsed: unknown = JSON.parse(
+      NodeFS.readFileSync(NodePath.join(root, ".beads", "dolt", "proxy.pid"), "utf8"),
+    );
+    const pid =
+      typeof parsed === "object" && parsed !== null && "pid" in parsed ? parsed.pid : null;
+    return typeof pid === "number" && Number.isInteger(pid) && pid > 0 ? pid : null;
+  } catch {
+    return null;
+  }
+}
+
 /** `bd init` writes `.beads/metadata.json`; its `dolt_mode` says embedded or server. */
 export function readBeadsMode(root: string): BeadsMode {
   let text: string;
