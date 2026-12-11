@@ -42,6 +42,33 @@ type VersionStore = typeof VersionStore.Type;
 const decodeVersionStore = Schema.decodeEffect(Schema.fromJsonString(VersionStore));
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
+export function isProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+async function reclaimDeadLock(lockPath: string): Promise<boolean> {
+  let pid: number | undefined;
+  try {
+    const parsed = JSON.parse(await NodeFSP.readFile(lockPath, "utf8")) as { pid?: unknown };
+    pid = typeof parsed.pid === "number" ? parsed.pid : undefined;
+  } catch {
+    return false;
+  }
+  if (pid === undefined || isProcessAlive(pid)) return false;
+  try {
+    await NodeFSP.rm(lockPath, { force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function defaultAndroidReleaseStateDir(): string {
   const override = process.env.T3_ANDROID_RELEASE_STATE_DIR?.trim();
   if (override) return override;
@@ -89,6 +116,8 @@ export const withFileLock = <A, E, R>(
             }),
         });
         if (acquired) return;
+        const reclaimed = yield* Effect.promise(() => reclaimDeadLock(lockPath));
+        if (reclaimed) continue;
         const nowMs = yield* Clock.currentTimeMillis;
         if (nowMs >= deadline) {
           return yield* new VersionAllocationError({

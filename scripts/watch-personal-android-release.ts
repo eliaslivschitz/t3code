@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Resolving git refs synchronously inside the watcher runner uses node:child_process.
 import * as NodeChildProcess from "node:child_process";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Watcher events are appended to a file the process owns, not only the launcher pipe.
+import * as NodeFS from "node:fs";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Console from "effect/Console";
@@ -12,17 +14,40 @@ import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
 
 import {
+  initialAttemptedShaForRestart,
   MainReleaseWatchController,
   readWatcherState,
   runWatcherLoop,
   spawnReleaseBuildProcess,
   type WatcherEvent,
 } from "./lib/android-release-watcher.ts";
-import { defaultAndroidReleaseStateDir, withFileLock } from "./lib/android-version-allocator.ts";
+import {
+  defaultAndroidReleaseStateDir,
+  isProcessAlive,
+  withFileLock,
+} from "./lib/android-version-allocator.ts";
 import { defaultWorktreeRoot } from "./run-personal-android-release.ts";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeJsonSync = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
+function ignoreBrokenPipe(stream: NodeJS.WriteStream): void {
+  stream.on("error", () => {});
+}
+
+function appendWatcherLog(filePath: string, line: string): void {
+  try {
+    NodeFS.appendFileSync(filePath, line);
+  } catch {
+    // Losing one status line must not take the watcher down.
+  }
+  if (!process.stdout.isTTY) return;
+  try {
+    process.stdout.write(line);
+  } catch {
+    // A closed console must not take the watcher down.
+  }
+}
 
 function gitRevParseMain(repoRoot: string): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -55,12 +80,22 @@ const command = Command.make(
   },
   ({ repoRoot, stateDir, worktreeRoot, pollMs, debounceMs, buildOnStart, dryRun, skipDelivery }) =>
     Effect.gen(function* () {
+      ignoreBrokenPipe(process.stdout);
+      ignoreBrokenPipe(process.stderr);
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       yield* fs.makeDirectory(stateDir, { recursive: true });
       const resolvedRepo = Option.getOrElse(repoRoot, () => process.cwd());
       const lockPath = path.join(stateDir, "watcher.lock");
+      const watcherLogPath = path.join(stateDir, "watcher.log");
       const previousState = yield* readWatcherState(stateDir);
+      const attemptedSha = initialAttemptedShaForRestart(previousState);
+      const activePid = previousState?.activeBuildPid;
+      const activeSha = previousState?.activeBuildSha;
+      const adoptedBuild =
+        activePid !== undefined && activeSha !== undefined && isProcessAlive(activePid)
+          ? { sha: activeSha, pid: activePid }
+          : undefined;
 
       const extraArgs = [
         ...(dryRun ? ["--dry-run"] : []),
@@ -68,7 +103,7 @@ const command = Command.make(
       ];
 
       const logEvent = (event: WatcherEvent) => {
-        process.stdout.write(`${encodeJsonSync(event)}\n`);
+        appendWatcherLog(watcherLogPath, `${encodeJsonSync(event)}\n`);
       };
 
       const controller = new MainReleaseWatchController(
@@ -89,23 +124,22 @@ const command = Command.make(
           ...(previousState?.lastCompletedSha
             ? { initialCompletedSha: previousState.lastCompletedSha }
             : {}),
-          ...(previousState?.lastAttemptedSha
-            ? { initialAttemptedSha: previousState.lastAttemptedSha }
-            : {}),
+          ...(attemptedSha ? { initialAttemptedSha: attemptedSha } : {}),
+          ...(adoptedBuild ? { initialExternalBuild: adoptedBuild } : {}),
           buildOnStart,
         },
       );
 
-      yield* Console.log(
-        yield* encodeJson({
-          status: "watching",
-          repoRoot: resolvedRepo,
-          stateDir,
-          pollMs,
-          debounceMs,
-          buildOnStart,
-        }),
-      );
+      const statusLine = yield* encodeJson({
+        status: "watching",
+        repoRoot: resolvedRepo,
+        stateDir,
+        pollMs,
+        debounceMs,
+        buildOnStart,
+      });
+      appendWatcherLog(watcherLogPath, `${statusLine}\n`);
+      yield* Console.log(statusLine).pipe(Effect.ignore);
 
       yield* withFileLock(
         lockPath,
@@ -120,6 +154,8 @@ const command = Command.make(
 );
 
 if (import.meta.main) {
+  ignoreBrokenPipe(process.stdout);
+  ignoreBrokenPipe(process.stderr);
   Command.run(command, { version: "1" }).pipe(
     Effect.provide(NodeServices.layer),
     NodeRuntime.runMain,

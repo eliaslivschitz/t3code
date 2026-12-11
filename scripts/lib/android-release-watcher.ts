@@ -1,5 +1,9 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Spawning and killing exact captured child PID trees requires node:child_process.
 import * as NodeChildProcess from "node:child_process";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- The build child writes to its own log file so it does not inherit the watcher's pipe.
+import * as NodeFS from "node:fs";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- The build log path is joined without the Effect Path service.
+import * as NodePath from "node:path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -8,6 +12,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+
+import { isProcessAlive } from "./android-version-allocator.ts";
 
 export interface RunningBuildHandle {
   readonly sha: string;
@@ -38,11 +44,55 @@ const WatcherStateSchema = Schema.Struct({
   lastCompletedSha: Schema.optional(Schema.String),
   lastAttemptedSha: Schema.optional(Schema.String),
   lastExitCode: Schema.optional(Schema.NullOr(Schema.Int)),
+  interruptedSha: Schema.optional(Schema.String),
+  activeBuildPid: Schema.optional(Schema.Int),
+  activeBuildSha: Schema.optional(Schema.String),
   updatedAt: Schema.NonEmptyString,
 });
 type WatcherState = typeof WatcherStateSchema.Type;
 const decodeWatcherState = Schema.decodeEffect(Schema.fromJsonString(WatcherStateSchema));
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+// Windows reports a killed process as 4294967295 (0xFFFFFFFF). That is not a finished build.
+const KILLED_EXIT_CODE = 4294967295;
+
+export interface WatcherRestartState {
+  readonly lastCompletedSha?: string | undefined;
+  readonly lastAttemptedSha?: string | undefined;
+  readonly lastExitCode?: number | null | undefined;
+  readonly interruptedSha?: string | undefined;
+  readonly activeBuildPid?: number | undefined;
+  readonly activeBuildSha?: string | undefined;
+}
+
+export function initialAttemptedShaForRestart(
+  state: WatcherRestartState | undefined,
+): string | undefined {
+  if (!state?.lastAttemptedSha) return undefined;
+  if (state.interruptedSha === state.lastAttemptedSha) return undefined;
+  if (state.lastExitCode === null || state.lastExitCode === KILLED_EXIT_CODE) return undefined;
+  // An older watcher stored the SHA when the build started. A finished failure
+  // records lastExitCode. No exit code means the process was killed mid-build.
+  if (state.lastExitCode === undefined && state.lastAttemptedSha !== state.lastCompletedSha) {
+    return undefined;
+  }
+  return state.lastAttemptedSha;
+}
+
+function watcherSnapshotKey(state: Omit<WatcherState, "version" | "updatedAt">): string {
+  return [
+    state.lastCompletedSha ?? "",
+    state.lastAttemptedSha ?? "",
+    state.lastExitCode === undefined ? "" : String(state.lastExitCode),
+    state.interruptedSha ?? "",
+    state.activeBuildSha ?? "",
+    state.activeBuildPid === undefined ? "" : String(state.activeBuildPid),
+  ].join("\0");
+}
+
+function buildWasKilled(code: number | null, signal: NodeJS.Signals | null): boolean {
+  return signal !== null || code === null || code === KILLED_EXIT_CODE;
+}
 
 export function killProcessTree(pid: number): Promise<void> {
   return new Promise((resolve) => {
@@ -86,12 +136,36 @@ export function spawnReleaseBuildProcess(options: {
     ...(options.worktreeRoot ? ["--worktree-root", options.worktreeRoot] : []),
     ...(options.extraArgs ?? []),
   ];
-  const child: NodeChildProcess.ChildProcess = NodeChildProcess.spawn(process.execPath, args, {
-    cwd: options.repoRoot,
-    stdio: "inherit",
-    detached: HostProcess.Platform.defaultValue() !== "win32",
-    windowsHide: true,
-  });
+  // The watcher is started under PowerShell `1>>` / `2>>`. That pipe closes when the
+  // launcher exits, and inheriting it kills both processes on EPIPE before close runs.
+  const logPath = NodePath.join(options.stateDir, "build.log");
+  let logFd: number | undefined;
+  try {
+    NodeFS.mkdirSync(options.stateDir, { recursive: true });
+    logFd = NodeFS.openSync(logPath, "a");
+  } catch {
+    logFd = undefined;
+  }
+  const stdio: NodeChildProcess.StdioOptions =
+    logFd === undefined ? "ignore" : ["ignore", logFd, logFd];
+  let child: NodeChildProcess.ChildProcess;
+  try {
+    child = NodeChildProcess.spawn(process.execPath, args, {
+      cwd: options.repoRoot,
+      stdio,
+      detached: true,
+      windowsHide: true,
+    });
+  } catch {
+    if (logFd !== undefined) NodeFS.closeSync(logFd);
+    return {
+      sha: options.sha,
+      pid: undefined,
+      done: Promise.resolve({ code: 1, signal: null }),
+      cancel: async () => undefined,
+    };
+  }
+  if (logFd !== undefined) NodeFS.closeSync(logFd);
   let exited = false;
   const done = new Promise<{
     readonly code: number | null;
@@ -120,10 +194,14 @@ export class MainReleaseWatchController {
     readonly debounceMs: number;
     readonly initialCompletedSha?: string;
     readonly initialAttemptedSha?: string;
+    readonly initialExternalBuild?: { readonly sha: string; readonly pid: number };
     readonly buildOnStart?: boolean;
   };
   private lastCompletedSha: string | undefined;
   private lastAttemptedSha: string | undefined;
+  private lastExitCode: number | null | undefined;
+  private interruptedSha: string | undefined;
+  private externalBuild: { readonly sha: string; readonly pid: number } | null = null;
   private active: {
     readonly handle: RunningBuildHandle;
     superseded: boolean;
@@ -137,6 +215,7 @@ export class MainReleaseWatchController {
       readonly debounceMs: number;
       readonly initialCompletedSha?: string;
       readonly initialAttemptedSha?: string;
+      readonly initialExternalBuild?: { readonly sha: string; readonly pid: number };
       readonly buildOnStart?: boolean;
     },
   ) {
@@ -144,6 +223,7 @@ export class MainReleaseWatchController {
     this.options = options;
     this.lastCompletedSha = options.initialCompletedSha;
     this.lastAttemptedSha = options.initialAttemptedSha;
+    this.externalBuild = options.initialExternalBuild ?? null;
   }
 
   getActiveSha(): string | undefined {
@@ -152,6 +232,28 @@ export class MainReleaseWatchController {
 
   getLastCompletedSha(): string | undefined {
     return this.lastCompletedSha;
+  }
+
+  getLastAttemptedSha(): string | undefined {
+    return this.lastAttemptedSha;
+  }
+
+  getInterruptedSha(): string | undefined {
+    return this.interruptedSha;
+  }
+
+  stateSnapshot(): Omit<WatcherState, "version" | "updatedAt"> {
+    const activePid = this.active?.handle.pid ?? this.externalBuild?.pid;
+    const activeSha = this.active?.handle.sha ?? this.externalBuild?.sha;
+    return {
+      ...(this.lastCompletedSha ? { lastCompletedSha: this.lastCompletedSha } : {}),
+      ...(this.lastAttemptedSha ? { lastAttemptedSha: this.lastAttemptedSha } : {}),
+      ...(this.lastExitCode !== undefined ? { lastExitCode: this.lastExitCode } : {}),
+      ...(this.interruptedSha ? { interruptedSha: this.interruptedSha } : {}),
+      ...(activePid !== undefined && activeSha
+        ? { activeBuildPid: activePid, activeBuildSha: activeSha }
+        : {}),
+    };
   }
 
   async initialize(nowMs: number): Promise<string> {
@@ -174,6 +276,21 @@ export class MainReleaseWatchController {
   }> {
     const mainSha = (await this.runner.resolveMainSha()).trim();
 
+    if (this.externalBuild) {
+      const held = this.externalBuild;
+      if (mainSha === held.sha && isProcessAlive(held.pid)) {
+        return { mainSha, action: "running" };
+      }
+      if (!isProcessAlive(held.pid)) {
+        this.interruptedSha = held.sha;
+        if (this.lastAttemptedSha === held.sha) {
+          this.lastAttemptedSha = undefined;
+          this.lastExitCode = null;
+        }
+      }
+      this.externalBuild = null;
+    }
+
     if (this.active) {
       if (mainSha !== this.active.handle.sha) {
         const current = this.active;
@@ -192,7 +309,10 @@ export class MainReleaseWatchController {
       return { mainSha, action: "running" };
     }
 
-    if (mainSha === this.lastCompletedSha || mainSha === this.lastAttemptedSha) {
+    if (
+      mainSha === this.lastCompletedSha ||
+      (mainSha === this.lastAttemptedSha && mainSha !== this.interruptedSha)
+    ) {
       this.pendingSha = undefined;
       return { mainSha, action: "idle" };
     }
@@ -210,18 +330,34 @@ export class MainReleaseWatchController {
     }
 
     this.pendingSha = undefined;
-    this.lastAttemptedSha = mainSha;
+    if (this.interruptedSha === mainSha) this.interruptedSha = undefined;
+    this.externalBuild = null;
     const handle = this.runner.startBuild(mainSha);
     const activeEntry = { handle, superseded: false };
     this.active = activeEntry;
     this.runner.onEvent?.({ type: "build_started", sha: mainSha, pid: handle.pid });
 
-    void handle.done.then(({ code }) => {
+    void handle.done.then(({ code, signal }) => {
       if (this.active === activeEntry) {
         this.active = null;
       }
-      if (!activeEntry.superseded && code === 0) {
-        this.lastCompletedSha = mainSha;
+      if (!activeEntry.superseded) {
+        if (buildWasKilled(code, signal)) {
+          this.interruptedSha = mainSha;
+          if (this.lastAttemptedSha === mainSha) {
+            this.lastAttemptedSha = undefined;
+            this.lastExitCode = null;
+          }
+        } else if (code === 0) {
+          this.lastCompletedSha = mainSha;
+          this.lastAttemptedSha = mainSha;
+          this.interruptedSha = undefined;
+          this.lastExitCode = 0;
+        } else {
+          this.lastAttemptedSha = mainSha;
+          this.interruptedSha = undefined;
+          this.lastExitCode = code;
+        }
       }
       this.runner.onEvent?.({
         type: "build_finished",
@@ -280,31 +416,27 @@ export const runWatcherLoop = Effect.fn("runWatcherLoop")(function* (options: {
   readonly maxTicks?: number;
 }) {
   const startMs = yield* Clock.currentTimeMillis;
-  const initialSha = yield* Effect.promise(() => options.controller.initialize(startMs));
-  yield* writeWatcherState(options.stateDir, {
-    ...(options.controller.getLastCompletedSha()
-      ? { lastCompletedSha: options.controller.getLastCompletedSha() }
-      : {}),
-    lastAttemptedSha: initialSha,
-  });
+  yield* Effect.promise(() => options.controller.initialize(startMs));
+  let persisted = "";
+  const persist = () =>
+    Effect.suspend(() => {
+      const next = options.controller.stateSnapshot();
+      const encoded = watcherSnapshotKey(next);
+      if (encoded === persisted) return Effect.void;
+      persisted = encoded;
+      return writeWatcherState(options.stateDir, next);
+    });
+  yield* persist();
 
   let ticks = 0;
-  let persistedCompletedSha = options.controller.getLastCompletedSha();
   while (options.maxTicks === undefined || ticks < options.maxTicks) {
     const nowMs = yield* Clock.currentTimeMillis;
-    const step = yield* Effect.promise(() => options.controller.tick(nowMs));
-    const currentCompletedSha = options.controller.getLastCompletedSha();
-    if (
-      step.action === "started" ||
-      step.action === "cancelled_and_queued" ||
-      currentCompletedSha !== persistedCompletedSha
-    ) {
-      persistedCompletedSha = currentCompletedSha;
-      yield* writeWatcherState(options.stateDir, {
-        ...(currentCompletedSha ? { lastCompletedSha: currentCompletedSha } : {}),
-        lastAttemptedSha: step.mainSha,
-      });
-    }
+    yield* Effect.promise(() => options.controller.tick(nowMs));
+    yield* Effect.promise(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    yield* persist();
     ticks += 1;
     if (options.maxTicks !== undefined && ticks >= options.maxTicks) break;
     yield* Effect.sleep(Duration.millis(options.pollMs));
