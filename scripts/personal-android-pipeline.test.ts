@@ -21,11 +21,17 @@ import {
   makeMcpAndroidBridgeClient,
 } from "./lib/android-delivery-queue.ts";
 import {
+  initialAttemptedShaForRestart,
   MainReleaseWatchController,
+  runWatcherLoop,
   type RunningBuildHandle,
   type WatcherEvent,
 } from "./lib/android-release-watcher.ts";
-import { allocateAndroidVersionCode } from "./lib/android-version-allocator.ts";
+import {
+  allocateAndroidVersionCode,
+  isProcessAlive,
+  withFileLock,
+} from "./lib/android-version-allocator.ts";
 import {
   escalateReleaseFailure,
   linkInstalledModules,
@@ -319,8 +325,8 @@ it.effect("reads Plus and Lite version floors from app.config.ts", () =>
     const source = yield* fs.readFileString(
       path.join(path.resolve(import.meta.dirname, ".."), "apps/mobile/app.config.ts"),
     );
-    expect(readCommittedAndroidVersionFloor(source, "plus")).toBe(50);
-    expect(readCommittedAndroidVersionFloor(source, "lite")).toBe(32);
+    expect(readCommittedAndroidVersionFloor(source, "plus")).toBe(52);
+    expect(readCommittedAndroidVersionFloor(source, "lite")).toBe(34);
     expect(readCommittedAndroidVersionFloor("versionCode: 1", "plus")).toBeUndefined();
   }).pipe(Effect.provide(NodeServices.layer)),
 );
@@ -391,6 +397,224 @@ it.live(
       expect(sent.message).toContain("Do not message Elias when you fix this");
       expect(sent.message).not.toContain("בניית האנדרואיד נכשלה");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it("treats a start-only attempt with no exit code as interrupted", () => {
+  expect(
+    initialAttemptedShaForRestart({
+      lastCompletedSha: SHA_1,
+      lastAttemptedSha: SHA_2,
+    }),
+  ).toBeUndefined();
+  expect(
+    initialAttemptedShaForRestart({
+      lastCompletedSha: SHA_1,
+      lastAttemptedSha: SHA_2,
+      lastExitCode: 1,
+    }),
+  ).toBe(SHA_2);
+  expect(
+    initialAttemptedShaForRestart({
+      lastCompletedSha: SHA_2,
+      lastAttemptedSha: SHA_2,
+    }),
+  ).toBe(SHA_2);
+  expect(
+    initialAttemptedShaForRestart({
+      lastCompletedSha: SHA_1,
+      lastAttemptedSha: SHA_2,
+      lastExitCode: 4294967295,
+    }),
+  ).toBeUndefined();
+});
+
+it("rebuilds a SHA whose build was killed instead of marking it attempted", async () => {
+  let started = 0;
+  let resolveDone: (result: { code: number | null; signal: NodeJS.Signals | null }) => void = () =>
+    undefined;
+  const controller = new MainReleaseWatchController(
+    {
+      resolveMainSha: async () => SHA_2,
+      startBuild: () => {
+        started += 1;
+        const done = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
+          (resolve) => {
+            resolveDone = resolve;
+          },
+        );
+        return {
+          sha: SHA_2,
+          pid: 50 + started,
+          done,
+          cancel: async () => {
+            resolveDone({ code: null, signal: "SIGTERM" });
+          },
+        };
+      },
+    },
+    { debounceMs: 0, initialCompletedSha: SHA_1 },
+  );
+
+  await controller.initialize(0);
+  expect((await controller.tick(1_000)).action).toBe("started");
+  resolveDone({ code: 4294967295, signal: null });
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(controller.getLastAttemptedSha()).toBeUndefined();
+  expect(controller.getInterruptedSha()).toBe(SHA_2);
+  expect((await controller.tick(2_000)).action).toBe("started");
+  expect(started).toBe(2);
+});
+
+it("does not rebuild a SHA whose build exited with a real failure", async () => {
+  let started = 0;
+  let resolveDone: (result: { code: number | null; signal: NodeJS.Signals | null }) => void = () =>
+    undefined;
+  const controller = new MainReleaseWatchController(
+    {
+      resolveMainSha: async () => SHA_2,
+      startBuild: () => {
+        started += 1;
+        const done = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
+          (resolve) => {
+            resolveDone = resolve;
+          },
+        );
+        return {
+          sha: SHA_2,
+          pid: 70,
+          done,
+          cancel: async () => {
+            resolveDone({ code: null, signal: "SIGTERM" });
+          },
+        };
+      },
+    },
+    { debounceMs: 0, initialCompletedSha: SHA_1 },
+  );
+
+  await controller.initialize(0);
+  expect((await controller.tick(1_000)).action).toBe("started");
+  resolveDone({ code: 1, signal: null });
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(controller.getLastAttemptedSha()).toBe(SHA_2);
+  expect(controller.getInterruptedSha()).toBeUndefined();
+  expect((await controller.tick(2_000)).action).toBe("idle");
+  expect(started).toBe(1);
+});
+
+it("waits for a detached build that is still running and rebuilds one whose pid is dead", async () => {
+  let started = 0;
+  const start = () => {
+    started += 1;
+    return {
+      sha: SHA_2,
+      pid: 90,
+      done: new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(() => undefined),
+      cancel: async () => undefined,
+    };
+  };
+  const live = new MainReleaseWatchController(
+    { resolveMainSha: async () => SHA_2, startBuild: start },
+    {
+      debounceMs: 0,
+      initialCompletedSha: SHA_1,
+      initialExternalBuild: { sha: SHA_2, pid: process.pid },
+    },
+  );
+  await live.initialize(0);
+  expect((await live.tick(1_000)).action).toBe("running");
+  expect(started).toBe(0);
+  expect(isProcessAlive(process.pid)).toBe(true);
+
+  const dead = new MainReleaseWatchController(
+    { resolveMainSha: async () => SHA_2, startBuild: start },
+    {
+      debounceMs: 0,
+      initialCompletedSha: SHA_1,
+      initialAttemptedSha: SHA_2,
+      initialExternalBuild: { sha: SHA_2, pid: 2147483646 },
+    },
+  );
+  await dead.initialize(0);
+  expect((await dead.tick(1_000)).action).toBe("started");
+  expect(started).toBe(1);
+  expect(dead.getLastAttemptedSha()).toBeUndefined();
+  expect(isProcessAlive(2147483646)).toBe(false);
+});
+
+it.effect("does not record an in-flight build as attempted", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const stateDir = yield* fs.makeTempDirectoryScoped();
+    let resolveDone: (result: {
+      code: number | null;
+      signal: NodeJS.Signals | null;
+    }) => void = () => undefined;
+    const controller = new MainReleaseWatchController(
+      {
+        resolveMainSha: async () => SHA_2,
+        startBuild: () => {
+          const done = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
+            (resolve) => {
+              resolveDone = resolve;
+            },
+          );
+          return {
+            sha: SHA_2,
+            pid: 4242,
+            done,
+            cancel: async () => {
+              resolveDone({ code: null, signal: "SIGTERM" });
+            },
+          };
+        },
+      },
+      { debounceMs: 0, initialCompletedSha: SHA_1 },
+    );
+    yield* runWatcherLoop({ stateDir, controller, pollMs: 60_000, maxTicks: 1 });
+    const state = JSON.parse(
+      yield* fs.readFileString(path.join(stateDir, "watcher-state.json")),
+    ) as {
+      lastAttemptedSha?: string;
+      lastCompletedSha?: string;
+      activeBuildSha?: string;
+      activeBuildPid?: number;
+    };
+    expect(state.lastCompletedSha).toBe(SHA_1);
+    expect(state.lastAttemptedSha).toBeUndefined();
+    expect(state.activeBuildSha).toBe(SHA_2);
+    expect(state.activeBuildPid).toBe(4242);
+    yield* Effect.promise(() => controller.shutdown());
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.live("reclaims a lock whose pid is dead and waits on a live pid", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* fs.makeTempDirectoryScoped();
+    const deadLock = path.join(dir, "dead.lock");
+    yield* fs.writeFileString(
+      deadLock,
+      JSON.stringify({ pid: 2147483646, acquiredAt: "2026-01-01T00:00:00.000Z" }),
+    );
+    expect(yield* withFileLock(deadLock, Effect.succeed("ok"), { timeoutMs: 1_000 })).toBe("ok");
+
+    const liveLock = path.join(dir, "live.lock");
+    yield* fs.writeFileString(
+      liveLock,
+      JSON.stringify({ pid: process.pid, acquiredAt: "2026-01-01T00:00:00.000Z" }),
+    );
+    const blocked = yield* withFileLock(liveLock, Effect.succeed("nope"), {
+      timeoutMs: 200,
+      pollMs: 40,
+    }).pipe(Effect.flip);
+    expect(blocked.message).toContain("Timed out");
+    expect(yield* fs.exists(liveLock)).toBe(true);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it("does not rebuild a SHA that was already attempted", async () => {
@@ -479,6 +703,7 @@ it("cancels an in-flight build when main advances and restarts on the newest SHA
   await Promise.resolve();
 
   expect(controller.getLastCompletedSha()).toBe(SHA_3);
+  expect(controller.getLastAttemptedSha()).toBe(SHA_3);
   expect((await controller.tick(7_000)).action).toBe("idle");
   expect(events.map((e) => e.type)).toEqual([
     "initialized",
