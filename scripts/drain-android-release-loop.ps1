@@ -8,13 +8,9 @@ $ErrorActionPreference = "Continue"
 # was one of them, and the next start could not open it. ShellExecute starts a
 # process with a new handle table.
 if (-not $Detached) {
-  Start-Process -FilePath "powershell.exe" -WindowStyle Hidden -ArgumentList @(
-    "-NoProfile",
-    "-WindowStyle", "Hidden",
-    "-ExecutionPolicy", "Bypass",
-    "-File", $PSCommandPath,
-    "-Detached"
-  ) | Out-Null
+  # One argument string so a path with spaces stays quoted on Windows PowerShell 5.1.
+  $relaunch = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Detached"
+  Start-Process -FilePath "powershell.exe" -WindowStyle Hidden -ArgumentList $relaunch | Out-Null
   exit 0
 }
 

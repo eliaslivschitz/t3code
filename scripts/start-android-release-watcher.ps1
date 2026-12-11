@@ -48,19 +48,19 @@ $drainLoopScript = Join-Path $PSScriptRoot "drain-android-release-loop.ps1"
 $drainCommand = Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" |
   Where-Object { $_.CommandLine -like "*drain-android-release-loop.ps1*" }
 if (-not $drainCommand -and (Test-Path -LiteralPath $drainLoopScript)) {
-  # ShellExecute does not inherit handles. The drain also restarts itself this way
-  # when launched without -Detached.
-  Start-Process -FilePath "powershell.exe" -WindowStyle Hidden -ArgumentList @(
-    "-NoProfile",
-    "-WindowStyle", "Hidden",
-    "-ExecutionPolicy", "Bypass",
-    "-File", $drainLoopScript,
-    "-Detached"
-  ) | Out-Null
+  # ShellExecute does not inherit handles. One argument string, because
+  # Windows PowerShell 5.1 joins an -ArgumentList array with spaces and
+  # drops the quotes a path under "AI Development" needs.
+  $drainArgs = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$drainLoopScript`" -Detached"
+  Start-Process -FilePath "powershell.exe" -WindowStyle Hidden -ArgumentList $drainArgs | Out-Null
 }
 
 Write-Host "Starting Android main release watcher for $repoRoot (poll=${PollMs}ms, debounce=${DebounceMs}ms)..."
 # The watcher appends watcher.log and watcher.err.log itself. Discard both streams
 # so a hidden console cannot block and this process never holds those files open.
+$previousErrorAction = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
 & $nodeCmd $watcherScript --repo-root $repoRoot --poll-ms $PollMs --debounce-ms $DebounceMs @(if ($StateDir) { "--state-dir", $StateDir }) @(if ($BuildOnStart) { "--build-on-start" }) @(if ($DryRun) { "--dry-run" }) 1> $null 2> $null
-exit $LASTEXITCODE
+$watcherExit = $LASTEXITCODE
+$ErrorActionPreference = $previousErrorAction
+exit $watcherExit
