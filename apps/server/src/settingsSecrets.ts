@@ -31,6 +31,12 @@ import {
 } from "./sourceControl/sourceControlHostSecrets.ts";
 
 export const SECRET_REDACTED = "\u2022\u2022\u2022\u2022\u2022\u2022";
+// A client that decodes the marker's UTF-8 as Windows-1252 echoes "\u00e2\u20ac\u00a2" six times; saving that overwrote a real key.
+const SECRET_REDACTED_MISDECODED = "\u00e2\u20ac\u00a2".repeat(6);
+
+/** The marker a client was shown for a saved secret, echoed back unchanged or misdecoded. */
+export const isRedactedEcho = (value: unknown) =>
+  value === SECRET_REDACTED || value === SECRET_REDACTED_MISDECODED;
 
 const providerSecretFields = new Map([
   ["codex", secretSettingsFields(CodexSettings)],
@@ -83,7 +89,7 @@ export function mapSettingsSecrets(
             secretName: name(field, serverHost),
             kind: "field",
             value,
-            redacted: value === SECRET_REDACTED,
+            redacted: isRedactedEcho(value),
             sensitive: true,
           });
           return [serverHost, result.redacted ? SECRET_REDACTED : result.value] as const;
@@ -316,7 +322,7 @@ export function withoutRedirectedSecrets(
   next: ServerSettings,
 ): ServerSettings {
   const kept = (secret: unknown, saved: unknown) =>
-    secret === SECRET_REDACTED ||
+    isRedactedEcho(secret) ||
     (isSecretReference(secret) &&
       isSecretReference(saved) &&
       secret.provider === saved.provider &&

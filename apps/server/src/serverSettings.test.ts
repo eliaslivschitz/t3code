@@ -1308,6 +1308,28 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerSettings));
   });
 
+  it.effect("keeps a saved key when a client echoes the redaction marker misdecoded", () => {
+    const layerSettings = ServerSettingsModule.layer.pipe(
+      Layer.provide(ServerSecretStore.layer),
+      Layer.provide(ManagedPolicy.layerTest()),
+      Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
+      Layer.provideMerge(
+        Layer.fresh(
+          ServerConfig.layerTest(process.cwd(), { prefix: "t3code-settings-marker-echo-test-" }),
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      yield* service.updateSettings({ cloudSpeechCredentials: { openai: "sk-real-key" } });
+      const misdecoded = "â€¢".repeat(6);
+      yield* service.updateSettings({ cloudSpeechCredentials: { openai: misdecoded } });
+      assert.equal((yield* service.getSettings).cloudSpeechCredentials.openai, "sk-real-key");
+      yield* service.updateSettings({ cloudSpeechCredentials: { openai: SECRET_REDACTED } });
+      assert.equal((yield* service.getSettings).cloudSpeechCredentials.openai, "sk-real-key");
+    }).pipe(Effect.provide(layerSettings));
+  });
+
   it.effect("keeps the inline value on disk when secret migration fails", () => {
     const cause = new ServerSecretStore.SecretStorePersistError({
       resource: "provider environment secret",
