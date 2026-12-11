@@ -17,6 +17,7 @@ import {
   initialAttemptedShaForRestart,
   MainReleaseWatchController,
   readWatcherState,
+  rotateLegacyUtf16Log,
   runWatcherLoop,
   spawnReleaseBuildProcess,
   type WatcherEvent,
@@ -47,6 +48,37 @@ function appendWatcherLog(filePath: string, line: string): void {
   } catch {
     // A closed console must not take the watcher down.
   }
+}
+
+function attachWatcherStderrLog(filePath: string): void {
+  rotateLegacyUtf16Log(filePath);
+  let stream: NodeFS.WriteStream;
+  try {
+    stream = NodeFS.createWriteStream(filePath, { flags: "a" });
+  } catch {
+    return;
+  }
+  stream.on("error", () => {});
+  const write = process.stderr.write.bind(process.stderr) as (
+    chunk: string | Uint8Array,
+    encoding?: BufferEncoding,
+    callback?: (error?: Error | null) => void,
+  ) => boolean;
+  process.stderr.write = ((chunk: string | Uint8Array, encoding?: unknown, callback?: unknown) => {
+    try {
+      stream.write(chunk);
+    } catch {
+      // The error log is optional.
+    }
+    if (typeof encoding === "function") {
+      return write(chunk, undefined, encoding as (error?: Error | null) => void);
+    }
+    return write(
+      chunk,
+      typeof encoding === "string" ? (encoding as BufferEncoding) : undefined,
+      typeof callback === "function" ? (callback as (error?: Error | null) => void) : undefined,
+    );
+  }) as typeof process.stderr.write;
 }
 
 function gitRevParseMain(repoRoot: string): Promise<string> {
@@ -88,6 +120,8 @@ const command = Command.make(
       const resolvedRepo = Option.getOrElse(repoRoot, () => process.cwd());
       const lockPath = path.join(stateDir, "watcher.lock");
       const watcherLogPath = path.join(stateDir, "watcher.log");
+      rotateLegacyUtf16Log(watcherLogPath);
+      attachWatcherStderrLog(path.join(stateDir, "watcher.err.log"));
       const previousState = yield* readWatcherState(stateDir);
       const attemptedSha = initialAttemptedShaForRestart(previousState);
       const activePid = previousState?.activeBuildPid;

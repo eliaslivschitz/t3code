@@ -23,6 +23,7 @@ import {
 import {
   initialAttemptedShaForRestart,
   MainReleaseWatchController,
+  rotateLegacyUtf16Log,
   runWatcherLoop,
   type RunningBuildHandle,
   type WatcherEvent,
@@ -398,6 +399,26 @@ it.live(
       expect(sent.message).not.toContain("בניית האנדרואיד נכשלה");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it("rotates a PowerShell UTF-16 log and leaves a UTF-8 log in place", () => {
+  const sep = process.platform === "win32" ? "\\" : "/";
+  const base = process.env.TEMP || process.env.TMPDIR || "/tmp";
+  const dir = NodeFS.mkdtempSync(`${base}${sep}t3-watcher-log-`);
+  try {
+    const log = `${dir}${sep}watcher.log`;
+    NodeFS.writeFileSync(log, Buffer.from([0xff, 0xfe, 0x41, 0x00]));
+    expect(rotateLegacyUtf16Log(log)).toBe(true);
+    expect(NodeFS.existsSync(log)).toBe(false);
+    expect(NodeFS.readFileSync(`${log}.utf16`).subarray(0, 2)).toEqual(Buffer.from([0xff, 0xfe]));
+
+    NodeFS.writeFileSync(log, "{\"type\":\"ok\"}\n");
+    expect(rotateLegacyUtf16Log(log)).toBe(false);
+    expect(NodeFS.readFileSync(log, "utf8")).toBe("{\"type\":\"ok\"}\n");
+    expect(rotateLegacyUtf16Log(`${dir}${sep}missing.log`)).toBe(false);
+  } finally {
+    NodeFS.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 it("treats a start-only attempt with no exit code as interrupted", () => {
   expect(

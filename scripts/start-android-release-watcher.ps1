@@ -48,20 +48,19 @@ $drainLoopScript = Join-Path $PSScriptRoot "drain-android-release-loop.ps1"
 $drainCommand = Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" |
   Where-Object { $_.CommandLine -like "*drain-android-release-loop.ps1*" }
 if (-not $drainCommand -and (Test-Path -LiteralPath $drainLoopScript)) {
-  $drainStart = New-Object System.Diagnostics.ProcessStartInfo
-  $drainStart.FileName = "powershell.exe"
-  $drainStart.Arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$drainLoopScript`""
-  $drainStart.UseShellExecute = $false
-  $drainStart.CreateNoWindow = $true
-  [void][System.Diagnostics.Process]::Start($drainStart)
+  # ShellExecute does not inherit handles. The drain also restarts itself this way
+  # when launched without -Detached.
+  Start-Process -FilePath "powershell.exe" -WindowStyle Hidden -ArgumentList @(
+    "-NoProfile",
+    "-WindowStyle", "Hidden",
+    "-ExecutionPolicy", "Bypass",
+    "-File", $drainLoopScript,
+    "-Detached"
+  ) | Out-Null
 }
 
-$logDir = Join-Path $env:USERPROFILE ".t3\android-release"
-New-Item -ItemType Directory -Force -Path $logDir | Out-Null
-$watcherLog = Join-Path $logDir "watcher.log"
-$watcherErr = Join-Path $logDir "watcher.err.log"
 Write-Host "Starting Android main release watcher for $repoRoot (poll=${PollMs}ms, debounce=${DebounceMs}ms)..."
-# The watcher appends watcher.log itself. Discard stdout so a hidden console cannot
-# block, and so this process exiting does not close the log pipe under node.
-& $nodeCmd $watcherScript --repo-root $repoRoot --poll-ms $PollMs --debounce-ms $DebounceMs @(if ($StateDir) { "--state-dir", $StateDir }) @(if ($BuildOnStart) { "--build-on-start" }) @(if ($DryRun) { "--dry-run" }) 1> $null 2>> $watcherErr
+# The watcher appends watcher.log and watcher.err.log itself. Discard both streams
+# so a hidden console cannot block and this process never holds those files open.
+& $nodeCmd $watcherScript --repo-root $repoRoot --poll-ms $PollMs --debounce-ms $DebounceMs @(if ($StateDir) { "--state-dir", $StateDir }) @(if ($BuildOnStart) { "--build-on-start" }) @(if ($DryRun) { "--dry-run" }) 1> $null 2> $null
 exit $LASTEXITCODE

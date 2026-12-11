@@ -94,6 +94,35 @@ function buildWasKilled(code: number | null, signal: NodeJS.Signals | null): boo
   return signal !== null || code === null || code === KILLED_EXIT_CODE;
 }
 
+// PowerShell `>>` writes UTF-16 with a BOM. Appending UTF-8 onto that file makes
+// Get-Content read the tail as garbage. Move the old file aside once.
+export function rotateLegacyUtf16Log(filePath: string): boolean {
+  let bom: Buffer;
+  try {
+    const fd = NodeFS.openSync(filePath, "r");
+    try {
+      bom = Buffer.alloc(2);
+      const read = NodeFS.readSync(fd, bom, 0, 2, 0);
+      if (read < 2) return false;
+    } finally {
+      NodeFS.closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
+  const utf16Le = bom[0] === 0xff && bom[1] === 0xfe;
+  const utf16Be = bom[0] === 0xfe && bom[1] === 0xff;
+  if (!utf16Le && !utf16Be) return false;
+  const rotated = `${filePath}.utf16`;
+  try {
+    NodeFS.rmSync(rotated, { force: true });
+    NodeFS.renameSync(filePath, rotated);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function killProcessTree(pid: number): Promise<void> {
   return new Promise((resolve) => {
     if (HostProcess.Platform.defaultValue() === "win32") {

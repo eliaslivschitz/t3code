@@ -1,4 +1,22 @@
+param(
+  [switch]$Detached
+)
+
 $ErrorActionPreference = "Continue"
+
+# A child of the watcher start inherits that process's open files. watcher.err.log
+# was one of them, and the next start could not open it. ShellExecute starts a
+# process with a new handle table.
+if (-not $Detached) {
+  Start-Process -FilePath "powershell.exe" -WindowStyle Hidden -ArgumentList @(
+    "-NoProfile",
+    "-WindowStyle", "Hidden",
+    "-ExecutionPolicy", "Bypass",
+    "-File", $PSCommandPath,
+    "-Detached"
+  ) | Out-Null
+  exit 0
+}
 
 $nodeCmd = (Get-Command node -ErrorAction Stop).Source
 $deliveryScript = Join-Path $PSScriptRoot "personal-android-delivery.ts"
