@@ -254,7 +254,7 @@ it("opens projects by recent activity and searches folder names without exposing
   expect(first.element().textContent).toMatch(/2 active now/);
   expect(first.element().textContent).toMatch(/1 needs you/);
   expect(first.element().textContent).toMatch(/Threads.*7/);
-  expect(first.element().textContent).toMatch(/Last activity/);
+  expect(first.element().querySelector("time")?.getAttribute("dateTime")).toBe("2026-01-01");
   await expect.element(screen.getByRole("heading", { name: "Legion" })).not.toBeInTheDocument();
   expect(first.element().querySelector("img")?.getAttribute("src")).toBe(icon);
   await expect.element(screen.getByText("/private/work")).not.toBeInTheDocument();
@@ -267,7 +267,7 @@ it("opens projects by recent activity and searches folder names without exposing
   await screen.getByRole("searchbox", { name: "Search projects" }).fill("research");
   const archive = screen.getByRole("link", { name: /Archive/ });
   await expect.element(archive).toBeVisible();
-  expect(archive.element().textContent).toMatch(/Last activity/);
+  expect(archive.element().querySelector("time")?.getAttribute("dateTime")).toBe("2024-01-01");
   expect(archive.element().textContent).toMatch(/year/i);
   await expect.element(screen.getByRole("link", { name: /Studio/ })).not.toBeInTheDocument();
   await searchButton.click();

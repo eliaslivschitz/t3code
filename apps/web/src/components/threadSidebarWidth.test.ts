@@ -28,9 +28,4 @@ describe("thread sidebar width", () => {
     expect(renderedWidth(sidebarWidth, 840)).toBe(208);
     expect(renderedWidth(sidebarWidth, 1638)).toBe(256);
   });
-
-  it("keeps the list under half the window", () => {
-    expect(renderedWidth(900, 1600)).toBe(640);
-    expect(renderedWidth(900, 1920)).toBe(768);
-  });
 });

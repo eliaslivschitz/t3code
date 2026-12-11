@@ -79,6 +79,7 @@ import { serverEnvironment } from "../../state/server";
 import { browserTabTitle, latestBrowserTab } from "../browser/browserTabs";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
+import { UsageLimitsStrip } from "../usage/UsageLimitsStrip";
 import { startScheduledTaskEditor } from "../settings/scheduled-task-editor-state";
 import { editDraft } from "../settings/scheduledTaskDraft";
 import { ProjectSettingsSheet } from "./ProjectOpenWaMcpSection";
@@ -291,6 +292,7 @@ export function ProjectDirectoryScreen() {
           : undefined
       }
     >
+      <UsageLimitsStrip />
       {searchOpen && (
         <View className="px-4 pt-2">
           <SearchField
@@ -442,14 +444,64 @@ function ThreadPreview({
   );
 }
 
-function Dashboard({
+function DashboardFrame(props: {
+  readonly embedded: boolean;
+  readonly title: string;
+  readonly settingsLabel: string;
+  readonly onSettings: () => void;
+  readonly refreshLabel: string;
+  readonly refreshDisabled: boolean;
+  readonly onRefresh: () => void;
+  readonly children: ReactNode;
+}) {
+  if (props.embedded) {
+    return (
+      <View className="min-h-0 flex-1 bg-screen">
+        <View className="flex-row justify-end">
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={props.settingsLabel}
+            onPress={props.onSettings}
+            className="size-11 items-center justify-center"
+          >
+            <SymbolView name="gearshape" size={18} tintColorClassName="accent-icon" />
+          </Pressable>
+        </View>
+        {props.children}
+      </View>
+    );
+  }
+  return (
+    <SettingsScreen
+      title={props.title}
+      actions={[
+        {
+          icon: "gearshape",
+          accessibilityLabel: props.settingsLabel,
+          onPress: props.onSettings,
+        },
+      ]}
+      refresh={{
+        accessibilityLabel: props.refreshLabel,
+        disabled: props.refreshDisabled,
+        onPress: props.onRefresh,
+      }}
+    >
+      {props.children}
+    </SettingsScreen>
+  );
+}
+
+export function Dashboard({
   environmentId,
   projectId,
   title,
+  embedded = false,
 }: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly title: string;
+  readonly embedded?: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -622,20 +674,14 @@ function Dashboard({
         projectKey={projectKey}
         seen={liveSettled ? presented.data.threads : null}
       />
-      <SettingsScreen
+      <DashboardFrame
+        embedded={embedded}
         title={title}
-        actions={[
-          {
-            icon: "gearshape",
-            accessibilityLabel: labels.projectSettings,
-            onPress: () => setSettingsOpen(true),
-          },
-        ]}
-        refresh={{
-          accessibilityLabel: gt`Refresh`,
-          disabled: dashboard.isPending,
-          onPress: dashboard.refresh,
-        }}
+        settingsLabel={labels.projectSettings}
+        onSettings={() => setSettingsOpen(true)}
+        refreshLabel={gt`Refresh`}
+        refreshDisabled={dashboard.isPending}
+        onRefresh={dashboard.refresh}
       >
         <Content refresh={{ pending: dashboard.isPending, run: dashboard.refresh }}>
           {dashboard.error ? (
@@ -967,7 +1013,7 @@ function Dashboard({
             </ListSection>
           ) : null}
         </Content>
-      </SettingsScreen>
+      </DashboardFrame>
       <ProjectSettingsSheet
         environmentId={environmentId}
         projectId={projectId}

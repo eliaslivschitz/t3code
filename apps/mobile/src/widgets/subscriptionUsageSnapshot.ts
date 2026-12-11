@@ -2,6 +2,7 @@ import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/prov
 import {
   collectLimitAccounts,
   collectLimitPools,
+  sessionAndWeeklyWindows,
   usedPercent,
   type LimitAccount,
   type LimitPoolWindow,
@@ -248,13 +249,8 @@ function subscriptionUsageProps(
           (a, b) => a.remainingPercent - b.remainingPercent,
         );
         const selectedWindows = [
-          ...new Set([
-            sortedWindows.find((window) => window.kind === "session"),
-            sortedWindows.find((window) => window.kind === "weekly"),
-            ...sortedWindows,
-          ]),
+          ...new Set([...sessionAndWeeklyWindows(pool.windows), ...sortedWindows]),
         ]
-          .filter((window) => window !== undefined)
           .slice(0, maxWindowsPerProvider)
           .sort((a, b) => a.remainingPercent - b.remainingPercent);
         return {

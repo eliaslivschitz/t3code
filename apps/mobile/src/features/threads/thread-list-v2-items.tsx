@@ -618,7 +618,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
 }) {
   const { pendingTask, onSelectPendingTask, onDeletePendingTask } = props;
   const { width: windowWidth, fontScale } = useWindowDimensions();
-  const titleTypography = useScaledTextRole("body");
+  const titleTypography = useScaledTextRole("footnote");
   const metadataTypography = useScaledTextRole("label");
   const projectIconSize = titleTypography.fontSize * 1.25 * fontScale;
   const machineIconSize = metadataTypography.fontSize * fontScale;
@@ -708,7 +708,8 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
               ? selectedThreadRowColors.foregroundClassName
               : rowAppearance.foregroundClassName,
           )}
-          numberOfLines={2}
+          ellipsizeMode="tail"
+          numberOfLines={1}
           onTextLayout={
             Platform.OS === "android"
               ? ({ nativeEvent }) => {
@@ -1589,6 +1590,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         }
       : null,
     subagents: thread.pendingBackgroundTasks.filter((task) => task.kind === "subagent").length,
+    progressLabel: goalProgressLabel(thread.goal),
     timeLabel,
     metrics,
     tone: {
@@ -1625,6 +1627,20 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       }
       topTrailing={
         <>
+          {pendingSync ? (
+            <Text
+              className={cn("text-2xs tabular-nums", rowAppearance.tertiaryForegroundClassName)}
+            >
+              {gt`Waiting to sync`}
+            </Text>
+          ) : snoozedRow && snoozeWakeLabelText ? (
+            <Text
+              className={cn("text-2xs tabular-nums", rowAppearance.mutedForegroundClassName)}
+              numberOfLines={1}
+            >
+              {snoozeWakeLabelText}
+            </Text>
+          ) : null}
           {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
           {pinnedRow ? (
             <SymbolView
@@ -1718,7 +1734,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           <View>
             <View className={THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME}>{fadedCardContent}</View>
             {THREAD_LIST_V2_ROW_DIVIDERS && props.showTrailingDivider !== false ? (
-              <View className="ml-5 h-px bg-border-subtle" />
+              <View className="h-px bg-border-subtle" style={{ marginStart: 20 }} />
             ) : null}
           </View>
         )}
@@ -1795,20 +1811,18 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             ) : null}
           </View>
           {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
-          <Text
-            className={cn(
-              "text-2xs tabular-nums",
-              selected
-                ? selectedThreadRowColors.mutedForegroundClassName
-                : snoozedRow
-                  ? rowAppearance.mutedForegroundClassName
-                  : rowAppearance.tertiaryForegroundClassName,
-            )}
-          >
-            {!pendingSync && snoozedRow && snoozeWakeLabelText !== undefined
-              ? snoozeWakeLabelText
-              : timeLabel}
-          </Text>
+          {!pendingSync && snoozedRow && snoozeWakeLabelText !== undefined ? (
+            <Text
+              className={cn(
+                "text-2xs tabular-nums",
+                selected
+                  ? selectedThreadRowColors.mutedForegroundClassName
+                  : rowAppearance.mutedForegroundClassName,
+              )}
+            >
+              {snoozeWakeLabelText}
+            </Text>
+          ) : null}
         </View>
       </RowPressable>
     );
@@ -1863,7 +1877,8 @@ export type ThreadRowMetrics = ReturnType<typeof useThreadRowMetrics>;
 
 export function useThreadRowMetrics() {
   const { fontScale } = useWindowDimensions();
-  const titleTypography = useScaledTextRole("body");
+  // The title is `text-sm`, which is the footnote role, not body.
+  const titleTypography = useScaledTextRole("footnote");
   const metadataTypography = useScaledTextRole("label");
   // Android's nonlinear system text scaling can differ from the fontScale estimate.
   const [androidTitleLineHeight, setTitleLineHeight] = useState(
@@ -1875,6 +1890,7 @@ export function useThreadRowMetrics() {
     titleLineHeight,
     metadataLineHeight: metadataTypography.lineHeight * fontScale,
     projectIconSize: titleTypography.fontSize * 1.25 * fontScale,
+    leadingIconSize: Math.round(32 * fontScale),
     machineIconSize: metadataTypography.fontSize * fontScale,
     onTitleTextLayout:
       Platform.OS === "android"
@@ -1887,6 +1903,13 @@ export function useThreadRowMetrics() {
         : undefined,
   };
 }
+
+function goalProgressLabel(goal: EnvironmentThreadShell["goal"]): string | null {
+  if (goal?.tokensUsed == null || goal.tokenBudget == null || goal.tokenBudget <= 0) return null;
+  return `${Math.round((goal.tokensUsed / goal.tokenBudget) * 100)}%`;
+}
+
+const NATURAL_DIRECTION = { writingDirection: "auto" } as const;
 
 /** What a thread row shows for each layout item, so the list and the settings preview match. */
 export interface ThreadRowItemContent {
@@ -1917,6 +1940,8 @@ export interface ThreadRowItemContent {
   } | null;
   /** Subagents the thread is running. */
   readonly subagents: number;
+  /** Goal progress, only when the thread has both tokens used and a token budget. */
+  readonly progressLabel?: string | null;
   readonly timeLabel: string;
   readonly metrics: ThreadRowMetrics;
   readonly tone: {
@@ -1932,6 +1957,7 @@ export interface ThreadRowItemContent {
 export function threadRowItemNode(
   token: SidebarRowToken,
   content: ThreadRowItemContent,
+  options?: { readonly leading?: boolean; readonly providerBadge?: boolean },
 ): ReactNode {
   const { metrics, tone, project, pr, agents } = content;
   switch (token.id) {
@@ -1939,28 +1965,59 @@ export function threadRowItemNode(
       return (
         <Text
           className={content.titleClassName}
+          ellipsizeMode="tail"
           numberOfLines={token.form === "truncate" ? 1 : 2}
           onTextLayout={metrics.onTitleTextLayout}
+          style={NATURAL_DIRECTION}
         >
           {content.title}
         </Text>
       );
-    case "projectIcon":
-      return project ? (
-        <View className="justify-center" style={{ height: metrics.titleLineHeight }}>
-          <ProjectFavicon
-            environmentId={content.environmentId}
-            faviconPath={project.faviconPath}
-            projectIcon={project.projectIcon}
-            size={metrics.projectIconSize}
-            projectTitle={project.title}
-            workspaceRoot={project.workspaceRoot}
-          />
+    case "projectIcon": {
+      if (!project) return null;
+      const size = options?.leading ? metrics.leadingIconSize : metrics.projectIconSize;
+      const icon = (
+        <ProjectFavicon
+          environmentId={content.environmentId}
+          faviconPath={project.faviconPath}
+          projectIcon={project.projectIcon}
+          size={size}
+          projectTitle={project.title}
+          workspaceRoot={project.workspaceRoot}
+        />
+      );
+      if (!options?.leading) {
+        return (
+          <View className="justify-center" style={{ height: metrics.titleLineHeight }}>
+            {icon}
+          </View>
+        );
+      }
+      return (
+        <View style={{ width: size, height: size }}>
+          {icon}
+          {options.providerBadge && agents ? (
+            <View
+              className="absolute items-center justify-center rounded-full bg-card"
+              style={{ width: 16, height: 16, bottom: -2, end: -2 }}
+            >
+              <ProviderInstanceIcon
+                iconUrl={agents.iconUrl}
+                provider={agents.instance.driverKind}
+                size={14}
+                displayName={agents.instance.displayName}
+                accentColor={agents.instance.accentColor}
+                showBadge={agents.instance.showBadge}
+                surfaceColor={tone.providerSurfaceColor}
+              />
+            </View>
+          ) : null}
         </View>
-      ) : null;
+      );
+    }
     case "projectName":
       return project ? (
-        <Text className={cn("text-xs", tone.text)} numberOfLines={1}>
+        <Text className={cn("text-xs", tone.text)} numberOfLines={1} style={NATURAL_DIRECTION}>
           {project.title}
         </Text>
       ) : null;
@@ -1976,7 +2033,11 @@ export function threadRowItemNode(
           ) : null}
           {/* Icon only needs an icon: a machine of unknown kind shows its name instead. */}
           {token.form === "compact" && content.environmentMachine ? null : (
-            <Text className={cn("shrink text-xs", tone.text)} numberOfLines={1}>
+            <Text
+              className={cn("shrink text-xs", tone.text)}
+              numberOfLines={1}
+              style={NATURAL_DIRECTION}
+            >
               {content.environmentLabel}
             </Text>
           )}
@@ -1995,6 +2056,7 @@ export function threadRowItemNode(
               className={cn("shrink text-xs", tone.text)}
               ellipsizeMode="middle"
               numberOfLines={1}
+              style={NATURAL_DIRECTION}
             >
               {content.branch}
             </Text>
@@ -2005,7 +2067,7 @@ export function threadRowItemNode(
       return content.issues?.[0] ? (
         <View className="flex-row items-center gap-1">
           <SymbolView name="git.issue" size={12} tintColorClassName={tone.icon} />
-          <Text className={cn("font-mono text-xs", tone.text)}>
+          <Text className={cn("font-mono text-xs", tone.text)} style={NATURAL_DIRECTION}>
             {content.issues.length === 1
               ? content.issues[0].displayKey.replace(/^#/, "")
               : `+${content.issues.length}`}
@@ -2038,6 +2100,7 @@ export function threadRowItemNode(
           <Text
             accessibilityLabel={pr.accessibilityLabel}
             className={cn("font-mono text-xs", pr.textClassName)}
+            style={NATURAL_DIRECTION}
           >
             {pr.label}
           </Text>
@@ -2067,7 +2130,11 @@ export function threadRowItemNode(
           {agents.earlier?.map((provider) => (
             // Clipped, not covered: the next logo starts 6px in, and a clip holds on any row
             // background, including the hover one.
-            <View key={provider.instanceId} className="mr-px w-[5px] overflow-hidden opacity-30">
+            <View
+              key={provider.instanceId}
+              className="w-[5px] overflow-hidden opacity-30"
+              style={{ marginEnd: 1 }}
+            >
               <ProviderIcon provider={provider.driver} iconUrl={provider.iconUrl} size={12} />
             </View>
           ))}
@@ -2082,10 +2149,10 @@ export function threadRowItemNode(
           />
           {agents.nameLabel ? (
             <Text
-              className={cn("ml-1.5 text-xs", tone.text)}
+              className={cn("text-xs", tone.text)}
               ellipsizeMode="middle"
               numberOfLines={1}
-              style={{ maxWidth: 140 }}
+              style={{ maxWidth: 140, marginStart: 6, writingDirection: "auto" }}
             >
               {agents.nameLabel}
             </Text>
@@ -2096,12 +2163,18 @@ export function threadRowItemNode(
       return content.subagents > 0 ? (
         <View className="flex-row items-center gap-1">
           <SymbolView name="person.2" size={12} tintColorClassName={tone.icon} />
-          <Text className={cn("font-mono text-xs", tone.text)}>{content.subagents}</Text>
+          <Text className={cn("font-mono text-xs", tone.text)} style={NATURAL_DIRECTION}>
+            {content.subagents}
+          </Text>
         </View>
       ) : null;
     case "time":
       return content.timeLabel ? (
-        <Text className={cn("text-2xs tabular-nums", tone.time)} numberOfLines={1}>
+        <Text
+          className={cn("text-2xs tabular-nums", tone.time)}
+          numberOfLines={1}
+          style={NATURAL_DIRECTION}
+        >
           {content.timeLabel}
         </Text>
       ) : null;
@@ -2165,15 +2238,22 @@ export function ThreadRowLines(props: {
     layout[line].some((token) => token.id === "time"),
   );
   const trailing = slotTime ? itemNode(slotTime) : timeShown ? null : status;
-  // Lines under the title start where the title text does.
-  const titleTextInset = layout[titleLine]
-    .slice(
-      0,
-      layout[titleLine].findIndex((token) => token.id === "title"),
-    )
-    .some((token) => token.id === "projectIcon" && content.project)
-    ? metrics.projectIconSize + 8
-    : 0;
+  // An icon that starts the top line is a column beside every line, so the lines need no inset.
+  const leadingToken =
+    layout.top[0]?.id === "projectIcon" && content.project ? layout.top[0] : undefined;
+  const agentsVisible = (["top", "middle", "bottom"] as const).some((line) =>
+    layout[line].some((token) => token.id === "agents"),
+  );
+  const titleTextInset = leadingToken
+    ? 0
+    : layout[titleLine]
+          .slice(
+            0,
+            layout[titleLine].findIndex((token) => token.id === "title"),
+          )
+          .some((token) => token.id === "projectIcon" && content.project)
+      ? metrics.projectIconSize + 8
+      : 0;
   const renderItems = (tokens: ReadonlyArray<SidebarRowToken>) =>
     tokens.map((token) => {
       const node = itemNode(token);
@@ -2190,14 +2270,23 @@ export function ThreadRowLines(props: {
         </View>
       );
     });
-  return (
+  const progressLabel = (line: "top" | "middle" | "bottom") =>
+    line === "bottom" && content.progressLabel ? (
+      <Text className={cn("shrink-0 text-xs", content.tone.text)} style={NATURAL_DIRECTION}>
+        {content.progressLabel}
+      </Text>
+    ) : null;
+  const body = (
     <>
       {(["top", "middle", "bottom"] as const).map((line) => {
         const tokens = lines[line];
-        if (tokens === null) return null;
+        const progress = progressLabel(line);
+        if (tokens === null && progress === null) return null;
         const isTitleLine = line === titleLine;
-        const shown =
-          line === "top" && slotTime ? tokens.filter((token) => token !== slotTime) : tokens;
+        const source = tokens ?? [];
+        const shown = (
+          line === "top" && slotTime ? source.filter((token) => token !== slotTime) : source
+        ).filter((token) => token !== leadingToken);
         return (
           <View key={line}>
             <View
@@ -2208,25 +2297,33 @@ export function ThreadRowLines(props: {
               style={{
                 // A kept line holds one line of metadata even when it has nothing to show.
                 minHeight: isTitleLine ? metrics.titleLineHeight : metrics.metadataLineHeight,
-                paddingLeft: isTitleLine ? 0 : titleTextInset,
+                paddingStart: isTitleLine ? 0 : titleTextInset,
               }}
             >
               {line === errorLine && props.error ? (
                 <>
-                  <Text className={cn("flex-1 text-xs", props.error.className)} numberOfLines={1}>
+                  <Text
+                    className={cn("flex-1 text-xs", props.error.className)}
+                    numberOfLines={1}
+                    style={NATURAL_DIRECTION}
+                  >
                     {props.error.text}
                   </Text>
+                  {progress}
                   {renderItems(
                     shown.filter((token) => !isTextItem(token) && token.id !== "spacer"),
                   )}
                 </>
               ) : (
-                renderItems(shown)
+                <>
+                  {progress}
+                  {renderItems(shown)}
+                </>
               )}
               {line === "top" ? (
                 <View
-                  className="ml-auto flex-row items-center gap-1.5"
-                  style={{ minHeight: metrics.titleLineHeight }}
+                  className="flex-row items-center gap-1.5"
+                  style={{ marginStart: "auto", minHeight: metrics.titleLineHeight }}
                 >
                   {props.topTrailing}
                   {trailing}
@@ -2234,7 +2331,7 @@ export function ThreadRowLines(props: {
               ) : null}
             </View>
             {isTitleLine && props.belowTitle ? (
-              <View className="mt-1" style={{ paddingLeft: titleTextInset }}>
+              <View className="mt-1" style={{ paddingStart: titleTextInset }}>
                 {props.belowTitle}
               </View>
             ) : null}
@@ -2242,5 +2339,15 @@ export function ThreadRowLines(props: {
         );
       })}
     </>
+  );
+  if (!leadingToken) return body;
+  return (
+    <View className="flex-row items-start gap-2">
+      {threadRowItemNode(leadingToken, content, {
+        leading: true,
+        providerBadge: !agentsVisible,
+      })}
+      <View className="min-w-0 flex-1">{body}</View>
+    </View>
   );
 }

@@ -4,7 +4,7 @@ import { presentedProjectDashboard } from "@t3tools/client-runtime/state/project
 import projectDashboardHtml from "@t3tools/mobile-project-dashboard";
 import { projectCountLabels, projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import { useGT, useLocale, useMessages } from "gt-react-native";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Platform, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
@@ -27,6 +27,7 @@ import { useWorkspaceState } from "../../state/workspace";
 import { useCompactWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
 import { useDeviceType } from "../../native/native-layout-metrics";
 import { ProjectSettingsSheet } from "./ProjectOpenWaMcpSection";
+import { UsageLimitsStrip } from "../usage/UsageLimitsStrip";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import {
@@ -67,15 +68,18 @@ function ProjectWebView({
   page,
   title,
   toolbar,
+  header,
   onAction,
 }: {
   page: ProjectPage;
   title: string;
   toolbar?: Pick<AppBarProps, "menus" | "search"> | undefined;
+  header?: ReactNode;
   onAction: (action: ProjectPageAction) => void;
 }) {
   return (
     <SettingsScreen title={title} {...toolbar}>
+      {header}
       <View className="flex-1">
         <ProjectPageBody page={page} title={title} onAction={onAction} />
       </View>
@@ -283,6 +287,7 @@ export function ProjectDirectoryScreen() {
     <ProjectWebView
       page={page}
       title={gt`Projects`}
+      header={<UsageLimitsStrip />}
       toolbar={groups.size ? { menus, search } : undefined}
       onAction={(action) => {
         if (
@@ -315,12 +320,16 @@ export function ProjectDashboardScreen({
   );
 }
 
-function Dashboard({
+export function Dashboard({
   environmentId,
   projectId,
+  title: titleOverride,
+  embedded = false,
 }: {
   environmentId: EnvironmentId;
   projectId: ProjectId;
+  readonly title?: string;
+  readonly embedded?: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -345,7 +354,7 @@ function Dashboard({
         )
       : null,
   );
-  const title = project?.title ?? gt`Project dashboard`;
+  const title = titleOverride ?? project?.title ?? gt`Project dashboard`;
   const glyph = resolveProjectIconGlyph(project?.projectIcon, title);
   const iconUrl = useAtomValue(
     project && !glyph
@@ -382,32 +391,36 @@ function Dashboard({
       refreshDisabled: !connected || dashboard.isPending,
     },
   };
+  const onAction = (action: ProjectPageAction) => {
+    switch (action.kind) {
+      case "refresh":
+        if (connected) dashboard.refresh();
+        break;
+      case "settings":
+        setSettingsOpen(true);
+        break;
+      case "thread": {
+        const thread = presented.data.threads.find(
+          (t) => t.source !== "bb" && t.threadId === action.threadId,
+        );
+        if (thread)
+          navigation.dispatch(
+            StackActions.push("Thread", { environmentId, threadId: thread.threadId }),
+          );
+        break;
+      }
+    }
+  };
+  const pageView = embedded ? (
+    <View className="min-h-0 flex-1">
+      <ProjectPageBody page={page} title={title} onAction={onAction} />
+    </View>
+  ) : (
+    <ProjectWebView title={title} page={page} onAction={onAction} />
+  );
   return (
     <>
-      <ProjectWebView
-        title={title}
-        page={page}
-        onAction={(action) => {
-          switch (action.kind) {
-            case "refresh":
-              if (connected) dashboard.refresh();
-              break;
-            case "settings":
-              setSettingsOpen(true);
-              break;
-            case "thread": {
-              const thread = presented.data.threads.find(
-                (t) => t.source !== "bb" && t.threadId === action.threadId,
-              );
-              if (thread)
-                navigation.dispatch(
-                  StackActions.push("Thread", { environmentId, threadId: thread.threadId }),
-                );
-              break;
-            }
-          }
-        }}
-      />
+      {pageView}
       <ProjectSettingsSheet
         environmentId={environmentId}
         projectId={projectId}
