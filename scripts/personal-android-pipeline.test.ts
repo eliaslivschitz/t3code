@@ -6,7 +6,9 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { expect, it } from "@effect/vitest";
@@ -47,6 +49,7 @@ import {
 import { ignoreBrokenPipe, stateDirFromArgs } from "./watch-personal-android-release.ts";
 import {
   assertWorktreeNativeDeps,
+  corepackCommand,
   escalateReleaseFailure,
   pruneOtherReleaseWorktrees,
   removeReleaseWorktree,
@@ -323,6 +326,8 @@ it("retries a build failure once, then repairs quietly or alerts the owner", () 
       repairThreadId: "repair-thread",
     }),
   ).toBe("repair-quietly");
+  expect(releaseFailureDisposition({ attempt: 1, stage: "install" })).toBe("retry-silently");
+  expect(releaseFailureDisposition({ attempt: 2, stage: "install" })).toBe("alert-owner");
   expect(releaseFailureDisposition({ attempt: 1, stage: "preflight" })).toBe("alert-owner");
   expect(releaseFailureDisposition({ attempt: 1, stage: "planner" })).toBe("alert-owner");
   expect(
@@ -1324,6 +1329,9 @@ it("junctions a shortened Android build directory back to android/build", () => 
     fresh.indexOf("t3PlusInsideWorktree"),
   );
   expect(fresh).toContain("withCloseable");
+  expect(fresh).toContain("resolves outside the release worktree");
+  expect(fresh).toContain("android/src/main/jni/CMakeLists.txt");
+  expect(fresh).not.toContain("length() > 150");
   expect(() =>
     patchProjectBuildGradle(
       "def t3PlusShortCxxDir = new File(t3PlusCxxRoot, String.format('%06x', sub.path.hashCode() & 0xffffff))\nsub.layout.buildDirectory.set(new File(t3PlusShortCxxDir, \"b\"))\n",
@@ -1347,6 +1355,7 @@ it("junctions a shortened Android build directory back to android/build", () => 
     "utf8",
   );
   expect(gradle).toContain("assert-android-worktree-deps.ts");
+  expect(gradle).toContain(".t3\\android-release\\tools\\ninja.exe");
   expect(gradle).toContain("--no-daemon");
   expect(gradle).toContain("-Pkotlin.compiler.execution.strategy=in-process");
   expect(gradle).not.toContain("-Dkotlin.compiler.execution.strategy");
@@ -1365,7 +1374,10 @@ it("junctions a shortened Android build directory back to android/build", () => 
     NodePath.join(import.meta.dirname, "run-personal-android-release.ts"),
     "utf8",
   );
-  expect(release).toContain('["pnpm", "install", "--frozen-lockfile"]');
+  expect(release).toContain('"--frozen-lockfile"');
+  expect(release).toContain('"@t3tools/mobile..."');
+  expect(release).toContain('"/d", "/s", "/c"');
+  expect(release).toContain('"--force", "--force"');
   expect(release.indexOf("assertWorktreeNativeDeps(worktreeDir)")).toBeLessThan(
     release.indexOf("Could not mark the build worktree ready"),
   );
@@ -1708,10 +1720,14 @@ it("prunes only sha-named release worktrees and logs each removal", () => {
     const stale = NodePath.join(trees, "abcdef0123");
     const notes = NodePath.join(trees, "notes");
     const bare = NodePath.join(trees, "1111111111");
-    for (const dir of [repo, keep, stale, notes, bare]) NodeFS.mkdirSync(dir, { recursive: true });
+    const ownedOnly = NodePath.join(trees, "fedcba9876");
+    for (const dir of [repo, keep, stale, notes, bare, ownedOnly]) {
+      NodeFS.mkdirSync(dir, { recursive: true });
+    }
     NodeFS.writeFileSync(NodePath.join(keep, ".git"), "gitdir: keep\n");
     NodeFS.writeFileSync(NodePath.join(stale, ".git"), "gitdir: stale\n");
     NodeFS.writeFileSync(NodePath.join(stale, ".t3-release-worktree"), `${SHA_2}\n`);
+    NodeFS.writeFileSync(NodePath.join(ownedOnly, ".t3-release-owned"), `${SHA_1}\n`);
     NodeFS.writeFileSync(NodePath.join(notes, "keep.txt"), "notes");
     NodeFS.writeFileSync(NodePath.join(bare, "readme.txt"), "not ours");
     const log = NodePath.join(root, "prune.log");
@@ -1720,6 +1736,7 @@ it("prunes only sha-named release worktrees and logs each removal", () => {
     expect(NodeFS.existsSync(notes)).toBe(true);
     expect(NodeFS.existsSync(bare)).toBe(true);
     expect(NodeFS.existsSync(stale)).toBe(false);
+    expect(NodeFS.existsSync(ownedOnly)).toBe(false);
     expect(NodeFS.readFileSync(log, "utf8")).toContain("abcdef0123");
   } finally {
     NodeFS.rmSync(root, { recursive: true, force: true });
@@ -1739,3 +1756,64 @@ it("removes a worktree junction without deleting its target", () => {
   expect(NodeFS.existsSync(tree)).toBe(false);
   NodeFS.rmSync(root, { recursive: true, force: true });
 });
+
+it.live("spawns corepack --version through the resolved command", () =>
+  Effect.promise(async () => {
+    const spawn = corepackCommand(HostProcess.Platform.defaultValue(), ["--version"]);
+    const logPath = NodePath.join(NodeOS.tmpdir(), `t3-corepack-${process.pid}.log`);
+    const result = await runLoggedCommand({
+      command: spawn.command,
+      args: [...spawn.args],
+      logPath,
+      timeoutMs: 30_000,
+      env: { CI: "true", COREPACK_ENABLE_DOWNLOAD_PROMPT: "0" },
+    });
+    expect(result.code).toBe(0);
+    expect(result.timedOut).toBe(false);
+  }),
+);
+
+it.live("skips a second delivery drain while the first is still pushing", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const stateDir = yield* fs.makeTempDirectoryScoped();
+    yield* enqueueDeliveryItem(stateDir, {
+      jobId: `${SHA_1}:plus`,
+      sourceSha: SHA_1,
+      variant: "plus",
+      package: "com.t3tools.t3code",
+      kind: "apk",
+      artifactPath: "C:/artifacts/plus.apk",
+      artifactSha256: ARTIFACT_SHA,
+      runtimeVersion: "rt-1",
+      updateCertificate: CERT_FP,
+      versionCode: 24,
+    });
+    const pushing = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    let pushes = 0;
+    const bridge: AndroidBridgeClient = {
+      listDevices: Effect.succeed([
+        { clientId: "fold8-client", deviceName: "Fold 8", appVariant: "plus" },
+      ]),
+      pushFile: () =>
+        Effect.gen(function* () {
+          pushes += 1;
+          yield* Deferred.succeed(pushing, undefined);
+          yield* Deferred.await(release);
+          return { ok: true };
+        }),
+      act: () => Effect.succeed({ ok: true }),
+    };
+    const fiber = yield* drainDeliveryQueue({ stateDir, bridge }).pipe(Effect.forkScoped);
+    yield* Deferred.await(pushing);
+    const second = yield* drainDeliveryQueue({ stateDir, bridge });
+    expect(pushes).toBe(1);
+    expect(second.delivered).toEqual([]);
+    expect(second.remaining).toBe(1);
+    yield* Deferred.succeed(release, undefined);
+    const finished = yield* Fiber.join(fiber);
+    expect(finished.delivered).toEqual([`${SHA_1}:plus`]);
+    expect(pushes).toBe(1);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

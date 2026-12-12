@@ -120,13 +120,33 @@ function unlinkReparsePoints(dir: string): void {
 }
 
 const RELEASE_WORKTREE_MARKER = ".t3-release-worktree";
+const RELEASE_WORKTREE_OWNED = ".t3-release-owned";
 const RELEASE_WORKTREE_NAME = /^[0-9a-f]{10}$/;
 const CMAKE_RELATIVE_PATHS = [
   "CMakeLists.txt",
   "android/CMakeLists.txt",
   "src/main/jni/CMakeLists.txt",
   "src/main/cpp/CMakeLists.txt",
+  "android/src/main/jni/CMakeLists.txt",
+  "android/src/main/cpp/CMakeLists.txt",
 ] as const;
+const INSTALL_ENV = {
+  CI: "true",
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: "0",
+} as const;
+
+export function corepackCommand(
+  platform: string,
+  args: ReadonlyArray<string>,
+): { readonly command: string; readonly args: ReadonlyArray<string> } {
+  if (platform === "win32") {
+    return {
+      command: "cmd.exe",
+      args: ["/d", "/s", "/c", ["corepack", ...args].join(" ")],
+    };
+  }
+  return { command: "corepack", args: [...args] };
+}
 
 function pathInside(root: string, target: string): boolean {
   const relative = NodePath.relative(NodePath.resolve(root), NodePath.resolve(target));
@@ -146,7 +166,12 @@ function collectSourceDirs(value: unknown, found: string[]): void {
 }
 
 export function assertWorktreeNativeDeps(worktreeDir: string): void {
-  const root = NodePath.resolve(worktreeDir);
+  let root = NodePath.resolve(worktreeDir);
+  try {
+    root = NodeFS.realpathSync(worktreeDir);
+  } catch {
+    // A missing tree fails the package walk below.
+  }
   const outside: string[] = [];
   const modulesDir = NodePath.join(root, "apps", "mobile", "node_modules");
   const consider = (packageDir: string) => {
@@ -216,7 +241,7 @@ export function removeReleaseWorktree(repoRoot: string, worktreeDir: string): vo
     // A junction that is still open is removed again after git reports the failure.
   }
   try {
-    NodeChildProcess.spawnSync("git", ["worktree", "remove", "--force", worktreeDir], {
+    NodeChildProcess.spawnSync("git", ["worktree", "remove", "--force", "--force", worktreeDir], {
       cwd: repoRoot,
       windowsHide: true,
       stdio: "ignore",
@@ -265,7 +290,8 @@ export function pruneOtherReleaseWorktrees(
     if (NodePath.resolve(full) === keep) continue;
     const owned =
       NodeFS.existsSync(NodePath.join(full, ".git")) ||
-      NodeFS.existsSync(NodePath.join(full, RELEASE_WORKTREE_MARKER));
+      NodeFS.existsSync(NodePath.join(full, RELEASE_WORKTREE_MARKER)) ||
+      NodeFS.existsSync(NodePath.join(full, RELEASE_WORKTREE_OWNED));
     if (!owned) continue;
     removed.push(full);
     removeReleaseWorktree(repoRoot, full);
@@ -315,7 +341,7 @@ export interface EscalationPayload {
   readonly logTail?: string;
 }
 
-const SILENT_RETRY_STAGES = new Set(["worktree", "resolve-main", "unexpected"]);
+const SILENT_RETRY_STAGES = new Set(["worktree", "resolve-main", "unexpected", "install"]);
 
 function isSilentRetryStage(stage: string): boolean {
   return (
@@ -705,6 +731,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
   const stageLog = (stage: string) =>
     path.join(options.stateDir, "logs", `${shortSha}-${stage.replace(/[^a-z0-9]+/gi, "_")}.log`);
   yield* fs.makeDirectory(options.worktreeRoot, { recursive: true });
+  let createdWorktree = false;
   return yield* withFileLock(
     path.join(options.stateDir, "run.lock"),
     Effect.gen(function* () {
@@ -731,32 +758,59 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
       yield* runCommandCapture(
         "worktree",
         "git",
-        ["worktree", "add", "--detach", worktreeDir, options.sourceSha],
+        ["worktree", "add", "--force", "--force", "--detach", worktreeDir, options.sourceSha],
         { cwd: options.repoRoot, logPath: stageLog("worktree") },
       );
-      const installArgs = ["pnpm", "install", "--frozen-lockfile"] as const;
+      createdWorktree = true;
+      yield* Effect.try({
+        try: () =>
+          NodeFS.writeFileSync(
+            NodePath.join(worktreeDir, RELEASE_WORKTREE_OWNED),
+            `${options.sourceSha}\n`,
+          ),
+        catch: (error) =>
+          new PipelineError({
+            stage: "worktree",
+            message: `Could not mark the build worktree owned: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          }),
+      });
+      const installArgs = [
+        "pnpm",
+        "install",
+        "--frozen-lockfile",
+        "--filter",
+        "@t3tools/mobile...",
+        "--filter",
+        "@t3tools/scripts...",
+      ] as const;
       const installLog = stageLog("install");
+      const platform = yield* HostProcess.Platform;
       const noteInstall = (flags: string) => {
         try {
           NodeFS.mkdirSync(NodePath.dirname(installLog), { recursive: true });
-          NodeFS.appendFileSync(installLog, `corepack pnpm install --frozen-lockfile ${flags}\n`);
+          NodeFS.appendFileSync(
+            installLog,
+            `corepack pnpm install --frozen-lockfile --filter @t3tools/mobile... --filter @t3tools/scripts... ${flags}\n`,
+          );
         } catch {
           // The install output is still captured by the stage log.
         }
       };
-      noteInstall("--offline");
-      const installedOffline = yield* runCommandCapture(
-        "install",
-        "corepack",
-        [...installArgs, "--offline"],
-        { cwd: worktreeDir, logPath: installLog },
-      ).pipe(Effect.option);
-      if (installedOffline._tag === "None") {
-        noteInstall("--prefer-offline");
-        yield* runCommandCapture("install", "corepack", [...installArgs, "--prefer-offline"], {
+      const runInstall = (flags: ReadonlyArray<string>) => {
+        const spawn = corepackCommand(platform, [...installArgs, ...flags]);
+        return runCommandCapture("install", spawn.command, spawn.args, {
           cwd: worktreeDir,
           logPath: installLog,
+          env: INSTALL_ENV,
         });
+      };
+      noteInstall("--offline");
+      const installedOffline = yield* runInstall(["--offline"]).pipe(Effect.option);
+      if (installedOffline._tag === "None") {
+        noteInstall("--prefer-offline");
+        yield* runInstall(["--prefer-offline"]);
       }
       yield* Effect.try({
         try: () => assertWorktreeNativeDeps(worktreeDir),
@@ -1035,20 +1089,25 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
             writeBuildOutcome(options.stateDir, options.sourceSha, process.pid, 0);
           }),
         ),
-        Effect.ensuring(
-          Effect.sync(() => {
-            try {
-              if (!options.keepWorktree) {
-                removeReleaseWorktree(options.repoRoot, worktreeDir);
-              }
-            } catch {
-              // EPERM while deleting the worktree must not turn a finished release into exit 1.
-            }
-          }).pipe(Effect.ignore),
-        ),
       );
     }),
     { timeoutMs: 60_000 },
+  ).pipe(
+    Effect.catchTags({
+      VersionAllocationError: (error) =>
+        Effect.fail(new PipelineError({ stage: "lock-busy", message: error.message })),
+    }),
+    Effect.ensuring(
+      Effect.sync(() => {
+        try {
+          if (createdWorktree && !options.keepWorktree) {
+            removeReleaseWorktree(options.repoRoot, worktreeDir);
+          }
+        } catch {
+          // EPERM while deleting the worktree must not turn a finished release into exit 1.
+        }
+      }).pipe(Effect.ignore),
+    ),
   );
 });
 
@@ -1136,6 +1195,10 @@ const command = Command.make(
               stage: "unexpected",
               message: error instanceof Error ? error.message : String(error),
             };
+        if (dryRun || payload.stage === "lock-busy") {
+          yield* Console.error(yield* encodeJson({ status: "not-escalated", attempt, ...payload }));
+          return yield* error;
+        }
         const disposition = releaseFailureDisposition({
           attempt,
           stage: payload.stage,

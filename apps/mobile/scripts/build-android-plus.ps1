@@ -45,22 +45,21 @@ if ($SigningDir) {
   }
 }
 
-$toolsDir = Join-Path $mobileDir ".tools"
-$ninjaExe = Join-Path $toolsDir "ninja.exe"
-if (-not (Test-Path $ninjaExe)) {
+$ninjaCache = Join-Path $env:USERPROFILE ".t3\android-release\tools\ninja.exe"
+if (-not (Test-Path $ninjaCache)) {
   $bbNinja = Join-Path $env:USERPROFILE "Documents\Development\AI Development\bb-mobile-plus\apps\mobile\.tools\ninja.exe"
-  New-Item -ItemType Directory -Force -Path $toolsDir | Out-Null
+  New-Item -ItemType Directory -Force -Path (Split-Path $ninjaCache) | Out-Null
   if (Test-Path $bbNinja) {
-    Copy-Item $bbNinja $ninjaExe -Force
+    Copy-Item $bbNinja $ninjaCache -Force
   } else {
-    $ninjaZip = Join-Path $toolsDir "ninja-win.zip"
+    $ninjaZip = Join-Path (Split-Path $ninjaCache) "ninja-win.zip"
     Invoke-WebRequest -Uri "https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-win.zip" -OutFile $ninjaZip -UseBasicParsing
-    Expand-Archive -Path $ninjaZip -DestinationPath $toolsDir -Force
+    Expand-Archive -Path $ninjaZip -DestinationPath (Split-Path $ninjaCache) -Force
     Remove-Item $ninjaZip -Force -ErrorAction SilentlyContinue
   }
 }
-if (-not (Test-Path $ninjaExe)) {
-  throw "Failed to provision ninja.exe at $ninjaExe"
+if (-not (Test-Path $ninjaCache)) {
+  throw "Failed to provision ninja.exe at $ninjaCache"
 }
 
 if ($CxxDir) {
@@ -69,7 +68,7 @@ if ($CxxDir) {
   $env:T3CODE_PLUS_CXX_DIR = Join-Path $env:TEMP "tpc5"
 }
 if (-not $env:T3CODE_PLUS_NINJA_EXE) {
-  $env:T3CODE_PLUS_NINJA_EXE = $ninjaExe
+  $env:T3CODE_PLUS_NINJA_EXE = $ninjaCache
 }
 
 $env:APP_VARIANT = $Variant
@@ -139,18 +138,21 @@ try {
     if ($LASTEXITCODE -ne 0) {
       throw "expo prebuild failed with exit code $LASTEXITCODE"
     }
-    $releaseRoot = Split-Path (Split-Path $mobileDir -Parent) -Parent
-    Push-Location $releaseRoot
-    try {
-      & node --experimental-strip-types (Join-Path $releaseRoot "scripts\assert-android-worktree-deps.ts")
-      if ($LASTEXITCODE -ne 0) {
-        throw "Native dependencies resolve outside the release worktree."
-      }
-    } finally {
-      Pop-Location
-    }
   } else {
     Write-Host "Skipping expo prebuild (incremental build; pass -Clean to regenerate android/)."
+  }
+
+  $releaseRoot = Split-Path (Split-Path $mobileDir -Parent) -Parent
+  Push-Location $releaseRoot
+  $ErrorActionPreference = "Continue"
+  try {
+    & node --experimental-strip-types (Join-Path $releaseRoot "scripts\assert-android-worktree-deps.ts")
+  } finally {
+    $ErrorActionPreference = "Stop"
+    Pop-Location
+  }
+  if ($LASTEXITCODE -ne 0) {
+    throw "Native dependencies resolve outside the release worktree."
   }
 
   if (-not (Test-PersonalUpdatesConfig)) { throw "Expo prebuild did not configure the requested $Variant update feed." }

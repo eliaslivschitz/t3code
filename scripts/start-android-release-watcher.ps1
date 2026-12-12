@@ -59,7 +59,10 @@ function Receive-CapturedLines([System.Diagnostics.Process]$Proc) {
 }
 
 function Flush-CapturedLines([System.Diagnostics.Process]$Proc) {
-  do { Start-Sleep -Milliseconds 50 } while (Receive-CapturedLines $Proc)
+  do {
+    Start-Sleep -Milliseconds 50
+    $more = Receive-CapturedLines $Proc
+  } while ($more)
   Start-Sleep -Milliseconds 50
   Receive-CapturedLines $Proc | Out-Null
 }
@@ -70,7 +73,7 @@ if ($ProbeLogDir) {
   $probeNode = (Get-Command node -ErrorAction Stop).Source
   $probe = Start-CapturedProcess $probeNode "-e `"for (let i = 0; i < 5; i++) { console.error('err-' + i); console.log('out-' + i); }`"" (Get-Location).Path $probeLog
   while (-not $probe.HasExited) {
-    Receive-CapturedLines $probe
+    Receive-CapturedLines $probe | Out-Null
     Start-Sleep -Milliseconds 200
   }
   $probe.WaitForExit() | Out-Null
@@ -175,7 +178,7 @@ try {
 # Start-Sleep pumps the error-line events. A blocking WaitForExit does not, so a
 # full stderr buffer would stall node until the launcher itself was stuck.
 while (-not $proc.HasExited) {
-  Receive-CapturedLines $proc
+  Receive-CapturedLines $proc | Out-Null
   Start-Sleep -Milliseconds 500
 }
 $proc.WaitForExit() | Out-Null
