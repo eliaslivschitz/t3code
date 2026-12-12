@@ -33,9 +33,13 @@ import {
 import {
   allocateAndroidVersionCode,
   defaultAndroidReleaseStateDir,
+  isProcessAlive,
+  lockStampPredatesBoot,
+  processStartedAfter,
   withFileLock,
 } from "./lib/android-version-allocator.ts";
 import {
+  clearBuildOutcome,
   killProcessTree,
   writeBuildOutcome,
   writeSkippedBuildOutcome,
@@ -124,8 +128,10 @@ function unlinkReparsePoints(dir: string): void {
 }
 
 const RELEASE_WORKTREE_MARKER = ".t3-release-worktree";
+const RELEASE_WORKTREE_OWNED = ".t3-release-owned";
 const RELEASE_WORKTREE_NAME = /^[0-9a-f]{10}$/;
-const RELEASE_TRASH_NAME = /^\.trash-\d+-\d+$/;
+const RELEASE_TRASH_NAME = /^\.trash-(\d+)-(\d+)(?:-[0-9a-f]+)?$/;
+const GIT_WORKTREE_TIMEOUT_MS = 120_000;
 const CMAKE_RELATIVE_PATHS = [
   "CMakeLists.txt",
   "android/CMakeLists.txt",
@@ -139,23 +145,26 @@ const INSTALL_ENV = {
   COREPACK_ENABLE_DOWNLOAD_PROMPT: "0",
 } as const;
 
-function quoteCmdArg(arg: string): string {
-  if (arg.length === 0) return '""';
-  if (!/[\s"&|<>^%]/.test(arg)) return arg;
-  return `"${arg.replaceAll('"', '""')}"`;
+function resolveCorepackEntry(nodePath: string): string {
+  const dir = NodePath.dirname(nodePath);
+  const candidates = [
+    NodePath.join(dir, "node_modules", "corepack", "dist", "corepack.js"),
+    NodePath.join(dir, "..", "node_modules", "corepack", "dist", "corepack.js"),
+  ];
+  for (const candidate of candidates) {
+    if (NodeFS.existsSync(candidate)) return candidate;
+  }
+  throw new Error(`Could not find corepack.js next to ${nodePath}`);
 }
 
 export function corepackCommand(
   platform: string,
   args: ReadonlyArray<string>,
+  entryPath?: string,
 ): { readonly command: string; readonly args: ReadonlyArray<string> } {
-  if (platform === "win32") {
-    return {
-      command: "cmd.exe",
-      args: ["/d", "/s", "/c", ["corepack", ...args].map(quoteCmdArg).join(" ")],
-    };
-  }
-  return { command: "corepack", args: [...args] };
+  if (platform !== "win32") return { command: "corepack", args: [...args] };
+  const entry = entryPath ?? resolveCorepackEntry(process.execPath);
+  return { command: process.execPath, args: [entry, ...args] };
 }
 
 function pathInside(root: string, target: string): boolean {
@@ -268,6 +277,7 @@ function detachGitWorktree(repoRoot: string, worktreeDir: string): void {
       cwd: repoRoot,
       windowsHide: true,
       stdio: "ignore",
+      timeout: GIT_WORKTREE_TIMEOUT_MS,
     });
   } catch {
     // git worktree remove stops on a junction. The directory remove below finishes it.
@@ -282,6 +292,7 @@ function detachGitWorktree(repoRoot: string, worktreeDir: string): void {
       cwd: repoRoot,
       windowsHide: true,
       stdio: "ignore",
+      timeout: GIT_WORKTREE_TIMEOUT_MS,
     });
   } catch {
     // prune is bookkeeping. The pipeline result does not depend on it.
@@ -308,10 +319,11 @@ export function quarantineReleaseWorktree(
   }
   const trashDir = NodePath.join(
     NodePath.dirname(worktreeDir),
-    `.trash-${process.pid}-${Date.now()}`,
+    `.trash-${process.pid}-${Date.now()}-${NodeCrypto.randomBytes(4).toString("hex")}`,
   );
   try {
     NodeFS.renameSync(worktreeDir, trashDir);
+    forgetOwnedFile(worktreeDir);
     return trashDir;
   } catch {
     try {
@@ -338,6 +350,17 @@ export function removeReleaseWorktree(repoRoot: string, worktreeDir: string): vo
   if (trashDir !== undefined) deleteQuarantinedReleaseWorktree(trashDir, worktreeDir);
 }
 
+function trashHolderIsLive(name: string): boolean {
+  const match = RELEASE_TRASH_NAME.exec(name);
+  const pid = Number(match?.[1]);
+  const createdMs = Number(match?.[2]);
+  if (!Number.isSafeInteger(pid) || pid <= 0 || !Number.isSafeInteger(createdMs)) return false;
+  if (!isProcessAlive(pid)) return false;
+  const createdIso = new Date(createdMs).toISOString();
+  if (lockStampPredatesBoot(createdIso)) return false;
+  return !processStartedAfter(pid, createdIso);
+}
+
 export function pruneOtherReleaseWorktrees(
   repoRoot: string,
   worktreeRoot: string,
@@ -355,12 +378,13 @@ export function pruneOtherReleaseWorktrees(
   for (const name of names) {
     const full = NodePath.join(worktreeRoot, name);
     if (RELEASE_TRASH_NAME.test(name)) {
-      removed.push(full);
+      if (trashHolderIsLive(name)) continue;
       try {
         rmReleaseTree(full);
       } catch {
         // A trash dir still open is removed on the next prune.
       }
+      if (!NodeFS.existsSync(full)) removed.push(full);
       continue;
     }
     if (/^[0-9a-f]{10}\.owned$/.test(name)) {
@@ -379,10 +403,11 @@ export function pruneOtherReleaseWorktrees(
     const owned =
       NodeFS.existsSync(NodePath.join(full, ".git")) ||
       NodeFS.existsSync(NodePath.join(full, RELEASE_WORKTREE_MARKER)) ||
+      NodeFS.existsSync(NodePath.join(full, RELEASE_WORKTREE_OWNED)) ||
       NodeFS.existsSync(releaseOwnedPath(full));
     if (!owned) continue;
-    removed.push(full);
     removeReleaseWorktree(repoRoot, full);
+    if (!NodeFS.existsSync(full)) removed.push(full);
   }
   if (removed.length === 0) return;
   const line = `pruned ${removed.length} release worktrees:\n${removed.join("\n")}\n`;
@@ -845,12 +870,6 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
         removeReleaseWorktree(options.repoRoot, worktreeDir);
       });
       createdWorktree = true;
-      yield* runCommandCapture(
-        "worktree",
-        "git",
-        ["worktree", "add", "--force", "--force", "--detach", worktreeDir, options.sourceSha],
-        { cwd: options.repoRoot, logPath: stageLog("worktree") },
-      );
       yield* Effect.try({
         try: () => NodeFS.writeFileSync(releaseOwnedPath(worktreeDir), `${options.sourceSha}\n`),
         catch: (error) =>
@@ -861,6 +880,12 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
             }`,
           }),
       });
+      yield* runCommandCapture(
+        "worktree",
+        "git",
+        ["worktree", "add", "--force", "--force", "--detach", worktreeDir, options.sourceSha],
+        { cwd: options.repoRoot, logPath: stageLog("worktree") },
+      );
       const installArgs = [
         "pnpm",
         "install",
@@ -1172,7 +1197,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
         Effect.tap(() =>
           Effect.sync(() => {
             if (options.dryRun) {
-              writeSkippedBuildOutcome(options.stateDir, options.sourceSha, process.pid);
+              writeSkippedBuildOutcome(options.stateDir, options.sourceSha, process.pid, "dry-run");
               return;
             }
             writeBuildOutcome(options.stateDir, options.sourceSha, process.pid, 0);
@@ -1243,6 +1268,7 @@ const command = Command.make(
         : (yield* runCommandCapture("resolve-main", "git", ["rev-parse", "refs/heads/main"], {
             cwd: repoRoot,
           })).trim();
+      clearBuildOutcome(stateDir, sourceSha, process.pid);
 
       const envWebhook = yield* Config.option(
         Config.String("T3_ANDROID_ESCALATION_WEBHOOK_URL"),
@@ -1271,7 +1297,7 @@ const command = Command.make(
       while (true) {
         const outcome = yield* Effect.result(runPipeline(pipelineOptions));
         if (outcome._tag === "Success") {
-          if (dryRun) writeSkippedBuildOutcome(stateDir, sourceSha, process.pid);
+          if (dryRun) writeSkippedBuildOutcome(stateDir, sourceSha, process.pid, "dry-run");
           else writeBuildOutcome(stateDir, sourceSha, process.pid, 0);
           yield* Console.log(yield* encodeJson(outcome.success));
           return;
@@ -1292,7 +1318,12 @@ const command = Command.make(
               message: error instanceof Error ? error.message : String(error),
             };
         if (dryRun || payload.stage === "lock-busy") {
-          writeSkippedBuildOutcome(stateDir, sourceSha, process.pid);
+          writeSkippedBuildOutcome(
+            stateDir,
+            sourceSha,
+            process.pid,
+            dryRun ? "dry-run" : "lock-busy",
+          );
           yield* Console.error(yield* encodeJson({ status: "not-escalated", attempt, ...payload }));
           return yield* error;
         }

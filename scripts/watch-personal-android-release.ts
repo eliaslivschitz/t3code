@@ -19,6 +19,7 @@ import {
   hasFailureRecordSince,
   isSkippedBuildOutcome,
   killProcessTree,
+  readSkippedBuildReason,
   MainReleaseWatchController,
   readBuildOutcome,
   readWatcherState,
@@ -190,15 +191,17 @@ const command = Command.make(
 
           const logEvent = (event: WatcherEvent) => {
             appendWatcherLog(watcherLogPath, `${encodeJsonSync(event)}\n`);
-            if (event.type !== "retries_exhausted") return;
+            if (event.type !== "retries_exhausted" && event.type !== "lock_busy_repeated") return;
+            const repeatedLock = event.type === "lock_busy_repeated";
             void Effect.runPromise(
               escalateReleaseFailure({
                 stateDir,
                 payload: {
                   sourceSha: event.sha,
-                  stage: "watch",
-                  message:
-                    "The release was interrupted three times and will not be retried until main changes.",
+                  stage: repeatedLock ? "lock-busy" : "watch",
+                  message: repeatedLock
+                    ? "The release lock stayed busy across three skips. The watcher will keep trying."
+                    : "The release was interrupted three times and will not be retried until main changes.",
                 },
                 threadId:
                   process.env.T3_ANDROID_ESCALATION_THREAD_ID?.trim() ||
@@ -225,6 +228,7 @@ const command = Command.make(
               onEvent: logEvent,
               readBuildOutcome: (sha, pid) => readBuildOutcome(stateDir, sha, pid),
               isSkippedBuildOutcome: (sha, pid) => isSkippedBuildOutcome(stateDir, sha, pid),
+              readSkippedBuildReason: (sha, pid) => readSkippedBuildReason(stateDir, sha, pid),
               failureRecordSince: (sha, since) => hasFailureRecordSince(stateDir, sha, since),
               recordBuildOutcome: (sha, pid, code) => writeBuildOutcome(stateDir, sha, pid, code),
               externalBuildMatch,

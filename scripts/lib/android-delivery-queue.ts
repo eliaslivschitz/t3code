@@ -479,15 +479,7 @@ export const drainDeliveryQueue = Effect.fn("drainDeliveryQueue")(function* (opt
       return yield* withFileLock(
         lockPath,
         Effect.gen(function* () {
-          const queue = yield* readQueueFile(queuePath);
-          const items = queue.items.map((item) => {
-            const next = updates.get(item.jobId);
-            if (!next || item.state !== "queued" || item.artifactSha256 !== next.artifactSha256) {
-              return item;
-            }
-            return next;
-          });
-          yield* writeQueueFile(queuePath, { version: 1, items });
+          const items = (yield* readQueueFile(queuePath)).items;
           const mergedDelivered = items
             .filter((item) => delivered.includes(item.jobId) && item.state === "delivered")
             .map((item) => item.jobId);

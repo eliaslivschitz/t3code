@@ -35,6 +35,10 @@ export interface WatcherRunner {
   readonly onEvent?: (event: WatcherEvent) => void;
   readonly readBuildOutcome?: (sha: string, pid: number) => number | undefined;
   readonly isSkippedBuildOutcome?: (sha: string, pid: number) => boolean;
+  readonly readSkippedBuildReason?: (
+    sha: string,
+    pid: number,
+  ) => "dry-run" | "lock-busy" | undefined;
   readonly failureRecordSince?: (sha: string, sinceMs: number) => boolean;
   readonly recordBuildOutcome?: (sha: string, pid: number, exitCode: number) => void;
   readonly externalBuildMatch?: (pid: number, sha: string) => ExternalBuildMatch;
@@ -52,6 +56,7 @@ export type WatcherEvent =
       readonly superseded: boolean;
     }
   | { readonly type: "retries_exhausted"; readonly sha: string }
+  | { readonly type: "lock_busy_repeated"; readonly sha: string }
   | { readonly type: "external_build_unknown"; readonly sha: string; readonly pid: number };
 
 const WatcherStateSchema = Schema.Struct({
@@ -116,6 +121,7 @@ function watcherSnapshotKey(state: Omit<WatcherState, "version" | "updatedAt">):
 }
 
 const MAX_INTERRUPTED_RETRIES = 3;
+export const MAX_CONSECUTIVE_LOCK_SKIPS = 3;
 // Two release APKs, two OTA packs, and the shorter stages. An adopted pid we cannot
 // identify is not left running past that.
 export const MAX_EXTERNAL_BUILD_MS = 2 * 45 * 60 * 1000 + 2 * 15 * 60 * 1000 + 6 * 5 * 60 * 1000;
@@ -170,11 +176,14 @@ function readOutcomeFile(
   stateDir: string,
   sha: string,
   pid: number,
-): { readonly exitCode?: unknown; readonly skipped?: unknown } | undefined {
+):
+  | { readonly exitCode?: unknown; readonly skipped?: unknown; readonly reason?: unknown }
+  | undefined {
   try {
     return JSON.parse(NodeFS.readFileSync(buildOutcomePath(stateDir, sha, pid), "utf8")) as {
       exitCode?: unknown;
       skipped?: unknown;
+      reason?: unknown;
     };
   } catch {
     return undefined;
@@ -191,7 +200,30 @@ export function isSkippedBuildOutcome(stateDir: string, sha: string, pid: number
   return readOutcomeFile(stateDir, sha, pid)?.skipped === true;
 }
 
-export function writeSkippedBuildOutcome(stateDir: string, sha: string, pid: number): void {
+export function readSkippedBuildReason(
+  stateDir: string,
+  sha: string,
+  pid: number,
+): "dry-run" | "lock-busy" | undefined {
+  const reason = readOutcomeFile(stateDir, sha, pid)?.reason;
+  if (reason === "dry-run" || reason === "lock-busy") return reason;
+  return undefined;
+}
+
+export function clearBuildOutcome(stateDir: string, sha: string, pid: number): void {
+  try {
+    NodeFS.rmSync(buildOutcomePath(stateDir, sha, pid), { force: true });
+  } catch {
+    // A missing outcome is the usual start of a run.
+  }
+}
+
+export function writeSkippedBuildOutcome(
+  stateDir: string,
+  sha: string,
+  pid: number,
+  reason: "dry-run" | "lock-busy",
+): void {
   try {
     const dir = NodePath.join(stateDir, "builds");
     NodeFS.mkdirSync(dir, { recursive: true });
@@ -200,6 +232,7 @@ export function writeSkippedBuildOutcome(stateDir: string, sha: string, pid: num
       sha,
       pid,
       skipped: true,
+      reason,
       finishedAt: new Date().toISOString(),
     })}\n`;
     const temp = `${target}.${process.pid}.tmp`;
@@ -432,6 +465,10 @@ export class MainReleaseWatchController {
   } | null = null;
   private pendingSha: string | undefined;
   private pendingSinceMs = 0;
+  private lastDryRunSha: string | undefined;
+  private lockSkipSha: string | undefined;
+  private lockSkipCount = 0;
+  private lockSkipAlerted = false;
 
   constructor(runner: WatcherRunner, options: WatchControllerOptions) {
     this.runner = runner;
@@ -491,6 +528,9 @@ export class MainReleaseWatchController {
     this.interruptedSha = undefined;
     this.interruptedCount = 0;
     this.retriesExhausted = false;
+    this.lastDryRunSha = undefined;
+    this.lockSkipCount = 0;
+    this.lockSkipAlerted = false;
   }
 
   private noteFailure(sha: string, code: number | null): void {
@@ -521,6 +561,24 @@ export class MainReleaseWatchController {
     }
   }
 
+  private noteSkipped(sha: string, reason: "dry-run" | "lock-busy" | undefined): void {
+    if (reason !== "lock-busy") {
+      this.lastDryRunSha = sha;
+      this.lockSkipCount = 0;
+      this.lockSkipAlerted = false;
+      return;
+    }
+    if (this.lockSkipSha !== sha) {
+      this.lockSkipSha = sha;
+      this.lockSkipCount = 0;
+      this.lockSkipAlerted = false;
+    }
+    this.lockSkipCount += 1;
+    if (this.lockSkipCount < MAX_CONSECUTIVE_LOCK_SKIPS || this.lockSkipAlerted) return;
+    this.lockSkipAlerted = true;
+    this.runner.onEvent?.({ type: "lock_busy_repeated", sha });
+  }
+
   private settleObservedExit(
     sha: string,
     pid: number | undefined,
@@ -528,7 +586,10 @@ export class MainReleaseWatchController {
     signal: NodeJS.Signals | null,
     sinceMs: number | undefined,
   ): void {
-    if (pid !== undefined && this.runner.isSkippedBuildOutcome?.(sha, pid)) return;
+    if (pid !== undefined && this.runner.isSkippedBuildOutcome?.(sha, pid)) {
+      this.noteSkipped(sha, this.runner.readSkippedBuildReason?.(sha, pid));
+      return;
+    }
     const recorded = pid !== undefined ? this.runner.readBuildOutcome?.(sha, pid) : undefined;
     if (typeof recorded === "number" && recorded !== 0) {
       this.noteFailure(sha, recorded);
@@ -587,62 +648,69 @@ export class MainReleaseWatchController {
 
     if (this.externalBuild) {
       const held = this.externalBuild;
-      const outcome = this.runner.readBuildOutcome?.(held.sha, held.pid);
-      const failed =
-        this.runner.failureRecordSince?.(held.sha, held.startedAt ?? Number.POSITIVE_INFINITY) ??
-        false;
-      const settleHeld = () => {
+      if (this.runner.isSkippedBuildOutcome?.(held.sha, held.pid)) {
         this.externalBuild = null;
         this.externalConfirmed = false;
         this.externalUnknownLogged = false;
-        if (outcome === 0) this.noteSuccess(held.sha);
-        else if (typeof outcome === "number" || failed) this.noteFailure(held.sha, outcome ?? 1);
-        else this.settleObservedExit(held.sha, held.pid, null, null, held.startedAt);
-      };
-      if (outcome === 0 || (typeof outcome === "number" && outcome !== 0) || failed) {
-        settleHeld();
+        this.noteSkipped(held.sha, this.runner.readSkippedBuildReason?.(held.sha, held.pid));
       } else {
-        const alive = isProcessAlive(held.pid);
-        const startedIso =
-          held.startedAt !== undefined ? new Date(held.startedAt).toISOString() : undefined;
-        const reused = alive && processStartedAfter(held.pid, startedIso);
-        const predatesBoot = startedIso !== undefined && lockStampPredatesBoot(startedIso);
-        const expired =
-          held.startedAt !== undefined && nowMs >= held.startedAt + MAX_EXTERNAL_BUILD_MS;
-        if (!alive || predatesBoot || reused) this.externalConfirmed = false;
-        if (!alive || predatesBoot || reused || (expired && !this.externalConfirmed)) {
+        const outcome = this.runner.readBuildOutcome?.(held.sha, held.pid);
+        const failed =
+          this.runner.failureRecordSince?.(held.sha, held.startedAt ?? Number.POSITIVE_INFINITY) ??
+          false;
+        const settleHeld = () => {
+          this.externalBuild = null;
+          this.externalConfirmed = false;
+          this.externalUnknownLogged = false;
+          if (outcome === 0) this.noteSuccess(held.sha);
+          else if (typeof outcome === "number" || failed) this.noteFailure(held.sha, outcome ?? 1);
+          else this.settleObservedExit(held.sha, held.pid, null, null, held.startedAt);
+        };
+        if (outcome === 0 || (typeof outcome === "number" && outcome !== 0) || failed) {
           settleHeld();
         } else {
-          const match: ExternalBuildMatch = this.externalConfirmed
-            ? "ours"
-            : (this.runner.externalBuildMatch?.(held.pid, held.sha) ?? "unknown");
-          if (match === "ours" && !reused) {
-            this.externalConfirmed = true;
-            if (mainSha === held.sha) return { mainSha, action: "running" };
-            this.externalBuild = null;
-            this.externalConfirmed = false;
-            await this.runner.cancelExternal?.(held.pid, held.sha);
-            this.runner.onEvent?.({
-              type: "build_cancelled",
-              cancelledSha: held.sha,
-              nextSha: mainSha,
-            });
-            this.pendingSha = mainSha;
-            this.pendingSinceMs = nowMs;
-            return { mainSha, action: "cancelled_and_queued" };
-          }
-          if (match === "unknown" && !expired) {
-            if (!this.externalUnknownLogged) {
-              this.externalUnknownLogged = true;
+          const alive = isProcessAlive(held.pid);
+          const startedIso =
+            held.startedAt !== undefined ? new Date(held.startedAt).toISOString() : undefined;
+          const reused = alive && processStartedAfter(held.pid, startedIso);
+          const predatesBoot = startedIso !== undefined && lockStampPredatesBoot(startedIso);
+          const expired =
+            held.startedAt !== undefined && nowMs >= held.startedAt + MAX_EXTERNAL_BUILD_MS;
+          if (!alive || predatesBoot || reused) this.externalConfirmed = false;
+          if (!alive || predatesBoot || reused || (expired && !this.externalConfirmed)) {
+            settleHeld();
+          } else {
+            const match: ExternalBuildMatch = this.externalConfirmed
+              ? "ours"
+              : (this.runner.externalBuildMatch?.(held.pid, held.sha) ?? "unknown");
+            if (match === "ours" && !reused) {
+              this.externalConfirmed = true;
+              if (mainSha === held.sha) return { mainSha, action: "running" };
+              this.externalBuild = null;
+              this.externalConfirmed = false;
+              await this.runner.cancelExternal?.(held.pid, held.sha);
               this.runner.onEvent?.({
-                type: "external_build_unknown",
-                sha: held.sha,
-                pid: held.pid,
+                type: "build_cancelled",
+                cancelledSha: held.sha,
+                nextSha: mainSha,
               });
+              this.pendingSha = mainSha;
+              this.pendingSinceMs = nowMs;
+              return { mainSha, action: "cancelled_and_queued" };
             }
-            return { mainSha, action: "running" };
+            if (match === "unknown" && !expired) {
+              if (!this.externalUnknownLogged) {
+                this.externalUnknownLogged = true;
+                this.runner.onEvent?.({
+                  type: "external_build_unknown",
+                  sha: held.sha,
+                  pid: held.pid,
+                });
+              }
+              return { mainSha, action: "running" };
+            }
+            settleHeld();
           }
-          settleHeld();
         }
       }
     }
@@ -667,6 +735,7 @@ export class MainReleaseWatchController {
 
     if (
       mainSha === this.lastCompletedSha ||
+      mainSha === this.lastDryRunSha ||
       (mainSha === this.lastAttemptedSha && mainSha !== this.interruptedSha)
     ) {
       this.pendingSha = undefined;
