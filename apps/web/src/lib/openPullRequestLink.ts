@@ -149,6 +149,8 @@ export function useOpenChangeRequestLink(
             to: "/pull-requests",
             search: (previous) => ({
               ...previous,
+              // The Workflows page shares this search key with its own "queue" view.
+              view: previous.view === "graph" ? ("graph" as const) : undefined,
               involvement: previous.involvement ?? "all",
               state: previous.state ?? "all",
               ...pullRequestsSearch,

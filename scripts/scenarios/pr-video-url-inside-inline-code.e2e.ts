@@ -78,7 +78,7 @@ test(
       },
     };
     // Open a previously viewed PR from the saved detail so the scenario needs no forge access.
-    const host = new URL(detail.url).host;
+    const host = new URL(detail.url ?? "").host;
     await t3.open();
     await browser.evaluate(
       async ({ environment, host, detailJson }) => {

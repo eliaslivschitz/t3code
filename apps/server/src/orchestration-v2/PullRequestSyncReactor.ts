@@ -352,6 +352,7 @@ function siblingChangeRequestUrl(url: string, number: number): string | null {
 
 /** The host's address for the pull request, when it differs from the one the link was given. */
 function hostUrlFor(link: ThreadPullRequestLink, summary: PullRequestSummary): string | null {
+  if (summary.url === undefined) return null;
   const url = canonicalizeGitCafePullRequestUrl(summary.url);
   if (url === link.url) return null;
   return sourceControlDefinitions.parseChangeRequestUrl(url)?.link.number === link.number

@@ -166,13 +166,7 @@ const layerProviderAuthServiceProvided = ProviderAuthService.layer.pipe(
 
 const layerContinuityMemoryProvided = ContinuityMemoryService.layer.pipe(
   Layer.provide(
-    Layer.mergeAll(
-      ProjectionStore.layer,
-      MemoryBackendAdapter.layer,
-      MemoryExtractor.layer.pipe(
-        Layer.provide(TextGeneration.layer.pipe(Layer.provide(ProviderInstallationGate.layer))),
-      ),
-    ),
+    Layer.mergeAll(ProjectionStore.layer, MemoryBackendAdapter.layer, MemoryExtractor.layer),
   ),
 );
 
@@ -360,14 +354,11 @@ const layerThreadWorkspaceServiceProvided = ThreadWorkspaceService.layer.pipe(
 const layerProviderContinuationWorkerProvided = ProviderContinuationService.layer.pipe(
   Layer.provide(Layer.merge(layerThreadManagementProvided, IdAllocator.layer)),
 );
-const layerTextGenerationProvided = TextGeneration.layer.pipe(
-  Layer.provide(ProviderInstallationGate.layer),
-);
 const layerThreadTitleRegenerationProvided = ThreadTitleRegenerationService.layer.pipe(
   Layer.provide(Layer.merge(layerThreadManagementProvided, ProjectStore.layer)),
 );
 const layerProjectTopicsProvided = ProjectTopics.layer.pipe(
-  Layer.provide(Layer.merge(layerThreadManagementProvided, layerTextGenerationProvided)),
+  Layer.provide(layerThreadManagementProvided),
 );
 const layerEffectExecutorProvided = EffectWorker.layerExecutor.pipe(
   Layer.provide(

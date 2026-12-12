@@ -168,6 +168,13 @@ import * as AcpRegistrySessions from "../src/provider/AcpRegistrySessions.ts";
 import * as AntigravityInstallation from "../src/provider/AntigravityInstallation.ts";
 import * as CodexInstallation from "../src/provider/CodexInstallation.ts";
 import * as DocumentText from "../src/provider/DocumentText.ts";
+import * as PhoneBridgeBroker from "../src/mcp/PhoneBridgeBroker.ts";
+import * as BeadsService from "../src/beads/BeadsService.ts";
+import * as CameraTakes from "../src/cameraTakes/CameraTakes.ts";
+import * as DecisionEngine from "../src/decisionEngine/DecisionEngine.ts";
+import * as ProjectTopics from "../src/project/ProjectTopics.ts";
+import { OnDemandMcpServers } from "../src/mcp/OnDemandMcpServers.ts";
+import { PersonalWhatsApp } from "../src/whatsapp/PersonalWhatsApp.ts";
 import * as ModelManifest from "../src/provider/ModelManifest.ts";
 import * as ProviderAuthService from "../src/provider/ProviderAuthService.ts";
 import * as ProviderInstallation from "../src/provider/providerInstallation.ts";
@@ -1309,6 +1316,13 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       const layerUnusedServices = Layer.mergeAll(
         Layer.mock(BuiltInDrivers.SourceControlDrivers)({ kinds: [], loaded: () => [] }),
         Layer.mock(DocumentText.DocumentText)({}),
+        Layer.mock(BeadsService.BeadsService)({}),
+        Layer.mock(CameraTakes.CameraTakes)({ mediaRoot: process.cwd() }),
+        Layer.mock(DecisionEngine.DecisionEngine)({}),
+        Layer.mock(OnDemandMcpServers)({}),
+        Layer.mock(PersonalWhatsApp)({}),
+        Layer.mock(PhoneBridgeBroker.PhoneBridgeBroker)({}),
+        Layer.mock(ProjectTopics.ProjectTopics)({}),
         Layer.mock(ServerSecretStore.ServerSecretStore)({}),
         Layer.mock(SecretCheck.SecretCheck)({}),
         Layer.mock(WorkspacePaths.WorkspacePaths)({}),
