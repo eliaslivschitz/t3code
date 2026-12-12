@@ -202,6 +202,9 @@ const command = Command.make(
                 threadId:
                   process.env.T3_ANDROID_ESCALATION_THREAD_ID?.trim() ||
                   DEFAULT_ESCALATION_THREAD_ID,
+                ...(process.env.T3_ANDROID_ESCALATION_WEBHOOK_URL?.trim()
+                  ? { webhookUrl: process.env.T3_ANDROID_ESCALATION_WEBHOOK_URL.trim() }
+                  : {}),
                 notify: "owner",
               }).pipe(Effect.provide(NodeServices.layer), Effect.ignore),
             );

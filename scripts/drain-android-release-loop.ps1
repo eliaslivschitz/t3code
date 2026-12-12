@@ -51,20 +51,20 @@ function Invoke-QuotedNode {
   $proc = [System.Diagnostics.Process]::Start($start)
   $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
   $stderrTask = $proc.StandardError.ReadToEndAsync()
-  # A stuck child would hold the drain mutex until the machine reboots.
-  $exited = $proc.WaitForExit(600000)
+  # Each android_push_file is allowed 13 minutes. Six queued items stay under this cap.
+  $exited = $proc.WaitForExit(90 * 60 * 1000)
   if (-not $exited) {
     # Kill() stops only node. cmd.exe and t3.cmd keep the pipes, and .Result then blocks on the mutex.
     & taskkill.exe /PID $proc.Id /T /F 2>$null | Out-Null
     [void]$stdoutTask.Wait(5000)
     [void]$stderrTask.Wait(5000)
     try { $proc.Dispose() } catch {}
-    Add-Content -LiteralPath $LogPath -Value "drain child killed after 10 minutes"
+    Add-Content -LiteralPath $LogPath -Value "drain child killed after 90 minutes"
     return
   }
   $text = ""
-  try { $text = $stdoutTask.Result } catch {}
-  try { if ($stderrTask.Result) { $text += $stderrTask.Result } } catch {}
+  if ($stdoutTask.Wait(5000)) { try { $text = $stdoutTask.Result } catch {} }
+  if ($stderrTask.Wait(5000)) { try { if ($stderrTask.Result) { $text += $stderrTask.Result } } catch {} }
   if ($text) { Add-Content -LiteralPath $LogPath -Value $text.TrimEnd() }
   try { $proc.Dispose() } catch {}
 }

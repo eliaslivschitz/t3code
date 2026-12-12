@@ -283,6 +283,7 @@ export const enqueueDeliveryItem = Effect.fn("enqueueDeliveryItem")(function* (
       yield* writeQueueFile(queuePath, { version: 1, items });
       return { enqueued: true, item: nextItem };
     }),
+    { timeoutMs: 16 * 60 * 1000 },
   );
 });
 
@@ -366,105 +367,118 @@ export const drainDeliveryQueue = Effect.fn("drainDeliveryQueue")(function* (opt
   const queuePath = path.join(options.stateDir, "delivery-queue.json");
   const lockPath = path.join(options.stateDir, "delivery-queue.lock");
 
+  const snapshot = yield* withFileLock(
+    lockPath,
+    Effect.gen(function* () {
+      return (yield* readQueueFile(queuePath)).items;
+    }),
+  );
+  const pending = snapshot.filter((item) => item.state === "queued");
+  if (pending.length === 0) {
+    return { deviceConnected: false, delivered: [] as Array<string>, remaining: 0 };
+  }
+
+  const devices = yield* options.bridge.listDevices.pipe(
+    Effect.orElseSucceed(() => [] as ReadonlyArray<ConnectedAndroidDevice>),
+  );
+  const liveTarget = selectTargetDevice(
+    devices.filter((device) => device.source !== "mailbox"),
+    options.preferredClientId,
+  );
+  const mailboxTarget = liveTarget
+    ? undefined
+    : selectTargetDevice(
+        devices.filter((device) => device.source === "mailbox"),
+        options.preferredClientId,
+      );
+  const target = liveTarget ?? mailboxTarget;
+  if (!target) {
+    return {
+      deviceConnected: false,
+      delivered: [] as Array<string>,
+      remaining: pending.length,
+    };
+  }
+
+  const mailboxOnly = liveTarget === undefined;
+  const delivered: Array<string> = [];
+  const queuedOnMailbox: Array<string> = [];
+  const updates = new Map<string, DeliveryItem>();
+  for (const item of pending) {
+    // Two-step Lite APK delivery needs a live WebSocket for phonePath + installApk; leave queued while offline.
+    if (mailboxOnly && !isMailboxEligibleItem(item)) continue;
+    const outcome = yield* pushSingleItem(options.bridge, target.clientId, item).pipe(
+      Effect.map((result) => ({ ok: true as const, result })),
+      Effect.catch((error) =>
+        Effect.succeed({
+          ok: false as const,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      ),
+    );
+    if (outcome.ok) {
+      const now = DateTime.formatIso(yield* DateTime.now);
+      if (mailboxOnly || outcome.result.status === "queued_on_mailbox") {
+        queuedOnMailbox.push(item.jobId);
+        const mailboxJobId =
+          outcome.result.status === "queued_on_mailbox" ? outcome.result.mailboxJobId : undefined;
+        updates.set(item.jobId, {
+          ...item,
+          state: "queued_on_mailbox",
+          attempts: item.attempts + 1,
+          clientId: target.clientId,
+          mailboxQueuedAt: now,
+          ...(mailboxJobId ? { mailboxJobId } : {}),
+          lastError: undefined,
+        });
+      } else {
+        delivered.push(item.jobId);
+        updates.set(item.jobId, {
+          ...item,
+          state: "delivered",
+          attempts: item.attempts + 1,
+          clientId: target.clientId,
+          deliveredAt: now,
+          lastError: undefined,
+        });
+      }
+    } else {
+      updates.set(item.jobId, {
+        ...item,
+        attempts: item.attempts + 1,
+        lastError: outcome.error,
+      });
+    }
+  }
+
   return yield* withFileLock(
     lockPath,
     Effect.gen(function* () {
       const queue = yield* readQueueFile(queuePath);
-      const pending = queue.items.filter((item) => item.state === "queued");
-      if (pending.length === 0) {
-        return { deviceConnected: false, delivered: [] as Array<string>, remaining: 0 };
-      }
-
-      const devices = yield* options.bridge.listDevices.pipe(
-        Effect.orElseSucceed(() => [] as ReadonlyArray<ConnectedAndroidDevice>),
-      );
-      const liveTarget = selectTargetDevice(
-        devices.filter((device) => device.source !== "mailbox"),
-        options.preferredClientId,
-      );
-      const mailboxTarget = liveTarget
-        ? undefined
-        : selectTargetDevice(
-            devices.filter((device) => device.source === "mailbox"),
-            options.preferredClientId,
-          );
-      const target = liveTarget ?? mailboxTarget;
-      if (!target) {
-        return {
-          deviceConnected: false,
-          delivered: [] as Array<string>,
-          remaining: pending.length,
-        };
-      }
-
-      const mailboxOnly = liveTarget === undefined;
-      const delivered: Array<string> = [];
-      const queuedOnMailbox: Array<string> = [];
-      const updatedItems: Array<DeliveryItem> = [];
-      for (const item of queue.items) {
-        if (item.state !== "queued") {
-          updatedItems.push(item);
-          continue;
+      const items = queue.items.map((item) => {
+        const next = updates.get(item.jobId);
+        if (!next || item.state !== "queued" || item.artifactSha256 !== next.artifactSha256) {
+          return item;
         }
-        // Two-step Lite APK delivery needs a live WebSocket for phonePath + installApk; leave queued while offline.
-        if (mailboxOnly && !isMailboxEligibleItem(item)) {
-          updatedItems.push(item);
-          continue;
-        }
-        const outcome = yield* pushSingleItem(options.bridge, target.clientId, item).pipe(
-          Effect.map((result) => ({ ok: true as const, result })),
-          Effect.catch((error) =>
-            Effect.succeed({
-              ok: false as const,
-              error: error instanceof Error ? error.message : String(error),
-            }),
-          ),
-        );
-        if (outcome.ok) {
-          const now = DateTime.formatIso(yield* DateTime.now);
-          if (mailboxOnly || outcome.result.status === "queued_on_mailbox") {
-            queuedOnMailbox.push(item.jobId);
-            const mailboxJobId =
-              outcome.result.status === "queued_on_mailbox"
-                ? outcome.result.mailboxJobId
-                : undefined;
-            updatedItems.push({
-              ...item,
-              state: "queued_on_mailbox",
-              attempts: item.attempts + 1,
-              clientId: target.clientId,
-              mailboxQueuedAt: now,
-              ...(mailboxJobId ? { mailboxJobId } : {}),
-              lastError: undefined,
-            });
-          } else {
-            delivered.push(item.jobId);
-            updatedItems.push({
-              ...item,
-              state: "delivered",
-              attempts: item.attempts + 1,
-              clientId: target.clientId,
-              deliveredAt: now,
-              lastError: undefined,
-            });
-          }
-        } else {
-          updatedItems.push({
-            ...item,
-            attempts: item.attempts + 1,
-            lastError: outcome.error,
-          });
-        }
-      }
-      yield* writeQueueFile(queuePath, { version: 1, items: updatedItems });
-      const remaining = updatedItems.filter((item) => item.state === "queued").length;
+        return next;
+      });
+      yield* writeQueueFile(queuePath, { version: 1, items });
+      const mergedDelivered = items
+        .filter((item) => delivered.includes(item.jobId) && item.state === "delivered")
+        .map((item) => item.jobId);
+      const mergedMailbox = items
+        .filter(
+          (item) => queuedOnMailbox.includes(item.jobId) && item.state === "queued_on_mailbox",
+        )
+        .map((item) => item.jobId);
+      const remaining = items.filter((item) => item.state === "queued").length;
       const deviceConnected =
-        !mailboxOnly && (delivered.length > 0 || queuedOnMailbox.length === 0);
+        !mailboxOnly && (mergedDelivered.length > 0 || mergedMailbox.length === 0);
       return {
         deviceConnected,
         clientId: target.clientId,
-        delivered,
-        ...(queuedOnMailbox.length > 0 ? { queuedOnMailbox } : {}),
+        delivered: mergedDelivered,
+        ...(mergedMailbox.length > 0 ? { queuedOnMailbox: mergedMailbox } : {}),
         remaining,
       };
     }),

@@ -128,13 +128,14 @@ async function renameReplacing(from: string, to: string): Promise<void> {
 
 function parsedLock(
   raw: string,
-): { readonly pid?: number; readonly acquiredAt?: string } | undefined {
+): { readonly pid?: number; readonly acquiredAt?: string; readonly token?: string } | undefined {
   try {
     if (raw.trim().length === 0) return undefined;
-    const parsed = JSON.parse(raw) as { pid?: unknown; acquiredAt?: unknown };
+    const parsed = JSON.parse(raw) as { pid?: unknown; acquiredAt?: unknown; token?: unknown };
     return {
       ...(typeof parsed.pid === "number" ? { pid: parsed.pid } : {}),
       ...(typeof parsed.acquiredAt === "string" ? { acquiredAt: parsed.acquiredAt } : {}),
+      ...(typeof parsed.token === "string" ? { token: parsed.token } : {}),
     };
   } catch {
     return undefined;
@@ -153,37 +154,48 @@ function lockHolderIsLive(raw: string): boolean {
   );
 }
 
-async function acquireReclaimGate(lockPath: string): Promise<boolean> {
+const RECLAIM_GATE_MS = 20_000;
+
+async function acquireReclaimGate(lockPath: string): Promise<string | undefined> {
   const gate = `${lockPath}.reclaim`;
-  const writeGate = async (): Promise<boolean> => {
+  const token = `${process.pid}.${NodeCrypto.randomBytes(8).toString("hex")}`;
+  const writeGate = async (): Promise<string | undefined> => {
     let handle: NodeFSP.FileHandle | undefined;
     try {
       handle = await NodeFSP.open(gate, "wx");
       await handle.writeFile(
-        JSON.stringify({ pid: process.pid, acquiredAt: new Date().toISOString() }),
+        JSON.stringify({ pid: process.pid, token, acquiredAt: new Date().toISOString() }),
         "utf8",
       );
-      return true;
+      return token;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      return false;
+      return undefined;
     } finally {
       await handle?.close();
     }
   };
-  if (await writeGate()) return true;
+  const created = await writeGate();
+  if (created !== undefined) return created;
   try {
-    const raw = await NodeFSP.readFile(gate, "utf8");
-    const holder = parsedLock(raw);
     const stat = await NodeFSP.stat(gate);
-    const expired =
-      holder?.pid === undefined || !isProcessAlive(holder.pid) || Date.now() - stat.mtimeMs > 5_000;
-    if (!expired) return false;
+    if (Date.now() - stat.mtimeMs <= RECLAIM_GATE_MS) return undefined;
     await NodeFSP.rm(gate, { force: true });
   } catch {
-    return false;
+    return undefined;
   }
   return writeGate();
+}
+
+async function releaseReclaimGate(lockPath: string, token: string): Promise<void> {
+  const gate = `${lockPath}.reclaim`;
+  try {
+    const raw = await NodeFSP.readFile(gate, "utf8");
+    if (parsedLock(raw)?.token !== token) return;
+    await NodeFSP.rm(gate, { force: true });
+  } catch {
+    // Another holder already replaced the gate.
+  }
 }
 
 async function putBackIfAbsent(side: string, lockPath: string): Promise<void> {
@@ -196,7 +208,8 @@ async function putBackIfAbsent(side: string, lockPath: string): Promise<void> {
 }
 
 async function claimStaleLock(lockPath: string): Promise<boolean> {
-  if (!(await acquireReclaimGate(lockPath))) return false;
+  const token = await acquireReclaimGate(lockPath);
+  if (token === undefined) return false;
   const side = `${lockPath}.claimed.${process.pid}.${NodeCrypto.randomBytes(4).toString("hex")}`;
   try {
     let raw: string;
@@ -226,7 +239,7 @@ async function claimStaleLock(lockPath: string): Promise<boolean> {
     await NodeFSP.rm(side, { force: true });
     return true;
   } finally {
-    await NodeFSP.rm(`${lockPath}.reclaim`, { force: true }).catch(() => undefined);
+    await releaseReclaimGate(lockPath, token);
   }
 }
 

@@ -346,7 +346,7 @@ export function adoptedBuildFromState(
   return {
     sha: state.activeBuildSha,
     pid: state.activeBuildPid,
-    ...(state.activeBuildStartedAt !== undefined ? { startedAt: state.activeBuildStartedAt } : {}),
+    startedAt: state.activeBuildStartedAt ?? Date.now(),
   };
 }
 
@@ -493,8 +493,8 @@ export class MainReleaseWatchController {
       this.noteFailure(sha, recorded);
       return;
     }
-    if (recorded === 0 && signal !== null) {
-      this.noteInterrupted(sha, code);
+    if (recorded === 0) {
+      this.noteSuccess(sha);
       return;
     }
     const hasFailureRecord =
@@ -647,9 +647,9 @@ export class MainReleaseWatchController {
     this.pendingSha = undefined;
     this.externalBuild = null;
     this.externalUnknownLogged = false;
+    const handle = this.runner.startBuild(mainSha);
     this.buildStartedAt = Date.now();
     const startedAt = this.buildStartedAt;
-    const handle = this.runner.startBuild(mainSha);
     const activeEntry = { handle, superseded: false };
     this.active = activeEntry;
     this.runner.onEvent?.({ type: "build_started", sha: mainSha, pid: handle.pid });

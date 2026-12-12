@@ -39,7 +39,9 @@ const LINK_LINES = [
   "      } else {",
   "        def t3PlusRealDir = java.nio.file.Paths.get(t3PlusBuildLink.absolutePath)",
   "        if (java.nio.file.Files.isDirectory(t3PlusRealDir, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {",
-  "          java.nio.file.Files.walk(t3PlusRealDir).sorted { a, b -> b.compareTo(a) }.forEach { java.nio.file.Files.deleteIfExists(it) }",
+  "          java.nio.file.Files.walk(t3PlusRealDir).withCloseable { t3PlusWalk ->",
+  "            t3PlusWalk.sorted { a, b -> b.compareTo(a) }.forEach { java.nio.file.Files.deleteIfExists(it) }",
+  "          }",
   "        }",
   "      }",
   "      t3PlusShortBuild.mkdirs()",
@@ -118,8 +120,9 @@ function replaceOwnedSubprojects(contents) {
   if (marker < 0) return contents;
   const start = contents.lastIndexOf("subprojects", marker);
   if (start < 0) {
-    const lineStart = contents.lastIndexOf("\n", marker) + 1;
-    return `${contents.slice(0, lineStart) + CXX_BLOCK}\n`;
+    throw new Error(
+      "withT3PlusAndroidBuildPaths: t3PlusShortCxxDir is outside a subprojects block",
+    );
   }
   const brace = contents.indexOf("{", start);
   let depth = 0;

@@ -139,6 +139,16 @@ try {
     if ($LASTEXITCODE -ne 0) {
       throw "expo prebuild failed with exit code $LASTEXITCODE"
     }
+    $releaseRoot = Split-Path (Split-Path $mobileDir -Parent) -Parent
+    Push-Location $releaseRoot
+    try {
+      & node --experimental-strip-types (Join-Path $releaseRoot "scripts\assert-android-worktree-deps.ts")
+      if ($LASTEXITCODE -ne 0) {
+        throw "Native dependencies resolve outside the release worktree."
+      }
+    } finally {
+      Pop-Location
+    }
   } else {
     Write-Host "Skipping expo prebuild (incremental build; pass -Clean to regenerate android/)."
   }

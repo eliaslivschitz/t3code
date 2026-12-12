@@ -46,9 +46,9 @@ import {
 } from "./lib/android-version-allocator.ts";
 import { ignoreBrokenPipe, stateDirFromArgs } from "./watch-personal-android-release.ts";
 import {
+  assertWorktreeNativeDeps,
   escalateReleaseFailure,
-  linkInstalledModules,
-  releaseWorktreeReusable,
+  pruneOtherReleaseWorktrees,
   removeReleaseWorktree,
   runLoggedCommand,
   readCommittedAndroidVersionFloor,
@@ -998,74 +998,49 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.live("copies installed modules into a detached build worktree", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const repoRoot = yield* fs.makeTempDirectoryScoped();
-    const worktreeDir = yield* fs.makeTempDirectoryScoped();
-    const source = path.join(repoRoot, "scripts", "node_modules");
-    yield* fs.makeDirectory(source, { recursive: true });
-    yield* fs.writeFileString(path.join(source, "marker.txt"), "ok");
+it("fails when a CMake package or autolinked sourceDir is outside the worktree", () => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-deps-"));
+  const outside = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-deps-out-"));
+  try {
+    const outsidePkg = NodePath.join(outside, "lib");
+    NodeFS.mkdirSync(NodePath.join(outsidePkg, "android"), { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(outsidePkg, "android", "CMakeLists.txt"), "cmake\n");
+    const modules = NodePath.join(root, "apps", "mobile", "node_modules");
+    NodeFS.mkdirSync(modules, { recursive: true });
+    NodeFS.symlinkSync(outsidePkg, NodePath.join(modules, "native-lib"), "junction");
+    expect(() => assertWorktreeNativeDeps(root)).toThrow(/outside the release worktree/);
 
-    const packageDir = path.join(repoRoot, "packages", "contracts");
-    yield* fs.makeDirectory(packageDir, { recursive: true });
-    yield* fs.writeFileString(path.join(packageDir, "marker.txt"), "pkg");
-    const mobileScope = path.join(repoRoot, "apps", "mobile", "node_modules", "@t3tools");
-    yield* fs.makeDirectory(mobileScope, { recursive: true });
-    NodeFS.symlinkSync(packageDir, path.join(mobileScope, "contracts"), "junction");
-
-    const storeDir = path.join(
-      repoRoot,
-      "node_modules",
-      ".pnpm",
-      "effect",
-      "node_modules",
-      "effect",
+    NodeFS.rmSync(NodePath.join(modules, "native-lib"), { recursive: true, force: true });
+    const insidePkg = NodePath.join(root, "vendor", "lib");
+    NodeFS.mkdirSync(NodePath.join(insidePkg, "src", "main", "jni"), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(insidePkg, "src", "main", "jni", "CMakeLists.txt"),
+      "cmake\n",
     );
-    yield* fs.makeDirectory(storeDir, { recursive: true });
-    NodeFS.symlinkSync(
-      storeDir,
-      path.join(repoRoot, "apps", "mobile", "node_modules", "effect"),
-      "junction",
-    );
+    NodeFS.symlinkSync(insidePkg, NodePath.join(modules, "native-lib"), "junction");
+    expect(() => assertWorktreeNativeDeps(root)).not.toThrow();
 
-    yield* linkInstalledModules(repoRoot, worktreeDir);
-    const linked = yield* fs.readFileString(
-      path.join(worktreeDir, "scripts", "node_modules", "marker.txt"),
-    );
-    expect(linked).toBe("ok");
-    expect(
-      NodeFS.lstatSync(path.join(worktreeDir, "apps", "mobile", "node_modules")).isSymbolicLink(),
-    ).toBe(false);
-
-    const copiedPackage = path.join(
-      worktreeDir,
+    const autolinking = NodePath.join(
+      root,
       "apps",
       "mobile",
-      "node_modules",
-      "@t3tools",
-      "contracts",
+      "android",
+      "build",
+      "generated",
+      "autolinking",
+      "autolinking.json",
     );
-    expect(NodeFS.readlinkSync(copiedPackage).toLowerCase()).toBe(
-      path.join(worktreeDir, "packages", "contracts").toLowerCase(),
+    NodeFS.mkdirSync(NodePath.dirname(autolinking), { recursive: true });
+    NodeFS.writeFileSync(
+      autolinking,
+      JSON.stringify({ dependencies: [{ sourceDir: outsidePkg }] }),
     );
-    expect(
-      NodeFS.readlinkSync(
-        path.join(worktreeDir, "apps", "mobile", "node_modules", "effect"),
-      ).toLowerCase(),
-    ).toBe(storeDir.toLowerCase());
-    expect(NodeFS.readlinkSync(path.join(mobileScope, "contracts")).toLowerCase()).toBe(
-      packageDir.toLowerCase(),
-    );
-
-    yield* linkInstalledModules(repoRoot, worktreeDir);
-    const again = yield* fs.readFileString(
-      path.join(worktreeDir, "scripts", "node_modules", "marker.txt"),
-    );
-    expect(again).toBe("ok");
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
+    expect(() => assertWorktreeNativeDeps(root)).toThrow(/outside the release worktree/);
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
+    NodeFS.rmSync(outside, { recursive: true, force: true });
+  }
+});
 
 it("classifies a non-zero exit without a failure record as interrupted", () => {
   expect(classifyBuildExit({ code: 0, signal: null, hasFailureRecord: false })).toBe("success");
@@ -1348,11 +1323,12 @@ it("junctions a shortened Android build directory back to android/build", () => 
   expect(fresh.indexOf("layout.buildDirectory.set")).toBeGreaterThan(
     fresh.indexOf("t3PlusInsideWorktree"),
   );
-  const oneLiner = patchProjectBuildGradle(
-    "def t3PlusShortCxxDir = new File(t3PlusCxxRoot, String.format('%06x', sub.path.hashCode() & 0xffffff))\nsub.layout.buildDirectory.set(new File(t3PlusShortCxxDir, \"b\"))\n",
-  );
-  expect(oneLiner).toContain("rmdir");
-  expect(oneLiner).not.toContain('set(new File(t3PlusShortCxxDir, "b"))');
+  expect(fresh).toContain("withCloseable");
+  expect(() =>
+    patchProjectBuildGradle(
+      "def t3PlusShortCxxDir = new File(t3PlusCxxRoot, String.format('%06x', sub.path.hashCode() & 0xffffff))\nsub.layout.buildDirectory.set(new File(t3PlusShortCxxDir, \"b\"))\n",
+    ),
+  ).toThrow(/subprojects/);
   const oldest = patchProjectBuildGradle(
     'subprojects { sub ->\n  def t3PlusShortCxxDir = new File(t3PlusCxxRoot, "x")\n  sub.layout.buildDirectory.set(t3PlusShortBuild)\n}\napply plugin: "expo-root-project"\n',
   );
@@ -1370,6 +1346,7 @@ it("junctions a shortened Android build directory back to android/build", () => 
     NodePath.join(import.meta.dirname, "../apps/mobile/scripts/build-android-plus.ps1"),
     "utf8",
   );
+  expect(gradle).toContain("assert-android-worktree-deps.ts");
   expect(gradle).toContain("--no-daemon");
   expect(gradle).toContain("-Pkotlin.compiler.execution.strategy=in-process");
   expect(gradle).not.toContain("-Dkotlin.compiler.execution.strategy");
@@ -1379,6 +1356,24 @@ it("junctions a shortened Android build directory back to android/build", () => 
   );
   expect(drain).toContain("Local\\T3Code-Android-Delivery-Drain");
   expect(drain).toContain("taskkill.exe /PID $proc.Id /T /F");
+  const watcher = NodeFS.readFileSync(
+    NodePath.join(import.meta.dirname, "watch-personal-android-release.ts"),
+    "utf8",
+  );
+  expect(watcher).toContain("T3_ANDROID_ESCALATION_WEBHOOK_URL");
+  const release = NodeFS.readFileSync(
+    NodePath.join(import.meta.dirname, "run-personal-android-release.ts"),
+    "utf8",
+  );
+  expect(release).toContain('["pnpm", "install", "--frozen-lockfile"]');
+  expect(release.indexOf("assertWorktreeNativeDeps(worktreeDir)")).toBeLessThan(
+    release.indexOf("Could not mark the build worktree ready"),
+  );
+  expect(release.indexOf("writeBuildOutcome(options.stateDir")).toBeLessThan(
+    release.lastIndexOf("Effect.ensuring"),
+  );
+  expect(drain).toContain("$stdoutTask.Wait(5000)");
+  expect(drain).toContain("90 * 60 * 1000");
   expect(drain).toContain('`"$PSCommandPath`"');
 });
 
@@ -1672,7 +1667,7 @@ it("stops waiting on an unidentified build after the build budget", async () => 
   expect(later.action).not.toBe("running");
 });
 
-it("treats a recorded success with a signal as interrupted", async () => {
+it("treats a recorded success as finished even when the process also got a signal", async () => {
   let resolveDone: (result: { code: number | null; signal: NodeJS.Signals | null }) => void = () =>
     undefined;
   const controller = new MainReleaseWatchController(
@@ -1695,8 +1690,8 @@ it("treats a recorded success with a signal as interrupted", async () => {
   resolveDone({ code: 0, signal: "SIGTERM" });
   await Promise.resolve();
   await Promise.resolve();
-  expect(controller.getLastCompletedSha()).toBe(SHA_1);
-  expect(controller.getInterruptedSha()).toBe(SHA_2);
+  expect(controller.getLastCompletedSha()).toBe(SHA_2);
+  expect(controller.getInterruptedSha()).toBeUndefined();
 });
 
 it("reads --state-dir=path as well as the split flag", () => {
@@ -1704,11 +1699,31 @@ it("reads --state-dir=path as well as the split flag", () => {
   expect(stateDirFromArgs(["node", "watch", "--state-dir", "C:/t3/other"])).toBe("C:/t3/other");
 });
 
-it("does not reuse a worktree that is missing its ready marker", () => {
-  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-wt-"));
-  NodeFS.writeFileSync(NodePath.join(dir, ".git"), "gitdir: fake\n");
-  expect(releaseWorktreeReusable(dir, SHA_2)).toBe(false);
-  NodeFS.rmSync(dir, { recursive: true, force: true });
+it("prunes only sha-named release worktrees and logs each removal", () => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-prune-"));
+  try {
+    const repo = NodePath.join(root, "repo");
+    const trees = NodePath.join(root, "trees");
+    const keep = NodePath.join(trees, "0123456789");
+    const stale = NodePath.join(trees, "abcdef0123");
+    const notes = NodePath.join(trees, "notes");
+    const bare = NodePath.join(trees, "1111111111");
+    for (const dir of [repo, keep, stale, notes, bare]) NodeFS.mkdirSync(dir, { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(keep, ".git"), "gitdir: keep\n");
+    NodeFS.writeFileSync(NodePath.join(stale, ".git"), "gitdir: stale\n");
+    NodeFS.writeFileSync(NodePath.join(stale, ".t3-release-worktree"), `${SHA_2}\n`);
+    NodeFS.writeFileSync(NodePath.join(notes, "keep.txt"), "notes");
+    NodeFS.writeFileSync(NodePath.join(bare, "readme.txt"), "not ours");
+    const log = NodePath.join(root, "prune.log");
+    pruneOtherReleaseWorktrees(repo, trees, keep, log);
+    expect(NodeFS.existsSync(keep)).toBe(true);
+    expect(NodeFS.existsSync(notes)).toBe(true);
+    expect(NodeFS.existsSync(bare)).toBe(true);
+    expect(NodeFS.existsSync(stale)).toBe(false);
+    expect(NodeFS.readFileSync(log, "utf8")).toContain("abcdef0123");
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 it("removes a worktree junction without deleting its target", () => {

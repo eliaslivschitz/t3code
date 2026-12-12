@@ -46,6 +46,8 @@
         "openwa/personal-entry.jsx",
         "pack-plus-update.ts",
         "personal-android-delivery.ts",
+        // build-android-plus.ps1 runs this by path after expo prebuild.
+        "assert-android-worktree-deps.ts",
         "prepare-server-compile-cache.cjs",
         "run-personal-android-release.ts",
         "smoke-desktop-app.ts",

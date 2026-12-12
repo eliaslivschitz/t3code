@@ -47,12 +47,21 @@ function Start-CapturedProcess([string]$FileName, [string]$Arguments, [string]$W
 
 function Receive-CapturedLines([System.Diagnostics.Process]$Proc) {
   $held = $script:CaptureQueues[$Proc.Id]
-  if (-not $held) { return }
+  if (-not $held) { return $false }
   $utf8 = New-Object System.Text.UTF8Encoding $false
   $line = ""
+  $got = $false
   while ($held.Queue.TryDequeue([ref]$line)) {
+    $got = $true
     try { [System.IO.File]::AppendAllText([string]$held.Log, "$line`n", $utf8) } catch {}
   }
+  return $got
+}
+
+function Flush-CapturedLines([System.Diagnostics.Process]$Proc) {
+  do { Start-Sleep -Milliseconds 50 } while (Receive-CapturedLines $Proc)
+  Start-Sleep -Milliseconds 50
+  Receive-CapturedLines $Proc | Out-Null
 }
 
 if ($ProbeLogDir) {
@@ -65,8 +74,7 @@ if ($ProbeLogDir) {
     Start-Sleep -Milliseconds 200
   }
   $probe.WaitForExit() | Out-Null
-  Start-Sleep -Milliseconds 500
-  Receive-CapturedLines $probe
+  Flush-CapturedLines $probe
   exit $probe.ExitCode
 }
 
@@ -171,6 +179,5 @@ while (-not $proc.HasExited) {
   Start-Sleep -Milliseconds 500
 }
 $proc.WaitForExit() | Out-Null
-Start-Sleep -Milliseconds 500
-Receive-CapturedLines $proc
+Flush-CapturedLines $proc
 exit $proc.ExitCode
