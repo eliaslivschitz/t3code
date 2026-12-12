@@ -1,4 +1,32 @@
+param(
+  [switch]$Detached
+)
+
 $ErrorActionPreference = "Continue"
+
+# A child of the watcher start inherits that process's open files. watcher.err.log
+# was one of them, and the next start could not open it. ShellExecute starts a
+# process with a new handle table.
+if (-not $Detached) {
+  # One argument string so a path with spaces stays quoted on Windows PowerShell 5.1.
+  $relaunch = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Detached"
+  Start-Process -FilePath "powershell.exe" -WindowStyle Hidden -ArgumentList $relaunch | Out-Null
+  exit 0
+}
+
+# initiallyOwned throws AbandonedMutexException when the previous drain died
+# holding the mutex, and that owner is the one that should keep running.
+$drainMutex = New-Object System.Threading.Mutex($false, "Local\T3Code-Android-Delivery-Drain")
+$owned = $false
+try {
+  $owned = $drainMutex.WaitOne(0)
+} catch [System.Threading.AbandonedMutexException] {
+  $owned = $true
+}
+if (-not $owned) {
+  $drainMutex.Dispose()
+  exit 0
+}
 
 $nodeCmd = (Get-Command node -ErrorAction Stop).Source
 $deliveryScript = Join-Path $PSScriptRoot "personal-android-delivery.ts"
@@ -23,10 +51,22 @@ function Invoke-QuotedNode {
   $proc = [System.Diagnostics.Process]::Start($start)
   $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
   $stderrTask = $proc.StandardError.ReadToEndAsync()
-  $proc.WaitForExit()
-  $text = $stdoutTask.Result
-  if ($stderrTask.Result) { $text += $stderrTask.Result }
+  # Each android_push_file is allowed 13 minutes. Six queued items stay under this cap.
+  $exited = $proc.WaitForExit(90 * 60 * 1000)
+  if (-not $exited) {
+    # Kill() stops only node. cmd.exe and t3.cmd keep the pipes, and .Result then blocks on the mutex.
+    & taskkill.exe /PID $proc.Id /T /F 2>$null | Out-Null
+    [void]$stdoutTask.Wait(5000)
+    [void]$stderrTask.Wait(5000)
+    try { $proc.Dispose() } catch {}
+    Add-Content -LiteralPath $LogPath -Value "drain child killed after 90 minutes"
+    return
+  }
+  $text = ""
+  if ($stdoutTask.Wait(5000)) { try { $text = $stdoutTask.Result } catch {} }
+  if ($stderrTask.Wait(5000)) { try { if ($stderrTask.Result) { $text += $stderrTask.Result } } catch {} }
   if ($text) { Add-Content -LiteralPath $LogPath -Value $text.TrimEnd() }
+  try { $proc.Dispose() } catch {}
 }
 
 while ($true) {

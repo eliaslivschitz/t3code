@@ -19,30 +19,70 @@ function hermesCommandPatch(indent, expr) {
   ].join("\n");
 }
 
+// Move android/build only when the package itself is inside this worktree.
+// A pnpm store outside the worktree is left on its own build directory.
+const LINK_LINES = [
+  '    def t3PlusBuildLink = new File(sub.projectDir, "build")',
+  "    if (org.gradle.internal.os.OperatingSystem.current().isWindows()) {",
+  '      def t3PlusQuery = ["cmd", "/c", "fsutil", "reparsepoint", "query", t3PlusBuildLink.absolutePath].execute()',
+  "      def t3PlusQueryOut = new StringBuffer()",
+  "      def t3PlusQueryErr = new StringBuffer()",
+  "      t3PlusQuery.waitForProcessOutput(t3PlusQueryOut, t3PlusQueryErr)",
+  "      if (t3PlusQuery.exitValue() == 0) {",
+  '        def t3PlusRemove = ["cmd", "/c", "rmdir", t3PlusBuildLink.absolutePath].execute()',
+  "        def t3PlusRemoveOut = new StringBuffer()",
+  "        def t3PlusRemoveErr = new StringBuffer()",
+  "        t3PlusRemove.waitForProcessOutput(t3PlusRemoveOut, t3PlusRemoveErr)",
+  "      } else {",
+  "        def t3PlusRealDir = java.nio.file.Paths.get(t3PlusBuildLink.absolutePath)",
+  "        if (java.nio.file.Files.isDirectory(t3PlusRealDir, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {",
+  "          java.nio.file.Files.walk(t3PlusRealDir).withCloseable { t3PlusWalk ->",
+  "            t3PlusWalk.sorted { a, b -> b.compareTo(a) }.forEach { java.nio.file.Files.deleteIfExists(it) }",
+  "          }",
+  "        }",
+  "      }",
+  "      t3PlusShortBuild.mkdirs()",
+  '      def t3PlusMkLink = ["cmd", "/c", "mklink", "/J", t3PlusBuildLink.absolutePath, t3PlusShortBuild.absolutePath].execute()',
+  "      def t3PlusMkOut = new StringBuffer()",
+  "      def t3PlusMkErr = new StringBuffer()",
+  "      t3PlusMkLink.waitForProcessOutput(t3PlusMkOut, t3PlusMkErr)",
+  "      if (t3PlusMkLink.exitValue() != 0) {",
+  '        throw new GradleException("Could not junction ${t3PlusBuildLink} to the short build dir: " + t3PlusMkErr)',
+  "      }",
+  "      sub.layout.buildDirectory.set(t3PlusShortBuild)",
+  "      sub.gradle.projectsEvaluated {",
+  '        def androidExt = sub.extensions.findByName("android")',
+  "        if (androidExt != null) {",
+  '          def oldPrefix = new File(sub.projectDir, "build").absolutePath',
+  "          def shortPrefix = t3PlusShortBuild.absolutePath",
+  "          androidExt.sourceSets.each { sourceSet ->",
+  "            def javaDirs = sourceSet.java.srcDirs.collect { dir ->",
+  "              def path = dir.absolutePath",
+  "              (path == oldPrefix || path.startsWith(oldPrefix + File.separator)) ? new File(shortPrefix, path.substring(oldPrefix.length())) : dir",
+  "            }.unique { it.absolutePath }",
+  "            sourceSet.java.setSrcDirs(javaDirs)",
+  "          }",
+  "        }",
+  "      }",
+  "    }",
+];
+
 const CXX_BLOCK = [
   "subprojects { sub ->",
   '  def t3PlusCxxRoot = System.getenv("T3CODE_PLUS_CXX_DIR") ? new File(System.getenv("T3CODE_PLUS_CXX_DIR")) : new File(rootProject.projectDir.parentFile.parentFile.parentFile, ".c")',
   "  def t3PlusShortCxxDir = new File(t3PlusCxxRoot, String.format('%06x', sub.path.hashCode() & 0xffffff))",
-  "  // Prefab writes its launcher under the module build dir. node_modules paths here exceed MAX_PATH.",
-  "  // Only native modules move: Java libraries also compile a relative build/generated tree.",
-  "  def t3PlusHasCmake = [\"CMakeLists.txt\", \"src/main/jni/CMakeLists.txt\", \"src/main/cpp/CMakeLists.txt\"].any { new File(sub.projectDir, it).isFile() }",
-  "  def t3PlusShortBuild = new File(t3PlusShortCxxDir, \"b\")",
-  "  if (t3PlusHasCmake && sub.projectDir.absolutePath.length() > 150) {",
-  "    sub.layout.buildDirectory.set(t3PlusShortBuild)",
-  "    sub.gradle.projectsEvaluated {",
-  "      def androidExt = sub.extensions.findByName(\"android\")",
-  "      if (androidExt != null) {",
-  "        def oldPrefix = new File(sub.projectDir, \"build\").absolutePath",
-  "        def shortPrefix = t3PlusShortBuild.absolutePath",
-  "        androidExt.sourceSets.each { sourceSet ->",
-  "          def javaDirs = sourceSet.java.srcDirs.collect { dir ->",
-  "            def path = dir.absolutePath",
-  "            (path == oldPrefix || path.startsWith(oldPrefix + File.separator)) ? new File(shortPrefix, path.substring(oldPrefix.length())) : dir",
-  "          }.unique { it.absolutePath }",
-  "          sourceSet.java.setSrcDirs(javaDirs)",
-  "        }",
-  "      }",
-  "    }",
+  "  // Prefab writes its launcher under the module build dir. Junction every CMake module inside the worktree.",
+  "  // Java libraries also compile a relative build/generated tree, so they stay put.",
+  '  def t3PlusHasCmake = ["CMakeLists.txt", "android/CMakeLists.txt", "src/main/jni/CMakeLists.txt", "src/main/cpp/CMakeLists.txt", "android/src/main/jni/CMakeLists.txt", "android/src/main/cpp/CMakeLists.txt"].any { new File(sub.projectDir, it).isFile() }',
+  "  def t3PlusWorktreeRoot = rootProject.projectDir.parentFile.parentFile.parentFile.canonicalFile",
+  "  def t3PlusPackageDir = sub.projectDir.canonicalFile",
+  "  def t3PlusInsideWorktree = t3PlusPackageDir.absolutePath.toLowerCase().startsWith(t3PlusWorktreeRoot.absolutePath.toLowerCase() + File.separator)",
+  "  if (t3PlusHasCmake && !t3PlusInsideWorktree) {",
+  '    throw new GradleException("CMake package ${sub.path} resolves outside the release worktree: ${t3PlusPackageDir}")',
+  "  }",
+  '  def t3PlusShortBuild = new File(t3PlusShortCxxDir, "b")',
+  "  if (t3PlusHasCmake && t3PlusInsideWorktree) {",
+  ...LINK_LINES,
   "  }",
   '  def t3PlusNinjaEnv = System.getenv("T3CODE_PLUS_NINJA_EXE")',
   '  def t3PlusNinja = t3PlusNinjaEnv ? new File(t3PlusNinjaEnv) : new File(rootProject.projectDir.parentFile, ".tools/ninja.exe")',
@@ -77,6 +117,40 @@ const PDFIUM_BLOCK = [
   "}",
 ].join("\n");
 
+function replaceOwnedSubprojects(contents) {
+  const marker = contents.indexOf("t3PlusShortCxxDir");
+  if (marker < 0) return contents;
+  const start = contents.lastIndexOf("subprojects", marker);
+  if (start < 0) {
+    throw new Error(
+      "withT3PlusAndroidBuildPaths: t3PlusShortCxxDir is outside a subprojects block",
+    );
+  }
+  const brace = contents.indexOf("{", start);
+  let depth = 0;
+  for (let i = brace; i < contents.length; i += 1) {
+    if (contents[i] === "{") depth += 1;
+    else if (contents[i] === "}") {
+      depth -= 1;
+      if (depth === 0) return contents.slice(0, start) + CXX_BLOCK + contents.slice(i + 1);
+    }
+  }
+  throw new Error("withT3PlusAndroidBuildPaths: the t3Plus subprojects block is unbalanced");
+}
+
+function patchProjectBuildGradle(contents) {
+  if (!contents.includes("t3PlusShortCxxDir")) {
+    const anchor = 'apply plugin: "expo-root-project"';
+    if (!contents.includes(anchor)) {
+      throw new Error(
+        `withT3PlusAndroidBuildPaths: android/build.gradle has no ${anchor} line; the Expo template changed`,
+      );
+    }
+    return contents.replace(anchor, `${CXX_BLOCK}\n\n${anchor}`);
+  }
+  return replaceOwnedSubprojects(contents);
+}
+
 module.exports = function withT3PlusAndroidBuildPaths(config) {
   config = withAppBuildGradle(config, (mod) => {
     // Incremental prebuilds retain the old Gradle override that suppressed the embedded manifest.
@@ -100,31 +174,9 @@ module.exports = function withT3PlusAndroidBuildPaths(config) {
     return mod;
   });
   return withProjectBuildGradle(config, (mod) => {
-    const contents = mod.modResults.contents;
-    if (contents.includes("t3PlusShortCxxDir")) {
-      if (!contents.includes("layout.buildDirectory.set")) {
-        mod.modResults.contents = contents.replace(
-          "def t3PlusShortCxxDir = new File(t3PlusCxxRoot, String.format('%06x', sub.path.hashCode() & 0xffffff))",
-          [
-            "def t3PlusShortCxxDir = new File(t3PlusCxxRoot, String.format('%06x', sub.path.hashCode() & 0xffffff))",
-            "  // Prefab writes its launcher under the module build dir. node_modules paths here exceed MAX_PATH.",
-            "  // Only native modules move: Java libraries also compile a relative build/generated tree.",
-            "  def t3PlusHasCmake = [\"CMakeLists.txt\", \"src/main/jni/CMakeLists.txt\", \"src/main/cpp/CMakeLists.txt\"].any { new File(sub.projectDir, it).isFile() }",
-            "  if (t3PlusHasCmake && sub.projectDir.absolutePath.length() > 150) {",
-            "    sub.layout.buildDirectory.set(new File(t3PlusShortCxxDir, \"b\"))",
-            "  }",
-          ].join("\n"),
-        );
-      }
-      return mod;
-    }
-    const anchor = 'apply plugin: "expo-root-project"';
-    if (!contents.includes(anchor)) {
-      throw new Error(
-        `withT3PlusAndroidBuildPaths: android/build.gradle has no ${anchor} line; the Expo template changed`,
-      );
-    }
-    mod.modResults.contents = contents.replace(anchor, `${CXX_BLOCK}\n\n${anchor}`);
+    mod.modResults.contents = patchProjectBuildGradle(mod.modResults.contents);
     return mod;
   });
 };
+
+module.exports.patchProjectBuildGradle = patchProjectBuildGradle;

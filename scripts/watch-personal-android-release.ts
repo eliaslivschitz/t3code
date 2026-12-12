@@ -1,11 +1,13 @@
 #!/usr/bin/env node
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Resolving git refs synchronously inside the watcher runner uses node:child_process.
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Resolving git refs and process command lines uses node:child_process.
 import * as NodeChildProcess from "node:child_process";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Watcher events are appended to a file the process owns, not only the launcher pipe.
 import * as NodeFS from "node:fs";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- The early stderr path is joined before the Effect Path service exists.
+import * as NodePath from "node:path";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -14,11 +16,18 @@ import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
 
 import {
-  initialAttemptedShaForRestart,
+  hasFailureRecordSince,
+  killProcessTree,
   MainReleaseWatchController,
+  readBuildOutcome,
   readWatcherState,
+  rotateLegacyUtf16Log,
+  writeWatcherState,
   runWatcherLoop,
   spawnReleaseBuildProcess,
+  watchRestartOptions,
+  writeBuildOutcome,
+  type ExternalBuildMatch,
   type WatcherEvent,
 } from "./lib/android-release-watcher.ts";
 import {
@@ -26,18 +35,64 @@ import {
   isProcessAlive,
   withFileLock,
 } from "./lib/android-version-allocator.ts";
-import { defaultWorktreeRoot } from "./run-personal-android-release.ts";
+import {
+  DEFAULT_ESCALATION_THREAD_ID,
+  defaultWorktreeRoot,
+  escalateReleaseFailure,
+} from "./run-personal-android-release.ts";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeJsonSync = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
-function ignoreBrokenPipe(stream: NodeJS.WriteStream): void {
-  stream.on("error", () => {});
+const guardedStreams = new WeakSet<NodeJS.WriteStream>();
+
+export function ignoreBrokenPipe(stream: NodeJS.WriteStream): void {
+  if (guardedStreams.has(stream)) return;
+  guardedStreams.add(stream);
+  stream.on("error", (error: NodeJS.ErrnoException) => {
+    if (error.code === "EPIPE" || error.code === "ERR_STREAM_DESTROYED") return;
+    process.nextTick(() => {
+      throw error;
+    });
+  });
+}
+
+export function stateDirFromArgs(argv: readonly string[]): string | undefined {
+  for (const arg of argv) {
+    if (!arg.startsWith("--state-dir=")) continue;
+    const value = arg.slice("--state-dir=".length).trim();
+    return value.length > 0 ? value : undefined;
+  }
+  const index = argv.indexOf("--state-dir");
+  const value = index >= 0 ? argv[index + 1] : undefined;
+  const trimmed = value?.trim();
+  return trimmed && !trimmed.startsWith("-") ? trimmed : undefined;
+}
+
+function stateDirFromArgv(): string | undefined {
+  return stateDirFromArgs(process.argv);
+}
+
+function rememberStderr(text: string): void {
+  const dir =
+    stateDirFromArgv() ||
+    process.env.T3_ANDROID_RELEASE_STATE_DIR?.trim() ||
+    defaultAndroidReleaseStateDir();
+  try {
+    NodeFS.mkdirSync(dir, { recursive: true });
+    NodeFS.appendFileSync(
+      NodePath.join(dir, "watcher.err.log"),
+      text.endsWith("\n") ? text : `${text}\n`,
+    );
+  } catch {
+    // The launcher also appends fd 2.
+  }
 }
 
 function appendWatcherLog(filePath: string, line: string): void {
+  const stamped = `${new Date().toISOString()} ${line.startsWith("\n") ? line.slice(1) : line}`;
   try {
-    NodeFS.appendFileSync(filePath, line);
+    NodeFS.appendFileSync(filePath, stamped.endsWith("\n") ? stamped : `${stamped}\n`);
   } catch {
     // Losing one status line must not take the watcher down.
   }
@@ -47,6 +102,37 @@ function appendWatcherLog(filePath: string, line: string): void {
   } catch {
     // A closed console must not take the watcher down.
   }
+}
+
+function readProcessCommandLine(pid: number): string | undefined {
+  if (!Number.isInteger(pid) || pid <= 0) return undefined;
+  try {
+    if (HostProcess.Platform.defaultValue() === "win32") {
+      const output = NodeChildProcess.execFileSync(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          `(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CommandLine`,
+        ],
+        { encoding: "utf8", timeout: 8_000, windowsHide: true },
+      );
+      const text = output.trim();
+      return text.length > 0 ? text : undefined;
+    }
+    return NodeFS.readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ").trim();
+  } catch {
+    return undefined;
+  }
+}
+
+function externalBuildMatch(pid: number, sha: string): ExternalBuildMatch {
+  if (!isProcessAlive(pid)) return "other";
+  const command = readProcessCommandLine(pid);
+  if (command === undefined) return "unknown";
+  if (command.includes("run-personal-android-release") && command.includes(sha)) return "ours";
+  return "other";
 }
 
 function gitRevParseMain(repoRoot: string): Promise<string> {
@@ -88,72 +174,102 @@ const command = Command.make(
       const resolvedRepo = Option.getOrElse(repoRoot, () => process.cwd());
       const lockPath = path.join(stateDir, "watcher.lock");
       const watcherLogPath = path.join(stateDir, "watcher.log");
-      const previousState = yield* readWatcherState(stateDir);
-      const attemptedSha = initialAttemptedShaForRestart(previousState);
-      const activePid = previousState?.activeBuildPid;
-      const activeSha = previousState?.activeBuildSha;
-      const adoptedBuild =
-        activePid !== undefined && activeSha !== undefined && isProcessAlive(activePid)
-          ? { sha: activeSha, pid: activePid }
-          : undefined;
-
-      const extraArgs = [
-        ...(dryRun ? ["--dry-run"] : []),
-        ...(skipDelivery ? ["--skip-delivery"] : []),
-      ];
-
-      const logEvent = (event: WatcherEvent) => {
-        appendWatcherLog(watcherLogPath, `${encodeJsonSync(event)}\n`);
-      };
-
-      const controller = new MainReleaseWatchController(
-        {
-          resolveMainSha: () => gitRevParseMain(resolvedRepo),
-          startBuild: (sha) =>
-            spawnReleaseBuildProcess({
-              repoRoot: resolvedRepo,
-              sha,
-              stateDir,
-              worktreeRoot,
-              extraArgs,
-            }),
-          onEvent: logEvent,
-        },
-        {
-          debounceMs,
-          ...(previousState?.lastCompletedSha
-            ? { initialCompletedSha: previousState.lastCompletedSha }
-            : {}),
-          ...(attemptedSha ? { initialAttemptedSha: attemptedSha } : {}),
-          ...(adoptedBuild ? { initialExternalBuild: adoptedBuild } : {}),
-          buildOnStart,
-        },
-      );
-
-      const statusLine = yield* encodeJson({
-        status: "watching",
-        repoRoot: resolvedRepo,
-        stateDir,
-        pollMs,
-        debounceMs,
-        buildOnStart,
-      });
-      appendWatcherLog(watcherLogPath, `${statusLine}\n`);
-      yield* Console.log(statusLine).pipe(Effect.ignore);
-
       yield* withFileLock(
         lockPath,
-        runWatcherLoop({
-          stateDir,
-          controller,
-          pollMs,
-        }).pipe(Effect.ensuring(Effect.promise(() => controller.shutdown()).pipe(Effect.ignore))),
+        Effect.gen(function* () {
+          rotateLegacyUtf16Log(watcherLogPath);
+          rotateLegacyUtf16Log(path.join(stateDir, "watcher.err.log"));
+          const previousState = yield* readWatcherState(stateDir);
+          const restart = watchRestartOptions(previousState, { debounceMs, buildOnStart });
+
+          const extraArgs = [
+            ...(dryRun ? ["--dry-run"] : []),
+            ...(skipDelivery ? ["--skip-delivery"] : []),
+          ];
+
+          const logEvent = (event: WatcherEvent) => {
+            appendWatcherLog(watcherLogPath, `${encodeJsonSync(event)}\n`);
+            if (event.type !== "retries_exhausted") return;
+            void Effect.runPromise(
+              escalateReleaseFailure({
+                stateDir,
+                payload: {
+                  sourceSha: event.sha,
+                  stage: "watch",
+                  message:
+                    "The release was interrupted three times and will not be retried until main changes.",
+                },
+                threadId:
+                  process.env.T3_ANDROID_ESCALATION_THREAD_ID?.trim() ||
+                  DEFAULT_ESCALATION_THREAD_ID,
+                ...(process.env.T3_ANDROID_ESCALATION_WEBHOOK_URL?.trim()
+                  ? { webhookUrl: process.env.T3_ANDROID_ESCALATION_WEBHOOK_URL.trim() }
+                  : {}),
+                notify: "owner",
+              }).pipe(Effect.provide(NodeServices.layer), Effect.ignore),
+            );
+          };
+
+          const controller = new MainReleaseWatchController(
+            {
+              resolveMainSha: () => gitRevParseMain(resolvedRepo),
+              startBuild: (sha) =>
+                spawnReleaseBuildProcess({
+                  repoRoot: resolvedRepo,
+                  sha,
+                  stateDir,
+                  worktreeRoot,
+                  extraArgs,
+                }),
+              onEvent: logEvent,
+              readBuildOutcome: (sha, pid) => readBuildOutcome(stateDir, sha, pid),
+              failureRecordSince: (sha, since) => hasFailureRecordSince(stateDir, sha, since),
+              recordBuildOutcome: (sha, pid, code) => writeBuildOutcome(stateDir, sha, pid, code),
+              externalBuildMatch,
+              cancelExternal: async (pid, sha) => {
+                if (externalBuildMatch(pid, sha) !== "ours") return;
+                await killProcessTree(pid);
+              },
+            },
+            restart,
+          );
+
+          const statusLine = yield* encodeJson({
+            status: "watching",
+            repoRoot: resolvedRepo,
+            stateDir,
+            pollMs,
+            debounceMs,
+            buildOnStart,
+          });
+          appendWatcherLog(watcherLogPath, `${statusLine}\n`);
+          yield* runWatcherLoop({
+            stateDir,
+            controller,
+            pollMs,
+          }).pipe(
+            Effect.ensuring(
+              Effect.gen(function* () {
+                yield* Effect.promise(() => controller.shutdown());
+                yield* writeWatcherState(stateDir, controller.stateSnapshot());
+              }).pipe(Effect.ignore),
+            ),
+          );
+        }),
         { timeoutMs: 2_000 },
       );
     }),
 );
 
 if (import.meta.main) {
+  process.on("uncaughtException", (error) => {
+    rememberStderr(error instanceof Error ? (error.stack ?? error.message) : String(error));
+    process.exit(1);
+  });
+  process.on("unhandledRejection", (error) => {
+    rememberStderr(error instanceof Error ? (error.stack ?? error.message) : String(error));
+    process.exit(1);
+  });
   ignoreBrokenPipe(process.stdout);
   ignoreBrokenPipe(process.stderr);
   Command.run(command, { version: "1" }).pipe(

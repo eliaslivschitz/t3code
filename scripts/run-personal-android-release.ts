@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 artifact hashing requires node:crypto.
 import * as NodeCrypto from "node:crypto";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Stage commands wait on process exit. A stdout pipe stays open when a grandchild inherits it.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -17,7 +19,6 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import {
   measureCandidateProof,
@@ -32,9 +33,11 @@ import {
 import {
   allocateAndroidVersionCode,
   defaultAndroidReleaseStateDir,
+  withFileLock,
 } from "./lib/android-version-allocator.ts";
+import { killProcessTree, writeBuildOutcome } from "./lib/android-release-watcher.ts";
 
-const DEFAULT_ESCALATION_THREAD_ID =
+export const DEFAULT_ESCALATION_THREAD_ID =
   "mcp:launch:ce0609857a22ed79f3ba196fdbaa9068879802d8da941cacb59cca69d89738ba";
 const MAX_LOG_TAIL_CHARS = 4_000;
 
@@ -91,120 +94,235 @@ export function defaultWorktreeRoot(): string {
   return HostProcess.Platform.defaultValue() === "win32" ? "C:/t3rel" : `${NodeOS.tmpdir()}/t3rel`;
 }
 
-const INSTALLED_MODULE_DIRS = ["scripts", "apps/mobile"] as const;
-
-// A junction into the main checkout is the same directory. pnpm rewrites those
-// workspace links in place, so the main install starts pointing at the release tree.
-export const retargetInstalledPath = (
-  repoRoot: string,
-  worktreeDir: string,
-  linkTarget: string,
-): string => {
-  const root = NodePath.resolve(repoRoot);
-  const absolute = NodePath.resolve(linkTarget);
-  const relative = NodePath.relative(root, absolute);
-  if (relative.startsWith("..") || NodePath.isAbsolute(relative)) return absolute;
-  const storePrefix = `node_modules${NodePath.sep}`;
-  if (relative === "node_modules" || relative.toLowerCase().startsWith(storePrefix.toLowerCase())) {
-    return absolute;
-  }
-  return NodePath.join(worktreeDir, relative);
-};
-
-const rewriteCopiedModuleText = (repoRoot: string, worktreeDir: string, filePath: string) => {
-  const bytes = NodeFS.readFileSync(filePath);
-  if (bytes.includes(0)) return;
-  const text = bytes.toString("utf8");
-  const rootVariants = [
-    NodePath.resolve(repoRoot),
-    NodePath.resolve(repoRoot).replaceAll("\\", "/"),
-  ];
-  let next = text;
-  for (const root of rootVariants) {
-    const needle = root;
-    let cursor = 0;
-    let rebuilt = "";
-    const lower = next.toLowerCase();
-    const lowerNeedle = needle.toLowerCase();
-    while (cursor < next.length) {
-      const found = lower.indexOf(lowerNeedle, cursor);
-      if (found < 0) {
-        rebuilt += next.slice(cursor);
-        break;
-      }
-      rebuilt += next.slice(cursor, found);
-      const rest = next.slice(found + needle.length);
-      const keepsStore =
-        rest.startsWith("\\node_modules") ||
-        rest.startsWith("/node_modules") ||
-        rest.toLowerCase().startsWith("\\node_modules") ||
-        rest.toLowerCase().startsWith("/node_modules");
-      rebuilt += keepsStore ? next.slice(found, found + needle.length) : worktreeDir;
-      cursor = found + needle.length;
-    }
-    next = rebuilt;
-  }
-  if (next !== text) NodeFS.writeFileSync(filePath, next);
-};
-
-const copyInstalledEntry = (repoRoot: string, worktreeDir: string, from: string, to: string) => {
-  const stat = NodeFS.lstatSync(from);
-  if (stat.isSymbolicLink()) {
-    const link = NodeFS.readlinkSync(from);
-    const absolute = NodePath.isAbsolute(link)
-      ? link
-      : NodePath.resolve(NodePath.dirname(from), link);
-    const next = retargetInstalledPath(repoRoot, worktreeDir, absolute);
-    const followed = NodeFS.statSync(absolute);
-    NodeFS.symlinkSync(next, to, followed.isDirectory() ? "junction" : "file");
+function unlinkReparsePoints(dir: string): void {
+  let entries: NodeFS.Dirent[];
+  try {
+    entries = NodeFS.readdirSync(dir, { withFileTypes: true });
+  } catch {
     return;
   }
-  if (stat.isDirectory()) {
-    NodeFS.mkdirSync(to, { recursive: true });
-    for (const name of NodeFS.readdirSync(from)) {
-      copyInstalledEntry(repoRoot, worktreeDir, NodePath.join(from, name), NodePath.join(to, name));
+  for (const entry of entries) {
+    const full = NodePath.join(dir, entry.name);
+    if (entry.isSymbolicLink()) {
+      try {
+        NodeFS.rmdirSync(full);
+      } catch {
+        try {
+          NodeFS.unlinkSync(full);
+        } catch {
+          // A live scanner can hold the link. git worktree remove reports that.
+        }
+      }
+      continue;
     }
+    if (entry.isDirectory()) unlinkReparsePoints(full);
+  }
+}
+
+const RELEASE_WORKTREE_MARKER = ".t3-release-worktree";
+const RELEASE_WORKTREE_OWNED = ".t3-release-owned";
+const RELEASE_WORKTREE_NAME = /^[0-9a-f]{10}$/;
+const CMAKE_RELATIVE_PATHS = [
+  "CMakeLists.txt",
+  "android/CMakeLists.txt",
+  "src/main/jni/CMakeLists.txt",
+  "src/main/cpp/CMakeLists.txt",
+  "android/src/main/jni/CMakeLists.txt",
+  "android/src/main/cpp/CMakeLists.txt",
+] as const;
+const INSTALL_ENV = {
+  CI: "true",
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: "0",
+} as const;
+
+export function corepackCommand(
+  platform: string,
+  args: ReadonlyArray<string>,
+): { readonly command: string; readonly args: ReadonlyArray<string> } {
+  if (platform === "win32") {
+    return {
+      command: "cmd.exe",
+      args: ["/d", "/s", "/c", ["corepack", ...args].join(" ")],
+    };
+  }
+  return { command: "corepack", args: [...args] };
+}
+
+function pathInside(root: string, target: string): boolean {
+  const relative = NodePath.relative(NodePath.resolve(root), NodePath.resolve(target));
+  return relative === "" || (!relative.startsWith("..") && !NodePath.isAbsolute(relative));
+}
+
+function collectSourceDirs(value: unknown, found: string[]): void {
+  if (Array.isArray(value)) {
+    for (const entry of value) collectSourceDirs(entry, found);
     return;
   }
-  NodeFS.copyFileSync(from, to);
-  rewriteCopiedModuleText(repoRoot, worktreeDir, to);
-};
-
-const materializeInstalledModules = (
-  repoRoot: string,
-  worktreeDir: string,
-  relativeDir: string,
-) => {
-  const source = NodePath.join(repoRoot, relativeDir, "node_modules");
-  const target = NodePath.join(worktreeDir, relativeDir, "node_modules");
-  if (!NodeFS.existsSync(source)) return;
-  if (NodeFS.existsSync(target)) {
-    if (!NodeFS.lstatSync(target).isSymbolicLink()) return;
-    NodeFS.unlinkSync(target);
+  if (typeof value !== "object" || value === null) return;
+  for (const [key, entry] of Object.entries(value)) {
+    if (key === "sourceDir" && typeof entry === "string") found.push(entry);
+    else collectSourceDirs(entry, found);
   }
-  NodeFS.mkdirSync(NodePath.dirname(target), { recursive: true });
-  copyInstalledEntry(repoRoot, worktreeDir, source, target);
-};
+}
 
-export const linkInstalledModules = Effect.fn("linkInstalledModules")(function* (
-  repoRoot: string,
-  worktreeDir: string,
-) {
-  yield* Effect.try({
-    try: () => {
-      for (const relativeDir of INSTALLED_MODULE_DIRS) {
-        materializeInstalledModules(repoRoot, worktreeDir, relativeDir);
+export function assertWorktreeNativeDeps(worktreeDir: string): void {
+  let root = NodePath.resolve(worktreeDir);
+  try {
+    root = NodeFS.realpathSync(worktreeDir);
+  } catch {
+    // A missing tree fails the package walk below.
+  }
+  const outside: string[] = [];
+  const modulesDir = NodePath.join(root, "apps", "mobile", "node_modules");
+  const consider = (packageDir: string) => {
+    let real = packageDir;
+    try {
+      real = NodeFS.realpathSync(packageDir);
+    } catch {
+      return;
+    }
+    const hasCmake = CMAKE_RELATIVE_PATHS.some((relative) =>
+      NodeFS.existsSync(NodePath.join(real, relative)),
+    );
+    if (hasCmake && !pathInside(root, real)) outside.push(real);
+  };
+  const visitModules = (dir: string) => {
+    let names: string[];
+    try {
+      names = NodeFS.readdirSync(dir);
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      if (name === ".bin" || name === ".cache") continue;
+      const full = NodePath.join(dir, name);
+      if (name.startsWith("@")) {
+        visitModules(full);
+        continue;
       }
-    },
-    catch: (error) =>
-      new PipelineError({
-        stage: "worktree",
-        message: `Could not copy installed modules into the build worktree: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      }),
-  });
-});
+      consider(full);
+    }
+  };
+  visitModules(modulesDir);
+  const autolinking = NodePath.join(
+    root,
+    "apps",
+    "mobile",
+    "android",
+    "build",
+    "generated",
+    "autolinking",
+    "autolinking.json",
+  );
+  if (NodeFS.existsSync(autolinking)) {
+    const sourceDirs: string[] = [];
+    collectSourceDirs(JSON.parse(NodeFS.readFileSync(autolinking, "utf8")) as unknown, sourceDirs);
+    for (const sourceDir of sourceDirs) {
+      const resolved = NodePath.resolve(root, sourceDir);
+      if (!pathInside(root, resolved)) outside.push(resolved);
+    }
+  }
+  if (outside.length > 0) {
+    throw new Error(
+      `Native packages resolve outside the release worktree, so the build would write into another checkout: ${outside.join(", ")}`,
+    );
+  }
+}
+
+export function removeReleaseWorktree(repoRoot: string, worktreeDir: string): void {
+  try {
+    NodeFS.rmSync(NodePath.join(worktreeDir, RELEASE_WORKTREE_MARKER), { force: true });
+  } catch {
+    // The marker goes first. A later EPERM must not leave a gutted tree looking ready.
+  }
+  try {
+    unlinkReparsePoints(worktreeDir);
+  } catch {
+    // A junction that is still open is removed again after git reports the failure.
+  }
+  try {
+    NodeChildProcess.spawnSync("git", ["worktree", "remove", "--force", "--force", worktreeDir], {
+      cwd: repoRoot,
+      windowsHide: true,
+      stdio: "ignore",
+    });
+  } catch {
+    // git worktree remove stops on a junction. The directory remove below finishes it.
+  }
+  try {
+    unlinkReparsePoints(worktreeDir);
+  } catch {
+    // The second pass covers links git recreated while it was failing.
+  }
+  try {
+    NodeFS.rmSync(worktreeDir, { recursive: true, force: true });
+  } catch {
+    // EPERM or EBUSY must not fail a release that already finished.
+  }
+  try {
+    NodeChildProcess.spawnSync("git", ["worktree", "prune"], {
+      cwd: repoRoot,
+      windowsHide: true,
+      stdio: "ignore",
+    });
+  } catch {
+    // prune is bookkeeping. The pipeline result does not depend on it.
+  }
+}
+
+export function pruneOtherReleaseWorktrees(
+  repoRoot: string,
+  worktreeRoot: string,
+  keepDir: string,
+  logPath: string,
+): void {
+  let names: string[];
+  try {
+    names = NodeFS.readdirSync(worktreeRoot);
+  } catch {
+    return;
+  }
+  const keep = NodePath.resolve(keepDir);
+  const removed: string[] = [];
+  for (const name of names) {
+    if (!RELEASE_WORKTREE_NAME.test(name)) continue;
+    const full = NodePath.join(worktreeRoot, name);
+    if (NodePath.resolve(full) === keep) continue;
+    const owned =
+      NodeFS.existsSync(NodePath.join(full, ".git")) ||
+      NodeFS.existsSync(NodePath.join(full, RELEASE_WORKTREE_MARKER)) ||
+      NodeFS.existsSync(NodePath.join(full, RELEASE_WORKTREE_OWNED));
+    if (!owned) continue;
+    removed.push(full);
+    removeReleaseWorktree(repoRoot, full);
+  }
+  if (removed.length === 0) return;
+  const line = `pruned ${removed.length} release worktrees:\n${removed.join("\n")}\n`;
+  try {
+    NodeFS.mkdirSync(NodePath.dirname(logPath), { recursive: true });
+    NodeFS.appendFileSync(logPath, line);
+  } catch {
+    // The prune already happened. Losing the log line must not abort the release.
+  }
+}
+
+function pruneOldFiles(dir: string): void {
+  let names: string[];
+  try {
+    names = NodeFS.readdirSync(dir);
+  } catch {
+    return;
+  }
+  const cutoff = Date.now() - 14 * 24 * 60 * 60 * 1000;
+  for (const name of names) {
+    const full = NodePath.join(dir, name);
+    try {
+      if (NodeFS.statSync(full).mtimeMs < cutoff) NodeFS.rmSync(full, { force: true });
+    } catch {
+      // A log still open for the current build stays.
+    }
+  }
+}
 
 export function resolveVariantUpdateKeyPath(variant: PersonalAndroidVariant): string {
   const envKey =
@@ -223,7 +341,7 @@ export interface EscalationPayload {
   readonly logTail?: string;
 }
 
-const SILENT_RETRY_STAGES = new Set(["worktree", "resolve-main", "unexpected"]);
+const SILENT_RETRY_STAGES = new Set(["worktree", "resolve-main", "unexpected", "install"]);
 
 function isSilentRetryStage(stage: string): boolean {
   return (
@@ -365,6 +483,7 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
           method: "POST",
           headers: { "content-type": "application/json" },
           body: webhookBody,
+          signal: AbortSignal.timeout(15_000),
         }),
       catch: (error) =>
         new PipelineError({
@@ -396,33 +515,184 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
   return { escalated: false, channel: "local-record-only" as const, recordPath };
 });
 
+export function stageTimeoutMs(stage: string): number {
+  if (stage.startsWith("build-apk")) return 45 * 60 * 1000;
+  if (stage.startsWith("pack-ota")) return 15 * 60 * 1000;
+  if (stage === "install") return 15 * 60 * 1000;
+  return 5 * 60 * 1000;
+}
+
+function readLogTail(filePath: string, stdout: string): string {
+  let fd: number | undefined;
+  try {
+    fd = NodeFS.openSync(filePath, "r");
+    const size = NodeFS.fstatSync(fd).size;
+    const bytes = Math.min(size, MAX_LOG_TAIL_CHARS * 4);
+    const buffer = Buffer.alloc(bytes);
+    if (bytes > 0) NodeFS.readSync(fd, buffer, 0, bytes, size - bytes);
+    return buffer.toString("utf8").slice(-MAX_LOG_TAIL_CHARS);
+  } catch {
+    return stdout.slice(-MAX_LOG_TAIL_CHARS);
+  } finally {
+    if (fd !== undefined) NodeFS.closeSync(fd);
+  }
+}
+
+export function runLoggedCommand(input: {
+  readonly command: string;
+  readonly args: ReadonlyArray<string>;
+  readonly cwd?: string;
+  readonly env?: Record<string, string>;
+  readonly logPath: string;
+  readonly timeoutMs: number;
+}): Promise<{
+  readonly code: number | null;
+  readonly signal: NodeJS.Signals | null;
+  readonly stdout: string;
+  readonly logTail: string;
+  readonly timedOut: boolean;
+}> {
+  NodeFS.mkdirSync(NodePath.dirname(input.logPath), { recursive: true });
+  return new Promise((resolve) => {
+    let child: NodeChildProcess.ChildProcess;
+    try {
+      child = NodeChildProcess.spawn(input.command, input.args, {
+        ...(input.cwd ? { cwd: input.cwd } : {}),
+        env: { ...process.env, ...input.env },
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      try {
+        NodeFS.appendFileSync(input.logPath, message);
+      } catch {
+        // The returned log tail still carries the spawn error.
+      }
+      resolve({
+        code: 1,
+        signal: null,
+        stdout: "",
+        logTail: message.slice(-MAX_LOG_TAIL_CHARS),
+        timedOut: false,
+      });
+      return;
+    }
+    let stdout = "";
+    let timedOut = false;
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let killTimer: ReturnType<typeof setTimeout> | undefined;
+    let graceTimer: ReturnType<typeof setTimeout> | undefined;
+    const decoder = new TextDecoder("utf8");
+    const append = (chunk: Buffer) => {
+      try {
+        NodeFS.appendFileSync(input.logPath, chunk);
+      } catch {
+        // Losing a log chunk must not hang the stage.
+      }
+    };
+    const takeStdout = (chunk: Buffer, flush: boolean) => {
+      stdout = (stdout + decoder.decode(chunk, { stream: !flush })).slice(-1_000_000);
+    };
+    child.stdout?.on("data", (chunk: Buffer) => {
+      takeStdout(chunk, false);
+      append(chunk);
+    });
+    child.stderr?.on("data", append);
+    const releasePipes = () => {
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      child.stdout?.unref();
+      child.stderr?.unref();
+    };
+    const finish = (code: number | null, signal: NodeJS.Signals | null) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      if (killTimer !== undefined) clearTimeout(killTimer);
+      if (graceTimer !== undefined) clearTimeout(graceTimer);
+      takeStdout(Buffer.alloc(0), true);
+      releasePipes();
+      setImmediate(() => {
+        resolve({
+          code,
+          signal,
+          stdout,
+          logTail: readLogTail(input.logPath, stdout),
+          timedOut,
+        });
+      });
+    };
+    timer = setTimeout(() => {
+      timedOut = true;
+      if (child.pid !== undefined) void killProcessTree(child.pid);
+      killTimer = setTimeout(() => finish(null, null), 15_000);
+    }, input.timeoutMs);
+    child.on("error", (error) => {
+      const message = error instanceof Error ? error.message : String(error);
+      try {
+        NodeFS.appendFileSync(input.logPath, message);
+      } catch {
+        // The returned log tail still carries the spawn error.
+      }
+      finish(1, null);
+    });
+    // 'exit' fires when the process ends. 'close' waits for stdout EOF, which a
+    // grandchild holding the inherited pipe never sends. Windows can also deliver
+    // exit before the last chunk, so wait briefly for close and then drop the pipes.
+    child.on("exit", (code, signal) => {
+      if (!timedOut && timer !== undefined) clearTimeout(timer);
+      graceTimer = setTimeout(() => finish(code, signal), 1_500);
+    });
+    child.on("close", (code, signal) => {
+      finish(code, signal);
+    });
+  });
+}
+
 const runCommandCapture = Effect.fn("runCommandCapture")(function* (
   stage: string,
   command: string,
   args: ReadonlyArray<string>,
-  options?: { readonly cwd?: string; readonly env?: Record<string, string> },
+  options?: {
+    readonly cwd?: string;
+    readonly env?: Record<string, string>;
+    readonly logPath?: string;
+    readonly timeoutMs?: number;
+  },
 ) {
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  return yield* spawner
-    .string(
-      ChildProcess.make(command, [...args], {
+  const logPath = options?.logPath ?? NodePath.join(NodeOS.tmpdir(), `t3-android-${stage}.log`);
+  const timeoutMs = options?.timeoutMs ?? stageTimeoutMs(stage);
+  const result = yield* Effect.tryPromise({
+    try: () =>
+      runLoggedCommand({
+        command,
+        args,
         ...(options?.cwd ? { cwd: options.cwd } : {}),
         ...(options?.env ? { env: options.env } : {}),
-        stdout: "pipe",
-        stderr: "pipe",
-        extendEnv: true,
+        logPath,
+        timeoutMs,
       }),
-    )
-    .pipe(
-      Effect.mapError((error) => {
-        const text = error instanceof Error ? error.message : String(error);
-        return new PipelineError({
-          stage,
-          message: `${command} ${args.join(" ")} failed`,
-          logTail: text.slice(-MAX_LOG_TAIL_CHARS),
-        });
+    catch: (error) =>
+      new PipelineError({
+        stage,
+        message: `${command} failed to start`,
+        logTail: (error instanceof Error ? error.message : String(error)).slice(
+          -MAX_LOG_TAIL_CHARS,
+        ),
       }),
-    );
+  });
+  if (result.timedOut || result.code !== 0) {
+    return yield* new PipelineError({
+      stage,
+      message: result.timedOut
+        ? `${command} timed out after ${timeoutMs}ms`
+        : `${command} ${args.join(" ")} failed`,
+      logTail: result.logTail,
+    });
+  }
+  return result.stdout;
 });
 
 const sha256File = Effect.fn("sha256File")(function* (filePath: string) {
@@ -458,264 +728,385 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
 
   const shortSha = options.sourceSha.slice(0, 10);
   const worktreeDir = path.join(options.worktreeRoot, shortSha);
+  const stageLog = (stage: string) =>
+    path.join(options.stateDir, "logs", `${shortSha}-${stage.replace(/[^a-z0-9]+/gi, "_")}.log`);
   yield* fs.makeDirectory(options.worktreeRoot, { recursive: true });
-
-  const createdWorktree = !(yield* fs.exists(worktreeDir));
-  if (createdWorktree) {
-    yield* runCommandCapture(
-      "worktree",
-      "git",
-      ["worktree", "add", "--detach", worktreeDir, options.sourceSha],
-      { cwd: options.repoRoot },
-    );
-  }
-
-  yield* linkInstalledModules(options.repoRoot, worktreeDir);
-
-  const executeInWorktree = Effect.gen(function* () {
-    const plannerStdout = yield* runCommandCapture(
-      "planner",
-      "node",
-      [
-        path.join(worktreeDir, "scripts", "personal-android-release.ts"),
-        "--source",
-        options.sourceSha,
-        "--receipts",
-        receiptsPath,
-        "--ledger",
-        ledgerDir,
-        "--measure-candidates",
-        "--repo-root",
-        worktreeDir,
-        ...(options.dryRun ? ["--dry-run"] : []),
-      ],
-      { cwd: worktreeDir },
-    );
-    if (plannerStdout.trim().length === 0) {
-      return yield* new PipelineError({
-        stage: "planner",
-        message:
-          "Planner produced no JSON. The detached build worktree could not load the installed script dependencies.",
+  let createdWorktree = false;
+  return yield* withFileLock(
+    path.join(options.stateDir, "run.lock"),
+    Effect.gen(function* () {
+      yield* Effect.sync(() => {
+        try {
+          pruneOldFiles(path.join(options.stateDir, "logs"));
+          pruneOldFiles(path.join(options.stateDir, "builds"));
+          if (!options.dryRun) {
+            pruneOtherReleaseWorktrees(
+              options.repoRoot,
+              options.worktreeRoot,
+              worktreeDir,
+              stageLog("prune"),
+            );
+          }
+        } catch {
+          // A locked stale worktree stays until the next run.
+        }
       });
-    }
 
-    const parsedPlan = yield* decodePlannerOutput(plannerStdout.trim()).pipe(
-      Effect.mapError(
-        (error) =>
+      yield* Effect.sync(() => {
+        removeReleaseWorktree(options.repoRoot, worktreeDir);
+      });
+      yield* runCommandCapture(
+        "worktree",
+        "git",
+        ["worktree", "add", "--force", "--force", "--detach", worktreeDir, options.sourceSha],
+        { cwd: options.repoRoot, logPath: stageLog("worktree") },
+      );
+      createdWorktree = true;
+      yield* Effect.try({
+        try: () =>
+          NodeFS.writeFileSync(
+            NodePath.join(worktreeDir, RELEASE_WORKTREE_OWNED),
+            `${options.sourceSha}\n`,
+          ),
+        catch: (error) =>
           new PipelineError({
-            stage: "planner",
-            message: `Invalid planner JSON output: ${error instanceof Error ? error.message : String(error)}`,
-            logTail: plannerStdout.slice(-MAX_LOG_TAIL_CHARS),
+            stage: "worktree",
+            message: `Could not mark the build worktree owned: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
           }),
-      ),
-    );
-
-    if ("kind" in parsedPlan) {
-      return { status: "no-op" as const, reason: parsedPlan.reason, sourceSha: options.sourceSha };
-    }
-
-    if (options.dryRun) {
-      return { status: "dry-run" as const, plan: parsedPlan.plan };
-    }
-
-    yield* fs.makeDirectory(artifactsDir, { recursive: true });
-    yield* fs.makeDirectory(releasesDir, { recursive: true });
-
-    const appConfigPath = path.join(worktreeDir, "apps", "mobile", "app.config.ts");
-    const appConfigSource = (yield* fs.exists(appConfigPath))
-      ? yield* fs.readFileString(appConfigPath)
-      : "";
-    const builtJobs: Array<Record<string, unknown>> = [];
-
-    for (const job of parsedPlan.plan.jobs) {
-      if (job.action === "skip") {
-        builtJobs.push({
-          jobId: job.jobId,
-          variant: job.variant,
-          action: "skip",
-          reason: job.reason,
+      });
+      const installArgs = [
+        "pnpm",
+        "install",
+        "--frozen-lockfile",
+        "--filter",
+        "@t3tools/mobile...",
+        "--filter",
+        "@t3tools/scripts...",
+      ] as const;
+      const installLog = stageLog("install");
+      const platform = yield* HostProcess.Platform;
+      const noteInstall = (flags: string) => {
+        try {
+          NodeFS.mkdirSync(NodePath.dirname(installLog), { recursive: true });
+          NodeFS.appendFileSync(
+            installLog,
+            `corepack pnpm install --frozen-lockfile --filter @t3tools/mobile... --filter @t3tools/scripts... ${flags}\n`,
+          );
+        } catch {
+          // The install output is still captured by the stage log.
+        }
+      };
+      const runInstall = (flags: ReadonlyArray<string>) => {
+        const spawn = corepackCommand(platform, [...installArgs, ...flags]);
+        return runCommandCapture("install", spawn.command, spawn.args, {
+          cwd: worktreeDir,
+          logPath: installLog,
+          env: INSTALL_ENV,
         });
-        continue;
+      };
+      noteInstall("--offline");
+      const installedOffline = yield* runInstall(["--offline"]).pipe(Effect.option);
+      if (installedOffline._tag === "None") {
+        noteInstall("--prefer-offline");
+        yield* runInstall(["--prefer-offline"]);
       }
+      yield* Effect.try({
+        try: () => assertWorktreeNativeDeps(worktreeDir),
+        catch: (error) =>
+          new PipelineError({
+            stage: "install",
+            message: error instanceof Error ? error.message : String(error),
+          }),
+      });
+      yield* Effect.try({
+        try: () =>
+          NodeFS.writeFileSync(
+            NodePath.join(worktreeDir, RELEASE_WORKTREE_MARKER),
+            `${options.sourceSha}\n`,
+          ),
+        catch: (error) =>
+          new PipelineError({
+            stage: "worktree",
+            message: `Could not mark the build worktree ready: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          }),
+      });
 
-      if (job.action === "ota") {
-        const keyPath = resolveVariantUpdateKeyPath(job.variant);
-        const outPath = path.join(artifactsDir, `${shortSha}-${job.variant}.t3update`);
-        const packStdout = yield* runCommandCapture(
-          `pack-ota:${job.variant}`,
+      const executeInWorktree = Effect.gen(function* () {
+        const plannerStdout = yield* runCommandCapture(
+          "planner",
           "node",
           [
-            path.join(worktreeDir, "scripts", "pack-plus-update.ts"),
-            "--variant",
-            job.variant,
-            "--key",
-            keyPath,
-            "--output",
-            outPath,
-            "--json",
+            path.join(worktreeDir, "scripts", "personal-android-release.ts"),
+            "--source",
+            options.sourceSha,
+            "--receipts",
+            receiptsPath,
+            "--ledger",
+            ledgerDir,
+            "--measure-candidates",
+            "--repo-root",
+            worktreeDir,
+            ...(options.dryRun ? ["--dry-run"] : []),
           ],
-          { cwd: worktreeDir },
+          { cwd: worktreeDir, logPath: stageLog("planner") },
         );
-        const packed = yield* decodePackUpdateOutput(packStdout.trim()).pipe(
+        if (plannerStdout.trim().length === 0) {
+          return yield* new PipelineError({
+            stage: "planner",
+            message:
+              "Planner produced no JSON. The detached build worktree could not load the installed script dependencies.",
+          });
+        }
+
+        const parsedPlan = yield* decodePlannerOutput(plannerStdout.trim()).pipe(
           Effect.mapError(
             (error) =>
               new PipelineError({
-                stage: `pack-ota:${job.variant}`,
-                message: `Invalid pack-plus-update JSON: ${error instanceof Error ? error.message : String(error)}`,
-                logTail: packStdout.slice(-MAX_LOG_TAIL_CHARS),
+                stage: "planner",
+                message: `Invalid planner JSON output: ${error instanceof Error ? error.message : String(error)}`,
+                logTail: plannerStdout.slice(-MAX_LOG_TAIL_CHARS),
               }),
           ),
         );
-        const releaseRecord = {
-          sourceSha: job.sourceSha,
-          variant: job.variant,
-          package: job.package,
-          action: "ota" as const,
-          runtimeVersion: packed.runtimeVersion,
-          updateId: packed.updateId,
-          updateCertificate: packed.updateCertificate,
-          artifactPath: packed.output,
-          artifactSha256: packed.sha256,
-          sizeBytes: packed.sizeBytes,
-          recordedAt: DateTime.formatIso(yield* DateTime.now),
-        };
-        yield* fs.writeFileString(
-          path.join(releasesDir, `${job.sourceSha}-${job.variant}.json`),
-          `${yield* encodeJson(releaseRecord)}\n`,
-        );
-        yield* enqueueDeliveryItem(options.stateDir, {
-          jobId: job.jobId,
-          sourceSha: job.sourceSha,
-          variant: job.variant,
-          package: job.package,
-          kind: "ota",
-          artifactPath: packed.output,
-          artifactSha256: packed.sha256,
-          runtimeVersion: packed.runtimeVersion,
-          updateCertificate: packed.updateCertificate,
-          updateId: packed.updateId,
-        }).pipe(
-          Effect.mapError(
-            (error) =>
-              new PipelineError({ stage: `enqueue:${job.variant}`, message: error.message }),
-          ),
-        );
-        builtJobs.push(releaseRecord);
-        continue;
-      }
 
-      const floorVersionCode = readCommittedAndroidVersionFloor(appConfigSource, job.variant);
-      const allocation = yield* allocateAndroidVersionCode({
-        stateDir: options.stateDir,
-        packageName: job.package,
-        sourceSha: job.sourceSha,
-        ...(floorVersionCode !== undefined ? { floorVersionCode } : {}),
-      }).pipe(
-        Effect.mapError(
-          (error) =>
-            new PipelineError({ stage: `version-alloc:${job.variant}`, message: error.message }),
-        ),
-      );
-      const outApk = path.join(
-        artifactsDir,
-        `${shortSha}-${job.variant}-vc${allocation.versionCode}.apk`,
-      );
-      yield* runCommandCapture(
-        `build-apk:${job.variant}`,
-        "powershell",
-        [
-          "-NoProfile",
-          "-ExecutionPolicy",
-          "Bypass",
-          "-File",
-          path.join(worktreeDir, "apps", "mobile", "scripts", "build-android-plus.ps1"),
-          "-Variant",
-          job.variant,
-          "-VersionCode",
-          String(allocation.versionCode),
-          "-OutApk",
-          outApk,
-        ],
-        { cwd: worktreeDir },
-      );
-      const candidate = yield* measureCandidateProof({
-        repoRoot: worktreeDir,
-        variant: job.variant,
-      }).pipe(
-        Effect.mapError(
-          (error) =>
-            new PipelineError({ stage: `measure-apk:${job.variant}`, message: error.message }),
-        ),
-      );
-      const artifactSha256 = yield* sha256File(outApk);
-      const releaseRecord = {
-        sourceSha: job.sourceSha,
-        variant: job.variant,
-        package: job.package,
-        action: "apk" as const,
-        versionCode: allocation.versionCode,
-        runtimeVersion: candidate.runtime,
-        updateCertificate: candidate.updateCertificate,
-        artifactPath: outApk,
-        artifactSha256,
-        recordedAt: DateTime.formatIso(yield* DateTime.now),
-      };
-      yield* fs.writeFileString(
-        path.join(releasesDir, `${job.sourceSha}-${job.variant}.json`),
-        `${yield* encodeJson(releaseRecord)}\n`,
-      );
-      yield* enqueueDeliveryItem(options.stateDir, {
-        jobId: job.jobId,
-        sourceSha: job.sourceSha,
-        variant: job.variant,
-        package: job.package,
-        kind: "apk",
-        artifactPath: outApk,
-        artifactSha256,
-        runtimeVersion: candidate.runtime,
-        updateCertificate: candidate.updateCertificate,
-        versionCode: allocation.versionCode,
-      }).pipe(
-        Effect.mapError(
-          (error) => new PipelineError({ stage: `enqueue:${job.variant}`, message: error.message }),
-        ),
-      );
-      builtJobs.push(releaseRecord);
-    }
+        if ("kind" in parsedPlan) {
+          return {
+            status: "no-op" as const,
+            reason: parsedPlan.reason,
+            sourceSha: options.sourceSha,
+          };
+        }
 
-    const delivery = options.skipDelivery
-      ? { skipped: true }
-      : yield* Effect.gen(function* () {
-          const bridge = yield* makeMcpAndroidBridgeClient();
-          return yield* drainDeliveryQueue({
+        if (options.dryRun) {
+          return { status: "dry-run" as const, plan: parsedPlan.plan };
+        }
+
+        yield* fs.makeDirectory(artifactsDir, { recursive: true });
+        yield* fs.makeDirectory(releasesDir, { recursive: true });
+
+        const appConfigPath = path.join(worktreeDir, "apps", "mobile", "app.config.ts");
+        const appConfigSource = (yield* fs.exists(appConfigPath))
+          ? yield* fs.readFileString(appConfigPath)
+          : "";
+        const builtJobs: Array<Record<string, unknown>> = [];
+
+        for (const job of parsedPlan.plan.jobs) {
+          if (job.action === "skip") {
+            builtJobs.push({
+              jobId: job.jobId,
+              variant: job.variant,
+              action: "skip",
+              reason: job.reason,
+            });
+            continue;
+          }
+
+          if (job.action === "ota") {
+            const keyPath = resolveVariantUpdateKeyPath(job.variant);
+            const outPath = path.join(artifactsDir, `${shortSha}-${job.variant}.t3update`);
+            const packStdout = yield* runCommandCapture(
+              `pack-ota:${job.variant}`,
+              "node",
+              [
+                path.join(worktreeDir, "scripts", "pack-plus-update.ts"),
+                "--variant",
+                job.variant,
+                "--key",
+                keyPath,
+                "--output",
+                outPath,
+                "--json",
+              ],
+              { cwd: worktreeDir, logPath: stageLog(`pack-ota-${job.variant}`) },
+            );
+            const packed = yield* decodePackUpdateOutput(packStdout.trim()).pipe(
+              Effect.mapError(
+                (error) =>
+                  new PipelineError({
+                    stage: `pack-ota:${job.variant}`,
+                    message: `Invalid pack-plus-update JSON: ${error instanceof Error ? error.message : String(error)}`,
+                    logTail: packStdout.slice(-MAX_LOG_TAIL_CHARS),
+                  }),
+              ),
+            );
+            const releaseRecord = {
+              sourceSha: job.sourceSha,
+              variant: job.variant,
+              package: job.package,
+              action: "ota" as const,
+              runtimeVersion: packed.runtimeVersion,
+              updateId: packed.updateId,
+              updateCertificate: packed.updateCertificate,
+              artifactPath: packed.output,
+              artifactSha256: packed.sha256,
+              sizeBytes: packed.sizeBytes,
+              recordedAt: DateTime.formatIso(yield* DateTime.now),
+            };
+            yield* fs.writeFileString(
+              path.join(releasesDir, `${job.sourceSha}-${job.variant}.json`),
+              `${yield* encodeJson(releaseRecord)}\n`,
+            );
+            yield* enqueueDeliveryItem(options.stateDir, {
+              jobId: job.jobId,
+              sourceSha: job.sourceSha,
+              variant: job.variant,
+              package: job.package,
+              kind: "ota",
+              artifactPath: packed.output,
+              artifactSha256: packed.sha256,
+              runtimeVersion: packed.runtimeVersion,
+              updateCertificate: packed.updateCertificate,
+              updateId: packed.updateId,
+            }).pipe(
+              Effect.mapError(
+                (error) =>
+                  new PipelineError({ stage: `enqueue:${job.variant}`, message: error.message }),
+              ),
+            );
+            builtJobs.push(releaseRecord);
+            continue;
+          }
+
+          const floorVersionCode = readCommittedAndroidVersionFloor(appConfigSource, job.variant);
+          const allocation = yield* allocateAndroidVersionCode({
             stateDir: options.stateDir,
-            bridge,
-            ...(options.preferredClientId ? { preferredClientId: options.preferredClientId } : {}),
-          });
-        }).pipe(
-          Effect.catch((error) => Effect.succeed({ deviceConnected: false, error: error.message })),
-        );
-
-    return {
-      status: "completed" as const,
-      sourceSha: options.sourceSha,
-      jobs: builtJobs,
-      delivery,
-    };
-  });
-
-  return yield* executeInWorktree.pipe(
-    Effect.ensuring(
-      createdWorktree && !options.keepWorktree
-        ? runCommandCapture(
-            "cleanup-worktree",
-            "git",
-            ["worktree", "remove", "--force", worktreeDir],
+            packageName: job.package,
+            sourceSha: job.sourceSha,
+            ...(floorVersionCode !== undefined ? { floorVersionCode } : {}),
+          }).pipe(
+            Effect.mapError(
+              (error) =>
+                new PipelineError({
+                  stage: `version-alloc:${job.variant}`,
+                  message: error.message,
+                }),
+            ),
+          );
+          const outApk = path.join(
+            artifactsDir,
+            `${shortSha}-${job.variant}-vc${allocation.versionCode}.apk`,
+          );
+          yield* runCommandCapture(
+            `build-apk:${job.variant}`,
+            "powershell",
+            [
+              "-NoProfile",
+              "-ExecutionPolicy",
+              "Bypass",
+              "-File",
+              path.join(worktreeDir, "apps", "mobile", "scripts", "build-android-plus.ps1"),
+              "-Variant",
+              job.variant,
+              "-VersionCode",
+              String(allocation.versionCode),
+              "-OutApk",
+              outApk,
+            ],
             {
-              cwd: options.repoRoot,
+              cwd: worktreeDir,
+              logPath: stageLog(`build-apk-${job.variant}`),
+              env: { T3CODE_PLUS_CXX_DIR: NodePath.join(worktreeDir, ".c") },
             },
-          ).pipe(Effect.ignore)
-        : Effect.void,
+          );
+          const candidate = yield* measureCandidateProof({
+            repoRoot: worktreeDir,
+            variant: job.variant,
+          }).pipe(
+            Effect.mapError(
+              (error) =>
+                new PipelineError({ stage: `measure-apk:${job.variant}`, message: error.message }),
+            ),
+          );
+          const artifactSha256 = yield* sha256File(outApk);
+          const releaseRecord = {
+            sourceSha: job.sourceSha,
+            variant: job.variant,
+            package: job.package,
+            action: "apk" as const,
+            versionCode: allocation.versionCode,
+            runtimeVersion: candidate.runtime,
+            updateCertificate: candidate.updateCertificate,
+            artifactPath: outApk,
+            artifactSha256,
+            recordedAt: DateTime.formatIso(yield* DateTime.now),
+          };
+          yield* fs.writeFileString(
+            path.join(releasesDir, `${job.sourceSha}-${job.variant}.json`),
+            `${yield* encodeJson(releaseRecord)}\n`,
+          );
+          yield* enqueueDeliveryItem(options.stateDir, {
+            jobId: job.jobId,
+            sourceSha: job.sourceSha,
+            variant: job.variant,
+            package: job.package,
+            kind: "apk",
+            artifactPath: outApk,
+            artifactSha256,
+            runtimeVersion: candidate.runtime,
+            updateCertificate: candidate.updateCertificate,
+            versionCode: allocation.versionCode,
+          }).pipe(
+            Effect.mapError(
+              (error) =>
+                new PipelineError({ stage: `enqueue:${job.variant}`, message: error.message }),
+            ),
+          );
+          builtJobs.push(releaseRecord);
+        }
+
+        const delivery = options.skipDelivery
+          ? { skipped: true }
+          : yield* Effect.gen(function* () {
+              const bridge = yield* makeMcpAndroidBridgeClient();
+              return yield* drainDeliveryQueue({
+                stateDir: options.stateDir,
+                bridge,
+                ...(options.preferredClientId
+                  ? { preferredClientId: options.preferredClientId }
+                  : {}),
+              });
+            }).pipe(
+              Effect.catch((error) =>
+                Effect.succeed({ deviceConnected: false, error: error.message }),
+              ),
+            );
+
+        return {
+          status: "completed" as const,
+          sourceSha: options.sourceSha,
+          jobs: builtJobs,
+          delivery,
+        };
+      });
+
+      return yield* executeInWorktree.pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            writeBuildOutcome(options.stateDir, options.sourceSha, process.pid, 0);
+          }),
+        ),
+      );
+    }),
+    { timeoutMs: 60_000 },
+  ).pipe(
+    Effect.catchTags({
+      VersionAllocationError: (error) =>
+        Effect.fail(new PipelineError({ stage: "lock-busy", message: error.message })),
+    }),
+    Effect.ensuring(
+      Effect.sync(() => {
+        try {
+          if (createdWorktree && !options.keepWorktree) {
+            removeReleaseWorktree(options.repoRoot, worktreeDir);
+          }
+        } catch {
+          // EPERM while deleting the worktree must not turn a finished release into exit 1.
+        }
+      }).pipe(Effect.ignore),
     ),
   );
 });
@@ -785,6 +1176,7 @@ const command = Command.make(
       while (true) {
         const outcome = yield* Effect.result(runPipeline(pipelineOptions));
         if (outcome._tag === "Success") {
+          writeBuildOutcome(stateDir, sourceSha, process.pid, 0);
           yield* Console.log(yield* encodeJson(outcome.success));
           return;
         }
@@ -803,6 +1195,10 @@ const command = Command.make(
               stage: "unexpected",
               message: error instanceof Error ? error.message : String(error),
             };
+        if (dryRun || payload.stage === "lock-busy") {
+          yield* Console.error(yield* encodeJson({ status: "not-escalated", attempt, ...payload }));
+          return yield* error;
+        }
         const disposition = releaseFailureDisposition({
           attempt,
           stage: payload.stage,
@@ -812,6 +1208,7 @@ const command = Command.make(
           yield* Console.error(yield* encodeJson({ status: "retrying", attempt, ...payload }));
           continue;
         }
+        writeBuildOutcome(stateDir, sourceSha, process.pid, 1);
 
         const escalation = noEscalate
           ? { escalated: false, channel: "disabled" as const }

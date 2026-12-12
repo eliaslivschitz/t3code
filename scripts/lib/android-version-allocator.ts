@@ -1,9 +1,15 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Lock owner tokens are random bytes, not an Effect service.
+import * as NodeCrypto from "node:crypto";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- A reused pid is recognized from its command start time.
+import * as NodeChildProcess from "node:child_process";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Exclusive lockfile creation uses Node fs/promises open("wx").
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -47,25 +53,221 @@ export function isProcessAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
+  } catch {
+    // ESRCH is dead. EPERM is a process we cannot signal, so it is not our lock holder.
+    return false;
+  }
+}
+
+export function lockStampPredatesBoot(acquiredAtIso: string | undefined): boolean {
+  if (!acquiredAtIso) return false;
+  const stamp = Date.parse(acquiredAtIso);
+  if (Number.isNaN(stamp)) return false;
+  const bootMs = Date.now() - NodeOS.uptime() * 1000;
+  return stamp + 5_000 < bootMs;
+}
+
+const PROCESS_START_TTL_MS = 2_000;
+const processStartCache = new Map<number, { readonly at: number; readonly value: number }>();
+
+function processStartMs(pid: number): number | null {
+  const now = Date.now();
+  const cached = processStartCache.get(pid);
+  if (cached !== undefined && now - cached.at < PROCESS_START_TTL_MS) return cached.value;
+  let start: number | null = null;
+  if (HostProcess.Platform.defaultValue() === "win32") {
+    try {
+      const output = NodeChildProcess.execFileSync(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          `[DateTimeOffset](Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CreationDate.ToUniversalTime() | ForEach-Object { $_.ToUnixTimeMilliseconds() }`,
+        ],
+        { encoding: "utf8", timeout: 8_000, windowsHide: true },
+      );
+      const parsed = Number(output.trim());
+      // Number("") is 0. A missing CreationDate must not count as a real start time.
+      start = Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+    } catch {
+      start = null;
+    }
+  }
+  if (start === null) return null;
+  processStartCache.set(pid, { at: now, value: start });
+  return start;
+}
+
+export function processStartedAfter(pid: number, acquiredAtIso: string | undefined): boolean {
+  if (!acquiredAtIso) return false;
+  const stamp = Date.parse(acquiredAtIso);
+  if (Number.isNaN(stamp)) return false;
+  const start = processStartMs(pid);
+  if (start === null) return false;
+  // The holder is already running when it writes the lock. A pid whose process
+  // started later was reused, including across Fast Startup when uptime does not reset.
+  return start > stamp + 1_000;
+}
+
+async function renameReplacing(from: string, to: string): Promise<void> {
+  let last: unknown;
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    try {
+      await NodeFSP.rename(from, to);
+      return;
+    } catch (error) {
+      last = error;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES") throw error;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
+  throw last;
+}
+
+function parsedLock(
+  raw: string,
+): { readonly pid?: number; readonly acquiredAt?: string; readonly token?: string } | undefined {
+  try {
+    if (raw.trim().length === 0) return undefined;
+    const parsed = JSON.parse(raw) as { pid?: unknown; acquiredAt?: unknown; token?: unknown };
+    return {
+      ...(typeof parsed.pid === "number" ? { pid: parsed.pid } : {}),
+      ...(typeof parsed.acquiredAt === "string" ? { acquiredAt: parsed.acquiredAt } : {}),
+      ...(typeof parsed.token === "string" ? { token: parsed.token } : {}),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+function lockHolderIsLive(raw: string): boolean {
+  const parsed = parsedLock(raw);
+  if (parsed?.pid === undefined) return false;
+  if (!isProcessAlive(parsed.pid)) {
+    processStartCache.delete(parsed.pid);
+    return false;
+  }
+  return (
+    !lockStampPredatesBoot(parsed.acquiredAt) && !processStartedAfter(parsed.pid, parsed.acquiredAt)
+  );
+}
+
+const RECLAIM_GATE_MS = 20_000;
+
+async function acquireReclaimGate(lockPath: string): Promise<string | undefined> {
+  const gate = `${lockPath}.reclaim`;
+  const token = `${process.pid}.${NodeCrypto.randomBytes(8).toString("hex")}`;
+  const writeGate = async (): Promise<string | undefined> => {
+    let handle: NodeFSP.FileHandle | undefined;
+    try {
+      handle = await NodeFSP.open(gate, "wx");
+      await handle.writeFile(
+        JSON.stringify({ pid: process.pid, token, acquiredAt: new Date().toISOString() }),
+        "utf8",
+      );
+      return token;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      return undefined;
+    } finally {
+      await handle?.close();
+    }
+  };
+  const created = await writeGate();
+  if (created !== undefined) return created;
+  try {
+    const stat = await NodeFSP.stat(gate);
+    if (Date.now() - stat.mtimeMs <= RECLAIM_GATE_MS) return undefined;
+    await NodeFSP.rm(gate, { force: true });
+  } catch {
+    return undefined;
+  }
+  return writeGate();
+}
+
+async function releaseReclaimGate(lockPath: string, token: string): Promise<void> {
+  const gate = `${lockPath}.reclaim`;
+  try {
+    const raw = await NodeFSP.readFile(gate, "utf8");
+    if (parsedLock(raw)?.token !== token) return;
+    await NodeFSP.rm(gate, { force: true });
+  } catch {
+    // Another holder already replaced the gate.
+  }
+}
+
+async function putBackIfAbsent(side: string, lockPath: string): Promise<void> {
+  try {
+    await NodeFSP.link(side, lockPath);
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
+  await NodeFSP.rm(side, { force: true });
+}
+
+async function claimStaleLock(lockPath: string): Promise<boolean> {
+  const token = await acquireReclaimGate(lockPath);
+  if (token === undefined) return false;
+  const side = `${lockPath}.claimed.${process.pid}.${NodeCrypto.randomBytes(4).toString("hex")}`;
+  try {
+    let raw: string;
+    try {
+      raw = await NodeFSP.readFile(lockPath, "utf8");
+    } catch {
+      return false;
+    }
+    if (lockHolderIsLive(raw)) return false;
+    const parsed = parsedLock(raw);
+    if (parsed?.pid === undefined) {
+      const stat = await NodeFSP.stat(lockPath).catch(() => undefined);
+      if (!stat || Date.now() - stat.mtimeMs < 5_000) return false;
+    }
+    try {
+      await NodeFSP.rename(lockPath, side);
+    } catch {
+      return false;
+    }
+    const actual = await NodeFSP.readFile(side, "utf8").catch(() => undefined);
+    if (actual === undefined) return false;
+    if (actual !== raw || lockHolderIsLive(actual)) {
+      if (lockHolderIsLive(actual ?? "")) await putBackIfAbsent(side, lockPath);
+      else await NodeFSP.rm(side, { force: true });
+      return false;
+    }
+    await NodeFSP.rm(side, { force: true });
+    return true;
+  } finally {
+    await releaseReclaimGate(lockPath, token);
   }
 }
 
 async function reclaimDeadLock(lockPath: string): Promise<boolean> {
-  let pid: number | undefined;
+  let raw = "";
   try {
-    const parsed = JSON.parse(await NodeFSP.readFile(lockPath, "utf8")) as { pid?: unknown };
-    pid = typeof parsed.pid === "number" ? parsed.pid : undefined;
+    raw = await NodeFSP.readFile(lockPath, "utf8");
   } catch {
     return false;
   }
-  if (pid === undefined || isProcessAlive(pid)) return false;
+  if (lockHolderIsLive(raw)) return false;
+  const parsed = parsedLock(raw);
+  if (parsed?.pid === undefined) {
+    const stat = await NodeFSP.stat(lockPath).catch(() => undefined);
+    if (!stat || Date.now() - stat.mtimeMs < 5_000) return false;
+  }
+  return claimStaleLock(lockPath);
+}
+
+async function releaseOwnLock(lockPath: string, token: string): Promise<void> {
   try {
-    await NodeFSP.rm(lockPath, { force: true });
-    return true;
+    const parsed = JSON.parse(await NodeFSP.readFile(lockPath, "utf8")) as { token?: unknown };
+    if (parsed.token !== token) return;
+    const claimed = `${lockPath}.release.${token}`;
+    await renameReplacing(lockPath, claimed);
+    await NodeFSP.rm(claimed, { force: true });
   } catch {
-    return false;
+    // The lock was already reclaimed or replaced.
   }
 }
 
@@ -73,6 +275,18 @@ export function defaultAndroidReleaseStateDir(): string {
   const override = process.env.T3_ANDROID_RELEASE_STATE_DIR?.trim();
   if (override) return override;
   return `${NodeOS.homedir()}/.t3/android-release`;
+}
+
+export function runWithFileLock<A>(
+  lockPath: string,
+  body: () => Promise<A>,
+  timeoutMs = 8_000,
+): Promise<A> {
+  return Effect.runPromise(
+    withFileLock(lockPath, Effect.promise(body), { timeoutMs }).pipe(
+      Effect.provide(NodeServices.layer),
+    ),
+  );
 }
 
 export const withFileLock = <A, E, R>(
@@ -85,10 +299,12 @@ export const withFileLock = <A, E, R>(
   return Effect.gen(function* () {
     const startMs = yield* Clock.currentTimeMillis;
     const deadline = startMs + timeoutMs;
+    let heldToken = "";
     const acquire = Effect.gen(function* () {
       while (true) {
         const nowIso = DateTime.formatIso(yield* DateTime.now);
-        const lockBody = yield* encodeJson({ pid: process.pid, acquiredAt: nowIso }).pipe(
+        const token = `${process.pid}.${NodeCrypto.randomBytes(8).toString("hex")}`;
+        const lockBody = yield* encodeJson({ pid: process.pid, token, acquiredAt: nowIso }).pipe(
           Effect.mapError(
             (error) =>
               new VersionAllocationError({
@@ -98,24 +314,30 @@ export const withFileLock = <A, E, R>(
         );
         const acquired = yield* Effect.tryPromise({
           try: async () => {
+            let handle: NodeFSP.FileHandle | undefined;
             try {
-              const handle = await NodeFSP.open(lockPath, "wx");
+              handle = await NodeFSP.open(lockPath, "wx");
               await handle.writeFile(lockBody, "utf8");
-              await handle.close();
-              return true;
             } catch (error) {
               if ((error as NodeJS.ErrnoException | undefined)?.code === "EEXIST") {
                 return false;
               }
               throw error;
+            } finally {
+              await handle?.close();
             }
+            const current = await NodeFSP.readFile(lockPath, "utf8").catch(() => "");
+            return current.includes(token);
           },
           catch: (error) =>
             new VersionAllocationError({
               message: `Failed to acquire lock ${lockPath}: ${error instanceof Error ? error.message : String(error)}`,
             }),
         });
-        if (acquired) return;
+        if (acquired) {
+          heldToken = token;
+          return;
+        }
         const reclaimed = yield* Effect.promise(() => reclaimDeadLock(lockPath));
         if (reclaimed) continue;
         const nowMs = yield* Clock.currentTimeMillis;
@@ -130,7 +352,7 @@ export const withFileLock = <A, E, R>(
     yield* acquire;
     return yield* effect.pipe(
       Effect.ensuring(
-        Effect.promise(() => NodeFSP.rm(lockPath, { force: true })).pipe(Effect.ignore),
+        Effect.promise(() => releaseOwnLock(lockPath, heldToken)).pipe(Effect.ignore),
       ),
     );
   });
@@ -209,7 +431,9 @@ export const allocateAndroidVersionCode = Effect.fn("allocateAndroidVersionCode"
         const tempPath = `${storePath}.${process.pid}.${stamp}.tmp`;
         const encoded = yield* encodeJson(nextStore);
         yield* fs.writeFileString(tempPath, `${encoded}\n`);
-        yield* fs.rename(tempPath, storePath);
+        yield* fs
+          .rename(tempPath, storePath)
+          .pipe(Effect.tapError(() => fs.remove(tempPath).pipe(Effect.ignore)));
         return {
           packageName: input.packageName,
           sourceSha: input.sourceSha,
