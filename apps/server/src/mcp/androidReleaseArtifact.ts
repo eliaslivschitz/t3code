@@ -106,10 +106,7 @@ export const snapshot = async (root: string, directory: string, item: InboxItem)
       info.size > maxBytes
     )
       throw invalidArtifact("Invalid release artifact");
-    const path = NodePath.join(
-      directory,
-      NodeCrypto.randomUUID() + (item.kind === "apk" ? ".apk" : ".t3update"),
-    );
+    const path = NodePath.join(directory, NodeCrypto.randomUUID() + ".apk");
     const out = await NodeFSP.open(path, "wx", 0o600);
     let complete = false;
     try {

@@ -189,8 +189,9 @@ const command = Command.make(
     debounceMs: Flag.Int("debounce-ms").pipe(Flag.withDefault(2_000)),
     buildOnStart: Flag.Boolean("build-on-start").pipe(Flag.withDefault(false)),
     dryRun: Flag.Boolean("dry-run").pipe(Flag.withDefault(false)),
+    skipDelivery: Flag.Boolean("skip-delivery").pipe(Flag.withDefault(false)),
   },
-  ({ repoRoot, stateDir, worktreeRoot, pollMs, debounceMs, buildOnStart, dryRun }) =>
+  ({ repoRoot, stateDir, worktreeRoot, pollMs, debounceMs, buildOnStart, dryRun, skipDelivery }) =>
     Effect.gen(function* () {
       ignoreBrokenPipe(process.stdout);
       ignoreBrokenPipe(process.stderr);
@@ -209,7 +210,10 @@ const command = Command.make(
           const previousState = yield* readWatcherState(stateDir);
           const restart = watchRestartOptions(previousState, { debounceMs, buildOnStart });
 
-          const extraArgs = dryRun ? ["--dry-run"] : [];
+          const extraArgs = [
+            ...(dryRun ? ["--dry-run"] : []),
+            ...(skipDelivery ? ["--skip-delivery"] : []),
+          ];
 
           const logEvent = (event: WatcherEvent) => {
             appendWatcherLog(watcherLogPath, `${encodeJsonSync(event)}\n`);

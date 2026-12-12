@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 import { CommandId, MessageId, PhoneBridgeError, ThreadId } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -62,11 +63,6 @@ const installedApk = Schema.Struct({
   versionCode: Schema.optional(Schema.Int),
   installed: Schema.optional(Schema.Boolean),
 });
-const decodeInstalledApks = Schema.decodeEffect(
-  Schema.fromJsonString(
-    Schema.Struct({ plus: Schema.optional(installedApk), lite: Schema.optional(installedApk) }),
-  ),
-);
 export const fileStamp = (path: string) =>
   io(() =>
     NodeFSP.stat(path, { bigint: true })
@@ -148,14 +144,23 @@ export const layerWithConfig = (config: typeof settings.Type) =>
       yield* sql`CREATE TABLE IF NOT EXISTS android_release_reoffered(digest TEXT PRIMARY KEY, prior_job TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0)`;
       yield* sql`CREATE TABLE IF NOT EXISTS android_release_delay(target TEXT PRIMARY KEY,since INTEGER NOT NULL)`;
       yield* sql`CREATE TABLE IF NOT EXISTS android_release_alert_payload(id TEXT PRIMARY KEY,target TEXT NOT NULL,body TEXT NOT NULL)`;
+      yield* sql`CREATE TABLE IF NOT EXISTS android_release_floor(target TEXT PRIMARY KEY, version INTEGER, installed INTEGER NOT NULL)`;
       const missingThreads = new Set<string>();
+      const unconfiguredAlerts = new Set<string>();
+      const rejectedUntil = new Map<string, number>();
       const alert = Effect.fn("AndroidReleaseDelivery.alert")(
         function* (id: string, target: string, text: string) {
-          if (target !== config.ownerThread && target !== config.repairThread)
-            return yield* Effect.logWarning("Release alert target outside host configuration", {
-              id,
-              target,
-            });
+          if (target !== config.ownerThread && target !== config.repairThread) {
+            if (!unconfiguredAlerts.has(id)) {
+              unconfiguredAlerts.add(id);
+              yield* Effect.logWarning("Release alert target outside host configuration", {
+                id,
+                target,
+              });
+            }
+            return;
+          }
+          if ((rejectedUntil.get(id) ?? 0) > (yield* Clock.currentTimeMillis)) return;
 
           yield* sql`INSERT OR IGNORE INTO android_release_alert(id) VALUES (${id})`;
           const [row] = yield* sql<{
@@ -190,7 +195,10 @@ export const layerWithConfig = (config: typeof settings.Type) =>
             .pipe(
               Effect.tapError((e) =>
                 e._tag === "OrchestratorCommandPreviouslyRejectedError"
-                  ? sql`UPDATE android_release_alert SET attempt=attempt+1 WHERE id=${id}`
+                  ? Effect.gen(function* () {
+                      rejectedUntil.set(id, (yield* Clock.currentTimeMillis) + 300_000);
+                      yield* sql`UPDATE android_release_alert SET attempt=attempt+1 WHERE id=${id}`;
+                    })
                   : Effect.void,
               ),
             );
@@ -202,6 +210,7 @@ export const layerWithConfig = (config: typeof settings.Type) =>
               }),
             );
         },
+        Effect.timeout("30 seconds"),
         Effect.catchCause((cause) =>
           Effect.logWarning("Android release alert deferred", { cause }),
         ),
@@ -312,7 +321,8 @@ export const layerWithConfig = (config: typeof settings.Type) =>
             AND j.artifact_kind=${"apk"}
             AND NOT EXISTS(SELECT 1 FROM android_update_mailbox_jobs WHERE job_id=${intent.job})
             AND NOT EXISTS(SELECT 1 FROM android_release_reoffered WHERE digest=${intent.digest} AND prior_job=j.job_id)
-            AND j.state NOT IN ('failed','expired','revoked') AND j.revoked_at IS NULL ORDER BY j.created_at DESC LIMIT 1`;
+            AND j.state NOT IN ('failed','expired','revoked') AND j.revoked_at IS NULL
+            AND j.expires_at > ${DateTime.formatIso(yield* DateTime.now)} ORDER BY j.created_at DESC LIMIT 1`;
           if (adopted) {
             yield* sql`UPDATE android_release_intent SET job=${adopted.job_id} WHERE digest=${intent.digest}`;
             intent = { ...intent, job: adopted.job_id };
@@ -417,6 +427,11 @@ export const layerWithConfig = (config: typeof settings.Type) =>
       const readInbox = Effect.fn("AndroidReleaseDelivery.readInbox")(function* (path: string) {
         const stamp = yield* fileStamp(path);
         if (cachedInbox?.stamp === stamp) return cachedInbox.data;
+        if (!stamp) {
+          const data = { items: [] };
+          cachedInbox = { stamp, data };
+          return data;
+        }
         const data = yield* parse(decodeInbox, path).pipe(
           Effect.catch(() => parse(decodeInbox, path)),
         );
@@ -433,8 +448,32 @@ export const layerWithConfig = (config: typeof settings.Type) =>
           yield* sql`UPDATE android_release_intent SET job=NULL WHERE digest=${row.digest}`;
         }
       });
+      let legacyOtaChecked = false;
       const drain = Effect.fn("AndroidReleaseDelivery.drain")(
         function* () {
+          if (!legacyOtaChecked) {
+            const legacyInbox = yield* readInbox(
+              NodePath.join(config.releaseDir, "delivery-queue.json"),
+            );
+            const legacyDigests = new Set(
+              legacyInbox.items
+                .filter((item) => item.kind === "ota")
+                .map((item) => item.artifactSha256),
+            );
+            const jobs = yield* sql<{
+              job_id: string;
+              sha256: string;
+            }>`SELECT j.job_id, j.sha256 FROM android_update_mailbox_jobs j
+              JOIN android_update_mailbox_enrollments e ON j.enrollment_id=e.enrollment_id
+              WHERE e.client_id=${config.clientId} AND e.connect_proof_key_thumbprint=${config.connectProofKeyThumbprint}
+              AND j.artifact_kind='t3update' AND j.state IN ('queued','downloaded') AND j.revoked_at IS NULL`;
+            for (const job of jobs)
+              if (legacyDigests.has(job.sha256)) yield* mailbox.revokeJob(job.job_id);
+            legacyOtaChecked = true;
+            yield* Effect.logInfo("Revoked outstanding legacy OTA offers", {
+              count: jobs.filter((job) => legacyDigests.has(job.sha256)).length,
+            });
+          }
           yield* revokeStale();
           const heartbeat = NodePath.join(dir, "alert-consumer.json");
           const pending = yield* sql<{
@@ -449,7 +488,7 @@ export const layerWithConfig = (config: typeof settings.Type) =>
               target &&
               (yield* threads
                 .getThreadShell(ThreadId.make(target))
-                .pipe(Effect.orElseSucceed(() => null)))
+                .pipe(Effect.orElseSucceed(() => null)))?.archivedAt === null
             )
               targets.push(target);
           }
@@ -472,7 +511,34 @@ export const layerWithConfig = (config: typeof settings.Type) =>
           const stamp = cachedInbox!.stamp;
           const receipts = NodePath.join(config.releaseDir, "installed.json"),
             receiptStamp = yield* fileStamp(receipts);
-          const installed = receiptStamp ? yield* parse(decodeInstalledApks, receipts) : {};
+          if (receiptStamp) {
+            const parsed = yield* parse(decodeRecord, receipts).pipe(Effect.option);
+            if (Option.isSome(parsed)) {
+              for (const variant of ["plus", "lite"] as const) {
+                const value = yield* Schema.decodeUnknownEffect(installedApk)(
+                  parsed.value[variant],
+                ).pipe(Effect.option);
+                if (
+                  Option.isSome(value) &&
+                  value.value.versionCode !== undefined &&
+                  value.value.installed !== undefined
+                )
+                  yield* sql`INSERT OR REPLACE INTO android_release_floor(target,version,installed) VALUES(${variant},${value.value.versionCode ?? null},${value.value.installed ? 1 : 0})`;
+              }
+            }
+          }
+          const floors = yield* sql<{
+            target: string;
+            version: number | null;
+            installed: number;
+          }>`SELECT * FROM android_release_floor`;
+          const installed: Record<string, { installed: boolean; versionCode: number | undefined }> =
+            {};
+          for (const floor of floors)
+            installed[floor.target] = {
+              installed: Boolean(floor.installed),
+              versionCode: floor.version ?? undefined,
+            };
           if (!loggedOta && inbox.items.some((row) => row.kind === "ota")) {
             loggedOta = true;
             yield* Effect.logInfo("APK delivery ignores OTA inbox rows");

@@ -720,6 +720,98 @@ it.live(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.live("alerts the owner when the repair thread is unavailable", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const stateDir = yield* fs.makeTempDirectoryScoped();
+    const tempDir = yield* fs.makeTempDirectoryScoped();
+    const logPath = path.join(tempDir, "mcp-log.jsonl");
+    const helperScript = path.join(tempDir, "fake-acp-mcp.mjs");
+    yield* fs.writeFileString(
+      helperScript,
+      [
+        'import * as fs from "node:fs";',
+        'const toolName = process.argv[2] ?? "";',
+        'const args = process.argv[3] ?? "";',
+        `fs.appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({ toolName, args }) + "\\n");`,
+        "const parsed = JSON.parse(args);",
+        "process.stdout.write(JSON.stringify(parsed.threadId === 'repair-thread' ? { isError: true, content: [{ text: 'thread not found' }] } : { ok: true }));",
+      ].join("\n"),
+    );
+    const isWin = (yield* HostProcess.Platform) === "win32";
+    const nodeExecutable = yield* HostProcess.ExecutablePath;
+    const fakeCmd = path.join(tempDir, isWin ? "fake-acp-mcp.cmd" : "fake-acp-mcp.sh");
+    if (isWin) {
+      yield* fs.writeFileString(
+        fakeCmd,
+        `@echo off\r\n"${nodeExecutable}" "${helperScript}" %*\r\n`,
+      );
+    } else {
+      yield* fs.writeFileString(
+        fakeCmd,
+        `#!/bin/sh\nexec "${nodeExecutable}" "${helperScript}" "$@"\n`,
+      );
+      yield* Effect.promise(() =>
+        import("node:fs/promises").then((nodeFs) => nodeFs.chmod(fakeCmd, 0o755)),
+      );
+    }
+
+    const result = yield* escalateReleaseFailure({
+      stateDir,
+      payload: {
+        sourceSha: SHA_1,
+        stage: "build-apk:plus",
+        message: "gradlew exited with 1",
+      },
+      threadId: "owner-thread",
+      repairThreadId: "repair-thread",
+      notify: "repair",
+      mcpCallCommand: fakeCmd,
+    });
+
+    expect(result.channel).toBe("t3_thread_send");
+    const calls = (yield* fs.readFileString(logPath))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { toolName: string; args: string });
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.toolName).toBe("t3_thread_send");
+    const sent = JSON.parse(calls[1]?.args ?? "{}") as {
+      threadId?: string;
+      message?: string;
+    };
+    expect(sent.threadId).toBe("owner-thread");
+    expect(sent.message).toContain("gradlew exited with 1");
+    const folder = path.join(stateDir, "alerts");
+    yield* fs.makeDirectory(folder, { recursive: true });
+    const name = "111111111111-1-terminal-deadbeef.json";
+    const envelope = path.join(folder, name);
+    yield* fs.writeFileString(
+      envelope,
+      JSON.stringify({
+        id: "server:android-release-alert:build:" + name,
+        target: "repair-thread",
+        text: "Build failed",
+        createdAt: (yield* Clock.currentTimeMillis) - 120001,
+      }),
+    );
+    yield* retryUnacknowledgedAlerts({
+      stateDir,
+      observations: path.join(tempDir, "observations.json"),
+      owner: "owner-thread",
+      repair: "repair-thread",
+      mcpCallCommand: fakeCmd,
+    });
+    expect(yield* fs.exists(envelope)).toBe(false);
+    const retriedCalls = (yield* fs.readFileString(logPath))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { args: string });
+    expect(JSON.parse(retriedCalls[3]!.args).threadId).toBe("owner-thread");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it("rotates a PowerShell UTF-16 log and leaves a UTF-8 log in place", () => {
   const sep = HostProcess.Platform.defaultValue() === "win32" ? "\\" : "/";
   const base = process.env.TEMP || process.env.TMPDIR || "/tmp";

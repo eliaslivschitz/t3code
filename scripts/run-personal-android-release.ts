@@ -25,7 +25,12 @@ import {
   measureCandidateProof,
   type PersonalAndroidVariant,
 } from "./lib/android-candidate-proof.ts";
-import { callAcpMcpTool, enqueueDeliveryItem } from "./lib/android-delivery-queue.ts";
+import {
+  callAcpMcpTool,
+  enqueueDeliveryItem,
+  drainDeliveryQueue,
+  makeMcpAndroidBridgeClient,
+} from "./lib/android-delivery-queue.ts";
 import {
   allocateAndroidVersionCode,
   defaultAndroidReleaseStateDir,
@@ -1110,9 +1115,31 @@ export const retryUnacknowledgedAlerts = Effect.fn("retryUnacknowledgedAlerts")(
           clientRequestId: envelope.id,
         },
         options.mcpCallCommand,
-      ).pipe(Effect.option);
+      ).pipe(Effect.result);
+      let accepted = sent._tag === "Success";
       if (
-        Option.isSome(sent) ||
+        sent._tag === "Failure" &&
+        envelope.target === options.repair &&
+        options.owner &&
+        /thread.*(not found|missing|archived)|(?:not found|missing|archived).*thread/i.test(
+          String(sent.failure),
+        )
+      ) {
+        accepted = Option.isSome(
+          yield* callAcpMcpTool(
+            "t3_thread_send",
+            {
+              threadId: options.owner,
+              message: envelope.text,
+              mode: "queue",
+              clientRequestId: envelope.id,
+            },
+            options.mcpCallCommand,
+          ).pipe(Effect.option),
+        );
+      }
+      if (
+        accepted ||
         (options.webhook &&
           (yield* postAlertWebhook(
             options.webhook,
@@ -1287,7 +1314,7 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
     }
   }
 
-  if (options.threadId && notify === "repair" && !repairThreadId) {
+  if (options.threadId && notify === "repair") {
     const sent = yield* callAcpMcpTool(
       "t3_thread_send",
       {
@@ -1544,6 +1571,8 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
   readonly stateDir: string;
   readonly worktreeRoot: string;
   readonly dryRun: boolean;
+  readonly skipDelivery: boolean;
+  readonly preferredClientId?: string;
   readonly keepWorktree: boolean;
   readonly onStillRunning?: (message: string) => void;
 }) {
@@ -1928,11 +1957,29 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
           builtJobs.push(releaseRecord);
         }
 
+        const delivery = Option.isSome(observations)
+          ? { queued: true }
+          : options.skipDelivery
+            ? { skipped: true }
+            : yield* Effect.gen(function* () {
+                const bridge = yield* makeMcpAndroidBridgeClient();
+                return yield* drainDeliveryQueue({
+                  stateDir: options.stateDir,
+                  bridge,
+                  ...(options.preferredClientId
+                    ? { preferredClientId: options.preferredClientId }
+                    : {}),
+                });
+              }).pipe(
+                Effect.catch((error) =>
+                  Effect.succeed({ deviceConnected: false, error: error.message }),
+                ),
+              );
         return {
           status: "completed" as const,
           sourceSha: options.sourceSha,
           jobs: builtJobs,
-          delivery: { queued: true },
+          delivery,
         };
       });
 
@@ -2019,6 +2066,8 @@ const command = Command.make(
     stateDir: Flag.String("state-dir").pipe(Flag.withDefault(defaultAndroidReleaseStateDir())),
     worktreeRoot: Flag.String("worktree-root").pipe(Flag.withDefault(defaultWorktreeRoot())),
     dryRun: Flag.Boolean("dry-run").pipe(Flag.withDefault(false)),
+    skipDelivery: Flag.Boolean("skip-delivery").pipe(Flag.withDefault(false)),
+    clientId: Flag.String("client-id").pipe(Flag.optional),
     keepWorktree: Flag.Boolean("keep-worktree").pipe(Flag.withDefault(false)),
     escalateWebhook: Flag.String("escalate-webhook").pipe(Flag.optional),
     escalateThread: Flag.String("escalate-thread").pipe(
@@ -2032,6 +2081,8 @@ const command = Command.make(
     stateDir,
     worktreeRoot,
     dryRun,
+    skipDelivery,
+    clientId,
     keepWorktree,
     escalateWebhook,
     escalateThread,
@@ -2065,6 +2116,8 @@ const command = Command.make(
         stateDir,
         worktreeRoot,
         dryRun,
+        skipDelivery,
+        ...(Option.isSome(clientId) ? { preferredClientId: clientId.value } : {}),
         keepWorktree,
         ...(noEscalate
           ? {}

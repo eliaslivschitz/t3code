@@ -404,7 +404,17 @@ const encodeUnknownJson = Schema.encodeOption(Schema.fromJsonString(Schema.Unkno
 function encodeReceiptDetailJson(detail: Record<string, unknown> | undefined): string | null {
   if (detail === undefined) return null;
   const encoded = encodeUnknownJson(detail);
-  return Option.isSome(encoded) ? (encoded.value.length <= 8192 ? encoded.value : "{}") : null;
+  if (Option.isNone(encoded)) return null;
+  if (encoded.value.length <= 8192) return encoded.value;
+  const error = typeof detail.error === "string" ? detail.error.slice(0, 1000) : undefined;
+  const bounded = encodeUnknownJson({
+    error,
+    observedVersionCode:
+      typeof detail.observedVersionCode === "number" ? detail.observedVersionCode : undefined,
+    installedLocally:
+      typeof detail.installedLocally === "boolean" ? detail.installedLocally : undefined,
+  });
+  return Option.isSome(bounded) && bounded.value.length <= 8192 ? bounded.value : "{}";
 }
 
 const makeWithQuotas = Effect.fn("AndroidUpdateMailbox.makeWithQuotas")(function* (

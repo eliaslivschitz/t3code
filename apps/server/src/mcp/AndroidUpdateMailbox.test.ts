@@ -914,7 +914,19 @@ describe("AndroidUpdateMailbox", () => {
                   NodeFS.rmdirSync(stuckSnapshot);
                   const sql = yield* SqlClient.SqlClient;
                   const queueFile = NodePath.join(releaseDir, "delivery-queue.json");
+                  const legacy = yield* mailbox.enqueueUpdate({
+                    enrollmentId: cloudEnrolled.enrollmentId,
+                    localPath: artifactPath,
+                    artifactKind: "t3update",
+                    updateTarget: "lite",
+                  });
                   yield* worker.drain();
+                  expect(
+                    (yield* sql<{
+                      revoked_at: string | null;
+                    }>`SELECT revoked_at FROM android_update_mailbox_jobs WHERE job_id=${legacy.job.jobId}`)[0]
+                      ?.revoked_at,
+                  ).not.toBeNull();
                   expect(yield* sql`SELECT * FROM android_release_intent`).toHaveLength(0);
                   const apkPath = NodePath.join(artifacts, "receipt-fixture.apk");
                   NodeFS.writeFileSync(apkPath, "staged");
@@ -986,6 +998,18 @@ describe("AndroidUpdateMailbox", () => {
                     queueFile,
                     JSON.stringify({ version: 1, items: [missing, staged] }),
                   );
+                  yield* sql`UPDATE android_release_order SET seq=300 WHERE digest=${missing.artifactSha256}`;
+                  yield* worker.drain();
+                  expect(
+                    yield* sql`SELECT since FROM android_release_delay WHERE target='plus'`,
+                  ).toHaveLength(1);
+                  expect(
+                    (yield* sql<{
+                      digest: string;
+                    }>`SELECT digest FROM android_release_intent WHERE target='plus' AND winner=1`)[0]
+                      ?.digest,
+                  ).toBe(staged.artifactSha256);
+                  yield* sql`UPDATE android_release_order SET seq=100 WHERE digest=${missing.artifactSha256}`;
                   for (const terminal of ["failed", "expired"]) {
                     yield* sql`UPDATE android_update_mailbox_jobs SET state=${terminal} WHERE job_id=${apk.job.jobId}`;
                     yield* sql`UPDATE android_release_intent SET state='pending',job='unused-reservation' WHERE winner=1`;
@@ -1007,6 +1031,14 @@ describe("AndroidUpdateMailbox", () => {
                   yield* mailbox.recordReceiptForPrincipal(principal, apk.job.jobId, {
                     receiptId: "staged-test",
                     status: "notifications_disabled",
+                    detail: { error: "x".repeat(9000), observedVersionCode: 64 },
+                  });
+                  const [receipt] = yield* sql<{
+                    last_receipt_json: string;
+                  }>`SELECT last_receipt_json FROM android_update_mailbox_jobs WHERE job_id=${apk.job.jobId}`;
+                  expect(JSON.parse(receipt!.last_receipt_json)).toMatchObject({
+                    observedVersionCode: 64,
+                    error: "x".repeat(1000),
                   });
                   yield* worker.drain();
                   expect(
@@ -1056,6 +1088,13 @@ describe("AndroidUpdateMailbox", () => {
                   expect(
                     yield* sql`SELECT since FROM android_release_delay WHERE target='plus'`,
                   ).toHaveLength(0);
+                  NodeFS.writeFileSync(queueFile, JSON.stringify({ version: 1, items: [missing] }));
+                  yield* clock.setTime(stagedSince + 7_200_001);
+                  yield* worker.drain().pipe(Effect.provideService(Clock.Clock, clock));
+                  const [newDelay] = yield* sql<{
+                    since: number;
+                  }>`SELECT since FROM android_release_delay WHERE target='plus'`;
+                  expect(newDelay?.since).toBeGreaterThan(delay!.since);
                   // Crash image: the switch committed, the old mailbox job is live, and the replacement vanished.
                   yield* sql`UPDATE android_update_mailbox_jobs SET state='queued',revoked_at=NULL WHERE job_id=${apk.job.jobId}`;
                   yield* sql`UPDATE android_release_intent SET winner=0,state='superseded' WHERE target='plus'`;
