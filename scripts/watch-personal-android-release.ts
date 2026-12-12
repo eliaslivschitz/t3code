@@ -19,7 +19,7 @@ import { Command, Flag } from "effect/cli";
 import {
   attemptOutcomeIsFinalizing,
   hasFailureRecordSince,
-  killProcessTree,
+  confirmProcessStop,
   MainReleaseWatchController,
   readAttemptOutcome,
   readWatcherState,
@@ -260,10 +260,9 @@ const command = Command.make(
               recordBuildOutcome: (sha, pid, code, attempt) =>
                 writeBuildOutcome(stateDir, sha, pid, code, attempt?.startedAt, attempt?.attemptId),
               externalBuildMatch,
-              cancelExternal: async (pid, sha) => {
-                if (externalBuildMatch(pid, sha) !== "ours") return false;
-                await killProcessTree(pid);
-                return !isProcessAlive(pid);
+              cancelExternal: (pid, sha) => {
+                if (externalBuildMatch(pid, sha) !== "ours") return Promise.resolve(false);
+                return confirmProcessStop(pid);
               },
             },
             { ...restart, dryRun },

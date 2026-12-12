@@ -464,6 +464,35 @@ function waitForBoolean(promise: Promise<boolean>, timeoutMs: number): Promise<b
   });
 }
 
+export function confirmProcessStop(
+  pid: number,
+  options?: {
+    readonly kill?: (pid: number) => Promise<boolean>;
+    readonly exited?: Promise<boolean>;
+    readonly isAlive?: (pid: number) => boolean;
+  },
+): Promise<boolean | undefined> {
+  const kill = options?.kill ?? killProcessTree;
+  const isAlive = options?.isAlive ?? isProcessAlive;
+  return (async () => {
+    const killLanded = await waitForBoolean(kill(pid), CANCEL_WAIT_MS);
+    if (options?.exited !== undefined) {
+      await waitForBoolean(options.exited, CANCEL_WAIT_MS);
+    } else if (isAlive(pid)) {
+      await waitForBoolean(
+        new Promise<boolean>((resolve) => {
+          // @effect-diagnostics-next-line globalTimers:off -- An adopted pid has no exit event. One wait is the exit check.
+          setTimeout(() => resolve(!isAlive(pid)), CANCEL_WAIT_MS);
+        }),
+        CANCEL_WAIT_MS,
+      );
+    }
+    if (isAlive(pid)) return false;
+    if (killLanded) return true;
+    return undefined;
+  })();
+}
+
 export function killProcessTree(pid: number): Promise<boolean> {
   return new Promise((resolve) => {
     if (HostProcess.Platform.defaultValue() === "win32") {
@@ -558,17 +587,12 @@ export function spawnReleaseBuildProcess(options: {
   const cancel = async (): Promise<boolean | void> => {
     if (child.pid === undefined) return exited ? undefined : false;
     if (exited) return undefined;
-    const killLanded = await waitForBoolean(killProcessTree(child.pid), CANCEL_WAIT_MS);
-    await waitForBoolean(
-      done.then(
+    return confirmProcessStop(child.pid, {
+      exited: done.then(
         () => true,
         () => false,
       ),
-      CANCEL_WAIT_MS,
-    );
-    if (isProcessAlive(child.pid)) return false;
-    if (killLanded) return true;
-    return undefined;
+    });
   };
   return { sha: options.sha, attemptId, pid: child.pid, done, cancel };
 }
@@ -982,7 +1006,7 @@ export class MainReleaseWatchController {
                 const after = this.readDecision(held.sha, held.pid, heldAttempt);
                 if (after && (after.skipped || typeof after.exitCode === "number")) {
                   this.settleFromPublished(held.sha, after, heldAttempt);
-                } else {
+                } else if (killed === true) {
                   this.runner.onEvent?.({
                     type: "build_cancelled",
                     cancelledSha: held.sha,

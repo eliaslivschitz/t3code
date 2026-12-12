@@ -428,6 +428,69 @@ function releaseOwnedPath(worktreeDir: string): string {
   return `${worktreeDir}.owned`;
 }
 
+export type GitOpCommand = "add" | "remove" | "prune";
+
+export function gitOpSidecarPath(worktreeDir: string): string {
+  return `${worktreeDir}.git-op`;
+}
+
+function writeGitOpSidecar(
+  worktreeDir: string,
+  record: {
+    readonly command: GitOpCommand;
+    readonly startedAt: string;
+    readonly runnerPid: number;
+    readonly pid?: number;
+  },
+): void {
+  NodeFS.mkdirSync(NodePath.dirname(worktreeDir), { recursive: true });
+  NodeFS.writeFileSync(gitOpSidecarPath(worktreeDir), `${JSON.stringify(record)}\n`);
+}
+
+function clearGitOpSidecar(worktreeDir: string): void {
+  try {
+    NodeFS.rmSync(gitOpSidecarPath(worktreeDir), { force: true });
+  } catch {
+    // The next runner removes a sidecar whose pid has already exited.
+  }
+}
+
+export function liveGitOperation(worktreeDir: string): number | undefined {
+  let text: string;
+  try {
+    text = NodeFS.readFileSync(gitOpSidecarPath(worktreeDir), "utf8");
+  } catch {
+    return undefined;
+  }
+  let parsed: { pid?: unknown; runnerPid?: unknown; startedAt?: unknown };
+  try {
+    parsed = JSON.parse(text) as { pid?: unknown; runnerPid?: unknown; startedAt?: unknown };
+  } catch {
+    clearGitOpSidecar(worktreeDir);
+    return undefined;
+  }
+  const startedAt = typeof parsed.startedAt === "string" ? parsed.startedAt : undefined;
+  const childPid = typeof parsed.pid === "number" ? parsed.pid : undefined;
+  const runnerPid = typeof parsed.runnerPid === "number" ? parsed.runnerPid : undefined;
+  const tracked = childPid ?? runnerPid;
+  if (
+    tracked === undefined ||
+    !isProcessAlive(tracked) ||
+    (startedAt !== undefined && lockStampPredatesBoot(startedAt)) ||
+    (startedAt !== undefined && processStartedAfter(tracked, startedAt))
+  ) {
+    clearGitOpSidecar(worktreeDir);
+    return undefined;
+  }
+  return tracked;
+}
+
+export function refuseLiveGitOperation(worktreeDir: string): void {
+  if (liveGitOperation(worktreeDir) !== undefined) {
+    throw new Error(worktreePendingMessage(worktreeDir, "present"));
+  }
+}
+
 function rmReleaseTree(dir: string): void {
   NodeFS.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
@@ -442,18 +505,24 @@ async function runGitWorktree(
   name: string,
   logDir: string,
   timeoutMs: number,
+  worktreeDir?: string,
 ): Promise<{
   readonly code: number | null;
   readonly timedOut: boolean;
   readonly stdout: string;
   readonly exited: boolean;
 }> {
+  const command: GitOpCommand | undefined =
+    name === "add" || name === "remove" || name === "prune" ? name : undefined;
   return runLoggedCommand({
     command: "git",
     args,
     cwd: repoRoot,
     logPath: gitWorktreeLog(logDir, name),
     timeoutMs,
+    ...(worktreeDir !== undefined && command !== undefined
+      ? { gitOp: { worktreeDir, command } }
+      : {}),
   });
 }
 
@@ -638,6 +707,7 @@ export async function quarantineReleaseWorktree(
   worktreeDir: string,
   logDir?: string,
 ): Promise<ReleaseWorktreeCleanup> {
+  refuseLiveGitOperation(worktreeDir);
   const logs = releaseLogDir(worktreeDir, logDir);
   if (!NodeFS.existsSync(worktreeDir)) {
     const pruned = await runGitWorktree(
@@ -646,6 +716,7 @@ export async function quarantineReleaseWorktree(
       "prune",
       logs,
       GIT_WORKTREE_QUERY_TIMEOUT_MS,
+      worktreeDir,
     );
     return reusableAfterGit(
       repoRoot,
@@ -670,6 +741,7 @@ export async function quarantineReleaseWorktree(
       "remove",
       logs,
       GIT_WORKTREE_REMOVE_TIMEOUT_MS,
+      worktreeDir,
     );
     return reusableAfterGit(
       repoRoot,
@@ -689,6 +761,7 @@ export async function quarantineReleaseWorktree(
     "prune",
     logs,
     GIT_WORKTREE_QUERY_TIMEOUT_MS,
+    worktreeDir,
   );
   return reusableAfterGit(
     repoRoot,
@@ -783,8 +856,13 @@ export async function pruneOtherReleaseWorktrees(
       }
       continue;
     }
+    if (/^[0-9a-f]{10}\.git-op$/.test(name)) {
+      liveGitOperation(NodePath.join(worktreeRoot, name.slice(0, -".git-op".length)));
+      continue;
+    }
     if (!RELEASE_WORKTREE_NAME.test(name)) continue;
     if (NodePath.resolve(full) === keep) continue;
+    if (liveGitOperation(full) !== undefined) continue;
     const owned =
       NodeFS.existsSync(NodePath.join(full, ".git")) ||
       NodeFS.existsSync(NodePath.join(full, RELEASE_WORKTREE_MARKER)) ||
@@ -1072,6 +1150,9 @@ export function runLoggedCommand(input: {
   readonly logPath: string;
   readonly timeoutMs: number;
   readonly shell?: boolean;
+  readonly gitOp?: { readonly worktreeDir: string; readonly command: GitOpCommand };
+  readonly stopProcess?: (pid: number) => Promise<boolean>;
+  readonly timeoutGraceMs?: number;
 }): Promise<{
   readonly code: number | null;
   readonly signal: NodeJS.Signals | null;
@@ -1082,8 +1163,20 @@ export function runLoggedCommand(input: {
   readonly exited: boolean;
 }> {
   NodeFS.mkdirSync(NodePath.dirname(input.logPath), { recursive: true });
+  const gitOp = input.gitOp;
+  const gitOpStartedAt = gitOp ? DateTime.formatIso(DateTime.nowUnsafe()) : undefined;
+  if (gitOp && gitOpStartedAt !== undefined) {
+    writeGitOpSidecar(gitOp.worktreeDir, {
+      command: gitOp.command,
+      startedAt: gitOpStartedAt,
+      runnerPid: process.pid,
+    });
+  }
   return new Promise((resolve) => {
     let child: NodeChildProcess.ChildProcess;
+    const dropGitOp = () => {
+      if (gitOp) clearGitOpSidecar(gitOp.worktreeDir);
+    };
     try {
       child = NodeChildProcess.spawn(input.command, input.args, {
         ...(input.cwd ? { cwd: input.cwd } : {}),
@@ -1094,6 +1187,7 @@ export function runLoggedCommand(input: {
       });
     } catch (error) {
       const message = errorText(error);
+      dropGitOp();
       try {
         NodeFS.appendFileSync(input.logPath, message);
       } catch {
@@ -1109,6 +1203,14 @@ export function runLoggedCommand(input: {
         exited: true,
       });
       return;
+    }
+    if (gitOp && gitOpStartedAt !== undefined && child.pid !== undefined) {
+      writeGitOpSidecar(gitOp.worktreeDir, {
+        command: gitOp.command,
+        startedAt: gitOpStartedAt,
+        runnerPid: process.pid,
+        pid: child.pid,
+      });
     }
     let stdout = "";
     let timedOut = false;
@@ -1146,8 +1248,9 @@ export function runLoggedCommand(input: {
       if (graceTimer !== undefined) clearTimeout(graceTimer);
       takeStdout(Buffer.alloc(0), true);
       releasePipes();
+      const pid = child.pid;
+      if (gitOp && (pid === undefined || !isProcessAlive(pid))) dropGitOp();
       setImmediate(() => {
-        const pid = child.pid;
         resolve({
           code,
           signal,
@@ -1161,8 +1264,15 @@ export function runLoggedCommand(input: {
     };
     timer = setTimeout(() => {
       timedOut = true;
-      if (child.pid !== undefined) void killProcessTree(child.pid);
-      killTimer = setTimeout(() => finish(null, null), 15_000);
+      const stop = input.stopProcess ?? killProcessTree;
+      const graceMs = input.timeoutGraceMs ?? 15_000;
+      if (child.pid === undefined) {
+        finish(null, null);
+        return;
+      }
+      void stop(child.pid).finally(() => {
+        killTimer = setTimeout(() => finish(null, null), graceMs);
+      });
     }, input.timeoutMs);
     child.on("error", (error) => {
       const message = errorText(error);
@@ -1196,6 +1306,7 @@ const runCommandCapture = Effect.fn("runCommandCapture")(function* (
     readonly logPath?: string;
     readonly timeoutMs?: number;
     readonly shell?: boolean;
+    readonly gitOp?: { readonly worktreeDir: string; readonly command: GitOpCommand };
   },
 ) {
   const logPath = options?.logPath ?? NodePath.join(NodeOS.tmpdir(), `t3-android-${stage}.log`);
@@ -1208,6 +1319,7 @@ const runCommandCapture = Effect.fn("runCommandCapture")(function* (
         ...(options?.cwd ? { cwd: options.cwd } : {}),
         ...(options?.env ? { env: options.env } : {}),
         ...(options?.shell ? { shell: true } : {}),
+        ...(options?.gitOp ? { gitOp: options.gitOp } : {}),
         logPath,
         timeoutMs,
       }),
@@ -1326,6 +1438,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
           cwd: options.repoRoot,
           logPath: stageLog("worktree"),
           timeoutMs: GIT_WORKTREE_ADD_TIMEOUT_MS,
+          gitOp: { worktreeDir, command: "add" },
         },
       );
       const installArgs = [

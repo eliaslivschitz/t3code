@@ -41,6 +41,8 @@ import {
   isSkippedBuildOutcome,
   MAX_CONSECUTIVE_LOCK_SKIPS,
   MAX_EXTERNAL_BUILD_MS,
+  confirmProcessStop,
+  killProcessTree,
   MainReleaseWatchController,
   readBuildOutcome,
   writeSkippedBuildOutcome,
@@ -62,6 +64,8 @@ import {
   corepackCommand,
   deleteQuarantinedReleaseWorktree,
   escalateReleaseFailure,
+  gitOpSidecarPath,
+  refuseLiveGitOperation,
   PipelineError,
   pathsDeletedAfterLockRelease,
   pruneOtherReleaseWorktrees,
@@ -2936,3 +2940,84 @@ it.live("refuses a pnpm whose version does not match the packageManager pin", ()
     NodeFS.rmSync(root, { recursive: true, force: true });
   }).pipe(Effect.provide(NodeServices.layer)),
 );
+
+it("records a git child before spawn and keeps the path pending while that child is alive", async () => {
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-git-op-"));
+  const seen = NodePath.join(dir, "seen");
+  const sidecar = gitOpSidecarPath(seen);
+  const sawFile = await runLoggedCommand({
+    command: process.execPath,
+    args: ["-e", "process.exit(require('node:fs').existsSync(process.argv[1]) ? 0 : 2)", sidecar],
+    logPath: NodePath.join(dir, "seen.log"),
+    timeoutMs: 10_000,
+    gitOp: { worktreeDir: seen, command: "add" },
+  });
+  expect(sawFile.code).toBe(0);
+  expect(sawFile.exited).toBe(true);
+  expect(NodeFS.existsSync(sidecar)).toBe(false);
+
+  const held = NodePath.join(dir, "held");
+  let childPid: number | undefined;
+  try {
+    const result = await runLoggedCommand({
+      command: process.execPath,
+      args: ["-e", "setInterval(() => {}, 1e9)"],
+      logPath: NodePath.join(dir, "held.log"),
+      timeoutMs: 40,
+      timeoutGraceMs: 0,
+      stopProcess: async () => false,
+      gitOp: { worktreeDir: held, command: "remove" },
+    });
+    childPid = result.pid;
+    expect(result.timedOut).toBe(true);
+    expect(result.exited).toBe(false);
+    expect(childPid).toBeTypeOf("number");
+    const recorded = JSON.parse(NodeFS.readFileSync(gitOpSidecarPath(held), "utf8")) as {
+      pid?: number;
+    };
+    expect(recorded.pid).toBe(childPid);
+    expect(() => refuseLiveGitOperation(held)).toThrow(/still in use/);
+  } finally {
+    if (childPid !== undefined) await killProcessTree(childPid);
+    NodeFS.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("does not log build_cancelled when an adopted stop fails and the runner exits on its own", async () => {
+  const stillHeld = await confirmProcessStop(process.pid, {
+    kill: async () => false,
+    isAlive: () => true,
+    exited: Promise.resolve(false),
+  });
+  expect(stillHeld).toBe(false);
+  const selfExited = await confirmProcessStop(process.pid, {
+    kill: async () => false,
+    isAlive: () => false,
+    exited: Promise.resolve(true),
+  });
+  expect(selfExited).toBeUndefined();
+  const events: Array<WatcherEvent> = [];
+  const startedAt = 4_102_444_800_000;
+  const controller = new MainReleaseWatchController(
+    {
+      resolveMainSha: async () => SHA_2,
+      startBuild: () => {
+        throw new Error("should not start");
+      },
+      externalBuildMatch: () => "ours",
+      cancelExternal: () => Promise.resolve(selfExited),
+      readAttemptOutcome: () => undefined,
+      onEvent: (event) => {
+        events.push(event);
+      },
+    },
+    {
+      debounceMs: 0,
+      initialCompletedSha: SHA_1,
+      initialExternalBuild: { sha: SHA_1, pid: process.pid, startedAt },
+    },
+  );
+  await controller.initialize(0);
+  expect((await controller.tick(startedAt + 1_000)).action).toBe("cancelled_and_queued");
+  expect(events.some((event) => event.type === "build_cancelled")).toBe(false);
+});

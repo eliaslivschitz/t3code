@@ -42,13 +42,13 @@ git merge --no-edit <branch tip>
 git stash pop
 ```
 
-If the merge stops, do not `git stash pop`.
+If the merge stops, run `git merge --abort` and then `git stash pop`.
 
 `-BuildOnStart` does not override a parked SHA. Clear the parked state first (`lastAttemptedSha`, and `lastCompletedSha` when it was parked there by mistake), then start.
 
 A protocol-2 dry-run record (`skipped`, `exitCode: 1`) is written only when the runner runs with `--dry-run`. A `lock-busy` outcome has no `exitCode`. Recover a parked SHA while the watcher is stopped: clear that SHA from `lastAttemptedSha`, and from `lastCompletedSha` when it was parked there by mistake, then start. Do not delete `C:\t3rel` worktrees by hand.
 
-Optional preflight, before starting the watcher:
+Optional preflight, before starting the watcher. It runs a full checkout and install under `run.lock`, which takes minutes:
 
 ```powershell
 node scripts/run-personal-android-release.ts --dry-run --no-escalate
