@@ -1,3 +1,4 @@
+import { releaseAlertCommandId } from "./releaseAlertCommandId.ts";
 import {
   CommandId,
   type RunId,
@@ -3858,19 +3859,27 @@ const make = Effect.gen(function* () {
 
       const mode = input.mode ?? "auto";
       const key = yield* requestKey(input.clientRequestId);
-      const messageId = stableOperationMessageId({
-        scope,
-        requestKey: key,
-        operation: "thread-send",
-      });
-      const result = yield* threadManagement
-        .sendToThread({
-          projectId: target.thread.projectId,
-          commandId: stableCommandId({
+      const alertId =
+        mode === "queue" && !input.freshContext && !input.outputSchema
+          ? releaseAlertCommandId(key, input.threadId, input.message)
+          : undefined;
+      const messageId = alertId
+        ? MessageId.make(alertId)
+        : stableOperationMessageId({
             scope,
             requestKey: key,
             operation: "thread-send",
-          }),
+          });
+      const result = yield* threadManagement
+        .sendToThread({
+          projectId: target.thread.projectId,
+          commandId: alertId
+            ? CommandId.make(alertId)
+            : stableCommandId({
+                scope,
+                requestKey: key,
+                operation: "thread-send",
+              }),
           threadId: input.threadId,
           ...(parent === undefined ? {} : { senderThreadId: parent.thread.id }),
           // A linked environment's agent has no thread here; the link names it.

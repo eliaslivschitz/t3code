@@ -12,6 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import { releaseAlertCommandId } from "./releaseAlertCommandId.ts";
 import { ServerConfig } from "../config.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { AndroidUpdateMailbox as Mailbox } from "./AndroidUpdateMailbox.ts";
@@ -42,14 +43,6 @@ const disposition = Schema.Struct({
   target: Schema.NonEmptyString,
   text: Schema.NonEmptyString,
 });
-const floor = Schema.Struct({
-  sourceSha: Schema.optional(Schema.String),
-  artifactSha256: Schema.optional(Schema.String),
-  installed: Schema.Boolean,
-  runtime: Schema.String,
-  versionCode: Schema.optional(Schema.Int),
-});
-const floors = Schema.Struct({ plus: Schema.optional(floor), lite: Schema.optional(floor) });
 const receiptDetail = Schema.Struct({
   error: Schema.optional(Schema.String),
   observedVersionCode: Schema.optional(Schema.Int),
@@ -58,13 +51,40 @@ const receiptDetail = Schema.Struct({
 const decodeInboxItem = Schema.decodeEffect(Schema.fromJsonString(InboxItem));
 const decodeDisposition = Schema.decodeEffect(Schema.fromJsonString(disposition));
 const decodeSettings = Schema.decodeEffect(Schema.fromJsonString(settings));
-const decodeFloors = Schema.decodeEffect(Schema.fromJsonString(floors));
+
 const decodeReceiptDetail = Schema.decodeEffect(Schema.fromJsonString(receiptDetail));
 const io = <A>(f: () => Promise<A>) => Effect.tryPromise({ try: f, catch: deliveryError });
 const removeSnapshot = (path: string) =>
   io(() => NodeFSP.unlink(path)).pipe(
     Effect.catchCause((cause) => Effect.logWarning("Release snapshot cleanup failed", { cause })),
   );
+const installedApk = Schema.Struct({
+  versionCode: Schema.optional(Schema.Int),
+  installed: Schema.optional(Schema.Boolean),
+});
+const decodeInstalledApks = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({ plus: Schema.optional(installedApk), lite: Schema.optional(installedApk) }),
+  ),
+);
+export const fileStamp = (path: string) =>
+  io(() =>
+    NodeFSP.stat(path, { bigint: true })
+      .then((stat) => [stat.ino, stat.size, stat.mtimeNs].join(":"))
+      .catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return "";
+        throw error;
+      }),
+  );
+export const checkPublication = Effect.fn("AndroidReleaseDelivery.checkPublication")(function* (
+  path: string,
+  stamp: string,
+  receipts: string,
+  receiptStamp: string,
+) {
+  if ((yield* fileStamp(path)) !== stamp || (yield* fileStamp(receipts)) !== receiptStamp)
+    return yield* deliveryError("Release inbox or installed APK changed");
+});
 const readText = (path: string) => io(() => NodeFSP.readFile(path, "utf8"));
 const parse = <A, E>(decode: (s: string) => Effect.Effect<A, E>, path: string) =>
   readText(path).pipe(Effect.flatMap(decode));
@@ -84,46 +104,17 @@ interface Intent {
   winner: number;
 }
 
-export function selectWinner(
-  rows: readonly InboxItem[],
-  versions: ReadonlyMap<string, number>,
-  installed: typeof floor.Type | undefined,
-  history: ReadonlyMap<string, { state: string }>,
-  produced: ReadonlyMap<string, number> = new Map(),
-) {
-  let apkIndex = -1;
-  let highest = installed?.installed ? (installed.versionCode ?? 0) : 0;
-  for (const [index, row] of rows.entries()) {
+export function selectWinner(rows: readonly InboxItem[], versions: ReadonlyMap<string, number>) {
+  let winner: InboxItem | undefined;
+  let highest = 0;
+  for (const row of rows) {
     const version = versions.get(row.artifactSha256);
     if (row.kind === "apk" && version !== undefined && version >= highest) {
+      winner = row;
       highest = version;
-      apkIndex = index;
     }
   }
-  const apk = rows[apkIndex];
-  const apkState = apk && history.get(apk.artifactSha256)?.state;
-  const observed = apkState === "installed";
-  const seeded =
-    apk &&
-    installed?.installed &&
-    installed.versionCode === highest &&
-    installed.runtime === apk.runtimeVersion &&
-    installed.artifactSha256 === apk.artifactSha256 &&
-    apkState !== "offered" &&
-    apkState !== "staged";
-  if (apk && !observed && !seeded) return apk;
-  if (!apk && !installed?.installed) return undefined;
-  const runtime = apk?.runtimeVersion ?? installed?.runtime;
-  let newest: InboxItem | undefined;
-  for (const row of rows.slice(apkIndex + 1)) {
-    if (row.kind !== "ota" || row.runtimeVersion !== runtime) continue;
-    if (
-      !newest ||
-      (produced.get(row.artifactSha256) ?? 0) >= (produced.get(newest.artifactSha256) ?? 0)
-    )
-      newest = row;
-  }
-  return newest ?? apk;
+  return winner;
 }
 
 export class AndroidReleaseDelivery extends Context.Service<
@@ -153,12 +144,10 @@ export const layerWithConfig = (config: typeof settings.Type) =>
       yield* sql`CREATE UNIQUE INDEX IF NOT EXISTS android_release_winner ON android_release_intent(target) WHERE winner=1`;
       yield* sql`CREATE TABLE IF NOT EXISTS android_release_alert(id TEXT PRIMARY KEY,attempt INTEGER NOT NULL DEFAULT 0,acked INTEGER NOT NULL DEFAULT 0)`;
       yield* sql`CREATE TABLE IF NOT EXISTS android_release_observation(target TEXT PRIMARY KEY, proof TEXT NOT NULL)`;
-      yield* sql`CREATE TABLE IF NOT EXISTS android_release_apk_winner(target TEXT PRIMARY KEY,version INTEGER NOT NULL,digest TEXT NOT NULL)`;
       yield* sql`CREATE TABLE IF NOT EXISTS android_release_order(seq INTEGER PRIMARY KEY, target TEXT NOT NULL,digest TEXT UNIQUE NOT NULL)`;
-      yield* sql`CREATE TABLE IF NOT EXISTS android_release_baseline(target TEXT PRIMARY KEY, identity TEXT NOT NULL, version INTEGER NOT NULL, seq INTEGER NOT NULL)`;
       yield* sql`CREATE TABLE IF NOT EXISTS android_release_reoffered(digest TEXT PRIMARY KEY, prior_job TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0)`;
       yield* sql`CREATE TABLE IF NOT EXISTS android_release_delay(target TEXT PRIMARY KEY,since INTEGER NOT NULL)`;
-      yield* sql`CREATE TABLE IF NOT EXISTS android_release_producer_time(digest TEXT PRIMARY KEY, produced INTEGER NOT NULL)`;
+      yield* sql`CREATE TABLE IF NOT EXISTS android_release_alert_payload(id TEXT PRIMARY KEY,target TEXT NOT NULL,body TEXT NOT NULL)`;
       const missingThreads = new Set<string>();
       const alert = Effect.fn("AndroidReleaseDelivery.alert")(
         function* (id: string, target: string, text: string) {
@@ -167,14 +156,17 @@ export const layerWithConfig = (config: typeof settings.Type) =>
               id,
               target,
             });
+
           yield* sql`INSERT OR IGNORE INTO android_release_alert(id) VALUES (${id})`;
           const [row] = yield* sql<{
             acked: number;
             attempt: number;
           }>`SELECT * FROM android_release_alert WHERE id=${id}`;
           if (!row || row.acked) return;
+          yield* sql`INSERT OR IGNORE INTO android_release_alert_payload VALUES(${id},${target},${text})`;
           const threadId = ThreadId.make(target),
-            key = row.attempt ? id + ":attempt:" + row.attempt : id;
+            episode = row.attempt ? id + ":attempt:" + row.attempt : id,
+            key = releaseAlertCommandId(episode, target, text) ?? episode;
           const shell = yield* threads.getThreadShell(threadId);
           if (!shell) {
             if (!missingThreads.has(target))
@@ -203,7 +195,12 @@ export const layerWithConfig = (config: typeof settings.Type) =>
               ),
             );
           if (result.message.id === key && result.run.threadId === threadId)
-            yield* sql`UPDATE android_release_alert SET acked=1 WHERE id=${id}`;
+            yield* sql.withTransaction(
+              Effect.gen(function* () {
+                yield* sql`UPDATE android_release_alert SET acked=1 WHERE id=${id}`;
+                yield* sql`DELETE FROM android_release_alert_payload WHERE id=${id}`;
+              }),
+            );
         },
         Effect.catchCause((cause) =>
           Effect.logWarning("Android release alert deferred", { cause }),
@@ -244,7 +241,9 @@ export const layerWithConfig = (config: typeof settings.Type) =>
           ) {
             yield* Effect.gen(function* () {
               const envelope = yield* parse(decodeDisposition, NodePath.join(folder, entry.name));
-              const key = "server:android-release-alert:build:" + envelope.id;
+              const key = envelope.id.startsWith("server:android-release-alert:build:")
+                ? envelope.id
+                : "server:android-release-alert:build:" + envelope.id;
               yield* alert(key, envelope.target, envelope.text);
               const [ack] =
                 yield* sql`SELECT id FROM android_release_alert WHERE id=${key} AND acked=1`;
@@ -310,10 +309,10 @@ export const layerWithConfig = (config: typeof settings.Type) =>
             JOIN android_update_mailbox_enrollments e ON j.enrollment_id=e.enrollment_id
             WHERE e.client_id=${config.clientId} AND e.connect_proof_key_thumbprint=${config.connectProofKeyThumbprint}
             AND j.update_target=${item.variant} AND j.sha256=${intent.digest}
-            AND j.artifact_kind=${item.kind === "apk" ? "apk" : "t3update"}
+            AND j.artifact_kind=${"apk"}
             AND NOT EXISTS(SELECT 1 FROM android_update_mailbox_jobs WHERE job_id=${intent.job})
             AND NOT EXISTS(SELECT 1 FROM android_release_reoffered WHERE digest=${intent.digest} AND prior_job=j.job_id)
-            AND j.revoked_at IS NULL ORDER BY j.created_at DESC LIMIT 1`;
+            AND j.state NOT IN ('failed','expired','revoked') AND j.revoked_at IS NULL ORDER BY j.created_at DESC LIMIT 1`;
           if (adopted) {
             yield* sql`UPDATE android_release_intent SET job=${adopted.job_id} WHERE digest=${intent.digest}`;
             intent = { ...intent, job: adopted.job_id };
@@ -350,7 +349,9 @@ export const layerWithConfig = (config: typeof settings.Type) =>
           return;
         }
         const detail = job.last_receipt_json
-          ? yield* decodeReceiptDetail(job.last_receipt_json)
+          ? yield* decodeReceiptDetail(job.last_receipt_json).pipe(
+              Effect.orElseSucceed(() => ({}) as typeof receiptDetail.Type),
+            )
           : {};
         const installed =
           item.kind === "apk" &&
@@ -358,15 +359,8 @@ export const layerWithConfig = (config: typeof settings.Type) =>
             (job.state === "imported" &&
               detail.installedLocally &&
               detail.observedVersionCode === intent.version));
-        const imported =
-          item.kind === "ota" && (job.state === "imported" || job.state === "already_imported");
-        if (installed || imported)
-          yield* sql`DELETE FROM android_release_delay WHERE target=${item.variant}`;
-        if (imported) {
-          yield* sql`UPDATE android_release_intent SET state='imported' WHERE digest=${intent.digest}`;
-          return;
-        }
         if (installed) {
+          yield* sql`DELETE FROM android_release_delay WHERE target=${item.variant}`;
           if (intent.version == null) return yield* deliveryError("Missing verified APK version");
           const proof = yield* encode({
             variant: item.variant,
@@ -390,11 +384,19 @@ export const layerWithConfig = (config: typeof settings.Type) =>
         const ahead =
           (detail.observedVersionCode ?? 0) > (intent.version ?? Infinity) ||
           /must be newer than the installed version/i.test(detail.error ?? "");
+        if (ahead || job.state === "failed" || job.state === "revoked")
+          yield* sql`DELETE FROM android_release_delay WHERE target=${item.variant}`;
         if (ahead)
           yield* alert(
             "server:android-release-alert:ahead:" + item.package + ":" + intent.digest,
             config.ownerThread,
             "Delivery superseded because the phone has a newer APK",
+          );
+        if (!ahead && job.state === "failed")
+          yield* alert(
+            "server:android-release-alert:failed:" + item.package + ":" + intent.digest,
+            config.ownerThread,
+            detail.error ?? "Phone reported an APK delivery failure",
           );
         const state = ahead
           ? "superseded"
@@ -408,12 +410,12 @@ export const layerWithConfig = (config: typeof settings.Type) =>
                 : "offered";
         yield* sql`UPDATE android_release_intent SET since=CASE WHEN state!='staged' AND ${state}='staged' THEN ${yield* Clock.currentTimeMillis} ELSE since END,state=${state},reason=${detail.error ?? (job.state === "revoked" ? "offer revoked externally" : job.state)} WHERE digest=${intent.digest}`;
       });
+      let loggedOta = false;
       let cachedInbox:
         | { stamp: string; data: { readonly items: readonly InboxItem[] } }
         | undefined;
       const readInbox = Effect.fn("AndroidReleaseDelivery.readInbox")(function* (path: string) {
-        const stat = yield* io(() => NodeFSP.stat(path, { bigint: true }));
-        const stamp = [stat.ino, stat.size, stat.mtimeNs].join(":");
+        const stamp = yield* fileStamp(path);
         if (cachedInbox?.stamp === stamp) return cachedInbox.data;
         const data = yield* parse(decodeInbox, path).pipe(
           Effect.catch(() => parse(decodeInbox, path)),
@@ -421,15 +423,6 @@ export const layerWithConfig = (config: typeof settings.Type) =>
         cachedInbox = { stamp, data };
         return data;
       });
-      const readFloor = () =>
-        io(() =>
-          NodeFSP.readFile(NodePath.join(config.releaseDir, "installed.json"), "utf8").catch(
-            (error: NodeJS.ErrnoException) => {
-              if (error.code === "ENOENT") return "{}";
-              throw error;
-            },
-          ),
-        ).pipe(Effect.flatMap(decodeFloors));
       const revokeStale = Effect.fn("AndroidReleaseDelivery.revokeStale")(function* () {
         const stale = yield* sql<{
           job: string;
@@ -444,9 +437,25 @@ export const layerWithConfig = (config: typeof settings.Type) =>
         function* () {
           yield* revokeStale();
           const heartbeat = NodePath.join(dir, "alert-consumer.json");
+          const pending = yield* sql<{
+            id: string;
+            target: string;
+            body: string;
+          }>`SELECT p.* FROM android_release_alert_payload p LEFT JOIN android_release_alert a ON p.id=a.id WHERE COALESCE(a.acked,0)=0`;
+          for (const row of pending) yield* alert(row.id, row.target, row.body);
+          const targets: string[] = [];
+          for (const target of new Set([config.ownerThread, config.repairThread])) {
+            if (
+              target &&
+              (yield* threads
+                .getThreadShell(ThreadId.make(target))
+                .pipe(Effect.orElseSucceed(() => null)))
+            )
+              targets.push(target);
+          }
           const consumer = yield* encode({
             at: yield* Clock.currentTimeMillis,
-            targets: [config.ownerThread, ...(config.repairThread ? [config.repairThread] : [])],
+            targets,
           });
           yield* io(() => NodeFSP.writeFile(heartbeat + ".tmp", consumer, { mode: 0o600 }));
           yield* io(() => NodeFSP.rename(heartbeat + ".tmp", heartbeat));
@@ -460,11 +469,19 @@ export const layerWithConfig = (config: typeof settings.Type) =>
             yield* sql`UPDATE android_release_reoffered SET revoked=1 WHERE prior_job=${retry.prior_job}`;
           }
           const inbox = yield* readInbox(path);
-          const installed = yield* readFloor();
+          const stamp = cachedInbox!.stamp;
+          const receipts = NodePath.join(config.releaseDir, "installed.json"),
+            receiptStamp = yield* fileStamp(receipts);
+          const installed = receiptStamp ? yield* parse(decodeInstalledApks, receipts) : {};
+          if (!loggedOta && inbox.items.some((row) => row.kind === "ota")) {
+            loggedOta = true;
+            yield* Effect.logInfo("APK delivery ignores OTA inbox rows");
+          }
           const now = yield* Clock.currentTimeMillis;
+          let allVariantsCompleted = true;
           for (const variant of ["plus", "lite"] as const) {
             yield* Effect.gen(function* () {
-              const batch = inbox.items.filter((i) => i.variant === variant);
+              const batch = inbox.items.filter((i) => i.variant === variant && i.kind === "apk");
               const order = yield* sql.withTransaction(
                 Effect.gen(function* () {
                   for (const item of batch)
@@ -479,20 +496,6 @@ export const layerWithConfig = (config: typeof settings.Type) =>
               const rows = batch.sort(
                 (a, b) => seq.get(a.artifactSha256)! - seq.get(b.artifactSha256)!,
               );
-              const baseline = installed[variant];
-              if (baseline?.installed) {
-                const legacy = rows.find(
-                  (r) =>
-                    r.kind === "apk" &&
-                    r.sourceSha === baseline.sourceSha &&
-                    r.runtimeVersion === baseline.runtime,
-                );
-                const anchor =
-                  seq.get(baseline.artifactSha256 ?? legacy?.artifactSha256 ?? "") ??
-                  order.at(-1)?.seq ??
-                  0;
-                yield* sql`INSERT INTO android_release_baseline(target,identity,version,seq) VALUES(${variant},${baseline.artifactSha256 ?? baseline.sourceSha ?? baseline.runtime},${baseline.versionCode ?? 0},${anchor}) ON CONFLICT(target) DO UPDATE SET identity=excluded.identity,version=MAX(version,excluded.version),seq=MAX(seq,excluded.seq) WHERE excluded.version>version OR (excluded.version=0 AND identity!=excluded.identity)`;
-              }
               const [previous] =
                 yield* sql<Intent>`SELECT * FROM android_release_intent WHERE target=${variant} AND winner=1`;
               if (
@@ -504,10 +507,9 @@ export const layerWithConfig = (config: typeof settings.Type) =>
                 yield* sql<Intent>`SELECT * FROM android_release_intent WHERE target=${variant}`;
               const byDigest = new Map(known.map((i) => [i.digest, i]));
               const versions = new Map<string, number>();
-              let incompleteVerification = false;
+
               let verificationIssue: { item: InboxItem; reason: string; since: number } | undefined;
               for (const item of rows) {
-                if (item.kind !== "apk") continue;
                 const prior = byDigest.get(item.artifactSha256);
                 if (prior?.state === "invalid-signer") {
                   yield* alert(
@@ -536,7 +538,6 @@ export const layerWithConfig = (config: typeof settings.Type) =>
                   continue;
                 }
                 if ((retryAfter.get(item.artifactSha256) ?? 0) > now) {
-                  incompleteVerification = true;
                   verificationIssue = {
                     item,
                     since: prior?.since ?? now,
@@ -550,7 +551,7 @@ export const layerWithConfig = (config: typeof settings.Type) =>
                   retryAfter.set(item.artifactSha256, now + 900_000);
                   const invalid =
                     isDeliveryError(result.failure) && result.failure.invalid === true;
-                  incompleteVerification ||= !invalid;
+
                   const state = invalid ? "invalid-signer" : "pending";
                   yield* sql`INSERT INTO android_release_intent(digest,target,state,since,item,reason) VALUES(${item.artifactSha256},${variant},${state},${now},${yield* encode(item)},${reason}) ON CONFLICT(digest) DO UPDATE SET state=excluded.state,reason=excluded.reason`;
                   if (invalid)
@@ -566,157 +567,59 @@ export const layerWithConfig = (config: typeof settings.Type) =>
                   continue;
                 }
                 const version = result.success.version;
-                if (version === null) continue;
+
                 versions.set(item.artifactSha256, version);
                 yield* sql`INSERT INTO android_release_intent(digest,target,version,state,since,item) VALUES(${item.artifactSha256},${variant},${version},'pending',${now},${yield* encode(item)}) ON CONFLICT(digest) DO UPDATE SET version=excluded.version,reason=NULL`;
               }
-              if (verificationIssue) {
+              const item = selectWinner(rows, versions);
+              if (
+                verificationIssue &&
+                (!item ||
+                  seq.get(verificationIssue.item.artifactSha256)! > seq.get(item.artifactSha256)!)
+              ) {
                 yield* delayed(variant, verificationIssue.reason);
-                // A temporary verifier failure cannot establish that a known older build is the winner.
-                if (incompleteVerification || versions.size === 0) return;
+                return;
               }
-              const [floor] = yield* sql<{
-                seq: number;
-              }>`SELECT seq FROM android_release_baseline WHERE target=${variant}`;
-              const [delivered] = yield* sql<{
-                seq: number;
-              }>`SELECT MAX(o.seq) AS seq FROM android_release_order o JOIN android_release_intent i ON i.digest=o.digest WHERE i.target=${variant} AND i.state='imported'`;
-              const eligible: InboxItem[] = [];
-              const dates = yield* sql<{
-                digest: string;
-                produced: number;
-              }>`SELECT p.digest,p.produced FROM android_release_producer_time p JOIN android_release_order o ON o.digest=p.digest WHERE o.target=${variant}`;
-              const produced = new Map(dates.map((row) => [row.digest, row.produced]));
-              const [latestImport] = yield* sql<{
-                produced: number | null;
-              }>`SELECT MAX(p.produced) AS produced FROM android_release_producer_time p JOIN android_release_intent i ON i.digest=p.digest WHERE i.target=${variant} AND i.state='imported'`;
-              for (const row of rows) {
-                if (row.kind === "apk") {
-                  eligible.push(row);
-                  continue;
-                }
-                const position = seq.get(row.artifactSha256)!;
-                if (position <= (delivered?.seq ?? 0)) continue;
-                let reason =
-                  position <= (floor?.seq ?? 0) ? "OTA held at the installed APK floor" : undefined;
-                if (!reason && !produced.has(row.artifactSha256)) {
-                  const report = yield* parse(
-                    decodeRecord,
-                    NodePath.join(
-                      config.releaseDir,
-                      "releases",
-                      row.sourceSha + "-" + variant + ".json",
-                    ),
-                  ).pipe(Effect.option);
-                  const recorded =
-                    Option.isSome(report) && report.value.artifactSha256 === row.artifactSha256
-                      ? report.value.recordedAt
-                      : undefined;
-                  const time = typeof recorded === "string" ? Date.parse(recorded) : NaN;
-                  if (Number.isFinite(time)) {
-                    produced.set(row.artifactSha256, time);
-                    yield* sql`INSERT OR IGNORE INTO android_release_producer_time VALUES(${row.artifactSha256},${time})`;
-                  }
-                }
-                if (
-                  !reason &&
-                  delivered?.seq &&
-                  (latestImport?.produced == null ||
-                    (produced.get(row.artifactSha256) ?? -Infinity) <= latestImport.produced)
-                )
-                  reason = "OTA cannot be proven newer than the imported update";
-                if (!reason) {
-                  eligible.push(row);
-                  continue;
-                }
-                yield* sql`INSERT INTO android_release_intent(digest,target,state,since,item,reason) VALUES(${row.artifactSha256},${variant},'held',${now},${yield* encode(row)},${reason}) ON CONFLICT(digest) DO UPDATE SET reason=excluded.reason`;
-                yield* alert(
-                  "server:android-release-alert:floor:" + row.package + ":" + row.artifactSha256,
-                  config.ownerThread,
-                  reason,
-                );
+              const clearDelay = sql`DELETE FROM android_release_delay WHERE target=${variant}`;
+              if (!item) {
+                yield* clearDelay;
+                return;
               }
-              const legacyApk =
-                baseline?.installed &&
-                !baseline.versionCode &&
-                rows.find(
-                  (row) =>
-                    row.kind === "apk" &&
-                    row.runtimeVersion === baseline.runtime &&
-                    (baseline.artifactSha256
-                      ? row.artifactSha256 === baseline.artifactSha256
-                      : row.sourceSha === baseline.sourceSha) &&
-                    versions.has(row.artifactSha256),
-                );
-              const effectiveFloor = legacyApk
-                ? {
-                    ...baseline,
-                    artifactSha256: legacyApk.artifactSha256,
-                    versionCode: versions.get(legacyApk.artifactSha256)!,
-                  }
-                : baseline;
-              const item = selectWinner(eligible, versions, effectiveFloor, byDigest, produced);
+              const digest = item.artifactSha256,
+                highest = versions.get(digest)!;
               if (
+                (previous?.version && highest < previous.version) ||
+                (installed[variant]?.installed && highest <= (installed[variant]?.versionCode ?? 0))
+              ) {
+                yield* clearDelay;
+                return;
+              }
+              if (
+                previous?.digest !== digest &&
                 previous &&
-                item?.kind !== "apk" &&
-                !["installed", "imported", "superseded", "failed"].includes(
+                ["installed", "failed", "superseded", "held"].includes(
                   byDigest.get(previous.digest)?.state ?? previous.state,
-                ) &&
-                !rows.some((r) => r.artifactSha256 === previous.digest) &&
-                !(
-                  item?.kind === "ota" &&
-                  (yield* decodeInboxItem(previous.item)).sourceSha === item.sourceSha
                 )
-              ) {
-                yield* sql`UPDATE android_release_intent SET reason='Previous winner disappeared from inbox' WHERE digest=${previous.digest}`;
-                yield* alert(
-                  "server:android-release-alert:held:" +
-                    (yield* decodeInboxItem(previous.item)).package +
-                    ":" +
-                    previous.digest,
-                  config.ownerThread,
-                  "Previous undelivered winner disappeared from the release inbox",
-                );
-                return;
-              }
-              if (!item) return;
-              const digest = item.artifactSha256;
-              const highest = versions.get(digest) ?? installed[variant]?.versionCode ?? 0;
-              const [apkFloor] = yield* sql<{
-                version: number;
-                digest: string;
-              }>`SELECT version,digest FROM android_release_apk_winner WHERE target=${variant}`;
-              if (
-                apkFloor &&
-                (item.kind === "apk"
-                  ? highest < apkFloor.version
-                  : seq.get(digest)! <= (seq.get(apkFloor.digest) ?? Infinity))
-              ) {
-                yield* alert(
-                  "server:android-release-alert:floor:" + item.package + ":" + digest,
-                  config.ownerThread,
-                  "Release held behind verified APK winner",
-                );
-                return;
-              }
+              )
+                yield* clearDelay;
               if (previous?.digest !== digest) {
-                if (item.kind === "apk" && previous?.version && previous.version > highest) return;
                 yield* sql.withTransaction(
                   Effect.gen(function* () {
-                    yield* sql`INSERT OR IGNORE INTO android_release_intent(digest,target,version,state,since,item) VALUES(${digest},${variant},${item.kind === "apk" ? highest : null},'pending',${now},${yield* encode(item)})`;
+                    yield* sql`INSERT OR IGNORE INTO android_release_intent(digest,target,version,state,since,item) VALUES(${digest},${variant},${highest},'pending',${now},${yield* encode(item)})`;
                     yield* sql`UPDATE android_release_intent SET winner=0,state=CASE WHEN state IN ('installed','imported') THEN state ELSE 'superseded' END WHERE target=${variant} AND winner=1`;
                     yield* sql`UPDATE android_release_intent SET winner=1 WHERE digest=${digest}`;
-                    if (item.kind === "apk")
-                      yield* sql`INSERT OR REPLACE INTO android_release_apk_winner(target,version,digest) VALUES(${variant},${highest},${digest})`;
-                    if (item.kind === "apk")
-                      yield* sql`UPDATE android_release_intent SET state='superseded' WHERE target=${variant} AND winner=0 AND state='pending' AND version<=${highest}`;
+
+                    yield* sql`UPDATE android_release_intent SET state='superseded' WHERE target=${variant} AND winner=0 AND state='pending' AND version<=${highest}`;
                   }),
                 );
               }
               yield* revokeStale();
               const [winner] =
                 yield* sql<Intent>`SELECT * FROM android_release_intent WHERE winner=1 AND target=${variant}`;
-              if (!winner || ["installed", "imported", "superseded"].includes(winner.state)) return;
+              if (!winner || ["installed", "superseded", "failed"].includes(winner.state)) {
+                yield* clearDelay;
+                return;
+              }
               if (
                 winner.state === "staged" &&
                 winner.job &&
@@ -745,18 +648,14 @@ export const layerWithConfig = (config: typeof settings.Type) =>
                   yield* sql`UPDATE android_release_intent SET job=${jobId} WHERE digest=${digest}`;
                   const offered = yield* mailbox.enqueueUpdate({
                     localPath: checked.path,
-                    artifactKind: item.kind === "apk" ? "apk" : "t3update",
+                    artifactKind: "apk",
                     updateTarget: variant,
                     clientId: config.clientId,
                     releaseOffer: {
                       jobId,
                       beforePublish: Effect.fn("AndroidReleaseDelivery.beforePublish")(
                         function* (actualId: string) {
-                          if (
-                            (yield* readInbox(path)) !== inbox ||
-                            (yield* encode(yield* readFloor())) !== (yield* encode(installed))
-                          )
-                            return yield* deliveryError("Release inbox or installed floor changed");
+                          yield* checkPublication(path, stamp, receipts, receiptStamp);
                           yield* sql`UPDATE android_release_intent SET job=${actualId} WHERE digest=${digest} AND winner=1`;
                         },
                         Effect.mapError(
@@ -783,6 +682,7 @@ export const layerWithConfig = (config: typeof settings.Type) =>
                 );
               }
               if (winner.state === "held") {
+                yield* clearDelay;
                 yield* alert(
                   "server:android-release-alert:held:" + item.package + ":" + digest,
                   config.ownerThread,
@@ -791,7 +691,12 @@ export const layerWithConfig = (config: typeof settings.Type) =>
                 return;
               }
               yield* delayed(variant, winner.reason ?? winner.state);
-            }).pipe(Effect.catch((e) => Effect.logWarning(String(e))));
+            }).pipe(
+              Effect.catchCause((cause) => {
+                allVariantsCompleted = false;
+                return delayed(variant, String(cause));
+              }),
+            );
           }
           const observations = yield* sql<{
             target: string;
@@ -807,8 +712,10 @@ export const layerWithConfig = (config: typeof settings.Type) =>
               yield* io(() => NodeFSP.rename(path + ".tmp", path));
             }
           }
+          if (allVariantsCompleted)
+            yield* sql`DELETE FROM android_release_delay WHERE target='release inbox'`;
         },
-        Effect.tap(() => sql`DELETE FROM android_release_delay WHERE target='release inbox'`),
+
         Effect.catchCause((cause) =>
           delayed("release inbox", String(cause)).pipe(
             Effect.andThen(Effect.logWarning("Release drain deferred", { cause })),

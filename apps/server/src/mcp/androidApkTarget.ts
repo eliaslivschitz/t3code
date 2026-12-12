@@ -100,8 +100,12 @@ const apkError = (message: string) => new PhoneBridgeError({ code: "bridge_error
 export const readAndroidApkManifest = Effect.fn("androidApkTarget.readManifest")(function* (
   apkPath: string,
 ) {
-  const archive = yield* openZipArchive(apkPath, () =>
-    apkError("Could not read the APK. Pass a valid T3Code+ or T3 Lite APK."),
+  const archive = yield* openZipArchive(apkPath, (_detail, cause) =>
+    apkError(
+      cause instanceof Error && "code" in cause && /^E[A-Z]+$/.test(String(cause.code))
+        ? "Could not read the APK."
+        : "Could not read the APK. Invalid APK archive. Pass a valid T3Code+ or T3 Lite APK.",
+    ),
   );
   let manifest: Uint8Array | undefined;
   for (;;) {

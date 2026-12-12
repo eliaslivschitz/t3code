@@ -383,12 +383,28 @@ function isTerminalMailboxJobState(state: AndroidUpdateJobState): boolean {
   return !AndroidUpdateMailboxRepository.isNonTerminalMailboxJobState(state);
 }
 
+const checkReleasePublication = (offer: EnqueueAndroidUpdateInput["releaseOffer"], jobId: string) =>
+  offer?.beforePublish
+    ? offer.beforePublish(jobId).pipe(
+        Effect.timeoutOrElse({
+          duration: "1 second",
+          orElse: () =>
+            Effect.fail(
+              new PhoneBridgeError({
+                code: "bridge_error",
+                message: "Release publication check timed out",
+              }),
+            ),
+        }),
+      )
+    : Effect.void;
+
 const encodeUnknownJson = Schema.encodeOption(Schema.fromJsonString(Schema.Unknown));
 
 function encodeReceiptDetailJson(detail: Record<string, unknown> | undefined): string | null {
   if (detail === undefined) return null;
   const encoded = encodeUnknownJson(detail);
-  return Option.isSome(encoded) ? encoded.value.slice(0, 8_192) : null;
+  return Option.isSome(encoded) ? (encoded.value.length <= 8192 ? encoded.value : "{}") : null;
 }
 
 const makeWithQuotas = Effect.fn("AndroidUpdateMailbox.makeWithQuotas")(function* (
@@ -971,8 +987,7 @@ const makeWithQuotas = Effect.fn("AndroidUpdateMailbox.makeWithQuotas")(function
           .pipe(Effect.mapError(mapRepoError));
         if (Option.isSome(existingSame)) {
           safeUnlinkSync(staged.tmpPath);
-          if (input.releaseOffer?.beforePublish)
-            yield* input.releaseOffer.beforePublish(existingSame.value.jobId);
+          yield* checkReleasePublication(input.releaseOffer, existingSame.value.jobId);
           return { job: toJobSummary(existingSame.value), deduplicated: true };
         }
 
@@ -1036,10 +1051,9 @@ const makeWithQuotas = Effect.fn("AndroidUpdateMailbox.makeWithQuotas")(function
           revokedAt: null,
         };
 
-        if (input.releaseOffer?.beforePublish)
-          yield* input.releaseOffer
-            .beforePublish(jobId)
-            .pipe(Effect.onError(() => Effect.sync(() => safeUnlinkSync(staged.finalPath))));
+        yield* checkReleasePublication(input.releaseOffer, jobId).pipe(
+          Effect.onError(() => Effect.sync(() => safeUnlinkSync(staged.finalPath))),
+        );
         yield* repo.insertJob(jobRow).pipe(
           Effect.tapError(() => Effect.sync(() => safeUnlinkSync(staged.finalPath))),
           Effect.mapError(mapRepoError),

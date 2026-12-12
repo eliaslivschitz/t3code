@@ -9,6 +9,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
+import * as ConfigProvider from "effect/ConfigProvider";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -85,6 +87,7 @@ import {
   releaseFailureDisposition,
   mergeReleaseObservations,
   syncReleaseObservations,
+  retryUnacknowledgedAlerts,
 } from "./run-personal-android-release.ts";
 
 function thrownMessage(cause: unknown): string {
@@ -496,6 +499,54 @@ it.effect("escalates failures via webhook and always persists a local failure re
       stage: "build-apk:plus",
     });
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "falls back for an unresolved heartbeat target and replays overdue envelopes with their episode ID",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem,
+        path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped(),
+        observations = path.join(dir, "observations.json"),
+        status = path.join(dir, "alert-consumer.json");
+      const now = yield* Clock.currentTimeMillis;
+      const ids: string[] = [];
+      const opts = {
+        stateDir: dir,
+        threadId: "intake",
+        owner: "intake",
+        observations,
+        webhookUrl: "https://example.invalid",
+        webhook: "https://example.invalid",
+        mcpCallCommand: path.join(dir, "absent-tool"),
+        payload: { sourceSha: SHA_1, stage: "test", message: "failed" },
+        fetchImpl: (async (_url, init) => {
+          ids.push(new Headers(init?.headers).get("Idempotency-Key")!);
+          return new Response(null, { status: 204 });
+        }) as typeof fetch,
+      };
+      const send = escalateReleaseFailure(opts).pipe(
+        Effect.provide(
+          ConfigProvider.layer(
+            ConfigProvider.fromEnv({ env: { T3_ANDROID_RELEASE_OBSERVATIONS: observations } }),
+          ),
+        ),
+      );
+      yield* fs.writeFileString(status, JSON.stringify({ at: now, targets: [] }));
+      expect((yield* send).channel).toBe("webhook");
+      yield* fs.writeFileString(status, JSON.stringify({ at: now, targets: ["intake"] }));
+      const queued = yield* send;
+      expect(queued.channel).toBe("outbox");
+      const envelope = path.join(dir, "alerts", path.basename(queued.recordPath));
+      const pending = JSON.parse(yield* fs.readFileString(envelope));
+      yield* retryUnacknowledgedAlerts(opts);
+      expect(ids).toHaveLength(1);
+      yield* fs.writeFileString(envelope, JSON.stringify({ ...pending, createdAt: now - 120001 }));
+      yield* retryUnacknowledgedAlerts(opts);
+      expect(ids[1]).toBe(pending.id);
+      expect(yield* fs.exists(envelope)).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect("records the triggering attempt on a watcher failure", () =>

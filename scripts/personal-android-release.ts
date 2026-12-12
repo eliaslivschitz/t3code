@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Config from "effect/Config";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -442,15 +443,20 @@ export const approvalFromGit = Effect.fn("approvalFromGit")(function* (
         ? plusPaths
         : yield* changedPaths(liteFrom, sourceSha, options?.repoRoot);
   const repoRoot = options?.repoRoot ?? process.cwd();
+  const apkOnly = Boolean(
+    yield* Config.String("T3_ANDROID_RELEASE_OBSERVATIONS").pipe(Config.withDefault("")),
+  );
   const plusCandidate =
     receipts.candidates?.plus ??
-    (options?.measureCandidates &&
+    (!apkOnly &&
+    options?.measureCandidates &&
     needsCandidateMeasurement(receipts.plus, plusPaths, "plus", receipts.candidates?.plus)
       ? yield* measureCandidateProof({ repoRoot, variant: "plus" })
       : undefined);
   const liteCandidate =
     receipts.candidates?.lite ??
-    (options?.measureCandidates &&
+    (!apkOnly &&
+    options?.measureCandidates &&
     needsCandidateMeasurement(receipts.lite, litePaths, "lite", receipts.candidates?.lite)
       ? yield* measureCandidateProof({ repoRoot, variant: "lite" })
       : undefined);
@@ -472,8 +478,11 @@ export const approvalFromGit = Effect.fn("approvalFromGit")(function* (
     approval: {
       approvalId: `collected:${sourceSha}`,
       sourceSha,
-      plus: collected.plus,
-      lite: collected.lite,
+      plus: apkOnly && !("scope" in collected.plus) ? { nativeChanged: true } : collected.plus,
+      lite:
+        apkOnly && collected.lite.scope === "shared"
+          ? { scope: "shared", evidence: { nativeChanged: true } }
+          : collected.lite,
     } satisfies Approval,
   };
 });

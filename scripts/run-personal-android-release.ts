@@ -1033,6 +1033,105 @@ function repairRequestText(
   ].join("\n");
 }
 
+const decodeQueuedAlert = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      id: Schema.String,
+      target: Schema.String,
+      text: Schema.String,
+      createdAt: Schema.Number,
+    }),
+  ),
+);
+const postAlertWebhook = Effect.fn("postAlertWebhook")(function* (
+  url: string,
+  episodeId: string,
+  body: string,
+  doFetch: typeof fetch,
+) {
+  const response = yield* Effect.tryPromise({
+    try: () =>
+      doFetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json", "Idempotency-Key": episodeId },
+        body,
+        signal: AbortSignal.timeout(15_000),
+      }),
+    catch: (error) => new PipelineError({ stage: "escalation", message: String(error) }),
+  }).pipe(Effect.option);
+  return Option.isSome(response) && response.value.ok;
+});
+
+export const retryUnacknowledgedAlerts = Effect.fn("retryUnacknowledgedAlerts")(
+  function* (options: {
+    stateDir: string;
+    observations: string;
+    owner: string;
+    repair?: string | undefined;
+    webhook?: string | undefined;
+    mcpCallCommand?: string;
+    fetchImpl?: typeof fetch;
+  }) {
+    const fs = yield* FileSystem.FileSystem,
+      path = yield* Path.Path;
+    const folder = path.join(options.stateDir, "alerts");
+    if (!(yield* fs.exists(folder))) return;
+    const ack = yield* fs
+      .readFileString(path.join(path.dirname(options.observations), "acknowledged-alerts.json"))
+      .pipe(
+        Effect.flatMap(decodeAcknowledgedAlerts),
+        Effect.orElseSucceed(() => [] as string[]),
+      );
+    const now = yield* Clock.currentTimeMillis;
+    for (const name of yield* fs.readDirectory(folder)) {
+      if (
+        !/^[a-f0-9]{12}-[0-9]+-(terminal|advisory)-[a-f0-9]{8}\.json$/.test(name) ||
+        ack.includes(name)
+      )
+        continue;
+      const file = path.join(folder, name);
+      const e = yield* fs
+        .readFileString(file)
+        .pipe(Effect.flatMap(decodeQueuedAlert), Effect.option);
+      if (Option.isNone(e)) continue;
+      const envelope = e.value;
+      if (
+        now - envelope.createdAt < 120_000 ||
+        (envelope.target !== options.owner && envelope.target !== options.repair) ||
+        !envelope.id.endsWith(":" + name)
+      )
+        continue;
+      const sent = yield* callAcpMcpTool(
+        "t3_thread_send",
+        {
+          threadId: envelope.target,
+          message: envelope.text,
+          mode: "queue",
+          clientRequestId: envelope.id,
+        },
+        options.mcpCallCommand,
+      ).pipe(Effect.option);
+      if (
+        Option.isSome(sent) ||
+        (options.webhook &&
+          (yield* postAlertWebhook(
+            options.webhook,
+            envelope.id,
+            yield* encodeJson({
+              event: "android_release_failed",
+              episodeId: envelope.id,
+              target: envelope.target,
+              messageText: envelope.text,
+              recordPath: path.join(options.stateDir, "failures", name),
+            }),
+            options.fetchImpl ?? fetch,
+          )))
+      )
+        yield* fs.remove(file, { force: true });
+    }
+  },
+);
+
 export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(function* (options: {
   readonly stateDir: string;
   readonly payload: EscalationPayload;
@@ -1081,17 +1180,26 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
       (error) => new PipelineError({ stage: "configuration", message: String(error) }),
     ),
   );
-  const target = notify === "repair" ? repairThreadId : options.threadId;
+  const target = notify === "repair" && repairThreadId ? repairThreadId : options.threadId;
+  const episode = path.basename(recordPath);
+  const episodeId =
+    "server:android-release-alert:build:" +
+    options.payload.sourceSha +
+    ":" +
+    options.payload.stage +
+    ":" +
+    episode;
   const queueAlert = Effect.gen(function* () {
     if (!target) return { escalated: false, channel: "local-only" as const, recordPath };
     const folder = path.join(options.stateDir, "alerts");
     yield* fs.makeDirectory(folder, { recursive: true });
-    const episode = path.basename(recordPath);
+
     const envelope = {
-      id: options.payload.sourceSha + ":" + options.payload.stage + ":" + episode,
+      id: episodeId,
+      createdAt: stamp,
       target,
       text:
-        notify === "repair"
+        notify === "repair" && repairThreadId
           ? repairRequestText(options.payload, recordPath, options.threadId)
           : alertText,
     };
@@ -1104,6 +1212,13 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
     });
     return { escalated: true, channel: "outbox" as const, recordPath };
   });
+  const queued = Option.isSome(observationFile) ? yield* queueAlert : undefined;
+  const markAccepted =
+    queued && target
+      ? fs
+          .remove(path.join(options.stateDir, "alerts", episode), { force: true })
+          .pipe(Effect.ignore)
+      : Effect.void;
   if (Option.isSome(observationFile)) {
     const status = yield* fs
       .readFileString(path.join(path.dirname(observationFile.value), "alert-consumer.json"))
@@ -1114,7 +1229,7 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
       status.value.targets.includes(target) &&
       stamp - status.value.at < 120_000
     )
-      return yield* queueAlert;
+      return queued!;
     yield* Console.error(
       "Android release alert consumer unavailable for target; trying configured fallback",
       { target, recordPath },
@@ -1127,11 +1242,12 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
         threadId: repairThreadId,
         message: repairRequestText(options.payload, recordPath, options.threadId),
         mode: "queue",
-        clientRequestId: `android-release-repair:${options.payload.sourceSha}:${options.payload.stage}`,
+        clientRequestId: episodeId,
       },
       options.mcpCallCommand,
     ).pipe(Effect.option);
     if (Option.isSome(sent)) {
+      yield* markAccepted;
       return { escalated: true, channel: "repair-thread" as const, recordPath };
     }
   }
@@ -1143,11 +1259,12 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
         threadId: options.threadId,
         message: alertText,
         mode: "queue",
-        clientRequestId: `android-release-failure:${options.payload.sourceSha}:${options.payload.stage}`,
+        clientRequestId: episodeId,
       },
       options.mcpCallCommand,
     ).pipe(Effect.option);
     if (Option.isSome(sent)) {
+      yield* markAccepted;
       return { escalated: true, channel: "t3_thread_send" as const, recordPath };
     }
   }
@@ -1156,45 +1273,38 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
     const doFetch = options.fetchImpl ?? fetch;
     const webhookBody = yield* encodeJson({
       event: "android_release_failed",
+      episodeId,
+      target,
       ...record,
-      messageText: alertText,
+      messageText:
+        notify === "repair" && repairThreadId
+          ? repairRequestText(options.payload, recordPath, options.threadId)
+          : alertText,
     });
-    const response = yield* Effect.tryPromise({
-      try: () =>
-        doFetch(options.webhookUrl!, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: webhookBody,
-          signal: AbortSignal.timeout(15_000),
-        }),
-      catch: (error) =>
-        new PipelineError({
-          stage: "escalation",
-          message: `Webhook POST failed: ${errorText(error)}`,
-        }),
-    }).pipe(Effect.option);
-    if (Option.isSome(response) && response.value.ok) {
+    if (yield* postAlertWebhook(options.webhookUrl, episodeId, webhookBody, doFetch)) {
+      yield* markAccepted;
       return { escalated: true, channel: "webhook" as const, recordPath };
     }
   }
 
-  if (options.threadId && notify === "repair") {
+  if (options.threadId && notify === "repair" && !repairThreadId) {
     const sent = yield* callAcpMcpTool(
       "t3_thread_send",
       {
         threadId: options.threadId,
         message: alertText,
         mode: "queue",
-        clientRequestId: `android-release-failure:${options.payload.sourceSha}:${options.payload.stage}`,
+        clientRequestId: episodeId,
       },
       options.mcpCallCommand,
     ).pipe(Effect.option);
     if (Option.isSome(sent)) {
+      yield* markAccepted;
       return { escalated: true, channel: "t3_thread_send" as const, recordPath };
     }
   }
 
-  if (Option.isSome(observationFile)) return yield* queueAlert;
+  if (queued) return queued;
   return { escalated: false, channel: "local-record-only" as const, recordPath };
 });
 
@@ -1631,8 +1741,18 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
           };
         }
 
+        const plan = Option.isSome(observations)
+          ? {
+              ...parsedPlan.plan,
+              jobs: parsedPlan.plan.jobs.map((job) =>
+                job.action === "ota"
+                  ? { ...job, action: "apk" as const, reason: "APK-only server delivery" }
+                  : job,
+              ),
+            }
+          : parsedPlan.plan;
         if (options.dryRun) {
-          return { status: "dry-run" as const, plan: parsedPlan.plan };
+          return { status: "dry-run" as const, plan };
         }
 
         yield* fs.makeDirectory(artifactsDir, { recursive: true });
@@ -1644,7 +1764,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
           : "";
         const builtJobs: Array<Record<string, unknown>> = [];
 
-        for (const job of parsedPlan.plan.jobs) {
+        for (const job of plan.jobs) {
           if (job.action === "skip") {
             builtJobs.push({
               jobId: job.jobId,

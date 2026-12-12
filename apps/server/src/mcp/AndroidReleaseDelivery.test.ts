@@ -1,9 +1,17 @@
 // @effect-diagnostics nodeBuiltinImport:off -- The pin parity test reads the Kotlin sources from the checkout.
+import { releaseAlertCommandId } from "./releaseAlertCommandId.ts";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { expect, it } from "@effect/vitest";
-import { selectWinner } from "./AndroidReleaseDelivery.ts";
-import { classifySignerFailure, type InboxItem, releases } from "./androidReleaseArtifact.ts";
+import * as Effect from "effect/Effect";
+import * as NodeOS from "node:os";
+import { fileStamp, checkPublication, selectWinner } from "./AndroidReleaseDelivery.ts";
+import {
+  classifySignerFailure,
+  signerFailure,
+  type InboxItem,
+  releases,
+} from "./androidReleaseArtifact.ts";
 
 const row = (
   variant: InboxItem["variant"],
@@ -38,29 +46,18 @@ it("orders the five APKs from the cutover inbox by manifest version per package"
     selectWinner(
       rows.filter((r) => r.variant === "plus"),
       versions,
-      undefined,
-      new Map(),
     ),
   ).toBe(rows[4]);
   expect(
     selectWinner(
       rows.filter((r) => r.variant === "lite"),
       versions,
-      undefined,
-      new Map(),
     ),
   ).toBe(rows[3]);
 });
-it("keeps a pending APK ahead of OTAs and only admits later matching-runtime imports", () => {
-  const apk = row("plus", "apk"),
-    earlier = row("plus", "old", "ota"),
-    later = row("plus", "new", "ota");
-  const other = { ...later, artifactSha256: "other", runtimeVersion: "r2" };
-  const versions = new Map([["apk", 64]]);
-  const confirmed = new Map([["apk", { state: "installed" }]]);
-  expect(selectWinner([earlier, apk, later, other], versions, undefined, new Map())).toBe(apk);
-  expect(selectWinner([earlier, apk, other], versions, undefined, confirmed)).toBe(apk);
-  expect(selectWinner([earlier, apk, later, other], versions, undefined, confirmed)).toBe(later);
+it("ignores OTA rows even if their digest and version are known", () => {
+  const ota = row("lite", "old", "ota");
+  expect(selectWinner([ota], new Map([["old", 99]]))).toBeUndefined();
 });
 it("uses the same release pins as the two Android package checks", () => {
   const native = NodePath.resolve(import.meta.dirname, "../../../mobile/native");
@@ -94,19 +91,49 @@ it("classifies verifier evidence independently of JVM or spawn failures", () => 
     expect(classifySignerFailure(error).message).toBe(error.message);
 });
 
-it("keeps a restored older OTA behind a later producer record despite its inbox position", () => {
-  const imported = row("lite", "new", "ota"),
-    restored = row("lite", "old", "ota");
+it("requires positive signer evidence for a terminal rejection", () => {
+  expect(signerFailure("Wrong jar main. Exiting normally.", "abc")?.invalid).not.toBe(true);
   expect(
-    selectWinner(
-      [imported, restored],
-      new Map(),
-      { installed: true, runtime: "r1", versionCode: 42 },
-      new Map(),
-      new Map([
-        ["new", 200],
-        ["old", 100],
-      ]),
-    ),
-  ).toBe(imported);
+    signerFailure("Signer #1 certificate SHA-256 digest: " + "d".repeat(64), "a".repeat(64))
+      ?.invalid,
+  ).toBe(true);
+  expect(
+    signerFailure("Signer #1 certificate SHA-256 digest: " + "a".repeat(64), "a".repeat(64)),
+  ).toBeUndefined();
+});
+it.effect("rejects a changed inbox or receipt file before publishing verified bytes", () =>
+  Effect.gen(function* () {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "release-check-"));
+    try {
+      const inbox = NodePath.join(dir, "inbox.json"),
+        floor = NodePath.join(dir, "installed.json");
+      NodeFS.writeFileSync(inbox, "{}");
+      const stamp = yield* fileStamp(inbox);
+      yield* checkPublication(inbox, stamp, floor, "");
+      NodeFS.writeFileSync(floor, "{}");
+      expect((yield* checkPublication(inbox, stamp, floor, "").pipe(Effect.result))._tag).toBe(
+        "Failure",
+      );
+      const floorStamp = yield* fileStamp(floor);
+      NodeFS.writeFileSync(inbox, "changed");
+      expect(
+        (yield* checkPublication(inbox, stamp, floor, floorStamp).pipe(Effect.result))._tag,
+      ).toBe("Failure");
+    } finally {
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+    }
+  }),
+);
+
+it("binds retry IDs to the episode, target and text across send routes", () => {
+  const episode =
+    "server:android-release-alert:build:" +
+    "1".repeat(40) +
+    ":build:111111111111-123-terminal-deadbeef.json";
+  const key = releaseAlertCommandId(episode, "intake", "failure");
+  expect(key).toBeDefined();
+  expect(releaseAlertCommandId(episode, "intake", "failure")).toBe(key);
+  expect(releaseAlertCommandId(episode, "another", "failure")).not.toBe(key);
+  expect(releaseAlertCommandId(episode, "intake", "different")).not.toBe(key);
+  expect(releaseAlertCommandId("unrelated", "intake", "failure")).toBeUndefined();
 });

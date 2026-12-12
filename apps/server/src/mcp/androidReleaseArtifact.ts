@@ -8,11 +8,8 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as NodeStream from "@effect/platform-node/NodeStream";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
-import { openZipArchive } from "../zipArchive.ts";
 import { readAndroidApkManifest } from "./androidApkTarget.ts";
 
 export class DeliveryError extends Schema.TaggedError<DeliveryError>()(
@@ -56,24 +53,14 @@ export const decodeInbox = Schema.decodeEffect(
     }),
   ),
 );
-const decodeManifest = Schema.decodeEffect(
-  Schema.fromJsonString(
-    Schema.Struct({
-      id: Schema.String,
-      runtimeVersion: Schema.String,
-      extra: Schema.Struct({
-        expoClient: Schema.Struct({ android: Schema.Struct({ package: Schema.String }) }),
-      }),
-    }),
-  ),
-);
 const maxBytes = 256 * 1024 * 1024;
 const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
 export const snapshot = async (root: string, directory: string, item: InboxItem) => {
   // The producer keeps artifacts directly under artifacts/. Nested paths and links have no role here.
   const canonical = await NodeFSP.realpath(root);
+  if (NodePath.relative(canonical, NodePath.resolve(root)) !== "")
+    throw new Error("Configured artifact root is not canonical");
   if (
-    NodePath.relative(canonical, NodePath.resolve(root)) !== "" ||
     NodePath.relative(canonical, NodePath.dirname(item.artifactPath)) !== "" ||
     !NodePath.isAbsolute(item.artifactPath) ||
     NodePath.relative(item.artifactPath, await NodeFSP.realpath(item.artifactPath)) !== ""
@@ -140,14 +127,17 @@ export const snapshot = async (root: string, directory: string, item: InboxItem)
       }
       if (size !== info.size || hash.digest("hex") !== item.artifactSha256)
         throw invalidArtifact("Release size or sha256 mismatch");
+      await out.close();
       complete = true;
       return path;
     } finally {
-      await out.close();
-      if (!complete) await NodeFSP.unlink(path).catch(() => undefined);
+      if (!complete) {
+        await out.close().catch(() => undefined);
+        await NodeFSP.unlink(path).catch(() => undefined);
+      }
     }
   } finally {
-    await source.close();
+    await source.close().catch(() => undefined);
   }
 };
 export function classifySignerFailure(error: unknown) {
@@ -161,6 +151,20 @@ export function classifySignerFailure(error: unknown) {
     ? invalidArtifact("APK verification failed")
     : deliveryError(error);
 }
+export function signerFailure(output: string, pin: string) {
+  const digests = output
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(
+      (line) => !line.startsWith("Source Stamp") && line.includes("certificate SHA-256 digest:"),
+    )
+    .map((line) =>
+      line.split("certificate SHA-256 digest:").at(-1)?.trim().replaceAll(":", "").toLowerCase(),
+    );
+  if (!digests.length || digests.some((d) => !d || !/^[0-9a-f]{64}$/.test(d)))
+    return deliveryError("APK verifier returned no signer evidence");
+  if (digests.some((d) => d !== pin)) return invalidArtifact("APK signer mismatch");
+}
 export const inspectRelease = Effect.fn("AndroidReleaseDelivery.inspect")(function* (
   path: string,
   item: InboxItem,
@@ -169,7 +173,11 @@ export const inspectRelease = Effect.fn("AndroidReleaseDelivery.inspect")(functi
 ) {
   if (item.kind === "apk") {
     const manifest = yield* readAndroidApkManifest(path).pipe(
-      Effect.mapError(() => invalidArtifact("Malformed APK manifest")),
+      Effect.mapError((error) =>
+        error.message.includes("Could not read") && !error.message.includes("Invalid APK archive")
+          ? deliveryError(error)
+          : invalidArtifact("Malformed APK manifest"),
+      ),
     );
     if (manifest.target !== item.variant || !manifest.versionCode)
       return yield* invalidArtifact("APK target or version mismatch");
@@ -182,41 +190,9 @@ export const inspectRelease = Effect.fn("AndroidReleaseDelivery.inspect")(functi
         }),
       catch: classifySignerFailure,
     });
-    const digests = result.stdout
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(
-        (line) => !line.startsWith("Source Stamp") && line.includes("certificate SHA-256 digest:"),
-      )
-      .map((line) =>
-        line.split("certificate SHA-256 digest:").at(-1)?.trim().replaceAll(":", "").toLowerCase(),
-      );
-    if (!digests.length || digests.some((d) => d !== releases[item.variant].pin))
-      return yield* invalidArtifact("APK signer mismatch");
+    const issue = signerFailure(result.stdout, releases[item.variant].pin);
+    if (issue) return yield* issue;
     return manifest.versionCode;
   }
-  const archive = yield* openZipArchive(path, (message) => deliveryError(message));
-  let found = false;
-  for (;;) {
-    const entry = yield* archive.next;
-    if (!entry) break;
-    if (entry.fileName !== "manifest.json") continue;
-    if (found || entry.uncompressedSize > 2 * 1024 * 1024)
-      return yield* deliveryError("Ambiguous or oversized update manifest");
-    const stream = yield* archive.streamEntry(entry);
-    const bytes = yield* NodeStream.fromReadable({
-      evaluate: () => stream,
-      onError: () => deliveryError("Unreadable update manifest"),
-    }).pipe(Stream.mkUint8Array);
-    const manifest = yield* decodeManifest(Buffer.from(bytes).toString("utf8"));
-    if (
-      manifest.id === item.updateId &&
-      manifest.runtimeVersion === item.runtimeVersion &&
-      manifest.extra.expoClient.android.package === item.package
-    )
-      found = true;
-    else return yield* deliveryError("Update manifest does not match release target");
-  }
-  if (found) return null;
-  return yield* deliveryError("Missing update manifest");
+  return yield* deliveryError("Expected APK release");
 }, Effect.scoped);
