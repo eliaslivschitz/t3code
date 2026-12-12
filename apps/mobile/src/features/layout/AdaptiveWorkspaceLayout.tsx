@@ -17,15 +17,7 @@ import { uuidv4 } from "../../lib/uuid";
 import { EnvironmentId, ThreadId, type SidebarProjectGroupingMode } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { CommonActions, useNavigation } from "@react-navigation/native";
-import {
-  use,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { use, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   BackHandler,
   Keyboard,
@@ -286,30 +278,13 @@ function AdaptiveWorkspaceLayoutContent(
     setWindowHinge(nextWindow);
   };
   const layout = useMemo(() => {
-    const aligned = alignListPaneToHinge({
+    return alignListPaneToHinge({
       layout: baseLayout,
       hinge,
       viewportWidth,
       leadingWidth: navigationRailWidth,
     });
-    if (
-      !floatingTabsEnabled ||
-      !aligned.usesSplitView ||
-      aligned.listPaneGap !== undefined ||
-      aligned.listPaneWidth === null ||
-      aligned.listPaneWidth >= floatingTabs.row ||
-      viewportWidth - floatingTabs.row < 320
-    )
-      return aligned;
-    return { ...aligned, listPaneWidth: floatingTabs.row };
-  }, [
-    baseLayout,
-    hinge,
-    navigationRailWidth,
-    viewportWidth,
-    floatingTabs.row,
-    floatingTabsEnabled,
-  ]);
+  }, [baseLayout, hinge, navigationRailWidth, viewportWidth]);
   // The rail keeps its room even while the sidebar floats; only the list pane overlays the page.
   const width = viewportWidth - navigationRailWidth;
   // The sidebar stays mounted under a workspace page, so its list is ready on the way back.
@@ -937,10 +912,10 @@ function AdaptiveWorkspaceLayoutContent(
       </HomeListOptionsProvider>
     );
   }
-  const showContentDock = floatingTabsEnabled && (
-    compactAndroidSettings ||
-    (layout.usesSplitView && workspacePage && (androidSettingsOpen || !whatsAppConversation))
-  );
+  const showContentDock =
+    floatingTabsEnabled &&
+    (compactAndroidSettings ||
+      (layout.usesSplitView && workspacePage && (androidSettingsOpen || !whatsAppConversation)));
   const renderColumns = (children: ReactNode, sidebar?: ReactNode) => (
     <View
       testID="adaptive-workspace-layout"

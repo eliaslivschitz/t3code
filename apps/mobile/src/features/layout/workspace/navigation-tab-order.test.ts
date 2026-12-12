@@ -4,6 +4,7 @@ import {
   NAVIGATION_TAB_ORDER,
   navigationCustomizationAvailable,
   moveNavigationTab,
+  navigationDockTabCount,
   overflowNavigationTabs,
   enabledNavigationTabs,
   sharedSlotAbsentee,
@@ -125,4 +126,8 @@ describe("navigation tab order", () => {
     expect(enabledNavigationTabs([], [])).toEqual(NAVIGATION_TAB_ORDER);
     expect(NAVIGATION_TAB_ORDER).toContain("beads");
   });
+});
+
+it("counts the dock's cells as the visible tabs plus Settings", () => {
+  expect([0, 2, 3, 4, 9].map(navigationDockTabCount)).toEqual([1, 3, 4, 4, 4]);
 });

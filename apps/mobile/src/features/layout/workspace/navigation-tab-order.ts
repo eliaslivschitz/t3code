@@ -88,6 +88,11 @@ export function enabledNavigationTabs(saved?: readonly unknown[], hidden?: reado
   return resolveNavigationTabOrder(saved).filter((tab) => !excluded.includes(tab));
 }
 
+/** The dock's cells: the visible tabs plus Settings. */
+export function navigationDockTabCount(enabledTabCount: number) {
+  return Math.min(enabledTabCount, NAVIGATION_DOCK_CAPACITY) + 1;
+}
+
 export function visibleNavigationTabs(
   saved?: readonly unknown[],
   hidden?: readonly unknown[],

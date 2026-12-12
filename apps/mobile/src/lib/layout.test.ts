@@ -223,6 +223,18 @@ describe("deriveWorkspacePaneLayout", () => {
   });
 });
 
+describe("deriveLayout on Android", () => {
+  // Android reports no native metrics. The sidebar is a third of the window, never the dock's width.
+  it.each([
+    { width: 825, height: 640, listPaneWidth: 275 },
+    { width: 1_100, height: 700, listPaneWidth: 367 },
+    { width: 1_400, height: 800, listPaneWidth: 380 },
+    { width: 665, height: 840, listPaneWidth: 240 },
+  ])("gives the sidebar a third of a $width wide window", ({ listPaneWidth, ...size }) => {
+    expect(deriveLayout(size)).toMatchObject({ usesSplitView: true, listPaneWidth });
+  });
+});
+
 describe("alignListPaneToHinge", () => {
   const layout = deriveLayout({ width: 852, height: 880 });
 
