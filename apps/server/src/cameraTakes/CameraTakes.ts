@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the streaming SHA-256 of a finished take is a crypto boundary missing from Effect's API.
+// oxlint-disable effecttsgo/node-builtin-import -- the streaming SHA-256 of a finished take is a crypto boundary missing from Effect's API.
 import * as NodeCrypto from "node:crypto";
 import {
   CAMERA_TAKE_UPLOAD_MAX_CHUNK_BYTES,

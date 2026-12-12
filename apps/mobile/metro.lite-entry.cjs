@@ -4,6 +4,7 @@ function isMobileEntry(origin) {
   if (!origin) return false;
   const entry = path.resolve(__dirname, "index.ts");
   const from = path.resolve(origin);
+  // oxlint-disable-next-line t3code/no-global-process-runtime -- Metro config runs in plain Node before any Effect runtime exists
   return process.platform === "win32" ? from.toLowerCase() === entry.toLowerCase() : from === entry;
 }
 

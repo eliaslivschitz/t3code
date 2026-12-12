@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Resolving git refs and process command lines uses node:child_process.
+// oxlint-disable effecttsgo/global-date, effecttsgo/run-effect-inside-effect -- build and release tooling is a plain Node script that runs outside an Effect service.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Resolving git refs and process command lines uses node:child_process.
 import * as NodeChildProcess from "node:child_process";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Watcher events are appended to a file the process owns, not only the launcher pipe.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Watcher events are appended to a file the process owns, not only the launcher pipe.
 import * as NodeFS from "node:fs";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- The early stderr path is joined before the Effect Path service exists.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The early stderr path is joined before the Effect Path service exists.
 import * as NodePath from "node:path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
@@ -46,9 +47,9 @@ import {
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeJsonSync = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
-const guardedStreams = new WeakSet<NodeJS.WriteStream>();
+const guardedStreams = new WeakSet<NodeJS.WritableStream>();
 
-export function ignoreBrokenPipe(stream: NodeJS.WriteStream): void {
+export function ignoreBrokenPipe(stream: NodeJS.WritableStream): void {
   if (guardedStreams.has(stream)) return;
   guardedStreams.add(stream);
   stream.on("error", (error: NodeJS.ErrnoException) => {

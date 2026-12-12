@@ -47,6 +47,9 @@ const make = Effect.fn("DecisionEngine.make")(function* (options?: DecisionEngin
     source === ""
       ? Effect.succeed("")
       : requireSettingsSecret(resolver, source).pipe(
+          Effect.tapError((cause) =>
+            Effect.logWarning("DecisionEngine: replaced a failure", cause),
+          ),
           Effect.mapError(
             () =>
               new DecisionEngineError({
@@ -58,6 +61,7 @@ const make = Effect.fn("DecisionEngine.make")(function* (options?: DecisionEngin
 
   const decide = Effect.fn("DecisionEngine.decide")(function* (input: DecisionEngineDecideInput) {
     const config = (yield* settings.getSettings.pipe(
+      Effect.tapError((cause) => Effect.logWarning("DecisionEngine: replaced a failure", cause)),
       Effect.mapError(() => new DecisionEngineError({ message: "settings unavailable" })),
     )).decisionEngine;
 

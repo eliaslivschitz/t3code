@@ -1,6 +1,5 @@
 export {
   VoiceInputController,
-  VOICE_RECORDING_LIMIT_SECONDS,
   MICROPHONE_PERMISSION_ERROR,
   voiceInputBlocksSubmission,
   type VoiceDraftSnapshot,
@@ -22,6 +21,9 @@ export {
   getCloudSpeechModels,
   requireCloudSpeechKey,
   setCloudSpeechKey,
+  startOpenRouterSignIn,
+  finishOpenRouterSignIn,
+  getOpenRouterSignInStatus,
   transcribeCloudPcm,
   getEnvironmentHexStatus,
   getEnvironmentSpeechStatus,
@@ -33,6 +35,8 @@ export {
   postProcessEnvironmentTranscript,
   removeEnvironmentSpeechModel,
   selectEnvironmentSpeechModel,
+  prewarmEnvironmentSpeech,
+  unloadEnvironmentSpeechModel,
   transcribeEnvironmentPcm,
   updateEnvironmentSpeechAcceleration,
   updateEnvironmentSpeechModelUnloadTimeout,
@@ -78,3 +82,15 @@ export {
   type LiveCaptions,
   type LiveCaptionsStore,
 } from "./liveCaptions.ts";
+
+export {
+  cancelSpeechSynthesisModelDownload,
+  downloadSpeechSynthesisModel,
+  getSpeechSynthesisModels,
+  getSpeechSynthesisTimings,
+  speakSpeechMath,
+  linkSpeechSynthesisModels,
+  prepareSpeechSynthesis,
+  removeSpeechSynthesisModel,
+  startSpeechSynthesis,
+} from "./environment.ts";

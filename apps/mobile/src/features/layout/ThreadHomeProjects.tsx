@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import { useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
@@ -5,6 +6,7 @@ import { Pressable, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { useProjects } from "../../state/entities";
+import { threadListEnvironmentsAtom } from "../../state/presentation";
 import { useWorkspaceState } from "../../state/workspace";
 import { homeListFilterEnvironments } from "../home/home-list-filter-menu";
 import { useHomeListOptions } from "../home/home-list-options";
@@ -25,8 +27,11 @@ export function ThreadHomeProjects(props: { readonly fallback: ReactNode }) {
   const m = useMessages();
   const projects = useProjects();
   const { environments, state } = useWorkspaceState();
+  const { machineByEnvironmentId } = useAtomValue(threadListEnvironmentsAtom);
   const environmentIds = new Set(
-    homeListFilterEnvironments(environments).map((environment) => environment.environmentId),
+    homeListFilterEnvironments(environments, machineByEnvironmentId).map(
+      (environment) => environment.environmentId,
+    ),
   );
   const { options, setSelectedProjectKey } = useHomeListOptions(environmentIds);
   const scopes = buildHomeProjectScopes(

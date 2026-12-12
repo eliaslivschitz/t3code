@@ -1,6 +1,6 @@
 import { liveReplyLanguage } from "./liveSpeechLanguage.ts";
 import type { LiveRunReceipt } from "./liveRunResult.ts";
-// @effect-diagnostics globalTimers:off globalDate:off - The setup deadline and video frame clock run on the socket, outside an Effect runtime.
+// oxlint-disable effecttsgo/global-timers -- The setup deadline and video frame clock run on the socket, outside an Effect runtime.
 import {
   OPENAI_REALTIME_MODEL,
   GEMINI_LIVE_MODEL,

@@ -7,6 +7,7 @@ import { flushSync } from "react-dom";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 
 import { m } from "~/i18n/messages";
+import { textDirection } from "~/textDirection";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useTopGitTitleMode } from "~/state/topGit";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -46,7 +47,7 @@ export function PullRequestTitleEditor({
   const gt = useGT();
   const [titleSaving, setTitleSaving] = useState(false);
   const editButtonRef = useRef<HTMLButtonElement>(null);
-  const cancelTitle = () => {
+  const closeTitleEditor = () => {
     flushSync(() => setTitleScope(null));
     editButtonRef.current?.focus({ preventScroll: true });
   };
@@ -55,12 +56,12 @@ export function PullRequestTitleEditor({
     const title = next.trim();
     if (!canWriteSourceControl || titleSaving) return;
     if (title.length === 0 || title === detail.title) {
-      setTitleScope(null);
+      closeTitleEditor();
       return;
     }
     setTitleSaving(true);
     // The new title shows while the host takes it, so the editor closes at once.
-    setTitleScope(null);
+    closeTitleEditor();
     const result = await update({ environmentId, input: { ...reference, title } });
     setTitleSaving(false);
     if (result._tag === "Failure") {
@@ -81,7 +82,10 @@ export function PullRequestTitleEditor({
       <PullRequestDetailTitleRow className="group gap-1">
         <SharedTooltipTrigger
           render={
-            <h1 className="min-w-0 flex-1 truncate text-base font-semibold leading-snug">
+            <h1
+              className="min-w-0 flex-1 truncate text-base font-semibold leading-snug"
+              dir={textDirection(displayTitle)}
+            >
               {displayTitle}
             </h1>
           }
@@ -116,7 +120,7 @@ export function PullRequestTitleEditor({
         }
         event.preventDefault();
         event.stopPropagation();
-        cancelTitle();
+        closeTitleEditor();
       }}
     >
       <Input
@@ -142,7 +146,7 @@ export function PullRequestTitleEditor({
         }}
       />
       <div className="flex justify-end gap-2">
-        <Button size="xs" variant="ghost" disabled={titleSaving} onClick={cancelTitle}>
+        <Button size="xs" variant="ghost" disabled={titleSaving} onClick={closeTitleEditor}>
           <T>Cancel</T>
         </Button>
         <Button

@@ -1,10 +1,10 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off - Streams file SHA-256 hashes and random tokens without adding extra layer requirements.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Streams file SHA-256 hashes and random tokens without adding extra layer requirements.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off - Streams local files for SHA-256 and reads the optional T3 Host door file.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Streams local files for SHA-256 and reads the optional T3 Host door file.
 import * as NodeFS from "node:fs";
-// @effect-diagnostics-next-line nodeBuiltinImport:off - Talks directly to the local 127.0.0.1 T3 Host DoorServer.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Talks directly to the local 127.0.0.1 T3 Host DoorServer.
 import * as NodeHttp from "node:http";
-// @effect-diagnostics-next-line nodeBuiltinImport:off - Resolves local file paths and basenames for file offers.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Resolves local file paths and basenames for file offers.
 import * as NodePath from "node:path";
 import {
   type PhoneBridgeConnectInput,
@@ -513,6 +513,9 @@ const make = Effect.gen(function* PhoneBridgeBrokerMake() {
     const bound = yield* enrollments
       .listActiveEnrollmentsByClientId(input.clientId, connectedAt)
       .pipe(
+        Effect.tapError((cause) =>
+          Effect.logWarning("PhoneBridgeBroker: replaced a failure", cause),
+        ),
         Effect.mapError(
           () =>
             new PhoneBridgeError({

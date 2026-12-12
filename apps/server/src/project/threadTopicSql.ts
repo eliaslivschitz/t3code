@@ -5,7 +5,7 @@ import type * as SqlClient from "effect/sql/SqlClient";
  * The characters `cleanThreadTopic` erases from a name made only of them, so a tag such as
  * `topic:...` names no topic in SQL either. `threadTopicSql.test.ts` checks every code point.
  */
-export const BLANK_TOPIC_CHARACTERS = "\t\n\v\f\r              " + "    　﻿" + "!\"',.:;?«»;‘’“”…";
+export const BLANK_TOPIC_CHARACTERS = "\t\n\v\f\r                  　﻿!\"',.:;?«»;‘’“”…";
 
 const isTopicTag = (sql: SqlClient.SqlClient) =>
   sql`substr(j.value, 1, ${THREAD_TOPIC_TAG_PREFIX.length}) = ${THREAD_TOPIC_TAG_PREFIX}

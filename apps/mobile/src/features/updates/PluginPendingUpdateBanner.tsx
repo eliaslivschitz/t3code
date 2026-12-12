@@ -28,7 +28,7 @@ export function resolvePendingPluginUpdate(
 ): PendingPluginUpdate | null {
   if (!plugin || !updates.isUpdatePending) return null;
   const downloaded = updates.downloadedUpdate;
-  if (!downloaded || downloaded.type !== "new") return null;
+  if (!downloaded || downloaded.type !== Updates.UpdateInfoType.NEW) return null;
   const manifest = downloaded.manifest;
   if (typeof manifest !== "object" || manifest === null || !("extra" in manifest)) return null;
   const extra = (manifest as { readonly extra?: unknown }).extra;
@@ -121,7 +121,10 @@ export function PluginPendingUpdateBanner(props: PluginPendingUpdateBannerProps)
     let failedMessage: string | null = null;
     const result = await settlePromise(async () => {
       const downloaded = updates.downloadedUpdate;
-      if (downloaded?.type === "new" && await props.applyDocument?.(downloaded.manifest)) {
+      if (
+        downloaded?.type === Updates.UpdateInfoType.NEW &&
+        (await props.applyDocument?.(downloaded.manifest))
+      ) {
         setRestarting(false);
         return true;
       }

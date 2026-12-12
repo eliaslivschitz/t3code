@@ -53,7 +53,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { toastManager } from "../ui/toast";
-import { McpServerDialog } from "./McpServerDialog";
+import { McpServerSettingsDialog } from "./McpServerSettingsDialog";
 import { McpServerOAuthDialog } from "./McpServerOAuthDialog";
 import {
   classifyProviderEnvironmentAccess,
@@ -462,7 +462,7 @@ function EnvironmentMcpServers({
       )}
 
       {dialog !== null ? (
-        <McpServerDialog
+        <McpServerSettingsDialog
           scopeLabel={scopeLabel}
           existingNames={existingNames}
           existing={

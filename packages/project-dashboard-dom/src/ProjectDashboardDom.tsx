@@ -268,11 +268,11 @@ function MessagesPerDay({
   readonly locale: string;
   readonly labels: ProjectDashboardLabels;
 }) {
-  // @effect-diagnostics-next-line globalDate:off -- The chart is the viewer's local days, not a UTC instant.
+  // oxlint-disable-next-line effecttsgo/global-date -- The chart is the viewer's local days, not a UTC instant.
   const week = messageDays(days, new Date(useCoarseNow()));
   const most = Math.max(1, ...week.map((entry) => entry.messages));
   // A date without a zone offset parses as local time, so the day number matches the key.
-  // @effect-diagnostics-next-line globalDate:off -- A date-only key parses as local midnight so the day number matches.
+  // oxlint-disable-next-line effecttsgo/global-date -- A date-only key parses as local midnight so the day number matches.
   const dates = week.map((entry) => new Date(`${entry.day}T00:00:00`));
   const range = new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" }).formatRange(
     dates[0]!,

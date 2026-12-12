@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - test exercises Top Git temp repos and spawn mock.
+// oxlint-disable effecttsgo/node-builtin-import -- test exercises Top Git temp repos and spawn mock.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -102,7 +102,7 @@ function makeService(input: {
           PullRequestProviderRegistry.fromProviders(input.providers),
         ),
         Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
-          resolveLink: () => undefined,
+          resolveLink: () => Effect.undefined,
           resolveHandle: () => Effect.die("Unexpected provider refinement"),
           get: () => Effect.succeed({} as never),
         }),
@@ -122,6 +122,7 @@ function makeService(input: {
           resolve: () => Effect.succeed(null),
         }),
         SourceControlRateLimit.layer,
+        NodeCrypto.layer,
         PullRequestFilesViewed.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
         Layer.effect(PullRequestReadCache.PullRequestReadCache, PullRequestReadCache.make).pipe(
           Layer.provide(KeyValueStore.layerMemory),
@@ -149,8 +150,9 @@ it.effect("lists one open Top Git entry and no GitHub rows", () =>
   Effect.gen(function* () {
     const registry = PullRequestProviderRegistry.fromProviders([topGitPullRequestProvider]);
     const kind = SourceControlProviderKind.make("top-git");
-    assert.strictEqual(registry.get(kind)?.kind, "top-git");
-    assert.isUndefined(registry.get(kind)?.getRoutingIdentity);
+    const provider = yield* registry.get(kind);
+    assert.strictEqual(provider?.kind, "top-git");
+    assert.isUndefined(provider?.getRoutingIdentity);
 
     const fixture = makeTopGitGateFixture();
     let projectReads = 0;

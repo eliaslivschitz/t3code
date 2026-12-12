@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - resolves the local `bd` and `dolt` executables and reads a project's `.beads` on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- resolves the local `bd` and `dolt` executables and reads a project's `.beads` on disk.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

@@ -1,4 +1,5 @@
 export * from "./baseSchemas.ts";
+export * from "./canonicalDigest.ts";
 export * from "./assistantCitations.ts";
 export * from "./composerContext.ts";
 export * from "./composerContextClipboard.ts";
@@ -88,3 +89,5 @@ export * from "./settingsSecretValue.ts";
 export * from "./decisionEngine.ts";
 export * from "./beads.ts";
 export * from "./clientRpcPermissions.ts";
+
+export * from "./readAloud.ts";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Test fixture generates P-256 keys and manages temp spool files.
+// oxlint-disable effecttsgo/node-builtin-import -- Test fixture generates P-256 keys and manages temp spool files.
 import * as EffectNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";

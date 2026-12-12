@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - synchronous local git boundary for Top Git.
+// oxlint-disable effecttsgo/node-builtin-import -- synchronous local git boundary for Top Git.
 import * as NodeChildProcess from "node:child_process";
 
 const DEFAULT_GIT_TIMEOUT_MS = 30_000;

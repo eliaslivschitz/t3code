@@ -26,6 +26,8 @@ const memories = Schema.Struct({
   ),
 });
 
+const decodeJsonUnknown = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
+
 export const readMemoryOverview = Effect.fn("MemorySettings.readOverview")(function* (
   service: "honcho" | "lobu",
   connection: ExternalMcpConnection,
@@ -46,9 +48,7 @@ export const readMemoryOverview = Effect.fn("MemorySettings.readOverview")(funct
     if (!block || typeof block !== "object" || !("text" in block) || typeof block.text !== "string")
       return yield* invalid();
     const raw = block.text;
-    return yield* Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown))(raw).pipe(
-      Effect.mapError(invalid),
-    );
+    return yield* decodeJsonUnknown(raw).pipe(Effect.mapError(invalid));
   });
   const result = yield* Effect.gen(function* () {
     if (service === "lobu") {

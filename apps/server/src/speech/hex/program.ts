@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - resolves local Hex executable path on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- resolves local Hex executable path on disk.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

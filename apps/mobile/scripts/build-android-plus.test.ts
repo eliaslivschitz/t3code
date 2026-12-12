@@ -25,11 +25,11 @@ it.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
     const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-apksigner-"));
     try {
       const pin = "b".repeat(64);
-      const grouped = `${pin.replaceAll(/(.{2})/g, "$1:").slice(0, -1)}`;
-      const stamp = `${"c"
+      const grouped = pin.replaceAll(/(.{2})/g, "$1:").slice(0, -1);
+      const stamp = "c"
         .repeat(64)
         .replaceAll(/(.{2})/g, "$1:")
-        .slice(0, -1)}`;
+        .slice(0, -1);
       const fake = NodePath.join(dir, "apksigner.cmd");
       const kotlin = NodePath.join(dir, "pin.kt");
       const certs = NodePath.join(dir, "certs.txt");

@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- X.509 certificate SHA-256 fingerprinting requires node:crypto.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- X.509 certificate SHA-256 fingerprinting requires node:crypto.
 import * as NodeCrypto from "node:crypto";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

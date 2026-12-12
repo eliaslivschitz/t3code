@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// oxlint-disable effecttsgo/nested-effect-gen-yield -- build and release tooling is a plain Node script that runs outside an Effect service.
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Console from "effect/Console";

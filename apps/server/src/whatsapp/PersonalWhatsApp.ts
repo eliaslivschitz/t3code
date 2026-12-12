@@ -8,7 +8,7 @@ import {
   type WhatsAppHistoryHeadInput,
   type WhatsAppSyncChatsInput,
 } from "@t3tools/contracts";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Hash each sidebar row synchronously while traversing the gateway page.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Hash each sidebar row synchronously while traversing the gateway page.
 import * as NodeCrypto from "node:crypto";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

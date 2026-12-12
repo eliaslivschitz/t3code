@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - local Top Git task branch engine.
 import { gitOptional, gitRaw } from "./git.ts";
 import type {
   TopGitApprovalKind,

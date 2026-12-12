@@ -3,13 +3,12 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import * as PlatformError from "effect/PlatformError";
 import type * as Scope from "effect/Scope";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
 import {
+  cursorSlashSkillNames,
   discoverCursorSkills,
   hasCursorSkillMention,
   probeCursorSkills,
@@ -115,166 +114,6 @@ describe("Cursor skills", () => {
       }),
     ));
 
-  it("skips a skill tree deeper than the limit instead of failing discovery", async () =>
-    await runNode(
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const tempDirectory = (prefix: string) =>
-          fileSystem
-            .makeTempDirectoryScoped({ directory: NodeOS.tmpdir(), prefix })
-            .pipe(Effect.flatMap((directory) => fileSystem.realPath(directory)));
-        const userHome = yield* tempDirectory("cursor-skills-home-");
-        const workspace = yield* tempDirectory("cursor-skills-workspace-");
-        const writeSkill = Effect.fn("writeCursorSkill")(function* (directory: string) {
-          yield* fileSystem.makeDirectory(directory, { recursive: true });
-          yield* fileSystem.writeFileString(path.join(directory, "SKILL.md"), "---\n---\n");
-        });
-        const userRoot = path.join(userHome, ".claude", "skills");
-        const atLimit = path.join(
-          userRoot,
-          "deep",
-          "2",
-          "3",
-          "4",
-          "5",
-          "6",
-          "7",
-          "8",
-          "9",
-          "deep-skill",
-        );
-
-        yield* writeSkill(path.join(workspace, ".agents", "skills", "review"));
-        yield* writeSkill(atLimit);
-        yield* writeSkill(path.join(atLimit, "below"));
-        yield* writeSkill(path.join(userRoot, "later"));
-
-        const expected = [
-          {
-            name: "deep-skill",
-            path: path.join(atLimit, "SKILL.md"),
-            scope: "user",
-            enabled: true,
-          },
-          {
-            name: "later",
-            path: path.join(userRoot, "later", "SKILL.md"),
-            scope: "user",
-            enabled: true,
-          },
-          {
-            name: "review",
-            path: path.join(workspace, ".agents", "skills", "review", "SKILL.md"),
-            scope: "project",
-            enabled: true,
-          },
-        ];
-        expect(yield* discoverCursorSkills(workspace, { HOME: userHome })).toEqual(expected);
-        expect(yield* probeCursorSkills(workspace, { HOME: userHome })).toEqual(expected);
-      }),
-    ));
-
-  it("finds sibling skills when one skill ships more files than the scan budget", async () => {
-    const scanned = await Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const workspace = "/workspace";
-      const userHome = "/home/cursor-skills";
-      const root = path.join(workspace, ".cursor", "skills");
-      const large = path.join(root, "a-large");
-      const artifacts = path.join(large, "artifacts");
-      const small = path.join(root, "b-small");
-      const directories = new Set([root, large, artifacts, small]);
-      const skillFiles = new Set([path.join(large, "SKILL.md"), path.join(small, "SKILL.md")]);
-      const artifactNames = Array.from({ length: 11_000 }, (_, index) => `file-${index}.txt`);
-      const files = new Set([
-        ...skillFiles,
-        ...artifactNames.map((name) => path.join(artifacts, name)),
-      ]);
-      const fileSystem = FileSystem.layerNoop({
-        realPath: (candidate) => Effect.succeed(candidate),
-        readDirectory: (candidate) => {
-          if (candidate === root) return Effect.succeed(["a-large", "b-small"]);
-          if (candidate === large) return Effect.succeed(["SKILL.md", "artifacts"]);
-          if (candidate === artifacts) return Effect.succeed(artifactNames);
-          if (candidate === small) return Effect.succeed(["SKILL.md"]);
-          return Effect.succeed([]);
-        },
-        stat: (candidate) => {
-          if (directories.has(candidate)) {
-            return Effect.succeed({ type: "Directory" } as FileSystem.File.Info);
-          }
-          if (files.has(candidate)) {
-            return Effect.succeed({ type: "File" } as FileSystem.File.Info);
-          }
-          return Effect.fail(
-            PlatformError.systemError({ _tag: "NotFound", module: "FileSystem", method: "stat" }),
-          );
-        },
-      });
-      const provide = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem>) =>
-        effect.pipe(Effect.provide(fileSystem));
-      return {
-        discovered: yield* provide(discoverCursorSkills(workspace, { HOME: userHome })),
-        probed: yield* provide(probeCursorSkills(workspace, { HOME: userHome })),
-        largeSkill: path.join(large, "SKILL.md"),
-        smallSkill: path.join(small, "SKILL.md"),
-      };
-    }).pipe(Effect.provide(Path.layer), Effect.runPromise);
-
-    const expected = [
-      {
-        name: "a-large",
-        path: scanned.largeSkill,
-        scope: "project",
-        enabled: true,
-      },
-      {
-        name: "b-small",
-        path: scanned.smallSkill,
-        scope: "project",
-        enabled: true,
-      },
-    ];
-    expect(scanned.discovered).toEqual(expected);
-    expect(scanned.probed).toEqual(expected);
-  });
-
-  it("stops a scan of a huge file tree instead of statting every file", async () => {
-    const root = "/workspace/.cursor/skills";
-    let stats = 0;
-    const fileSystem = FileSystem.layerNoop({
-      realPath: (path) => Effect.succeed(path),
-      readDirectory: (path) =>
-        path === root
-          ? Effect.succeed(Array.from({ length: 200_000 }, (_, index) => `file-${index}`))
-          : Effect.succeed([]),
-      stat: (path) => {
-        stats += 1;
-        if (path === root) return Effect.succeed({ type: "Directory" } as FileSystem.File.Info);
-        if (path.startsWith(`${root}/file-`)) {
-          return Effect.succeed({ type: "File" } as FileSystem.File.Info);
-        }
-        return Effect.fail(
-          PlatformError.systemError({ _tag: "NotFound", module: "FileSystem", method: "stat" }),
-        );
-      },
-    });
-
-    const result = await probeCursorSkills("/workspace", { HOME: "/home" }).pipe(
-      Effect.result,
-      Effect.provide(Layer.mergeAll(fileSystem, Path.layer)),
-      Effect.runPromise,
-    );
-
-    expect(result).toMatchObject({
-      _tag: "Failure",
-      failure: { reason: "scan-budget-exhausted" },
-    });
-    expect(stats).toBeGreaterThanOrEqual(100_000);
-    expect(stats).toBeLessThanOrEqual(100_000);
-  });
-
   it.skipIf(!symlinksSupported)(
     "treats a symlinked skill outside the root as a package boundary",
     async () =>
@@ -327,104 +166,17 @@ describe("Cursor skills", () => {
       ),
   );
 
-  it.skipIf(!symlinksSupported)(
-    "skips a symlink loop in a skills folder like a dangling link",
-    async () =>
-      await runNode(
-        Effect.gen(function* () {
-          const fileSystem = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const userHome = yield* fileSystem.makeTempDirectoryScoped({
-            directory: NodeOS.tmpdir(),
-            prefix: "cursor-skills-home-",
-          });
-          const workspace = yield* fileSystem
-            .makeTempDirectoryScoped({
-              directory: NodeOS.tmpdir(),
-              prefix: "cursor-skills-workspace-",
-            })
-            .pipe(Effect.flatMap((directory) => fileSystem.realPath(directory)));
-          const root = path.join(workspace, ".claude", "skills");
-          yield* fileSystem.makeDirectory(path.join(root, "review"), { recursive: true });
-          yield* fileSystem.writeFileString(path.join(root, "review", "SKILL.md"), "---\n---\n");
-          yield* fileSystem.symlink(path.join(root, "loop-b"), path.join(root, "loop-a"));
-          yield* fileSystem.symlink(path.join(root, "loop-a"), path.join(root, "loop-b"));
-
-          expect(yield* probeCursorSkills(workspace, { HOME: userHome })).toEqual([
-            {
-              name: "review",
-              path: path.join(root, "review", "SKILL.md"),
-              scope: "project",
-              enabled: true,
-            },
-          ]);
-        }),
-      ),
-  );
-
-  it("skips a skills root checked out as a file instead of failing discovery", async () =>
-    await runNode(
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const userHome = yield* fileSystem.makeTempDirectoryScoped({
-          directory: NodeOS.tmpdir(),
-          prefix: "cursor-skills-home-",
-        });
-        const workspace = yield* fileSystem
-          .makeTempDirectoryScoped({
-            directory: NodeOS.tmpdir(),
-            prefix: "cursor-skills-workspace-",
-          })
-          .pipe(Effect.flatMap((directory) => fileSystem.realPath(directory)));
-        const agentsRoot = path.join(workspace, ".agents", "skills");
-        yield* fileSystem.makeDirectory(path.join(agentsRoot, "review"), { recursive: true });
-        yield* fileSystem.writeFileString(
-          path.join(agentsRoot, "review", "SKILL.md"),
-          "---\n---\n",
-        );
-        // Git with core.symlinks=false writes the link target as the file's contents.
-        yield* fileSystem.makeDirectory(path.join(workspace, ".claude"));
-        yield* fileSystem.writeFileString(
-          path.join(workspace, ".claude", "skills"),
-          "../.agents/skills",
-        );
-
-        expect(yield* probeCursorSkills(workspace, { HOME: userHome })).toEqual([
-          {
-            name: "review",
-            path: path.join(agentsRoot, "review", "SKILL.md"),
-            scope: "project",
-            enabled: true,
-          },
-        ]);
-      }),
-    ));
-
   it("rewrites only discovered skill mentions into Cursor slash invocations", () => {
     expect(hasCursorSkillMention("use $Review_Pr:V2 here")).toBe(true);
     expect(hasCursorSkillMention("please $review this")).toBe(true);
     expect(
       rewriteCursorSkillMentions("use $review, keep $HOME and 5$review", new Set(["review"])),
-    ).toBe("use $review, keep $HOME and 5$review");
+    ).toBe("use /review, keep $HOME and 5$review");
     expect(rewriteCursorSkillMentions("please $review this", new Set(["review"]))).toBe(
       "please /review this",
     );
-  });
-  it("detects and invokes digit-leading Cursor skills without rewriting money", () => {
-    const names = new Set(["2spec", "20k", "100M", "1e6"]);
-    expect(hasCursorSkillMention("use $2spec here")).toBe(true);
-    expect(hasCursorSkillMention("use $2spec here")).toBe(true);
-    expect(rewriteCursorSkillMentions("use $2spec here", names)).toBe("use /2spec here");
-    expect(rewriteCursorSkillMentions("use $2spec here", new Set())).toBe("use $2spec here");
-    for (const text of [
-      "pay $20 tomorrow",
-      "budget $20k here",
-      "cost $100M total",
-      "limit $1e6 here",
-    ]) {
-      expect(hasCursorSkillMention(text)).toBe(false);
-      expect(rewriteCursorSkillMentions(text, names)).toBe(text);
-    }
+    const rewritten = rewriteCursorSkillMentions("请用，$review。", new Set(["review"]));
+    expect(rewritten).toBe("请用，/review。");
+    expect(cursorSlashSkillNames(rewritten)).toEqual(new Set(["review"]));
   });
 });

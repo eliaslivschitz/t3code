@@ -708,7 +708,6 @@ export function buildProjectOpenWaSavePatch(
         : { storedAs: { server: PROJECT_OPENWA_MCP_SERVER_NAME, variable: storedKey.name } }),
     };
   } else if (token.length > 0) {
-    // oxlint-disable-next-line t3code/no-untranslated-copy -- HTTP Authorization Bearer scheme
     header = { name: AUTHORIZATION_HEADER, value: `Bearer ${token}`, sensitive: true };
   }
 

@@ -17,10 +17,13 @@ import { resolveTopGitTitle } from "@t3tools/client-runtime/state/top-git";
 import { Chip } from "../../components/ui/Chip";
 import { useTopGitTitleMode } from "../../state/topGit";
 import { pullRequestTabOffset } from "./pullRequestTabScroll";
-import { guideFocusedRows, type GuideDiffFocus } from "./guide/guideDiffFocus";
+import { guideFocusedRows, type GuideDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import { PullRequestGuideContent } from "./guide/PullRequestGuideScreen";
 import { useReviewGuidesEnabled } from "./guide/useReviewGuide";
-import { filterPullRequestActivity, type ActivityFilter } from "./pullRequestActivityFilter";
+import {
+  filterPullRequestActivity,
+  type ActivityFilter,
+} from "@t3tools/client-runtime/pull-request-activity-filter";
 import { PullRequestActivityFilters } from "./PullRequestActivityFilters";
 import { usePullRequestActivityFilter } from "./usePullRequestActivityFilter";
 import type { LegendListRef } from "@legendapp/list/react-native";
@@ -62,7 +65,10 @@ import {
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { pullRequestReviewKey, reviewDraftReplacement } from "./pullRequestReviewDrafts";
+import {
+  pullRequestReviewKey,
+  reviewDraftReplacement,
+} from "@t3tools/client-runtime/pull-request-review-drafts";
 import {
   EnvironmentId,
   ProjectId,
@@ -1094,7 +1100,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
   const filter = usePullRequestFileFilter(
     result.parsed,
     viewed,
-    linkPath ?? (route.params.focus ? route.params.path : undefined),
+    linkPath ?? (route.params.path || undefined),
     [
       route.params.path,
       ...reviewDraft.draft.comments.map((comment) => comment.path),

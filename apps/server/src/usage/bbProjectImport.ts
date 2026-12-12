@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The optional seed is a separate read-only SQLite database.
+// oxlint-disable effecttsgo/node-builtin-import -- The optional seed is a separate read-only SQLite database.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeSqlite from "node:sqlite";
 import { BbHistoryStatus, UsageReadError } from "@t3tools/contracts";

@@ -143,12 +143,22 @@ import Migration0122 from "./Migrations/122_WorkflowOpenedRunReceipts.ts";
 import Migration0123 from "./Migrations/123_WorkflowRunTagIndex.ts";
 import Migration0124 from "./Migrations/124_PullRequestThreadIndex.ts";
 import Migration0125 from "./Migrations/125_WorkflowRunReferenceLookup.ts";
-import Migration0126 from "./Migrations/126_ProjectHistoryImport.ts";
-import Migration0127 from "./Migrations/127_ContinuityMemory.ts";
-import Migration0128 from "./Migrations/128_AndroidUpdateMailbox.ts";
-import Migration0129 from "./Migrations/129_WorkItems.ts";
-import Migration0130 from "./Migrations/130_WorkItemVerifications.ts";
-import Migration0131 from "./Migrations/131_DropWorkItems.ts";
+import Migration0126 from "./Migrations/126_ScheduledTaskPendingOutcome.ts";
+import Migration0127 from "./Migrations/127_ScheduledRunPromptIndex.ts";
+import Migration0128 from "./Migrations/128_RunRestartContinuationIndex.ts";
+import Migration0129 from "./Migrations/129_PendingSettleScripts.ts";
+import Migration0130 from "./Migrations/130_CleanMessageSearchIndex.ts";
+import Migration0131 from "./Migrations/131_WorkflowRunResultPreviews.ts";
+import Migration0132 from "./Migrations/132_DropCommandReceiptSequenceIndex.ts";
+import Migration0133 from "./Migrations/133_StripStoredToolOutputImageBytes.ts";
+import Migration0134 from "./Migrations/134_RefreshLinkLabelSearchText.ts";
+import Migration0135 from "./Migrations/135_ScheduledTaskGateScript.ts";
+import ForkMigration0126 from "./Migrations/126_ProjectHistoryImport.ts";
+import ForkMigration0127 from "./Migrations/127_ContinuityMemory.ts";
+import ForkMigration0128 from "./Migrations/128_AndroidUpdateMailbox.ts";
+import ForkMigration0129 from "./Migrations/129_WorkItems.ts";
+import ForkMigration0130 from "./Migrations/130_WorkItemVerifications.ts";
+import ForkMigration0131 from "./Migrations/131_DropWorkItems.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -277,15 +287,25 @@ const migrationEntries = [
   [123, "WorkflowRunTagIndex", Migration0123],
   [124, "PullRequestThreadIndex", Migration0124],
   [125, "WorkflowRunReferenceLookup", Migration0125],
+  [126, "ScheduledTaskPendingOutcome", Migration0126],
+  [127, "ScheduledRunPromptIndex", Migration0127],
+  [128, "RunRestartContinuationIndex", Migration0128],
+  [129, "PendingSettleScripts", Migration0129],
+  [130, "CleanMessageSearchIndex", Migration0130],
+  [131, "WorkflowRunResultPreviews", Migration0131],
+  [132, "DropCommandReceiptSequenceIndex", Migration0132],
+  [133, "StripStoredToolOutputImageBytes", Migration0133],
+  [134, "RefreshLinkLabelSearchText", Migration0134],
+  [135, "ScheduledTaskGateScript", Migration0135],
 ] as const;
 
 const forkMigrationEffects = {
-  126: Migration0126,
-  127: Migration0127,
-  128: Migration0128,
-  129: Migration0129,
-  130: Migration0130,
-  131: Migration0131,
+  126: ForkMigration0126,
+  127: ForkMigration0127,
+  128: ForkMigration0128,
+  129: ForkMigration0129,
+  130: ForkMigration0130,
+  131: ForkMigration0131,
 };
 
 // Fork-only migrations live in their own ledger table; see forkMigrationLedger.ts.

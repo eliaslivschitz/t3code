@@ -1,10 +1,10 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Each watcher launch gets its own attempt id.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Each watcher launch gets its own attempt id.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Spawning and killing exact captured child PID trees requires node:child_process.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Spawning and killing exact captured child PID trees requires node:child_process.
 import * as NodeChildProcess from "node:child_process";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- The build child writes to its own log file so it does not inherit the watcher's pipe.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The build child writes to its own log file so it does not inherit the watcher's pipe.
 import * as NodeFS from "node:fs";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- The build log path is joined without the Effect Path service.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The build log path is joined without the Effect Path service.
 import * as NodePath from "node:path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
@@ -472,7 +472,7 @@ export function waitForBoolean(promise: Promise<boolean>, timeoutMs: number): Pr
       clearTimeout(timer);
       resolve(value);
     };
-    // @effect-diagnostics-next-line globalTimers:off -- A stuck taskkill must not hang the watcher tick.
+    // oxlint-disable-next-line effecttsgo/global-timers -- A stuck taskkill must not hang the watcher tick.
     const timer = setTimeout(() => finish(false), timeoutMs);
     promise.then(finish, () => finish(false));
   });
@@ -495,7 +495,7 @@ export function confirmProcessStop(
     } else if (isAlive(pid)) {
       await waitForBoolean(
         new Promise<boolean>((resolve) => {
-          // @effect-diagnostics-next-line globalTimers:off -- An adopted pid has no exit event. One wait is the exit check.
+          // oxlint-disable-next-line effecttsgo/global-timers -- An adopted pid has no exit event. One wait is the exit check.
           setTimeout(() => resolve(!isAlive(pid)), CANCEL_WAIT_MS);
         }),
         CANCEL_WAIT_MS,
@@ -854,7 +854,7 @@ export class MainReleaseWatchController {
     if (ready(first)) return first;
     if (this.runner.attemptIsFinalizing?.(sha, pid) === true) {
       for (let wait = 0; wait < 20; wait += 1) {
-        // @effect-diagnostics-next-line globalTimers:off -- The runner is renaming its outcome file. One second is enough to read it.
+        // oxlint-disable-next-line effecttsgo/global-timers -- The runner is renaming its outcome file. One second is enough to read it.
         await new Promise((resolve) => setTimeout(resolve, 50));
         const next = this.readDecision(sha, pid, attempt);
         if (ready(next)) return next;

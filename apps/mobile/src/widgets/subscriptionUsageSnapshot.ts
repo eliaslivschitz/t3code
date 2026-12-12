@@ -2,8 +2,7 @@ import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/prov
 import {
   collectLimitAccounts,
   collectLimitPools,
-  sessionAndWeeklyWindows,
-  usedPercent,
+  remainingPercent,
   type LimitAccount,
   type LimitPoolWindow,
   type LimitPresentations,
@@ -23,10 +22,10 @@ export interface SubscriptionUsageText {
   refresh: string;
   noSessionLimit: string;
   noWeeklyLimit: string;
-  subscriptionUsage: string;
-  percentUsed: string;
-  windowPercentUsed: string;
-  used: string;
+  subscriptionRemaining: string;
+  percentLeft: string;
+  windowPercentLeft: string;
+  left: string;
   notApplicable: string;
   openApp: string;
   noLimits: string;
@@ -76,7 +75,7 @@ export const WIDGET_REFRESH_INTERVAL = 5 * 60_000;
 export function createWidgetRefresher<Id>(refresh: (id: Id) => Promise<unknown>) {
   const attempted = new Map<Id, number>();
   const pending = new Set<Id>();
-  return async (connected: readonly Id[], now: number) => {
+  const run = async (connected: readonly Id[], now: number) => {
     await Promise.allSettled(
       connected.map(async (id) => {
         if (pending.has(id) || now - (attempted.get(id) ?? -Infinity) < WIDGET_REFRESH_INTERVAL)
@@ -91,6 +90,11 @@ export function createWidgetRefresher<Id>(refresh: (id: Id) => Promise<unknown>)
       }),
     );
   };
+  return Object.assign(run, {
+    resetCooldown: () => {
+      attempted.clear();
+    },
+  });
 }
 
 // Widget snapshots must not persist account emails.
@@ -138,7 +142,7 @@ function widgetAccounts(window: LimitPoolWindow, resolve: MessageResolver): Widg
     const reset = resetsAt > checkedAt;
     return {
       ...account,
-      remaining: 100 - usedPercent(column.window),
+      remaining: remainingPercent(column.window),
       refill: reset ? column.refillPercent : 0,
       ...(reset && {
         resetsAt,
@@ -171,10 +175,12 @@ function subscriptionUsageText(
     refresh: resolve(msg`Open ${{ app: "T3" }} to refresh`),
     noSessionLimit: resolve(msg("No session limit reported")),
     noWeeklyLimit: resolve(msg("No weekly limit reported")),
-    subscriptionUsage: resolve(msg("Subscription usage")),
-    percentUsed: resolve(msg`${{ used: "{used}" }}% used`),
-    windowPercentUsed: resolve(msg`${{ window: "{window}" }} · ${{ used: "{used}" }}% used`),
-    used: resolve(msg({ context: "follows a bold percentage, as in 40% used" })`used`),
+    subscriptionRemaining: resolve(msg("Subscription remaining")),
+    percentLeft: resolve(msg`${{ remaining: "{remaining}" }}% left`),
+    windowPercentLeft: resolve(
+      msg`${{ window: "{window}" }} · ${{ remaining: "{remaining}" }}% left`,
+    ),
+    left: resolve(msg({ context: "follows a bold percentage, as in 40% left" })`left`),
     notApplicable: resolve(msg({ context: "no usage limit for the chosen period" })`N/A`),
     openApp: resolve(msg`Open ${{ app: "T3" }}`),
     noLimits: resolve(msg("No subscription limits available.")),
@@ -186,7 +192,7 @@ function subscriptionUsageText(
     ),
     windowAccessibility: resolve(
       // oxlint-disable-next-line t3code/no-untranslated-copy -- placeholders the widget fills in
-      msg`${{ provider: "{provider}" }}, ${{ window: "{window}" }}, ${{ used: "{used}" }} percent used. ${{ reset: "{reset}" }}. ${{ detail: "{detail}" }}.`,
+      msg`${{ provider: "{provider}" }}, ${{ window: "{window}" }}, ${{ remaining: "{remaining}" }} percent remaining. ${{ reset: "{reset}" }}. ${{ detail: "{detail}" }}.`,
     ),
     moreInApp: Object.fromEntries(
       Array.from({ length: maxHiddenWindows }, (_, index) => [
@@ -249,8 +255,13 @@ function subscriptionUsageProps(
           (a, b) => a.remainingPercent - b.remainingPercent,
         );
         const selectedWindows = [
-          ...new Set([...sessionAndWeeklyWindows(pool.windows), ...sortedWindows]),
+          ...new Set([
+            sortedWindows.find((window) => window.kind === "session"),
+            sortedWindows.find((window) => window.kind === "weekly"),
+            ...sortedWindows,
+          ]),
         ]
+          .filter((window) => window !== undefined)
           .slice(0, maxWindowsPerProvider)
           .sort((a, b) => a.remainingPercent - b.remainingPercent);
         return {
@@ -268,14 +279,14 @@ function subscriptionUsageProps(
                     },
                   )}`,
                 )
-              : resolve(msg("Subscription usage")),
+              : resolve(msg("Subscription remaining")),
           expiresAt: fresh ? expiresAt : 0,
           totalWindows: fresh ? pool.windows.length : 0,
           windows: fresh
             ? selectedWindows.map((window) => ({
                 kind: window.kind,
                 label: window.label,
-                remaining: 100 - window.usedPercent,
+                remaining: Math.round(window.remainingPercent),
                 reset: window.resets[0]
                   ? isUpcoming(window.resets[0])
                     ? resolve(msg`Next reset ${{ time: resetTime(window.resets[0].at) }}`)

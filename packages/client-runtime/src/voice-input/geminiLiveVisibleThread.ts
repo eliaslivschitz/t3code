@@ -24,6 +24,7 @@ export function visibleLiveMessage(
       (ref) => ref.label,
     ),
   );
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- the live voice model reads this label aloud and the owner asked for no translations
   if (presentation.attribution === "automation" && body !== "open") return "Scheduled task";
   const visible = display.replace(/<t3_context\b[^>]*>[\s\S]*?(?:<\/t3_context>|$)/giu, "");
   const text = displayMarkdownLinks(

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Expo signatures require Node RSA PKCS#1 and X.509 verification.
+// oxlint-disable effecttsgo/process-env-in-effect -- build and release tooling is a plain Node script that runs outside an Effect service.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Expo signatures require Node RSA PKCS#1 and X.509 verification.
 import * as NodeCrypto from "node:crypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";

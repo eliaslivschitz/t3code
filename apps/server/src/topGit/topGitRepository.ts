@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - synchronous local git plumbing and json store.
+// oxlint-disable effecttsgo/node-builtin-import -- synchronous local git plumbing and json store.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

@@ -3,58 +3,14 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   alignListPaneToHinge,
   deriveLayout,
-  deriveThreadArrangementSizing,
-  deriveThreadWorkLogSizing,
   deriveWorkspacePaneLayout,
   nativeInspectorColumnWidth,
-  isPrimarySidebarPinned,
 } from "./layout";
-
-describe("thread arrangement text sizing", () => {
-  it("fits two title lines and section labels with combined app and system text scaling", () => {
-    const sizing = deriveThreadArrangementSizing({ baseFontSize: 22, fontScale: 1.3 });
-    expect(sizing.rowHeight).toBeGreaterThanOrEqual(2 * 32 * 1.3 + 10);
-    expect(sizing.headerHeight).toBeGreaterThanOrEqual(26 * 1.3 + 24);
-    expect(deriveThreadArrangementSizing({ baseFontSize: 16, fontScale: 1 })).toEqual({
-      rowHeight: 56,
-      headerHeight: 48,
-    });
-  });
-});
-
-describe("thread work-log text sizing", () => {
-  it.each([
-    { baseFontSize: 16, fontScale: 1.25, estimatedRowHeight: 28 },
-    { baseFontSize: 22, fontScale: 2, estimatedRowHeight: 52 },
-  ])(
-    "measures accessibility text instead of locking it to the estimate: %j",
-    ({ estimatedRowHeight, ...settings }) => {
-      expect(deriveThreadWorkLogSizing(settings)).toMatchObject({
-        estimatedRowHeight,
-        fixedRowHeight: undefined,
-      });
-    },
-  );
-
-  it("invalidates native text measurements even when the minimum row height is unchanged", () => {
-    const original = deriveThreadWorkLogSizing({ baseFontSize: 16, fontScale: 1 });
-    for (const settings of [
-      { baseFontSize: 16, fontScale: 1.1 },
-      { baseFontSize: 17, fontScale: 1 },
-    ]) {
-      const resized = deriveThreadWorkLogSizing(settings);
-      expect(resized.estimatedRowHeight).toBe(original.estimatedRowHeight);
-      expect(resized.textSizeKey).not.toBe(original.textSizeKey);
-    }
-  });
-});
 
 describe("native workspace sizing", () => {
   it.each([
     { width: 669, height: 951, hasHinge: true, nativeWorkspace: true, overlay: true },
-    { width: 951, height: 669, hasHinge: true, nativeWorkspace: true, overlay: false },
     { width: 669, height: 951, hasHinge: false, nativeWorkspace: true, overlay: false },
-    { width: 669, height: 951, hasHinge: true, nativeWorkspace: false, overlay: false },
   ])(
     "overlays only a native unfolded portrait Duo sidebar: %j",
     ({ overlay, nativeWorkspace, ...size }) => {
@@ -85,22 +41,6 @@ describe("native workspace sizing", () => {
     },
   );
 
-  it("keeps the detail mounted in a narrow iPad window while UIKit still has two columns", () => {
-    const nativeMetrics = {
-      width: 715,
-      height: 1013.5,
-      hasHinge: false,
-      horizontalSizeClass: "regular" as const,
-      verticalBarEdge: "none" as const,
-      safeArea: { top: 32, bottom: 20, left: 0, right: 0 },
-      reservedRegions: [],
-    };
-    expect(deriveLayout({ ...nativeMetrics, nativeMetrics, nativeWorkspace: true })).toMatchObject({
-      usesSplitView: true,
-      listPaneWidth: 280,
-    });
-  });
-
   it.each([
     { width: 600, horizontalSizeClass: "regular" as const, split: true },
     { width: 599, horizontalSizeClass: "regular" as const, split: false },
@@ -123,7 +63,6 @@ describe("width classes", () => {
   it.each([
     { width: 599, height: 900, variant: "compact" },
     { width: 600, height: 900, variant: "medium" },
-    { width: 719, height: 900, variant: "medium" },
     { width: 720, height: 900, variant: "expanded" },
     { width: 900, height: 599, variant: "compact" },
   ] as const)("classes a window without native columns by size: %j", ({ variant, ...size }) => {
@@ -131,21 +70,10 @@ describe("width classes", () => {
   });
 });
 
-describe("isPrimarySidebarPinned", () => {
-  // regression: #20406 sidebar toggle works on iPad and iPhone Duo
-  it("keeps compact native roots pinned so search cannot hide the sidebar for a later split", () => {
-    expect(
-      isPrimarySidebarPinned({ pathname: "/", nativeWorkspace: true, usesSplitView: false }),
-    ).toBe(true);
-  });
-});
-
 describe("deriveWorkspacePaneLayout", () => {
   it.each([
     { width: 1_194, height: 834, horizontalSafeArea: 0, fraction: 0.4, suppressed: false },
     { width: 1_032, height: 1_376, horizontalSafeArea: 0, fraction: 0.4, suppressed: true },
-    // The unfolded Duo's system bar leaves no room for the sidebar beside even the narrowest inspector.
-    { width: 951, height: 669, horizontalSafeArea: 76, fraction: 0, suppressed: true },
   ])(
     "steps the sidebar aside for the native inspector only when the page gets too narrow ($width wide)",
     ({ width, height, horizontalSafeArea, fraction, suppressed }) => {

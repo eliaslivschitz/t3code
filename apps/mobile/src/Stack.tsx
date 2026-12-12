@@ -84,6 +84,7 @@ import { McpAppFullscreenScreen } from "./features/threads/McpAppFullscreenScree
 import { CameraScreen } from "./features/camera/CameraScreen";
 import { CameraTakesScreen } from "./features/camera/CameraTakesScreen";
 import { ConnectionsRouteScreen } from "./features/connection/ConnectionsRouteScreen";
+import { WelcomeRouteScreen } from "./features/connection/WelcomeRouteScreen";
 import { ConnectionsNewRouteScreen } from "./features/connection/ConnectionsNewRouteScreen";
 import {
   ProjectDashboardScreen,
@@ -151,8 +152,11 @@ import {
 } from "./features/settings/ScheduledTaskPickerScreens";
 import { SettingsKeyboardRouteScreen } from "./features/settings/SettingsKeyboardRouteScreen";
 import { SettingsLegalRouteScreen } from "./features/settings/SettingsLegalRouteScreen";
+import {
+  SettingsVoiceAdvancedRouteScreen,
+  SettingsVoiceRouteScreen,
+} from "./features/settings/SettingsVoiceRouteScreen";
 import { GeminiLiveSettings } from "./features/settings/GeminiLiveSettings";
-import { SettingsVoiceRouteScreen } from "./features/settings/SettingsVoiceRouteScreen";
 import { SettingsVoiceModelsRouteScreen } from "./features/settings/SettingsVoiceModelsRouteScreen";
 import { SettingsAndroidRouteScreen } from "./features/settings/SettingsAndroidRouteScreen";
 import {
@@ -224,6 +228,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsKeyboard: msg("Keyboard"),
   SettingsGeminiLive: msg("Live voice"),
   SettingsVoice: msg("Dictation"),
+  SettingsVoiceAdvanced: msg("Advanced"),
   SettingsAndroid: msg("Android integration"),
   SettingsFollowUp: msg({ context: "noun, settings page title" })`Chat`,
   SettingsMagicComposer: msg("Magic Composer"),
@@ -435,6 +440,11 @@ const SETTINGS_SCREENS = {
   SettingsAndroid: createNativeStackScreen({
     screen: SettingsAndroidRouteScreen,
     linking: "settings/android",
+    options: settingsPage(),
+  }),
+  SettingsVoiceAdvanced: createNativeStackScreen({
+    screen: SettingsVoiceAdvancedRouteScreen,
+    linking: "settings/voice/advanced",
     options: settingsPage(),
   }),
   SettingsVoiceModels: createNativeStackScreen({
@@ -967,6 +977,14 @@ const RootStackConfig = createWorkspaceStackNavigator({
       linking: "settings/legal",
       options: modalRoute({ header: "solid" }),
     }),
+    Welcome: createNativeStackScreen({
+      screen: WelcomeRouteScreen,
+      options: {
+        ...immersiveRoute({ fullWidth: true }),
+        animation: "none",
+        statusBarStyle: "light",
+      },
+    }),
     ConnectOnboarding: createNativeStackScreen({
       screen: ConnectOnboardingRouteScreen,
       linking: "connect-onboarding",
@@ -984,7 +1002,10 @@ const RootStackConfig = createWorkspaceStackNavigator({
     ConnectionsNew: createNativeStackScreen({
       screen: ConnectionsNewRouteScreen,
       linking: "connections/new",
-      options: sheetRoute({ detent: 0.55, maxDetent: 0.7 }),
+      options: ({ route }) =>
+        route.params?.mode === "direct"
+          ? sheetRoute({ detent: "full" })
+          : sheetRoute({ detent: 0.55, maxDetent: 0.7 }),
     }),
     NotFound: createNativeStackScreen({
       screen: NotFoundScreen,

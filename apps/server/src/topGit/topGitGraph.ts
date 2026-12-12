@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - local Top Git thread graph store and builder.
+// oxlint-disable effecttsgo/node-builtin-import -- local Top Git thread graph store and builder.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 

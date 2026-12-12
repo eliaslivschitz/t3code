@@ -1,8 +1,9 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Lock owner tokens are random bytes, not an Effect service.
+// oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- build and release tooling is a plain Node script that runs outside an Effect service.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Lock owner tokens are random bytes, not an Effect service.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- A reused pid is recognized from its command start time.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A reused pid is recognized from its command start time.
 import * as NodeChildProcess from "node:child_process";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Exclusive lockfile creation uses Node fs/promises open("wx").
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Exclusive lockfile creation uses Node fs/promises open("wx").
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as HostProcess from "@t3tools/shared/HostProcess";

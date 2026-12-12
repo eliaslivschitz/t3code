@@ -1,3 +1,4 @@
+// oxlint-disable effecttsgo/any-unknown-in-error-context, effecttsgo/global-date-in-effect, effecttsgo/global-timers, effecttsgo/node-builtin-import -- build and release tooling is a plain Node script that runs outside an Effect service.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";

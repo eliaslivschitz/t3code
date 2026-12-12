@@ -24,10 +24,11 @@ import * as SpeechService from "./SpeechService.ts";
 // A recording client streams audio continuously; behind a proxy a vanished
 // client never closes the server side, so silence is the only sign it is gone.
 const SPEECH_SOCKET_IDLE_TIMEOUT = "15 seconds";
-// Maximum time to wait for an in-flight builtin transcription step/finish without progress.
-const SPEECH_SOCKET_STALL_TIMEOUT = "60 seconds";
 // Hex live dictation stays open up to 90s of quiet on the client (and bounds stalled steps too).
 const HEX_LIVE_SOCKET_IDLE_TIMEOUT = "95 seconds";
+// A frame left unanswered this many idle periods (two minutes) means the engine is stuck;
+// the client gives up after the same time.
+const SPEECH_SOCKET_STALLED_PERIODS = 8;
 
 const isHexServiceError = Schema.is(HexService.HexServiceError);
 const decodeCommand = Schema.decodeUnknownEffect(Schema.fromJsonString(SpeechStreamCommand));
@@ -88,7 +89,12 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
               "Hex is selected as the speech engine on this environment. Use Hex live dictation or batch transcription.",
             );
           }
-          stream = yield* speech.startStream(command.options).pipe(Scope.provide(scope));
+          stream = yield* speech
+            .startStream(command.options, {
+              audioEncoding: command.audioEncoding,
+              partialText: command.partialText,
+            })
+            .pipe(Scope.provide(scope));
           yield* send({ type: "ready" });
           return;
         }
@@ -149,14 +155,11 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
   let unanswered = 0;
   const activity = yield* Queue.sliding<void>(1);
   const idle = Effect.gen(function* () {
+    let silentPeriods = 0;
     while (true) {
-      const timeout = hexMode
-        ? HEX_LIVE_SOCKET_IDLE_TIMEOUT
-        : unanswered === 0
-          ? SPEECH_SOCKET_IDLE_TIMEOUT
-          : SPEECH_SOCKET_STALL_TIMEOUT;
+      const timeout = hexMode ? HEX_LIVE_SOCKET_IDLE_TIMEOUT : SPEECH_SOCKET_IDLE_TIMEOUT;
       const heard = yield* Queue.take(activity).pipe(Effect.timeoutOption(timeout));
-      if (Option.isNone(heard)) {
+      if (Option.isNone(heard) && hexMode) {
         if (unanswered > 0) {
           yield* fail("Live transcription timed out waiting for the speech engine.").pipe(
             Effect.ignore,
@@ -164,13 +167,9 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
         }
         return;
       }
+      if (Option.isSome(heard)) silentPeriods = 0;
+      else if (unanswered === 0 || ++silentPeriods >= SPEECH_SOCKET_STALLED_PERIODS) return;
     }
-  });
-  const builtinMaxDuration = Effect.gen(function* () {
-    yield* Effect.sleep("10 minutes");
-    if (!hexMode) return;
-    // Hex live dictation has no 10-minute wall-clock cap; idle timeout bounds abandoned sockets.
-    return yield* Effect.never;
   });
   const read = Effect.gen(function* () {
     const pending = yield* Queue.bounded<string | Uint8Array>(2);
@@ -192,7 +191,7 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
       });
     }
   });
-  yield* Effect.raceFirst(Effect.raceFirst(read, idle), builtinMaxDuration).pipe(Effect.ignore);
+  yield* Effect.raceFirst(read, idle).pipe(Effect.ignore);
 });
 
 export const speechStreamRouteLayer = Layer.unwrap(

@@ -1,3 +1,4 @@
+import { usageLimitsShowUsedAtom } from "../../state/preferences";
 import { environmentIdsKey, resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
 import * as Dialog from "../../components/ui/Dialog";
 import { RegistryContext, useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -14,8 +15,9 @@ import {
 import {
   type ResetCreditChoice,
   paceOf,
-  paceElapsedPercent,
-  usedPercent,
+  paceRemainingPercent,
+  remainingPercent,
+  usageLimitDisplayPercent,
   resetCountdown,
 } from "@t3tools/shared/usageLimits";
 import { formatDuration, limitsNotice, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
@@ -62,16 +64,19 @@ function WindowRow(props: {
   readonly now: number;
 }) {
   const { window, now } = props;
-  const used = usedPercent(window);
-  const elapsed = paceElapsedPercent(window, now);
+  const showUsed = useAtomValue(usageLimitsShowUsedAtom) === true;
+  const remaining = remainingPercent(window);
+  const displayed = usageLimitDisplayPercent(remaining, showUsed);
+  const timeLeft = paceRemainingPercent(window, now);
+  const tick = timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed);
   const pace = paceOf(window, now);
   const m = useMessages();
   const resetsIn = resetLabels(window, now, m)?.full;
   const [barWidth, setBarWidth] = useState(0);
   const tickX =
-    elapsed === null || barWidth < 6
+    tick === null || barWidth < 6
       ? null
-      : Math.min(Math.max((barWidth * elapsed) / 100, 3), barWidth - 3);
+      : Math.min(Math.max((barWidth * tick) / 100, 3), barWidth - 3);
   const bar = (
     <View
       className="h-1.5 flex-row overflow-hidden rounded-full bg-subtle"
@@ -79,15 +84,18 @@ function WindowRow(props: {
     >
       <View
         className={
-          used >= 90
+          remaining <= 10
             ? "h-full rounded-full bg-red-500"
-            : used >= 70
+            : remaining <= 30
               ? "h-full rounded-full bg-amber-500"
               : "h-full rounded-full bg-foreground"
         }
-        style={[{ flex: used }, used < 70 && props.color ? { backgroundColor: props.color } : null]}
+        style={[
+          { flex: displayed },
+          remaining > 30 && props.color ? { backgroundColor: props.color } : null,
+        ]}
       />
-      <View style={{ flex: 100 - used }} />
+      <View style={{ flex: 100 - displayed }} />
     </View>
   );
   return (
@@ -95,9 +103,15 @@ function WindowRow(props: {
       <View className="flex-row items-baseline justify-between gap-3">
         <Text className="text-sm text-foreground">{window.label}</Text>
         <Text className="text-sm font-t3-medium tabular-nums text-foreground">
-          <T>
-            <Var>{used}</Var>% used
-          </T>
+          {showUsed ? (
+            <T>
+              <Var>{displayed}</Var>% used
+            </T>
+          ) : (
+            <T>
+              <Var>{remaining}</Var>% left
+            </T>
+          )}
         </Text>
       </View>
       <View

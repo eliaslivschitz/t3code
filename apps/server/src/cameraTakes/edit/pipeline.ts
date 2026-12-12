@@ -1,4 +1,4 @@
-// @effect-diagnostics globalConsole:off globalDate:off -- the edit log and the retry clock sit outside an Effect service.
+// oxlint-disable effecttsgo/global-console, effecttsgo/global-date -- the edit log and the retry clock sit outside an Effect service.
 import { burnCaptioned } from "./burn.ts";
 import { draftIdeas } from "./ideas.ts";
 import {

@@ -142,6 +142,7 @@ export const layerAndroidBridge = Layer.effectDiscard(
           }
         }),
       ),
+      // oxlint-disable-next-line t3code/no-unbounded-retry -- the bridge identity is read until the Android service answers; a spaced loop stops with the scope
       Effect.retry(Schedule.spaced(BRIDGE_RETRY_DELAY)),
       Effect.map((deviceId) => `t3plus-${deviceId}`),
     );

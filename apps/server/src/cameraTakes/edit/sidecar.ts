@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off -- the edit note sits beside the uploaded mp4, outside the server database.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- the edit note sits beside the uploaded mp4, outside the server database.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

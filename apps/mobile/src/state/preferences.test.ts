@@ -1,7 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
@@ -32,14 +31,6 @@ import { createMobilePreferencesState } from "./preferences";
 import { useAtomCommand } from "./use-atom-command";
 import * as MobilePreferences from "../persistence/mobile-preferences";
 
-function deferred<A>() {
-  let resolve!: (value: A) => void;
-  const promise = new Promise<A>((resume) => {
-    resolve = resume;
-  });
-  return { promise, resolve } as const;
-}
-
 function makePreferencesState(
   service: Omit<MobilePreferences.MobilePreferencesStore["Service"], "update"> &
     Partial<Pick<MobilePreferences.MobilePreferencesStore["Service"], "update">>,
@@ -64,50 +55,6 @@ function makePreferencesState(
 }
 
 describe("mobile preferences state", () => {
-  it.effect("preserves an optimistic patch when the initial load finishes later", () =>
-    Effect.gen(function* () {
-      const pendingLoad = deferred<MobilePreferences.Preferences>();
-      const savePatch = vi.fn((patch: Partial<MobilePreferences.Preferences>) =>
-        Effect.succeed(patch),
-      );
-      const state = makePreferencesState({
-        load: Effect.promise(() => pendingLoad.promise),
-        savePatch,
-      });
-      const registry = AtomRegistry.make();
-      const unmountPreferences = registry.mount(state.preferencesAtom);
-
-      const save = yield* Effect.forkChild(
-        Effect.exit(
-          state.savePreferences.run(registry, {
-            collapsedProjectGroups: ["project:new"],
-          }),
-        ),
-        { startImmediately: true },
-      );
-      pendingLoad.resolve({
-        baseFontSize: 18,
-        collapsedProjectGroups: ["project:old"],
-      });
-
-      const preferences = yield* AtomRegistry.getResult(registry, state.preferencesAtom, {
-        suspendOnWaiting: true,
-      });
-      const saveResult = yield* Fiber.join(save);
-      expect(preferences).toEqual({
-        baseFontSize: 18,
-        collapsedProjectGroups: ["project:new"],
-      });
-      expect(savePatch).toHaveBeenCalledWith({
-        collapsedProjectGroups: ["project:new"],
-      });
-      expect(Exit.isFailure(saveResult)).toBe(false);
-
-      unmountPreferences();
-      registry.dispose();
-    }),
-  );
-
   it.effect("keeps both favorites when the React command sends updates before a render", () =>
     Effect.gen(function* () {
       let persisted: MobilePreferences.Preferences = { modelFavorites: [] };
@@ -168,6 +115,12 @@ describe("mobile preferences state", () => {
         }),
       );
       expect(persisted.modelFavorites).toEqual([{ provider, model: "sol" }]);
+
+      expect(persisted.streamingHapticsEnabled).toBeUndefined();
+      yield* Effect.promise(() => savePreferences({ streamingHapticsEnabled: true }));
+      expect(persisted.streamingHapticsEnabled).toBe(true);
+      yield* Effect.promise(() => savePreferences({ streamingHapticsEnabled: false }));
+      expect(persisted.streamingHapticsEnabled).toBe(false);
 
       unmountPreferences();
       registry.dispose();

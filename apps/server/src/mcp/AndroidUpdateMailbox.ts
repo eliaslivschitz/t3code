@@ -1,8 +1,8 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off - Streams artifact SHA-256 digests and random tokens.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Streams artifact SHA-256 digests and random tokens.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off - Manages immutable spool files in stateDir with atomic temp+rename.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Manages immutable spool files in stateDir with atomic temp+rename.
 import * as NodeFS from "node:fs";
-// @effect-diagnostics-next-line nodeBuiltinImport:off - Resolves and validates spool paths inside stateDir.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Resolves and validates spool paths inside stateDir.
 import * as NodePath from "node:path";
 import {
   AuthAccessWriteScope,

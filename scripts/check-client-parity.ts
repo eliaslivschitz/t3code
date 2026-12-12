@@ -1,11 +1,12 @@
-// @effect-diagnostics nodeBuiltinImport:off - standalone CLI parity check using node builtins.
+// oxlint-disable effecttsgo/global-console -- build and release tooling is a plain Node script that runs outside an Effect service.
+// oxlint-disable effecttsgo/node-builtin-import -- standalone CLI parity check using node builtins.
 // Diff-scoped anti-drift guardrail ensuring new client-runtime exports, new
 // contracts endpoints/RPCs used by web, and mobile navigation tabs stay in sync
 // across Desktop/Web and Mobile. Pre-existing upstream differences are ignored.
-import { execFileSync } from "node:child_process";
-import * as fs from "node:fs";
-import * as path from "node:path";
-import { fileURLToPath } from "node:url";
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 
 export interface ParityViolation {
   readonly rule: "A" | "B" | "C";
@@ -115,8 +116,7 @@ export function extractAddedIndexExports(
       const symbol = asMatch ? asMatch[1]! : withoutComment;
       if (!/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(symbol)) continue;
       const symIdx = rawPart.indexOf(trimmed);
-      const lineIndex =
-        source.slice(0, partOffset + Math.max(0, symIdx)).split("\n").length - 1;
+      const lineIndex = source.slice(0, partOffset + Math.max(0, symIdx)).split("\n").length - 1;
       if (!addedLineIndices.has(lineIndex)) continue;
       if (!seen.has(symbol)) {
         seen.add(symbol);
@@ -365,24 +365,12 @@ export function extractNavigationTabs(navigationTabOrderSource: string): Readonl
 
 function globMatches(pattern: string, candidate: string): boolean {
   const regex = new RegExp(
-    "^" +
-      pattern
-        .replace(/[.+^${}()|[\]\\]/g, "\\$&")
-        .replace(/\*/g, "[^/]*") +
-      "$",
+    "^" + pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]*") + "$",
   );
   return regex.test(candidate);
 }
 
-/**
- * Rule C: Every `NavigationTab` must have:
- * 1. An explicit arm in `T3WorkspaceNavigationModule.kt` (`tabIconPainter` and `tabTitle`)
- *    — no silent fallback to `R.drawable.t3_settings`.
- * 2. A mapping in `NAVIGATION_TAB_ICONS` (`navigation-tabs.ts`) whose symbol exists in
- *    `AppSymbol.android.tsx` (and custom non-SF icons in `AppSymbol.tsx`).
- * 3. For every custom PNG in `ios/Resources/Icons/*.png`, a matching glob in
- *    `T3NativeControls.podspec`.
- */
+/** Rule C: every NavigationTab needs a Kotlin tab arm, a NAVIGATION_TAB_ICONS symbol, and a podspec glob per custom PNG. */
 export function checkRuleC(input: RuleCInput): ReadonlyArray<ParityViolation> {
   const violations: Array<ParityViolation> = [];
   const tabs = extractNavigationTabs(input.navigationTabOrderSource);
@@ -395,9 +383,10 @@ export function checkRuleC(input: RuleCInput): ReadonlyArray<ParityViolation> {
     /private\s+fun\s+tabTitle\([\s\S]*?when\s*\(tab\)\s*\{([\s\S]*?)\}/.exec(
       input.kotlinNavigationSource,
     )?.[1] ?? "";
-  const navIconsBlock = /export\s+const\s+NAVIGATION_TAB_ICONS\s*=\s*\{([\s\S]*?)\}/.exec(
-    input.navigationTabsSource,
-  )?.[1] ?? "";
+  const navIconsBlock =
+    /export\s+const\s+NAVIGATION_TAB_ICONS\s*=\s*\{([\s\S]*?)\}/.exec(
+      input.navigationTabsSource,
+    )?.[1] ?? "";
 
   for (const tab of tabs) {
     const kotlinArm = new RegExp(`"${escapeRegex(tab)}"\\s*->\\s*R\\.drawable\\.([A-Za-z0-9_]+)`);
@@ -473,9 +462,8 @@ export function checkRuleC(input: RuleCInput): ReadonlyArray<ParityViolation> {
   }
 
   // Ensure custom non-SF icon names in AppSymbol.tsx are also mapped in AppSymbol.android.tsx
-  const customIconsBlock = /const\s+CUSTOM_ICONS\s*=\s*\{([\s\S]*?)\};/.exec(
-    input.appSymbolIosSource,
-  )?.[1] ?? "";
+  const customIconsBlock =
+    /const\s+CUSTOM_ICONS\s*=\s*\{([\s\S]*?)\};/.exec(input.appSymbolIosSource)?.[1] ?? "";
   for (const match of customIconsBlock.matchAll(/^\s*(?:["']([^"']+)["']|([A-Za-z0-9_]+))\s*:/gm)) {
     const iconName = match[1] ?? match[2];
     if (!iconName) continue;
@@ -499,23 +487,23 @@ function collectSourceFiles(
   root: string,
   relDir: string,
 ): Array<{ readonly path: string; readonly content: string }> {
-  const baseDir = path.join(root, relDir);
-  if (!fs.existsSync(baseDir)) return [];
+  const baseDir = NodePath.join(root, relDir);
+  if (!NodeFS.existsSync(baseDir)) return [];
   const results: Array<{ readonly path: string; readonly content: string }> = [];
   const stack = [baseDir];
   while (stack.length > 0) {
     const current = stack.pop()!;
-    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+    for (const entry of NodeFS.readdirSync(current, { withFileTypes: true })) {
       if (entry.name === "node_modules" || entry.name === "build" || entry.name === "dist") {
         continue;
       }
-      const fullPath = path.join(current, entry.name);
+      const fullPath = NodePath.join(current, entry.name);
       if (entry.isDirectory()) {
         stack.push(fullPath);
       } else if (/\.(?:ts|tsx|mts|cts)$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name)) {
         results.push({
-          path: path.relative(root, fullPath).replace(/\\/g, "/"),
-          content: fs.readFileSync(fullPath, "utf8"),
+          path: NodePath.relative(root, fullPath).replace(/\\/g, "/"),
+          content: NodeFS.readFileSync(fullPath, "utf8"),
         });
       }
     }
@@ -524,7 +512,7 @@ function collectSourceFiles(
 }
 
 function runGit(root: string, args: ReadonlyArray<string>, silentStderr = false): string {
-  return execFileSync("git", ["-c", "core.quotePath=false", ...args], {
+  return NodeChildProcess.execFileSync("git", ["-c", "core.quotePath=false", ...args], {
     cwd: root,
     encoding: "utf8",
     maxBuffer: 32 * 1024 * 1024,
@@ -537,11 +525,7 @@ function resolveDefaultBase(root: string): string {
   let best: { base: string; ahead: number } | undefined;
   for (const remote of remotes) {
     try {
-      const base = runGit(
-        root,
-        ["merge-base", "HEAD", `refs/remotes/${remote}/main`],
-        true,
-      ).trim();
+      const base = runGit(root, ["merge-base", "HEAD", `refs/remotes/${remote}/main`], true).trim();
       const ahead = Number(runGit(root, ["rev-list", "--count", `${base}..HEAD`], true).trim());
       if (!best || ahead < best.ahead) best = { base, ahead };
     } catch {
@@ -558,7 +542,10 @@ function moduleSubpathForClientRuntimeIndex(relPath: string): string {
   return "@t3tools/client-runtime";
 }
 
-export function runClientParityCheck(root: string, baseRef?: string): ReadonlyArray<ParityViolation> {
+export function runClientParityCheck(
+  root: string,
+  baseRef?: string,
+): ReadonlyArray<ParityViolation> {
   const base = baseRef ?? resolveDefaultBase(root);
   const diffFiles = runGit(root, ["diff", "--name-only", "--no-renames", base, "--"])
     .split(/\r?\n/)
@@ -573,8 +560,8 @@ export function runClientParityCheck(root: string, baseRef?: string): ReadonlyAr
 
   // Treat every line of an untracked file as added.
   for (const file of untrackedFiles) {
-    const full = path.join(root, file);
-    if (!fs.existsSync(full) || !fs.statSync(full).isFile()) continue;
+    const full = NodePath.join(root, file);
+    if (!NodeFS.existsSync(full) || !NodeFS.statSync(full).isFile()) continue;
     if (
       !/^packages\/client-runtime\/src\/.*index\.ts$/.test(file) &&
       file !== "packages/contracts/src/environmentHttp.ts" &&
@@ -582,7 +569,7 @@ export function runClientParityCheck(root: string, baseRef?: string): ReadonlyAr
     ) {
       continue;
     }
-    const lines = fs.readFileSync(full, "utf8").split(/\r?\n/);
+    const lines = NodeFS.readFileSync(full, "utf8").split(/\r?\n/);
     addedLinesByFile.set(file, new Set(lines.map((_, idx) => idx)));
   }
 
@@ -593,9 +580,9 @@ export function runClientParityCheck(root: string, baseRef?: string): ReadonlyAr
   const addedIndexExports: Array<RuleAInput["addedIndexExports"][number]> = [];
   for (const [file, addedLines] of addedLinesByFile) {
     if (!/^packages\/client-runtime\/src\/(?:.+\/)?index\.ts$/.test(file)) continue;
-    const full = path.join(root, file);
-    if (!fs.existsSync(full)) continue;
-    const sourceLines = fs.readFileSync(full, "utf8").split(/\r?\n/);
+    const full = NodePath.join(root, file);
+    if (!NodeFS.existsSync(full)) continue;
+    const sourceLines = NodeFS.readFileSync(full, "utf8").split(/\r?\n/);
     const moduleSubpath = moduleSubpathForClientRuntimeIndex(file);
     for (const { symbol, lineIndex } of extractAddedIndexExports(sourceLines, addedLines)) {
       addedIndexExports.push({ file, moduleSubpath, symbol, lineIndex, sourceLines });
@@ -609,10 +596,10 @@ export function runClientParityCheck(root: string, baseRef?: string): ReadonlyAr
     "packages/contracts/src/rpc.ts",
   ];
   const contractFiles = contractTargets
-    .filter((file) => addedLinesByFile.has(file) && fs.existsSync(path.join(root, file)))
+    .filter((file) => addedLinesByFile.has(file) && NodeFS.existsSync(NodePath.join(root, file)))
     .map((file) => ({
       file,
-      sourceLines: fs.readFileSync(path.join(root, file), "utf8").split(/\r?\n/),
+      sourceLines: NodeFS.readFileSync(NodePath.join(root, file), "utf8").split(/\r?\n/),
       addedLineIndices: addedLinesByFile.get(file)!,
     }));
   const webChanged = changedFiles.some((f) => f.startsWith("apps/web/src/"));
@@ -626,11 +613,13 @@ export function runClientParityCheck(root: string, baseRef?: string): ReadonlyAr
   });
 
   // Rule C (always runs — fast static consistency check on mobile nav tabs & icons)
-  const readRel = (rel: string) => fs.readFileSync(path.join(root, rel), "utf8");
-  const iosIconsDir = path.join(root, "apps/mobile/modules/t3-native-controls/ios/Resources/Icons");
-  const iosIconPngFiles = fs.existsSync(iosIconsDir)
-    ? fs
-        .readdirSync(iosIconsDir)
+  const readRel = (rel: string) => NodeFS.readFileSync(NodePath.join(root, rel), "utf8");
+  const iosIconsDir = NodePath.join(
+    root,
+    "apps/mobile/modules/t3-native-controls/ios/Resources/Icons",
+  );
+  const iosIconPngFiles = NodeFS.existsSync(iosIconsDir)
+    ? NodeFS.readdirSync(iosIconsDir)
         .filter((f) => f.endsWith(".png"))
         .map((f) => `Resources/Icons/${f}`)
     : [];
@@ -639,9 +628,7 @@ export function runClientParityCheck(root: string, baseRef?: string): ReadonlyAr
     navigationTabOrderSource: readRel(
       "apps/mobile/src/features/layout/workspace/navigation-tab-order.ts",
     ),
-    navigationTabsSource: readRel(
-      "apps/mobile/src/features/layout/workspace/navigation-tabs.ts",
-    ),
+    navigationTabsSource: readRel("apps/mobile/src/features/layout/workspace/navigation-tabs.ts"),
     kotlinNavigationSource: readRel(
       "apps/mobile/modules/t3-native-controls/android/src/main/java/expo/modules/t3nativecontrols/T3WorkspaceNavigationModule.kt",
     ),
@@ -657,10 +644,10 @@ export function runClientParityCheck(root: string, baseRef?: string): ReadonlyAr
 const isMain =
   typeof process !== "undefined" &&
   process.argv[1] &&
-  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+  NodePath.resolve(process.argv[1]) === NodeURL.fileURLToPath(import.meta.url);
 
 if (isMain) {
-  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const root = NodePath.resolve(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), "..");
   const baseArgIndex = process.argv.indexOf("--base");
   const baseRef = baseArgIndex >= 0 ? process.argv[baseArgIndex + 1] : undefined;
   const violations = runClientParityCheck(root, baseRef);

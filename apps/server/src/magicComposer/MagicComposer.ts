@@ -331,6 +331,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
     }),
     backtest: Effect.fn("MagicComposer.backtest")(function* (input) {
       const settings = yield* settingsService.getSettings.pipe(
+        Effect.tapError((cause) => Effect.logWarning("MagicComposer: replaced a failure", cause)),
         Effect.mapError(
           () => new MagicComposerOperationError({ message: "Settings are unavailable." }),
         ),
@@ -383,6 +384,7 @@ const make = Effect.fn("MagicComposer.make")(function* () {
         ],
         { concurrency: "unbounded" },
       ).pipe(
+        Effect.tapError((cause) => Effect.logWarning("MagicComposer: replaced a failure", cause)),
         Effect.mapError(
           () => new MagicComposerOperationError({ message: "Settings are unavailable." }),
         ),
@@ -394,13 +396,12 @@ const make = Effect.fn("MagicComposer.make")(function* () {
         currentSystemProjectIds: settings.magicComposer.systemProjectIds,
       });
       if (Object.keys(plan.patch).length > 0) {
-        yield* settingsService
-          .updateSettings({ magicComposer: plan.patch })
-          .pipe(
-            Effect.mapError(
-              () => new MagicComposerOperationError({ message: "Saving the import failed." }),
-            ),
-          );
+        yield* settingsService.updateSettings({ magicComposer: plan.patch }).pipe(
+          Effect.tapError((cause) => Effect.logWarning("MagicComposer: replaced a failure", cause)),
+          Effect.mapError(
+            () => new MagicComposerOperationError({ message: "Saving the import failed." }),
+          ),
+        );
       }
       return {
         imported: {

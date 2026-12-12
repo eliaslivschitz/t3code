@@ -1,3 +1,4 @@
+// oxlint-disable effecttsgo/node-builtin-import -- build and release tooling is a plain Node script that runs outside an Effect service.
 import { describe, expect, it } from "vite-plus/test";
 
 import * as NodePath from "node:path";

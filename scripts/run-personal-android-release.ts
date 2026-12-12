@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 artifact hashing requires node:crypto.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/node-builtin-import, effecttsgo/run-effect-inside-effect -- build and release tooling is a plain Node script that runs outside an Effect service.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- SHA-256 artifact hashing requires node:crypto.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Stage commands wait on process exit. A stdout pipe stays open when a grandchild inherits it.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Stage commands wait on process exit. A stdout pipe stays open when a grandchild inherits it.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -1163,8 +1164,8 @@ export function runLoggedCommand(input: {
     const releasePipes = () => {
       child.stdout?.destroy();
       child.stderr?.destroy();
-      child.stdout?.unref();
-      child.stderr?.unref();
+      (child.stdout as unknown as { unref(): void } | null)?.unref();
+      (child.stderr as unknown as { unref(): void } | null)?.unref();
     };
     const finish = (code: number | null, signal: NodeJS.Signals | null) => {
       if (settled) return;
@@ -1208,7 +1209,7 @@ export function runLoggedCommand(input: {
         finish(null, null);
         return;
       }
-      // @effect-diagnostics-next-line globalTimers:off -- The finish timer starts with the timeout, not after stop resolves.
+      // oxlint-disable-next-line effecttsgo/global-timers -- The finish timer starts with the timeout, not after stop resolves.
       killTimer = setTimeout(() => finish(null, null), graceMs);
       const stop = input.stopProcess ?? killProcessTree;
       void waitForBoolean(stop(child.pid), CANCEL_WAIT_MS);
