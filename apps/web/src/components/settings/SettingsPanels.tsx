@@ -612,6 +612,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     DEFAULT_UNIFIED_SETTINGS.continueThreadsAfterServerUpdate
       ? [gt`Continue threads after restarts`]
       : []),
+    ...(settings.nudgeStalledThreads !== DEFAULT_UNIFIED_SETTINGS.nudgeStalledThreads
+      ? [gt`Nudge stalled threads`]
+      : []),
     ...(isBackgroundActivityDirty ? [gt`Background activity`] : []),
     ...(settings.keepAwakeWhileAgentsWork !== DEFAULT_UNIFIED_SETTINGS.keepAwakeWhileAgentsWork
       ? [gt`Keep awake while agents work`]
@@ -744,6 +747,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
       enableProviderUpdateChecks: DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks,
       continueThreadsAfterServerUpdate: DEFAULT_UNIFIED_SETTINGS.continueThreadsAfterServerUpdate,
+      nudgeStalledThreads: DEFAULT_UNIFIED_SETTINGS.nudgeStalledThreads,
       backgroundActivity: DEFAULT_UNIFIED_SETTINGS.backgroundActivity,
       keepAwakeWhileAgentsWork: DEFAULT_UNIFIED_SETTINGS.keepAwakeWhileAgentsWork,
       backgroundActivityProfile: DEFAULT_UNIFIED_SETTINGS.backgroundActivityProfile,
@@ -2400,6 +2404,34 @@ export function MaintenanceSettingsPanel() {
                 updateSettings({ continueThreadsAfterServerUpdate: Boolean(checked) })
               }
               aria-label={gt`Continue threads after restarts`}
+            />
+          }
+        />
+        <SettingsRow
+          serverScoped
+          settingKeys={["nudgeStalledThreads"]}
+          {...setting("nudge-stalled-threads")}
+          description={gt`Every few minutes, find threads that stopped with work still owed and ask them to continue. A thread that does not move after two nudges becomes a Beads task for you.`}
+          resetAction={
+            settings.nudgeStalledThreads !== DEFAULT_UNIFIED_SETTINGS.nudgeStalledThreads ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset nudge stalled threads to default`}
+                onClick={() =>
+                  updateSettings({
+                    nudgeStalledThreads: DEFAULT_UNIFIED_SETTINGS.nudgeStalledThreads,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <ScopedSwitch
+              settingKeys={["nudgeStalledThreads"]}
+              checked={settings.nudgeStalledThreads}
+              onCheckedChange={(checked) =>
+                updateSettings({ nudgeStalledThreads: Boolean(checked) })
+              }
+              aria-label={gt`Nudge stalled threads`}
             />
           }
         />
