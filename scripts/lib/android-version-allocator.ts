@@ -1,3 +1,5 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Lock owner tokens are random bytes, not an Effect service.
+import * as NodeCrypto from "node:crypto";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Exclusive lockfile creation uses Node fs/promises open("wx").
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -47,25 +49,65 @@ export function isProcessAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
+  } catch {
+    // ESRCH is dead. EPERM is a process we cannot signal, so it is not our lock holder.
+    return false;
   }
 }
 
-async function reclaimDeadLock(lockPath: string): Promise<boolean> {
-  let pid: number | undefined;
+export function lockStampPredatesBoot(acquiredAtIso: string | undefined): boolean {
+  if (!acquiredAtIso) return false;
+  const stamp = Date.parse(acquiredAtIso);
+  if (Number.isNaN(stamp)) return false;
+  const bootMs = Date.now() - NodeOS.uptime() * 1000;
+  return stamp + 5_000 < bootMs;
+}
+
+async function claimStaleLock(lockPath: string): Promise<boolean> {
+  const claimed = `${lockPath}.reclaim.${process.pid}.${NodeCrypto.randomBytes(4).toString("hex")}`;
   try {
-    const parsed = JSON.parse(await NodeFSP.readFile(lockPath, "utf8")) as { pid?: unknown };
-    pid = typeof parsed.pid === "number" ? parsed.pid : undefined;
+    await NodeFSP.rename(lockPath, claimed);
   } catch {
     return false;
   }
-  if (pid === undefined || isProcessAlive(pid)) return false;
+  await NodeFSP.rm(claimed, { force: true }).catch(() => undefined);
+  return true;
+}
+
+async function reclaimDeadLock(lockPath: string): Promise<boolean> {
+  let raw = "";
   try {
-    await NodeFSP.rm(lockPath, { force: true });
-    return true;
+    raw = await NodeFSP.readFile(lockPath, "utf8");
   } catch {
     return false;
+  }
+  let parsed: { pid?: unknown; acquiredAt?: unknown } | undefined;
+  try {
+    parsed = raw.trim().length === 0 ? undefined : (JSON.parse(raw) as { pid?: unknown });
+  } catch {
+    parsed = undefined;
+  }
+  const pid = typeof parsed?.pid === "number" ? parsed.pid : undefined;
+  const acquiredAt = typeof parsed?.acquiredAt === "string" ? parsed.acquiredAt : undefined;
+  if (pid === undefined) {
+    const stat = await NodeFSP.stat(lockPath).catch(() => undefined);
+    if (!stat || Date.now() - stat.mtimeMs < 5_000) return false;
+    return claimStaleLock(lockPath);
+  }
+  const holderAlive = isProcessAlive(pid) && !lockStampPredatesBoot(acquiredAt);
+  if (holderAlive) return false;
+  return claimStaleLock(lockPath);
+}
+
+async function releaseOwnLock(lockPath: string, token: string): Promise<void> {
+  try {
+    const parsed = JSON.parse(await NodeFSP.readFile(lockPath, "utf8")) as { token?: unknown };
+    if (parsed.token !== token) return;
+    const claimed = `${lockPath}.release.${token}`;
+    await NodeFSP.rename(lockPath, claimed);
+    await NodeFSP.rm(claimed, { force: true });
+  } catch {
+    // The lock was already reclaimed or replaced.
   }
 }
 
@@ -85,10 +127,12 @@ export const withFileLock = <A, E, R>(
   return Effect.gen(function* () {
     const startMs = yield* Clock.currentTimeMillis;
     const deadline = startMs + timeoutMs;
+    let heldToken = "";
     const acquire = Effect.gen(function* () {
       while (true) {
         const nowIso = DateTime.formatIso(yield* DateTime.now);
-        const lockBody = yield* encodeJson({ pid: process.pid, acquiredAt: nowIso }).pipe(
+        const token = `${process.pid}.${NodeCrypto.randomBytes(8).toString("hex")}`;
+        const lockBody = yield* encodeJson({ pid: process.pid, token, acquiredAt: nowIso }).pipe(
           Effect.mapError(
             (error) =>
               new VersionAllocationError({
@@ -115,7 +159,10 @@ export const withFileLock = <A, E, R>(
               message: `Failed to acquire lock ${lockPath}: ${error instanceof Error ? error.message : String(error)}`,
             }),
         });
-        if (acquired) return;
+        if (acquired) {
+          heldToken = token;
+          return;
+        }
         const reclaimed = yield* Effect.promise(() => reclaimDeadLock(lockPath));
         if (reclaimed) continue;
         const nowMs = yield* Clock.currentTimeMillis;
@@ -130,7 +177,7 @@ export const withFileLock = <A, E, R>(
     yield* acquire;
     return yield* effect.pipe(
       Effect.ensuring(
-        Effect.promise(() => NodeFSP.rm(lockPath, { force: true })).pipe(Effect.ignore),
+        Effect.promise(() => releaseOwnLock(lockPath, heldToken)).pipe(Effect.ignore),
       ),
     );
   });

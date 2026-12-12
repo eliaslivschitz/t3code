@@ -156,7 +156,8 @@ try {
       "--max-workers=4",
       "--console=plain",
       "-x", "lintVitalAnalyzeRelease",
-      "-x", "lintVitalRelease"
+      "-x", "lintVitalRelease",
+      "--no-daemon"
     )
     if ($Fast) {
       $gradleArgs += "-Pandroid.enableMinifyInReleaseBuilds=false"

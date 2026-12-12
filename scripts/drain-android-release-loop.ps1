@@ -14,6 +14,20 @@ if (-not $Detached) {
   exit 0
 }
 
+# initiallyOwned throws AbandonedMutexException when the previous drain died
+# holding the mutex, and that owner is the one that should keep running.
+$drainMutex = New-Object System.Threading.Mutex($false, "Local\T3Code-Android-Delivery-Drain")
+$owned = $false
+try {
+  $owned = $drainMutex.WaitOne(0)
+} catch [System.Threading.AbandonedMutexException] {
+  $owned = $true
+}
+if (-not $owned) {
+  $drainMutex.Dispose()
+  exit 0
+}
+
 $nodeCmd = (Get-Command node -ErrorAction Stop).Source
 $deliveryScript = Join-Path $PSScriptRoot "personal-android-delivery.ts"
 $logDir = Join-Path $env:USERPROFILE ".t3\android-release"

@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 artifact hashing requires node:crypto.
 import * as NodeCrypto from "node:crypto";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Stage commands wait on process exit. A stdout pipe stays open when a grandchild inherits it.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -17,7 +19,6 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import {
   measureCandidateProof,
@@ -33,6 +34,7 @@ import {
   allocateAndroidVersionCode,
   defaultAndroidReleaseStateDir,
 } from "./lib/android-version-allocator.ts";
+import { killProcessTree, writeBuildOutcome } from "./lib/android-release-watcher.ts";
 
 const DEFAULT_ESCALATION_THREAD_ID =
   "mcp:launch:ce0609857a22ed79f3ba196fdbaa9068879802d8da941cacb59cca69d89738ba";
@@ -396,33 +398,143 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
   return { escalated: false, channel: "local-record-only" as const, recordPath };
 });
 
+export function stageTimeoutMs(stage: string): number {
+  if (stage.startsWith("build-apk")) return 45 * 60 * 1000;
+  if (stage.startsWith("pack-ota")) return 15 * 60 * 1000;
+  return 5 * 60 * 1000;
+}
+
+export function runLoggedCommand(input: {
+  readonly command: string;
+  readonly args: ReadonlyArray<string>;
+  readonly cwd?: string;
+  readonly env?: Record<string, string>;
+  readonly logPath: string;
+  readonly timeoutMs: number;
+}): Promise<{
+  readonly code: number | null;
+  readonly signal: NodeJS.Signals | null;
+  readonly stdout: string;
+  readonly logTail: string;
+  readonly timedOut: boolean;
+}> {
+  NodeFS.mkdirSync(NodePath.dirname(input.logPath), { recursive: true });
+  return new Promise((resolve) => {
+    let child: NodeChildProcess.ChildProcess;
+    try {
+      child = NodeChildProcess.spawn(input.command, input.args, {
+        ...(input.cwd ? { cwd: input.cwd } : {}),
+        env: { ...process.env, ...input.env },
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      try {
+        NodeFS.appendFileSync(input.logPath, message);
+      } catch {
+        // The returned log tail still carries the spawn error.
+      }
+      resolve({
+        code: 1,
+        signal: null,
+        stdout: "",
+        logTail: message.slice(-MAX_LOG_TAIL_CHARS),
+        timedOut: false,
+      });
+      return;
+    }
+    let stdout = "";
+    let timedOut = false;
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let killTimer: ReturnType<typeof setTimeout> | undefined;
+    const append = (chunk: Buffer) => {
+      try {
+        NodeFS.appendFileSync(input.logPath, chunk);
+      } catch {
+        // Losing a log chunk must not hang the stage.
+      }
+    };
+    child.stdout?.on("data", (chunk: Buffer) => {
+      stdout = (stdout + chunk.toString("utf8")).slice(-1_000_000);
+      append(chunk);
+    });
+    child.stderr?.on("data", append);
+    const finish = (code: number | null, signal: NodeJS.Signals | null) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      if (killTimer !== undefined) clearTimeout(killTimer);
+      setImmediate(() => {
+        let logTail = stdout.slice(-MAX_LOG_TAIL_CHARS);
+        try {
+          const file = NodeFS.readFileSync(input.logPath);
+          logTail = file.subarray(Math.max(0, file.length - MAX_LOG_TAIL_CHARS)).toString("utf8");
+        } catch {
+          // stdout is the fallback tail.
+        }
+        resolve({ code, signal, stdout, logTail, timedOut });
+      });
+    };
+    timer = setTimeout(() => {
+      timedOut = true;
+      if (child.pid !== undefined) void killProcessTree(child.pid);
+      killTimer = setTimeout(() => finish(null, null), 15_000);
+    }, input.timeoutMs);
+    child.on("error", () => {
+      if (child.pid !== undefined) void killProcessTree(child.pid);
+    });
+    // 'exit' fires when the process ends. 'close' waits for stdout EOF, which a
+    // grandchild holding the inherited pipe never sends.
+    child.on("exit", (code, signal) => {
+      finish(code, signal);
+    });
+  });
+}
+
 const runCommandCapture = Effect.fn("runCommandCapture")(function* (
   stage: string,
   command: string,
   args: ReadonlyArray<string>,
-  options?: { readonly cwd?: string; readonly env?: Record<string, string> },
+  options?: {
+    readonly cwd?: string;
+    readonly env?: Record<string, string>;
+    readonly logPath?: string;
+    readonly timeoutMs?: number;
+  },
 ) {
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  return yield* spawner
-    .string(
-      ChildProcess.make(command, [...args], {
+  const logPath = options?.logPath ?? NodePath.join(NodeOS.tmpdir(), `t3-android-${stage}.log`);
+  const timeoutMs = options?.timeoutMs ?? stageTimeoutMs(stage);
+  const result = yield* Effect.tryPromise({
+    try: () =>
+      runLoggedCommand({
+        command,
+        args,
         ...(options?.cwd ? { cwd: options.cwd } : {}),
         ...(options?.env ? { env: options.env } : {}),
-        stdout: "pipe",
-        stderr: "pipe",
-        extendEnv: true,
+        logPath,
+        timeoutMs,
       }),
-    )
-    .pipe(
-      Effect.mapError((error) => {
-        const text = error instanceof Error ? error.message : String(error);
-        return new PipelineError({
-          stage,
-          message: `${command} ${args.join(" ")} failed`,
-          logTail: text.slice(-MAX_LOG_TAIL_CHARS),
-        });
+    catch: (error) =>
+      new PipelineError({
+        stage,
+        message: `${command} failed to start`,
+        logTail: (error instanceof Error ? error.message : String(error)).slice(
+          -MAX_LOG_TAIL_CHARS,
+        ),
       }),
-    );
+  });
+  if (result.timedOut || result.code !== 0) {
+    return yield* new PipelineError({
+      stage,
+      message: result.timedOut
+        ? `${command} timed out after ${timeoutMs}ms`
+        : `${command} ${args.join(" ")} failed`,
+      logTail: result.logTail,
+    });
+  }
+  return result.stdout;
 });
 
 const sha256File = Effect.fn("sha256File")(function* (filePath: string) {
@@ -458,6 +570,8 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
 
   const shortSha = options.sourceSha.slice(0, 10);
   const worktreeDir = path.join(options.worktreeRoot, shortSha);
+  const stageLog = (stage: string) =>
+    path.join(options.stateDir, "logs", `${shortSha}-${stage.replace(/[^a-z0-9]+/gi, "_")}.log`);
   yield* fs.makeDirectory(options.worktreeRoot, { recursive: true });
 
   const createdWorktree = !(yield* fs.exists(worktreeDir));
@@ -466,7 +580,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
       "worktree",
       "git",
       ["worktree", "add", "--detach", worktreeDir, options.sourceSha],
-      { cwd: options.repoRoot },
+      { cwd: options.repoRoot, logPath: stageLog("worktree") },
     );
   }
 
@@ -489,7 +603,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
         worktreeDir,
         ...(options.dryRun ? ["--dry-run"] : []),
       ],
-      { cwd: worktreeDir },
+      { cwd: worktreeDir, logPath: stageLog("planner") },
     );
     if (plannerStdout.trim().length === 0) {
       return yield* new PipelineError({
@@ -554,7 +668,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
             outPath,
             "--json",
           ],
-          { cwd: worktreeDir },
+          { cwd: worktreeDir, logPath: stageLog(`pack-ota-${job.variant}`) },
         );
         const packed = yield* decodePackUpdateOutput(packStdout.trim()).pipe(
           Effect.mapError(
@@ -636,7 +750,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
           "-OutApk",
           outApk,
         ],
-        { cwd: worktreeDir },
+        { cwd: worktreeDir, logPath: stageLog(`build-apk-${job.variant}`) },
       );
       const candidate = yield* measureCandidateProof({
         repoRoot: worktreeDir,
@@ -713,6 +827,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
             ["worktree", "remove", "--force", worktreeDir],
             {
               cwd: options.repoRoot,
+              logPath: stageLog("cleanup-worktree"),
             },
           ).pipe(Effect.ignore)
         : Effect.void,
@@ -785,6 +900,7 @@ const command = Command.make(
       while (true) {
         const outcome = yield* Effect.result(runPipeline(pipelineOptions));
         if (outcome._tag === "Success") {
+          writeBuildOutcome(stateDir, sourceSha, process.pid, 0);
           yield* Console.log(yield* encodeJson(outcome.success));
           return;
         }

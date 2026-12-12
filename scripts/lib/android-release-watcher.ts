@@ -9,11 +9,12 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { isProcessAlive } from "./android-version-allocator.ts";
+import { isProcessAlive, lockStampPredatesBoot } from "./android-version-allocator.ts";
 
 export interface RunningBuildHandle {
   readonly sha: string;
@@ -26,6 +27,11 @@ export interface WatcherRunner {
   readonly resolveMainSha: () => Promise<string>;
   readonly startBuild: (sha: string) => RunningBuildHandle;
   readonly onEvent?: (event: WatcherEvent) => void;
+  readonly readBuildOutcome?: (sha: string, pid: number) => number | undefined;
+  readonly failureRecordSince?: (sha: string, sinceMs: number) => boolean;
+  readonly recordBuildOutcome?: (sha: string, pid: number, exitCode: number) => void;
+  readonly externalBuildIsOurs?: (pid: number, sha: string) => boolean;
+  readonly cancelExternal?: (pid: number, sha: string) => Promise<void>;
 }
 
 export type WatcherEvent =
@@ -45,8 +51,11 @@ const WatcherStateSchema = Schema.Struct({
   lastAttemptedSha: Schema.optional(Schema.String),
   lastExitCode: Schema.optional(Schema.NullOr(Schema.Int)),
   interruptedSha: Schema.optional(Schema.String),
+  interruptedCount: Schema.optional(Schema.Int),
+  retriesExhausted: Schema.optional(Schema.Boolean),
   activeBuildPid: Schema.optional(Schema.Int),
   activeBuildSha: Schema.optional(Schema.String),
+  activeBuildStartedAt: Schema.optional(Schema.Int),
   updatedAt: Schema.NonEmptyString,
 });
 type WatcherState = typeof WatcherStateSchema.Type;
@@ -61,14 +70,18 @@ export interface WatcherRestartState {
   readonly lastAttemptedSha?: string | undefined;
   readonly lastExitCode?: number | null | undefined;
   readonly interruptedSha?: string | undefined;
+  readonly interruptedCount?: number | undefined;
+  readonly retriesExhausted?: boolean | undefined;
   readonly activeBuildPid?: number | undefined;
   readonly activeBuildSha?: string | undefined;
+  readonly activeBuildStartedAt?: number | undefined;
 }
 
 export function initialAttemptedShaForRestart(
   state: WatcherRestartState | undefined,
 ): string | undefined {
   if (!state?.lastAttemptedSha) return undefined;
+  if (state.retriesExhausted) return state.lastAttemptedSha;
   if (state.interruptedSha === state.lastAttemptedSha) return undefined;
   if (state.lastExitCode === null || state.lastExitCode === KILLED_EXIT_CODE) return undefined;
   // An older watcher stored the SHA when the build started. A finished failure
@@ -85,13 +98,84 @@ function watcherSnapshotKey(state: Omit<WatcherState, "version" | "updatedAt">):
     state.lastAttemptedSha ?? "",
     state.lastExitCode === undefined ? "" : String(state.lastExitCode),
     state.interruptedSha ?? "",
+    state.interruptedCount === undefined ? "" : String(state.interruptedCount),
+    state.retriesExhausted ? "1" : "",
     state.activeBuildSha ?? "",
     state.activeBuildPid === undefined ? "" : String(state.activeBuildPid),
+    state.activeBuildStartedAt === undefined ? "" : String(state.activeBuildStartedAt),
   ].join("\0");
 }
 
-function buildWasKilled(code: number | null, signal: NodeJS.Signals | null): boolean {
-  return signal !== null || code === null || code === KILLED_EXIT_CODE;
+const MAX_INTERRUPTED_RETRIES = 3;
+
+export function classifyBuildExit(input: {
+  readonly code: number | null;
+  readonly signal: NodeJS.Signals | null;
+  readonly hasFailureRecord: boolean;
+}): "success" | "failed" | "interrupted" {
+  if (input.signal === null && input.code === 0) return "success";
+  if (input.hasFailureRecord) return "failed";
+  return "interrupted";
+}
+
+export function buildOutcomePath(stateDir: string, sha: string, pid: number): string {
+  return NodePath.join(stateDir, "builds", `${sha}-${pid}.json`);
+}
+
+export function writeBuildOutcome(
+  stateDir: string,
+  sha: string,
+  pid: number,
+  exitCode: number,
+): void {
+  try {
+    const dir = NodePath.join(stateDir, "builds");
+    NodeFS.mkdirSync(dir, { recursive: true });
+    const target = buildOutcomePath(stateDir, sha, pid);
+    const body = `${JSON.stringify({
+      sha,
+      pid,
+      exitCode,
+      finishedAt: new Date().toISOString(),
+    })}\n`;
+    const temp = `${target}.${process.pid}.tmp`;
+    NodeFS.writeFileSync(temp, body);
+    NodeFS.renameSync(temp, target);
+  } catch {
+    // The failure record and the watcher exit handler are the other copies.
+  }
+}
+
+export function readBuildOutcome(stateDir: string, sha: string, pid: number): number | undefined {
+  try {
+    const parsed = JSON.parse(
+      NodeFS.readFileSync(buildOutcomePath(stateDir, sha, pid), "utf8"),
+    ) as {
+      exitCode?: unknown;
+    };
+    return typeof parsed.exitCode === "number" ? parsed.exitCode : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function hasFailureRecordSince(stateDir: string, sha: string, sinceMs: number): boolean {
+  const dir = NodePath.join(stateDir, "failures");
+  let names: string[];
+  try {
+    names = NodeFS.readdirSync(dir);
+  } catch {
+    return false;
+  }
+  const prefix = sha.slice(0, 12);
+  return names.some((name) => {
+    if (!name.startsWith(prefix) || !name.endsWith(".json")) return false;
+    try {
+      return NodeFS.statSync(NodePath.join(dir, name)).mtimeMs >= sinceMs;
+    } catch {
+      return false;
+    }
+  });
 }
 
 // PowerShell `>>` writes UTF-16 with a BOM. Appending UTF-8 onto that file makes
@@ -113,9 +197,8 @@ export function rotateLegacyUtf16Log(filePath: string): boolean {
   const utf16Le = bom[0] === 0xff && bom[1] === 0xfe;
   const utf16Be = bom[0] === 0xfe && bom[1] === 0xff;
   if (!utf16Le && !utf16Be) return false;
-  const rotated = `${filePath}.utf16`;
+  const rotated = `${filePath}.utf16.${process.pid}.${Date.now()}`;
   try {
-    NodeFS.rmSync(rotated, { force: true });
     NodeFS.renameSync(filePath, rotated);
     return true;
   } catch {
@@ -165,8 +248,8 @@ export function spawnReleaseBuildProcess(options: {
     ...(options.worktreeRoot ? ["--worktree-root", options.worktreeRoot] : []),
     ...(options.extraArgs ?? []),
   ];
-  // The watcher is started under PowerShell `1>>` / `2>>`. That pipe closes when the
-  // launcher exits, and inheriting it kills both processes on EPIPE before close runs.
+  // Stdio is a file the parent closes. On Windows, detached does not leave the
+  // child's job, so this only avoids inheriting the watcher's console handles.
   const logPath = NodePath.join(options.stateDir, "build.log");
   let logFd: number | undefined;
   try {
@@ -223,14 +306,28 @@ export class MainReleaseWatchController {
     readonly debounceMs: number;
     readonly initialCompletedSha?: string;
     readonly initialAttemptedSha?: string;
-    readonly initialExternalBuild?: { readonly sha: string; readonly pid: number };
+    readonly initialExternalBuild?: {
+      readonly sha: string;
+      readonly pid: number;
+      readonly startedAt?: number;
+    };
+    readonly initialInterruptedCount?: number;
+    readonly initialRetriesExhausted?: boolean;
     readonly buildOnStart?: boolean;
   };
   private lastCompletedSha: string | undefined;
   private lastAttemptedSha: string | undefined;
   private lastExitCode: number | null | undefined;
   private interruptedSha: string | undefined;
-  private externalBuild: { readonly sha: string; readonly pid: number } | null = null;
+  private interruptedCount = 0;
+  private retriesExhausted = false;
+  private buildStartedAt: number | undefined;
+  private externalConfirmed = false;
+  private externalBuild: {
+    readonly sha: string;
+    readonly pid: number;
+    readonly startedAt?: number;
+  } | null = null;
   private active: {
     readonly handle: RunningBuildHandle;
     superseded: boolean;
@@ -244,7 +341,13 @@ export class MainReleaseWatchController {
       readonly debounceMs: number;
       readonly initialCompletedSha?: string;
       readonly initialAttemptedSha?: string;
-      readonly initialExternalBuild?: { readonly sha: string; readonly pid: number };
+      readonly initialExternalBuild?: {
+        readonly sha: string;
+        readonly pid: number;
+        readonly startedAt?: number;
+      };
+      readonly initialInterruptedCount?: number;
+      readonly initialRetriesExhausted?: boolean;
       readonly buildOnStart?: boolean;
     },
   ) {
@@ -252,7 +355,10 @@ export class MainReleaseWatchController {
     this.options = options;
     this.lastCompletedSha = options.initialCompletedSha;
     this.lastAttemptedSha = options.initialAttemptedSha;
+    this.interruptedCount = options.initialInterruptedCount ?? 0;
+    this.retriesExhausted = options.initialRetriesExhausted ?? false;
     this.externalBuild = options.initialExternalBuild ?? null;
+    this.buildStartedAt = options.initialExternalBuild?.startedAt;
   }
 
   getActiveSha(): string | undefined {
@@ -279,10 +385,76 @@ export class MainReleaseWatchController {
       ...(this.lastAttemptedSha ? { lastAttemptedSha: this.lastAttemptedSha } : {}),
       ...(this.lastExitCode !== undefined ? { lastExitCode: this.lastExitCode } : {}),
       ...(this.interruptedSha ? { interruptedSha: this.interruptedSha } : {}),
+      ...(this.interruptedCount > 0 ? { interruptedCount: this.interruptedCount } : {}),
+      ...(this.retriesExhausted ? { retriesExhausted: true } : {}),
       ...(activePid !== undefined && activeSha
-        ? { activeBuildPid: activePid, activeBuildSha: activeSha }
+        ? {
+            activeBuildPid: activePid,
+            activeBuildSha: activeSha,
+            ...(this.buildStartedAt !== undefined
+              ? { activeBuildStartedAt: this.buildStartedAt }
+              : {}),
+          }
         : {}),
     };
+  }
+
+  private noteSuccess(sha: string): void {
+    this.lastCompletedSha = sha;
+    this.lastAttemptedSha = sha;
+    this.lastExitCode = 0;
+    this.interruptedSha = undefined;
+    this.interruptedCount = 0;
+    this.retriesExhausted = false;
+  }
+
+  private noteFailure(sha: string, code: number | null): void {
+    this.lastAttemptedSha = sha;
+    this.lastExitCode = code ?? 1;
+    this.interruptedSha = undefined;
+    this.interruptedCount = 0;
+    this.retriesExhausted = false;
+  }
+
+  private noteInterrupted(sha: string, code: number | null): void {
+    if (this.interruptedSha !== sha) this.interruptedCount = 0;
+    this.interruptedCount += 1;
+    if (this.interruptedCount >= MAX_INTERRUPTED_RETRIES) {
+      this.lastAttemptedSha = sha;
+      this.lastExitCode = code ?? KILLED_EXIT_CODE;
+      this.interruptedSha = undefined;
+      this.interruptedCount = 0;
+      this.retriesExhausted = true;
+      return;
+    }
+    this.interruptedSha = sha;
+    this.retriesExhausted = false;
+    if (this.lastAttemptedSha === sha) {
+      this.lastAttemptedSha = undefined;
+      this.lastExitCode = null;
+    }
+  }
+
+  private settleObservedExit(
+    sha: string,
+    pid: number | undefined,
+    code: number | null,
+    signal: NodeJS.Signals | null,
+    sinceMs: number | undefined,
+  ): void {
+    const hasFailureRecord =
+      this.runner.failureRecordSince?.(sha, sinceMs ?? Number.POSITIVE_INFINITY) ?? false;
+    const kind = classifyBuildExit({ code, signal, hasFailureRecord });
+    if (kind === "success") {
+      this.noteSuccess(sha);
+      if (pid !== undefined) this.runner.recordBuildOutcome?.(sha, pid, 0);
+      return;
+    }
+    if (kind === "failed") {
+      this.noteFailure(sha, code);
+      return;
+    }
+    this.noteInterrupted(sha, code);
   }
 
   async initialize(nowMs: number): Promise<string> {
@@ -307,17 +479,31 @@ export class MainReleaseWatchController {
 
     if (this.externalBuild) {
       const held = this.externalBuild;
-      if (mainSha === held.sha && isProcessAlive(held.pid)) {
+      const alive = isProcessAlive(held.pid);
+      const predatesBoot =
+        held.startedAt !== undefined &&
+        lockStampPredatesBoot(new Date(held.startedAt).toISOString());
+      if (!alive || predatesBoot) this.externalConfirmed = false;
+      const ours =
+        alive &&
+        !predatesBoot &&
+        (this.externalConfirmed || (this.runner.externalBuildIsOurs?.(held.pid, held.sha) ?? true));
+      if (ours) this.externalConfirmed = true;
+      if (ours && mainSha === held.sha) {
         return { mainSha, action: "running" };
       }
-      if (!isProcessAlive(held.pid)) {
-        this.interruptedSha = held.sha;
-        if (this.lastAttemptedSha === held.sha) {
-          this.lastAttemptedSha = undefined;
-          this.lastExitCode = null;
+      this.externalBuild = null;
+      if (ours) {
+        await this.runner.cancelExternal?.(held.pid, held.sha);
+        this.noteInterrupted(held.sha, null);
+      } else if (!alive || predatesBoot) {
+        const outcome = this.runner.readBuildOutcome?.(held.sha, held.pid);
+        if (outcome === 0) {
+          this.noteSuccess(held.sha);
+        } else {
+          this.settleObservedExit(held.sha, held.pid, outcome ?? null, null, held.startedAt);
         }
       }
-      this.externalBuild = null;
     }
 
     if (this.active) {
@@ -359,8 +545,9 @@ export class MainReleaseWatchController {
     }
 
     this.pendingSha = undefined;
-    if (this.interruptedSha === mainSha) this.interruptedSha = undefined;
     this.externalBuild = null;
+    this.buildStartedAt = Date.now();
+    const startedAt = this.buildStartedAt;
     const handle = this.runner.startBuild(mainSha);
     const activeEntry = { handle, superseded: false };
     this.active = activeEntry;
@@ -371,22 +558,7 @@ export class MainReleaseWatchController {
         this.active = null;
       }
       if (!activeEntry.superseded) {
-        if (buildWasKilled(code, signal)) {
-          this.interruptedSha = mainSha;
-          if (this.lastAttemptedSha === mainSha) {
-            this.lastAttemptedSha = undefined;
-            this.lastExitCode = null;
-          }
-        } else if (code === 0) {
-          this.lastCompletedSha = mainSha;
-          this.lastAttemptedSha = mainSha;
-          this.interruptedSha = undefined;
-          this.lastExitCode = 0;
-        } else {
-          this.lastAttemptedSha = mainSha;
-          this.interruptedSha = undefined;
-          this.lastExitCode = code;
-        }
+        this.settleObservedExit(mainSha, handle.pid, code, signal, startedAt);
       }
       this.runner.onEvent?.({
         type: "build_finished",
@@ -400,6 +572,7 @@ export class MainReleaseWatchController {
   }
 
   async shutdown(): Promise<void> {
+    // An adopted build keeps running so the next start can read its outcome file.
     if (!this.active) return;
     const current = this.active;
     current.superseded = true;
@@ -435,8 +608,30 @@ export const writeWatcherState = Effect.fn("writeWatcherState")(function* (
   });
   const tempPath = `${statePath}.${process.pid}.${stamp}.tmp`;
   yield* fs.writeFileString(tempPath, `${encoded}\n`);
-  yield* fs.rename(tempPath, statePath);
+  yield* Effect.try({
+    try: () => renameReplacing(tempPath, statePath),
+    catch: (error) => error,
+  });
 });
+
+function renameReplacing(from: string, to: string): void {
+  let last: unknown;
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    try {
+      NodeFS.renameSync(from, to);
+      return;
+    } catch (error) {
+      last = error;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES") throw error;
+      const until = Date.now() + 25;
+      while (Date.now() < until) {
+        // Windows renames fail while a scanner still has the destination open.
+      }
+    }
+  }
+  throw last;
+}
 
 export const runWatcherLoop = Effect.fn("runWatcherLoop")(function* (options: {
   readonly stateDir: string;
@@ -445,27 +640,40 @@ export const runWatcherLoop = Effect.fn("runWatcherLoop")(function* (options: {
   readonly maxTicks?: number;
 }) {
   const startMs = yield* Clock.currentTimeMillis;
-  yield* Effect.promise(() => options.controller.initialize(startMs));
+  const initialized = yield* Effect.exit(
+    Effect.promise(() => options.controller.initialize(startMs)),
+  );
+  if (Exit.isFailure(initialized)) {
+    yield* Effect.logWarning("watcher initialize failed; the next tick will retry");
+  }
   let persisted = "";
-  const persist = () =>
-    Effect.suspend(() => {
-      const next = options.controller.stateSnapshot();
-      const encoded = watcherSnapshotKey(next);
-      if (encoded === persisted) return Effect.void;
-      persisted = encoded;
-      return writeWatcherState(options.stateDir, next);
-    });
-  yield* persist();
+  const persist = Effect.gen(function* () {
+    const next = options.controller.stateSnapshot();
+    const encoded = watcherSnapshotKey(next);
+    if (encoded === persisted) return;
+    yield* writeWatcherState(options.stateDir, next);
+    persisted = encoded;
+  });
+  const persistedExit = yield* Effect.exit(persist);
+  if (Exit.isFailure(persistedExit)) {
+    yield* Effect.logWarning("watcher state was not saved");
+  }
 
   let ticks = 0;
   while (options.maxTicks === undefined || ticks < options.maxTicks) {
     const nowMs = yield* Clock.currentTimeMillis;
-    yield* Effect.promise(() => options.controller.tick(nowMs));
+    const tickExit = yield* Effect.exit(Effect.promise(() => options.controller.tick(nowMs)));
+    if (Exit.isFailure(tickExit)) {
+      yield* Effect.logWarning("watcher tick failed; polling continues");
+    }
     yield* Effect.promise(async () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    yield* persist();
+    const saved = yield* Effect.exit(persist);
+    if (Exit.isFailure(saved)) {
+      yield* Effect.logWarning("watcher state was not saved");
+    }
     ticks += 1;
     if (options.maxTicks !== undefined && ticks >= options.maxTicks) break;
     yield* Effect.sleep(Duration.millis(options.pollMs));
