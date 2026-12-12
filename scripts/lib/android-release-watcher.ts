@@ -36,7 +36,7 @@ export interface RunningBuildHandle {
   readonly attemptId?: string;
   readonly legacy?: boolean;
   readonly done: Promise<{ readonly code: number | null; readonly signal: NodeJS.Signals | null }>;
-  readonly cancel: () => Promise<void>;
+  readonly cancel: () => Promise<boolean | void>;
 }
 
 /** A build the current watcher started has an attemptId. A pre-upgrade adopt is legacy. */
@@ -75,7 +75,7 @@ export interface WatcherRunner {
     pid: number,
     attempt?: AttemptMatch,
   ) => "dry-run" | "lock-busy" | undefined;
-  readonly failureRecordSince?: (sha: string, sinceMs: number) => boolean;
+  readonly failureRecordSince?: (sha: string, sinceMs: number, attempt?: AttemptMatch) => boolean;
   readonly recordBuildOutcome?: (
     sha: string,
     pid: number,
@@ -83,7 +83,7 @@ export interface WatcherRunner {
     attempt?: AttemptMatch,
   ) => void;
   readonly externalBuildMatch?: (pid: number, sha: string) => ExternalBuildMatch;
-  readonly cancelExternal?: (pid: number, sha: string) => Promise<void>;
+  readonly cancelExternal?: (pid: number, sha: string) => Promise<boolean | void>;
 }
 
 export type WatcherEvent =
@@ -383,7 +383,12 @@ export function writeSkippedBuildOutcome(
   }
 }
 
-export function hasFailureRecordSince(stateDir: string, sha: string, sinceMs: number): boolean {
+export function hasFailureRecordSince(
+  stateDir: string,
+  sha: string,
+  sinceMs: number,
+  attempt?: AttemptMatch,
+): boolean {
   const dir = NodePath.join(stateDir, "failures");
   let names: string[];
   try {
@@ -399,9 +404,14 @@ export function hasFailureRecordSince(stateDir: string, sha: string, sinceMs: nu
       const parsed = JSON.parse(NodeFS.readFileSync(filePath, "utf8")) as {
         sourceSha?: unknown;
         terminal?: unknown;
+        attemptId?: unknown;
       };
       if (parsed.sourceSha !== sha || parsed.terminal === false) return false;
-      // NTFS timestamps exposed to Node can sit a few milliseconds behind Date.now().
+      const recordAttempt = typeof parsed.attemptId === "string" ? parsed.attemptId : undefined;
+      if (attempt?.attemptId) return recordAttempt === attempt.attemptId;
+      if (attempt !== undefined && attempt.legacy !== true) return false;
+      if (attempt?.legacy === true && recordAttempt !== undefined) return false;
+      // NTFS timestamps exposed to Node can sit a few milliseconds behind the attempt start.
       return NodeFS.statSync(filePath).mtimeMs + 2_000 >= sinceMs;
     } catch {
       return false;
@@ -428,7 +438,7 @@ export function rotateLegacyUtf16Log(filePath: string): boolean {
   const utf16Le = bom[0] === 0xff && bom[1] === 0xfe;
   const utf16Be = bom[0] === 0xfe && bom[1] === 0xff;
   if (!utf16Le && !utf16Be) return false;
-  const rotated = `${filePath}.utf16.${process.pid}.${Date.now()}`;
+  const rotated = `${filePath}.utf16.${process.pid}.${DateTime.toEpochMillis(DateTime.nowUnsafe())}`;
   try {
     NodeFS.renameSync(filePath, rotated);
     return true;
@@ -527,10 +537,13 @@ export function spawnReleaseBuildProcess(options: {
     child.on("exit", (code, signal) => finish(code, signal));
     child.on("error", () => finish(1, null));
   });
-  const cancel = async () => {
-    if (exited || child.pid === undefined) return;
-    await killProcessTree(child.pid);
-    await done;
+  const cancel = async (): Promise<boolean> => {
+    if (child.pid === undefined) return exited;
+    if (!exited) {
+      await killProcessTree(child.pid);
+      await done;
+    }
+    return exited || !isProcessAlive(child.pid);
   };
   return { sha: options.sha, attemptId, pid: child.pid, done, cancel };
 }
@@ -826,7 +839,7 @@ export class MainReleaseWatchController {
       return;
     }
     const hasFailureRecord =
-      this.runner.failureRecordSince?.(sha, sinceMs ?? Number.POSITIVE_INFINITY) ?? false;
+      this.runner.failureRecordSince?.(sha, sinceMs ?? Number.POSITIVE_INFINITY, attempt) ?? false;
     const kind = classifyBuildExit({
       code,
       signal,
@@ -884,8 +897,11 @@ export class MainReleaseWatchController {
       } else {
         const outcome = heldOutcome?.exitCode;
         const failed =
-          this.runner.failureRecordSince?.(held.sha, held.startedAt ?? Number.POSITIVE_INFINITY) ??
-          false;
+          this.runner.failureRecordSince?.(
+            held.sha,
+            held.startedAt ?? Number.POSITIVE_INFINITY,
+            heldAttempt,
+          ) ?? false;
         const settleHeld = () => {
           this.externalBuild = null;
           this.externalConfirmed = false;
@@ -915,17 +931,27 @@ export class MainReleaseWatchController {
               this.externalConfirmed = true;
               if (mainSha === held.sha) return { mainSha, action: "running" };
               const published = await this.publishedBeforeCancel(held.sha, held.pid, heldAttempt);
-              this.externalBuild = null;
-              this.externalConfirmed = false;
               if (published) {
+                this.externalBuild = null;
+                this.externalConfirmed = false;
                 this.settleFromPublished(held.sha, published);
               } else {
-                this.runner.onEvent?.({
-                  type: "build_cancelled",
-                  cancelledSha: held.sha,
-                  nextSha: mainSha,
-                });
-                await this.runner.cancelExternal?.(held.pid, held.sha);
+                const killed = this.runner.cancelExternal
+                  ? await this.runner.cancelExternal(held.pid, held.sha)
+                  : false;
+                if (killed === false) return { mainSha, action: "running" };
+                this.externalBuild = null;
+                this.externalConfirmed = false;
+                const after = this.readDecision(held.sha, held.pid, heldAttempt);
+                if (after && (after.skipped || typeof after.exitCode === "number")) {
+                  this.settleFromPublished(held.sha, after);
+                } else {
+                  this.runner.onEvent?.({
+                    type: "build_cancelled",
+                    cancelledSha: held.sha,
+                    nextSha: mainSha,
+                  });
+                }
               }
               this.pendingSha = mainSha;
               this.pendingSinceMs = nowMs;
@@ -962,12 +988,23 @@ export class MainReleaseWatchController {
             : undefined;
         if (published) this.settleFromPublished(current.handle.sha, published);
         else {
-          this.runner.onEvent?.({
-            type: "build_cancelled",
-            cancelledSha: current.handle.sha,
-            nextSha: mainSha,
-          });
-          await current.handle.cancel();
+          const killed = await current.handle.cancel();
+          if (killed === false) {
+            current.superseded = false;
+            this.active = current;
+            return { mainSha, action: "running" };
+          }
+          const after =
+            pid !== undefined ? this.readDecision(current.handle.sha, pid, attempt) : undefined;
+          if (after && (after.skipped || typeof after.exitCode === "number")) {
+            this.settleFromPublished(current.handle.sha, after);
+          } else {
+            this.runner.onEvent?.({
+              type: "build_cancelled",
+              cancelledSha: current.handle.sha,
+              nextSha: mainSha,
+            });
+          }
         }
         this.pendingSha = mainSha;
         this.pendingSinceMs = nowMs;
@@ -1038,17 +1075,27 @@ export class MainReleaseWatchController {
     const current = this.active;
     const pid = current.handle.pid;
     const attempt = this.attemptFor({ ...current.handle, startedAt: this.buildStartedAt });
+    current.superseded = true;
+    this.active = null;
     const published =
       pid !== undefined
         ? await this.publishedBeforeCancel(current.handle.sha, pid, attempt)
         : undefined;
-    current.superseded = true;
-    this.active = null;
     if (published) {
       this.settleFromPublished(current.handle.sha, published);
       return;
     }
-    await current.handle.cancel();
+    const killed = await current.handle.cancel();
+    if (killed === false) {
+      current.superseded = false;
+      this.active = current;
+      return;
+    }
+    const after =
+      pid !== undefined ? this.readDecision(current.handle.sha, pid, attempt) : undefined;
+    if (after && (after.skipped || typeof after.exitCode === "number")) {
+      this.settleFromPublished(current.handle.sha, after);
+    }
   }
 }
 
@@ -1081,9 +1128,17 @@ export const writeWatcherState = Effect.fn("writeWatcherState")(function* (
   yield* fs.writeFileString(tempPath, `${encoded}\n`);
   yield* Effect.try({
     try: () => renameReplacing(tempPath, statePath),
-    catch: (error) => error,
+    catch: renameFailure,
   });
 });
+
+function renameFailure(error: unknown): string {
+  if (typeof error === "object" && error !== null && "message" in error) {
+    const message = error.message;
+    if (typeof message === "string" && message.length > 0) return message;
+  }
+  return "Could not replace the watcher state file";
+}
 
 function renameReplacing(from: string, to: string): void {
   let last: unknown;
@@ -1102,8 +1157,8 @@ function renameReplacing(from: string, to: string): void {
         }
         throw error;
       }
-      const until = Date.now() + 25;
-      while (Date.now() < until) {
+      const until = DateTime.toEpochMillis(DateTime.nowUnsafe()) + 25;
+      while (DateTime.toEpochMillis(DateTime.nowUnsafe()) < until) {
         // Windows renames fail while a scanner still has the destination open.
       }
     }

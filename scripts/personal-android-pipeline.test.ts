@@ -843,13 +843,18 @@ it("cancels an in-flight build when main advances and restarts on the newest SHA
   expect(events.map((e) => e.type)).toEqual([
     "initialized",
     "build_started",
-    "build_cancelled",
     "build_finished",
+    "build_cancelled",
     "build_started",
     "build_finished",
   ]);
-  // Cancelled build is marked superseded so it is never treated as a failure.
-  expect(events[3]).toMatchObject({ type: "build_finished", sha: SHA_2, superseded: true });
+  // The child exits during cancel, then the watcher logs the cancel. Superseded means it is not a failure.
+  expect(events[2]).toMatchObject({ type: "build_finished", sha: SHA_2, superseded: true });
+  expect(events[3]).toMatchObject({
+    type: "build_cancelled",
+    cancelledSha: SHA_2,
+    nextSha: SHA_3,
+  });
   expect(events[5]).toMatchObject({
     type: "build_finished",
     sha: SHA_3,
@@ -2116,12 +2121,12 @@ it("renames a release worktree aside before deleting it", async () => {
   expect(logs.some((name) => name.startsWith("t3-android-git-"))).toBe(true);
   expect(NodeFS.existsSync(tree)).toBe(false);
   expect(NodeFS.existsSync(`${tree}.owned`)).toBe(false);
-  expect(trash).toBeDefined();
-  expect(trash !== undefined && NodeFS.existsSync(trash)).toBe(true);
+  expect(trash.trashDir).toBeDefined();
+  expect(trash.trashDir !== undefined && NodeFS.existsSync(trash.trashDir)).toBe(true);
   NodeFS.writeFileSync(`${tree}.owned`, `${SHA_2}\n`);
-  if (trash !== undefined) await deleteQuarantinedReleaseWorktree(trash, tree);
+  if (trash.trashDir !== undefined) await deleteQuarantinedReleaseWorktree(trash.trashDir, tree);
   expect(NodeFS.readFileSync(`${tree}.owned`, "utf8")).toBe(`${SHA_2}\n`);
-  expect(trash !== undefined && NodeFS.existsSync(trash)).toBe(false);
+  expect(trash.trashDir !== undefined && NodeFS.existsSync(trash.trashDir)).toBe(false);
   NodeFS.rmSync(root, { recursive: true, force: true });
 });
 
@@ -2205,8 +2210,9 @@ it("does not treat a lock-busy alert as a finished build failure", () => {
   NodeFS.rmSync(dir, { recursive: true, force: true });
 });
 
-it("retries a cleanup only when the worktree path is gone or unregistered", async () => {
+it("retries a cleanup only when the worktree path is gone and unregistered", async () => {
   const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-reuse-"));
+  NodeChildProcess.spawnSync("git", ["init"], { cwd: root });
   const missing = NodePath.join(root, "0123456789");
   expect(await worktreePathIsReusable(root, missing)).toBe(true);
   NodeFS.mkdirSync(missing);
@@ -2431,15 +2437,127 @@ it("waits for git to exit before treating a worktree path as reusable", () => {
   expect(worktreeCleanupDecision({ renamed: true, gitExited: true, reusable: true })).toBe(
     "renamed",
   );
+  expect(worktreeCleanupDecision({ renamed: true, gitExited: false, reusable: true })).toBe(
+    "pending",
+  );
   expect(worktreeCleanupDecision({ renamed: false, gitExited: false, reusable: true })).toBe(
-    "wait",
+    "pending",
   );
   expect(worktreeCleanupDecision({ renamed: false, gitExited: true, reusable: true })).toBe(
     "removed",
   );
   expect(worktreeCleanupDecision({ renamed: false, gitExited: true, reusable: false })).toBe(
-    "stuck",
+    "pending",
   );
+});
+
+it("does not ask git to remove a worktree directory that is already gone", async () => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-wt-gone-"));
+  NodeChildProcess.spawnSync("git", ["init"], { cwd: root });
+  const tree = NodePath.join(root, "0123456789");
+  const logs = NodePath.join(root, "logs");
+  NodeFS.mkdirSync(logs);
+  const cleanup = await quarantineReleaseWorktree(root, tree, logs);
+  expect(cleanup.status).toBe("ready");
+  const names = NodeFS.readdirSync(logs);
+  expect(names.some((name) => name.includes("-remove-"))).toBe(false);
+  NodeFS.rmSync(root, { recursive: true, force: true });
+});
+
+it("matches a terminal failure by attempt id and keeps sha plus mtime for legacy only", () => {
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-attempt-fail-"));
+  const failures = NodePath.join(dir, "failures");
+  NodeFS.mkdirSync(failures);
+  NodeFS.writeFileSync(
+    NodePath.join(failures, `${SHA_1.slice(0, 12)}-old.json`),
+    `${JSON.stringify({ sourceSha: SHA_1, stage: "build", attemptId: "attempt-old" })}\n`,
+  );
+  expect(hasFailureRecordSince(dir, SHA_1, 0, { attemptId: "attempt-new" })).toBe(false);
+  NodeFS.writeFileSync(
+    NodePath.join(failures, `${SHA_1.slice(0, 12)}-new.json`),
+    `${JSON.stringify({ sourceSha: SHA_1, stage: "build", attemptId: "attempt-new" })}\n`,
+  );
+  expect(hasFailureRecordSince(dir, SHA_1, 0, { attemptId: "attempt-new" })).toBe(true);
+  NodeFS.writeFileSync(
+    NodePath.join(failures, `${SHA_1.slice(0, 12)}-advisory.json`),
+    `${JSON.stringify({ sourceSha: SHA_1, stage: "build", attemptId: "attempt-new", terminal: false })}\n`,
+  );
+  expect(hasFailureRecordSince(dir, SHA_1, 0, { attemptId: "attempt-other" })).toBe(false);
+  NodeFS.writeFileSync(
+    NodePath.join(failures, `${SHA_1.slice(0, 12)}-legacy.json`),
+    `${JSON.stringify({ sourceSha: SHA_1, stage: "build" })}\n`,
+  );
+  expect(hasFailureRecordSince(dir, SHA_1, 0, { attemptId: "attempt-other" })).toBe(false);
+  expect(hasFailureRecordSince(dir, SHA_1, 0, { legacy: true })).toBe(true);
+  NodeFS.rmSync(dir, { recursive: true, force: true });
+});
+
+it("settles a success that lands while cancel is running", async () => {
+  let main: string = SHA_1;
+  let cancelCalls = 0;
+  const events: Array<WatcherEvent> = [];
+  const controller = new MainReleaseWatchController(
+    {
+      resolveMainSha: async () => main,
+      startBuild: () => ({
+        sha: SHA_1,
+        pid: 4242,
+        attemptId: "attempt-late",
+        done: new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(() => undefined),
+        cancel: async () => {
+          cancelCalls += 1;
+          return true;
+        },
+      }),
+      readAttemptOutcome: () => {
+        if (cancelCalls === 0) return undefined;
+        return { skipped: false, reason: undefined, exitCode: 0 };
+      },
+      onEvent: (event) => {
+        events.push(event);
+      },
+    },
+    { debounceMs: 0, buildOnStart: true },
+  );
+  await controller.initialize(0);
+  expect((await controller.tick(1_000)).action).toBe("started");
+  main = SHA_2;
+  expect((await controller.tick(2_000)).action).toBe("cancelled_and_queued");
+  expect(cancelCalls).toBe(1);
+  expect(events.some((event) => event.type === "build_cancelled")).toBe(false);
+  expect(controller.getLastCompletedSha()).toBe(SHA_1);
+});
+
+it("keeps an adopted build when cancel cannot tell that the process is ours", async () => {
+  let cancelCalls = 0;
+  const events: Array<WatcherEvent> = [];
+  const startedAt = 4_102_444_800_000;
+  const controller = new MainReleaseWatchController(
+    {
+      resolveMainSha: async () => SHA_2,
+      startBuild: () => {
+        throw new Error("should not start");
+      },
+      externalBuildMatch: () => "ours",
+      cancelExternal: async () => {
+        cancelCalls += 1;
+        return false;
+      },
+      onEvent: (event) => {
+        events.push(event);
+      },
+    },
+    {
+      debounceMs: 0,
+      initialCompletedSha: SHA_1,
+      initialExternalBuild: { sha: SHA_1, pid: process.pid, startedAt },
+    },
+  );
+  await controller.initialize(0);
+  expect((await controller.tick(startedAt + 1_000)).action).toBe("running");
+  expect(cancelCalls).toBe(1);
+  expect(events.some((event) => event.type === "build_cancelled")).toBe(false);
+  expect((await controller.tick(startedAt + 2_000)).action).toBe("running");
 });
 
 it("does not cancel a build that published an exit code before cancel", async () => {
@@ -2583,7 +2701,6 @@ it.live("spawns a Windows corepack.cmd when an extensionless shim is first on PA
     NodeFS.writeFileSync(NodePath.join(bin, "corepack.cmd"), "@echo off\r\necho fallback-ok\r\n");
     const env = windowsCommandEnv(bin);
     const spawn = yield* resolveInstallSpawn({
-      platform: "win32",
       args: [],
       worktreeDir: worktree,
       nodePath: NodePath.join(nodeDir, "node.exe"),
@@ -2622,10 +2739,25 @@ it.live("refuses a pnpm whose version does not match the packageManager pin", ()
       NodePath.join(worktree, "package.json"),
       `${JSON.stringify({ packageManager: "pnpm@12.14.0" })}\n`,
     );
-    NodeFS.writeFileSync(NodePath.join(bin, "pnpm.cmd"), "@echo off\r\necho 9.9.9\r\n");
+    NodeFS.writeFileSync(
+      NodePath.join(bin, "pnpm.cmd"),
+      `@echo off\r\ncd > "${NodePath.join(worktree, "pnpm-cwd.txt")}"\r\nexit /b 7\r\n`,
+    );
     const env = windowsCommandEnv(bin);
+    const exited = yield* resolveInstallSpawn({
+      args: ["pnpm", "install"],
+      worktreeDir: worktree,
+      nodePath: NodePath.join(nodeDir, "node.exe"),
+      env,
+    }).pipe(Effect.flip);
+    expect(exited._tag).toBe("PipelineError");
+    expect(exited.stage).toBe("install");
+    expect(exited.message).toContain("exited 7");
+    expect(
+      NodeFS.readFileSync(NodePath.join(worktree, "pnpm-cwd.txt"), "utf8").toLowerCase(),
+    ).toContain("wt");
+    NodeFS.writeFileSync(NodePath.join(bin, "pnpm.cmd"), "@echo off\r\necho 9.9.9\r\n");
     const error = yield* resolveInstallSpawn({
-      platform: "win32",
       args: ["pnpm", "install"],
       worktreeDir: worktree,
       nodePath: NodePath.join(nodeDir, "node.exe"),
@@ -2636,7 +2768,6 @@ it.live("refuses a pnpm whose version does not match the packageManager pin", ()
     expect(error.message).toContain("12.14.0");
     NodeFS.writeFileSync(NodePath.join(bin, "pnpm.cmd"), "@echo off\r\necho 12.14.0\r\n");
     const spawn = yield* resolveInstallSpawn({
-      platform: "win32",
       args: ["pnpm", "install"],
       worktreeDir: worktree,
       nodePath: NodePath.join(nodeDir, "node.exe"),

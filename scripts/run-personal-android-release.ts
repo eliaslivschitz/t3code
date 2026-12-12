@@ -278,7 +278,6 @@ export function releaseSkipReason(
 }
 
 export const resolveInstallSpawn = Effect.fn("resolveInstallSpawn")(function* (input: {
-  readonly platform: string;
   readonly args: ReadonlyArray<string>;
   readonly worktreeDir: string;
   readonly nodePath?: string;
@@ -315,12 +314,19 @@ export const resolveInstallSpawn = Effect.fn("resolveInstallSpawn")(function* (i
     runLoggedCommand({
       command: versionSpawn.command,
       args: [...versionSpawn.args],
+      cwd: input.worktreeDir,
       shell: versionSpawn.shell,
       logPath: versionLog,
       timeoutMs: 30_000,
       env: commandEnv(input.env),
     }),
   );
+  if (!version.exited || version.timedOut || version.code !== 0) {
+    return yield* new PipelineError({
+      stage: "install",
+      message: `pnpm --version in ${input.worktreeDir} exited ${version.code ?? "without a code"}`,
+    });
+  }
   const actual = version.stdout.trim();
   if (actual !== pin) {
     return yield* new PipelineError({
@@ -455,11 +461,11 @@ export function worktreeCleanupDecision(input: {
   readonly renamed: boolean;
   readonly gitExited: boolean;
   readonly reusable: boolean;
-}): "renamed" | "removed" | "wait" | "stuck" {
-  if (input.renamed) return "renamed";
-  if (!input.gitExited) return "wait";
+}): "renamed" | "removed" | "pending" {
+  if (!input.gitExited) return "pending";
+  if (input.renamed && input.reusable) return "renamed";
   if (input.reusable) return "removed";
-  return "stuck";
+  return "pending";
 }
 
 function detachMarkerAndJunctions(worktreeDir: string): void {
@@ -484,7 +490,7 @@ export async function worktreePathIsReusable(
   worktreeDir: string,
   logDir?: string,
 ): Promise<boolean> {
-  const exists = NodeFS.existsSync(worktreeDir);
+  if (NodeFS.existsSync(worktreeDir)) return false;
   const listed = await runGitWorktree(
     repoRoot,
     ["worktree", "list", "--porcelain"],
@@ -492,15 +498,13 @@ export async function worktreePathIsReusable(
     releaseLogDir(worktreeDir, logDir),
     GIT_WORKTREE_QUERY_TIMEOUT_MS,
   );
-  if (!listed.exited) return false;
-  if (listed.timedOut) return false;
-  if (listed.code !== 0) return !exists;
+  if (!listed.exited || listed.timedOut || listed.code !== 0) return false;
   const resolved = NodePath.resolve(worktreeDir).toLowerCase();
   const registered = listed.stdout.split(/\r?\n/).some((line) => {
     if (!line.startsWith("worktree ")) return false;
     return NodePath.resolve(line.slice("worktree ".length)).toLowerCase() === resolved;
   });
-  return !exists || !registered;
+  return !registered;
 }
 
 function forgetOwnedFile(worktreeDir: string): void {
@@ -512,71 +516,106 @@ function forgetOwnedFile(worktreeDir: string): void {
   }
 }
 
+export type ReleaseWorktreeCleanup = {
+  readonly status: "renamed" | "ready" | "pending";
+  readonly trashDir?: string;
+  readonly fallbackDir?: string;
+};
+
+function cleanupResult(
+  status: ReleaseWorktreeCleanup["status"],
+  extra?: { readonly trashDir?: string; readonly fallbackDir?: string },
+): ReleaseWorktreeCleanup {
+  return {
+    status,
+    ...(extra?.trashDir !== undefined ? { trashDir: extra.trashDir } : {}),
+    ...(extra?.fallbackDir !== undefined ? { fallbackDir: extra.fallbackDir } : {}),
+  };
+}
+
+async function reusableAfterGit(
+  repoRoot: string,
+  worktreeDir: string,
+  logs: string,
+  gitExited: boolean,
+  renamed: boolean,
+  trashDir?: string,
+  fallbackDir?: string,
+): Promise<ReleaseWorktreeCleanup> {
+  const reusable = gitExited ? await worktreePathIsReusable(repoRoot, worktreeDir, logs) : false;
+  const decision = worktreeCleanupDecision({ renamed, gitExited, reusable });
+  if (decision === "renamed" && trashDir !== undefined) {
+    return cleanupResult("renamed", { trashDir });
+  }
+  if (decision === "removed") {
+    forgetOwnedFile(worktreeDir);
+    return cleanupResult("ready", trashDir !== undefined ? { trashDir } : undefined);
+  }
+  return cleanupResult("pending", {
+    ...(trashDir !== undefined ? { trashDir } : {}),
+    ...(fallbackDir !== undefined && gitExited && NodeFS.existsSync(fallbackDir)
+      ? { fallbackDir }
+      : {}),
+  });
+}
+
 export async function quarantineReleaseWorktree(
   repoRoot: string,
   worktreeDir: string,
   logDir?: string,
-): Promise<string | undefined> {
+): Promise<ReleaseWorktreeCleanup> {
   const logs = releaseLogDir(worktreeDir, logDir);
-  detachMarkerAndJunctions(worktreeDir);
-  let renamed = false;
-  let trashDir: string | undefined;
-  if (NodeFS.existsSync(worktreeDir)) {
-    trashDir = NodePath.join(
-      NodePath.dirname(worktreeDir),
-      `.trash-${process.pid}-${DateTime.toEpochMillis(DateTime.nowUnsafe())}-${NodeCrypto.randomBytes(4).toString("hex")}`,
-    );
-    try {
-      NodeFS.renameSync(worktreeDir, trashDir);
-      renamed = true;
-      forgetOwnedFile(worktreeDir);
-    } catch {
-      renamed = false;
-      trashDir = undefined;
-    }
-  }
-  if (renamed) {
-    await runGitWorktree(
+  if (!NodeFS.existsSync(worktreeDir)) {
+    const pruned = await runGitWorktree(
       repoRoot,
       ["worktree", "prune"],
       "prune",
       logs,
       GIT_WORKTREE_QUERY_TIMEOUT_MS,
     );
-    return trashDir;
+    return reusableAfterGit(repoRoot, worktreeDir, logs, pruned.exited && !pruned.timedOut, false);
   }
-  const removed = await runGitWorktree(
-    repoRoot,
-    ["worktree", "remove", "--force", "--force", worktreeDir],
-    "remove",
-    logs,
-    GIT_WORKTREE_REMOVE_TIMEOUT_MS,
+  detachMarkerAndJunctions(worktreeDir);
+  const trashDir = NodePath.join(
+    NodePath.dirname(worktreeDir),
+    `.trash-${process.pid}-${DateTime.toEpochMillis(DateTime.nowUnsafe())}-${NodeCrypto.randomBytes(4).toString("hex")}`,
   );
-  const decision = worktreeCleanupDecision({
-    renamed: false,
-    gitExited: removed.exited,
-    reusable: removed.exited ? await worktreePathIsReusable(repoRoot, worktreeDir, logs) : false,
-  });
-  if (decision === "wait") return undefined;
-  if (decision === "stuck") {
-    throw new Error(`git worktree cleanup left ${worktreeDir} registered`);
+  try {
+    NodeFS.renameSync(worktreeDir, trashDir);
+  } catch {
+    const removed = await runGitWorktree(
+      repoRoot,
+      ["worktree", "remove", "--force", "--force", worktreeDir],
+      "remove",
+      logs,
+      GIT_WORKTREE_REMOVE_TIMEOUT_MS,
+    );
+    return reusableAfterGit(
+      repoRoot,
+      worktreeDir,
+      logs,
+      removed.exited && !removed.timedOut,
+      false,
+      undefined,
+      worktreeDir,
+    );
   }
-  await runGitWorktree(
+  forgetOwnedFile(worktreeDir);
+  const pruned = await runGitWorktree(
     repoRoot,
     ["worktree", "prune"],
     "prune",
     logs,
     GIT_WORKTREE_QUERY_TIMEOUT_MS,
   );
-  if (NodeFS.existsSync(worktreeDir)) {
-    try {
-      rmReleaseTree(worktreeDir);
-    } catch {
-      // The path is still occupied. The next run's prune retries it.
-    }
-  }
-  forgetOwnedFile(worktreeDir);
-  return undefined;
+  return reusableAfterGit(
+    repoRoot,
+    worktreeDir,
+    logs,
+    pruned.exited && !pruned.timedOut,
+    true,
+    trashDir,
+  );
 }
 
 export async function deleteQuarantinedReleaseWorktree(
@@ -591,8 +630,20 @@ export async function deleteQuarantinedReleaseWorktree(
 }
 
 export async function removeReleaseWorktree(repoRoot: string, worktreeDir: string): Promise<void> {
-  const trashDir = await quarantineReleaseWorktree(repoRoot, worktreeDir);
-  if (trashDir !== undefined) await deleteQuarantinedReleaseWorktree(trashDir, worktreeDir);
+  const cleanup = await quarantineReleaseWorktree(repoRoot, worktreeDir);
+  if (cleanup.trashDir !== undefined) {
+    await deleteQuarantinedReleaseWorktree(cleanup.trashDir, worktreeDir);
+  }
+  if (cleanup.fallbackDir !== undefined) {
+    try {
+      rmReleaseTree(cleanup.fallbackDir);
+    } catch {
+      // The caller reports the path when it is still there.
+    }
+  }
+  if (NodeFS.existsSync(worktreeDir)) {
+    throw new Error(`Release worktree ${worktreeDir} is still in use`);
+  }
 }
 
 function trashHolderIsLive(name: string): boolean {
@@ -612,6 +663,7 @@ export async function pruneOtherReleaseWorktrees(
   keepDir: string,
   logPath: string,
   pendingTrash: string[] = [],
+  deferredDeletes?: string[],
 ): Promise<void> {
   let names: string[];
   try {
@@ -625,6 +677,10 @@ export async function pruneOtherReleaseWorktrees(
     const full = NodePath.join(worktreeRoot, name);
     if (RELEASE_TRASH_NAME.test(name)) {
       if (trashHolderIsLive(name)) continue;
+      if (deferredDeletes) {
+        deferredDeletes.push(full);
+        continue;
+      }
       try {
         rmReleaseTree(full);
       } catch {
@@ -652,8 +708,18 @@ export async function pruneOtherReleaseWorktrees(
       NodeFS.existsSync(NodePath.join(full, RELEASE_WORKTREE_OWNED)) ||
       NodeFS.existsSync(releaseOwnedPath(full));
     if (!owned) continue;
-    const trash = await quarantineReleaseWorktree(repoRoot, full, NodePath.dirname(logPath));
-    if (trash !== undefined) pendingTrash.push(trash);
+    const cleanup = await quarantineReleaseWorktree(repoRoot, full, NodePath.dirname(logPath));
+    if (cleanup.trashDir !== undefined) pendingTrash.push(cleanup.trashDir);
+    if (cleanup.fallbackDir !== undefined) {
+      if (deferredDeletes) deferredDeletes.push(cleanup.fallbackDir);
+      else {
+        try {
+          rmReleaseTree(cleanup.fallbackDir);
+        } catch {
+          // The path is still occupied. The next run's prune retries it.
+        }
+      }
+    }
     if (!NodeFS.existsSync(full)) removed.push(full);
   }
   if (removed.length === 0) return;
@@ -799,9 +865,11 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
     failuresDir,
     `${options.payload.sourceSha.slice(0, 12)}-${stamp}-${kind}-${NodeCrypto.randomBytes(4).toString("hex")}.json`,
   );
+  const attemptId = runnerAttemptId();
   const record = {
     ...options.payload,
     recordedAt: now,
+    ...(attemptId ? { attemptId } : {}),
     ...(options.terminal === false ? { terminal: false } : {}),
   };
   const body = `${yield* encodeJson(record)}\n`;
@@ -1117,6 +1185,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
   yield* fs.makeDirectory(options.worktreeRoot, { recursive: true });
   let createdWorktree = false;
   const pendingTrash: string[] = [];
+  const deferredDeletes: string[] = [];
   return yield* withFileLock(
     path.join(options.stateDir, "run.lock"),
     Effect.gen(function* () {
@@ -1131,6 +1200,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
               worktreeDir,
               stageLog("prune"),
               pendingTrash,
+              deferredDeletes,
             );
           }
         } catch {
@@ -1145,7 +1215,11 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
             worktreeDir,
             path.join(options.stateDir, "logs"),
           );
-          if (stale !== undefined) pendingTrash.push(stale);
+          if (stale.trashDir !== undefined) pendingTrash.push(stale.trashDir);
+          if (stale.fallbackDir !== undefined) deferredDeletes.push(stale.fallbackDir);
+          if (stale.status === "pending") {
+            throw new Error(`Release worktree ${worktreeDir} is still in use`);
+          }
         },
         catch: (error) =>
           new PipelineError({
@@ -1182,7 +1256,6 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
         "@t3tools/scripts...",
       ] as const;
       const installLog = stageLog("install");
-      const platform = yield* HostProcess.Platform;
       const noteInstall = (flags: string) => {
         try {
           NodeFS.mkdirSync(NodePath.dirname(installLog), { recursive: true });
@@ -1196,7 +1269,6 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
       };
       const runInstall = Effect.fn("runInstall")(function* (flags: ReadonlyArray<string>) {
         const spawn = yield* resolveInstallSpawn({
-          platform,
           args: [...installArgs, ...flags],
           worktreeDir,
         });
@@ -1518,7 +1590,8 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
               worktreeDir,
               path.join(options.stateDir, "logs"),
             );
-            if (trashed !== undefined) pendingTrash.push(trashed);
+            if (trashed.trashDir !== undefined) pendingTrash.push(trashed.trashDir);
+            if (trashed.fallbackDir !== undefined) deferredDeletes.push(trashed.fallbackDir);
           } catch {
             // A stuck registration is retried on the next run. It must not replace the build error.
           }
@@ -1535,6 +1608,13 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
       Effect.promise(async () => {
         for (const trashed of pendingTrash) {
           await deleteQuarantinedReleaseWorktree(trashed, worktreeDir);
+        }
+        for (const dir of deferredDeletes) {
+          try {
+            rmReleaseTree(dir);
+          } catch {
+            // A path still open is removed on the next run, outside the release lock.
+          }
         }
       }),
     ),

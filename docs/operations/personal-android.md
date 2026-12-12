@@ -30,6 +30,24 @@ Stop, then merge, then start. The merge commit is the next build, so do not rest
 
 Stop only while it is idle. `watcher-state.json` has no `activeBuildPid`, no `run-personal-android-release` process is running, and `run.lock` is absent. Read the pid from `watcher.lock`, confirm its command line is `watch-personal-android-release`, then kill that pid.
 
-Merge into local `main`. Start with `scripts/start-android-release-watcher.ps1 -BuildOnStart`.
+The launcher that actually runs is the Startup-folder `T3Code-Android-Release-Watcher.vbs`. It is hidden and detached, and it runs `~/.t3/android-release/start-watcher-at-logon.ps1`. Start it with `wscript.exe` on that `.vbs`. A foreground `scripts/start-android-release-watcher.ps1` is not that launcher.
 
-A mixed launch (old watcher, new runner) writes a protocol-2 dry-run outcome (`skipped`, `exitCode: 1`) and the old watcher parks that SHA. A `lock-busy` outcome has no `exitCode`; the old watcher treats the process exit as an interrupt and parks the SHA after three. Recover while the watcher is stopped: clear that SHA from `lastAttemptedSha`, and from `lastCompletedSha` when it was parked there by mistake, then start. Do not delete `C:\t3rel` worktrees by hand.
+The delivery drain loop is a separate process. It keeps running across a watcher restart, and that is safe.
+
+Merge into local `main`. The version floors in `scripts/lib/android-version-allocator.ts` are an uncommitted local edit, so stash only that file around the merge and put it back:
+
+```powershell
+git stash push -m "android version floors" -- scripts/lib/android-version-allocator.ts
+git merge <sha>
+git stash pop
+```
+
+`-BuildOnStart` does not override a parked SHA. Clear the parked state first (`lastAttemptedSha`, and `lastCompletedSha` when it was parked there by mistake), then start.
+
+A protocol-2 dry-run record (`skipped`, `exitCode: 1`) is written only when the runner runs with `--dry-run`. A `lock-busy` outcome has no `exitCode`. Recover a parked SHA while the watcher is stopped: clear that SHA from `lastAttemptedSha`, and from `lastCompletedSha` when it was parked there by mistake, then start. Do not delete `C:\t3rel` worktrees by hand.
+
+Optional preflight, before starting the watcher:
+
+```powershell
+node scripts/run-personal-android-release.ts --source <sha> --dry-run --no-escalate
+```

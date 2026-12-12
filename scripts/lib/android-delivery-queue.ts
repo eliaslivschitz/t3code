@@ -4,6 +4,7 @@ import * as Duration from "effect/Duration";
 import * as Config from "effect/Config";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -425,56 +426,84 @@ export const drainDeliveryQueue = Effect.fn("drainDeliveryQueue")(function* (opt
             yield* writeQueueFile(queuePath, { version: 1, items });
           }),
         );
-      for (const item of pending) {
-        // Two-step Lite APK delivery needs a live WebSocket for phonePath + installApk; leave queued while offline.
-        if (mailboxOnly && !isMailboxEligibleItem(item)) continue;
-        const outcome = yield* pushSingleItem(options.bridge, target.clientId, item).pipe(
-          Effect.map((result) => ({ ok: true as const, result })),
-          Effect.catch((error) =>
-            Effect.succeed({
-              ok: false as const,
-              error: error instanceof Error ? error.message : String(error),
-            }),
-          ),
-        );
-        if (outcome.ok) {
-          const now = DateTime.formatIso(yield* DateTime.now);
-          if (mailboxOnly || outcome.result.status === "queued_on_mailbox") {
-            queuedOnMailbox.push(item.jobId);
-            const mailboxJobId =
-              outcome.result.status === "queued_on_mailbox"
-                ? outcome.result.mailboxJobId
-                : undefined;
-            updates.set(item.jobId, {
-              ...item,
-              state: "queued_on_mailbox",
-              attempts: item.attempts + 1,
-              clientId: target.clientId,
-              mailboxQueuedAt: now,
-              ...(mailboxJobId ? { mailboxJobId } : {}),
-              lastError: undefined,
-            });
-          } else {
-            delivered.push(item.jobId);
-            updates.set(item.jobId, {
-              ...item,
-              state: "delivered",
-              attempts: item.attempts + 1,
-              clientId: target.clientId,
-              deliveredAt: now,
-              lastError: undefined,
-            });
-          }
-        } else {
-          updates.set(item.jobId, {
-            ...item,
-            attempts: item.attempts + 1,
-            lastError: outcome.error,
+      const reconcileUpdates = withFileLock(
+        lockPath,
+        Effect.gen(function* () {
+          if (updates.size === 0) return;
+          const queue = yield* readQueueFile(queuePath);
+          const items = queue.items.map((item) => {
+            const next = updates.get(item.jobId);
+            if (
+              next === undefined ||
+              item.state !== "queued" ||
+              item.artifactSha256 !== next.artifactSha256
+            ) {
+              return item;
+            }
+            return next;
           });
-        }
-        const persisted = updates.get(item.jobId);
-        if (persisted !== undefined) yield* persistQueuedItem(persisted);
+          yield* writeQueueFile(queuePath, { version: 1, items });
+        }),
+      );
+      const loopExit = yield* Effect.exit(
+        Effect.gen(function* () {
+          for (const item of pending) {
+            // Two-step Lite APK delivery needs a live WebSocket for phonePath + installApk; leave queued while offline.
+            if (mailboxOnly && !isMailboxEligibleItem(item)) continue;
+            const outcome = yield* pushSingleItem(options.bridge, target.clientId, item).pipe(
+              Effect.map((result) => ({ ok: true as const, result })),
+              Effect.catch((error) =>
+                Effect.succeed({
+                  ok: false as const,
+                  error: error instanceof Error ? error.message : String(error),
+                }),
+              ),
+            );
+            if (outcome.ok) {
+              const now = DateTime.formatIso(yield* DateTime.now);
+              if (mailboxOnly || outcome.result.status === "queued_on_mailbox") {
+                queuedOnMailbox.push(item.jobId);
+                const mailboxJobId =
+                  outcome.result.status === "queued_on_mailbox"
+                    ? outcome.result.mailboxJobId
+                    : undefined;
+                updates.set(item.jobId, {
+                  ...item,
+                  state: "queued_on_mailbox",
+                  attempts: item.attempts + 1,
+                  clientId: target.clientId,
+                  mailboxQueuedAt: now,
+                  ...(mailboxJobId ? { mailboxJobId } : {}),
+                  lastError: undefined,
+                });
+              } else {
+                delivered.push(item.jobId);
+                updates.set(item.jobId, {
+                  ...item,
+                  state: "delivered",
+                  attempts: item.attempts + 1,
+                  clientId: target.clientId,
+                  deliveredAt: now,
+                  lastError: undefined,
+                });
+              }
+            } else {
+              updates.set(item.jobId, {
+                ...item,
+                attempts: item.attempts + 1,
+                lastError: outcome.error,
+              });
+            }
+            const persisted = updates.get(item.jobId);
+            if (persisted !== undefined) yield* persistQueuedItem(persisted);
+          }
+        }),
+      );
+      if (Exit.isFailure(loopExit)) {
+        yield* reconcileUpdates.pipe(Effect.ignore);
+        return yield* Effect.failCause(loopExit.cause);
       }
+      yield* reconcileUpdates;
 
       return yield* withFileLock(
         lockPath,
