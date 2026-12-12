@@ -77,7 +77,7 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
         onClose: closeSearch,
       }}
       menus={
-        connectionState.hasConnections
+        connectionState.hasConnections && !props.onOpenProjects
           ? [
               {
                 title: gt`Filter threads`,
@@ -85,6 +85,11 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
                 items: props.filter.items,
               },
             ]
+          : undefined
+      }
+      projects={
+        props.onOpenProjects
+          ? { accessibilityLabel: gt`Projects`, onPress: props.onOpenProjects }
           : undefined
       }
     />

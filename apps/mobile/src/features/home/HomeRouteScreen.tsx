@@ -152,10 +152,27 @@ export function HomeRouteScreen() {
   const selectedProjectKey =
     resolveHomeProjectFilterScope(projectScopes, projects, listOptions)?.key ?? null;
 
+  const filter = {
+    customized: selectedEnvironmentId !== null || selectedProjectKey !== null,
+    items: buildHomeListFilterMenuItems(
+      {
+        environments,
+        projects: projectFilterOptions,
+        selectedEnvironmentId,
+        selectedProjectKey,
+        onEnvironmentChange: setSelectedEnvironmentId,
+        onOpenProjects: () => navigation.navigate("ProjectDirectory"),
+        onProjectChange: setSelectedProjectKey,
+      },
+      m,
+    ),
+  };
+
   if (layout.usesSplitView && !nativePrimaryColumn) {
     return (
       <WorkspaceListEmptyDetail
         hasConnections={catalogState.hasConnections}
+        {...(Platform.OS === "android" ? { filter } : {})}
         onAddConnection={() => openSettings(navigation, "SettingsEnvironmentNew")}
         onStartNewTask={startNewTask}
       />
@@ -174,21 +191,7 @@ export function HomeRouteScreen() {
             placeholder: gt({ context: "search field placeholder" })`Search`,
             accessibilityLabel: gt`Search threads`,
           }}
-          filter={{
-            customized: selectedEnvironmentId !== null || selectedProjectKey !== null,
-            items: buildHomeListFilterMenuItems(
-              {
-                environments,
-                projects: projectFilterOptions,
-                selectedEnvironmentId,
-                selectedProjectKey,
-                onEnvironmentChange: setSelectedEnvironmentId,
-                onOpenProjects: () => navigation.navigate("ProjectDirectory"),
-                onProjectChange: setSelectedProjectKey,
-              },
-              m,
-            ),
-          }}
+          filter={filter}
         />
 
         <HomeScreen
