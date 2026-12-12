@@ -889,21 +889,45 @@ describe("AndroidUpdateMailbox", () => {
                   ),
                 );
                 const sentIds: string[] = [];
+                const sentTargets: string[] = [];
+                let repairArchived = true;
+                let repairDeleted = false;
+                let repairMissing = false;
+                let acceptAlert = false;
                 const workerLayer = ReleaseDelivery.layerWithConfig({
                   releaseDir,
                   clientId: "t3plus-fold",
                   connectProofKeyThumbprint: cloudConnectKey.thumbprint,
                   ownerThread: "intake",
+                  repairThread: "repair",
                   java: NodePath.join(stateDir, "missing-java"),
                   apksignerJar: NodePath.join(stateDir, "missing-jar"),
                   alertHours: 1,
                 }).pipe(
                   Layer.provide(
                     Layer.mock(ThreadManagementService)({
-                      getThreadShell: (id) => Effect.succeed(liveThreadShell(id)),
+                      getThreadShell: (id) => {
+                        const shell = liveThreadShell(id);
+                        if (id === "repair" && repairMissing) return Effect.succeed(null);
+                        return Effect.succeed(
+                          id === "repair" && (repairArchived || repairDeleted)
+                            ? {
+                                ...shell,
+                                archivedAt: repairArchived ? shell.createdAt : null,
+                                deletedAt: repairDeleted ? shell.createdAt : null,
+                              }
+                            : shell,
+                        );
+                      },
                       sendToThread: (input) => {
                         sentIds.push(input.commandId);
-                        return Effect.die("test transport failure");
+                        sentTargets.push(input.threadId);
+                        return acceptAlert
+                          ? Effect.succeed({
+                              message: { id: input.messageId },
+                              run: { threadId: input.threadId },
+                            } as never)
+                          : Effect.die("test transport failure");
                       },
                     }),
                   ),
@@ -914,19 +938,82 @@ describe("AndroidUpdateMailbox", () => {
                   NodeFS.rmdirSync(stuckSnapshot);
                   const sql = yield* SqlClient.SqlClient;
                   const queueFile = NodePath.join(releaseDir, "delivery-queue.json");
+                  const namedOta = NodePath.join(artifacts, "cccccccccc-lite.t3update");
+                  NodeFS.writeFileSync(namedOta, bytes);
+                  NodeFS.writeFileSync(queueFile, JSON.stringify({ version: 1, items: [] }));
                   const legacy = yield* mailbox.enqueueUpdate({
                     enrollmentId: cloudEnrolled.enrollmentId,
-                    localPath: artifactPath,
+                    localPath: namedOta,
                     artifactKind: "t3update",
                     updateTarget: "lite",
                   });
+                  const manualPath = NodePath.join(artifacts, "manual.t3update");
+                  NodeFS.writeFileSync(manualPath, "manual update");
+                  const manual = yield* mailbox.enqueueUpdate({
+                    enrollmentId: cloudEnrolled.enrollmentId,
+                    localPath: manualPath,
+                    artifactKind: "t3update",
+                    updateTarget: "plus",
+                  });
                   yield* worker.drain();
+                  expect(
+                    (yield* sql<{
+                      revoked_at: string | null;
+                    }>`SELECT revoked_at FROM android_update_mailbox_jobs WHERE job_id=${manual.job.jobId}`)[0]
+                      ?.revoked_at,
+                  ).toBeNull();
+                  yield* mailbox.revokeJob(manual.job.jobId);
                   expect(
                     (yield* sql<{
                       revoked_at: string | null;
                     }>`SELECT revoked_at FROM android_update_mailbox_jobs WHERE job_id=${legacy.job.jobId}`)[0]
                       ?.revoked_at,
                   ).not.toBeNull();
+                  const heartbeat = JSON.parse(
+                    NodeFS.readFileSync(
+                      NodePath.join(serverState, "android-release-delivery", "alert-consumer.json"),
+                      "utf8",
+                    ),
+                  );
+                  expect(heartbeat.targets).toEqual(["intake"]);
+                  yield* sql`INSERT INTO android_release_alert(id,attempt,acked) VALUES('repair-test',0,0)`;
+                  yield* sql`INSERT INTO android_release_alert_payload(id,target,body) VALUES('repair-test','repair','Do not message Elias\nRepair instructions\nSHA: example')`;
+                  acceptAlert = true;
+                  yield* worker.drain();
+                  expect(sentTargets.at(-1)).toBe("intake");
+                  expect(
+                    yield* sql`SELECT * FROM android_release_alert_payload WHERE id='repair-test'`,
+                  ).toHaveLength(0);
+                  const countAfterFallback = sentTargets.length;
+                  repairArchived = false;
+                  repairDeleted = true;
+                  yield* worker.drain();
+                  expect(
+                    JSON.parse(
+                      NodeFS.readFileSync(
+                        NodePath.join(
+                          serverState,
+                          "android-release-delivery",
+                          "alert-consumer.json",
+                        ),
+                        "utf8",
+                      ),
+                    ).targets,
+                  ).toEqual(["intake"]);
+                  repairDeleted = false;
+                  repairMissing = true;
+                  yield* sql`INSERT INTO android_release_alert(id,attempt,acked) VALUES('missing-repair-test',0,0)`;
+                  yield* sql`INSERT INTO android_release_alert_payload(id,target,body) VALUES('missing-repair-test','repair','Do not message Elias\nRepair instructions\nSHA: example')`;
+                  yield* worker.drain();
+                  expect(sentTargets.at(-1)).toBe("intake");
+                  expect(
+                    yield* sql`SELECT * FROM android_release_alert_payload WHERE id='missing-repair-test'`,
+                  ).toHaveLength(0);
+                  repairMissing = false;
+                  yield* worker.drain();
+                  expect(sentTargets).toHaveLength(countAfterFallback + 1);
+                  acceptAlert = false;
+                  NodeFS.writeFileSync(queueFile, inbox);
                   expect(yield* sql`SELECT * FROM android_release_intent`).toHaveLength(0);
                   const apkPath = NodePath.join(artifacts, "receipt-fixture.apk");
                   NodeFS.writeFileSync(apkPath, "staged");

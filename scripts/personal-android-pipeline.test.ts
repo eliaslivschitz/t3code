@@ -792,7 +792,8 @@ it.live("alerts the owner when the repair thread is unavailable", () =>
       JSON.stringify({
         id: "server:android-release-alert:build:" + name,
         target: "repair-thread",
-        text: "Build failed",
+        text: "Internal repair instructions",
+        ownerText: "Build failed",
         createdAt: (yield* Clock.currentTimeMillis) - 120001,
       }),
     );
@@ -808,7 +809,28 @@ it.live("alerts the owner when the repair thread is unavailable", () =>
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line) as { args: string });
-    expect(JSON.parse(retriedCalls[3]!.args).threadId).toBe("owner-thread");
+    expect(JSON.parse(retriedCalls[3]!.args)).toMatchObject({
+      threadId: "owner-thread",
+      message: "Build failed",
+    });
+    yield* escalateReleaseFailure({
+      stateDir,
+      payload: { sourceSha: SHA_1, stage: "build-apk:plus", message: "gradlew exited with 1" },
+      threadId: "owner-thread",
+      repairThreadId: "repair-thread",
+      notify: "repair",
+      mcpCallCommand: fakeCmd,
+    });
+    const repeated = (yield* fs.readFileString(logPath))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { args: string });
+    expect(JSON.parse(repeated[4]!.args).clientRequestId).toBe(
+      JSON.parse(repeated[0]!.args).clientRequestId,
+    );
+    expect(JSON.parse(repeated[5]!.args).clientRequestId).toBe(
+      JSON.parse(repeated[1]!.args).clientRequestId,
+    );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 

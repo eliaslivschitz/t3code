@@ -1044,6 +1044,7 @@ const decodeQueuedAlert = Schema.decodeEffect(
       id: Schema.String,
       target: Schema.String,
       text: Schema.String,
+      ownerText: Schema.optional(Schema.String),
       createdAt: Schema.Number,
     }),
   ),
@@ -1130,7 +1131,10 @@ export const retryUnacknowledgedAlerts = Effect.fn("retryUnacknowledgedAlerts")(
             "t3_thread_send",
             {
               threadId: options.owner,
-              message: envelope.text,
+              message:
+                envelope.ownerText ??
+                "Android release repair thread unavailable.\n" +
+                  envelope.text.split("\n").slice(2).join("\n"),
               mode: "queue",
               clientRequestId: envelope.id,
             },
@@ -1225,6 +1229,7 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
       id: episodeId,
       createdAt: stamp,
       target,
+      ownerText: alertText,
       text:
         notify === "repair" && repairThreadId
           ? repairRequestText(options.payload, recordPath, options.threadId)
@@ -1269,7 +1274,9 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
         threadId: repairThreadId,
         message: repairRequestText(options.payload, recordPath, options.threadId),
         mode: "queue",
-        clientRequestId: episodeId,
+        clientRequestId: Option.isSome(observationFile)
+          ? episodeId
+          : `android-release-repair:${options.payload.sourceSha}:${options.payload.stage}`,
       },
       options.mcpCallCommand,
     ).pipe(Effect.option);
@@ -1286,7 +1293,9 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
         threadId: options.threadId,
         message: alertText,
         mode: "queue",
-        clientRequestId: episodeId,
+        clientRequestId: Option.isSome(observationFile)
+          ? episodeId
+          : `android-release-failure:${options.payload.sourceSha}:${options.payload.stage}`,
       },
       options.mcpCallCommand,
     ).pipe(Effect.option);
@@ -1321,7 +1330,9 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
         threadId: options.threadId,
         message: alertText,
         mode: "queue",
-        clientRequestId: episodeId,
+        clientRequestId: Option.isSome(observationFile)
+          ? episodeId
+          : `android-release-failure:${options.payload.sourceSha}:${options.payload.stage}`,
       },
       options.mcpCallCommand,
     ).pipe(Effect.option);

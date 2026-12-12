@@ -43,6 +43,7 @@ const disposition = Schema.Struct({
   id: Schema.NonEmptyString,
   target: Schema.NonEmptyString,
   text: Schema.NonEmptyString,
+  ownerText: Schema.optional(Schema.NonEmptyString),
 });
 const receiptDetail = Schema.Struct({
   error: Schema.optional(Schema.String),
@@ -145,11 +146,12 @@ export const layerWithConfig = (config: typeof settings.Type) =>
       yield* sql`CREATE TABLE IF NOT EXISTS android_release_delay(target TEXT PRIMARY KEY,since INTEGER NOT NULL)`;
       yield* sql`CREATE TABLE IF NOT EXISTS android_release_alert_payload(id TEXT PRIMARY KEY,target TEXT NOT NULL,body TEXT NOT NULL)`;
       yield* sql`CREATE TABLE IF NOT EXISTS android_release_floor(target TEXT PRIMARY KEY, version INTEGER, installed INTEGER NOT NULL)`;
+      yield* sql`CREATE TABLE IF NOT EXISTS android_release_alert_owner(id TEXT PRIMARY KEY,body TEXT NOT NULL)`;
       const missingThreads = new Set<string>();
       const unconfiguredAlerts = new Set<string>();
       const rejectedUntil = new Map<string, number>();
       const alert = Effect.fn("AndroidReleaseDelivery.alert")(
-        function* (id: string, target: string, text: string) {
+        function* (id: string, target: string, text: string, ownerText?: string) {
           if (target !== config.ownerThread && target !== config.repairThread) {
             if (!unconfiguredAlerts.has(id)) {
               unconfiguredAlerts.add(id);
@@ -169,11 +171,34 @@ export const layerWithConfig = (config: typeof settings.Type) =>
           }>`SELECT * FROM android_release_alert WHERE id=${id}`;
           if (!row || row.acked) return;
           yield* sql`INSERT OR IGNORE INTO android_release_alert_payload VALUES(${id},${target},${text})`;
-          const threadId = ThreadId.make(target),
+          if (ownerText)
+            yield* sql`INSERT OR IGNORE INTO android_release_alert_owner VALUES(${id},${ownerText})`;
+          const [payload] = yield* sql<{
+            target: string;
+            body: string;
+          }>`SELECT target,body FROM android_release_alert_payload WHERE id=${id}`;
+          let destination = payload?.target ?? target;
+          let message = payload?.body ?? text;
+          let shell = yield* threads.getThreadShell(ThreadId.make(destination));
+          if (
+            (!shell || shell.archivedAt !== null || shell.deletedAt !== null) &&
+            destination === config.repairThread
+          ) {
+            destination = config.ownerThread;
+            const [owner] = yield* sql<{
+              body: string;
+            }>`SELECT body FROM android_release_alert_owner WHERE id=${id}`;
+            message =
+              owner?.body ??
+              "Android release repair thread unavailable.\n" +
+                message.split("\n").slice(2).join("\n");
+            yield* sql`UPDATE android_release_alert_payload SET target=${destination},body=${message} WHERE id=${id}`;
+            shell = yield* threads.getThreadShell(ThreadId.make(destination));
+          }
+          const threadId = ThreadId.make(destination),
             episode = row.attempt ? id + ":attempt:" + row.attempt : id,
-            key = releaseAlertCommandId(episode, target, text) ?? episode;
-          const shell = yield* threads.getThreadShell(threadId);
-          if (!shell) {
+            key = releaseAlertCommandId(episode, destination, message) ?? episode;
+          if (!shell || shell.archivedAt !== null || shell.deletedAt !== null) {
             if (!missingThreads.has(target))
               yield* Effect.logWarning("Android release alert thread is missing", { target });
             missingThreads.add(target);
@@ -186,7 +211,7 @@ export const layerWithConfig = (config: typeof settings.Type) =>
               projectId: shell.projectId,
               commandId: CommandId.make(key),
               messageId: MessageId.make(key),
-              text,
+              text: message,
               attachments: [],
               mode: "queue",
               createdBy: "system",
@@ -207,6 +232,7 @@ export const layerWithConfig = (config: typeof settings.Type) =>
               Effect.gen(function* () {
                 yield* sql`UPDATE android_release_alert SET acked=1 WHERE id=${id}`;
                 yield* sql`DELETE FROM android_release_alert_payload WHERE id=${id}`;
+                yield* sql`DELETE FROM android_release_alert_owner WHERE id=${id}`;
               }),
             );
         },
@@ -253,7 +279,7 @@ export const layerWithConfig = (config: typeof settings.Type) =>
               const key = envelope.id.startsWith("server:android-release-alert:build:")
                 ? envelope.id
                 : "server:android-release-alert:build:" + envelope.id;
-              yield* alert(key, envelope.target, envelope.text);
+              yield* alert(key, envelope.target, envelope.text, envelope.ownerText);
               const [ack] =
                 yield* sql`SELECT id FROM android_release_alert WHERE id=${key} AND acked=1`;
               if (ack) acknowledgedFiles.add(entry.name);
@@ -463,16 +489,44 @@ export const layerWithConfig = (config: typeof settings.Type) =>
             const jobs = yield* sql<{
               job_id: string;
               sha256: string;
-            }>`SELECT j.job_id, j.sha256 FROM android_update_mailbox_jobs j
+              file_name: string;
+              update_target: string;
+            }>`SELECT j.job_id, j.sha256, j.file_name, j.update_target FROM android_update_mailbox_jobs j
               JOIN android_update_mailbox_enrollments e ON j.enrollment_id=e.enrollment_id
               WHERE e.client_id=${config.clientId} AND e.connect_proof_key_thumbprint=${config.connectProofKeyThumbprint}
               AND j.artifact_kind='t3update' AND j.state IN ('queued','downloaded') AND j.revoked_at IS NULL`;
-            for (const job of jobs)
-              if (legacyDigests.has(job.sha256)) yield* mailbox.revokeJob(job.job_id);
+            const reportsDir = NodePath.join(config.releaseDir, "releases");
+            const reportNames = yield* io(() =>
+              NodeFSP.readdir(reportsDir).catch((error: NodeJS.ErrnoException) => {
+                if (error.code === "ENOENT") return [];
+                throw error;
+              }),
+            );
+            let revoked = 0;
+            for (const job of jobs) {
+              const match = /^([0-9a-f]{10})-(plus|lite)\.t3update$/.exec(job.file_name);
+              let namedRelease = match?.[2] === job.update_target;
+              if (namedRelease) {
+                const records = reportNames.filter(
+                  (name) => name.startsWith(match![1]!) && name.endsWith("-" + match![2] + ".json"),
+                );
+                for (const name of records) {
+                  const report = yield* parse(decodeRecord, NodePath.join(reportsDir, name));
+                  if (
+                    report.artifactSha256 !== job.sha256 ||
+                    report.variant !== job.update_target ||
+                    report.action !== "ota"
+                  )
+                    namedRelease = false;
+                }
+              }
+              if (legacyDigests.has(job.sha256) || namedRelease) {
+                yield* mailbox.revokeJob(job.job_id);
+                revoked++;
+              }
+            }
             legacyOtaChecked = true;
-            yield* Effect.logInfo("Revoked outstanding legacy OTA offers", {
-              count: jobs.filter((job) => legacyDigests.has(job.sha256)).length,
-            });
+            yield* Effect.logInfo("Revoked outstanding legacy OTA offers", { count: revoked });
           }
           yield* revokeStale();
           const heartbeat = NodePath.join(dir, "alert-consumer.json");
@@ -484,12 +538,11 @@ export const layerWithConfig = (config: typeof settings.Type) =>
           for (const row of pending) yield* alert(row.id, row.target, row.body);
           const targets: string[] = [];
           for (const target of new Set([config.ownerThread, config.repairThread])) {
-            if (
-              target &&
-              (yield* threads
-                .getThreadShell(ThreadId.make(target))
-                .pipe(Effect.orElseSucceed(() => null)))?.archivedAt === null
-            )
+            if (!target) continue;
+            const shell = yield* threads
+              .getThreadShell(ThreadId.make(target))
+              .pipe(Effect.orElseSucceed(() => null));
+            if (shell && shell.archivedAt === null && shell.deletedAt === null)
               targets.push(target);
           }
           const consumer = yield* encode({
