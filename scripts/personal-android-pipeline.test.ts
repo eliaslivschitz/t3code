@@ -134,6 +134,17 @@ it.effect("merges confirmed observations once and preserves a newer installed AP
     yield* mergeReleaseObservations(receipts, observations);
     const first = yield* fs.readFileString(receipts);
     expect(JSON.parse(first)).toEqual({ plus: proof, lite: { installed: false } });
+    yield* fs.writeFileString(
+      observations,
+      JSON.stringify({
+        plus: {
+          ...proof,
+          sourceSha: SHA_2,
+          artifactSha256: "2".repeat(64),
+          updateId: "imported-only",
+        },
+      }),
+    );
     yield* mergeReleaseObservations(receipts, observations);
     expect(yield* fs.readFileString(receipts)).toBe(first);
     yield* fs.writeFileString(

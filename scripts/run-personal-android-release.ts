@@ -55,6 +55,9 @@ const observation = Schema.Struct({
   installed: Schema.Literal(true),
   privateRouteVerified: Schema.Literal(true),
 });
+const decodeAcknowledgedAlerts = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Array(Schema.String)),
+);
 const decodeObservations = Schema.decodeEffect(
   Schema.fromJsonString(Schema.Record(Schema.String, observation)),
 );
@@ -74,6 +77,7 @@ export const mergeReleaseObservations = Effect.fn("mergeReleaseObservations")(fu
       previous = existing[variant];
     if (
       !proof ||
+      proof.updateId ||
       proof.variant !== variant ||
       proof.package !== (variant === "plus" ? "com.t3tools.t3code" : "local.t3.lite") ||
       previous?.artifactSha256 === proof.artifactSha256
@@ -1034,7 +1038,13 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
   const notify = options.notify ?? "owner";
   const repairThreadId = options.repairThreadId?.trim();
 
-  const observationFile = yield* Config.option(Config.String("T3_ANDROID_RELEASE_OBSERVATIONS"));
+  const observationFile = yield* Config.option(
+    Config.String("T3_ANDROID_RELEASE_OBSERVATIONS"),
+  ).pipe(
+    Effect.mapError(
+      (error) => new PipelineError({ stage: "configuration", message: String(error) }),
+    ),
+  );
   if (Option.isSome(observationFile)) {
     const target = notify === "repair" ? repairThreadId : options.threadId;
     if (!target) return { escalated: false, channel: "local-only" as const, recordPath };
@@ -1396,13 +1406,38 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
   return yield* withFileLock(
     path.join(options.stateDir, "run.lock"),
     Effect.gen(function* () {
-      const observations = yield* Config.option(Config.String("T3_ANDROID_RELEASE_OBSERVATIONS"));
+      const observations = yield* Config.option(
+        Config.String("T3_ANDROID_RELEASE_OBSERVATIONS"),
+      ).pipe(
+        Effect.mapError(
+          (error) => new PipelineError({ stage: "configuration", message: String(error) }),
+        ),
+      );
+      if (!options.dryRun && Option.isSome(observations)) {
+        const ackPath = path.join(path.dirname(observations.value), "acknowledged-alerts.json");
+        yield* Effect.gen(function* () {
+          if (!(yield* fs.exists(ackPath))) return;
+          const names = yield* decodeAcknowledgedAlerts(yield* fs.readFileString(ackPath));
+          for (const name of names) {
+            if (/^[a-f0-9]{12}-[0-9]+-(terminal|advisory)-[a-f0-9]{8}\.json$/.test(name))
+              yield* fs.remove(path.join(options.stateDir, "alerts", name), { force: true });
+          }
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not prune acknowledged release alerts", { error }),
+          ),
+        );
+      }
       if (
         !options.dryRun &&
         Option.isSome(observations) &&
         (yield* fs.exists(observations.value))
       ) {
-        yield* mergeReleaseObservations(receiptsPath, observations.value);
+        yield* mergeReleaseObservations(receiptsPath, observations.value).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not merge Android installation observations", { error }),
+          ),
+        );
       }
       yield* Effect.promise(async () => {
         try {
@@ -1838,9 +1873,7 @@ const command = Command.make(
     stateDir: Flag.String("state-dir").pipe(Flag.withDefault(defaultAndroidReleaseStateDir())),
     worktreeRoot: Flag.String("worktree-root").pipe(Flag.withDefault(defaultWorktreeRoot())),
     dryRun: Flag.Boolean("dry-run").pipe(Flag.withDefault(false)),
-    skipDelivery: Flag.Boolean("skip-delivery").pipe(Flag.withDefault(false)),
     keepWorktree: Flag.Boolean("keep-worktree").pipe(Flag.withDefault(false)),
-    clientId: Flag.String("client-id").pipe(Flag.optional),
     escalateWebhook: Flag.String("escalate-webhook").pipe(Flag.optional),
     escalateThread: Flag.String("escalate-thread").pipe(
       Flag.withDefault(process.env.T3_ANDROID_ESCALATION_THREAD_ID ?? DEFAULT_ESCALATION_THREAD_ID),

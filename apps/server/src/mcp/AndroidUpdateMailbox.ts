@@ -151,6 +151,10 @@ export class AndroidUpdateMailbox extends Context.Service<
     readonly authenticateMailboxRequest: (
       request: HttpServerRequest.HttpServerRequest,
     ) => Effect.Effect<MailboxAuthenticatedPrincipal, MailboxAuthFailure>;
+    readonly checkReleaseDestination: (
+      clientId: string,
+      thumbprint: string,
+    ) => Effect.Effect<void, PhoneBridgeError>;
     readonly enqueueUpdate: (
       input: EnqueueAndroidUpdateInput,
     ) => Effect.Effect<
@@ -1280,6 +1284,23 @@ const makeWithQuotas = Effect.fn("AndroidUpdateMailbox.makeWithQuotas")(function
     enrollDevice,
     revokeEnrollments,
     authenticateMailboxRequest,
+    checkReleaseDestination: Effect.fn("AndroidUpdateMailbox.checkReleaseDestination")(
+      function* (clientId, thumbprint) {
+        const active = yield* repo
+          .listActiveEnrollmentsByClientId(clientId, DateTime.formatIso(yield* DateTime.now))
+          .pipe(Effect.mapError(mapRepoError));
+        if (active.filter((row) => row.connectProofKeyThumbprint === thumbprint).length !== 1)
+          return yield* new PhoneBridgeError({
+            code: "device_not_found",
+            message: "Release enrollment is unavailable",
+          });
+        if (Option.isNone(yield* broker.resolveReachableBaseUrl))
+          return yield* new PhoneBridgeError({
+            code: "bridge_error",
+            message: "No reachable base URL for mailbox delivery.",
+          });
+      },
+    ),
     enqueueUpdate,
     listPendingJobsForPrincipal,
     resolveArtifactForPrincipal,

@@ -404,11 +404,28 @@ const approvalFromGit = Effect.fn("approvalFromGit")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const sourceSha = yield* decodeSha(source);
-  const receipts = yield* decodeReceipts(yield* fs.readFileString(receiptsPath));
-  if (receipts.plus.variant !== "plus" || (receipts.lite && receipts.lite.variant !== "lite")) {
-    return yield* new ReleasePlanError({
-      message: "Receipt variant does not match its slot.",
-    });
+  const receipts = yield* decodeReceipts(yield* fs.readFileString(receiptsPath)).pipe(
+    Effect.filterOrFail(
+      (value) => value.plus.variant === "plus" && (!value.lite || value.lite.variant === "lite"),
+      () => new ReleasePlanError({ message: "Receipt variant does not match its slot." }),
+    ),
+    Effect.catch((error) =>
+      Console.error("Invalid Android receipts; building full APKs", String(error)).pipe(
+        Effect.as(undefined),
+      ),
+    ),
+  );
+  if (!receipts) {
+    return {
+      kind: "release" as const,
+      surfaces: { plus: emptySurfaces, lite: emptySurfaces },
+      approval: {
+        approvalId: `collected:${sourceSha}`,
+        sourceSha,
+        plus: unverifiedInstall(),
+        lite: { scope: "shared" as const, evidence: unverifiedInstall() },
+      } satisfies Approval,
+    };
   }
   const plusFrom = receipts.plus.installed ? (base ?? receipts.plus.sourceSha) : undefined;
   const liteFrom = receipts.lite?.installed

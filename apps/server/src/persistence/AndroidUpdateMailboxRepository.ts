@@ -546,7 +546,7 @@ const make = Effect.gen(function* () {
       SET enrollment_id = ${toEnrollmentId},
           updated_at = ${updatedAt}
       WHERE enrollment_id = ${fromEnrollmentId}
-        AND state IN ('queued', 'downloaded', 'notifications_disabled')
+        AND state IN ('queued', 'downloaded', 'notifications_disabled', 'staged_notified')
         AND revoked_at IS NULL
       RETURNING job_id
     `.pipe(

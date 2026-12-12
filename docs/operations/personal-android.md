@@ -36,7 +36,7 @@ Stop only while it is idle. `watcher-state.json` has no `activeBuildPid`, no `ru
 
 The launcher that actually runs is the Startup-folder `T3Code-Android-Release-Watcher.vbs`. It is hidden and detached, and it runs `~/.t3/android-release/start-watcher-at-logon.ps1`. Start it with `wscript.exe` on that `.vbs`. A foreground `scripts/start-android-release-watcher.ps1` is not that launcher.
 
-The delivery drain loop is a separate process. It keeps running across a watcher restart, and that is safe.
+The delivery drain loop is a separate process. It can keep running across a watcher restart in legacy mode only. Stop it before enabling server delivery.
 
 Merge into local `main`. The version floors in `scripts/lib/android-version-allocator.ts` are an uncommitted local edit, so stash only that file around the merge and put it back:
 

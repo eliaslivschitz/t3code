@@ -163,7 +163,12 @@ export const inspectRelease = Effect.fn("AndroidReleaseDelivery.inspect")(functi
           windowsHide: true,
           signal,
         }),
-      catch: deliveryError,
+      catch: (error) =>
+        deliveryError(
+          typeof (error as NodeJS.ErrnoException).code === "number"
+            ? "APK verification failed"
+            : error,
+        ),
     });
     const digests = result.stdout
       .split(/\r?\n/)
