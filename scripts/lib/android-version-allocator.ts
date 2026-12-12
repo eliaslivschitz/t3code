@@ -16,8 +16,8 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 export const DEFAULT_VERSION_FLOORS = {
-  "com.t3tools.t3code": 41,
-  "local.t3.lite": 23,
+  "com.t3tools.t3code": 50,
+  "local.t3.lite": 32,
 } as const;
 
 export class VersionAllocationError extends Schema.TaggedError<VersionAllocationError>()(
