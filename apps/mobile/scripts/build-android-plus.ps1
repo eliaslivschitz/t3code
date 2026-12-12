@@ -36,8 +36,6 @@ function Invoke-CapturedNativeCommand {
   $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
   $stderrTask = $proc.StandardError.ReadToEndAsync()
   [void]$proc.WaitForExit()
-  [void]$stdoutTask.Wait(10000)
-  [void]$stderrTask.Wait(10000)
   $stdout = ""
   $stderr = ""
   try { $stdout = $stdoutTask.Result } catch {}
@@ -52,22 +50,60 @@ function Remove-KotlinComments {
   $out = New-Object System.Text.StringBuilder
   $index = 0
   $block = 0
+  $quote = ""
   while ($index -lt $Source.Length) {
+    $ch = $Source[$index]
     $pair = if ($index + 1 -lt $Source.Length) { $Source.Substring($index, 2) } else { "" }
-    if ($block -gt 0) {
-      if ($pair -eq "/*") { $block += 1; $index += 2; continue }
-      if ($pair -eq "*/") { $block -= 1; $index += 2; continue }
+    $triple = if ($index + 2 -lt $Source.Length) { $Source.Substring($index, 3) } else { "" }
+    if ($quote -ne "") {
+      [void]$out.Append($ch)
+      if ($quote.Length -eq 3) {
+        if ($triple -eq $quote) {
+          [void]$out.Append($Source.Substring($index + 1, 2))
+          $index += 3
+          $quote = ""
+          continue
+        }
+        $index += 1
+        continue
+      }
+      if ($ch -eq [char]92 -and $index + 1 -lt $Source.Length) {
+        [void]$out.Append($Source[$index + 1])
+        $index += 2
+        continue
+      }
+      if ([string]$ch -eq $quote) { $quote = "" }
       $index += 1
       continue
     }
-    if ($pair -eq "/*") { $block = 1; $index += 2; continue }
-    if ($pair -eq "//") {
-      $newline = $Source.IndexOf([char]10, $index)
-      if ($newline -lt 0) { break }
-      $index = $newline
+    if ($block -gt 0) {
+      if ($pair -eq "/*") { $block += 1; [void]$out.Append("  "); $index += 2; continue }
+      if ($pair -eq "*/") { $block -= 1; [void]$out.Append("  "); $index += 2; continue }
+      if ($ch -eq [char]10 -or $ch -eq [char]13) { [void]$out.Append($ch) } else { [void]$out.Append(" ") }
+      $index += 1
       continue
     }
-    [void]$out.Append($Source[$index])
+    if ($triple -eq '"""' -or $triple -eq "'''") {
+      [void]$out.Append($triple)
+      $quote = $triple
+      $index += 3
+      continue
+    }
+    if ($ch -eq [char]34 -or $ch -eq [char]39) {
+      [void]$out.Append($ch)
+      $quote = [string]$ch
+      $index += 1
+      continue
+    }
+    if ($pair -eq "/*") { $block = 1; [void]$out.Append("  "); $index += 2; continue }
+    if ($pair -eq "//") {
+      while ($index -lt $Source.Length -and $Source[$index] -ne [char]10) {
+        [void]$out.Append(" ")
+        $index += 1
+      }
+      continue
+    }
+    [void]$out.Append($ch)
     $index += 1
   }
   return $out.ToString()
@@ -79,22 +115,34 @@ function Get-KotlinConstHex {
     [Parameter(Mandatory = $true)][string]$Name
   )
   $stripped = Remove-KotlinComments -Source $Source
-  $pattern = "(?m)^[ \t]*const val\s+$([regex]::Escape($Name))\b\s*=\s*`"([0-9a-fA-F]{64})`""
-  $found = @()
-  foreach ($match in [regex]::Matches($stripped, $pattern)) {
-    $found += $match.Groups[1].Value.ToLower()
+  $name = [regex]::Escape($Name)
+  $declarations = [regex]::Matches(
+    $stripped,
+    "(?m)^[ \t]*(?:(?:private|internal)[ \t]+)?const[ \t]+val[ \t]+$name\b"
+  )
+  if ($declarations.Count -ne 1) {
+    throw "Expected exactly one non-comment const val $Name, found $($declarations.Count)"
   }
-  if ($found.Count -ne 1) {
-    throw "Expected exactly one non-comment const val $Name, found $($found.Count)"
+  $value = [regex]::Match(
+    $stripped,
+    "(?m)^[ \t]*(?:(?:private|internal)[ \t]+)?const[ \t]+val[ \t]+$name\b(?:[ \t]*:[ \t]*String)?[ \t]*=[ \t]*`"([0-9a-fA-F]{64})`""
+  )
+  if (-not $value.Success) {
+    throw "const val $Name is not a 64-character hex literal"
   }
-  return $found[0]
+  return $value.Groups[1].Value.ToLower()
 }
 
 function Get-ApkSignerSha256Set {
   param([Parameter(Mandatory = $true)][string]$CertText)
   $found = New-Object "System.Collections.Generic.HashSet[string]"
-  foreach ($match in [regex]::Matches($CertText, "(?m)^(?:Signer #\d+|V\d+ Signer:) certificate SHA-256 digest:\s*([0-9A-Fa-f:]+)\s*$")) {
-    [void]$found.Add(($match.Groups[1].Value.ToLower() -replace ":", ""))
+  foreach ($line in ($CertText -split '\r?\n')) {
+    $trimmed = $line.Trim()
+    if ($trimmed.StartsWith("Source Stamp")) { continue }
+    $match = [regex]::Match($trimmed, "certificate SHA-256 digest:\s*([0-9A-Fa-f:]+)\s*$")
+    if ($match.Success) {
+      [void]$found.Add(($match.Groups[1].Value.ToLower() -replace ":", ""))
+    }
   }
   return @($found)
 }
@@ -108,8 +156,11 @@ function Assert-ApkReleaseSigner {
   )
   $digests = @(Get-ApkSignerSha256Set -CertText $CertText)
   $names = @()
-  foreach ($match in [regex]::Matches($CertText, "(?m)^(?:Signer #\d+|V\d+ Signer:) certificate DN:\s*(.+)$")) {
-    $names += $match.Groups[1].Value.Trim()
+  foreach ($line in ($CertText -split '\r?\n')) {
+    $trimmed = $line.Trim()
+    if ($trimmed.StartsWith("Source Stamp")) { continue }
+    $match = [regex]::Match($trimmed, "certificate DN:\s*(.+)$")
+    if ($match.Success) { $names += $match.Groups[1].Value.Trim() }
   }
   $cn = if ($names.Count -eq 0) { "(unknown CN)" } else { ($names -join "; ") }
   if ($digests.Count -eq 1 -and $digests[0] -eq $ExpectedDigest.ToLower()) { return }
@@ -126,9 +177,16 @@ function Assert-ApkSignerResult {
   }
 }
 
+function Get-BuildToolsVersionKey {
+  param([Parameter(Mandatory = $true)][string]$Name)
+  $numbers = @([regex]::Matches($Name, "\d+") | ForEach-Object { [int]$_.Value })
+  while ($numbers.Count -lt 4) { $numbers += 0 }
+  return "{0:D6}.{1:D6}.{2:D6}.{3:D6}" -f $numbers[0], $numbers[1], $numbers[2], $numbers[3]
+}
+
 function Resolve-ApkSigner {
   param([Parameter(Mandatory = $true)][string]$BuildToolsRoot)
-  $dirs = @(Get-ChildItem $BuildToolsRoot -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending)
+  $dirs = @(Get-ChildItem $BuildToolsRoot -Directory -ErrorAction SilentlyContinue | Sort-Object { Get-BuildToolsVersionKey $_.Name } -Descending)
   foreach ($dir in $dirs) {
     foreach ($name in @("apksigner.bat", "apksigner")) {
       $candidate = Join-Path $dir.FullName $name
@@ -145,8 +203,10 @@ function Test-StaleGeneratedAndroidGradle {
     [string]$ExpectedVersionCode = ""
   )
   $escapedPkg = [regex]::Escape($ExpectedPackage)
-  $hasReleaseSigning = $Gradle -match 'signingConfigs\.findByName\("localRelease"\)'
-  return ($Gradle -notmatch "applicationId\s+['""]$escapedPkg['""]" -or ($ExpectedVersionCode -and $Gradle -notmatch "versionCode\s+$ExpectedVersionCode\b") -or -not $hasReleaseSigning)
+  $code = Remove-KotlinComments -Source $Gradle
+  $hasDefinition = $code -match '(?m)^[ \t]*localRelease[ \t]*\{'
+  $hasWiring = $code -match 'signingConfig[ \t]+signingConfigs\.findByName\(\s*"localRelease"\s*\)'
+  return ($Gradle -notmatch "applicationId\s+['""]$escapedPkg['""]" -or ($ExpectedVersionCode -and $Gradle -notmatch "versionCode\s+$ExpectedVersionCode\b") -or -not ($hasDefinition -and $hasWiring))
 }
 
 if ($MyInvocation.InvocationName -eq '.') { return }
@@ -335,7 +395,7 @@ try {
   }
 
   $buildToolsRoot = Join-Path $env:ANDROID_HOME "build-tools"
-  $latestBuildTools = Get-ChildItem $buildToolsRoot -Directory | Sort-Object Name -Descending | Select-Object -First 1
+  $latestBuildTools = Get-ChildItem $buildToolsRoot -Directory | Sort-Object { Get-BuildToolsVersionKey $_.Name } -Descending | Select-Object -First 1
   if (-not $latestBuildTools) {
     throw "Verification failed: no Android SDK build-tools directory found under $buildToolsRoot"
   }

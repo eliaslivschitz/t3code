@@ -7,6 +7,7 @@ const {
   withSettingsGradle,
 } = require("expo/config-plugins");
 const withT3PlusAndroidBuildPaths = require("./withT3PlusAndroidBuildPaths.cjs");
+const patchSource = require("./patchOnce.cjs");
 
 const FOLD_CONFIG_CHANGES = [
   "orientation",
@@ -20,18 +21,8 @@ const FOLD_CONFIG_CHANGES = [
   "density",
 ];
 
-function patchOnce(contents, { marker, find, replace, what }) {
-  if (contents.includes(marker)) return contents;
-  const next = contents.replace(find, replace);
-  if (next === contents) {
-    throw new Error(
-      `withT3PlusAndroidControl: could not ${what}; the Expo template changed, so update plugins/withT3PlusAndroidControl.cjs`,
-    );
-  }
-  if (!next.includes(marker)) {
-    throw new Error(`withT3PlusAndroidControl: ${what} did not leave its marker "${marker}"`);
-  }
-  return next;
+function patchOnce(contents, options) {
+  return patchSource(contents, { ...options, plugin: "withT3PlusAndroidControl" });
 }
 
 function hasIntentFilter(activity, actionName, categoryNames) {
