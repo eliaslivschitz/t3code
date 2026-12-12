@@ -485,26 +485,78 @@ function releaseLogDir(worktreeDir: string, logDir?: string): string {
   return logDir ?? NodePath.join(NodePath.dirname(worktreeDir), "logs");
 }
 
+export type WorktreePendingReason =
+  | "present"
+  | "registered"
+  | "list-timeout"
+  | "list-failed"
+  | "prune-timeout"
+  | "remove-timeout";
+
+export function worktreePendingMessage(
+  worktreeDir: string,
+  reason: WorktreePendingReason | undefined,
+): string {
+  if (reason === "registered") {
+    return `Release worktree ${worktreeDir} is still registered with git`;
+  }
+  if (reason === "list-failed") {
+    return `Release worktree ${worktreeDir} could not be reused because git worktree list failed`;
+  }
+  if (reason === "list-timeout" || reason === "prune-timeout" || reason === "remove-timeout") {
+    const command =
+      reason === "list-timeout" ? "list" : reason === "prune-timeout" ? "prune" : "remove";
+    return `Release worktree ${worktreeDir} could not be reused because git worktree ${command} timed out`;
+  }
+  return `Release worktree ${worktreeDir} is still in use`;
+}
+
+/** Only a uniquely renamed `.trash-*` directory may be removed after `run.lock` is released. */
+export function pathsDeletedAfterLockRelease(
+  cleanup: ReleaseWorktreeCleanup,
+): ReadonlyArray<string> {
+  if (cleanup.trashDir === undefined) return [];
+  if (!NodePath.basename(cleanup.trashDir).startsWith(".trash-")) return [];
+  return [cleanup.trashDir];
+}
+
 export async function worktreePathIsReusable(
   repoRoot: string,
   worktreeDir: string,
   logDir?: string,
 ): Promise<boolean> {
-  if (NodeFS.existsSync(worktreeDir)) return false;
+  const reuse = await describeWorktreeReuse(
+    repoRoot,
+    worktreeDir,
+    releaseLogDir(worktreeDir, logDir),
+  );
+  return reuse.reusable;
+}
+
+async function describeWorktreeReuse(
+  repoRoot: string,
+  worktreeDir: string,
+  logDir: string,
+): Promise<
+  { readonly reusable: true } | { readonly reusable: false; readonly reason: WorktreePendingReason }
+> {
+  if (NodeFS.existsSync(worktreeDir)) return { reusable: false, reason: "present" };
   const listed = await runGitWorktree(
     repoRoot,
     ["worktree", "list", "--porcelain"],
     "list",
-    releaseLogDir(worktreeDir, logDir),
+    logDir,
     GIT_WORKTREE_QUERY_TIMEOUT_MS,
   );
-  if (!listed.exited || listed.timedOut || listed.code !== 0) return false;
+  if (!listed.exited || listed.timedOut) return { reusable: false, reason: "list-timeout" };
+  if (listed.code !== 0) return { reusable: false, reason: "list-failed" };
   const resolved = NodePath.resolve(worktreeDir).toLowerCase();
   const registered = listed.stdout.split(/\r?\n/).some((line) => {
     if (!line.startsWith("worktree ")) return false;
     return NodePath.resolve(line.slice("worktree ".length)).toLowerCase() === resolved;
   });
-  return !registered;
+  if (registered) return { reusable: false, reason: "registered" };
+  return { reusable: true };
 }
 
 function forgetOwnedFile(worktreeDir: string): void {
@@ -520,16 +572,22 @@ export type ReleaseWorktreeCleanup = {
   readonly status: "renamed" | "ready" | "pending";
   readonly trashDir?: string;
   readonly fallbackDir?: string;
+  readonly pendingReason?: WorktreePendingReason;
 };
 
 function cleanupResult(
   status: ReleaseWorktreeCleanup["status"],
-  extra?: { readonly trashDir?: string; readonly fallbackDir?: string },
+  extra?: {
+    readonly trashDir?: string;
+    readonly fallbackDir?: string;
+    readonly pendingReason?: WorktreePendingReason;
+  },
 ): ReleaseWorktreeCleanup {
   return {
     status,
     ...(extra?.trashDir !== undefined ? { trashDir: extra.trashDir } : {}),
     ...(extra?.fallbackDir !== undefined ? { fallbackDir: extra.fallbackDir } : {}),
+    ...(extra?.pendingReason !== undefined ? { pendingReason: extra.pendingReason } : {}),
   };
 }
 
@@ -539,11 +597,28 @@ async function reusableAfterGit(
   logs: string,
   gitExited: boolean,
   renamed: boolean,
+  gitCommand: "prune" | "remove",
   trashDir?: string,
   fallbackDir?: string,
 ): Promise<ReleaseWorktreeCleanup> {
-  const reusable = gitExited ? await worktreePathIsReusable(repoRoot, worktreeDir, logs) : false;
-  const decision = worktreeCleanupDecision({ renamed, gitExited, reusable });
+  if (!gitExited) {
+    const pendingReason: WorktreePendingReason = NodeFS.existsSync(worktreeDir)
+      ? "present"
+      : gitCommand === "prune"
+        ? "prune-timeout"
+        : "remove-timeout";
+    return cleanupResult("pending", {
+      ...(trashDir !== undefined ? { trashDir } : {}),
+      ...(fallbackDir !== undefined && NodeFS.existsSync(fallbackDir) ? { fallbackDir } : {}),
+      pendingReason,
+    });
+  }
+  const reuse = await describeWorktreeReuse(repoRoot, worktreeDir, logs);
+  const decision = worktreeCleanupDecision({
+    renamed,
+    gitExited: true,
+    reusable: reuse.reusable,
+  });
   if (decision === "renamed" && trashDir !== undefined) {
     return cleanupResult("renamed", { trashDir });
   }
@@ -553,9 +628,8 @@ async function reusableAfterGit(
   }
   return cleanupResult("pending", {
     ...(trashDir !== undefined ? { trashDir } : {}),
-    ...(fallbackDir !== undefined && gitExited && NodeFS.existsSync(fallbackDir)
-      ? { fallbackDir }
-      : {}),
+    ...(fallbackDir !== undefined && NodeFS.existsSync(fallbackDir) ? { fallbackDir } : {}),
+    pendingReason: reuse.reusable ? "present" : reuse.reason,
   });
 }
 
@@ -573,7 +647,14 @@ export async function quarantineReleaseWorktree(
       logs,
       GIT_WORKTREE_QUERY_TIMEOUT_MS,
     );
-    return reusableAfterGit(repoRoot, worktreeDir, logs, pruned.exited && !pruned.timedOut, false);
+    return reusableAfterGit(
+      repoRoot,
+      worktreeDir,
+      logs,
+      pruned.exited && !pruned.timedOut,
+      false,
+      "prune",
+    );
   }
   detachMarkerAndJunctions(worktreeDir);
   const trashDir = NodePath.join(
@@ -596,6 +677,7 @@ export async function quarantineReleaseWorktree(
       logs,
       removed.exited && !removed.timedOut,
       false,
+      "remove",
       undefined,
       worktreeDir,
     );
@@ -614,6 +696,7 @@ export async function quarantineReleaseWorktree(
     logs,
     pruned.exited && !pruned.timedOut,
     true,
+    "prune",
     trashDir,
   );
 }
@@ -642,7 +725,7 @@ export async function removeReleaseWorktree(repoRoot: string, worktreeDir: strin
     }
   }
   if (NodeFS.existsSync(worktreeDir)) {
-    throw new Error(`Release worktree ${worktreeDir} is still in use`);
+    throw new Error(worktreePendingMessage(worktreeDir, cleanup.pendingReason ?? "present"));
   }
 }
 
@@ -709,15 +792,12 @@ export async function pruneOtherReleaseWorktrees(
       NodeFS.existsSync(releaseOwnedPath(full));
     if (!owned) continue;
     const cleanup = await quarantineReleaseWorktree(repoRoot, full, NodePath.dirname(logPath));
-    if (cleanup.trashDir !== undefined) pendingTrash.push(cleanup.trashDir);
+    for (const dir of pathsDeletedAfterLockRelease(cleanup)) pendingTrash.push(dir);
     if (cleanup.fallbackDir !== undefined) {
-      if (deferredDeletes) deferredDeletes.push(cleanup.fallbackDir);
-      else {
-        try {
-          rmReleaseTree(cleanup.fallbackDir);
-        } catch {
-          // The path is still occupied. The next run's prune retries it.
-        }
+      try {
+        rmReleaseTree(cleanup.fallbackDir);
+      } catch {
+        // A canonical path is removed only while the release lock is held.
       }
     }
     if (!NodeFS.existsSync(full)) removed.push(full);
@@ -851,6 +931,7 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
   readonly repairThreadId?: string;
   readonly notify?: "owner" | "repair";
   readonly terminal?: boolean;
+  readonly attemptId?: string;
   readonly mcpCallCommand?: string;
   readonly fetchImpl?: typeof fetch;
 }) {
@@ -865,7 +946,9 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
     failuresDir,
     `${options.payload.sourceSha.slice(0, 12)}-${stamp}-${kind}-${NodeCrypto.randomBytes(4).toString("hex")}.json`,
   );
-  const attemptId = runnerAttemptId();
+  const suppliedAttemptId = options.attemptId?.trim();
+  const attemptId =
+    suppliedAttemptId && suppliedAttemptId.length > 0 ? suppliedAttemptId : runnerAttemptId();
   const record = {
     ...options.payload,
     recordedAt: now,
@@ -1215,10 +1298,9 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
             worktreeDir,
             path.join(options.stateDir, "logs"),
           );
-          if (stale.trashDir !== undefined) pendingTrash.push(stale.trashDir);
-          if (stale.fallbackDir !== undefined) deferredDeletes.push(stale.fallbackDir);
+          for (const dir of pathsDeletedAfterLockRelease(stale)) pendingTrash.push(dir);
           if (stale.status === "pending") {
-            throw new Error(`Release worktree ${worktreeDir} is still in use`);
+            throw new Error(worktreePendingMessage(worktreeDir, stale.pendingReason));
           }
         },
         catch: (error) =>
@@ -1590,8 +1672,14 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
               worktreeDir,
               path.join(options.stateDir, "logs"),
             );
-            if (trashed.trashDir !== undefined) pendingTrash.push(trashed.trashDir);
-            if (trashed.fallbackDir !== undefined) deferredDeletes.push(trashed.fallbackDir);
+            for (const dir of pathsDeletedAfterLockRelease(trashed)) pendingTrash.push(dir);
+            if (trashed.fallbackDir !== undefined) {
+              try {
+                rmReleaseTree(trashed.fallbackDir);
+              } catch {
+                // The release lock is still held, so a later checkout cannot reuse this path yet.
+              }
+            }
           } catch {
             // A stuck registration is retried on the next run. It must not replace the build error.
           }
@@ -1607,13 +1695,15 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
     Effect.ensuring(
       Effect.promise(async () => {
         for (const trashed of pendingTrash) {
+          if (!NodePath.basename(trashed).startsWith(".trash-")) continue;
           await deleteQuarantinedReleaseWorktree(trashed, worktreeDir);
         }
         for (const dir of deferredDeletes) {
+          if (!NodePath.basename(dir).startsWith(".trash-")) continue;
           try {
             rmReleaseTree(dir);
           } catch {
-            // A path still open is removed on the next run, outside the release lock.
+            // An open handle keeps the trash directory until a later run.
           }
         }
       }),

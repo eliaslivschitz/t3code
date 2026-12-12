@@ -38,9 +38,11 @@ Merge into local `main`. The version floors in `scripts/lib/android-version-allo
 
 ```powershell
 git stash push -m "android version floors" -- scripts/lib/android-version-allocator.ts
-git merge <sha>
+git merge --no-edit <branch tip>
 git stash pop
 ```
+
+If the merge stops, do not `git stash pop`.
 
 `-BuildOnStart` does not override a parked SHA. Clear the parked state first (`lastAttemptedSha`, and `lastCompletedSha` when it was parked there by mistake), then start.
 
@@ -49,5 +51,5 @@ A protocol-2 dry-run record (`skipped`, `exitCode: 1`) is written only when the 
 Optional preflight, before starting the watcher:
 
 ```powershell
-node scripts/run-personal-android-release.ts --source <sha> --dry-run --no-escalate
+node scripts/run-personal-android-release.ts --dry-run --no-escalate
 ```

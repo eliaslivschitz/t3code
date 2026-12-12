@@ -50,6 +50,7 @@ export const DeliveryItem = Schema.Struct({
   clientId: Schema.optional(Schema.String),
   mailboxJobId: Schema.optional(Schema.String),
   queuedAt: Schema.NonEmptyString,
+  enqueueId: Schema.optional(Schema.NonEmptyString),
   mailboxQueuedAt: Schema.optional(Schema.NonEmptyString),
   deliveredAt: Schema.optional(Schema.NonEmptyString),
   installedAt: Schema.optional(Schema.NonEmptyString),
@@ -255,6 +256,33 @@ const writeQueueFile = Effect.fn("writeQueueFile")(function* (
     .pipe(Effect.tapError(() => fs.remove(tempPath).pipe(Effect.ignore)));
 });
 
+let enqueueSerial = 0;
+
+function nextEnqueueId(nowMs: number): string {
+  enqueueSerial += 1;
+  return `${process.pid}-${nowMs}-${enqueueSerial}`;
+}
+
+export function deliveryUpdateApplies(item: DeliveryItem, next: DeliveryItem): boolean {
+  return (
+    item.jobId === next.jobId &&
+    item.state === "queued" &&
+    item.artifactSha256 === next.artifactSha256 &&
+    item.enqueueId === next.enqueueId
+  );
+}
+
+export function reconcileQueuedUpdate(
+  item: DeliveryItem,
+  next: DeliveryItem | undefined,
+  unpersisted: ReadonlySet<string>,
+): DeliveryItem {
+  if (next === undefined || !unpersisted.has(item.jobId) || !deliveryUpdateApplies(item, next)) {
+    return item;
+  }
+  return next;
+}
+
 export const enqueueDeliveryItem = Effect.fn("enqueueDeliveryItem")(function* (
   stateDir: string,
   item: Omit<DeliveryItem, "state" | "attempts" | "queuedAt">,
@@ -273,12 +301,14 @@ export const enqueueDeliveryItem = Effect.fn("enqueueDeliveryItem")(function* (
       if (existing && existing.artifactSha256 === item.artifactSha256) {
         return { enqueued: false, item: existing };
       }
+      const nowMs = yield* Clock.currentTimeMillis;
       const now = DateTime.formatIso(yield* DateTime.now);
       const nextItem: DeliveryItem = {
         ...item,
         state: "queued",
         attempts: 0,
         queuedAt: now,
+        enqueueId: nextEnqueueId(nowMs),
       };
       const items = [...queue.items.filter((entry) => entry.jobId !== item.jobId), nextItem];
       yield* writeQueueFile(queuePath, { version: 1, items });
@@ -408,40 +438,26 @@ export const drainDeliveryQueue = Effect.fn("drainDeliveryQueue")(function* (opt
       const delivered: Array<string> = [];
       const queuedOnMailbox: Array<string> = [];
       const updates = new Map<string, DeliveryItem>();
+      const unpersisted = new Set<string>();
       const persistQueuedItem = (next: DeliveryItem) =>
         withFileLock(
           lockPath,
           Effect.gen(function* () {
             const queue = yield* readQueueFile(queuePath);
-            const items = queue.items.map((item) => {
-              if (
-                item.jobId !== next.jobId ||
-                item.state !== "queued" ||
-                item.artifactSha256 !== next.artifactSha256
-              ) {
-                return item;
-              }
-              return next;
-            });
+            const items = queue.items.map((item) =>
+              deliveryUpdateApplies(item, next) ? next : item,
+            );
             yield* writeQueueFile(queuePath, { version: 1, items });
           }),
         );
       const reconcileUpdates = withFileLock(
         lockPath,
         Effect.gen(function* () {
-          if (updates.size === 0) return;
+          if (unpersisted.size === 0) return;
           const queue = yield* readQueueFile(queuePath);
-          const items = queue.items.map((item) => {
-            const next = updates.get(item.jobId);
-            if (
-              next === undefined ||
-              item.state !== "queued" ||
-              item.artifactSha256 !== next.artifactSha256
-            ) {
-              return item;
-            }
-            return next;
-          });
+          const items = queue.items.map((item) =>
+            reconcileQueuedUpdate(item, updates.get(item.jobId), unpersisted),
+          );
           yield* writeQueueFile(queuePath, { version: 1, items });
         }),
       );
@@ -495,7 +511,13 @@ export const drainDeliveryQueue = Effect.fn("drainDeliveryQueue")(function* (opt
               });
             }
             const persisted = updates.get(item.jobId);
-            if (persisted !== undefined) yield* persistQueuedItem(persisted);
+            if (persisted !== undefined) {
+              const wrote = yield* persistQueuedItem(persisted).pipe(Effect.exit);
+              if (Exit.isFailure(wrote)) {
+                unpersisted.add(item.jobId);
+                return yield* Effect.failCause(wrote.cause);
+              }
+            }
           }
         }),
       );

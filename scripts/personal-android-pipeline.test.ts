@@ -26,8 +26,10 @@ import {
   callAcpMcpTool,
   confirmDeliveryState,
   DeliveryQueueError,
+  deliveryUpdateApplies,
   drainDeliveryQueue,
   enqueueDeliveryItem,
+  reconcileQueuedUpdate,
   getDeliveryQueueStatus,
   makeMcpAndroidBridgeClient,
 } from "./lib/android-delivery-queue.ts";
@@ -61,6 +63,7 @@ import {
   deleteQuarantinedReleaseWorktree,
   escalateReleaseFailure,
   PipelineError,
+  pathsDeletedAfterLockRelease,
   pruneOtherReleaseWorktrees,
   quarantineReleaseWorktree,
   releaseSkipReason,
@@ -69,6 +72,7 @@ import {
   resolveInstallSpawn,
   worktreeCleanupDecision,
   worktreePathIsReusable,
+  worktreePendingMessage,
   runLoggedCommand,
   readCommittedAndroidVersionFloor,
   releaseFailureDisposition,
@@ -387,6 +391,71 @@ it.effect("escalates failures via webhook and always persists a local failure re
       sourceSha: SHA_1,
       stage: "build-apk:plus",
     });
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("records the triggering attempt on a watcher failure", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const stateDir = yield* fs.makeTempDirectoryScoped();
+    const result = yield* escalateReleaseFailure({
+      stateDir,
+      attemptId: "attempt-lock",
+      payload: {
+        sourceSha: SHA_1,
+        stage: "lock-busy",
+        message: "The release lock stayed busy across three skips.",
+      },
+    });
+    const record = JSON.parse(yield* fs.readFileString(result.recordPath)) as {
+      attemptId?: string;
+    };
+    expect(record.attemptId).toBe("attempt-lock");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("does not reconcile a re-enqueued delivery over a newer generation", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const stateDir = yield* fs.makeTempDirectoryScoped();
+    const jobId = `${SHA_1}:plus`;
+    const base = {
+      jobId,
+      sourceSha: SHA_1,
+      variant: "plus" as const,
+      package: "com.t3tools.t3code",
+      kind: "ota" as const,
+      artifactPath: "C:/artifacts/plus.t3update",
+      runtimeVersion: "rt-1",
+      updateCertificate: CERT_FP,
+      updateId: "upd-1",
+    };
+    const first = yield* enqueueDeliveryItem(stateDir, {
+      ...base,
+      artifactSha256: ARTIFACT_SHA,
+    });
+    const same = yield* enqueueDeliveryItem(stateDir, {
+      ...base,
+      artifactSha256: ARTIFACT_SHA,
+    });
+    expect(same.enqueued).toBe(false);
+    expect(same.item.enqueueId).toBe(first.item.enqueueId);
+    const middle = yield* enqueueDeliveryItem(stateDir, {
+      ...base,
+      artifactSha256: "b".repeat(64),
+    });
+    expect(middle.enqueued).toBe(true);
+    const again = yield* enqueueDeliveryItem(stateDir, {
+      ...base,
+      artifactSha256: ARTIFACT_SHA,
+    });
+    expect(again.enqueued).toBe(true);
+    expect(again.item.enqueueId).not.toBe(first.item.enqueueId);
+    const stale = { ...first.item, attempts: 4, lastError: "old" };
+    expect(deliveryUpdateApplies(again.item, stale)).toBe(false);
+    expect(reconcileQueuedUpdate(again.item, stale, new Set([jobId]))).toBe(again.item);
+    expect(reconcileQueuedUpdate(first.item, stale, new Set([jobId])).attempts).toBe(4);
+    expect(reconcileQueuedUpdate(first.item, stale, new Set()).attempts).toBe(first.item.attempts);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
@@ -801,6 +870,7 @@ it("cancels an in-flight build when main advances and restarts on the newest SHA
           cancel: async () => {
             entry.cancelled = true;
             resolveDone({ code: null, signal: "SIGTERM" });
+            return true;
           },
         };
       },
@@ -861,6 +931,43 @@ it("cancels an in-flight build when main advances and restarts on the newest SHA
     exitCode: 0,
     superseded: false,
   });
+});
+
+it("does not log build_cancelled when a build exits on its own during cancel", async () => {
+  let currentSha: string = SHA_1;
+  const events: Array<WatcherEvent> = [];
+  const controller = new MainReleaseWatchController(
+    {
+      resolveMainSha: async () => currentSha,
+      startBuild: (sha) => {
+        let resolveDone!: (result: { code: number | null; signal: NodeJS.Signals | null }) => void;
+        const done = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((r) => {
+          resolveDone = r;
+        });
+        return {
+          sha,
+          pid: 4242,
+          done,
+          cancel: async () => {
+            resolveDone({ code: 1, signal: null });
+            return undefined;
+          },
+        };
+      },
+      onEvent: (event) => {
+        events.push(event);
+      },
+    },
+    { debounceMs: 0 },
+  );
+  await controller.initialize(0);
+  currentSha = SHA_2;
+  expect((await controller.tick(1_000)).action).toBe("started");
+  currentSha = "3".repeat(40);
+  expect((await controller.tick(2_000)).action).toBe("cancelled_and_queued");
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(events.some((event) => event.type === "build_cancelled")).toBe(false);
 });
 
 it.live(
@@ -1500,6 +1607,9 @@ it("junctions a shortened Android build directory back to android/build", () => 
     release.indexOf('path.join(options.stateDir, "run.lock")'),
   );
   expect(deleteCall).toBeGreaterThan(quarantineCall);
+  expect(release).not.toContain("deferredDeletes.push(cleanup.fallbackDir)");
+  expect(release).not.toContain("deferredDeletes.push(stale.fallbackDir)");
+  expect(release).not.toContain("deferredDeletes.push(trashed.fallbackDir)");
   const spaced = corepackCommand("win32", ["pnpm", "install", "--filter", "my package"]);
   expect(spaced.command).toBe(process.execPath);
   expect(spaced.args.at(-1)).toBe("my package");
@@ -1966,6 +2076,7 @@ it("alerts once after repeated lock-busy skips and keeps trying", async () => {
         return {
           sha: SHA_2,
           pid: 1,
+          attemptId: "attempt-lock",
           done: new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
             resolveDone = resolve;
           }),
@@ -1992,7 +2103,9 @@ it("alerts once after repeated lock-busy skips and keeps trying", async () => {
   await finishSkip(3_000);
   await finishSkip(4_000);
   expect(starts).toBe(MAX_CONSECUTIVE_LOCK_SKIPS + 1);
-  expect(events.filter((event) => event.type === "lock_busy_repeated")).toHaveLength(1);
+  expect(events.filter((event) => event.type === "lock_busy_repeated")).toEqual([
+    { type: "lock_busy_repeated", sha: SHA_2, attemptId: "attempt-lock" },
+  ]);
   expect(controller.getLastCompletedSha()).toBe(SHA_1);
 });
 
@@ -2128,6 +2241,52 @@ it("renames a release worktree aside before deleting it", async () => {
   expect(NodeFS.readFileSync(`${tree}.owned`, "utf8")).toBe(`${SHA_2}\n`);
   expect(trash.trashDir !== undefined && NodeFS.existsSync(trash.trashDir)).toBe(false);
   NodeFS.rmSync(root, { recursive: true, force: true });
+});
+
+it("names a git failure when the worktree directory is already gone", async () => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-gone-"));
+  const repo = NodePath.join(root, "not-a-repo");
+  const tree = NodePath.join(root, "0123456789");
+  NodeFS.mkdirSync(repo);
+  const cleanup = await quarantineReleaseWorktree(repo, tree);
+  const message = worktreePendingMessage(tree, cleanup.pendingReason);
+  expect(cleanup.status).toBe("pending");
+  expect(message).not.toContain("still in use");
+  expect(message).toMatch(/git worktree/);
+  NodeFS.rmSync(root, { recursive: true, force: true });
+});
+
+it("keeps a new checkout when a held path cannot be quarantined", async () => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-held-"));
+  const repo = NodePath.join(root, "repo");
+  const tree = NodePath.join(root, "0123456789");
+  NodeFS.mkdirSync(repo);
+  NodeFS.mkdirSync(tree);
+  NodeFS.writeFileSync(NodePath.join(tree, "keep.txt"), "held");
+  const init = NodeChildProcess.spawnSync("git", ["init"], { cwd: repo, windowsHide: true });
+  expect(init.status).toBe(0);
+  const held = NodeFS.openSync(NodePath.join(tree, "keep.txt"), "r");
+  try {
+    const cleanup = await quarantineReleaseWorktree(repo, tree);
+    expect(cleanup.status).toBe("pending");
+    expect(cleanup.pendingReason).toBe("present");
+    expect(cleanup.fallbackDir).toBe(tree);
+    expect(pathsDeletedAfterLockRelease(cleanup)).toEqual([]);
+    expect(worktreePendingMessage(tree, cleanup.pendingReason)).toContain("still in use");
+    NodeFS.closeSync(held);
+    NodeFS.writeFileSync(NodePath.join(tree, "marker.txt"), "new-checkout");
+    for (const dir of pathsDeletedAfterLockRelease(cleanup)) {
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+    }
+    expect(NodeFS.readFileSync(NodePath.join(tree, "marker.txt"), "utf8")).toBe("new-checkout");
+  } finally {
+    try {
+      NodeFS.closeSync(held);
+    } catch {
+      // The holder is already released before the new checkout is written.
+    }
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 it("resolves corepack.js from a Node 24 install when Node 26 has none", () => {

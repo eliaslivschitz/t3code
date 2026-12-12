@@ -96,8 +96,8 @@ export type WatcherEvent =
       readonly exitCode: number | null;
       readonly superseded: boolean;
     }
-  | { readonly type: "retries_exhausted"; readonly sha: string }
-  | { readonly type: "lock_busy_repeated"; readonly sha: string }
+  | { readonly type: "retries_exhausted"; readonly sha: string; readonly attemptId?: string }
+  | { readonly type: "lock_busy_repeated"; readonly sha: string; readonly attemptId?: string }
   | { readonly type: "external_build_unknown"; readonly sha: string; readonly pid: number };
 
 const WatcherStateSchema = Schema.Struct({
@@ -447,7 +447,24 @@ export function rotateLegacyUtf16Log(filePath: string): boolean {
   }
 }
 
-export function killProcessTree(pid: number): Promise<void> {
+const CANCEL_WAIT_MS = 5_000;
+
+function waitForBoolean(promise: Promise<boolean>, timeoutMs: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+    // @effect-diagnostics-next-line globalTimers:off -- A stuck taskkill must not hang the watcher tick.
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    promise.then(finish, () => finish(false));
+  });
+}
+
+export function killProcessTree(pid: number): Promise<boolean> {
   return new Promise((resolve) => {
     if (HostProcess.Platform.defaultValue() === "win32") {
       // Kill only the exact process tree rooted at the captured child PID.
@@ -455,20 +472,21 @@ export function killProcessTree(pid: number): Promise<void> {
         stdio: "ignore",
         windowsHide: true,
       });
-      killer.on("error", () => resolve());
-      killer.on("close", () => resolve());
+      killer.on("error", () => resolve(false));
+      killer.on("close", (code) => resolve(code === 0));
       return;
     }
     try {
       process.kill(-pid, "SIGTERM");
+      resolve(true);
     } catch {
       try {
         process.kill(pid, "SIGTERM");
+        resolve(true);
       } catch {
-        // Already exited.
+        resolve(false);
       }
     }
-    resolve();
   });
 }
 
@@ -537,13 +555,20 @@ export function spawnReleaseBuildProcess(options: {
     child.on("exit", (code, signal) => finish(code, signal));
     child.on("error", () => finish(1, null));
   });
-  const cancel = async (): Promise<boolean> => {
-    if (child.pid === undefined) return exited;
-    if (!exited) {
-      await killProcessTree(child.pid);
-      await done;
-    }
-    return exited || !isProcessAlive(child.pid);
+  const cancel = async (): Promise<boolean | void> => {
+    if (child.pid === undefined) return exited ? undefined : false;
+    if (exited) return undefined;
+    const killLanded = await waitForBoolean(killProcessTree(child.pid), CANCEL_WAIT_MS);
+    await waitForBoolean(
+      done.then(
+        () => true,
+        () => false,
+      ),
+      CANCEL_WAIT_MS,
+    );
+    if (isProcessAlive(child.pid)) return false;
+    if (killLanded) return true;
+    return undefined;
   };
   return { sha: options.sha, attemptId, pid: child.pid, done, cancel };
 }
@@ -574,7 +599,7 @@ export function adoptedBuildFromState(
   return {
     sha: state.activeBuildSha,
     pid: state.activeBuildPid,
-    startedAt: state.activeBuildStartedAt ?? Date.now(),
+    startedAt: state.activeBuildStartedAt ?? DateTime.toEpochMillis(DateTime.nowUnsafe()),
     ...(state.activeBuildAttemptId ? { attemptId: state.activeBuildAttemptId } : { legacy: true }),
   };
 }
@@ -711,7 +736,7 @@ export class MainReleaseWatchController {
     this.resetLockSkips();
   }
 
-  private noteInterrupted(sha: string, code: number | null): void {
+  private noteInterrupted(sha: string, code: number | null, attempt?: AttemptMatch): void {
     this.resetLockSkips();
     if (this.interruptedSha !== sha) this.interruptedCount = 0;
     this.interruptedCount += 1;
@@ -721,7 +746,11 @@ export class MainReleaseWatchController {
       this.interruptedSha = undefined;
       this.interruptedCount = 0;
       this.retriesExhausted = true;
-      this.runner.onEvent?.({ type: "retries_exhausted", sha });
+      this.runner.onEvent?.({
+        type: "retries_exhausted",
+        sha,
+        ...(attempt?.attemptId ? { attemptId: attempt.attemptId } : {}),
+      });
       return;
     }
     this.interruptedSha = sha;
@@ -782,16 +811,20 @@ export class MainReleaseWatchController {
     return ready(again) ? again : undefined;
   }
 
-  private settleFromPublished(sha: string, published: AttemptOutcome): void {
+  private settleFromPublished(
+    sha: string,
+    published: AttemptOutcome,
+    attempt?: AttemptMatch,
+  ): void {
     if (published.skipped) {
-      this.noteSkipped(sha, published.reason);
+      this.noteSkipped(sha, published.reason, attempt);
       return;
     }
     if (published.exitCode === 0) this.noteSuccess(sha);
     else if (typeof published.exitCode === "number") this.noteFailure(sha, published.exitCode);
   }
 
-  private noteSkipped(sha: string, reason: string | undefined): void {
+  private noteSkipped(sha: string, reason: string | undefined, attempt?: AttemptMatch): void {
     if (reason === "dry-run" && this.options.dryRun === true) {
       this.lastDryRunSha = sha;
       this.resetLockSkips();
@@ -803,7 +836,7 @@ export class MainReleaseWatchController {
     }
     if (reason !== "lock-busy") {
       this.resetLockSkips();
-      this.noteInterrupted(sha, null);
+      this.noteInterrupted(sha, null, attempt);
       return;
     }
     if (this.lockSkipSha !== sha) {
@@ -814,7 +847,11 @@ export class MainReleaseWatchController {
     this.lockSkipCount += 1;
     if (this.lockSkipCount < MAX_CONSECUTIVE_LOCK_SKIPS || this.lockSkipAlerted) return;
     this.lockSkipAlerted = true;
-    this.runner.onEvent?.({ type: "lock_busy_repeated", sha });
+    this.runner.onEvent?.({
+      type: "lock_busy_repeated",
+      sha,
+      ...(attempt?.attemptId ? { attemptId: attempt.attemptId } : {}),
+    });
   }
 
   private settleObservedExit(
@@ -827,7 +864,7 @@ export class MainReleaseWatchController {
   ): void {
     const decision = pid !== undefined ? this.readDecision(sha, pid, attempt) : undefined;
     if (decision?.skipped) {
-      this.noteSkipped(sha, decision.reason);
+      this.noteSkipped(sha, decision.reason, attempt);
       return;
     }
     if (decision?.exitCode === 0) {
@@ -854,7 +891,7 @@ export class MainReleaseWatchController {
       this.noteFailure(sha, code);
       return;
     }
-    this.noteInterrupted(sha, code);
+    this.noteInterrupted(sha, code, attempt);
   }
 
   async initialize(nowMs: number): Promise<string> {
@@ -893,7 +930,7 @@ export class MainReleaseWatchController {
         this.externalBuild = null;
         this.externalConfirmed = false;
         this.externalUnknownLogged = false;
-        this.noteSkipped(held.sha, heldOutcome.reason);
+        this.noteSkipped(held.sha, heldOutcome.reason, heldAttempt);
       } else {
         const outcome = heldOutcome?.exitCode;
         const failed =
@@ -934,7 +971,7 @@ export class MainReleaseWatchController {
               if (published) {
                 this.externalBuild = null;
                 this.externalConfirmed = false;
-                this.settleFromPublished(held.sha, published);
+                this.settleFromPublished(held.sha, published, heldAttempt);
               } else {
                 const killed = this.runner.cancelExternal
                   ? await this.runner.cancelExternal(held.pid, held.sha)
@@ -944,7 +981,7 @@ export class MainReleaseWatchController {
                 this.externalConfirmed = false;
                 const after = this.readDecision(held.sha, held.pid, heldAttempt);
                 if (after && (after.skipped || typeof after.exitCode === "number")) {
-                  this.settleFromPublished(held.sha, after);
+                  this.settleFromPublished(held.sha, after, heldAttempt);
                 } else {
                   this.runner.onEvent?.({
                     type: "build_cancelled",
@@ -986,7 +1023,7 @@ export class MainReleaseWatchController {
           pid !== undefined
             ? await this.publishedBeforeCancel(current.handle.sha, pid, attempt)
             : undefined;
-        if (published) this.settleFromPublished(current.handle.sha, published);
+        if (published) this.settleFromPublished(current.handle.sha, published, attempt);
         else {
           const killed = await current.handle.cancel();
           if (killed === false) {
@@ -997,8 +1034,8 @@ export class MainReleaseWatchController {
           const after =
             pid !== undefined ? this.readDecision(current.handle.sha, pid, attempt) : undefined;
           if (after && (after.skipped || typeof after.exitCode === "number")) {
-            this.settleFromPublished(current.handle.sha, after);
-          } else {
+            this.settleFromPublished(current.handle.sha, after, attempt);
+          } else if (killed === true) {
             this.runner.onEvent?.({
               type: "build_cancelled",
               cancelledSha: current.handle.sha,
@@ -1038,7 +1075,7 @@ export class MainReleaseWatchController {
     this.externalBuild = null;
     this.externalUnknownLogged = false;
     const handle = this.runner.startBuild(mainSha);
-    this.buildStartedAt = Date.now();
+    this.buildStartedAt = DateTime.toEpochMillis(DateTime.nowUnsafe());
     const startedAt = this.buildStartedAt;
     const activeEntry = { handle, superseded: false };
     this.active = activeEntry;
@@ -1082,7 +1119,7 @@ export class MainReleaseWatchController {
         ? await this.publishedBeforeCancel(current.handle.sha, pid, attempt)
         : undefined;
     if (published) {
-      this.settleFromPublished(current.handle.sha, published);
+      this.settleFromPublished(current.handle.sha, published, attempt);
       return;
     }
     const killed = await current.handle.cancel();
@@ -1094,7 +1131,7 @@ export class MainReleaseWatchController {
     const after =
       pid !== undefined ? this.readDecision(current.handle.sha, pid, attempt) : undefined;
     if (after && (after.skipped || typeof after.exitCode === "number")) {
-      this.settleFromPublished(current.handle.sha, after);
+      this.settleFromPublished(current.handle.sha, after, attempt);
     }
   }
 }

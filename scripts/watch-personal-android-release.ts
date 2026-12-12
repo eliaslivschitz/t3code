@@ -221,6 +221,7 @@ const command = Command.make(
               escalateReleaseFailure({
                 stateDir,
                 ...(repeatedLock ? { terminal: false } : {}),
+                ...(event.attemptId !== undefined ? { attemptId: event.attemptId } : {}),
                 payload: {
                   sourceSha: event.sha,
                   stage: repeatedLock ? "lock-busy" : "watch",
