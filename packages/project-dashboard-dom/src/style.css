@@ -12,7 +12,7 @@
   font-size: 0.875rem;
   line-height: 1.45;
   touch-action: manipulation;
-  -webkit-tap-highlight-color: transparent;
+  -webkit-tap-highlight-color: var(--pd-hover);
 }
 .t3-projects :where(h1, h2, p, dl, dd, ul) {
   margin: 0;
@@ -413,9 +413,13 @@
   justify-content: center;
   cursor: pointer;
 }
-.pd-bar:hover,
 .pd-bar[aria-pressed="true"] {
   background: color-mix(in srgb, var(--pd-ink) 11%, transparent);
+}
+@media (hover: hover) {
+  .pd-bar:hover {
+    background: color-mix(in srgb, var(--pd-ink) 11%, transparent);
+  }
 }
 .pd-bar span {
   display: block;
@@ -424,9 +428,13 @@
   background: color-mix(in srgb, var(--pd-ink) 78%, var(--pd-paper));
   border-radius: 0.22rem 0.22rem 0 0;
 }
-.pd-bar[aria-pressed="true"] span,
-.pd-bar:hover span {
+.pd-bar[aria-pressed="true"] span {
   background: var(--pd-ink);
+}
+@media (hover: hover) {
+  .pd-bar:hover span {
+    background: var(--pd-ink);
+  }
 }
 .pd-chart-dates {
   display: flex;
@@ -615,10 +623,15 @@
   font-size: 0.72rem;
   font-variant-numeric: tabular-nums;
 }
-.pd-board .pd-project-link:hover,
 .pd-board .pd-project-link[aria-pressed="true"] {
   background: color-mix(in srgb, var(--pd-tone) 8%, var(--pd-paper));
   border-color: color-mix(in srgb, var(--pd-tone) 55%, var(--pd-border));
+}
+@media (hover: hover) {
+  .pd-board .pd-project-link:hover {
+    background: color-mix(in srgb, var(--pd-tone) 8%, var(--pd-paper));
+    border-color: color-mix(in srgb, var(--pd-tone) 55%, var(--pd-border));
+  }
 }
 .pd-board .pd-project-link[aria-pressed="true"] {
   background: color-mix(in srgb, var(--pd-tone) 14%, var(--pd-paper));

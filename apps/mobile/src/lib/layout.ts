@@ -12,8 +12,8 @@ const SPLIT_LAYOUT_MIN_HEIGHT = 600;
 
 const SPLIT_SIDEBAR_MIN_WIDTH = 280;
 const SPLIT_SIDEBAR_DEFAULT_MAX_WIDTH = 380;
-// Android's sidebar takes a third of the window. The floor keeps the floating dock's cells near a
-// touch target, since the dock shrinks to the pane instead of widening it.
+// Android's sidebar takes a third of the window, and the floating dock shrinks to fit it. Below
+// this the dock's cells would drop under 40dp.
 const ANDROID_SIDEBAR_MIN_WIDTH = 240;
 
 export const CHAT_CONTENT_MAX_WIDTH = 960;
