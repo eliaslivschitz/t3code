@@ -578,6 +578,12 @@ export const confirmDeliveryState = Effect.fn("confirmDeliveryState")(function* 
   readonly jobId: string;
   readonly state: "installed" | "ota_activated";
 }) {
+  if (Option.isSome(yield* Config.option(Config.String("T3_ANDROID_RELEASE_OBSERVATIONS")))) {
+    return yield* new DeliveryQueueError({
+      message:
+        "Server delivery is enabled. The runner confirms releases from authenticated mailbox observations.",
+    });
+  }
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const queuePath = path.join(options.stateDir, "delivery-queue.json");

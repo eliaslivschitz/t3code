@@ -467,7 +467,7 @@ class UpdateMailboxTest {
                     .put("versionCode", 41L)
                     .put("stagedFileName", "plus-41.apk")
             override fun stagedApkExists(context: android.content.Context, stagedFileName: String): Boolean = true
-            override fun isStagedApkInstalled(context: android.content.Context, packageName: String, versionCode: Long): Boolean = false
+            override fun installedStagedVersion(context: android.content.Context, packageName: String, versionCode: Long): Long? = null
         }
 
         // First run downloads once, stages, and fails final receipt -> returns RETRY and saves outbox.
@@ -527,7 +527,7 @@ class UpdateMailboxTest {
             override fun stageApk(context: android.content.Context, file: File, sha256: String, lite: Boolean): JSONObject {
                 throw UpdateInstallBusyException("Another T3Code+ update is being installed")
             }
-            override fun isStagedApkInstalled(context: android.content.Context, packageName: String, versionCode: Long): Boolean = installed
+            override fun installedStagedVersion(context: android.content.Context, packageName: String, versionCode: Long): Long? = if (installed) versionCode + 1 else null
             override fun stagedApkExists(context: android.content.Context, stagedFileName: String): Boolean = true
             override fun deleteStagedApkFile(context: android.content.Context, stagedFileName: String) = Unit
         }
@@ -548,12 +548,13 @@ class UpdateMailboxTest {
                 versionName = "2.4.3",
                 versionCode = 43L,
                 sha256 = sha,
-                notificationsDisabled = true,
+                notificationsDisabled = false,
             ),
         )
         installed = true
         UpdateMailboxExecutor.reconcileStagedApks(app)
         assertEquals(null, MailboxEnrollmentStore.getStagedApk(app, "plus"))
-        assertTrue(MailboxEnrollmentStore.hasPendingReceipt(app, "job-notif-off"))
+        val proof = MailboxEnrollmentStore.listPendingReceipts(app, enrollment.environmentId).single { it.jobId == "job-notif-off" }
+        assertEquals(44L, JSONObject(proof.detailJson!!).getLong("observedVersionCode"))
     }
 }

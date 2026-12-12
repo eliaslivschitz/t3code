@@ -87,6 +87,12 @@ export interface MailboxAuthFailure {
 }
 
 export interface EnqueueAndroidUpdateInput {
+  readonly releaseOffer?: {
+    readonly jobId?: string;
+    readonly expectedSha256: string;
+    readonly clientId: string;
+    readonly connectProofKeyThumbprint: string;
+  };
   readonly clientId?: string | undefined;
   readonly enrollmentId?: string | undefined;
   readonly localPath: string;
@@ -823,7 +829,13 @@ const makeWithQuotas = Effect.fn("AndroidUpdateMailbox.makeWithQuotas")(function
     const maxAttempts = Math.min(Math.max(input.maxAttempts ?? DEFAULT_MAX_ATTEMPTS, 1), 20);
 
     // Stream-copy and hash outside writeLock so large APK copies never block mailbox reads or receipts.
-    const jobId = NodeCrypto.randomUUID();
+    const jobId = input.releaseOffer?.jobId ?? NodeCrypto.randomUUID();
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(jobId)) {
+      return yield* new PhoneBridgeError({
+        code: "bridge_error",
+        message: "Invalid release offer id.",
+      });
+    }
     const staged = yield* Effect.tryPromise({
       try: () => stageArtifactToTempSpool(resolvedPath, spoolDir, jobId, quotas.maxArtifactBytes),
       catch: (cause) =>
@@ -852,9 +864,15 @@ const makeWithQuotas = Effect.fn("AndroidUpdateMailbox.makeWithQuotas")(function
             enrollment = found.value;
           }
         } else if (input.clientId) {
-          const matches = yield* repo
+          const activeForClient = yield* repo
             .listActiveEnrollmentsByClientId(input.clientId, nowIso)
             .pipe(Effect.mapError(mapRepoError));
+          const matches = input.releaseOffer
+            ? activeForClient.filter(
+                (row) =>
+                  row.connectProofKeyThumbprint === input.releaseOffer?.connectProofKeyThumbprint,
+              )
+            : activeForClient;
           if (matches.length > 1) {
             safeUnlinkSync(staged.tmpPath);
             return yield* new PhoneBridgeError({
@@ -886,6 +904,54 @@ const makeWithQuotas = Effect.fn("AndroidUpdateMailbox.makeWithQuotas")(function
             message:
               "No active T3Code+ background update enrollment was found for this device. Open T3Code+ once on the phone to enroll it.",
           });
+        }
+
+        if (input.releaseOffer) {
+          const expected = input.releaseOffer;
+          if (
+            staged.sha256 !== expected.expectedSha256 ||
+            enrollment.clientId !== expected.clientId ||
+            enrollment.connectProofKeyThumbprint !== expected.connectProofKeyThumbprint
+          ) {
+            safeUnlinkSync(staged.tmpPath);
+            return yield* new PhoneBridgeError({
+              code: "bridge_error",
+              message: "Release artifact digest or enrolled device identity changed.",
+            });
+          }
+          if (
+            !ManagedLimits.allowsRemoteClients(managedPolicy) ||
+            (enrollment.ownerSubject === CLOUD_CONNECT_SUBJECT &&
+              !ManagedLimits.allowsConnect(managedPolicy))
+          ) {
+            safeUnlinkSync(staged.tmpPath);
+            return yield* new PhoneBridgeError({
+              code: "bridge_error",
+              message: "Managed policy disallows this device offer.",
+            });
+          }
+          if (Option.isNone(yield* broker.resolveReachableBaseUrl)) {
+            safeUnlinkSync(staged.tmpPath);
+            return yield* new PhoneBridgeError({
+              code: "bridge_error",
+              message: "No reachable base URL for mailbox delivery.",
+            });
+          }
+          const jobs = yield* repo.listAllNonTerminalJobs().pipe(Effect.mapError(mapRepoError));
+          if (
+            jobs.some(
+              (job) =>
+                job.enrollmentId === enrollment.enrollmentId &&
+                job.updateTarget === input.updateTarget &&
+                (job.artifactKind !== input.artifactKind || job.sha256 !== staged.sha256),
+            )
+          ) {
+            safeUnlinkSync(staged.tmpPath);
+            return yield* new PhoneBridgeError({
+              code: "bridge_error",
+              message: "Another mailbox job is active for this release target.",
+            });
+          }
         }
 
         // Deduplicate on (enrollment, kind, target, sha256) before touching quotas.
@@ -1049,7 +1115,20 @@ const makeWithQuotas = Effect.fn("AndroidUpdateMailbox.makeWithQuotas")(function
                 attemptCount: job.attemptCount,
               });
             }
-            if (isTerminalMailboxJobState(job.state) || job.revokedAt !== null) {
+            const installedAfterStaging =
+              job.state === "staged_notified" &&
+              job.artifactKind === "apk" &&
+              input.status === "imported" &&
+              input.detail?.installedLocally === true &&
+              input.detail.packageName ===
+                (job.updateTarget === "lite" ? "local.t3.lite" : "com.t3tools.t3code") &&
+              input.detail.observedVersionCode === input.detail.versionCode &&
+              Number.isSafeInteger(input.detail.versionCode) &&
+              Number(input.detail.versionCode) > 0;
+            if (
+              (isTerminalMailboxJobState(job.state) && !installedAfterStaging) ||
+              job.revokedAt !== null
+            ) {
               return Option.some({
                 ok: true as const,
                 idempotent: true,

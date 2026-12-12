@@ -5,6 +5,10 @@ credentials belong to a separate trust boundary, described in [T3 Connect](./06_
 token is never an environment login. See [SECURITY.md](../../SECURITY.md) for the overall threat
 model.
 
+## Host-initiated Android release offers
+
+The optional personal release worker acts under explicit host configuration. Each offer resolves the current Plus enrollment using the configured client ID and checks its Connect proof-key thumbprint under the mailbox write lock. A newly paired phone requires an operator to update the binding. Existing mailbox authentication enforces expiry, revocation and managed policy when the phone pulls. The host can offer only release APKs and signed update archives through this path. Clients cannot enable it over RPC.
+
 ## Scoped sessions and delegation
 
 - **Narrowing only.** Pairing delegates a set of scopes. Exchanging a bootstrap credential can

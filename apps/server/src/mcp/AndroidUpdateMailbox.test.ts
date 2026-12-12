@@ -38,6 +38,9 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as AndroidUpdateMailboxRepository from "../persistence/AndroidUpdateMailboxRepository.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ReleaseDelivery from "./AndroidReleaseDelivery.ts";
+import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as AndroidUpdateMailbox from "./AndroidUpdateMailbox.ts";
 import * as AndroidUpdateMailboxHttp from "./AndroidUpdateMailboxHttp.ts";
 import * as PhoneBridgeBroker from "./PhoneBridgeBroker.ts";
@@ -695,6 +698,31 @@ describe("AndroidUpdateMailbox", () => {
                   idempotent: true,
                 });
 
+                const installation = {
+                  method: "POST" as const,
+                  url: receiptUrl,
+                  token: enrolledA.mailboxToken,
+                  keyPair: mailboxKeyA,
+                  headers: { "content-type": "application/json" },
+                  body: JSON.stringify({
+                    receiptId: "rcpt-installed",
+                    status: "imported",
+                    detail: {
+                      installedLocally: true,
+                      packageName: "com.t3tools.t3code",
+                      observedVersionCode: 41,
+                      versionCode: 41,
+                    },
+                  }),
+                };
+                for (const idempotent of [false, true]) {
+                  const result = yield* runHttpRoute(handler, installation);
+                  expect(yield* Effect.promise(() => result.json())).toMatchObject({
+                    state: "imported",
+                    idempotent,
+                  });
+                }
+
                 // Spool file must be deleted after terminal receipt.
                 const cfg = yield* ServerConfig.ServerConfig;
                 const spoolFile = NodePath.join(
@@ -773,6 +801,95 @@ describe("AndroidUpdateMailbox", () => {
                   },
                 });
 
+                const releaseDir = NodePath.join(NodeFS.realpathSync(stateDir), "release-producer");
+                const artifacts = NodePath.join(releaseDir, "artifacts"),
+                  reports = NodePath.join(releaseDir, "releases");
+                NodeFS.mkdirSync(artifacts, { recursive: true });
+                NodeFS.mkdirSync(reports);
+                const manifest = {
+                  id: "ota-id",
+                  runtimeVersion: "runtime",
+                  extra: { expoClient: { android: { package: "local.t3.lite" } } },
+                };
+                const bytes = storedZip([["manifest.json", Buffer.from(JSON.stringify(manifest))]]);
+                const artifactPath = NodePath.join(artifacts, "lite.t3update");
+                NodeFS.writeFileSync(artifactPath, bytes);
+                const release = {
+                  sourceSha: "c".repeat(40),
+                  kind: "ota",
+                  variant: "lite",
+                  package: "local.t3.lite",
+                  artifactSha256: NodeCrypto.createHash("sha256").update(bytes).digest("hex"),
+                  artifactPath,
+                  runtimeVersion: "runtime",
+                  updateId: "ota-id",
+                  updateCertificate: "a".repeat(64),
+                };
+                NodeFS.writeFileSync(
+                  NodePath.join(reports, release.sourceSha + "-lite.json"),
+                  JSON.stringify({ ...release, action: "ota", sizeBytes: bytes.length }),
+                );
+                const inbox = JSON.stringify({
+                  version: 1,
+                  items: [{ ...release, state: "pushing", attempts: 99 }],
+                });
+                NodeFS.writeFileSync(NodePath.join(releaseDir, "delivery-queue.json"), inbox);
+                NodeFS.writeFileSync(
+                  NodePath.join(releaseDir, "installed.json"),
+                  JSON.stringify({
+                    lite: { installed: true, runtime: "runtime", versionCode: 36 },
+                  }),
+                );
+                const workerLayer = ReleaseDelivery.layerWithConfig({
+                  releaseDir,
+                  clientId: "t3plus-fold",
+                  connectProofKeyThumbprint: cloudConnectKey.thumbprint,
+                  ownerThread: "intake",
+                  java: NodePath.join(stateDir, "missing-java"),
+                  apksignerJar: NodePath.join(stateDir, "missing-jar"),
+                  alertHours: 1,
+                }).pipe(Layer.provide(Layer.mock(ThreadManagementService)({})));
+                yield* Effect.gen(function* () {
+                  const serverState = (yield* ServerConfig.ServerConfig).stateDir;
+                  const worker = yield* ReleaseDelivery.AndroidReleaseDelivery;
+                  const sql = yield* SqlClient.SqlClient;
+                  yield* worker.drain();
+                  const [offer] = yield* sql<{
+                    job: string;
+                    state: string;
+                  }>`SELECT job,state FROM android_release_intent WHERE winner=1`;
+                  expect(offer?.state).toBe("offered");
+                  expect(
+                    NodeFS.readdirSync(
+                      NodePath.join(serverState, "android-release-delivery", "snapshots"),
+                    ),
+                  ).toEqual([]);
+                  yield* mailbox.recordReceiptForPrincipal(
+                    {
+                      enrollmentId: cloudEnrolled.enrollmentId,
+                      clientId: "t3plus-fold",
+                      appVariant: "plus",
+                      mailboxProofKeyThumbprint: cloudMailboxKey.thumbprint,
+                    },
+                    offer!.job,
+                    { receiptId: "committed", status: "imported" },
+                  );
+                  yield* worker.drain();
+                  const proof = JSON.parse(
+                    NodeFS.readFileSync(
+                      NodePath.join(serverState, "android-release-delivery", "observations.json"),
+                      "utf8",
+                    ),
+                  );
+                  expect(proof.lite).toMatchObject({
+                    artifactSha256: release.artifactSha256,
+                    updateId: "ota-id",
+                    versionCode: 36,
+                  });
+                  expect(
+                    NodeFS.readFileSync(NodePath.join(releaseDir, "delivery-queue.json"), "utf8"),
+                  ).toBe(inbox);
+                }).pipe(Effect.provide(workerLayer));
                 const f1 = NodePath.join(stateDir, "v1.apk");
                 const f2 = NodePath.join(stateDir, "v2.apk");
                 const fBig = NodePath.join(stateDir, "big.apk");
@@ -800,6 +917,20 @@ describe("AndroidUpdateMailbox", () => {
                   artifactKind: "apk",
                   updateTarget: "plus",
                 });
+                const mismatch = yield* mailbox
+                  .enqueueUpdate({
+                    enrollmentId: cloudEnrolled.enrollmentId,
+                    localPath: f2,
+                    artifactKind: "apk",
+                    updateTarget: "plus",
+                    releaseOffer: {
+                      expectedSha256: "0".repeat(64),
+                      clientId: q1.job.clientId,
+                      connectProofKeyThumbprint: cloudConnectKey.thumbprint,
+                    },
+                  })
+                  .pipe(Effect.flip);
+                expect(mismatch.message).toContain("digest or enrolled device identity changed");
                 const q1Dup = yield* mailbox.enqueueUpdate({
                   enrollmentId: cloudEnrolled.enrollmentId,
                   localPath: f1,

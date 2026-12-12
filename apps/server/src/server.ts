@@ -119,6 +119,7 @@ import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as PhoneBridgeBroker from "./mcp/PhoneBridgeBroker.ts";
+import * as AndroidReleaseDelivery from "./mcp/AndroidReleaseDelivery.ts";
 import * as AndroidUpdateMailbox from "./mcp/AndroidUpdateMailbox.ts";
 import * as AndroidUpdateMailboxHttp from "./mcp/AndroidUpdateMailboxHttp.ts";
 import * as AndroidUpdateMailboxRepository from "./persistence/AndroidUpdateMailboxRepository.ts";
@@ -1484,6 +1485,7 @@ const layerMakeServer = Layer.unwrap(
     );
     const layerServerApplication = Layer.mergeAll(
       layerRoutes,
+      AndroidReleaseDelivery.layer,
       layerHttpListening,
       layerDesktopReadySignal,
       layerRuntimeState.pipe(Layer.provide(layerLauncher)),

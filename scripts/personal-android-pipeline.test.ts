@@ -81,6 +81,7 @@ import {
   runLoggedCommand,
   readCommittedAndroidVersionFloor,
   releaseFailureDisposition,
+  mergeReleaseObservations,
 } from "./run-personal-android-release.ts";
 
 function thrownMessage(cause: unknown): string {
@@ -106,6 +107,43 @@ const SHA_1 = "1".repeat(40);
 const SHA_2 = "2".repeat(40);
 const CERT_FP = "a".repeat(64);
 const ARTIFACT_SHA = "f".repeat(64);
+
+it.effect("merges confirmed observations once and preserves a newer installed APK", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* fs.makeTempDirectoryScoped();
+    const receipts = path.join(dir, "installed.json"),
+      observations = path.join(dir, "observations.json");
+    const proof = {
+      variant: "plus",
+      package: "com.t3tools.t3code",
+      sourceSha: SHA_1,
+      runtime: "r1",
+      updateCertificate: CERT_FP,
+      artifactSha256: ARTIFACT_SHA,
+      versionCode: 64,
+      installed: true,
+      privateRouteVerified: true,
+    };
+    yield* fs.writeFileString(
+      receipts,
+      JSON.stringify({ plus: { versionCode: 63 }, lite: { installed: false } }),
+    );
+    yield* fs.writeFileString(observations, JSON.stringify({ plus: proof }));
+    yield* mergeReleaseObservations(receipts, observations);
+    const first = yield* fs.readFileString(receipts);
+    expect(JSON.parse(first)).toEqual({ plus: proof, lite: { installed: false } });
+    yield* mergeReleaseObservations(receipts, observations);
+    expect(yield* fs.readFileString(receipts)).toBe(first);
+    yield* fs.writeFileString(
+      observations,
+      JSON.stringify({ plus: { ...proof, artifactSha256: "1".repeat(64), versionCode: 62 } }),
+    );
+    yield* mergeReleaseObservations(receipts, observations);
+    expect(yield* fs.readFileString(receipts)).toBe(first);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
 
 it.effect(
   "computes deterministic 64-char SHA-256 fingerprints for Plus and Lite update certs",

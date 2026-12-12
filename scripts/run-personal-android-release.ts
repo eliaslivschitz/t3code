@@ -25,12 +25,7 @@ import {
   measureCandidateProof,
   type PersonalAndroidVariant,
 } from "./lib/android-candidate-proof.ts";
-import {
-  callAcpMcpTool,
-  drainDeliveryQueue,
-  enqueueDeliveryItem,
-  makeMcpAndroidBridgeClient,
-} from "./lib/android-delivery-queue.ts";
+import { callAcpMcpTool, enqueueDeliveryItem } from "./lib/android-delivery-queue.ts";
 import {
   allocateAndroidVersionCode,
   defaultAndroidReleaseStateDir,
@@ -47,6 +42,58 @@ import {
   writeBuildOutcome,
   writeSkippedBuildOutcome,
 } from "./lib/android-release-watcher.ts";
+
+const observation = Schema.Struct({
+  variant: Schema.Literals(["plus", "lite"]),
+  package: Schema.NonEmptyString,
+  sourceSha: Schema.String.check(Schema.isPattern(/^[a-f0-9]{40}$/)),
+  runtime: Schema.NonEmptyString,
+  updateCertificate: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+  artifactSha256: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+  versionCode: Schema.optional(Schema.Int),
+  updateId: Schema.optional(Schema.String),
+  installed: Schema.Literal(true),
+  privateRouteVerified: Schema.Literal(true),
+});
+const decodeObservations = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Record(Schema.String, observation)),
+);
+const decodeInstalledReceipts = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Unknown))),
+);
+export const mergeReleaseObservations = Effect.fn("mergeReleaseObservations")(function* (
+  receiptsPath: string,
+  observationsPath: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const entries = yield* decodeObservations(yield* fs.readFileString(observationsPath));
+  const existing = yield* decodeInstalledReceipts(yield* fs.readFileString(receiptsPath));
+  const merged = { ...existing };
+  for (const variant of ["plus", "lite"] as const) {
+    const proof = entries[variant],
+      previous = existing[variant];
+    if (
+      !proof ||
+      proof.variant !== variant ||
+      proof.package !== (variant === "plus" ? "com.t3tools.t3code" : "local.t3.lite") ||
+      previous?.artifactSha256 === proof.artifactSha256
+    )
+      continue;
+    if (
+      typeof previous?.versionCode === "number" &&
+      (!proof.versionCode || previous.versionCode > proof.versionCode)
+    )
+      continue;
+    if (!proof.updateId && (!proof.versionCode || proof.versionCode <= 0)) continue;
+    merged[variant] = proof;
+  }
+  if (merged.plus === existing.plus && merged.lite === existing.lite) return;
+  const tmp = receiptsPath + "." + NodeCrypto.randomUUID() + ".tmp";
+  yield* fs.writeFileString(tmp, (yield* encodeJson(merged)) + "\n");
+  yield* fs
+    .rename(tmp, receiptsPath)
+    .pipe(Effect.onError(() => fs.remove(tmp).pipe(Effect.ignore)));
+});
 
 export const DEFAULT_ESCALATION_THREAD_ID =
   "mcp:launch:ce0609857a22ed79f3ba196fdbaa9068879802d8da941cacb59cca69d89738ba";
@@ -987,6 +1034,26 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
   const notify = options.notify ?? "owner";
   const repairThreadId = options.repairThreadId?.trim();
 
+  const observationFile = yield* Config.option(Config.String("T3_ANDROID_RELEASE_OBSERVATIONS"));
+  if (Option.isSome(observationFile)) {
+    const target = notify === "repair" ? repairThreadId : options.threadId;
+    if (!target) return { escalated: false, channel: "local-only" as const, recordPath };
+    const folder = path.join(options.stateDir, "alerts");
+    yield* fs.makeDirectory(folder, { recursive: true });
+    const episode = path.basename(recordPath);
+    const envelope = {
+      id: options.payload.sourceSha + ":" + options.payload.stage + ":" + episode,
+      target,
+      text:
+        notify === "repair"
+          ? repairRequestText(options.payload, recordPath, options.threadId)
+          : alertText,
+    };
+    const file = path.join(folder, episode);
+    yield* fs.writeFileString(file + ".tmp", yield* encodeJson(envelope));
+    yield* fs.rename(file + ".tmp", file);
+    return { escalated: true, channel: "outbox" as const, recordPath };
+  }
   if (notify === "repair" && repairThreadId) {
     const sent = yield* callAcpMcpTool(
       "t3_thread_send",
@@ -1300,9 +1367,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
   readonly stateDir: string;
   readonly worktreeRoot: string;
   readonly dryRun: boolean;
-  readonly skipDelivery: boolean;
   readonly keepWorktree: boolean;
-  readonly preferredClientId?: string;
   readonly onStillRunning?: (message: string) => void;
 }) {
   const fs = yield* FileSystem.FileSystem;
@@ -1331,6 +1396,14 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
   return yield* withFileLock(
     path.join(options.stateDir, "run.lock"),
     Effect.gen(function* () {
+      const observations = yield* Config.option(Config.String("T3_ANDROID_RELEASE_OBSERVATIONS"));
+      if (
+        !options.dryRun &&
+        Option.isSome(observations) &&
+        (yield* fs.exists(observations.value))
+      ) {
+        yield* mergeReleaseObservations(receiptsPath, observations.value);
+      }
       yield* Effect.promise(async () => {
         try {
           pruneOldFiles(path.join(options.stateDir, "logs"));
@@ -1674,28 +1747,11 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
           builtJobs.push(releaseRecord);
         }
 
-        const delivery = options.skipDelivery
-          ? { skipped: true }
-          : yield* Effect.gen(function* () {
-              const bridge = yield* makeMcpAndroidBridgeClient();
-              return yield* drainDeliveryQueue({
-                stateDir: options.stateDir,
-                bridge,
-                ...(options.preferredClientId
-                  ? { preferredClientId: options.preferredClientId }
-                  : {}),
-              });
-            }).pipe(
-              Effect.catch((error) =>
-                Effect.succeed({ deviceConnected: false, error: error.message }),
-              ),
-            );
-
         return {
           status: "completed" as const,
           sourceSha: options.sourceSha,
           jobs: builtJobs,
-          delivery,
+          delivery: { queued: true },
         };
       });
 
@@ -1797,9 +1853,7 @@ const command = Command.make(
     stateDir,
     worktreeRoot,
     dryRun,
-    skipDelivery,
     keepWorktree,
-    clientId,
     escalateWebhook,
     escalateThread,
     repairThread,
@@ -1832,9 +1886,7 @@ const command = Command.make(
         stateDir,
         worktreeRoot,
         dryRun,
-        skipDelivery,
         keepWorktree,
-        ...(Option.isSome(clientId) ? { preferredClientId: clientId.value } : {}),
         ...(noEscalate
           ? {}
           : {
