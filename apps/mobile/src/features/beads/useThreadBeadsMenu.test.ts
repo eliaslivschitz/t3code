@@ -24,9 +24,14 @@ vi.mock("../../lib/scopedEntities", () => ({ scopedThreadKey: () => "" }));
 const projectId = ProjectId.make("project:beads");
 const fromLogin = MessageId.make("message:login-redirect");
 
-const issue = (fields: Omit<BeadsThreadIssue, "issueType" | "assignee">): BeadsThreadIssue => ({
+const issue = (
+  fields: Omit<BeadsThreadIssue, "issueType" | "assignee" | "ownerCloses"> & {
+    readonly ownerCloses?: boolean;
+  },
+): BeadsThreadIssue => ({
   issueType: "task",
   assignee: null,
+  ownerCloses: false,
   ...fields,
 });
 
@@ -86,6 +91,10 @@ const labels: ThreadBeadsMenuLabels = {
   startsLater: "It starts the next time a thread or agent uses it.",
   refresh: "Refresh",
   settings: "Beads settings",
+  youClose: "You close it",
+  goToPrompt: "Go to its prompt",
+  closeTask: "Close task",
+  reopenTask: "Reopen task",
 };
 
 const gitMenu: AppBarMenu = {
@@ -99,13 +108,19 @@ const gitMenu: AppBarMenu = {
 
 function menuFor(
   status: BeadsProjectStatus,
-  options: { readonly flattenSections?: boolean; readonly git?: AppBarMenu | null } = {},
+  options: {
+    readonly flattenSections?: boolean;
+    readonly git?: AppBarMenu | null;
+    readonly canClose?: boolean;
+  } = {},
 ) {
+  const onSetClosed = vi.fn();
   const callbacks = {
     onOpenMessage: vi.fn(),
     onRefresh: vi.fn(),
     onSettings: vi.fn(),
     onRestart: vi.fn(),
+    onSetClosed: options.canClose === false ? null : onSetClosed,
   };
   const menu = buildThreadBeadsMenu({
     status,
@@ -114,7 +129,7 @@ function menuFor(
     flattenSections: options.flattenSections,
     ...callbacks,
   });
-  return { menu, ...callbacks };
+  return { menu, ...callbacks, onSetClosed };
 }
 
 /** Every row at every depth, so a check cannot miss a row nested in a group. */
@@ -252,4 +267,42 @@ it("names an embedded database and opens Beads settings from it", () => {
   down.onPress();
   expect(onSettings).toHaveBeenCalledOnce();
   expect(onRestart).not.toHaveBeenCalled();
+});
+
+it("gives a task only the owner closes its prompt and a close, and a closed one a reopen", () => {
+  const voice = issue({
+    id: "t3-voice",
+    title: "Live voice",
+    status: "open",
+    priority: 1,
+    sourceMessageId: fromLogin,
+    ownerCloses: true,
+  });
+  const done = { ...voice, id: "t3-voice-old", status: "closed" };
+  const { menu, onOpenMessage, onSetClosed } = menuFor(running([voice, done]));
+  const row = itemById(menu.items, "beads-task:t3-voice");
+  expect(row.title).toBe("Live voice · Open · P1 · You close it");
+  const prompt = itemById(menu.items, "beads-task:t3-voice:prompt");
+  const close = itemById(menu.items, "beads-task:t3-voice:close");
+  expect(close.title).toBe("Close task");
+  if ("onPress" in prompt) prompt.onPress();
+  if ("onPress" in close) close.onPress();
+  expect(onOpenMessage).toHaveBeenCalledWith(fromLogin);
+  expect(onSetClosed).toHaveBeenCalledWith(voice);
+  expect(itemById(menu.items, "beads-task:t3-voice-old:reopen").title).toBe("Reopen task");
+});
+
+it("keeps an owner-closes task a plain row for a client that may not close it", () => {
+  const voice = issue({
+    id: "t3-voice",
+    title: "Live voice",
+    status: "open",
+    priority: 1,
+    sourceMessageId: fromLogin,
+    ownerCloses: true,
+  });
+  const { menu } = menuFor(running([voice]), { canClose: false });
+  const row = itemById(menu.items, "beads-task:t3-voice");
+  expect("items" in row).toBe(false);
+  expect(row).toMatchObject({ subtitle: "Open · P1 · You close it" });
 });

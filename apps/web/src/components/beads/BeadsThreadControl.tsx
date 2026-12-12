@@ -34,17 +34,29 @@ import {
   MenuItem,
   MenuPopup,
   MenuSeparator,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
   MenuTrigger,
 } from "../ui/menu";
 
-/** A task as a sentence that opens the prompt it came from, with its state as quiet metadata. */
+/**
+ * A task as a sentence that opens the prompt it came from, with its state as quiet metadata. A
+ * task only the owner closes opens a submenu with its prompt and the close or reopen.
+ */
 function BeadsTaskItem(props: {
   readonly issue: BeadsThreadIssue;
   readonly threadRef: ScopedThreadRef;
+  readonly onSetClosed: ((issue: BeadsThreadIssue) => void) | null;
 }) {
   const gt = useGT();
-  const { issue, threadRef } = props;
+  const { issue, threadRef, onSetClosed } = props;
   const { sourceMessageId } = issue;
+  const openPrompt = () => {
+    if (sourceMessageId !== null) {
+      requestThreadMessageJump(scopedThreadKey(threadRef), sourceMessageId);
+    }
+  };
   const [Icon, statusLabel] =
     issue.status === "closed"
       ? [CheckIcon, gt({ context: "task status" })`Done`]
@@ -55,23 +67,38 @@ function BeadsTaskItem(props: {
           : issue.status === "deferred"
             ? [CircleIcon, gt({ context: "task status" })`Deferred`]
             : [CircleIcon, gt({ context: "task status" })`Open`];
-  return (
-    <MenuItem
-      disabled={sourceMessageId === null}
-      onClick={() => {
-        if (sourceMessageId !== null) {
-          requestThreadMessageJump(scopedThreadKey(threadRef), sourceMessageId);
-        }
-      }}
-    >
+  const closed = issue.status === "closed";
+  const label = (
+    <>
       <Icon aria-hidden />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="line-clamp-2 wrap-anywhere">{issue.title}</span>
         <span className="text-xs text-muted-foreground">
           {statusLabel} · P{issue.priority}
+          {issue.ownerCloses && !closed ? <> · {gt`You close it`}</> : null}
         </span>
       </span>
-    </MenuItem>
+    </>
+  );
+  if (!issue.ownerCloses || onSetClosed === null) {
+    return (
+      <MenuItem disabled={sourceMessageId === null} onClick={openPrompt}>
+        {label}
+      </MenuItem>
+    );
+  }
+  return (
+    <MenuSub>
+      <MenuSubTrigger>{label}</MenuSubTrigger>
+      <MenuSubPopup>
+        <MenuItem disabled={sourceMessageId === null} onClick={openPrompt}>
+          <T>Go to its prompt</T>
+        </MenuItem>
+        <MenuItem onClick={() => onSetClosed(issue)}>
+          {closed ? <T>Reopen task</T> : <T>Close task</T>}
+        </MenuItem>
+      </MenuSubPopup>
+    </MenuSub>
   );
 }
 
@@ -90,6 +117,20 @@ function BeadsThreadControl(props: {
   const { environmentId } = threadRef;
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const restart = useAtomCommand(serverEnvironment.beadsRestart, { label: "restart beads" });
+  const setClosed = useAtomCommand(serverEnvironment.beadsSetClosed, {
+    label: "close or reopen a bead",
+  });
+  const onSetClosed = canOperate
+    ? (issue: BeadsThreadIssue) =>
+        void setClosed({
+          environmentId,
+          input: {
+            projectId: status.projectId,
+            issueId: issue.id,
+            closed: issue.status !== "closed",
+          },
+        }).then(props.onOpen)
+    : null;
   const unhealthy = status.state !== "running";
   const openTasks = status.thread.filter((issue) => issue.status !== "closed");
   const doneTasks = status.thread.filter((issue) => issue.status === "closed");
@@ -170,7 +211,12 @@ function BeadsThreadControl(props: {
                 </MenuItem>
               ) : (
                 openTasks.map((issue) => (
-                  <BeadsTaskItem key={issue.id} issue={issue} threadRef={threadRef} />
+                  <BeadsTaskItem
+                    key={issue.id}
+                    issue={issue}
+                    threadRef={threadRef}
+                    onSetClosed={onSetClosed}
+                  />
                 ))
               )}
             </MenuGroup>
@@ -180,7 +226,12 @@ function BeadsThreadControl(props: {
                   <T context="task status">Done</T>
                 </MenuGroupLabel>
                 {doneTasks.map((issue) => (
-                  <BeadsTaskItem key={issue.id} issue={issue} threadRef={threadRef} />
+                  <BeadsTaskItem
+                    key={issue.id}
+                    issue={issue}
+                    threadRef={threadRef}
+                    onSetClosed={onSetClosed}
+                  />
                 ))}
               </MenuGroup>
             ) : null}

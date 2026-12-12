@@ -52,6 +52,8 @@ export type BeadsIssueBrief = typeof BeadsIssueBrief.Type;
 export const BeadsThreadIssue = Schema.Struct({
   ...BeadsIssueBrief.fields,
   sourceMessageId: Schema.NullOr(MessageId),
+  /** Labeled `owner-closes`: only the owner closes it, from a client. */
+  ownerCloses: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
 });
 export type BeadsThreadIssue = typeof BeadsThreadIssue.Type;
 
@@ -102,6 +104,17 @@ export const BeadsProjectInput = Schema.Struct({
   threadId: Schema.optionalKey(ThreadId),
 });
 export type BeadsProjectInput = typeof BeadsProjectInput.Type;
+
+/** Closes or reopens one bead as the owner, the only way to close an `owner-closes` bead. */
+export const BeadsSetClosedInput = Schema.Struct({
+  projectId: ProjectId,
+  issueId: Schema.String,
+  closed: Schema.Boolean,
+});
+export type BeadsSetClosedInput = typeof BeadsSetClosedInput.Type;
+
+/** A bead with this label is closed only by the owner; agents and the turn judge cannot. */
+export const BEADS_OWNER_CLOSES_LABEL = "owner-closes";
 
 /** Issue metadata key that records the thread that created a bead. */
 export const BEADS_THREAD_KEY = "t3_thread";

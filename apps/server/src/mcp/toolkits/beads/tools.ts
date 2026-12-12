@@ -120,7 +120,8 @@ const BeadsUpdateTool = Tool.make("beads_update", {
 
 const BeadsCloseTool = Tool.make("beads_close", {
   ...shared,
-  description: "Close a Beads issue as done, with an optional reason.",
+  description:
+    "Close a Beads issue as done, with an optional reason. An issue labeled owner-closes is closed only by the owner: append a note saying what is done and what is still missing.",
   parameters: Schema.Struct({ id: Id, reason: Schema.optionalKey(Text(2_000)) }),
 })
   .annotate(Tool.Readonly, false)

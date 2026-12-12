@@ -172,12 +172,15 @@ const make = Effect.gen(function* () {
               descriptions.set(record.id, record.description);
             }
           }
-          return BeadsService.toThreadIssues(items).map((issue): OpenBead => ({
-            id: issue.id,
-            title: issue.title,
-            description: descriptions.get(issue.id) ?? "",
-            sourceMessageId: issue.sourceMessageId,
-          }));
+          // Only the owner closes these, so judging them would cost a call for nothing.
+          return BeadsService.toThreadIssues(items)
+            .filter((issue) => !issue.ownerCloses)
+            .map((issue): OpenBead => ({
+              id: issue.id,
+              title: issue.title,
+              description: descriptions.get(issue.id) ?? "",
+              sourceMessageId: issue.sourceMessageId,
+            }));
         }),
         Effect.orElseSucceed((): ReadonlyArray<OpenBead> => []),
       );

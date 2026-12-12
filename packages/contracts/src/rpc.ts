@@ -229,7 +229,13 @@ import {
   DecisionEngineDecideResult,
   DecisionEngineError,
 } from "./decisionEngine.ts";
-import { BeadsError, BeadsProjectInput, BeadsProjectStatus, BeadsStatus } from "./beads.ts";
+import {
+  BeadsError,
+  BeadsProjectInput,
+  BeadsProjectStatus,
+  BeadsSetClosedInput,
+  BeadsStatus,
+} from "./beads.ts";
 import { OrchestrationSearchThreadsError } from "./threadSearch.ts";
 import {
   ProviderMcpSignInCompleteInput,
@@ -889,6 +895,7 @@ export const WS_METHODS = {
   beadsProjectStatus: "beads.projectStatus",
   beadsInitialize: "beads.initialize",
   beadsRestart: "beads.restart",
+  beadsSetClosed: "beads.setClosed",
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -2548,6 +2555,12 @@ const WsBeadsRestartRpc = Rpc.make(WS_METHODS.beadsRestart, {
   error: Schema.Union([BeadsError, EnvironmentAuthorizationError]),
 });
 
+const WsBeadsSetClosedRpc = Rpc.make(WS_METHODS.beadsSetClosed, {
+  payload: BeadsSetClosedInput,
+  success: BeadsProjectStatus,
+  error: Schema.Union([BeadsError, EnvironmentAuthorizationError]),
+});
+
 const WsDeviceTestHostRpc = Rpc.make(WS_METHODS.deviceTestHost, {
   payload: SshDeviceHostConfig,
   success: DeviceHostSummary,
@@ -3278,6 +3291,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsBeadsProjectStatusRpc,
   WsBeadsInitializeRpc,
   WsBeadsRestartRpc,
+  WsBeadsSetClosedRpc,
   WsDeviceConfigureRpc,
   WsDeviceListRpc,
   WsDeviceTestHostRpc,

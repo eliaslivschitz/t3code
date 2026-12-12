@@ -37,6 +37,7 @@ const status: VcsStatusResult = {
 };
 
 const restart = vi.hoisted(() => vi.fn(async () => ({ _tag: "Success" })));
+const setClosed = vi.hoisted(() => vi.fn(async () => ({ _tag: "Success" })));
 
 vi.mock("~/state/session", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/state/session")>()),
@@ -51,7 +52,9 @@ vi.mock("~/state/use-atom-command", async (importOriginal) => {
     useAtomCommand: ((command, options) =>
       typeof options === "object" && options.label === "restart beads"
         ? restart
-        : actual.useAtomCommand(command, options)) as typeof actual.useAtomCommand,
+        : typeof options === "object" && options.label === "close or reopen a bead"
+          ? setClosed
+          : actual.useAtomCommand(command, options)) as typeof actual.useAtomCommand,
   };
 });
 
@@ -79,9 +82,14 @@ const threadRef = { environmentId: EnvironmentId.make("test"), threadId: ThreadI
 const threadKey = scopedThreadKey(threadRef);
 const fromLogin = MessageId.make("message:login-redirect");
 
-const task = (fields: Omit<BeadsThreadIssue, "issueType" | "assignee">): BeadsThreadIssue => ({
+const task = (
+  fields: Omit<BeadsThreadIssue, "issueType" | "assignee" | "ownerCloses"> & {
+    readonly ownerCloses?: boolean;
+  },
+): BeadsThreadIssue => ({
   issueType: "task",
   assignee: null,
+  ownerCloses: false,
   ...fields,
 });
 
@@ -296,4 +304,25 @@ it.each([
   await using _screen = await render(threadControl(beads));
   expect(page.getByRole("button", { name: /^Beads/ }).query()).toBeNull();
   await expect.element(page.getByRole("group", { name: "Git actions for Repo" })).toBeVisible();
+});
+
+it("closes a task only the owner closes from its own submenu", async () => {
+  const onOpen = vi.fn();
+  const voice = task({
+    id: "t3-voice",
+    title: "Live voice",
+    status: "open",
+    priority: 1,
+    sourceMessageId: fromLogin,
+    ownerCloses: true,
+  });
+  await using _screen = await render(threadControl({ ...running, thread: [voice] }, onOpen));
+  await page.getByRole("button", { name: /^Beads/ }).click();
+  await page.getByRole("menuitem", { name: /Live voice\s*Open · P1 · You close it/ }).hover();
+  await page.getByRole("menuitem", { name: "Close task" }).click();
+  expect(setClosed).toHaveBeenCalledWith({
+    environmentId: threadRef.environmentId,
+    input: { projectId, issueId: "t3-voice", closed: true },
+  });
+  await vi.waitFor(() => expect(onOpen).toHaveBeenCalled());
 });

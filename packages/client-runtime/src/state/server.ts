@@ -1671,6 +1671,15 @@ export function createServerEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) => JSON.stringify([environmentId, input.projectId]),
       },
     }),
+    beadsSetClosed: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:beads:set-closed",
+      tag: WS_METHODS.beadsSetClosed,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.projectId, input.issueId]),
+      },
+    }),
     mcpOAuthStatus: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:mcp:oauth-status",
       tag: WS_METHODS.mcpOAuthStatus,

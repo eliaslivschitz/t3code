@@ -91,7 +91,7 @@ const verdicts = (
 });
 
 interface HarnessOptions {
-  readonly beads?: ReadonlyArray<ReturnType<typeof openBead>>;
+  readonly beads?: ReadonlyArray<ReturnType<typeof openBead> & { readonly labels?: unknown }>;
   readonly answer?: (
     input: DecisionEngineDecideInput,
   ) => Effect.Effect<DecisionEngineDecideResult, DecisionEngineError>;
@@ -281,6 +281,19 @@ it.effect("leaves a bead open when the engine is not confident enough in its ans
   });
   return Effect.gen(function* () {
     yield* h.finish();
+    expect(h.closes()).toEqual([]);
+  }).pipe(Effect.provide(h.layer));
+});
+
+it.effect("leaves an owner-closes bead to the owner and asks the engine nothing", () => {
+  const h = harness({
+    beads: [{ ...openBead(judged("app-voice")), labels: ["owner-closes"] }],
+    workItems: true,
+    answer: () => Effect.succeed(verdicts({ "app-voice": noul(0.99, 0.9) })),
+  });
+  return Effect.gen(function* () {
+    yield* h.finish();
+    expect(h.decides).toEqual([]);
     expect(h.closes()).toEqual([]);
   }).pipe(Effect.provide(h.layer));
 });

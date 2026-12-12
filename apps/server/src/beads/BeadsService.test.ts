@@ -21,6 +21,7 @@ import {
   IDLE_STOP_MS,
   IDLE_SWEEP_INTERVAL,
   makeBeadsService,
+  ownerOnlyTarget,
   toThreadIssues,
   type BeadsRuntimeDeps,
 } from "./BeadsService.ts";
@@ -95,6 +96,8 @@ function fakeBeads(
     readonly modes?: Record<string, BeadsMode>;
     /** What `GET /issues` answers for a thread's metadata query. */
     readonly threadIssues?: ReadonlyArray<unknown>;
+    /** Labels `GET /issues/<id>` answers with, by id. */
+    readonly labels?: Record<string, ReadonlyArray<string>>;
     /** Text the nth `bd serve` (from 0) exits with instead of answering. */
     readonly serveFails?: (nth: number) => string | undefined;
   } = {},
@@ -189,6 +192,10 @@ function fakeBeads(
         const issue = { id: `${root.split(/[\\/]/).at(-1)}-${mine.length + 1}`, title: body.title };
         mine.push(issue);
         return json(issue);
+      }
+      const labeled = /^\/issues\/([^/:]+)$/.exec(path)?.[1];
+      if (method === "GET" && labeled !== undefined && options.labels?.[labeled] !== undefined) {
+        return json({ id: labeled, title: labeled, labels: options.labels[labeled] });
       }
       if (path === "/issues/x-missing") {
         return json(
@@ -648,6 +655,7 @@ const issueRow = (fields: {
   readonly description?: string;
   readonly closed_at?: string;
   readonly updated_at?: string;
+  readonly labels?: ReadonlyArray<string>;
 }) => ({
   issue_type: "task",
   assignee: null,
@@ -686,6 +694,7 @@ it.effect("reads a thread's beads in one request, with no counts or project read
         issueType: "task",
         assignee: null,
         sourceMessageId,
+        ownerCloses: false,
       },
     ]);
     // Not brief: brief rows drop the description, which can hold the source message.
@@ -782,5 +791,66 @@ it("names each bead's source message from its stamp, else its description's sour
     ["stamped", stamped],
     ["written", written],
     ["none", null],
+  ]);
+});
+
+it("gates only a close or the removal of owner-closes, on one issue", () => {
+  const patch = (body: unknown) => ({ method: "PATCH" as const, path: "/issues/app-1", body });
+  expect(ownerOnlyTarget({ method: "POST", path: "/issues/app-1:close" })).toBe("app-1");
+  expect(ownerOnlyTarget(patch({ patch: { status: " Closed " } }))).toBe("app-1");
+  expect(ownerOnlyTarget(patch({ patch: { remove_labels: ["owner-closes"] } }))).toBe("app-1");
+  expect(ownerOnlyTarget(patch({ patch: { status: "in_progress", remove_labels: ["x"] } }))).toBe(
+    null,
+  );
+  expect(ownerOnlyTarget({ method: "POST", path: "/issues/app-1:reopen" })).toBe(null);
+  expect(ownerOnlyTarget({ method: "POST", path: "/issues/app-1:claim" })).toBe(null);
+  expect(ownerOnlyTarget({ method: "GET", path: "/issues/app-1" })).toBe(null);
+});
+
+it.effect(
+  "refuses an agent's close of an owner-closes bead; the owner closes and reopens it",
+  () => {
+    const fake = fakeBeads({
+      modes: { [ALPHA_ROOT]: "server" },
+      labels: { "app-voice": ["owner-closes"], "app-fix": ["bug"] },
+    });
+    return Effect.gen(function* () {
+      const beads = yield* BeadsService;
+      const close = (id: string) =>
+        beads.request(alpha, { method: "POST", path: `/issues/${id}:close`, body: {} });
+      const refused = yield* close("app-voice").pipe(Effect.asVoid, Effect.flip);
+      expect(refused.message).toContain("only the owner closes it");
+      const unlabel = yield* beads
+        .request(alpha, {
+          method: "PATCH",
+          path: "/issues/app-voice",
+          body: { patch: { remove_labels: ["owner-closes"] } },
+        })
+        .pipe(Effect.asVoid, Effect.flip);
+      expect(unlabel.message).toContain("only the owner closes it");
+      yield* close("app-fix");
+      yield* beads.setClosed(alpha, "app-voice", true);
+      yield* beads.setClosed(alpha, "app-voice", false);
+      const writes = fake
+        .requests()
+        .filter((request) => request.method !== "GET")
+        .map((request) => request.path);
+      expect(writes).toEqual([
+        "/issues/app-fix:close",
+        "/issues/app-voice:close",
+        "/issues/app-voice:reopen",
+      ]);
+    }).pipe(Effect.provide(layerFor(fake.deps, { enabled: true })));
+  },
+);
+
+it("marks a thread's owner-closes beads", () => {
+  const issues = toThreadIssues([
+    issueRow({ id: "a", title: "a", status: "open", labels: ["owner-closes", "voice"] }),
+    issueRow({ id: "b", title: "b", status: "open", labels: ["voice"] }),
+  ]);
+  expect(issues.map((issue) => [issue.id, issue.ownerCloses])).toEqual([
+    ["a", true],
+    ["b", false],
   ]);
 });

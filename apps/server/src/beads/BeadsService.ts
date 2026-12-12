@@ -4,6 +4,7 @@ import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
 import {
   BEADS_MESSAGE_KEY,
+  BEADS_OWNER_CLOSES_LABEL,
   BEADS_THREAD_KEY,
   BeadsError,
   type BeadsIssueBrief,
@@ -358,6 +359,26 @@ const closedAtOf = (record: Record<string, unknown>) => {
   return typeof at === "string" ? Date.parse(at) || 0 : 0;
 };
 
+const labelsOf = (record: Record<string, unknown> | null): ReadonlyArray<string> =>
+  Array.isArray(record?.labels) ? record.labels.filter((label) => typeof label === "string") : [];
+
+const ISSUE_PATH = /^\/issues\/([^/:]+)(:close)?$/;
+
+/** The bead a request would close or strip of `owner-closes`, which the gate checks first. */
+export const ownerOnlyTarget = (request: BeadsHttpRequest): string | null => {
+  const match = ISSUE_PATH.exec(request.path);
+  if (match?.[1] === undefined) return null;
+  const id = decodeURIComponent(match[1]);
+  if (match[2] === ":close") return request.method === "POST" ? id : null;
+  if (request.method !== "PATCH") return null;
+  const patch = asRecord(asRecord(request.body)?.patch);
+  const status = typeof patch?.status === "string" ? patch.status.trim().toLowerCase() : "";
+  const removed = Array.isArray(patch?.remove_labels) ? patch.remove_labels : [];
+  return status === "closed" || removed.includes(BEADS_OWNER_CLOSES_LABEL) ? id : null;
+};
+
+const OWNER_ACTOR = "t3:owner";
+
 /**
  * A thread's beads in the order clients show them: in progress, open by priority, blocked,
  * deferred, then the newest few closed.
@@ -369,7 +390,11 @@ export const toThreadIssues = (items: ReadonlyArray<unknown>): ReadonlyArray<Bea
     const record = asRecord(item);
     const brief = toBrief(item);
     if (record === null || brief === null) continue;
-    const issue = { ...brief, sourceMessageId: sourceMessageOf(record) };
+    const issue = {
+      ...brief,
+      sourceMessageId: sourceMessageOf(record),
+      ownerCloses: labelsOf(record).includes(BEADS_OWNER_CLOSES_LABEL),
+    };
     if (brief.status === "closed") closed.push({ issue, at: closedAtOf(record) });
     const rank = OPEN_RANK[brief.status];
     if (rank !== undefined) live.push({ issue, rank });
@@ -415,7 +440,16 @@ export class BeadsService extends Context.Service<
     /** Runs `bd init --server` in the project's root when it has no `.beads`, then starts it. */
     readonly initialize: (projectId: ProjectId) => Effect.Effect<BeadsProjectStatus, BeadsError>;
     readonly restart: (projectId: ProjectId) => Effect.Effect<BeadsProjectStatus>;
-    /** One call to the project's `bd serve`, started on demand. */
+    /** The owner closes or reopens a bead, `owner-closes` or not. */
+    readonly setClosed: (
+      projectId: ProjectId,
+      issueId: string,
+      closed: boolean,
+    ) => Effect.Effect<BeadsProjectStatus, BeadsError>;
+    /**
+     * One call to the project's `bd serve`, started on demand. Refuses to close an
+     * `owner-closes` bead or remove that label; only `setClosed` does that.
+     */
     readonly request: (
       projectId: ProjectId,
       request: BeadsHttpRequest,
@@ -895,10 +929,24 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
     return yield* projectStatus(projectId);
   });
 
-  const request = Effect.fn("BeadsService.request")(function* (
-    projectId: ProjectId,
-    httpRequest: BeadsHttpRequest,
-  ) {
+  /** Agents and the turn judge reach `bd serve` only through here. */
+  const guardedCall = async (target: Serve, httpRequest: BeadsHttpRequest) => {
+    const issueId = ownerOnlyTarget(httpRequest);
+    if (issueId !== null) {
+      const issue = await call(target, {
+        method: "GET",
+        path: `/issues/${encodeURIComponent(issueId)}`,
+      });
+      if (labelsOf(asRecord(issue)).includes(BEADS_OWNER_CLOSES_LABEL)) {
+        throw new BeadsError({
+          message: `${issueId} is labeled ${BEADS_OWNER_CLOSES_LABEL}: only the owner closes it, from T3. Add a note saying what is done and what is still missing instead.`,
+        });
+      }
+    }
+    return call(target, httpRequest);
+  };
+
+  const targetOf = Effect.fn("BeadsService.targetOf")(function* (projectId: ProjectId) {
     const found = yield* findProject(projectId);
     if (Option.isNone(found)) {
       return yield* new BeadsError({ message: "This thread's project is not on this server." });
@@ -911,9 +959,12 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
         message: blockedMessage(resolved.state, resolved.error, project),
       });
     }
-    const target = ensure(resolved.binary, project);
-    return yield* Effect.tryPromise({
-      try: () => call(target, httpRequest),
+    return ensure(resolved.binary, project);
+  });
+
+  const send = (target: Serve, run: () => Promise<unknown>) =>
+    Effect.tryPromise({
+      try: run,
       catch: (cause) =>
         isBeadsError(cause)
           ? cause
@@ -921,6 +972,32 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
               message: `Beads is not running: ${target.error ?? errorMessage(cause)}`,
             }),
     });
+
+  const request = Effect.fn("BeadsService.request")(function* (
+    projectId: ProjectId,
+    httpRequest: BeadsHttpRequest,
+  ) {
+    const target = yield* targetOf(projectId);
+    return yield* send(target, () => guardedCall(target, httpRequest));
+  });
+
+  const setClosed = Effect.fn("BeadsService.setClosed")(function* (
+    projectId: ProjectId,
+    issueId: string,
+    closed: boolean,
+  ) {
+    const target = yield* targetOf(projectId);
+    yield* send(target, () =>
+      call(target, {
+        method: "POST",
+        path: `/issues/${encodeURIComponent(issueId)}${closed ? ":close" : ":reopen"}`,
+        body: {
+          actor: OWNER_ACTOR,
+          reason: closed ? "Closed by the owner" : "Reopened by the owner",
+        },
+      }),
+    );
+    return yield* projectStatus(projectId);
   });
 
   const stopIdle = Effect.sync(() => {
@@ -948,7 +1025,15 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
     }).pipe(Effect.timeout(Duration.seconds(20)), Effect.ignore),
   );
 
-  return BeadsService.of({ status, dolt, projectStatus, initialize, restart, request });
+  return BeadsService.of({
+    status,
+    dolt,
+    projectStatus,
+    initialize,
+    restart,
+    setClosed,
+    request,
+  });
 });
 
 export const layer = Layer.effect(BeadsService, makeBeadsService());

@@ -38,6 +38,10 @@ export interface ThreadBeadsMenuLabels {
   readonly startsLater: string;
   readonly refresh: string;
   readonly settings: string;
+  readonly youClose: string;
+  readonly goToPrompt: string;
+  readonly closeTask: string;
+  readonly reopenTask: string;
 }
 
 function statusLabel(status: string, labels: ThreadBeadsMenuLabels): string {
@@ -68,6 +72,8 @@ export function buildThreadBeadsMenu(input: {
   readonly onRefresh: () => void;
   readonly onSettings: () => void;
   readonly onRestart: () => void;
+  /** Null when this client may not close or reopen tasks. */
+  readonly onSetClosed: ((issue: BeadsThreadIssue) => void) | null;
   readonly flattenSections?: boolean;
 }): AppBarMenu {
   const { status, gitMenu, labels } = input;
@@ -75,16 +81,46 @@ export function buildThreadBeadsMenu(input: {
   const openTasks = running ? status.thread.filter((issue) => issue.status !== "closed") : [];
   const doneTasks = running ? status.thread.filter((issue) => issue.status === "closed") : [];
 
+  /** A task only the owner closes opens a submenu with its prompt and the close or reopen. */
   const taskItem = (issue: BeadsThreadIssue): AppBarMenuItem => {
     const { sourceMessageId } = issue;
+    const closed = issue.status === "closed";
+    const id = `beads-task:${issue.id}`;
+    const openPrompt = () => {
+      if (sourceMessageId !== null) input.onOpenMessage(sourceMessageId);
+    };
+    const subtitle = [
+      statusLabel(issue.status, labels),
+      `P${issue.priority}`,
+      ...(issue.ownerCloses && !closed ? [labels.youClose] : []),
+    ].join(" · ");
+    const { onSetClosed } = input;
+    if (!issue.ownerCloses || onSetClosed === null) {
+      return {
+        id,
+        title: issue.title,
+        subtitle,
+        disabled: sourceMessageId === null,
+        onPress: openPrompt,
+      };
+    }
     return {
-      id: `beads-task:${issue.id}`,
-      title: issue.title,
-      subtitle: `${statusLabel(issue.status, labels)} · P${issue.priority}`,
-      disabled: sourceMessageId === null,
-      onPress: () => {
-        if (sourceMessageId !== null) input.onOpenMessage(sourceMessageId);
-      },
+      id,
+      // A submenu row has no second line, so its state follows the title.
+      title: `${issue.title} · ${subtitle}`,
+      items: [
+        {
+          id: `${id}:prompt`,
+          title: labels.goToPrompt,
+          disabled: sourceMessageId === null,
+          onPress: openPrompt,
+        },
+        {
+          id: `${id}:${closed ? "reopen" : "close"}`,
+          title: closed ? labels.reopenTask : labels.closeTask,
+          onPress: () => onSetClosed(issue),
+        },
+      ],
     };
   };
   const section = (
@@ -189,6 +225,7 @@ export function useThreadBeadsMenu(input: {
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const restart = useAtomCommand(serverEnvironment.beadsRestart);
+  const setClosed = useAtomCommand(serverEnvironment.beadsSetClosed);
   const enabled = config?.settings.beads.enabled === true && projectId !== null && canRead;
   const query = useEnvironmentQuery(
     enabled && projectId !== null
@@ -219,6 +256,10 @@ export function useThreadBeadsMenu(input: {
       startsLater: gt`It starts the next time a thread or agent uses it.`,
       refresh: gt`Refresh`,
       settings: gt`Beads settings`,
+      youClose: gt`You close it`,
+      goToPrompt: gt`Go to its prompt`,
+      closeTask: gt`Close task`,
+      reopenTask: gt`Reopen task`,
     },
     onOpenMessage: (messageId) => {
       if (threadId === null) return;
@@ -234,6 +275,17 @@ export function useThreadBeadsMenu(input: {
       }
       void restart({ environmentId, input: { projectId: status.projectId } }).then(query.refresh);
     },
+    onSetClosed: canOperate
+      ? (issue) =>
+          void setClosed({
+            environmentId,
+            input: {
+              projectId: status.projectId,
+              issueId: issue.id,
+              closed: issue.status !== "closed",
+            },
+          }).then(query.refresh)
+      : null,
     flattenSections: Platform.OS === "android",
   });
 }
