@@ -16,12 +16,11 @@ import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
 
 import {
+  attemptOutcomeIsFinalizing,
   hasFailureRecordSince,
-  isSkippedBuildOutcome,
   killProcessTree,
-  readSkippedBuildReason,
   MainReleaseWatchController,
-  readBuildOutcome,
+  readAttemptOutcome,
   readWatcherState,
   rotateLegacyUtf16Log,
   writeWatcherState,
@@ -227,21 +226,12 @@ const command = Command.make(
                   extraArgs,
                 }),
               onEvent: logEvent,
-              readBuildOutcome: (sha, pid, startedAt) =>
-                readBuildOutcome(stateDir, sha, pid, startedAt),
-              isSkippedBuildOutcome: (sha, pid, startedAt) =>
-                isSkippedBuildOutcome(stateDir, sha, pid, startedAt),
-              readSkippedBuildReason: (sha, pid, startedAt) =>
-                readSkippedBuildReason(stateDir, sha, pid, startedAt),
+              readAttemptOutcome: (sha, pid, attempt) =>
+                readAttemptOutcome(stateDir, sha, pid, attempt),
+              attemptIsFinalizing: (sha, pid) => attemptOutcomeIsFinalizing(stateDir, sha, pid),
               failureRecordSince: (sha, since) => hasFailureRecordSince(stateDir, sha, since),
-              recordBuildOutcome: (sha, pid, code, startedAtMs) =>
-                writeBuildOutcome(
-                  stateDir,
-                  sha,
-                  pid,
-                  code,
-                  startedAtMs === undefined ? undefined : new Date(startedAtMs).toISOString(),
-                ),
+              recordBuildOutcome: (sha, pid, code, attempt) =>
+                writeBuildOutcome(stateDir, sha, pid, code, attempt?.startedAt, attempt?.attemptId),
               externalBuildMatch,
               cancelExternal: async (pid, sha) => {
                 if (externalBuildMatch(pid, sha) !== "ours") return;

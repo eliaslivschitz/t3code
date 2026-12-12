@@ -7,6 +7,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Clock from "effect/Clock";
@@ -131,8 +132,10 @@ const RELEASE_WORKTREE_MARKER = ".t3-release-worktree";
 const RELEASE_WORKTREE_OWNED = ".t3-release-owned";
 const RELEASE_WORKTREE_NAME = /^[0-9a-f]{10}$/;
 const RELEASE_TRASH_NAME = /^\.trash-(\d+)-(\d+)(?:-[0-9a-f]+)?$/;
-const GIT_WORKTREE_TIMEOUT_MS = 120_000;
-const RUNNER_STARTED_AT = new Date().toISOString();
+const GIT_WORKTREE_ADD_TIMEOUT_MS = 300_000;
+const GIT_WORKTREE_REMOVE_TIMEOUT_MS = 300_000;
+const GIT_WORKTREE_QUERY_TIMEOUT_MS = 60_000;
+const RUNNER_STARTED_AT = DateTime.formatIso(DateTime.nowUnsafe());
 const CMAKE_RELATIVE_PATHS = [
   "CMakeLists.txt",
   "android/CMakeLists.txt",
@@ -145,6 +148,18 @@ const INSTALL_ENV = {
   CI: "true",
   COREPACK_ENABLE_DOWNLOAD_PROMPT: "0",
 } as const;
+
+function node24Version(name: string): readonly [number, number, number] {
+  const match = /(\d+)\.(\d+)\.(\d+)/.exec(name);
+  if (!match) return [0, 0, 0];
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+function compareNode24Desc(left: string, right: string): number {
+  const a = node24Version(left);
+  const b = node24Version(right);
+  return b[0] - a[0] || b[1] - a[1] || b[2] - a[2];
+}
 
 function node24CorepackCandidates(nodePath: string, includeEnvironment: boolean): string[] {
   const dir = NodePath.dirname(nodePath);
@@ -164,8 +179,8 @@ function node24CorepackCandidates(nodePath: string, includeEnvironment: boolean)
     } catch {
       continue;
     }
-    for (const name of names) {
-      if (!/^v?24\.\d+\.\d+/.test(name)) continue;
+    const installs = names.filter((name) => /^v?24\.\d+\.\d+/.test(name)).sort(compareNode24Desc);
+    for (const name of installs) {
       candidates.push(NodePath.join(home, name, "node_modules", "corepack", "dist", "corepack.js"));
     }
   }
@@ -179,44 +194,143 @@ export function resolveCorepackEntry(nodePath: string, includeEnvironment = true
   throw new Error(`Could not find corepack.js next to ${nodePath}`);
 }
 
-function commandOnPath(name: string): string | undefined {
-  if (HostProcess.Platform.defaultValue() !== "win32") return undefined;
-  const result = NodeChildProcess.spawnSync("where.exe", [name], {
-    encoding: "utf8",
-    windowsHide: true,
-    timeout: 10_000,
-  });
-  if (result.status !== 0) return undefined;
-  const first = (result.stdout ?? "")
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .find((line) => line.length > 0);
-  return first !== undefined && NodeFS.existsSync(first) ? first : undefined;
+export interface ReleaseSpawn {
+  readonly command: string;
+  readonly args: ReadonlyArray<string>;
+  readonly shell: boolean;
 }
 
 export function corepackCommand(
   platform: string,
   args: ReadonlyArray<string>,
   entryPath?: string,
-): { readonly command: string; readonly args: ReadonlyArray<string> } {
-  if (platform !== "win32") return { command: "corepack", args: [...args] };
-  if (entryPath) return { command: process.execPath, args: [entryPath, ...args] };
-  try {
-    return { command: process.execPath, args: [resolveCorepackEntry(process.execPath), ...args] };
-  } catch {
-    // Node 26 does not ship corepack.js. pnpm or corepack already on PATH still works.
-  }
-  const pnpm = commandOnPath("pnpm.cmd") ?? commandOnPath("pnpm");
-  if (pnpm) {
-    const rest = args[0] === "pnpm" ? args.slice(1) : [...args];
-    return { command: pnpm, args: rest };
-  }
-  const corepack = commandOnPath("corepack.cmd") ?? commandOnPath("corepack");
-  if (corepack) return { command: corepack, args: [...args] };
-  throw new Error(
-    `Could not find corepack.js next to ${process.execPath}, or pnpm/corepack on PATH`,
-  );
+): ReleaseSpawn {
+  if (platform !== "win32") return { command: "corepack", args: [...args], shell: false };
+  if (entryPath) return { command: process.execPath, args: [entryPath, ...args], shell: false };
+  return {
+    command: process.execPath,
+    args: [resolveCorepackEntry(process.execPath), ...args],
+    shell: false,
+  };
 }
+
+export function pnpmPinFromPackageJson(packageJson: string): string | undefined {
+  try {
+    const parsed = JSON.parse(packageJson) as { packageManager?: unknown };
+    if (typeof parsed.packageManager !== "string") return undefined;
+    return /^pnpm@(\d+\.\d+\.\d+)/.exec(parsed.packageManager)?.[1];
+  } catch {
+    return undefined;
+  }
+}
+
+function readPnpmPin(worktreeDir: string): string | undefined {
+  try {
+    return pnpmPinFromPackageJson(
+      NodeFS.readFileSync(NodePath.join(worktreeDir, "package.json"), "utf8"),
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+function runnerAttemptId(): string | undefined {
+  const value = process.env.T3_ANDROID_ATTEMPT_ID?.trim();
+  return value && value.length > 0 ? value : undefined;
+}
+
+function errorText(error: unknown): string {
+  if (typeof error === "object" && error !== null && "message" in error) {
+    const message = error.message;
+    if (typeof message === "string" && message.length > 0) return message;
+  }
+  return String(error);
+}
+
+function corepackEntryOrUndefined(
+  nodePath: string,
+  includeEnvironment: boolean,
+): string | undefined {
+  try {
+    return resolveCorepackEntry(nodePath, includeEnvironment);
+  } catch {
+    // Node 26 does not ship corepack.js. A Windows .cmd on PATH still can.
+    return undefined;
+  }
+}
+
+function commandEnv(env: NodeJS.ProcessEnv | undefined): Record<string, string> {
+  const source = env ?? INSTALL_ENV;
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (typeof value === "string") out[key] = value;
+  }
+  return out;
+}
+
+export function releaseSkipReason(
+  dryRun: boolean,
+  stage: string,
+): "dry-run" | "lock-busy" | undefined {
+  if (stage === "lock-busy") return "lock-busy";
+  if (dryRun) return "dry-run";
+  return undefined;
+}
+
+export const resolveInstallSpawn = Effect.fn("resolveInstallSpawn")(function* (input: {
+  readonly platform: string;
+  readonly args: ReadonlyArray<string>;
+  readonly worktreeDir: string;
+  readonly nodePath?: string;
+  readonly env?: NodeJS.ProcessEnv;
+}) {
+  const nodePath = input.nodePath ?? process.execPath;
+  const entry = corepackEntryOrUndefined(nodePath, nodePath === process.execPath);
+  if (entry !== undefined) {
+    return {
+      command: process.execPath,
+      args: [entry, ...input.args],
+      shell: false,
+    } satisfies ReleaseSpawn;
+  }
+  const spawnOptions = input.env ? { env: input.env, extendEnv: false as const } : {};
+  const corepack = yield* resolveSpawnCommand("corepack", input.args, spawnOptions);
+  if (corepack.shell) return corepack;
+  const pin = readPnpmPin(input.worktreeDir);
+  if (pin === undefined) {
+    return yield* new PipelineError({
+      stage: "install",
+      message: `Could not read the pnpm packageManager pin in ${input.worktreeDir}`,
+    });
+  }
+  const versionSpawn = yield* resolveSpawnCommand("pnpm", ["--version"], spawnOptions);
+  if (!versionSpawn.shell && versionSpawn.command === "pnpm") {
+    return yield* new PipelineError({
+      stage: "install",
+      message: `Could not find corepack.js next to ${nodePath}, or corepack.cmd/pnpm.cmd on PATH`,
+    });
+  }
+  const versionLog = NodePath.join(input.worktreeDir, "logs", "pnpm-version.log");
+  const version = yield* Effect.promise(() =>
+    runLoggedCommand({
+      command: versionSpawn.command,
+      args: [...versionSpawn.args],
+      shell: versionSpawn.shell,
+      logPath: versionLog,
+      timeoutMs: 30_000,
+      env: commandEnv(input.env),
+    }),
+  );
+  const actual = version.stdout.trim();
+  if (actual !== pin) {
+    return yield* new PipelineError({
+      stage: "install",
+      message: `pnpm ${actual} does not match the packageManager pin pnpm@${pin}`,
+    });
+  }
+  const rest = input.args[0] === "pnpm" ? input.args.slice(1) : input.args;
+  return yield* resolveSpawnCommand("pnpm", rest, spawnOptions);
+});
 
 function pathInside(root: string, target: string): boolean {
   const relative = NodePath.relative(NodePath.resolve(root), NodePath.resolve(target));
@@ -312,22 +426,40 @@ function rmReleaseTree(dir: string): void {
   NodeFS.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
 
-function gitWorktreeLog(name: string): string {
-  return NodePath.join(NodeOS.tmpdir(), `t3-android-git-${name}-${process.pid}.log`);
+function gitWorktreeLog(logDir: string, name: string): string {
+  return NodePath.join(logDir, `t3-android-git-${name}-${process.pid}.log`);
 }
 
 async function runGitWorktree(
   repoRoot: string,
   args: ReadonlyArray<string>,
   name: string,
-): Promise<{ readonly code: number | null; readonly timedOut: boolean; readonly stdout: string }> {
+  logDir: string,
+  timeoutMs: number,
+): Promise<{
+  readonly code: number | null;
+  readonly timedOut: boolean;
+  readonly stdout: string;
+  readonly exited: boolean;
+}> {
   return runLoggedCommand({
     command: "git",
     args,
     cwd: repoRoot,
-    logPath: gitWorktreeLog(name),
-    timeoutMs: GIT_WORKTREE_TIMEOUT_MS,
+    logPath: gitWorktreeLog(logDir, name),
+    timeoutMs,
   });
+}
+
+export function worktreeCleanupDecision(input: {
+  readonly renamed: boolean;
+  readonly gitExited: boolean;
+  readonly reusable: boolean;
+}): "renamed" | "removed" | "wait" | "stuck" {
+  if (input.renamed) return "renamed";
+  if (!input.gitExited) return "wait";
+  if (input.reusable) return "removed";
+  return "stuck";
 }
 
 function detachMarkerAndJunctions(worktreeDir: string): void {
@@ -343,25 +475,24 @@ function detachMarkerAndJunctions(worktreeDir: string): void {
   }
 }
 
-async function detachGitWorktree(repoRoot: string, worktreeDir: string): Promise<boolean> {
-  detachMarkerAndJunctions(worktreeDir);
-  const removed = await runGitWorktree(
-    repoRoot,
-    ["worktree", "remove", "--force", "--force", worktreeDir],
-    "remove",
-  );
-  detachMarkerAndJunctions(worktreeDir);
-  const pruned = await runGitWorktree(repoRoot, ["worktree", "prune"], "prune");
-  detachMarkerAndJunctions(worktreeDir);
-  return removed.timedOut || pruned.timedOut;
+function releaseLogDir(worktreeDir: string, logDir?: string): string {
+  return logDir ?? NodePath.join(NodePath.dirname(worktreeDir), "logs");
 }
 
 export async function worktreePathIsReusable(
   repoRoot: string,
   worktreeDir: string,
+  logDir?: string,
 ): Promise<boolean> {
   const exists = NodeFS.existsSync(worktreeDir);
-  const listed = await runGitWorktree(repoRoot, ["worktree", "list", "--porcelain"], "list");
+  const listed = await runGitWorktree(
+    repoRoot,
+    ["worktree", "list", "--porcelain"],
+    "list",
+    releaseLogDir(worktreeDir, logDir),
+    GIT_WORKTREE_QUERY_TIMEOUT_MS,
+  );
+  if (!listed.exited) return false;
   if (listed.timedOut) return false;
   if (listed.code !== 0) return !exists;
   const resolved = NodePath.resolve(worktreeDir).toLowerCase();
@@ -384,32 +515,68 @@ function forgetOwnedFile(worktreeDir: string): void {
 export async function quarantineReleaseWorktree(
   repoRoot: string,
   worktreeDir: string,
+  logDir?: string,
 ): Promise<string | undefined> {
-  const timedOut = await detachGitWorktree(repoRoot, worktreeDir);
-  if (timedOut && !(await worktreePathIsReusable(repoRoot, worktreeDir))) {
-    throw new Error(`git worktree cleanup timed out and ${worktreeDir} is still registered`);
+  const logs = releaseLogDir(worktreeDir, logDir);
+  detachMarkerAndJunctions(worktreeDir);
+  let renamed = false;
+  let trashDir: string | undefined;
+  if (NodeFS.existsSync(worktreeDir)) {
+    trashDir = NodePath.join(
+      NodePath.dirname(worktreeDir),
+      `.trash-${process.pid}-${DateTime.toEpochMillis(DateTime.nowUnsafe())}-${NodeCrypto.randomBytes(4).toString("hex")}`,
+    );
+    try {
+      NodeFS.renameSync(worktreeDir, trashDir);
+      renamed = true;
+      forgetOwnedFile(worktreeDir);
+    } catch {
+      renamed = false;
+      trashDir = undefined;
+    }
   }
-  if (!NodeFS.existsSync(worktreeDir)) {
-    forgetOwnedFile(worktreeDir);
-    return undefined;
-  }
-  const trashDir = NodePath.join(
-    NodePath.dirname(worktreeDir),
-    `.trash-${process.pid}-${Date.now()}-${NodeCrypto.randomBytes(4).toString("hex")}`,
-  );
-  try {
-    NodeFS.renameSync(worktreeDir, trashDir);
-    forgetOwnedFile(worktreeDir);
+  if (renamed) {
+    await runGitWorktree(
+      repoRoot,
+      ["worktree", "prune"],
+      "prune",
+      logs,
+      GIT_WORKTREE_QUERY_TIMEOUT_MS,
+    );
     return trashDir;
-  } catch {
+  }
+  const removed = await runGitWorktree(
+    repoRoot,
+    ["worktree", "remove", "--force", "--force", worktreeDir],
+    "remove",
+    logs,
+    GIT_WORKTREE_REMOVE_TIMEOUT_MS,
+  );
+  const decision = worktreeCleanupDecision({
+    renamed: false,
+    gitExited: removed.exited,
+    reusable: removed.exited ? await worktreePathIsReusable(repoRoot, worktreeDir, logs) : false,
+  });
+  if (decision === "wait") return undefined;
+  if (decision === "stuck") {
+    throw new Error(`git worktree cleanup left ${worktreeDir} registered`);
+  }
+  await runGitWorktree(
+    repoRoot,
+    ["worktree", "prune"],
+    "prune",
+    logs,
+    GIT_WORKTREE_QUERY_TIMEOUT_MS,
+  );
+  if (NodeFS.existsSync(worktreeDir)) {
     try {
       rmReleaseTree(worktreeDir);
     } catch {
       // The path is still occupied. The next run's prune retries it.
     }
-    forgetOwnedFile(worktreeDir);
-    return undefined;
   }
+  forgetOwnedFile(worktreeDir);
+  return undefined;
 }
 
 export async function deleteQuarantinedReleaseWorktree(
@@ -434,7 +601,7 @@ function trashHolderIsLive(name: string): boolean {
   const createdMs = Number(match?.[2]);
   if (!Number.isSafeInteger(pid) || pid <= 0 || !Number.isSafeInteger(createdMs)) return false;
   if (!isProcessAlive(pid)) return false;
-  const createdIso = new Date(createdMs).toISOString();
+  const createdIso = DateTime.formatIso(DateTime.makeUnsafe(createdMs));
   if (lockStampPredatesBoot(createdIso)) return false;
   return !processStartedAfter(pid, createdIso);
 }
@@ -444,6 +611,7 @@ export async function pruneOtherReleaseWorktrees(
   worktreeRoot: string,
   keepDir: string,
   logPath: string,
+  pendingTrash: string[] = [],
 ): Promise<void> {
   let names: string[];
   try {
@@ -484,7 +652,8 @@ export async function pruneOtherReleaseWorktrees(
       NodeFS.existsSync(NodePath.join(full, RELEASE_WORKTREE_OWNED)) ||
       NodeFS.existsSync(releaseOwnedPath(full));
     if (!owned) continue;
-    await removeReleaseWorktree(repoRoot, full);
+    const trash = await quarantineReleaseWorktree(repoRoot, full, NodePath.dirname(logPath));
+    if (trash !== undefined) pendingTrash.push(trash);
     if (!NodeFS.existsSync(full)) removed.push(full);
   }
   if (removed.length === 0) return;
@@ -504,7 +673,7 @@ function pruneOldFiles(dir: string): void {
   } catch {
     return;
   }
-  const cutoff = Date.now() - 14 * 24 * 60 * 60 * 1000;
+  const cutoff = DateTime.toEpochMillis(DateTime.nowUnsafe()) - 14 * 24 * 60 * 60 * 1000;
   for (const name of names) {
     const full = NodePath.join(dir, name);
     try {
@@ -625,16 +794,20 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
   const stamp = yield* Clock.currentTimeMillis;
   const failuresDir = path.join(options.stateDir, "failures");
   yield* fs.makeDirectory(failuresDir, { recursive: true });
+  const kind = options.terminal === false ? "advisory" : "terminal";
   const recordPath = path.join(
     failuresDir,
-    `${options.payload.sourceSha.slice(0, 12)}-${stamp}.json`,
+    `${options.payload.sourceSha.slice(0, 12)}-${stamp}-${kind}-${NodeCrypto.randomBytes(4).toString("hex")}.json`,
   );
   const record = {
     ...options.payload,
     recordedAt: now,
     ...(options.terminal === false ? { terminal: false } : {}),
   };
-  yield* fs.writeFileString(recordPath, `${yield* encodeJson(record)}\n`);
+  const body = `${yield* encodeJson(record)}\n`;
+  const tempPath = `${recordPath}.tmp`;
+  yield* fs.writeFileString(tempPath, body);
+  yield* fs.rename(tempPath, recordPath);
 
   const alertText = ownerAlertText(options.payload, recordPath);
   const notify = options.notify ?? "owner";
@@ -690,7 +863,7 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
       catch: (error) =>
         new PipelineError({
           stage: "escalation",
-          message: `Webhook POST failed: ${error instanceof Error ? error.message : String(error)}`,
+          message: `Webhook POST failed: ${errorText(error)}`,
         }),
     }).pipe(Effect.option);
     if (Option.isSome(response) && response.value.ok) {
@@ -747,12 +920,15 @@ export function runLoggedCommand(input: {
   readonly env?: Record<string, string>;
   readonly logPath: string;
   readonly timeoutMs: number;
+  readonly shell?: boolean;
 }): Promise<{
   readonly code: number | null;
   readonly signal: NodeJS.Signals | null;
   readonly stdout: string;
   readonly logTail: string;
   readonly timedOut: boolean;
+  readonly pid: number | undefined;
+  readonly exited: boolean;
 }> {
   NodeFS.mkdirSync(NodePath.dirname(input.logPath), { recursive: true });
   return new Promise((resolve) => {
@@ -763,9 +939,10 @@ export function runLoggedCommand(input: {
         env: { ...process.env, ...input.env },
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
+        shell: input.shell === true,
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = errorText(error);
       try {
         NodeFS.appendFileSync(input.logPath, message);
       } catch {
@@ -777,6 +954,8 @@ export function runLoggedCommand(input: {
         stdout: "",
         logTail: message.slice(-MAX_LOG_TAIL_CHARS),
         timedOut: false,
+        pid: undefined,
+        exited: true,
       });
       return;
     }
@@ -817,12 +996,15 @@ export function runLoggedCommand(input: {
       takeStdout(Buffer.alloc(0), true);
       releasePipes();
       setImmediate(() => {
+        const pid = child.pid;
         resolve({
           code,
           signal,
           stdout,
           logTail: readLogTail(input.logPath, stdout),
           timedOut,
+          pid,
+          exited: pid === undefined || !isProcessAlive(pid),
         });
       });
     };
@@ -832,7 +1014,7 @@ export function runLoggedCommand(input: {
       killTimer = setTimeout(() => finish(null, null), 15_000);
     }, input.timeoutMs);
     child.on("error", (error) => {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = errorText(error);
       try {
         NodeFS.appendFileSync(input.logPath, message);
       } catch {
@@ -862,6 +1044,7 @@ const runCommandCapture = Effect.fn("runCommandCapture")(function* (
     readonly env?: Record<string, string>;
     readonly logPath?: string;
     readonly timeoutMs?: number;
+    readonly shell?: boolean;
   },
 ) {
   const logPath = options?.logPath ?? NodePath.join(NodeOS.tmpdir(), `t3-android-${stage}.log`);
@@ -873,6 +1056,7 @@ const runCommandCapture = Effect.fn("runCommandCapture")(function* (
         args,
         ...(options?.cwd ? { cwd: options.cwd } : {}),
         ...(options?.env ? { env: options.env } : {}),
+        ...(options?.shell ? { shell: true } : {}),
         logPath,
         timeoutMs,
       }),
@@ -880,9 +1064,7 @@ const runCommandCapture = Effect.fn("runCommandCapture")(function* (
       new PipelineError({
         stage,
         message: `${command} failed to start`,
-        logTail: (error instanceof Error ? error.message : String(error)).slice(
-          -MAX_LOG_TAIL_CHARS,
-        ),
+        logTail: errorText(error).slice(-MAX_LOG_TAIL_CHARS),
       }),
   });
   if (result.timedOut || result.code !== 0) {
@@ -934,7 +1116,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
     path.join(options.stateDir, "logs", `${shortSha}-${stage.replace(/[^a-z0-9]+/gi, "_")}.log`);
   yield* fs.makeDirectory(options.worktreeRoot, { recursive: true });
   let createdWorktree = false;
-  let trashDir: string | undefined;
+  const pendingTrash: string[] = [];
   return yield* withFileLock(
     path.join(options.stateDir, "run.lock"),
     Effect.gen(function* () {
@@ -948,6 +1130,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
               options.worktreeRoot,
               worktreeDir,
               stageLog("prune"),
+              pendingTrash,
             );
           }
         } catch {
@@ -956,11 +1139,18 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
       });
 
       yield* Effect.tryPromise({
-        try: () => removeReleaseWorktree(options.repoRoot, worktreeDir),
+        try: async () => {
+          const stale = await quarantineReleaseWorktree(
+            options.repoRoot,
+            worktreeDir,
+            path.join(options.stateDir, "logs"),
+          );
+          if (stale !== undefined) pendingTrash.push(stale);
+        },
         catch: (error) =>
           new PipelineError({
             stage: "worktree",
-            message: error instanceof Error ? error.message : String(error),
+            message: errorText(error),
           }),
       });
       createdWorktree = true;
@@ -969,9 +1159,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
         catch: (error) =>
           new PipelineError({
             stage: "worktree",
-            message: `Could not mark the build worktree owned: ${
-              error instanceof Error ? error.message : String(error)
-            }`,
+            message: `Could not mark the build worktree owned: ${errorText(error)}`,
           }),
       });
       yield* runCommandCapture(
@@ -981,7 +1169,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
         {
           cwd: options.repoRoot,
           logPath: stageLog("worktree"),
-          timeoutMs: GIT_WORKTREE_TIMEOUT_MS,
+          timeoutMs: GIT_WORKTREE_ADD_TIMEOUT_MS,
         },
       );
       const installArgs = [
@@ -1007,18 +1195,16 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
         }
       };
       const runInstall = Effect.fn("runInstall")(function* (flags: ReadonlyArray<string>) {
-        const spawn = yield* Effect.try({
-          try: () => corepackCommand(platform, [...installArgs, ...flags]),
-          catch: (error) =>
-            new PipelineError({
-              stage: "install",
-              message: error instanceof Error ? error.message : String(error),
-            }),
+        const spawn = yield* resolveInstallSpawn({
+          platform,
+          args: [...installArgs, ...flags],
+          worktreeDir,
         });
         return yield* runCommandCapture("install", spawn.command, spawn.args, {
           cwd: worktreeDir,
           logPath: installLog,
           env: INSTALL_ENV,
+          shell: spawn.shell,
         });
       });
       noteInstall("--offline");
@@ -1032,7 +1218,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
         catch: (error) =>
           new PipelineError({
             stage: "native-deps",
-            message: error instanceof Error ? error.message : String(error),
+            message: errorText(error),
           }),
       });
       yield* Effect.try({
@@ -1044,9 +1230,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
         catch: (error) =>
           new PipelineError({
             stage: "worktree",
-            message: `Could not mark the build worktree ready: ${
-              error instanceof Error ? error.message : String(error)
-            }`,
+            message: `Could not mark the build worktree ready: ${errorText(error)}`,
           }),
       });
 
@@ -1082,7 +1266,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
             (error) =>
               new PipelineError({
                 stage: "planner",
-                message: `Invalid planner JSON output: ${error instanceof Error ? error.message : String(error)}`,
+                message: `Invalid planner JSON output: ${errorText(error)}`,
                 logTail: plannerStdout.slice(-MAX_LOG_TAIL_CHARS),
               }),
           ),
@@ -1143,7 +1327,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
                 (error) =>
                   new PipelineError({
                     stage: `pack-ota:${job.variant}`,
-                    message: `Invalid pack-plus-update JSON: ${error instanceof Error ? error.message : String(error)}`,
+                    message: `Invalid pack-plus-update JSON: ${errorText(error)}`,
                     logTail: packStdout.slice(-MAX_LOG_TAIL_CHARS),
                   }),
               ),
@@ -1301,6 +1485,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
       return yield* executeInWorktree.pipe(
         Effect.tap(() =>
           Effect.sync(() => {
+            const attemptId = runnerAttemptId();
             if (options.dryRun) {
               writeSkippedBuildOutcome(
                 options.stateDir,
@@ -1308,6 +1493,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
                 process.pid,
                 "dry-run",
                 RUNNER_STARTED_AT,
+                attemptId,
               );
               return;
             }
@@ -1317,6 +1503,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
               process.pid,
               0,
               RUNNER_STARTED_AT,
+              attemptId,
             );
           }),
         ),
@@ -1326,9 +1513,14 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
         Effect.promise(async () => {
           if (!createdWorktree || options.keepWorktree) return;
           try {
-            trashDir = await quarantineReleaseWorktree(options.repoRoot, worktreeDir);
+            const trashed = await quarantineReleaseWorktree(
+              options.repoRoot,
+              worktreeDir,
+              path.join(options.stateDir, "logs"),
+            );
+            if (trashed !== undefined) pendingTrash.push(trashed);
           } catch {
-            trashDir = undefined;
+            // A stuck registration is retried on the next run. It must not replace the build error.
           }
         }),
       ),
@@ -1341,8 +1533,9 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
     }),
     Effect.ensuring(
       Effect.promise(async () => {
-        if (trashDir === undefined) return;
-        await deleteQuarantinedReleaseWorktree(trashDir, worktreeDir);
+        for (const trashed of pendingTrash) {
+          await deleteQuarantinedReleaseWorktree(trashed, worktreeDir);
+        }
       }),
     ),
   );
@@ -1414,6 +1607,7 @@ const command = Command.make(
       while (true) {
         const outcome = yield* Effect.result(runPipeline(pipelineOptions));
         if (outcome._tag === "Success") {
+          const attemptId = runnerAttemptId();
           if (dryRun) {
             writeSkippedBuildOutcome(
               stateDir,
@@ -1421,8 +1615,10 @@ const command = Command.make(
               process.pid,
               "dry-run",
               RUNNER_STARTED_AT,
+              attemptId,
             );
-          } else writeBuildOutcome(stateDir, sourceSha, process.pid, 0, RUNNER_STARTED_AT);
+          } else
+            writeBuildOutcome(stateDir, sourceSha, process.pid, 0, RUNNER_STARTED_AT, attemptId);
           yield* Console.log(yield* encodeJson(outcome.success));
           return;
         }
@@ -1439,15 +1635,17 @@ const command = Command.make(
           : {
               sourceSha,
               stage: "unexpected",
-              message: error instanceof Error ? error.message : String(error),
+              message: errorText(error),
             };
-        if (dryRun || payload.stage === "lock-busy") {
+        const skipReason = releaseSkipReason(dryRun, payload.stage);
+        if (skipReason !== undefined) {
           writeSkippedBuildOutcome(
             stateDir,
             sourceSha,
             process.pid,
-            dryRun ? "dry-run" : "lock-busy",
+            skipReason,
             RUNNER_STARTED_AT,
+            runnerAttemptId(),
           );
           yield* Console.error(yield* encodeJson({ status: "not-escalated", attempt, ...payload }));
           return yield* error;
@@ -1461,7 +1659,14 @@ const command = Command.make(
           yield* Console.error(yield* encodeJson({ status: "retrying", attempt, ...payload }));
           continue;
         }
-        writeBuildOutcome(stateDir, sourceSha, process.pid, 1, RUNNER_STARTED_AT);
+        writeBuildOutcome(
+          stateDir,
+          sourceSha,
+          process.pid,
+          1,
+          RUNNER_STARTED_AT,
+          runnerAttemptId(),
+        );
 
         const escalation = noEscalate
           ? { escalated: false, channel: "disabled" as const }

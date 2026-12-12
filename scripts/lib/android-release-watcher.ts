@@ -1,3 +1,5 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Each watcher launch gets its own attempt id.
+import * as NodeCrypto from "node:crypto";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Spawning and killing exact captured child PID trees requires node:child_process.
 import * as NodeChildProcess from "node:child_process";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- The build child writes to its own log file so it does not inherit the watcher's pipe.
@@ -20,11 +22,34 @@ import {
   processStartedAfter,
 } from "./android-version-allocator.ts";
 
+function isoNow(): string {
+  return DateTime.formatIso(DateTime.nowUnsafe());
+}
+
+function isoFromEpoch(ms: number): string {
+  return DateTime.formatIso(DateTime.makeUnsafe(ms));
+}
+
 export interface RunningBuildHandle {
   readonly sha: string;
   readonly pid: number | undefined;
+  readonly attemptId?: string;
+  readonly legacy?: boolean;
   readonly done: Promise<{ readonly code: number | null; readonly signal: NodeJS.Signals | null }>;
   readonly cancel: () => Promise<void>;
+}
+
+/** A build the current watcher started has an attemptId. A pre-upgrade adopt is legacy. */
+export interface AttemptMatch {
+  readonly attemptId?: string;
+  readonly legacy?: boolean;
+  readonly startedAt?: string;
+}
+
+export interface AttemptOutcome {
+  readonly skipped: boolean;
+  readonly reason: string | undefined;
+  readonly exitCode: number | undefined;
 }
 
 export type ExternalBuildMatch = "ours" | "other" | "unknown";
@@ -33,27 +58,29 @@ export interface WatcherRunner {
   readonly resolveMainSha: () => Promise<string>;
   readonly startBuild: (sha: string) => RunningBuildHandle;
   readonly onEvent?: (event: WatcherEvent) => void;
+  readonly readAttemptOutcome?: (
+    sha: string,
+    pid: number,
+    attempt: AttemptMatch,
+  ) => AttemptOutcome | undefined;
+  readonly attemptIsFinalizing?: (sha: string, pid: number) => boolean;
   readonly readBuildOutcome?: (
     sha: string,
     pid: number,
-    attemptStartedAtMs?: number,
+    attempt?: AttemptMatch,
   ) => number | undefined;
-  readonly isSkippedBuildOutcome?: (
-    sha: string,
-    pid: number,
-    attemptStartedAtMs?: number,
-  ) => boolean;
+  readonly isSkippedBuildOutcome?: (sha: string, pid: number, attempt?: AttemptMatch) => boolean;
   readonly readSkippedBuildReason?: (
     sha: string,
     pid: number,
-    attemptStartedAtMs?: number,
+    attempt?: AttemptMatch,
   ) => "dry-run" | "lock-busy" | undefined;
   readonly failureRecordSince?: (sha: string, sinceMs: number) => boolean;
   readonly recordBuildOutcome?: (
     sha: string,
     pid: number,
     exitCode: number,
-    startedAtMs?: number,
+    attempt?: AttemptMatch,
   ) => void;
   readonly externalBuildMatch?: (pid: number, sha: string) => ExternalBuildMatch;
   readonly cancelExternal?: (pid: number, sha: string) => Promise<void>;
@@ -84,6 +111,7 @@ const WatcherStateSchema = Schema.Struct({
   activeBuildPid: Schema.optional(Schema.Int),
   activeBuildSha: Schema.optional(Schema.String),
   activeBuildStartedAt: Schema.optional(Schema.Int),
+  activeBuildAttemptId: Schema.optional(Schema.String),
   updatedAt: Schema.NonEmptyString,
 });
 type WatcherState = typeof WatcherStateSchema.Type;
@@ -103,6 +131,7 @@ export interface WatcherRestartState {
   readonly activeBuildPid?: number | undefined;
   readonly activeBuildSha?: string | undefined;
   readonly activeBuildStartedAt?: number | undefined;
+  readonly activeBuildAttemptId?: string | undefined;
 }
 
 export function initialAttemptedShaForRestart(
@@ -131,6 +160,7 @@ function watcherSnapshotKey(state: Omit<WatcherState, "version" | "updatedAt">):
     state.activeBuildSha ?? "",
     state.activeBuildPid === undefined ? "" : String(state.activeBuildPid),
     state.activeBuildStartedAt === undefined ? "" : String(state.activeBuildStartedAt),
+    state.activeBuildAttemptId ?? "",
   ].join("\0");
 }
 
@@ -160,6 +190,7 @@ export function writeBuildOutcome(
   pid: number,
   exitCode: number,
   startedAt?: string,
+  attemptId?: string,
 ): void {
   try {
     const dir = NodePath.join(stateDir, "builds");
@@ -168,9 +199,10 @@ export function writeBuildOutcome(
     const body = `${JSON.stringify({
       sha,
       pid,
+      ...(attemptId ? { attemptId } : {}),
       exitCode,
-      startedAt: startedAt ?? new Date().toISOString(),
-      finishedAt: new Date().toISOString(),
+      startedAt: startedAt ?? isoNow(),
+      finishedAt: isoNow(),
     })}\n`;
     const temp = `${target}.${process.pid}.tmp`;
     try {
@@ -200,6 +232,7 @@ function readOutcomeFile(
       readonly skipped?: unknown;
       readonly reason?: unknown;
       readonly startedAt?: unknown;
+      readonly attemptId?: unknown;
     }
   | undefined {
   try {
@@ -210,6 +243,7 @@ function readOutcomeFile(
       skipped?: unknown;
       reason?: unknown;
       startedAt?: unknown;
+      attemptId?: unknown;
     };
   } catch {
     return undefined;
@@ -217,58 +251,83 @@ function readOutcomeFile(
 }
 
 function outcomeBelongsToAttempt(
-  parsed: { readonly sha?: unknown; readonly pid?: unknown; readonly startedAt?: unknown },
+  parsed: {
+    readonly sha?: unknown;
+    readonly pid?: unknown;
+    readonly attemptId?: unknown;
+  },
   sha: string,
   pid: number,
-  attemptStartedAtMs: number | undefined,
+  attempt: AttemptMatch | undefined,
 ): boolean {
+  if (typeof parsed.attemptId === "string" && parsed.attemptId.length > 0) {
+    return attempt?.attemptId === parsed.attemptId;
+  }
+  if (attempt?.legacy !== true) return false;
   if (parsed.sha !== undefined && parsed.sha !== sha) return false;
   if (parsed.pid !== undefined && parsed.pid !== pid) return false;
-  if (attemptStartedAtMs === undefined) return true;
-  if (typeof parsed.startedAt !== "string") return false;
-  const started = Date.parse(parsed.startedAt);
-  if (Number.isNaN(started) || started + 10_000 < attemptStartedAtMs) return false;
-  return !processStartedAfter(pid, parsed.startedAt);
+  return true;
 }
 
-function readMatchingOutcome(
+function readMatchingOutcome(stateDir: string, sha: string, pid: number, attempt?: AttemptMatch) {
+  const parsed = readOutcomeFile(stateDir, sha, pid);
+  if (!parsed || !outcomeBelongsToAttempt(parsed, sha, pid, attempt)) return undefined;
+  return parsed;
+}
+
+export function readAttemptOutcome(
   stateDir: string,
   sha: string,
   pid: number,
-  attemptStartedAtMs?: number,
-) {
-  const parsed = readOutcomeFile(stateDir, sha, pid);
-  if (!parsed || !outcomeBelongsToAttempt(parsed, sha, pid, attemptStartedAtMs)) return undefined;
-  return parsed;
+  attempt?: AttemptMatch,
+): AttemptOutcome | undefined {
+  const parsed = readMatchingOutcome(stateDir, sha, pid, attempt);
+  if (!parsed) return undefined;
+  return {
+    skipped: parsed.skipped === true,
+    reason: typeof parsed.reason === "string" ? parsed.reason : undefined,
+    exitCode: typeof parsed.exitCode === "number" ? parsed.exitCode : undefined,
+  };
+}
+
+export function attemptOutcomeIsFinalizing(stateDir: string, sha: string, pid: number): boolean {
+  const prefix = `${sha}-${pid}.`;
+  try {
+    return NodeFS.readdirSync(NodePath.join(stateDir, "builds")).some(
+      (name) => name.startsWith(prefix) && name.endsWith(".tmp"),
+    );
+  } catch {
+    return false;
+  }
 }
 
 export function readBuildOutcome(
   stateDir: string,
   sha: string,
   pid: number,
-  attemptStartedAtMs?: number,
+  attempt?: AttemptMatch,
 ): number | undefined {
-  const parsed = readMatchingOutcome(stateDir, sha, pid, attemptStartedAtMs);
-  if (!parsed || parsed.skipped === true) return undefined;
-  return typeof parsed.exitCode === "number" ? parsed.exitCode : undefined;
+  const parsed = readAttemptOutcome(stateDir, sha, pid, attempt);
+  if (!parsed || parsed.skipped) return undefined;
+  return parsed.exitCode;
 }
 
 export function isSkippedBuildOutcome(
   stateDir: string,
   sha: string,
   pid: number,
-  attemptStartedAtMs?: number,
+  attempt?: AttemptMatch,
 ): boolean {
-  return readMatchingOutcome(stateDir, sha, pid, attemptStartedAtMs)?.skipped === true;
+  return readAttemptOutcome(stateDir, sha, pid, attempt)?.skipped === true;
 }
 
 export function readSkippedBuildReason(
   stateDir: string,
   sha: string,
   pid: number,
-  attemptStartedAtMs?: number,
+  attempt?: AttemptMatch,
 ): "dry-run" | "lock-busy" | undefined {
-  const reason = readMatchingOutcome(stateDir, sha, pid, attemptStartedAtMs)?.reason;
+  const reason = readAttemptOutcome(stateDir, sha, pid, attempt)?.reason;
   if (reason === "dry-run" || reason === "lock-busy") return reason;
   return undefined;
 }
@@ -287,6 +346,7 @@ export function writeSkippedBuildOutcome(
   pid: number,
   reason: "dry-run" | "lock-busy",
   startedAt?: string,
+  attemptId?: string,
 ): void {
   try {
     const dir = NodePath.join(stateDir, "builds");
@@ -294,17 +354,18 @@ export function writeSkippedBuildOutcome(
     const target = buildOutcomePath(stateDir, sha, pid);
     // Main's watcher reads exitCode and ignores skipped. 0 would mark the SHA
     // built, so a dry-run records 1 and that watcher parks it. A lock-busy
-    // records no exitCode, so that watcher retries the non-zero process exit.
-    // Three interrupts still park it: restart the watcher with the merge.
+    // record has no exitCode, so that watcher retries the non-zero process exit.
+    // Three interrupts still park it. Stop the old watcher before merging.
     const body = `${JSON.stringify({
       sha,
       pid,
+      ...(attemptId ? { attemptId } : {}),
       protocol: 2,
       skipped: true,
       reason,
       ...(reason === "dry-run" ? { exitCode: 1 } : {}),
-      startedAt: startedAt ?? new Date().toISOString(),
-      finishedAt: new Date().toISOString(),
+      startedAt: startedAt ?? isoNow(),
+      finishedAt: isoNow(),
     })}\n`;
     const temp = `${target}.${process.pid}.tmp`;
     try {
@@ -407,7 +468,9 @@ export function spawnReleaseBuildProcess(options: {
   readonly stateDir: string;
   readonly worktreeRoot?: string;
   readonly extraArgs?: ReadonlyArray<string>;
+  readonly attemptId?: string;
 }): RunningBuildHandle {
+  const attemptId = options.attemptId ?? NodeCrypto.randomUUID();
   const scriptPath = `${options.repoRoot}/scripts/run-personal-android-release.ts`;
   const args = [
     scriptPath,
@@ -434,6 +497,7 @@ export function spawnReleaseBuildProcess(options: {
   try {
     child = NodeChildProcess.spawn(process.execPath, args, {
       cwd: options.repoRoot,
+      env: { ...process.env, T3_ANDROID_ATTEMPT_ID: attemptId },
       stdio,
       detached: true,
       windowsHide: true,
@@ -442,6 +506,7 @@ export function spawnReleaseBuildProcess(options: {
     if (logFd !== undefined) NodeFS.closeSync(logFd);
     return {
       sha: options.sha,
+      attemptId,
       pid: undefined,
       done: Promise.resolve({ code: 1, signal: null }),
       cancel: async () => undefined,
@@ -467,7 +532,7 @@ export function spawnReleaseBuildProcess(options: {
     await killProcessTree(child.pid);
     await done;
   };
-  return { sha: options.sha, pid: child.pid, done, cancel };
+  return { sha: options.sha, attemptId, pid: child.pid, done, cancel };
 }
 
 export interface WatchControllerOptions {
@@ -480,6 +545,8 @@ export interface WatchControllerOptions {
     readonly sha: string;
     readonly pid: number;
     readonly startedAt?: number;
+    readonly attemptId?: string;
+    readonly legacy?: boolean;
   };
   readonly initialInterruptedCount?: number;
   readonly initialRetriesExhausted?: boolean;
@@ -495,6 +562,7 @@ export function adoptedBuildFromState(
     sha: state.activeBuildSha,
     pid: state.activeBuildPid,
     startedAt: state.activeBuildStartedAt ?? Date.now(),
+    ...(state.activeBuildAttemptId ? { attemptId: state.activeBuildAttemptId } : { legacy: true }),
   };
 }
 
@@ -533,6 +601,8 @@ export class MainReleaseWatchController {
     readonly sha: string;
     readonly pid: number;
     readonly startedAt?: number;
+    readonly attemptId?: string;
+    readonly legacy?: boolean;
   } | null = null;
   private active: {
     readonly handle: RunningBuildHandle;
@@ -591,6 +661,12 @@ export class MainReleaseWatchController {
             ...(this.buildStartedAt !== undefined
               ? { activeBuildStartedAt: this.buildStartedAt }
               : {}),
+            ...((this.active?.handle.attemptId ?? this.externalBuild?.attemptId)
+              ? {
+                  activeBuildAttemptId:
+                    this.active?.handle.attemptId ?? this.externalBuild?.attemptId,
+                }
+              : {}),
           }
         : {}),
     };
@@ -643,14 +719,78 @@ export class MainReleaseWatchController {
     }
   }
 
-  private noteSkipped(sha: string, reason: "dry-run" | "lock-busy" | undefined): void {
+  private attemptFor(handle: {
+    readonly attemptId?: string | undefined;
+    readonly legacy?: boolean | undefined;
+    readonly startedAt?: number | undefined;
+  }): AttemptMatch {
+    return {
+      ...(handle.attemptId ? { attemptId: handle.attemptId } : {}),
+      ...(handle.legacy ? { legacy: true } : {}),
+      ...(handle.startedAt !== undefined
+        ? { startedAt: isoFromEpoch(handle.startedAt) }
+        : this.buildStartedAt !== undefined
+          ? { startedAt: isoFromEpoch(this.buildStartedAt) }
+          : {}),
+    };
+  }
+
+  private readDecision(
+    sha: string,
+    pid: number,
+    attempt: AttemptMatch,
+  ): AttemptOutcome | undefined {
+    if (this.runner.readAttemptOutcome) return this.runner.readAttemptOutcome(sha, pid, attempt);
+    const skipped = this.runner.isSkippedBuildOutcome?.(sha, pid, attempt) === true;
+    const reason = this.runner.readSkippedBuildReason?.(sha, pid, attempt);
+    const exitCode = this.runner.readBuildOutcome?.(sha, pid, attempt);
+    if (!skipped && reason === undefined && exitCode === undefined) return undefined;
+    return { skipped, reason, exitCode };
+  }
+
+  private async publishedBeforeCancel(
+    sha: string,
+    pid: number,
+    attempt: AttemptMatch,
+  ): Promise<AttemptOutcome | undefined> {
+    const ready = (outcome: AttemptOutcome | undefined) =>
+      outcome !== undefined && (outcome.skipped || typeof outcome.exitCode === "number");
+    const first = this.readDecision(sha, pid, attempt);
+    if (ready(first)) return first;
+    if (this.runner.attemptIsFinalizing?.(sha, pid) === true) {
+      for (let wait = 0; wait < 20; wait += 1) {
+        // @effect-diagnostics-next-line globalTimers:off -- The runner is renaming its outcome file. One second is enough to read it.
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        const next = this.readDecision(sha, pid, attempt);
+        if (ready(next)) return next;
+      }
+    }
+    const again = this.readDecision(sha, pid, attempt);
+    return ready(again) ? again : undefined;
+  }
+
+  private settleFromPublished(sha: string, published: AttemptOutcome): void {
+    if (published.skipped) {
+      this.noteSkipped(sha, published.reason);
+      return;
+    }
+    if (published.exitCode === 0) this.noteSuccess(sha);
+    else if (typeof published.exitCode === "number") this.noteFailure(sha, published.exitCode);
+  }
+
+  private noteSkipped(sha: string, reason: string | undefined): void {
     if (reason === "dry-run" && this.options.dryRun === true) {
       this.lastDryRunSha = sha;
       this.resetLockSkips();
       return;
     }
+    if (reason === "dry-run") {
+      this.resetLockSkips();
+      return;
+    }
     if (reason !== "lock-busy") {
       this.resetLockSkips();
+      this.noteInterrupted(sha, null);
       return;
     }
     if (this.lockSkipSha !== sha) {
@@ -669,32 +809,32 @@ export class MainReleaseWatchController {
     pid: number | undefined,
     code: number | null,
     signal: NodeJS.Signals | null,
+    attempt: AttemptMatch,
     sinceMs: number | undefined,
   ): void {
-    if (pid !== undefined && this.runner.isSkippedBuildOutcome?.(sha, pid, sinceMs) === true) {
-      this.noteSkipped(sha, this.runner.readSkippedBuildReason?.(sha, pid, sinceMs));
+    const decision = pid !== undefined ? this.readDecision(sha, pid, attempt) : undefined;
+    if (decision?.skipped) {
+      this.noteSkipped(sha, decision.reason);
       return;
     }
-    const recorded =
-      pid !== undefined ? this.runner.readBuildOutcome?.(sha, pid, sinceMs) : undefined;
-    if (typeof recorded === "number" && recorded !== 0) {
-      this.noteFailure(sha, recorded);
-      return;
-    }
-    if (recorded === 0) {
+    if (decision?.exitCode === 0) {
       this.noteSuccess(sha);
+      return;
+    }
+    if (typeof decision?.exitCode === "number") {
+      this.noteFailure(sha, decision.exitCode);
       return;
     }
     const hasFailureRecord =
       this.runner.failureRecordSince?.(sha, sinceMs ?? Number.POSITIVE_INFINITY) ?? false;
     const kind = classifyBuildExit({
-      code: recorded === 0 ? 0 : code,
+      code,
       signal,
       hasFailureRecord,
     });
     if (kind === "success") {
       this.noteSuccess(sha);
-      if (pid !== undefined) this.runner.recordBuildOutcome?.(sha, pid, 0, sinceMs);
+      if (pid !== undefined) this.runner.recordBuildOutcome?.(sha, pid, 0, attempt);
       return;
     }
     if (kind === "failed") {
@@ -734,16 +874,15 @@ export class MainReleaseWatchController {
 
     if (this.externalBuild) {
       const held = this.externalBuild;
-      if (this.runner.isSkippedBuildOutcome?.(held.sha, held.pid, held.startedAt) === true) {
+      const heldAttempt = this.attemptFor(held);
+      const heldOutcome = this.readDecision(held.sha, held.pid, heldAttempt);
+      if (heldOutcome?.skipped === true) {
         this.externalBuild = null;
         this.externalConfirmed = false;
         this.externalUnknownLogged = false;
-        this.noteSkipped(
-          held.sha,
-          this.runner.readSkippedBuildReason?.(held.sha, held.pid, held.startedAt),
-        );
+        this.noteSkipped(held.sha, heldOutcome.reason);
       } else {
-        const outcome = this.runner.readBuildOutcome?.(held.sha, held.pid, held.startedAt);
+        const outcome = heldOutcome?.exitCode;
         const failed =
           this.runner.failureRecordSince?.(held.sha, held.startedAt ?? Number.POSITIVE_INFINITY) ??
           false;
@@ -753,14 +892,14 @@ export class MainReleaseWatchController {
           this.externalUnknownLogged = false;
           if (outcome === 0) this.noteSuccess(held.sha);
           else if (typeof outcome === "number" || failed) this.noteFailure(held.sha, outcome ?? 1);
-          else this.settleObservedExit(held.sha, held.pid, null, null, held.startedAt);
+          else this.settleObservedExit(held.sha, held.pid, null, null, heldAttempt, held.startedAt);
         };
         if (outcome === 0 || (typeof outcome === "number" && outcome !== 0) || failed) {
           settleHeld();
         } else {
           const alive = isProcessAlive(held.pid);
           const startedIso =
-            held.startedAt !== undefined ? new Date(held.startedAt).toISOString() : undefined;
+            held.startedAt !== undefined ? isoFromEpoch(held.startedAt) : undefined;
           const reused = alive && processStartedAfter(held.pid, startedIso);
           const predatesBoot = startedIso !== undefined && lockStampPredatesBoot(startedIso);
           const expired =
@@ -775,14 +914,19 @@ export class MainReleaseWatchController {
             if (match === "ours" && !reused) {
               this.externalConfirmed = true;
               if (mainSha === held.sha) return { mainSha, action: "running" };
+              const published = await this.publishedBeforeCancel(held.sha, held.pid, heldAttempt);
               this.externalBuild = null;
               this.externalConfirmed = false;
-              await this.runner.cancelExternal?.(held.pid, held.sha);
-              this.runner.onEvent?.({
-                type: "build_cancelled",
-                cancelledSha: held.sha,
-                nextSha: mainSha,
-              });
+              if (published) {
+                this.settleFromPublished(held.sha, published);
+              } else {
+                this.runner.onEvent?.({
+                  type: "build_cancelled",
+                  cancelledSha: held.sha,
+                  nextSha: mainSha,
+                });
+                await this.runner.cancelExternal?.(held.pid, held.sha);
+              }
               this.pendingSha = mainSha;
               this.pendingSinceMs = nowMs;
               return { mainSha, action: "cancelled_and_queued" };
@@ -809,29 +953,20 @@ export class MainReleaseWatchController {
         const current = this.active;
         const pid = current.handle.pid;
         const startedAt = this.buildStartedAt;
-        const recorded =
-          pid !== undefined
-            ? this.runner.readBuildOutcome?.(current.handle.sha, pid, startedAt)
-            : undefined;
+        const attempt = this.attemptFor({ ...current.handle, startedAt });
         current.superseded = true;
         this.active = null;
-        this.runner.onEvent?.({
-          type: "build_cancelled",
-          cancelledSha: current.handle.sha,
-          nextSha: mainSha,
-        });
-        if (
-          pid !== undefined &&
-          this.runner.isSkippedBuildOutcome?.(current.handle.sha, pid, startedAt) === true
-        ) {
-          this.noteSkipped(
-            current.handle.sha,
-            this.runner.readSkippedBuildReason?.(current.handle.sha, pid, startedAt),
-          );
-        } else if (typeof recorded === "number") {
-          if (recorded === 0) this.noteSuccess(current.handle.sha);
-          else this.noteFailure(current.handle.sha, recorded);
-        } else {
+        const published =
+          pid !== undefined
+            ? await this.publishedBeforeCancel(current.handle.sha, pid, attempt)
+            : undefined;
+        if (published) this.settleFromPublished(current.handle.sha, published);
+        else {
+          this.runner.onEvent?.({
+            type: "build_cancelled",
+            cancelledSha: current.handle.sha,
+            nextSha: mainSha,
+          });
           await current.handle.cancel();
         }
         this.pendingSha = mainSha;
@@ -877,7 +1012,14 @@ export class MainReleaseWatchController {
         this.active = null;
       }
       if (!activeEntry.superseded) {
-        this.settleObservedExit(mainSha, handle.pid, code, signal, startedAt);
+        this.settleObservedExit(
+          mainSha,
+          handle.pid,
+          code,
+          signal,
+          this.attemptFor({ ...handle, startedAt }),
+          startedAt,
+        );
       }
       this.runner.onEvent?.({
         type: "build_finished",
@@ -894,8 +1036,18 @@ export class MainReleaseWatchController {
     // An adopted build keeps running so the next start can read its outcome file.
     if (!this.active) return;
     const current = this.active;
+    const pid = current.handle.pid;
+    const attempt = this.attemptFor({ ...current.handle, startedAt: this.buildStartedAt });
+    const published =
+      pid !== undefined
+        ? await this.publishedBeforeCancel(current.handle.sha, pid, attempt)
+        : undefined;
     current.superseded = true;
     this.active = null;
+    if (published) {
+      this.settleFromPublished(current.handle.sha, published);
+      return;
+    }
     await current.handle.cancel();
   }
 }

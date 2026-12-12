@@ -23,3 +23,13 @@ For each release, record source SHA, app/package, Android version code, signing 
 Verify what each release changed and investigate any reported regression.
 
 Consolidation baseline checklist (2026-12-04, pending owner confirmation): full-height WhatsApp conversations, return to the bottom dock, Gemini Live, and update support.
+
+## Watcher rollout
+
+Stop, then merge, then start. The merge commit is the next build, so do not restart the watcher in the same step as the merge.
+
+Stop only while it is idle. `watcher-state.json` has no `activeBuildPid`, no `run-personal-android-release` process is running, and `run.lock` is absent. Read the pid from `watcher.lock`, confirm its command line is `watch-personal-android-release`, then kill that pid.
+
+Merge into local `main`. Start with `scripts/start-android-release-watcher.ps1 -BuildOnStart`.
+
+A mixed launch (old watcher, new runner) writes a protocol-2 dry-run outcome (`skipped`, `exitCode: 1`) and the old watcher parks that SHA. A `lock-busy` outcome has no `exitCode`; the old watcher treats the process exit as an interrupt and parks the SHA after three. Recover while the watcher is stopped: clear that SHA from `lastAttemptedSha`, and from `lastCompletedSha` when it was parked there by mistake, then start. Do not delete `C:\t3rel` worktrees by hand.
