@@ -19,8 +19,8 @@ function hermesCommandPatch(indent, expr) {
   ].join("\n");
 }
 
-// Move android/build only when the package itself is inside this worktree.
-// A pnpm store outside the worktree is left on its own build directory.
+// Junction every in-worktree CMake module's android/build. A package whose real
+// path is outside the worktree fails the build instead of writing into that checkout.
 const LINK_LINES = [
   '    def t3PlusBuildLink = new File(sub.projectDir, "build")',
   "    if (org.gradle.internal.os.OperatingSystem.current().isWindows()) {",
@@ -74,8 +74,8 @@ const CXX_BLOCK = [
   "  // Prefab writes its launcher under the module build dir. Junction every CMake module inside the worktree.",
   "  // Java libraries also compile a relative build/generated tree, so they stay put.",
   '  def t3PlusHasCmake = ["CMakeLists.txt", "android/CMakeLists.txt", "src/main/jni/CMakeLists.txt", "src/main/cpp/CMakeLists.txt", "android/src/main/jni/CMakeLists.txt", "android/src/main/cpp/CMakeLists.txt"].any { new File(sub.projectDir, it).isFile() }',
-  "  def t3PlusWorktreeRoot = rootProject.projectDir.parentFile.parentFile.parentFile.canonicalFile",
-  "  def t3PlusPackageDir = sub.projectDir.canonicalFile",
+  "  def t3PlusWorktreeRoot = rootProject.projectDir.parentFile.parentFile.parentFile.toPath().toRealPath().toFile()",
+  "  def t3PlusPackageDir = sub.projectDir.toPath().toRealPath().toFile()",
   "  def t3PlusInsideWorktree = t3PlusPackageDir.absolutePath.toLowerCase().startsWith(t3PlusWorktreeRoot.absolutePath.toLowerCase() + File.separator)",
   "  if (t3PlusHasCmake && !t3PlusInsideWorktree) {",
   '    throw new GradleException("CMake package ${sub.path} resolves outside the release worktree: ${t3PlusPackageDir}")',

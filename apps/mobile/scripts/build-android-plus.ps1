@@ -45,7 +45,9 @@ if ($SigningDir) {
   }
 }
 
-$ninjaCache = Join-Path $env:USERPROFILE ".t3\android-release\tools\ninja.exe"
+$ninjaHome = Join-Path $env:USERPROFILE ".cache\t3code\tools\ninja.exe"
+$ninjaRelease = Join-Path $env:USERPROFILE ".t3\android-release\tools\ninja.exe"
+$ninjaCache = if (Test-Path $ninjaHome) { $ninjaHome } elseif (Test-Path $ninjaRelease) { $ninjaRelease } else { $ninjaHome }
 if (-not (Test-Path $ninjaCache)) {
   $bbNinja = Join-Path $env:USERPROFILE "Documents\Development\AI Development\bb-mobile-plus\apps\mobile\.tools\ninja.exe"
   New-Item -ItemType Directory -Force -Path (Split-Path $ninjaCache) | Out-Null

@@ -17,6 +17,7 @@ import { Command, Flag } from "effect/cli";
 
 import {
   hasFailureRecordSince,
+  isSkippedBuildOutcome,
   killProcessTree,
   MainReleaseWatchController,
   readBuildOutcome,
@@ -223,6 +224,7 @@ const command = Command.make(
                 }),
               onEvent: logEvent,
               readBuildOutcome: (sha, pid) => readBuildOutcome(stateDir, sha, pid),
+              isSkippedBuildOutcome: (sha, pid) => isSkippedBuildOutcome(stateDir, sha, pid),
               failureRecordSince: (sha, since) => hasFailureRecordSince(stateDir, sha, since),
               recordBuildOutcome: (sha, pid, code) => writeBuildOutcome(stateDir, sha, pid, code),
               externalBuildMatch,

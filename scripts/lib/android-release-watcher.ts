@@ -34,6 +34,7 @@ export interface WatcherRunner {
   readonly startBuild: (sha: string) => RunningBuildHandle;
   readonly onEvent?: (event: WatcherEvent) => void;
   readonly readBuildOutcome?: (sha: string, pid: number) => number | undefined;
+  readonly isSkippedBuildOutcome?: (sha: string, pid: number) => boolean;
   readonly failureRecordSince?: (sha: string, sinceMs: number) => boolean;
   readonly recordBuildOutcome?: (sha: string, pid: number, exitCode: number) => void;
   readonly externalBuildMatch?: (pid: number, sha: string) => ExternalBuildMatch;
@@ -165,16 +166,55 @@ export function writeBuildOutcome(
   }
 }
 
-export function readBuildOutcome(stateDir: string, sha: string, pid: number): number | undefined {
+function readOutcomeFile(
+  stateDir: string,
+  sha: string,
+  pid: number,
+): { readonly exitCode?: unknown; readonly skipped?: unknown } | undefined {
   try {
-    const parsed = JSON.parse(
-      NodeFS.readFileSync(buildOutcomePath(stateDir, sha, pid), "utf8"),
-    ) as {
+    return JSON.parse(NodeFS.readFileSync(buildOutcomePath(stateDir, sha, pid), "utf8")) as {
       exitCode?: unknown;
+      skipped?: unknown;
     };
-    return typeof parsed.exitCode === "number" ? parsed.exitCode : undefined;
   } catch {
     return undefined;
+  }
+}
+
+export function readBuildOutcome(stateDir: string, sha: string, pid: number): number | undefined {
+  const parsed = readOutcomeFile(stateDir, sha, pid);
+  if (parsed?.skipped === true) return undefined;
+  return typeof parsed?.exitCode === "number" ? parsed.exitCode : undefined;
+}
+
+export function isSkippedBuildOutcome(stateDir: string, sha: string, pid: number): boolean {
+  return readOutcomeFile(stateDir, sha, pid)?.skipped === true;
+}
+
+export function writeSkippedBuildOutcome(stateDir: string, sha: string, pid: number): void {
+  try {
+    const dir = NodePath.join(stateDir, "builds");
+    NodeFS.mkdirSync(dir, { recursive: true });
+    const target = buildOutcomePath(stateDir, sha, pid);
+    const body = `${JSON.stringify({
+      sha,
+      pid,
+      skipped: true,
+      finishedAt: new Date().toISOString(),
+    })}\n`;
+    const temp = `${target}.${process.pid}.tmp`;
+    try {
+      NodeFS.writeFileSync(temp, body);
+      NodeFS.renameSync(temp, target);
+    } finally {
+      try {
+        NodeFS.rmSync(temp, { force: true });
+      } catch {
+        // The rename already consumed the temp file.
+      }
+    }
+  } catch {
+    // A missing skip marker falls through to the process exit code.
   }
 }
 
@@ -488,6 +528,7 @@ export class MainReleaseWatchController {
     signal: NodeJS.Signals | null,
     sinceMs: number | undefined,
   ): void {
+    if (pid !== undefined && this.runner.isSkippedBuildOutcome?.(sha, pid)) return;
     const recorded = pid !== undefined ? this.runner.readBuildOutcome?.(sha, pid) : undefined;
     if (typeof recorded === "number" && recorded !== 0) {
       this.noteFailure(sha, recorded);

@@ -35,7 +35,11 @@ import {
   defaultAndroidReleaseStateDir,
   withFileLock,
 } from "./lib/android-version-allocator.ts";
-import { killProcessTree, writeBuildOutcome } from "./lib/android-release-watcher.ts";
+import {
+  killProcessTree,
+  writeBuildOutcome,
+  writeSkippedBuildOutcome,
+} from "./lib/android-release-watcher.ts";
 
 export const DEFAULT_ESCALATION_THREAD_ID =
   "mcp:launch:ce0609857a22ed79f3ba196fdbaa9068879802d8da941cacb59cca69d89738ba";
@@ -120,8 +124,8 @@ function unlinkReparsePoints(dir: string): void {
 }
 
 const RELEASE_WORKTREE_MARKER = ".t3-release-worktree";
-const RELEASE_WORKTREE_OWNED = ".t3-release-owned";
 const RELEASE_WORKTREE_NAME = /^[0-9a-f]{10}$/;
+const RELEASE_TRASH_NAME = /^\.trash-\d+-\d+$/;
 const CMAKE_RELATIVE_PATHS = [
   "CMakeLists.txt",
   "android/CMakeLists.txt",
@@ -135,6 +139,12 @@ const INSTALL_ENV = {
   COREPACK_ENABLE_DOWNLOAD_PROMPT: "0",
 } as const;
 
+function quoteCmdArg(arg: string): string {
+  if (arg.length === 0) return '""';
+  if (!/[\s"&|<>^%]/.test(arg)) return arg;
+  return `"${arg.replaceAll('"', '""')}"`;
+}
+
 export function corepackCommand(
   platform: string,
   args: ReadonlyArray<string>,
@@ -142,7 +152,7 @@ export function corepackCommand(
   if (platform === "win32") {
     return {
       command: "cmd.exe",
-      args: ["/d", "/s", "/c", ["corepack", ...args].join(" ")],
+      args: ["/d", "/s", "/c", ["corepack", ...args].map(quoteCmdArg).join(" ")],
     };
   }
   return { command: "corepack", args: [...args] };
@@ -218,7 +228,12 @@ export function assertWorktreeNativeDeps(worktreeDir: string): void {
     const sourceDirs: string[] = [];
     collectSourceDirs(JSON.parse(NodeFS.readFileSync(autolinking, "utf8")) as unknown, sourceDirs);
     for (const sourceDir of sourceDirs) {
-      const resolved = NodePath.resolve(root, sourceDir);
+      let resolved = NodePath.resolve(root, sourceDir);
+      try {
+        resolved = NodeFS.realpathSync(resolved);
+      } catch {
+        // A missing directory is still outside when its path leaves the worktree.
+      }
       if (!pathInside(root, resolved)) outside.push(resolved);
     }
   }
@@ -229,11 +244,19 @@ export function assertWorktreeNativeDeps(worktreeDir: string): void {
   }
 }
 
-export function removeReleaseWorktree(repoRoot: string, worktreeDir: string): void {
+function releaseOwnedPath(worktreeDir: string): string {
+  return `${worktreeDir}.owned`;
+}
+
+function rmReleaseTree(dir: string): void {
+  NodeFS.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}
+
+function detachGitWorktree(repoRoot: string, worktreeDir: string): void {
   try {
     NodeFS.rmSync(NodePath.join(worktreeDir, RELEASE_WORKTREE_MARKER), { force: true });
   } catch {
-    // The marker goes first. A later EPERM must not leave a gutted tree looking ready.
+    // The ready marker goes first. Ownership lives in the sibling .owned file.
   }
   try {
     unlinkReparsePoints(worktreeDir);
@@ -255,11 +278,6 @@ export function removeReleaseWorktree(repoRoot: string, worktreeDir: string): vo
     // The second pass covers links git recreated while it was failing.
   }
   try {
-    NodeFS.rmSync(worktreeDir, { recursive: true, force: true });
-  } catch {
-    // EPERM or EBUSY must not fail a release that already finished.
-  }
-  try {
     NodeChildProcess.spawnSync("git", ["worktree", "prune"], {
       cwd: repoRoot,
       windowsHide: true,
@@ -268,6 +286,56 @@ export function removeReleaseWorktree(repoRoot: string, worktreeDir: string): vo
   } catch {
     // prune is bookkeeping. The pipeline result does not depend on it.
   }
+}
+
+function forgetOwnedFile(worktreeDir: string): void {
+  if (NodeFS.existsSync(worktreeDir)) return;
+  try {
+    NodeFS.rmSync(releaseOwnedPath(worktreeDir), { force: true });
+  } catch {
+    // The next prune removes a sibling proof that outlived its directory.
+  }
+}
+
+export function quarantineReleaseWorktree(
+  repoRoot: string,
+  worktreeDir: string,
+): string | undefined {
+  detachGitWorktree(repoRoot, worktreeDir);
+  if (!NodeFS.existsSync(worktreeDir)) {
+    forgetOwnedFile(worktreeDir);
+    return undefined;
+  }
+  const trashDir = NodePath.join(
+    NodePath.dirname(worktreeDir),
+    `.trash-${process.pid}-${Date.now()}`,
+  );
+  try {
+    NodeFS.renameSync(worktreeDir, trashDir);
+    return trashDir;
+  } catch {
+    try {
+      rmReleaseTree(worktreeDir);
+    } catch {
+      // The path is still occupied. The next run's prune retries it.
+    }
+    forgetOwnedFile(worktreeDir);
+    return undefined;
+  }
+}
+
+export function deleteQuarantinedReleaseWorktree(trashDir: string, worktreeDir: string): void {
+  try {
+    rmReleaseTree(trashDir);
+  } catch {
+    // EPERM while deleting the trash dir must not turn a finished release into exit 1.
+  }
+  if (!NodeFS.existsSync(trashDir)) forgetOwnedFile(worktreeDir);
+}
+
+export function removeReleaseWorktree(repoRoot: string, worktreeDir: string): void {
+  const trashDir = quarantineReleaseWorktree(repoRoot, worktreeDir);
+  if (trashDir !== undefined) deleteQuarantinedReleaseWorktree(trashDir, worktreeDir);
 }
 
 export function pruneOtherReleaseWorktrees(
@@ -285,13 +353,33 @@ export function pruneOtherReleaseWorktrees(
   const keep = NodePath.resolve(keepDir);
   const removed: string[] = [];
   for (const name of names) {
-    if (!RELEASE_WORKTREE_NAME.test(name)) continue;
     const full = NodePath.join(worktreeRoot, name);
+    if (RELEASE_TRASH_NAME.test(name)) {
+      removed.push(full);
+      try {
+        rmReleaseTree(full);
+      } catch {
+        // A trash dir still open is removed on the next prune.
+      }
+      continue;
+    }
+    if (/^[0-9a-f]{10}\.owned$/.test(name)) {
+      const shaDir = NodePath.join(worktreeRoot, name.slice(0, -".owned".length));
+      if (!NodeFS.existsSync(shaDir)) {
+        try {
+          NodeFS.rmSync(full, { force: true });
+        } catch {
+          // The proof file is retried with the next prune.
+        }
+      }
+      continue;
+    }
+    if (!RELEASE_WORKTREE_NAME.test(name)) continue;
     if (NodePath.resolve(full) === keep) continue;
     const owned =
       NodeFS.existsSync(NodePath.join(full, ".git")) ||
       NodeFS.existsSync(NodePath.join(full, RELEASE_WORKTREE_MARKER)) ||
-      NodeFS.existsSync(NodePath.join(full, RELEASE_WORKTREE_OWNED));
+      NodeFS.existsSync(releaseOwnedPath(full));
     if (!owned) continue;
     removed.push(full);
     removeReleaseWorktree(repoRoot, full);
@@ -732,6 +820,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
     path.join(options.stateDir, "logs", `${shortSha}-${stage.replace(/[^a-z0-9]+/gi, "_")}.log`);
   yield* fs.makeDirectory(options.worktreeRoot, { recursive: true });
   let createdWorktree = false;
+  let trashDir: string | undefined;
   return yield* withFileLock(
     path.join(options.stateDir, "run.lock"),
     Effect.gen(function* () {
@@ -755,19 +844,15 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
       yield* Effect.sync(() => {
         removeReleaseWorktree(options.repoRoot, worktreeDir);
       });
+      createdWorktree = true;
       yield* runCommandCapture(
         "worktree",
         "git",
         ["worktree", "add", "--force", "--force", "--detach", worktreeDir, options.sourceSha],
         { cwd: options.repoRoot, logPath: stageLog("worktree") },
       );
-      createdWorktree = true;
       yield* Effect.try({
-        try: () =>
-          NodeFS.writeFileSync(
-            NodePath.join(worktreeDir, RELEASE_WORKTREE_OWNED),
-            `${options.sourceSha}\n`,
-          ),
+        try: () => NodeFS.writeFileSync(releaseOwnedPath(worktreeDir), `${options.sourceSha}\n`),
         catch: (error) =>
           new PipelineError({
             stage: "worktree",
@@ -816,7 +901,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
         try: () => assertWorktreeNativeDeps(worktreeDir),
         catch: (error) =>
           new PipelineError({
-            stage: "install",
+            stage: "native-deps",
             message: error instanceof Error ? error.message : String(error),
           }),
       });
@@ -1086,11 +1171,26 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
       return yield* executeInWorktree.pipe(
         Effect.tap(() =>
           Effect.sync(() => {
+            if (options.dryRun) {
+              writeSkippedBuildOutcome(options.stateDir, options.sourceSha, process.pid);
+              return;
+            }
             writeBuildOutcome(options.stateDir, options.sourceSha, process.pid, 0);
           }),
         ),
       );
-    }),
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (!createdWorktree || options.keepWorktree) return;
+          try {
+            trashDir = quarantineReleaseWorktree(options.repoRoot, worktreeDir);
+          } catch {
+            trashDir = undefined;
+          }
+        }).pipe(Effect.ignore),
+      ),
+    ),
     { timeoutMs: 60_000 },
   ).pipe(
     Effect.catchTags({
@@ -1099,13 +1199,8 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
     }),
     Effect.ensuring(
       Effect.sync(() => {
-        try {
-          if (createdWorktree && !options.keepWorktree) {
-            removeReleaseWorktree(options.repoRoot, worktreeDir);
-          }
-        } catch {
-          // EPERM while deleting the worktree must not turn a finished release into exit 1.
-        }
+        if (trashDir === undefined) return;
+        deleteQuarantinedReleaseWorktree(trashDir, worktreeDir);
       }).pipe(Effect.ignore),
     ),
   );
@@ -1176,7 +1271,8 @@ const command = Command.make(
       while (true) {
         const outcome = yield* Effect.result(runPipeline(pipelineOptions));
         if (outcome._tag === "Success") {
-          writeBuildOutcome(stateDir, sourceSha, process.pid, 0);
+          if (dryRun) writeSkippedBuildOutcome(stateDir, sourceSha, process.pid);
+          else writeBuildOutcome(stateDir, sourceSha, process.pid, 0);
           yield* Console.log(yield* encodeJson(outcome.success));
           return;
         }
@@ -1196,6 +1292,7 @@ const command = Command.make(
               message: error instanceof Error ? error.message : String(error),
             };
         if (dryRun || payload.stage === "lock-busy") {
+          writeSkippedBuildOutcome(stateDir, sourceSha, process.pid);
           yield* Console.error(yield* encodeJson({ status: "not-escalated", attempt, ...payload }));
           return yield* error;
         }

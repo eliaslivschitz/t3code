@@ -407,6 +407,24 @@ export const drainDeliveryQueue = Effect.fn("drainDeliveryQueue")(function* (opt
       const delivered: Array<string> = [];
       const queuedOnMailbox: Array<string> = [];
       const updates = new Map<string, DeliveryItem>();
+      const persistQueuedItem = (next: DeliveryItem) =>
+        withFileLock(
+          lockPath,
+          Effect.gen(function* () {
+            const queue = yield* readQueueFile(queuePath);
+            const items = queue.items.map((item) => {
+              if (
+                item.jobId !== next.jobId ||
+                item.state !== "queued" ||
+                item.artifactSha256 !== next.artifactSha256
+              ) {
+                return item;
+              }
+              return next;
+            });
+            yield* writeQueueFile(queuePath, { version: 1, items });
+          }),
+        );
       for (const item of pending) {
         // Two-step Lite APK delivery needs a live WebSocket for phonePath + installApk; leave queued while offline.
         if (mailboxOnly && !isMailboxEligibleItem(item)) continue;
@@ -454,6 +472,8 @@ export const drainDeliveryQueue = Effect.fn("drainDeliveryQueue")(function* (opt
             lastError: outcome.error,
           });
         }
+        const persisted = updates.get(item.jobId);
+        if (persisted !== undefined) yield* persistQueuedItem(persisted);
       }
 
       return yield* withFileLock(
@@ -492,18 +512,20 @@ export const drainDeliveryQueue = Effect.fn("drainDeliveryQueue")(function* (opt
     { timeoutMs: 0 },
   ).pipe(
     Effect.catchTags({
-      VersionAllocationError: () =>
-        Effect.gen(function* () {
+      VersionAllocationError: (error) => {
+        if (!error.message.includes(drainLockPath)) return Effect.fail(error);
+        return Effect.gen(function* () {
           const queued = yield* readQueueFile(queuePath).pipe(
             Effect.map((queue) => queue.items.filter((item) => item.state === "queued").length),
-            Effect.orElseSucceed(() => 0),
+            Effect.orElseSucceed(() => 1),
           );
           return {
             deviceConnected: false,
             delivered: [] as Array<string>,
             remaining: queued,
           };
-        }),
+        });
+      },
     }),
   );
 });

@@ -195,6 +195,14 @@ it.effect(
         ),
         pushFile: (input) =>
           Effect.sync(() => {
+            if (input.localPath.endsWith("lite.apk")) {
+              const queued = JSON.parse(
+                NodeFS.readFileSync(path.join(stateDir, "delivery-queue.json"), "utf8"),
+              ) as { items: Array<{ jobId: string; state: string }> };
+              expect(queued.items.find((item) => item.jobId === `${SHA_1}:plus`)?.state).toBe(
+                "delivered",
+              );
+            }
             calls.push({ tool: "android_push_file", input });
             return { ok: true };
           }),
@@ -283,6 +291,37 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect("a busy drain lock reports the queue, and a read error stays awake", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const stateDir = yield* fs.makeTempDirectoryScoped();
+    yield* fs.writeFileString(
+      path.join(stateDir, "delivery-drain.lock"),
+      JSON.stringify({
+        pid: process.pid,
+        token: "held",
+        acquiredAt: "2099-01-01T00:00:00.000Z",
+      }),
+    );
+    const bridge: AndroidBridgeClient = {
+      listDevices: Effect.sync(() => []),
+      pushFile: () => Effect.sync(() => ({ ok: true })),
+      act: () => Effect.sync(() => ({ ok: true })),
+    };
+    yield* fs.writeFileString(path.join(stateDir, "delivery-queue.json"), "{");
+    const unreadable = yield* drainDeliveryQueue({ stateDir, bridge });
+    expect(unreadable).toEqual({ deviceConnected: false, delivered: [], remaining: 1 });
+
+    yield* fs.writeFileString(
+      path.join(stateDir, "delivery-queue.json"),
+      JSON.stringify({ version: 1, items: [] }),
+    );
+    const empty = yield* drainDeliveryQueue({ stateDir, bridge });
+    expect(empty).toEqual({ deviceConnected: false, delivered: [], remaining: 0 });
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect("escalates failures via webhook and always persists a local failure record", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -327,6 +366,7 @@ it("retries a build failure once, then repairs quietly or alerts the owner", () 
     }),
   ).toBe("repair-quietly");
   expect(releaseFailureDisposition({ attempt: 1, stage: "install" })).toBe("retry-silently");
+  expect(releaseFailureDisposition({ attempt: 1, stage: "native-deps" })).toBe("alert-owner");
   expect(releaseFailureDisposition({ attempt: 2, stage: "install" })).toBe("alert-owner");
   expect(releaseFailureDisposition({ attempt: 1, stage: "preflight" })).toBe("alert-owner");
   expect(releaseFailureDisposition({ attempt: 1, stage: "planner" })).toBe("alert-owner");
@@ -1329,6 +1369,7 @@ it("junctions a shortened Android build directory back to android/build", () => 
     fresh.indexOf("t3PlusInsideWorktree"),
   );
   expect(fresh).toContain("withCloseable");
+  expect(fresh).toContain("toRealPath()");
   expect(fresh).toContain("resolves outside the release worktree");
   expect(fresh).toContain("android/src/main/jni/CMakeLists.txt");
   expect(fresh).not.toContain("length() > 150");
@@ -1355,6 +1396,7 @@ it("junctions a shortened Android build directory back to android/build", () => 
     "utf8",
   );
   expect(gradle).toContain("assert-android-worktree-deps.ts");
+  expect(gradle).toContain(".cache\\t3code\\tools\\ninja.exe");
   expect(gradle).toContain(".t3\\android-release\\tools\\ninja.exe");
   expect(gradle).toContain("--no-daemon");
   expect(gradle).toContain("-Pkotlin.compiler.execution.strategy=in-process");
@@ -1377,6 +1419,10 @@ it("junctions a shortened Android build directory back to android/build", () => 
   expect(release).toContain('"--frozen-lockfile"');
   expect(release).toContain('"@t3tools/mobile..."');
   expect(release).toContain('"/d", "/s", "/c"');
+  expect(corepackCommand("win32", ["pnpm", "install", "--filter", "my package"]).args[3]).toContain(
+    '"my package"',
+  );
+  expect(release).toContain('stage: "native-deps"');
   expect(release).toContain('"--force", "--force"');
   expect(release.indexOf("assertWorktreeNativeDeps(worktreeDir)")).toBeLessThan(
     release.indexOf("Could not mark the build worktree ready"),
@@ -1706,6 +1752,33 @@ it("treats a recorded success as finished even when the process also got a signa
   expect(controller.getInterruptedSha()).toBeUndefined();
 });
 
+it("does not count a skipped build as an interruption", async () => {
+  let resolveDone: (result: { code: number | null; signal: NodeJS.Signals | null }) => void = () =>
+    undefined;
+  const controller = new MainReleaseWatchController(
+    {
+      resolveMainSha: async () => SHA_2,
+      startBuild: () => ({
+        sha: SHA_2,
+        pid: 1,
+        done: new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
+          resolveDone = resolve;
+        }),
+        cancel: async () => undefined,
+      }),
+      isSkippedBuildOutcome: () => true,
+    },
+    { debounceMs: 0, initialCompletedSha: SHA_1 },
+  );
+  await controller.initialize(0);
+  expect((await controller.tick(1_000)).action).toBe("started");
+  resolveDone({ code: 1, signal: null });
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(controller.getInterruptedSha()).toBeUndefined();
+  expect(controller.getLastCompletedSha()).toBe(SHA_1);
+});
+
 it("reads --state-dir=path as well as the split flag", () => {
   expect(stateDirFromArgs(["node", "watch", "--state-dir=C:/t3/state"])).toBe("C:/t3/state");
   expect(stateDirFromArgs(["node", "watch", "--state-dir", "C:/t3/other"])).toBe("C:/t3/other");
@@ -1727,9 +1800,12 @@ it("prunes only sha-named release worktrees and logs each removal", () => {
     NodeFS.writeFileSync(NodePath.join(keep, ".git"), "gitdir: keep\n");
     NodeFS.writeFileSync(NodePath.join(stale, ".git"), "gitdir: stale\n");
     NodeFS.writeFileSync(NodePath.join(stale, ".t3-release-worktree"), `${SHA_2}\n`);
-    NodeFS.writeFileSync(NodePath.join(ownedOnly, ".t3-release-owned"), `${SHA_1}\n`);
+    NodeFS.writeFileSync(`${ownedOnly}.owned`, `${SHA_1}\n`);
     NodeFS.writeFileSync(NodePath.join(notes, "keep.txt"), "notes");
     NodeFS.writeFileSync(NodePath.join(bare, "readme.txt"), "not ours");
+    const trash = NodePath.join(trees, ".trash-1-1");
+    NodeFS.mkdirSync(trash);
+    NodeFS.writeFileSync(NodePath.join(trash, "left.txt"), "x");
     const log = NodePath.join(root, "prune.log");
     pruneOtherReleaseWorktrees(repo, trees, keep, log);
     expect(NodeFS.existsSync(keep)).toBe(true);
@@ -1737,6 +1813,8 @@ it("prunes only sha-named release worktrees and logs each removal", () => {
     expect(NodeFS.existsSync(bare)).toBe(true);
     expect(NodeFS.existsSync(stale)).toBe(false);
     expect(NodeFS.existsSync(ownedOnly)).toBe(false);
+    expect(NodeFS.existsSync(`${ownedOnly}.owned`)).toBe(false);
+    expect(NodeFS.existsSync(trash)).toBe(false);
     expect(NodeFS.readFileSync(log, "utf8")).toContain("abcdef0123");
   } finally {
     NodeFS.rmSync(root, { recursive: true, force: true });
