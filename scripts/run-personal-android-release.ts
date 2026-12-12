@@ -1100,7 +1100,7 @@ export const retryUnacknowledgedAlerts = Effect.fn("retryUnacknowledgedAlerts")(
         .readFileString(file)
         .pipe(Effect.flatMap(decodeQueuedAlert), Effect.option);
       if (Option.isNone(e)) continue;
-      const envelope = e.value;
+      let envelope = e.value;
       if (
         now - envelope.createdAt < 120_000 ||
         (envelope.target !== options.owner && envelope.target !== options.repair) ||
@@ -1126,15 +1126,19 @@ export const retryUnacknowledgedAlerts = Effect.fn("retryUnacknowledgedAlerts")(
           String(sent.failure),
         )
       ) {
+        const ownerText =
+          envelope.ownerText ??
+          "Android release repair thread unavailable.\n" +
+            envelope.text.split("\n").slice(2).join("\n");
+        envelope = { ...envelope, target: options.owner, text: ownerText };
+        yield* fs.writeFileString(file + ".tmp", yield* encodeJson(envelope));
+        yield* fs.rename(file + ".tmp", file);
         accepted = Option.isSome(
           yield* callAcpMcpTool(
             "t3_thread_send",
             {
               threadId: options.owner,
-              message:
-                envelope.ownerText ??
-                "Android release repair thread unavailable.\n" +
-                  envelope.text.split("\n").slice(2).join("\n"),
+              message: ownerText,
               mode: "queue",
               clientRequestId: envelope.id,
             },

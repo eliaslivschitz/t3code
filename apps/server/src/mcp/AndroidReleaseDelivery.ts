@@ -504,6 +504,11 @@ export const layerWithConfig = (config: typeof settings.Type) =>
             );
             let revoked = 0;
             for (const job of jobs) {
+              if (legacyDigests.has(job.sha256)) {
+                yield* mailbox.revokeJob(job.job_id);
+                revoked++;
+                continue;
+              }
               const match = /^([0-9a-f]{10})-(plus|lite)\.t3update$/.exec(job.file_name);
               let namedRelease = match?.[2] === job.update_target;
               if (namedRelease) {
@@ -511,16 +516,27 @@ export const layerWithConfig = (config: typeof settings.Type) =>
                   (name) => name.startsWith(match![1]!) && name.endsWith("-" + match![2] + ".json"),
                 );
                 for (const name of records) {
-                  const report = yield* parse(decodeRecord, NodePath.join(reportsDir, name));
+                  const report = yield* parse(decodeRecord, NodePath.join(reportsDir, name)).pipe(
+                    Effect.option,
+                  );
+                  if (Option.isNone(report)) {
+                    namedRelease = false;
+                    yield* alert(
+                      "server:android-release-alert:legacy-ota:" + job.job_id + ":invalid-record",
+                      config.ownerThread,
+                      "Cannot verify legacy OTA release record " + name + " for " + job.file_name,
+                    );
+                    break;
+                  }
                   if (
-                    report.artifactSha256 !== job.sha256 ||
-                    report.variant !== job.update_target ||
-                    report.action !== "ota"
+                    report.value.artifactSha256 !== job.sha256 ||
+                    report.value.variant !== job.update_target ||
+                    report.value.action !== "ota"
                   )
                     namedRelease = false;
                 }
               }
-              if (legacyDigests.has(job.sha256) || namedRelease) {
+              if (namedRelease) {
                 yield* mailbox.revokeJob(job.job_id);
                 revoked++;
               }

@@ -831,6 +831,51 @@ it.live("alerts the owner when the repair thread is unavailable", () =>
     expect(JSON.parse(repeated[5]!.args).clientRequestId).toBe(
       JSON.parse(repeated[1]!.args).clientRequestId,
     );
+    const recovered = path.join(tempDir, "recovered");
+    yield* fs.writeFileString(
+      helperScript,
+      [
+        'import * as fs from "node:fs";',
+        'const args = process.argv[3] ?? "";',
+        `fs.appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({ args }) + "\\n");`,
+        `const recovered = fs.existsSync(${JSON.stringify(recovered)});`,
+        "process.stdout.write(JSON.stringify(recovered ? { ok: true } : { isError: true, content: [{ text: 'thread not found' }] }));",
+      ].join("\n"),
+    );
+    const retryFile = path.join(folder, "111111111111-2-terminal-deadbeef.json");
+    yield* fs.writeFileString(
+      retryFile,
+      JSON.stringify({
+        id: "server:android-release-alert:build:111111111111-2-terminal-deadbeef.json",
+        target: "repair-thread",
+        text: "repair request",
+        ownerText: "Owner warning",
+        createdAt: (yield* Clock.currentTimeMillis) - 120001,
+      }),
+    );
+    const retryOptions = {
+      stateDir,
+      observations: path.join(tempDir, "observations.json"),
+      owner: "owner-thread",
+      repair: "repair-thread",
+      mcpCallCommand: fakeCmd,
+    };
+    yield* retryUnacknowledgedAlerts(retryOptions);
+    expect(JSON.parse(yield* fs.readFileString(retryFile))).toMatchObject({
+      target: "owner-thread",
+      text: "Owner warning",
+    });
+    yield* fs.writeFileString(recovered, "yes");
+    yield* retryUnacknowledgedAlerts(retryOptions);
+    expect(yield* fs.exists(retryFile)).toBe(false);
+    const finalCalls = (yield* fs.readFileString(logPath))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { args: string });
+    expect(JSON.parse(finalCalls.at(-1)!.args)).toMatchObject({
+      threadId: "owner-thread",
+      message: "Owner warning",
+    });
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 

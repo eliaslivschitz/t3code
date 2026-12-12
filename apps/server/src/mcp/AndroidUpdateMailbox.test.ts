@@ -890,6 +890,7 @@ describe("AndroidUpdateMailbox", () => {
                 );
                 const sentIds: string[] = [];
                 const sentTargets: string[] = [];
+                const sentTexts: string[] = [];
                 let repairArchived = true;
                 let repairDeleted = false;
                 let repairMissing = false;
@@ -922,6 +923,7 @@ describe("AndroidUpdateMailbox", () => {
                       sendToThread: (input) => {
                         sentIds.push(input.commandId);
                         sentTargets.push(input.threadId);
+                        sentTexts.push(input.text);
                         return acceptAlert
                           ? Effect.succeed({
                               message: { id: input.messageId },
@@ -955,7 +957,38 @@ describe("AndroidUpdateMailbox", () => {
                     artifactKind: "t3update",
                     updateTarget: "plus",
                   });
+                  yield* sql`INSERT INTO android_update_mailbox_jobs(job_id,enrollment_id,client_id,artifact_kind,update_target,file_name,spool_rel_path,size_bytes,sha256,state,attempt_count,max_attempts,created_at,expires_at,updated_at) SELECT 'mismatch-ota',enrollment_id,client_id,artifact_kind,update_target,'dddddddddd-plus.t3update',spool_rel_path,size_bytes,sha256,state,attempt_count,max_attempts,created_at,expires_at,updated_at FROM android_update_mailbox_jobs WHERE job_id=${manual.job.jobId}`;
+                  yield* sql`INSERT INTO android_update_mailbox_jobs(job_id,enrollment_id,client_id,artifact_kind,update_target,file_name,spool_rel_path,size_bytes,sha256,state,attempt_count,max_attempts,created_at,expires_at,updated_at) SELECT 'bad-record-ota',enrollment_id,client_id,artifact_kind,update_target,'eeeeeeeeee-plus.t3update',spool_rel_path,size_bytes,sha256,state,attempt_count,max_attempts,created_at,expires_at,updated_at FROM android_update_mailbox_jobs WHERE job_id=${manual.job.jobId}`;
+                  NodeFS.writeFileSync(
+                    NodePath.join(reports, "d".repeat(40) + "-plus.json"),
+                    JSON.stringify({
+                      artifactSha256: "0".repeat(64),
+                      variant: "plus",
+                      action: "ota",
+                    }),
+                  );
+                  NodeFS.writeFileSync(NodePath.join(reports, "e".repeat(40) + "-plus.json"), "{");
+                  NodeFS.writeFileSync(
+                    NodePath.join(reports, release.sourceSha + "-lite.json"),
+                    "{",
+                  );
+                  NodeFS.writeFileSync(queueFile, inbox);
                   yield* worker.drain();
+                  expect(
+                    (yield* sql<{
+                      revoked_at: string | null;
+                    }>`SELECT revoked_at FROM android_update_mailbox_jobs WHERE job_id='mismatch-ota'`)[0]
+                      ?.revoked_at,
+                  ).toBeNull();
+                  expect(
+                    (yield* sql<{
+                      revoked_at: string | null;
+                    }>`SELECT revoked_at FROM android_update_mailbox_jobs WHERE job_id='bad-record-ota'`)[0]
+                      ?.revoked_at,
+                  ).toBeNull();
+                  expect(
+                    yield* sql`SELECT id FROM android_release_alert_payload WHERE id='server:android-release-alert:legacy-ota:bad-record-ota:invalid-record'`,
+                  ).toHaveLength(1);
                   expect(
                     (yield* sql<{
                       revoked_at: string | null;
@@ -963,6 +996,8 @@ describe("AndroidUpdateMailbox", () => {
                       ?.revoked_at,
                   ).toBeNull();
                   yield* mailbox.revokeJob(manual.job.jobId);
+                  yield* mailbox.revokeJob("mismatch-ota");
+                  yield* mailbox.revokeJob("bad-record-ota");
                   expect(
                     (yield* sql<{
                       revoked_at: string | null;
@@ -978,9 +1013,11 @@ describe("AndroidUpdateMailbox", () => {
                   expect(heartbeat.targets).toEqual(["intake"]);
                   yield* sql`INSERT INTO android_release_alert(id,attempt,acked) VALUES('repair-test',0,0)`;
                   yield* sql`INSERT INTO android_release_alert_payload(id,target,body) VALUES('repair-test','repair','Do not message Elias\nRepair instructions\nSHA: example')`;
+                  yield* sql`INSERT INTO android_release_alert_owner(id,body) VALUES('repair-test','Owner wording')`;
                   acceptAlert = true;
                   yield* worker.drain();
                   expect(sentTargets.at(-1)).toBe("intake");
+                  expect(sentTexts.at(-1)).toBe("Owner wording");
                   expect(
                     yield* sql`SELECT * FROM android_release_alert_payload WHERE id='repair-test'`,
                   ).toHaveLength(0);
