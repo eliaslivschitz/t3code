@@ -48,6 +48,10 @@ If the merge stops, run `git merge --abort` and then `git stash pop`.
 
 A protocol-2 dry-run record (`skipped`, `exitCode: 1`) is written only when the runner runs with `--dry-run`. A `lock-busy` outcome has no `exitCode`. Recover a parked SHA while the watcher is stopped: clear that SHA from `lastAttemptedSha`, and from `lastCompletedSha` when it was parked there by mistake, then start. Do not delete `C:\t3rel` worktrees by hand.
 
+`git worktree add`, `remove`, and `prune` hold `run.lock` until git exits. If one is still running after 300s, the stage log and one advisory alert say `git worktree <op> still running after Ns, pid X; holding run.lock`. Leave that process alone. The checkout continues when git exits. The path is reused only after git has exited, the directory is gone, and git no longer lists it.
+
+`Release worktree <path> is still in use` means the directory is still there after git has exited. The watcher retries that SHA after 1 minute, then 5, then 15, and then every 15 minutes until the path is free or main moves. The third refusal alerts once. The alert names the path, and the holder pid when the refusal names one. Do not delete `C:\t3rel` worktrees by hand.
+
 Optional preflight, before starting the watcher. It runs a full checkout and install under `run.lock`, which takes minutes:
 
 ```powershell

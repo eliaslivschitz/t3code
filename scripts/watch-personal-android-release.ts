@@ -215,19 +215,33 @@ const command = Command.make(
 
           const logEvent = (event: WatcherEvent) => {
             appendWatcherLog(watcherLogPath, `${encodeJsonSync(event)}\n`);
-            if (event.type !== "retries_exhausted" && event.type !== "lock_busy_repeated") return;
-            const repeatedLock = event.type === "lock_busy_repeated";
+            if (
+              event.type !== "retries_exhausted" &&
+              event.type !== "lock_busy_repeated" &&
+              event.type !== "worktree_busy_repeated"
+            ) {
+              return;
+            }
+            const advisory =
+              event.type === "lock_busy_repeated" || event.type === "worktree_busy_repeated";
+            const worktreeBusy = event.type === "worktree_busy_repeated";
             void Effect.runPromise(
               escalateReleaseFailure({
                 stateDir,
-                ...(repeatedLock ? { terminal: false } : {}),
+                ...(advisory ? { terminal: false } : {}),
                 ...(event.attemptId !== undefined ? { attemptId: event.attemptId } : {}),
                 payload: {
                   sourceSha: event.sha,
-                  stage: repeatedLock ? "lock-busy" : "watch",
-                  message: repeatedLock
-                    ? "The release lock stayed busy across three skips. The watcher will keep trying."
-                    : "The release was interrupted three times and will not be retried until main changes.",
+                  stage: worktreeBusy
+                    ? "worktree"
+                    : event.type === "lock_busy_repeated"
+                      ? "lock-busy"
+                      : "watch",
+                  message: worktreeBusy
+                    ? `${event.message} The watcher will keep trying until that path is free or main moves.`
+                    : event.type === "lock_busy_repeated"
+                      ? "The release lock stayed busy across three skips. The watcher will keep trying."
+                      : "The release was interrupted three times and will not be retried until main changes.",
                 },
                 threadId:
                   process.env.T3_ANDROID_ESCALATION_THREAD_ID?.trim() ||

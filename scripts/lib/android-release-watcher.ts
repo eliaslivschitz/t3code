@@ -50,6 +50,7 @@ export interface AttemptOutcome {
   readonly skipped: boolean;
   readonly reason: string | undefined;
   readonly exitCode: number | undefined;
+  readonly detail?: string;
 }
 
 export type ExternalBuildMatch = "ours" | "other" | "unknown";
@@ -74,7 +75,7 @@ export interface WatcherRunner {
     sha: string,
     pid: number,
     attempt?: AttemptMatch,
-  ) => "dry-run" | "lock-busy" | undefined;
+  ) => "dry-run" | "lock-busy" | "worktree-busy" | undefined;
   readonly failureRecordSince?: (sha: string, sinceMs: number, attempt?: AttemptMatch) => boolean;
   readonly recordBuildOutcome?: (
     sha: string,
@@ -98,6 +99,12 @@ export type WatcherEvent =
     }
   | { readonly type: "retries_exhausted"; readonly sha: string; readonly attemptId?: string }
   | { readonly type: "lock_busy_repeated"; readonly sha: string; readonly attemptId?: string }
+  | {
+      readonly type: "worktree_busy_repeated";
+      readonly sha: string;
+      readonly message: string;
+      readonly attemptId?: string;
+    }
   | { readonly type: "external_build_unknown"; readonly sha: string; readonly pid: number };
 
 const WatcherStateSchema = Schema.Struct({
@@ -166,6 +173,7 @@ function watcherSnapshotKey(state: Omit<WatcherState, "version" | "updatedAt">):
 
 const MAX_INTERRUPTED_RETRIES = 3;
 export const MAX_CONSECUTIVE_LOCK_SKIPS = 3;
+export const WORKTREE_BUSY_BACKOFF_MS = [60_000, 5 * 60_000, 15 * 60_000] as const;
 // Two release APKs, two OTA packs, and the shorter stages. An adopted pid we cannot
 // identify is not left running past that.
 export const MAX_EXTERNAL_BUILD_MS = 2 * 45 * 60 * 1000 + 2 * 15 * 60 * 1000 + 6 * 5 * 60 * 1000;
@@ -233,6 +241,7 @@ function readOutcomeFile(
       readonly reason?: unknown;
       readonly startedAt?: unknown;
       readonly attemptId?: unknown;
+      readonly message?: unknown;
     }
   | undefined {
   try {
@@ -244,6 +253,7 @@ function readOutcomeFile(
       reason?: unknown;
       startedAt?: unknown;
       attemptId?: unknown;
+      message?: unknown;
     };
   } catch {
     return undefined;
@@ -283,10 +293,12 @@ export function readAttemptOutcome(
 ): AttemptOutcome | undefined {
   const parsed = readMatchingOutcome(stateDir, sha, pid, attempt);
   if (!parsed) return undefined;
+  const detail = typeof parsed.message === "string" ? parsed.message : undefined;
   return {
     skipped: parsed.skipped === true,
     reason: typeof parsed.reason === "string" ? parsed.reason : undefined,
     exitCode: typeof parsed.exitCode === "number" ? parsed.exitCode : undefined,
+    ...(detail !== undefined ? { detail } : {}),
   };
 }
 
@@ -326,9 +338,9 @@ export function readSkippedBuildReason(
   sha: string,
   pid: number,
   attempt?: AttemptMatch,
-): "dry-run" | "lock-busy" | undefined {
+): "dry-run" | "lock-busy" | "worktree-busy" | undefined {
   const reason = readAttemptOutcome(stateDir, sha, pid, attempt)?.reason;
-  if (reason === "dry-run" || reason === "lock-busy") return reason;
+  if (reason === "dry-run" || reason === "lock-busy" || reason === "worktree-busy") return reason;
   return undefined;
 }
 
@@ -344,17 +356,18 @@ export function writeSkippedBuildOutcome(
   stateDir: string,
   sha: string,
   pid: number,
-  reason: "dry-run" | "lock-busy",
+  reason: "dry-run" | "lock-busy" | "worktree-busy",
   startedAt?: string,
   attemptId?: string,
+  message?: string,
 ): void {
   try {
     const dir = NodePath.join(stateDir, "builds");
     NodeFS.mkdirSync(dir, { recursive: true });
     const target = buildOutcomePath(stateDir, sha, pid);
     // Main's watcher reads exitCode and ignores skipped. 0 would mark the SHA
-    // built, so a dry-run records 1 and that watcher parks it. A lock-busy
-    // record has no exitCode, so that watcher retries the non-zero process exit.
+    // built, so a dry-run records 1 and that watcher parks it. A lock-busy or
+    // worktree-busy record has no exitCode, so that watcher retries the exit.
     // Three interrupts still park it. Stop the old watcher before merging.
     const body = `${JSON.stringify({
       sha,
@@ -364,6 +377,7 @@ export function writeSkippedBuildOutcome(
       skipped: true,
       reason,
       ...(reason === "dry-run" ? { exitCode: 1 } : {}),
+      ...(message ? { message } : {}),
       startedAt: startedAt ?? isoNow(),
       finishedAt: isoNow(),
     })}\n`;
@@ -447,9 +461,9 @@ export function rotateLegacyUtf16Log(filePath: string): boolean {
   }
 }
 
-const CANCEL_WAIT_MS = 5_000;
+export const CANCEL_WAIT_MS = 5_000;
 
-function waitForBoolean(promise: Promise<boolean>, timeoutMs: number): Promise<boolean> {
+export function waitForBoolean(promise: Promise<boolean>, timeoutMs: number): Promise<boolean> {
   return new Promise((resolve) => {
     let settled = false;
     const finish = (value: boolean) => {
@@ -676,6 +690,11 @@ export class MainReleaseWatchController {
   private lockSkipSha: string | undefined;
   private lockSkipCount = 0;
   private lockSkipAlerted = false;
+  private lastTickMs = 0;
+  private worktreeBusySha: string | undefined;
+  private worktreeBusyCount = 0;
+  private worktreeBusyAlerted = false;
+  private worktreeBusyUntil = 0;
 
   constructor(runner: WatcherRunner, options: WatchControllerOptions) {
     this.runner = runner;
@@ -740,6 +759,13 @@ export class MainReleaseWatchController {
     this.lockSkipSha = undefined;
   }
 
+  private resetWorktreeBusy(): void {
+    this.worktreeBusySha = undefined;
+    this.worktreeBusyCount = 0;
+    this.worktreeBusyAlerted = false;
+    this.worktreeBusyUntil = 0;
+  }
+
   private noteSuccess(sha: string): void {
     this.lastCompletedSha = sha;
     this.lastAttemptedSha = sha;
@@ -749,6 +775,7 @@ export class MainReleaseWatchController {
     this.retriesExhausted = false;
     this.lastDryRunSha = undefined;
     this.resetLockSkips();
+    this.resetWorktreeBusy();
   }
 
   private noteFailure(sha: string, code: number | null): void {
@@ -758,10 +785,12 @@ export class MainReleaseWatchController {
     this.interruptedCount = 0;
     this.retriesExhausted = false;
     this.resetLockSkips();
+    this.resetWorktreeBusy();
   }
 
   private noteInterrupted(sha: string, code: number | null, attempt?: AttemptMatch): void {
     this.resetLockSkips();
+    this.resetWorktreeBusy();
     if (this.interruptedSha !== sha) this.interruptedCount = 0;
     this.interruptedCount += 1;
     if (this.interruptedCount >= MAX_INTERRUPTED_RETRIES) {
@@ -841,14 +870,49 @@ export class MainReleaseWatchController {
     attempt?: AttemptMatch,
   ): void {
     if (published.skipped) {
-      this.noteSkipped(sha, published.reason, attempt);
+      this.noteSkipped(sha, published.reason, attempt, published.detail);
       return;
     }
     if (published.exitCode === 0) this.noteSuccess(sha);
     else if (typeof published.exitCode === "number") this.noteFailure(sha, published.exitCode);
   }
 
-  private noteSkipped(sha: string, reason: string | undefined, attempt?: AttemptMatch): void {
+  private noteWorktreeBusy(sha: string, detail: string | undefined, attempt?: AttemptMatch): void {
+    if (this.worktreeBusySha !== sha) {
+      this.worktreeBusySha = sha;
+      this.worktreeBusyCount = 0;
+      this.worktreeBusyAlerted = false;
+    }
+    this.worktreeBusyCount += 1;
+    const step =
+      WORKTREE_BUSY_BACKOFF_MS[
+        Math.min(this.worktreeBusyCount - 1, WORKTREE_BUSY_BACKOFF_MS.length - 1)
+      ] ?? WORKTREE_BUSY_BACKOFF_MS[2];
+    this.worktreeBusyUntil = this.lastTickMs + step;
+    if (this.lastAttemptedSha === sha) {
+      this.lastAttemptedSha = undefined;
+      this.lastExitCode = null;
+    }
+    if (this.worktreeBusyCount < 3 || this.worktreeBusyAlerted) return;
+    this.worktreeBusyAlerted = true;
+    const message =
+      detail !== undefined && detail.length > 0
+        ? detail
+        : `Release worktree for ${sha} is still in use`;
+    this.runner.onEvent?.({
+      type: "worktree_busy_repeated",
+      sha,
+      message,
+      ...(attempt?.attemptId ? { attemptId: attempt.attemptId } : {}),
+    });
+  }
+
+  private noteSkipped(
+    sha: string,
+    reason: string | undefined,
+    attempt?: AttemptMatch,
+    detail?: string,
+  ): void {
     if (reason === "dry-run" && this.options.dryRun === true) {
       this.lastDryRunSha = sha;
       this.resetLockSkips();
@@ -856,6 +920,10 @@ export class MainReleaseWatchController {
     }
     if (reason === "dry-run") {
       this.resetLockSkips();
+      return;
+    }
+    if (reason === "worktree-busy") {
+      this.noteWorktreeBusy(sha, detail, attempt);
       return;
     }
     if (reason !== "lock-busy") {
@@ -888,7 +956,7 @@ export class MainReleaseWatchController {
   ): void {
     const decision = pid !== undefined ? this.readDecision(sha, pid, attempt) : undefined;
     if (decision?.skipped) {
-      this.noteSkipped(sha, decision.reason, attempt);
+      this.noteSkipped(sha, decision.reason, attempt, decision.detail);
       return;
     }
     if (decision?.exitCode === 0) {
@@ -944,6 +1012,7 @@ export class MainReleaseWatchController {
     readonly mainSha: string;
     readonly action: "idle" | "debouncing" | "started" | "cancelled_and_queued" | "running";
   }> {
+    this.lastTickMs = nowMs;
     const mainSha = (await this.runner.resolveMainSha()).trim();
 
     if (this.externalBuild) {
@@ -1092,6 +1161,13 @@ export class MainReleaseWatchController {
     }
 
     if (nowMs - this.pendingSinceMs < this.options.debounceMs) {
+      return { mainSha, action: "debouncing" };
+    }
+
+    if (this.worktreeBusySha !== undefined && this.worktreeBusySha !== mainSha) {
+      this.resetWorktreeBusy();
+    }
+    if (this.worktreeBusySha === mainSha && nowMs < this.worktreeBusyUntil) {
       return { mainSha, action: "debouncing" };
     }
 

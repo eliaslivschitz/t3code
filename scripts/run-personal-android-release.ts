@@ -40,8 +40,10 @@ import {
   withFileLock,
 } from "./lib/android-version-allocator.ts";
 import {
+  CANCEL_WAIT_MS,
   clearBuildOutcome,
   killProcessTree,
+  waitForBoolean,
   writeBuildOutcome,
   writeSkippedBuildOutcome,
 } from "./lib/android-release-watcher.ts";
@@ -428,68 +430,7 @@ function releaseOwnedPath(worktreeDir: string): string {
   return `${worktreeDir}.owned`;
 }
 
-export type GitOpCommand = "add" | "remove" | "prune";
-
-export function gitOpSidecarPath(worktreeDir: string): string {
-  return `${worktreeDir}.git-op`;
-}
-
-function writeGitOpSidecar(
-  worktreeDir: string,
-  record: {
-    readonly command: GitOpCommand;
-    readonly startedAt: string;
-    readonly runnerPid: number;
-    readonly pid?: number;
-  },
-): void {
-  NodeFS.mkdirSync(NodePath.dirname(worktreeDir), { recursive: true });
-  NodeFS.writeFileSync(gitOpSidecarPath(worktreeDir), `${JSON.stringify(record)}\n`);
-}
-
-function clearGitOpSidecar(worktreeDir: string): void {
-  try {
-    NodeFS.rmSync(gitOpSidecarPath(worktreeDir), { force: true });
-  } catch {
-    // The next runner removes a sidecar whose pid has already exited.
-  }
-}
-
-export function liveGitOperation(worktreeDir: string): number | undefined {
-  let text: string;
-  try {
-    text = NodeFS.readFileSync(gitOpSidecarPath(worktreeDir), "utf8");
-  } catch {
-    return undefined;
-  }
-  let parsed: { pid?: unknown; runnerPid?: unknown; startedAt?: unknown };
-  try {
-    parsed = JSON.parse(text) as { pid?: unknown; runnerPid?: unknown; startedAt?: unknown };
-  } catch {
-    clearGitOpSidecar(worktreeDir);
-    return undefined;
-  }
-  const startedAt = typeof parsed.startedAt === "string" ? parsed.startedAt : undefined;
-  const childPid = typeof parsed.pid === "number" ? parsed.pid : undefined;
-  const runnerPid = typeof parsed.runnerPid === "number" ? parsed.runnerPid : undefined;
-  const tracked = childPid ?? runnerPid;
-  if (
-    tracked === undefined ||
-    !isProcessAlive(tracked) ||
-    (startedAt !== undefined && lockStampPredatesBoot(startedAt)) ||
-    (startedAt !== undefined && processStartedAfter(tracked, startedAt))
-  ) {
-    clearGitOpSidecar(worktreeDir);
-    return undefined;
-  }
-  return tracked;
-}
-
-export function refuseLiveGitOperation(worktreeDir: string): void {
-  if (liveGitOperation(worktreeDir) !== undefined) {
-    throw new Error(worktreePendingMessage(worktreeDir, "present"));
-  }
-}
+type GitWorktreeHold = "add" | "remove" | "prune";
 
 function rmReleaseTree(dir: string): void {
   NodeFS.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
@@ -505,14 +446,14 @@ async function runGitWorktree(
   name: string,
   logDir: string,
   timeoutMs: number,
-  worktreeDir?: string,
+  onStillRunning?: (message: string) => void,
 ): Promise<{
   readonly code: number | null;
   readonly timedOut: boolean;
   readonly stdout: string;
   readonly exited: boolean;
 }> {
-  const command: GitOpCommand | undefined =
+  const hold: GitWorktreeHold | undefined =
     name === "add" || name === "remove" || name === "prune" ? name : undefined;
   return runLoggedCommand({
     command: "git",
@@ -520,8 +461,12 @@ async function runGitWorktree(
     cwd: repoRoot,
     logPath: gitWorktreeLog(logDir, name),
     timeoutMs,
-    ...(worktreeDir !== undefined && command !== undefined
-      ? { gitOp: { worktreeDir, command } }
+    ...(hold !== undefined
+      ? {
+          waitForExit: true,
+          stillRunningLabel: hold,
+          ...(onStillRunning ? { onStillRunning } : {}),
+        }
       : {}),
   });
 }
@@ -678,7 +623,6 @@ async function reusableAfterGit(
         : "remove-timeout";
     return cleanupResult("pending", {
       ...(trashDir !== undefined ? { trashDir } : {}),
-      ...(fallbackDir !== undefined && NodeFS.existsSync(fallbackDir) ? { fallbackDir } : {}),
       pendingReason,
     });
   }
@@ -706,8 +650,8 @@ export async function quarantineReleaseWorktree(
   repoRoot: string,
   worktreeDir: string,
   logDir?: string,
+  onStillRunning?: (message: string) => void,
 ): Promise<ReleaseWorktreeCleanup> {
-  refuseLiveGitOperation(worktreeDir);
   const logs = releaseLogDir(worktreeDir, logDir);
   if (!NodeFS.existsSync(worktreeDir)) {
     const pruned = await runGitWorktree(
@@ -715,8 +659,8 @@ export async function quarantineReleaseWorktree(
       ["worktree", "prune"],
       "prune",
       logs,
-      GIT_WORKTREE_QUERY_TIMEOUT_MS,
-      worktreeDir,
+      GIT_WORKTREE_REMOVE_TIMEOUT_MS,
+      onStillRunning,
     );
     return reusableAfterGit(
       repoRoot,
@@ -741,7 +685,7 @@ export async function quarantineReleaseWorktree(
       "remove",
       logs,
       GIT_WORKTREE_REMOVE_TIMEOUT_MS,
-      worktreeDir,
+      onStillRunning,
     );
     return reusableAfterGit(
       repoRoot,
@@ -760,8 +704,8 @@ export async function quarantineReleaseWorktree(
     ["worktree", "prune"],
     "prune",
     logs,
-    GIT_WORKTREE_QUERY_TIMEOUT_MS,
-    worktreeDir,
+    GIT_WORKTREE_REMOVE_TIMEOUT_MS,
+    onStillRunning,
   );
   return reusableAfterGit(
     repoRoot,
@@ -820,6 +764,7 @@ export async function pruneOtherReleaseWorktrees(
   logPath: string,
   pendingTrash: string[] = [],
   deferredDeletes?: string[],
+  onStillRunning?: (message: string) => void,
 ): Promise<void> {
   let names: string[];
   try {
@@ -856,20 +801,20 @@ export async function pruneOtherReleaseWorktrees(
       }
       continue;
     }
-    if (/^[0-9a-f]{10}\.git-op$/.test(name)) {
-      liveGitOperation(NodePath.join(worktreeRoot, name.slice(0, -".git-op".length)));
-      continue;
-    }
     if (!RELEASE_WORKTREE_NAME.test(name)) continue;
     if (NodePath.resolve(full) === keep) continue;
-    if (liveGitOperation(full) !== undefined) continue;
     const owned =
       NodeFS.existsSync(NodePath.join(full, ".git")) ||
       NodeFS.existsSync(NodePath.join(full, RELEASE_WORKTREE_MARKER)) ||
       NodeFS.existsSync(NodePath.join(full, RELEASE_WORKTREE_OWNED)) ||
       NodeFS.existsSync(releaseOwnedPath(full));
     if (!owned) continue;
-    const cleanup = await quarantineReleaseWorktree(repoRoot, full, NodePath.dirname(logPath));
+    const cleanup = await quarantineReleaseWorktree(
+      repoRoot,
+      full,
+      NodePath.dirname(logPath),
+      onStillRunning,
+    );
     for (const dir of pathsDeletedAfterLockRelease(cleanup)) pendingTrash.push(dir);
     if (cleanup.fallbackDir !== undefined) {
       try {
@@ -1150,7 +1095,9 @@ export function runLoggedCommand(input: {
   readonly logPath: string;
   readonly timeoutMs: number;
   readonly shell?: boolean;
-  readonly gitOp?: { readonly worktreeDir: string; readonly command: GitOpCommand };
+  readonly waitForExit?: boolean;
+  readonly stillRunningLabel?: GitWorktreeHold;
+  readonly onStillRunning?: (message: string) => void;
   readonly stopProcess?: (pid: number) => Promise<boolean>;
   readonly timeoutGraceMs?: number;
 }): Promise<{
@@ -1163,20 +1110,8 @@ export function runLoggedCommand(input: {
   readonly exited: boolean;
 }> {
   NodeFS.mkdirSync(NodePath.dirname(input.logPath), { recursive: true });
-  const gitOp = input.gitOp;
-  const gitOpStartedAt = gitOp ? DateTime.formatIso(DateTime.nowUnsafe()) : undefined;
-  if (gitOp && gitOpStartedAt !== undefined) {
-    writeGitOpSidecar(gitOp.worktreeDir, {
-      command: gitOp.command,
-      startedAt: gitOpStartedAt,
-      runnerPid: process.pid,
-    });
-  }
   return new Promise((resolve) => {
     let child: NodeChildProcess.ChildProcess;
-    const dropGitOp = () => {
-      if (gitOp) clearGitOpSidecar(gitOp.worktreeDir);
-    };
     try {
       child = NodeChildProcess.spawn(input.command, input.args, {
         ...(input.cwd ? { cwd: input.cwd } : {}),
@@ -1187,7 +1122,6 @@ export function runLoggedCommand(input: {
       });
     } catch (error) {
       const message = errorText(error);
-      dropGitOp();
       try {
         NodeFS.appendFileSync(input.logPath, message);
       } catch {
@@ -1203,14 +1137,6 @@ export function runLoggedCommand(input: {
         exited: true,
       });
       return;
-    }
-    if (gitOp && gitOpStartedAt !== undefined && child.pid !== undefined) {
-      writeGitOpSidecar(gitOp.worktreeDir, {
-        command: gitOp.command,
-        startedAt: gitOpStartedAt,
-        runnerPid: process.pid,
-        pid: child.pid,
-      });
     }
     let stdout = "";
     let timedOut = false;
@@ -1249,7 +1175,6 @@ export function runLoggedCommand(input: {
       takeStdout(Buffer.alloc(0), true);
       releasePipes();
       const pid = child.pid;
-      if (gitOp && (pid === undefined || !isProcessAlive(pid))) dropGitOp();
       setImmediate(() => {
         resolve({
           code,
@@ -1263,16 +1188,30 @@ export function runLoggedCommand(input: {
       });
     };
     timer = setTimeout(() => {
+      if (settled) return;
+      if (input.waitForExit === true) {
+        const seconds = Math.round(input.timeoutMs / 1000);
+        const pidText = child.pid === undefined ? "unknown" : String(child.pid);
+        const op = input.stillRunningLabel ?? "command";
+        const line = `git worktree ${op} still running after ${seconds}s, pid ${pidText}; holding run.lock`;
+        try {
+          NodeFS.appendFileSync(input.logPath, `${line}\n`);
+        } catch {
+          // The callback still reports the live child.
+        }
+        input.onStillRunning?.(line);
+        return;
+      }
       timedOut = true;
-      const stop = input.stopProcess ?? killProcessTree;
       const graceMs = input.timeoutGraceMs ?? 15_000;
       if (child.pid === undefined) {
         finish(null, null);
         return;
       }
-      void stop(child.pid).finally(() => {
-        killTimer = setTimeout(() => finish(null, null), graceMs);
-      });
+      // @effect-diagnostics-next-line globalTimers:off -- The finish timer starts with the timeout, not after stop resolves.
+      killTimer = setTimeout(() => finish(null, null), graceMs);
+      const stop = input.stopProcess ?? killProcessTree;
+      void waitForBoolean(stop(child.pid), CANCEL_WAIT_MS);
     }, input.timeoutMs);
     child.on("error", (error) => {
       const message = errorText(error);
@@ -1306,7 +1245,8 @@ const runCommandCapture = Effect.fn("runCommandCapture")(function* (
     readonly logPath?: string;
     readonly timeoutMs?: number;
     readonly shell?: boolean;
-    readonly gitOp?: { readonly worktreeDir: string; readonly command: GitOpCommand };
+    readonly holdUntilExit?: GitWorktreeHold;
+    readonly onStillRunning?: (message: string) => void;
   },
 ) {
   const logPath = options?.logPath ?? NodePath.join(NodeOS.tmpdir(), `t3-android-${stage}.log`);
@@ -1319,7 +1259,13 @@ const runCommandCapture = Effect.fn("runCommandCapture")(function* (
         ...(options?.cwd ? { cwd: options.cwd } : {}),
         ...(options?.env ? { env: options.env } : {}),
         ...(options?.shell ? { shell: true } : {}),
-        ...(options?.gitOp ? { gitOp: options.gitOp } : {}),
+        ...(options?.holdUntilExit
+          ? {
+              waitForExit: true,
+              stillRunningLabel: options.holdUntilExit,
+              ...(options.onStillRunning ? { onStillRunning: options.onStillRunning } : {}),
+            }
+          : {}),
         logPath,
         timeoutMs,
       }),
@@ -1357,6 +1303,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
   readonly skipDelivery: boolean;
   readonly keepWorktree: boolean;
   readonly preferredClientId?: string;
+  readonly onStillRunning?: (message: string) => void;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -1396,6 +1343,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
               stageLog("prune"),
               pendingTrash,
               deferredDeletes,
+              options.onStillRunning,
             );
           }
         } catch {
@@ -1409,6 +1357,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
             options.repoRoot,
             worktreeDir,
             path.join(options.stateDir, "logs"),
+            options.onStillRunning,
           );
           for (const dir of pathsDeletedAfterLockRelease(stale)) pendingTrash.push(dir);
           if (stale.status === "pending") {
@@ -1438,7 +1387,8 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
           cwd: options.repoRoot,
           logPath: stageLog("worktree"),
           timeoutMs: GIT_WORKTREE_ADD_TIMEOUT_MS,
-          gitOp: { worktreeDir, command: "add" },
+          holdUntilExit: "add",
+          ...(options.onStillRunning ? { onStillRunning: options.onStillRunning } : {}),
         },
       );
       const installArgs = [
@@ -1784,6 +1734,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
               options.repoRoot,
               worktreeDir,
               path.join(options.stateDir, "logs"),
+              options.onStillRunning,
             );
             for (const dir of pathsDeletedAfterLockRelease(trashed)) pendingTrash.push(dir);
             if (trashed.fallbackDir !== undefined) {
@@ -1884,6 +1835,22 @@ const command = Command.make(
         skipDelivery,
         keepWorktree,
         ...(Option.isSome(clientId) ? { preferredClientId: clientId.value } : {}),
+        ...(noEscalate
+          ? {}
+          : {
+              onStillRunning: (message: string) => {
+                void Effect.runPromise(
+                  escalateReleaseFailure({
+                    stateDir,
+                    terminal: false,
+                    payload: { sourceSha, stage: "worktree", message },
+                    threadId: escalateThread,
+                    ...(webhookUrl ? { webhookUrl } : {}),
+                    notify: "owner",
+                  }).pipe(Effect.provide(NodeServices.layer), Effect.ignore),
+                );
+              },
+            }),
       };
 
       let attempt = 0;
@@ -1920,6 +1887,19 @@ const command = Command.make(
               stage: "unexpected",
               message: errorText(error),
             };
+        if (payload.stage === "worktree" && payload.message.includes("is still in use")) {
+          writeSkippedBuildOutcome(
+            stateDir,
+            sourceSha,
+            process.pid,
+            "worktree-busy",
+            RUNNER_STARTED_AT,
+            runnerAttemptId(),
+            payload.message,
+          );
+          yield* Console.error(yield* encodeJson({ status: "not-escalated", attempt, ...payload }));
+          return yield* error;
+        }
         const skipReason = releaseSkipReason(dryRun, payload.stage);
         if (skipReason !== undefined) {
           writeSkippedBuildOutcome(
