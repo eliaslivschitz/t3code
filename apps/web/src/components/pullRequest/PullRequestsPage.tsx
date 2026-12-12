@@ -1249,11 +1249,10 @@ export function PullRequestsPage() {
   );
   const panelToggleControls = (
     <PanelLayoutControls
-      showTerminalControl={false}
+      showThreadPageControl={false}
       showThreadPanelControl={false}
-      terminalAvailable={false}
-      terminalOpen={false}
-      terminalShortcutLabel={null}
+      threadPageAvailable={false}
+      threadPageOpen={false}
       threadPanelOpen={false}
       threadPanelPresentation="inline"
       threadPanelShortcutLabel={null}
@@ -1262,7 +1261,7 @@ export function PullRequestsPage() {
       rightPanelOpen={rightPanelState.isOpen}
       rightPanelShortcutLabel={shortcutLabelForCommand(keybindings, "rightPanel.toggle")}
       rightPanelUnavailableLabel={gt`Select a pull request first`}
-      onToggleTerminal={() => undefined}
+      onToggleThreadPage={() => undefined}
       onToggleRightPanel={toggleRightPanel}
     />
   );

@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { threadPageAttachmentId } from "@t3tools/shared/threadPage";
 import {
   CommandId,
   EventId,
@@ -299,7 +300,11 @@ it.effect("queues provider and resource cleanup and preserves an earlier deletio
         { type: "scheduled-tasks.cleanup" },
         { type: "terminal.cleanup" },
         { type: "preview.cleanup" },
-        { type: "attachment.cleanup", attachmentIds: ["shared_file"] },
+        {
+          type: "attachment.cleanup",
+          // The thread's page has no item that names it, so deletion adds it by its fixed id.
+          attachmentIds: ["shared_file", threadPageAttachmentId("thread-delete-plan")!],
+        },
         { type: "thread-content.purge" },
       ],
     );

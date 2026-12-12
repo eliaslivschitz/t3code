@@ -67,12 +67,14 @@ import { extractIcnsPng } from "./icns.ts";
 import {
   mediaFileRevision,
   openMediaFile,
+  readFileRevision,
   readMediaFileHeader,
   realPathWithoutNativeResolver,
   type OpenMediaFile,
 } from "./MediaFile.ts";
 import * as WorkspacePreviewRevisions from "./WorkspacePreviewRevisions.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isThreadPageAttachmentId } from "@t3tools/shared/threadPage";
 
 export const ASSET_ROUTE_PREFIX = "/api/assets";
 
@@ -767,6 +769,10 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
         return yield* new AssetAttachmentNotFoundError({
           resource: input.resource,
         });
+      }
+      // The thread page is rewritten at this id, so viewers reload only when its revision moves.
+      if (isThreadPageAttachmentId(input.resource.attachmentId)) {
+        fileRevision = (yield* readFileRevision(attachmentPath)) ?? undefined;
       }
       const extension = parseAttachmentFileExtension(input.resource.attachmentId);
       const isGenericFile = extension !== null;

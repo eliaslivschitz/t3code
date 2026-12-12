@@ -1129,6 +1129,16 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "thread-page-update":
+      label = done
+        ? resolve(msg`Updated the thread page`)
+        : resolve(msg`Tried to update the thread page`);
+      break;
+    case "thread-page-read":
+      label = done
+        ? resolve(msg`Read the thread page`)
+        : resolve(msg`Tried to read the thread page`);
+      break;
     case "send-to-user": {
       const count = selected.length;
       label = done

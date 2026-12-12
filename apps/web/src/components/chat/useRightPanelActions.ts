@@ -112,6 +112,9 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     }
   };
   const onToggleDiffStable = useStableCallback(onToggleDiff);
+  const toggleThreadPageStable = useStableCallback(() => {
+    if (activeThreadRef) useRightPanelStore.getState().toggle(activeThreadRef, "thread-page");
+  });
   const createBrowserSurface = (profileId?: string, duplicateFrom?: PreviewSessionSnapshot) => {
     if (!activeThreadRef || !canOperatePreview) return;
     void addBrowserSurface({
@@ -360,6 +363,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     openFileSurfaceStable,
     toggleRightPanelMaximizedStable,
     toggleRightPanelStable,
+    toggleThreadPageStable,
     toggleThreadPanelStable,
   };
 }

@@ -33,6 +33,7 @@ export type AttachmentFileRouteParams = {
   readonly sizeBytes: string;
   readonly draftKey?: string;
   readonly htmlRender?: "1";
+  readonly threadPage?: "1";
 };
 
 type AttachmentFileScreenProps = StaticScreenProps<AttachmentFileRouteParams>;
@@ -216,8 +217,10 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
         })),
     ],
   };
-  const subtitle =
-    sizeBytes > 0
+  const threadPage = params.threadPage === "1";
+  const subtitle = threadPage
+    ? gt`Thread page`
+    : sizeBytes > 0
       ? draftKey
         ? gt`Draft attachment · ${{ size: formatAttachmentSize(sizeBytes, messages) }}`
         : gt`Attachment · ${{ size: formatAttachmentSize(sizeBytes, messages) }}`
@@ -262,6 +265,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
         name={params.name}
         environmentId={environmentId}
         htmlRender={params.htmlRender === "1"}
+        threadPage={threadPage}
         nativeViewer={nativeViewer}
         nativeError={nativeError}
         onOpenNative={() => {

@@ -333,11 +333,10 @@ export function WorkflowsPage() {
                 data-workspace-titlebar-controls
               >
                 <PanelLayoutControls
-                  showTerminalControl={false}
+                  showThreadPageControl={false}
                   showThreadPanelControl={false}
-                  terminalAvailable={false}
-                  terminalOpen={false}
-                  terminalShortcutLabel={null}
+                  threadPageAvailable={false}
+                  threadPageOpen={false}
                   threadPanelOpen={false}
                   threadPanelPresentation="inline"
                   threadPanelShortcutLabel={null}
@@ -349,7 +348,7 @@ export function WorkflowsPage() {
                     "rightPanel.toggle",
                   )}
                   rightPanelUnavailableLabel={gt`Select a run first`}
-                  onToggleTerminal={() => undefined}
+                  onToggleThreadPage={() => undefined}
                   onToggleRightPanel={toggleRunPanel}
                 />
               </div>

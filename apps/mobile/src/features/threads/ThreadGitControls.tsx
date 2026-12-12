@@ -124,6 +124,7 @@ export type ThreadGitControlsProps = ThreadGitMenuProps & {
   readonly onOpenTerminal: (terminalId?: string | null) => void;
   readonly onOpenNewTerminal: () => void;
   readonly onRunProjectScript: (script: ProjectScript) => Promise<void>;
+  readonly onOpenThreadPage?: (() => void) | undefined;
 };
 
 function useThreadGitControlModel(props: ThreadGitMenuProps) {
@@ -320,12 +321,34 @@ export function threadTerminalMenu(
   props: ThreadGitControlsProps,
   resolve: MessageResolver = m,
 ): AppBarMenu | null {
-  if (!props.canOpenTerminal) return null;
+  const threadPageItems =
+    props.onOpenThreadPage === undefined
+      ? []
+      : [
+          {
+            id: "thread-page",
+            title: resolve(msg("Thread page")),
+            icon: "doc.text" as const,
+            subtitle: resolve(msg("The page this thread keeps up to date")),
+            onPress: props.onOpenThreadPage,
+          },
+        ];
+  if (!props.canOpenTerminal) {
+    return threadPageItems.length === 0
+      ? null
+      : {
+          title: resolve(msg("Thread page")),
+          icon: "doc.text",
+          separateBackground: false,
+          items: threadPageItems,
+        };
+  }
   return {
-    title: resolve(msg("Terminal")),
-    icon: "terminal",
+    title: resolve(msg("Thread page")),
+    icon: "doc.text",
     separateBackground: false,
     items: [
+      ...threadPageItems,
       ...(props.projectScripts.length > 0
         ? props.projectScripts.map((script) => ({
             id: `script-${script.id}`,

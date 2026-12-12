@@ -9,6 +9,8 @@ import {
   HTML_RENDER_THEME_GUIDE,
   HTML_RENDER_TOOL_NAME,
 } from "@t3tools/shared/htmlRender";
+import { THREAD_PAGE_READ_TOOL_NAME, THREAD_PAGE_TOOL_NAME } from "@t3tools/shared/threadPage";
+import { ThreadId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
@@ -113,8 +115,80 @@ const HtmlRenderTool = Tool.make(HTML_RENDER_TOOL_NAME, {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+const PageThreadId = ThreadId.annotate({
+  description: "The thread whose page this is. Default: yours.",
+});
+
+const PageEdit = Schema.Struct({
+  oldText: Schema.String.check(Schema.isMinLength(1)).annotate({
+    description: "Exact text of the page source; must occur exactly once.",
+  }),
+  newText: Schema.String.check(Schema.isMaxLength(512_000)),
+});
+
+// Like html_render, this changes only a thread's page, so read-only sandboxes and plan mode may use it.
+const ThreadPageTool = Tool.make(THREAD_PAGE_TOOL_NAME, {
+  description: `Write this thread's page: one living HTML page the user opens from the thread header. Keep it current as the work moves: goal, status, decisions, open questions, links, files, commands, previews, charts. Pass exactly one of html or path to replace the whole page, or edits to change parts of it in order; ${THREAD_PAGE_READ_TOOL_NAME} returns the source the edits apply to. A subagent writing its parent's page passes the parent's threadId, which its brief must give it. The page fills a full panel and scrolls. ${PAGE_RULES} ${HTML_RENDER_THEME_GUIDE}`,
+  parameters: Schema.Struct({
+    path: Schema.optional(HtmlPath),
+    html: Schema.optional(Html),
+    edits: Schema.optional(
+      Schema.Array(PageEdit).check(Schema.isMinLength(1), Schema.isMaxLength(64)),
+    ),
+    threadId: Schema.optional(PageThreadId),
+  }),
+  success: Schema.Struct({
+    attachmentId: Schema.String,
+    message: Schema.String,
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    HtmlRender.HtmlRender,
+  ],
+})
+  .annotate(Tool.Title, "Update thread page")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+const ThreadPageReadTool = Tool.make(THREAD_PAGE_READ_TOOL_NAME, {
+  description: `Read the HTML source of a thread's page, as ${THREAD_PAGE_TOOL_NAME} last wrote it, to edit it.`,
+  parameters: Schema.Struct({
+    threadId: Schema.optional(PageThreadId),
+  }),
+  success: Schema.Struct({
+    html: Schema.optional(Schema.String),
+    message: Schema.optional(Schema.String),
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    HtmlRender.HtmlRender,
+  ],
+})
+  .annotate(Tool.Title, "Read thread page")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
 export const HtmlPreviewToolkit = Toolkit.make(HtmlPreviewTool);
+
+export const ThreadPageToolkit = Toolkit.make(ThreadPageTool, ThreadPageReadTool);
 
 export const HtmlRenderToolkit = Toolkit.make(HtmlRenderTool);
 
-export const HtmlToolkit = Toolkit.make(HtmlPreviewTool, HtmlRenderTool);
+export const HtmlToolkit = Toolkit.make(
+  HtmlPreviewTool,
+  HtmlRenderTool,
+  ThreadPageTool,
+  ThreadPageReadTool,
+);
