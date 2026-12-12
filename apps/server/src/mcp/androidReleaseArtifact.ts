@@ -17,10 +17,14 @@ import { readAndroidApkManifest } from "./androidApkTarget.ts";
 
 export class DeliveryError extends Schema.TaggedError<DeliveryError>()(
   "AndroidReleaseDeliveryError",
-  { message: Schema.String },
+  { message: Schema.String, invalid: Schema.optional(Schema.Boolean) },
 ) {}
+export const isDeliveryError = Schema.is(DeliveryError);
 export const deliveryError = (cause: unknown) =>
-  new DeliveryError({ message: cause instanceof Error ? cause.message : String(cause) });
+  isDeliveryError(cause)
+    ? cause
+    : new DeliveryError({ message: cause instanceof Error ? cause.message : String(cause) });
+export const invalidArtifact = (message: string) => new DeliveryError({ message, invalid: true });
 export const releases = {
   plus: {
     package: "com.t3tools.t3code",
@@ -74,13 +78,13 @@ export const snapshot = async (root: string, directory: string, item: InboxItem)
     !NodePath.isAbsolute(item.artifactPath) ||
     NodePath.relative(item.artifactPath, await NodeFSP.realpath(item.artifactPath)) !== ""
   )
-    throw new Error("Artifact outside the canonical release directory");
+    throw invalidArtifact("Artifact outside the canonical release directory");
   if (
     !/^[a-f0-9]{64}$/.test(item.artifactSha256) ||
     !/^[a-f0-9]{40}$/.test(item.sourceSha) ||
     item.package !== releases[item.variant].package
   )
-    throw new Error("Invalid release identity");
+    throw invalidArtifact("Invalid release identity");
   if (NodePath.sep === "\\") {
     const environment = HostProcess.Environment.defaultValue();
     // NTFS reparse tags include types that Node's lstat does not report as symlinks.
@@ -114,7 +118,7 @@ export const snapshot = async (root: string, directory: string, item: InboxItem)
       info.size <= 0 ||
       info.size > maxBytes
     )
-      throw new Error("Invalid release artifact");
+      throw invalidArtifact("Invalid release artifact");
     const path = NodePath.join(
       directory,
       NodeCrypto.randomUUID() + (item.kind === "apk" ? ".apk" : ".t3update"),
@@ -130,22 +134,33 @@ export const snapshot = async (root: string, directory: string, item: InboxItem)
         if (!bytesRead) break;
         const chunk = buffer.subarray(0, bytesRead);
         size += bytesRead;
-        if (size > maxBytes) throw new Error("Oversize release artifact");
+        if (size > maxBytes) throw invalidArtifact("Oversize release artifact");
         hash.update(chunk);
         await out.writeFile(chunk);
       }
       if (size !== info.size || hash.digest("hex") !== item.artifactSha256)
-        throw new Error("Release size or sha256 mismatch");
+        throw invalidArtifact("Release size or sha256 mismatch");
       complete = true;
       return path;
     } finally {
       await out.close();
-      if (!complete) await NodeFSP.unlink(path);
+      if (!complete) await NodeFSP.unlink(path).catch(() => undefined);
     }
   } finally {
     await source.close();
   }
 };
+export function classifySignerFailure(error: unknown) {
+  const result = error as { code?: unknown; killed?: boolean; stderr?: string; stdout?: string };
+  // Spawn failures, timeout, unusable jars, JVM startup failures and resource exhaustion are retryable.
+  const output = [result?.stderr, result?.stdout].join("\n");
+  return typeof result?.code === "number" &&
+    !result.killed &&
+    /^DOES NOT VERIFY\s*$/m.test(output) &&
+    !/OutOfMemoryError|Could not create the Java Virtual Machine/i.test(output)
+    ? invalidArtifact("APK verification failed")
+    : deliveryError(error);
+}
 export const inspectRelease = Effect.fn("AndroidReleaseDelivery.inspect")(function* (
   path: string,
   item: InboxItem,
@@ -153,9 +168,11 @@ export const inspectRelease = Effect.fn("AndroidReleaseDelivery.inspect")(functi
   jar: string,
 ) {
   if (item.kind === "apk") {
-    const manifest = yield* readAndroidApkManifest(path);
+    const manifest = yield* readAndroidApkManifest(path).pipe(
+      Effect.mapError(() => invalidArtifact("Malformed APK manifest")),
+    );
     if (manifest.target !== item.variant || !manifest.versionCode)
-      return yield* deliveryError("APK target or version mismatch");
+      return yield* invalidArtifact("APK target or version mismatch");
     const result = yield* Effect.tryPromise({
       try: (signal) =>
         execFile(java, ["-jar", jar, "verify", "--print-certs", path], {
@@ -163,12 +180,7 @@ export const inspectRelease = Effect.fn("AndroidReleaseDelivery.inspect")(functi
           windowsHide: true,
           signal,
         }),
-      catch: (error) =>
-        deliveryError(
-          typeof (error as NodeJS.ErrnoException).code === "number"
-            ? "APK verification failed"
-            : error,
-        ),
+      catch: classifySignerFailure,
     });
     const digests = result.stdout
       .split(/\r?\n/)
@@ -180,7 +192,7 @@ export const inspectRelease = Effect.fn("AndroidReleaseDelivery.inspect")(functi
         line.split("certificate SHA-256 digest:").at(-1)?.trim().replaceAll(":", "").toLowerCase(),
       );
     if (!digests.length || digests.some((d) => d !== releases[item.variant].pin))
-      return yield* deliveryError("APK signer mismatch");
+      return yield* invalidArtifact("APK signer mismatch");
     return manifest.versionCode;
   }
   const archive = yield* openZipArchive(path, (message) => deliveryError(message));

@@ -631,6 +631,9 @@ export const confirmDeliveryState = Effect.fn("confirmDeliveryState")(function* 
           ...existingReceipts,
           [updated.variant]: {
             ...apkBaseline,
+            ...(updated.kind === "apk"
+              ? { artifactSha256: updated.artifactSha256, versionCode: updated.versionCode }
+              : {}),
             variant: updated.variant,
             package: updated.package,
             sourceSha: updated.sourceSha,
@@ -651,6 +654,18 @@ export const confirmDeliveryState = Effect.fn("confirmDeliveryState")(function* 
         return { item: updated, receiptsPath };
       }),
     ),
+  ).pipe(
+    Effect.catchTags({
+      VersionAllocationError: (error) =>
+        Effect.fail(
+          new DeliveryQueueError({
+            message:
+              error.message.includes("run.lock") && error.message.includes("Timed out")
+                ? "A release build is running. Retry confirmation after it finishes."
+                : error.message,
+          }),
+        ),
+    }),
   );
 });
 

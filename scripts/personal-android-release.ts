@@ -393,7 +393,7 @@ function needsCandidateMeasurement(
   );
 }
 
-const approvalFromGit = Effect.fn("approvalFromGit")(function* (
+export const approvalFromGit = Effect.fn("approvalFromGit")(function* (
   source: string,
   receiptsPath: string,
   base: string | undefined,
@@ -404,7 +404,8 @@ const approvalFromGit = Effect.fn("approvalFromGit")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const sourceSha = yield* decodeSha(source);
-  const receipts = yield* decodeReceipts(yield* fs.readFileString(receiptsPath)).pipe(
+  const receipts = yield* fs.readFileString(receiptsPath).pipe(
+    Effect.flatMap(decodeReceipts),
     Effect.filterOrFail(
       (value) => value.plus.variant === "plus" && (!value.lite || value.lite.variant === "lite"),
       () => new ReleasePlanError({ message: "Receipt variant does not match its slot." }),

@@ -55,6 +55,9 @@ const observation = Schema.Struct({
   installed: Schema.Literal(true),
   privateRouteVerified: Schema.Literal(true),
 });
+const decodeAlertConsumer = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Struct({ at: Schema.Number, targets: Schema.Array(Schema.String) })),
+);
 const decodeAcknowledgedAlerts = Schema.decodeEffect(
   Schema.fromJsonString(Schema.Array(Schema.String)),
 );
@@ -70,7 +73,9 @@ export const mergeReleaseObservations = Effect.fn("mergeReleaseObservations")(fu
 ) {
   const fs = yield* FileSystem.FileSystem;
   const entries = yield* decodeObservations(yield* fs.readFileString(observationsPath));
-  const existing = yield* decodeInstalledReceipts(yield* fs.readFileString(receiptsPath));
+  const existing = (yield* fs.exists(receiptsPath))
+    ? yield* decodeInstalledReceipts(yield* fs.readFileString(receiptsPath))
+    : {};
   const merged = { ...existing };
   for (const variant of ["plus", "lite"] as const) {
     const proof = entries[variant],
@@ -97,6 +102,37 @@ export const mergeReleaseObservations = Effect.fn("mergeReleaseObservations")(fu
   yield* fs
     .rename(tmp, receiptsPath)
     .pipe(Effect.onError(() => fs.remove(tmp).pipe(Effect.ignore)));
+});
+
+export const syncReleaseObservations = Effect.fn("syncReleaseObservations")(function* (
+  stateDir: string,
+  receiptsPath: string,
+  observationsPath: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  {
+    const ackPath = path.join(path.dirname(observationsPath), "acknowledged-alerts.json");
+    yield* Effect.gen(function* () {
+      if (!(yield* fs.exists(ackPath))) return;
+      const names = yield* decodeAcknowledgedAlerts(yield* fs.readFileString(ackPath));
+      for (const name of names) {
+        if (/^[a-f0-9]{12}-[0-9]+-(terminal|advisory)-[a-f0-9]{8}\.json$/.test(name))
+          yield* fs.remove(path.join(stateDir, "alerts", name), { force: true });
+      }
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Could not prune acknowledged release alerts", { error }),
+      ),
+    );
+  }
+  if (yield* fs.exists(observationsPath)) {
+    yield* mergeReleaseObservations(receiptsPath, observationsPath).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Could not merge Android installation observations", { error }),
+      ),
+    );
+  }
 });
 
 export const DEFAULT_ESCALATION_THREAD_ID =
@@ -1045,8 +1081,8 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
       (error) => new PipelineError({ stage: "configuration", message: String(error) }),
     ),
   );
-  if (Option.isSome(observationFile)) {
-    const target = notify === "repair" ? repairThreadId : options.threadId;
+  const target = notify === "repair" ? repairThreadId : options.threadId;
+  const queueAlert = Effect.gen(function* () {
     if (!target) return { escalated: false, channel: "local-only" as const, recordPath };
     const folder = path.join(options.stateDir, "alerts");
     yield* fs.makeDirectory(folder, { recursive: true });
@@ -1062,7 +1098,27 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
     const file = path.join(folder, episode);
     yield* fs.writeFileString(file + ".tmp", yield* encodeJson(envelope));
     yield* fs.rename(file + ".tmp", file);
+    yield* Console.error("Android release alert queued for server delivery", {
+      target,
+      recordPath,
+    });
     return { escalated: true, channel: "outbox" as const, recordPath };
+  });
+  if (Option.isSome(observationFile)) {
+    const status = yield* fs
+      .readFileString(path.join(path.dirname(observationFile.value), "alert-consumer.json"))
+      .pipe(Effect.flatMap(decodeAlertConsumer), Effect.option);
+    if (
+      target &&
+      Option.isSome(status) &&
+      status.value.targets.includes(target) &&
+      stamp - status.value.at < 120_000
+    )
+      return yield* queueAlert;
+    yield* Console.error(
+      "Android release alert consumer unavailable for target; trying configured fallback",
+      { target, recordPath },
+    );
   }
   if (notify === "repair" && repairThreadId) {
     const sent = yield* callAcpMcpTool(
@@ -1138,6 +1194,7 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
     }
   }
 
+  if (Option.isSome(observationFile)) return yield* queueAlert;
   return { escalated: false, channel: "local-record-only" as const, recordPath };
 });
 
@@ -1388,13 +1445,6 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
   const artifactsDir = path.join(options.stateDir, "artifacts");
   const releasesDir = path.join(options.stateDir, "releases");
 
-  if (!(yield* fs.exists(receiptsPath))) {
-    return yield* new PipelineError({
-      stage: "preflight",
-      message: `Missing installed receipts file at ${receiptsPath}. Seed it before running the release pipeline.`,
-    });
-  }
-
   const shortSha = options.sourceSha.slice(0, 10);
   const worktreeDir = path.join(options.worktreeRoot, shortSha);
   const stageLog = (stage: string) =>
@@ -1413,32 +1463,8 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
           (error) => new PipelineError({ stage: "configuration", message: String(error) }),
         ),
       );
-      if (!options.dryRun && Option.isSome(observations)) {
-        const ackPath = path.join(path.dirname(observations.value), "acknowledged-alerts.json");
-        yield* Effect.gen(function* () {
-          if (!(yield* fs.exists(ackPath))) return;
-          const names = yield* decodeAcknowledgedAlerts(yield* fs.readFileString(ackPath));
-          for (const name of names) {
-            if (/^[a-f0-9]{12}-[0-9]+-(terminal|advisory)-[a-f0-9]{8}\.json$/.test(name))
-              yield* fs.remove(path.join(options.stateDir, "alerts", name), { force: true });
-          }
-        }).pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("Could not prune acknowledged release alerts", { error }),
-          ),
-        );
-      }
-      if (
-        !options.dryRun &&
-        Option.isSome(observations) &&
-        (yield* fs.exists(observations.value))
-      ) {
-        yield* mergeReleaseObservations(receiptsPath, observations.value).pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("Could not merge Android installation observations", { error }),
-          ),
-        );
-      }
+      if (!options.dryRun && Option.isSome(observations))
+        yield* syncReleaseObservations(options.stateDir, receiptsPath, observations.value);
       yield* Effect.promise(async () => {
         try {
           pruneOldFiles(path.join(options.stateDir, "logs"));

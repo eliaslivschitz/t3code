@@ -14,6 +14,8 @@ import {
   type DpopPublicJwk,
 } from "@t3tools/shared/dpop";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as TestClock from "effect/testing/TestClock";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -698,11 +700,30 @@ describe("AndroidUpdateMailbox", () => {
                   idempotent: true,
                 });
 
+                const rotatedKey = createDpopKeyPair();
+                const rotated =
+                  yield* (yield* AndroidUpdateMailbox.AndroidUpdateMailbox).enrollDevice({
+                    session: {
+                      sessionId: AuthSessionId.make("sess-a"),
+                      subject: EnvironmentAuth.CLOUD_CONNECT_SUBJECT,
+                      method: "dpop-access-token",
+                      scopes: AuthStandardClientScopes,
+                      proofKeyThumbprint: connectKeyA.thumbprint,
+                    },
+                    request: {
+                      clientId: "t3plus-fold",
+                      deviceName: "Fold 8",
+                      appVariant: "plus",
+                      appVersion: "2.4.0",
+                      publicJwk: rotatedKey.publicJwk,
+                    },
+                  });
+                expect(rotated.enrollmentId).not.toBe(enrolledA.enrollmentId);
                 const installation = {
                   method: "POST" as const,
                   url: receiptUrl,
-                  token: enrolledA.mailboxToken,
-                  keyPair: mailboxKeyA,
+                  token: rotated.mailboxToken!,
+                  keyPair: rotatedKey,
                   headers: { "content-type": "application/json" },
                   body: JSON.stringify({
                     receiptId: "rcpt-installed",
@@ -738,8 +759,8 @@ describe("AndroidUpdateMailbox", () => {
                 const afterRevoke = yield* runHttpRoute(handler, {
                   method: "POST",
                   url: `${baseUrl}/api/android-updates/mailbox/ping`,
-                  token: enrolledA.mailboxToken,
-                  keyPair: mailboxKeyA,
+                  token: rotated.mailboxToken!,
+                  keyPair: rotatedKey,
                 });
                 expect(afterRevoke.status).toBe(401);
               }).pipe(Effect.provide(services));
@@ -847,6 +868,25 @@ describe("AndroidUpdateMailbox", () => {
                   "00000000-0000-4000-8000-000000000000.apk",
                 );
                 NodeFS.mkdirSync(stuckSnapshot, { recursive: true });
+                yield* Effect.void.pipe(
+                  Effect.provide(
+                    ReleaseDelivery.layer.pipe(
+                      Layer.provide(Layer.mock(ThreadManagementService)({})),
+                      Layer.provide(
+                        ConfigProvider.layer(
+                          ConfigProvider.fromEnv({
+                            env: {
+                              T3_ANDROID_RELEASE_DELIVERY_CONFIG: NodePath.join(
+                                stateDir,
+                                "absent-config.json",
+                              ),
+                            },
+                          }),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
                 const workerLayer = ReleaseDelivery.layerWithConfig({
                   releaseDir,
                   clientId: "t3plus-fold",
@@ -890,7 +930,25 @@ describe("AndroidUpdateMailbox", () => {
                   ).toHaveLength(0);
                   NodeFS.writeFileSync(NodePath.join(stateDir, "missing-java"), "");
                   NodeFS.writeFileSync(NodePath.join(stateDir, "missing-jar"), "");
-                  const invalidNext = { ...invalidApk, artifactSha256: "8".repeat(64) };
+                  const invalidPath = NodePath.join(artifacts, "malformed.apk");
+
+                  const invalidBytes = Buffer.concat([bytes, Buffer.from("malformed")]);
+                  NodeFS.writeFileSync(invalidPath, invalidBytes);
+                  const invalidNext = {
+                    ...invalidApk,
+                    artifactPath: invalidPath,
+                    artifactSha256: NodeCrypto.createHash("sha256")
+                      .update(invalidBytes)
+                      .digest("hex"),
+                  };
+                  NodeFS.writeFileSync(
+                    NodePath.join(reports, invalidNext.sourceSha + "-lite.json"),
+                    JSON.stringify({
+                      ...invalidNext,
+                      action: "apk",
+                      sizeBytes: invalidBytes.length,
+                    }),
+                  );
                   NodeFS.writeFileSync(
                     queuePath,
                     JSON.stringify({ version: 1, items: [invalidNext, release] }),
@@ -927,7 +985,7 @@ describe("AndroidUpdateMailbox", () => {
                   expect(renewed?.job).not.toBe(offer!.job);
                   const next = {
                     ...release,
-                    sourceSha: "d".repeat(40),
+                    sourceSha: release.sourceSha,
                     updateId: "ota-next",
                     artifactPath: NodePath.join(artifacts, "next.t3update"),
                   };
@@ -946,10 +1004,7 @@ describe("AndroidUpdateMailbox", () => {
                     JSON.stringify({ ...next, action: "ota", sizeBytes: nextBytes.length }),
                   );
                   const queueFile = NodePath.join(releaseDir, "delivery-queue.json");
-                  NodeFS.writeFileSync(
-                    queueFile,
-                    JSON.stringify({ version: 1, items: [release, next] }),
-                  );
+                  NodeFS.writeFileSync(queueFile, JSON.stringify({ version: 1, items: [next] }));
                   yield* worker.drain();
                   const [nextJob] = yield* sql<{
                     job: string;
@@ -1023,7 +1078,7 @@ describe("AndroidUpdateMailbox", () => {
                     queueFile,
                     JSON.stringify({ version: 1, items: [staged, next, release] }),
                   );
-                  yield* sql`INSERT INTO android_release_intent(digest,target,version,job,state,since,item,winner) VALUES(${staged.artifactSha256},'plus',64,${apk.job.jobId},'offered',${Date.parse("2099-01-01T00:00:00Z")},${JSON.stringify(staged)},1)`;
+                  yield* sql`INSERT INTO android_release_intent(digest,target,version,job,state,since,item,winner) VALUES(${staged.artifactSha256},'plus',64,${apk.job.jobId},'offered',${0},${JSON.stringify(staged)},1)`;
                   const principal = {
                     enrollmentId: cloudEnrolled.enrollmentId,
                     clientId: "t3plus-fold",
@@ -1040,6 +1095,19 @@ describe("AndroidUpdateMailbox", () => {
                       state: string;
                     }>`SELECT state FROM android_release_intent WHERE target='plus'`)[0]?.state,
                   ).toBe("staged");
+                  const stagedSince = (yield* sql<{
+                    since: number;
+                  }>`SELECT since FROM android_release_intent WHERE target='plus'`)[0]!.since;
+                  expect(stagedSince).toBeGreaterThan(0);
+                  const clock = yield* TestClock.make();
+                  yield* clock.setTime(stagedSince + 3_600_001);
+                  yield* worker.drain().pipe(Effect.provideService(Clock.Clock, clock));
+                  expect(
+                    yield* sql`SELECT prior_job FROM android_release_reoffered WHERE prior_job=${apk.job.jobId}`,
+                  ).toHaveLength(1);
+                  // Resume a confirmation offer already staged by the mailbox before the service restarted.
+                  yield* sql`UPDATE android_release_reoffered SET revoked=1 WHERE prior_job=${apk.job.jobId}`;
+                  yield* sql`UPDATE android_release_intent SET state='staged',job=${apk.job.jobId} WHERE target='plus'`;
                   yield* mailbox.recordReceiptForPrincipal(principal, apk.job.jobId, {
                     receiptId: "apk-installed",
                     status: "already_imported",
@@ -1057,6 +1125,23 @@ describe("AndroidUpdateMailbox", () => {
                     versionCode: 64,
                     installed: true,
                   });
+                  // Crash image: the switch committed, the old mailbox job is live, and the replacement vanished.
+                  yield* sql`UPDATE android_update_mailbox_jobs SET state='queued',revoked_at=NULL WHERE job_id=${apk.job.jobId}`;
+                  yield* sql`UPDATE android_release_intent SET winner=0,state='superseded' WHERE target='plus'`;
+                  yield* sql`INSERT INTO android_release_intent(digest,target,state,since,item,winner) VALUES('lost','plus','pending',0,${JSON.stringify(staged)},1)`;
+                  NodeFS.writeFileSync(queueFile, JSON.stringify({ version: 1, items: [] }));
+                  yield* worker.drain();
+                  expect(
+                    (yield* sql<{
+                      state: string;
+                    }>`SELECT state FROM android_update_mailbox_jobs WHERE job_id=${apk.job.jobId}`)[0]
+                      ?.state,
+                  ).toBe("revoked");
+                  expect(
+                    (yield* sql<{
+                      reason: string;
+                    }>`SELECT reason FROM android_release_intent WHERE digest='lost'`)[0]?.reason,
+                  ).toMatch(/disappeared/);
                 }).pipe(Effect.provide(workerLayer));
                 const f1 = NodePath.join(stateDir, "v1.apk");
                 const f2 = NodePath.join(stateDir, "v2.apk");

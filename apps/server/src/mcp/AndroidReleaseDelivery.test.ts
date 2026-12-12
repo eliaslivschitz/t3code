@@ -3,7 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { expect, it } from "@effect/vitest";
 import { selectWinner } from "./AndroidReleaseDelivery.ts";
-import { type InboxItem, releases } from "./androidReleaseArtifact.ts";
+import { classifySignerFailure, type InboxItem, releases } from "./androidReleaseArtifact.ts";
 
 const row = (
   variant: InboxItem["variant"],
@@ -77,4 +77,36 @@ it("uses the same release pins as the two Android package checks", () => {
     )?.[1];
     expect(releases[variant].pin).toBe(pin);
   }
+});
+
+it("classifies verifier evidence independently of JVM or spawn failures", () => {
+  const failure = (stderr: string, code: number | string = 1) =>
+    Object.assign(new Error(stderr), { code, stderr });
+  expect(classifySignerFailure(failure("DOES NOT VERIFY\nERROR: No signatures")).message).toBe(
+    "APK verification failed",
+  );
+  for (const error of [
+    failure("Error: Invalid or corrupt jarfile"),
+    failure("OutOfMemoryError"),
+    failure("java not found", "ENOENT"),
+    failure("UnsupportedClassVersionError"),
+  ])
+    expect(classifySignerFailure(error).message).toBe(error.message);
+});
+
+it("keeps a restored older OTA behind a later producer record despite its inbox position", () => {
+  const imported = row("lite", "new", "ota"),
+    restored = row("lite", "old", "ota");
+  expect(
+    selectWinner(
+      [imported, restored],
+      new Map(),
+      { installed: true, runtime: "r1", versionCode: 42 },
+      new Map(),
+      new Map([
+        ["new", 200],
+        ["old", 100],
+      ]),
+    ),
+  ).toBe(imported);
 });

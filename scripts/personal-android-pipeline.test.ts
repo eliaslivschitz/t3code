@@ -1,3 +1,4 @@
+import { approvalFromGit } from "./personal-android-release.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
@@ -8,6 +9,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -82,6 +84,7 @@ import {
   readCommittedAndroidVersionFloor,
   releaseFailureDisposition,
   mergeReleaseObservations,
+  syncReleaseObservations,
 } from "./run-personal-android-release.ts";
 
 function thrownMessage(cause: unknown): string {
@@ -107,6 +110,34 @@ const SHA_1 = "1".repeat(40);
 const SHA_2 = "2".repeat(40);
 const CERT_FP = "a".repeat(64);
 const ARTIFACT_SHA = "f".repeat(64);
+
+it.effect(
+  "falls back to full APKs for absent or malformed receipts and prunes only acknowledged alerts",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem,
+        path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped(),
+        receipts = path.join(dir, "installed.json"),
+        observations = path.join(dir, "observations.json");
+      for (const malformed of [false, true]) {
+        if (malformed) yield* fs.writeFileString(receipts, "{");
+        const plan = yield* approvalFromGit(SHA_1, receipts, undefined);
+        expect(plan.kind).toBe("release");
+      }
+      const ack = "abcdef012345-123-terminal-deadbeef.json";
+      yield* fs.makeDirectory(path.join(dir, "alerts"));
+      yield* fs.writeFileString(path.join(dir, "alerts", ack), "{}");
+      yield* fs.writeFileString(
+        path.join(dir, "acknowledged-alerts.json"),
+        JSON.stringify([ack, "../installed.json"]),
+      );
+      yield* fs.writeFileString(observations, "{");
+      yield* syncReleaseObservations(dir, receipts, observations);
+      expect(yield* fs.exists(path.join(dir, "alerts", ack))).toBe(false);
+      expect(yield* fs.readFileString(receipts)).toBe("{");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
 
 it.effect("merges confirmed observations once and preserves a newer installed APK", () =>
   Effect.gen(function* () {
@@ -247,7 +278,7 @@ it.live(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect(
+it.live(
   "queues Fold 8 deliveries while offline, drains on reconnect, and only promotes installed.json after confirmation",
   () =>
     Effect.gen(function* () {
@@ -362,6 +393,23 @@ it.effect(
       }).pipe(Effect.flip);
       expect(badConfirm).toBeInstanceOf(DeliveryQueueError);
 
+      const runLock = path.join(stateDir, "run.lock");
+      yield* fs.writeFileString(
+        runLock,
+        JSON.stringify({
+          pid: process.pid,
+          token: "build",
+          acquiredAt: DateTime.formatIso(yield* DateTime.now),
+        }),
+      );
+      const confirmation = yield* confirmDeliveryState({
+        stateDir,
+        jobId: `${SHA_1}:lite`,
+        state: "installed",
+      }).pipe(Effect.timeoutOption("250 millis"));
+      expect(confirmation._tag).toBe("None");
+      expect(yield* fs.exists(path.join(stateDir, "installed.json"))).toBe(false);
+      yield* fs.remove(runLock);
       // Confirming ota_activated / installed updates queue and promotes installed.json.
       yield* confirmDeliveryState({ stateDir, jobId: `${SHA_1}:plus`, state: "ota_activated" });
       yield* confirmDeliveryState({ stateDir, jobId: `${SHA_1}:lite`, state: "installed" });
@@ -377,6 +425,8 @@ it.effect(
         lite: {
           sourceSha: SHA_1,
           runtime: "rt-lite-1",
+          versionCode: 24,
+          artifactSha256: ARTIFACT_SHA,
           installed: true,
           privateRouteVerified: true,
         },
