@@ -19,8 +19,8 @@ function hermesCommandPatch(indent, expr) {
   ].join("\n");
 }
 
-// A package whose real path is the main checkout's pnpm store is outside this
-// worktree. Junctioning android/build there would write into that store.
+// Move android/build only when the package itself is inside this worktree.
+// A pnpm store outside the worktree is left on its own build directory.
 const LINK_LINES = [
   '    def t3PlusBuildLink = new File(sub.projectDir, "build")',
   "    def t3PlusWorktreeRoot = rootProject.projectDir.parentFile.parentFile.parentFile.canonicalFile",
@@ -28,21 +28,44 @@ const LINK_LINES = [
   "    def t3PlusInsideWorktree = t3PlusPackageDir.absolutePath.toLowerCase().startsWith(t3PlusWorktreeRoot.absolutePath.toLowerCase() + File.separator)",
   "    if (t3PlusInsideWorktree && org.gradle.internal.os.OperatingSystem.current().isWindows()) {",
   '      def t3PlusQuery = ["cmd", "/c", "fsutil", "reparsepoint", "query", t3PlusBuildLink.absolutePath].execute()',
-  "      t3PlusQuery.waitFor()",
+  "      def t3PlusQueryOut = new StringBuffer()",
+  "      def t3PlusQueryErr = new StringBuffer()",
+  "      t3PlusQuery.waitForProcessOutput(t3PlusQueryOut, t3PlusQueryErr)",
   "      if (t3PlusQuery.exitValue() == 0) {",
   '        def t3PlusRemove = ["cmd", "/c", "rmdir", t3PlusBuildLink.absolutePath].execute()',
-  "        t3PlusRemove.waitFor()",
-  "      } else if (t3PlusBuildLink.isDirectory()) {",
-  "        t3PlusBuildLink.deleteDir()",
+  "        def t3PlusRemoveOut = new StringBuffer()",
+  "        def t3PlusRemoveErr = new StringBuffer()",
+  "        t3PlusRemove.waitForProcessOutput(t3PlusRemoveOut, t3PlusRemoveErr)",
+  "      } else {",
+  "        def t3PlusRealDir = java.nio.file.Paths.get(t3PlusBuildLink.absolutePath)",
+  "        if (java.nio.file.Files.isDirectory(t3PlusRealDir, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {",
+  "          java.nio.file.Files.walk(t3PlusRealDir).sorted { a, b -> b.compareTo(a) }.forEach { java.nio.file.Files.deleteIfExists(it) }",
+  "        }",
   "      }",
   "      t3PlusShortBuild.mkdirs()",
   '      def t3PlusMkLink = ["cmd", "/c", "mklink", "/J", t3PlusBuildLink.absolutePath, t3PlusShortBuild.absolutePath].execute()',
-  "      t3PlusMkLink.waitFor()",
+  "      def t3PlusMkOut = new StringBuffer()",
+  "      def t3PlusMkErr = new StringBuffer()",
+  "      t3PlusMkLink.waitForProcessOutput(t3PlusMkOut, t3PlusMkErr)",
   "      if (t3PlusMkLink.exitValue() != 0) {",
-  '        throw new GradleException("Could not junction ${t3PlusBuildLink} to the short build dir: " + t3PlusMkLink.err.text)',
+  '        throw new GradleException("Could not junction ${t3PlusBuildLink} to the short build dir: " + t3PlusMkErr)',
+  "      }",
+  "      sub.layout.buildDirectory.set(t3PlusShortBuild)",
+  "      sub.gradle.projectsEvaluated {",
+  '        def androidExt = sub.extensions.findByName("android")',
+  "        if (androidExt != null) {",
+  '          def oldPrefix = new File(sub.projectDir, "build").absolutePath',
+  "          def shortPrefix = t3PlusShortBuild.absolutePath",
+  "          androidExt.sourceSets.each { sourceSet ->",
+  "            def javaDirs = sourceSet.java.srcDirs.collect { dir ->",
+  "              def path = dir.absolutePath",
+  "              (path == oldPrefix || path.startsWith(oldPrefix + File.separator)) ? new File(shortPrefix, path.substring(oldPrefix.length())) : dir",
+  "            }.unique { it.absolutePath }",
+  "            sourceSet.java.setSrcDirs(javaDirs)",
+  "          }",
+  "        }",
   "      }",
   "    }",
-  "    sub.layout.buildDirectory.set(t3PlusShortBuild)",
 ];
 
 const CXX_BLOCK = [
@@ -54,22 +77,8 @@ const CXX_BLOCK = [
   '  def t3PlusHasCmake = ["CMakeLists.txt", "src/main/jni/CMakeLists.txt", "src/main/cpp/CMakeLists.txt"].any { new File(sub.projectDir, it).isFile() }',
   '  def t3PlusShortBuild = new File(t3PlusShortCxxDir, "b")',
   "  if (t3PlusHasCmake && sub.projectDir.absolutePath.length() > 150) {",
-  "    // CMake includes <project>/android/build/generated. Gradle writes codegen into layout.buildDirectory.",
+  "    // CMake includes <project>/android/build/generated. The junction is created only inside the worktree.",
   ...LINK_LINES,
-  "    sub.gradle.projectsEvaluated {",
-  '      def androidExt = sub.extensions.findByName("android")',
-  "      if (androidExt != null) {",
-  '        def oldPrefix = new File(sub.projectDir, "build").absolutePath',
-  "        def shortPrefix = t3PlusShortBuild.absolutePath",
-  "        androidExt.sourceSets.each { sourceSet ->",
-  "          def javaDirs = sourceSet.java.srcDirs.collect { dir ->",
-  "            def path = dir.absolutePath",
-  "            (path == oldPrefix || path.startsWith(oldPrefix + File.separator)) ? new File(shortPrefix, path.substring(oldPrefix.length())) : dir",
-  "          }.unique { it.absolutePath }",
-  "          sourceSet.java.setSrcDirs(javaDirs)",
-  "        }",
-  "      }",
-  "    }",
   "  }",
   '  def t3PlusNinjaEnv = System.getenv("T3CODE_PLUS_NINJA_EXE")',
   '  def t3PlusNinja = t3PlusNinjaEnv ? new File(t3PlusNinjaEnv) : new File(rootProject.projectDir.parentFile, ".tools/ninja.exe")',
@@ -81,10 +90,6 @@ const CXX_BLOCK = [
   "        args << \"-DCMAKE_MAKE_PROGRAM=${t3PlusNinja.absolutePath.replace(File.separatorChar, '/' as char)}\".toString()",
   "      }",
   "      ext.defaultConfig.externalNativeBuild.cmake.arguments(*args)",
-  "      if (sub.projectDir.absolutePath.length() > 150) {",
-  "        def t3PlusCodegenInclude = new File(t3PlusShortBuild, \"generated/source/codegen/jni\").absolutePath.replace(File.separatorChar, '/' as char)",
-  '        ext.defaultConfig.externalNativeBuild.cmake.cppFlags("-I${t3PlusCodegenInclude}")',
-  "      }",
   "    }",
   "  }",
   '  sub.plugins.withId("com.android.library") {',
@@ -108,13 +113,27 @@ const PDFIUM_BLOCK = [
   "}",
 ].join("\n");
 
-function patchProjectBuildGradle(contents) {
-  if (contents.includes("t3PlusLinkReady")) {
-    contents = contents.replace(
-      /def t3PlusBuildLink = new File\(sub\.projectDir, "build"\)[\s\S]*?sub\.layout\.buildDirectory\.set\(t3PlusShortBuild\)/,
-      LINK_LINES.join("\n").trim(),
-    );
+function replaceOwnedSubprojects(contents) {
+  const marker = contents.indexOf("t3PlusShortCxxDir");
+  if (marker < 0) return contents;
+  const start = contents.lastIndexOf("subprojects", marker);
+  if (start < 0) {
+    const lineStart = contents.lastIndexOf("\n", marker) + 1;
+    return `${contents.slice(0, lineStart) + CXX_BLOCK}\n`;
   }
+  const brace = contents.indexOf("{", start);
+  let depth = 0;
+  for (let i = brace; i < contents.length; i += 1) {
+    if (contents[i] === "{") depth += 1;
+    else if (contents[i] === "}") {
+      depth -= 1;
+      if (depth === 0) return contents.slice(0, start) + CXX_BLOCK + contents.slice(i + 1);
+    }
+  }
+  throw new Error("withT3PlusAndroidBuildPaths: the t3Plus subprojects block is unbalanced");
+}
+
+function patchProjectBuildGradle(contents) {
   if (!contents.includes("t3PlusShortCxxDir")) {
     const anchor = 'apply plugin: "expo-root-project"';
     if (!contents.includes(anchor)) {
@@ -124,48 +143,7 @@ function patchProjectBuildGradle(contents) {
     }
     return contents.replace(anchor, `${CXX_BLOCK}\n\n${anchor}`);
   }
-  if (!contents.includes("def t3PlusShortBuild")) {
-    contents = contents.replace(
-      "def t3PlusShortCxxDir = new File(t3PlusCxxRoot, String.format('%06x', sub.path.hashCode() & 0xffffff))",
-      "def t3PlusShortCxxDir = new File(t3PlusCxxRoot, String.format('%06x', sub.path.hashCode() & 0xffffff))\n  def t3PlusShortBuild = new File(t3PlusShortCxxDir, \"b\")",
-    );
-  }
-  const oneLiner = 'sub.layout.buildDirectory.set(new File(t3PlusShortCxxDir, "b"))';
-  if (contents.includes(oneLiner)) {
-    contents = contents.replace(oneLiner, LINK_LINES.join("\n").trim());
-  } else if (
-    contents.includes("layout.buildDirectory.set") &&
-    !contents.includes("t3PlusBuildLink")
-  ) {
-    contents = contents.replace(
-      "sub.layout.buildDirectory.set(t3PlusShortBuild)",
-      LINK_LINES.join("\n").trim(),
-    );
-  } else if (!contents.includes("layout.buildDirectory.set")) {
-    contents = contents.replace(
-      "def t3PlusShortCxxDir = new File(t3PlusCxxRoot, String.format('%06x', sub.path.hashCode() & 0xffffff))",
-      [
-        "def t3PlusShortCxxDir = new File(t3PlusCxxRoot, String.format('%06x', sub.path.hashCode() & 0xffffff))",
-        '  def t3PlusHasCmake = ["CMakeLists.txt", "src/main/jni/CMakeLists.txt", "src/main/cpp/CMakeLists.txt"].any { new File(sub.projectDir, it).isFile() }',
-        "  if (t3PlusHasCmake && sub.projectDir.absolutePath.length() > 150) {",
-        ...LINK_LINES,
-        "  }",
-      ].join("\n"),
-    );
-  }
-  if (!contents.includes("t3PlusCodegenInclude") && contents.includes("cmake.arguments(*args)")) {
-    contents = contents.replace(
-      "ext.defaultConfig.externalNativeBuild.cmake.arguments(*args)",
-      [
-        "ext.defaultConfig.externalNativeBuild.cmake.arguments(*args)",
-        "      if (sub.projectDir.absolutePath.length() > 150) {",
-        "        def t3PlusCodegenInclude = new File(t3PlusShortBuild, \"generated/source/codegen/jni\").absolutePath.replace(File.separatorChar, '/' as char)",
-        '        ext.defaultConfig.externalNativeBuild.cmake.cppFlags("-I${t3PlusCodegenInclude}")',
-        "      }",
-      ].join("\n"),
-    );
-  }
-  return contents;
+  return replaceOwnedSubprojects(contents);
 }
 
 module.exports = function withT3PlusAndroidBuildPaths(config) {

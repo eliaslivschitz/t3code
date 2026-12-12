@@ -12,6 +12,8 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+$script:CaptureQueues = @{}
+
 function Start-CapturedProcess([string]$FileName, [string]$Arguments, [string]$WorkingDirectory, [string]$ErrLog) {
   $startInfo = New-Object System.Diagnostics.ProcessStartInfo
   $startInfo.FileName = $FileName
@@ -24,21 +26,33 @@ function Start-CapturedProcess([string]$FileName, [string]$Arguments, [string]$W
   $started = [System.Diagnostics.Process]::Start($startInfo)
   # -MessageData, not $using:. Windows PowerShell 5.1 throws on $using inside
   # Register-ObjectEvent, and an empty catch then leaves the log empty.
-  Register-ObjectEvent -InputObject $started -EventName ErrorDataReceived -MessageData $ErrLog -Action {
+  # The actions only enqueue. A lock around AppendAllText dropped lines, and
+  # writing the queue here keeps stdout and stderr in arrival order.
+  $queue = New-Object 'System.Collections.Concurrent.ConcurrentQueue[string]'
+  $script:CaptureQueues[$started.Id] = @{ Queue = $queue; Log = $ErrLog }
+  Register-ObjectEvent -InputObject $started -EventName ErrorDataReceived -MessageData $queue -Action {
     $line = $EventArgs.Data
     if (-not $line) { return }
-    $enc = New-Object System.Text.UTF8Encoding $false
-    try { [System.IO.File]::AppendAllText([string]$Event.MessageData, "$line`n", $enc) } catch {}
+    ([System.Collections.Concurrent.ConcurrentQueue[string]]$Event.MessageData).Enqueue([string]$line)
   } | Out-Null
-  Register-ObjectEvent -InputObject $started -EventName OutputDataReceived -MessageData $ErrLog -Action {
+  Register-ObjectEvent -InputObject $started -EventName OutputDataReceived -MessageData $queue -Action {
     $line = $EventArgs.Data
     if (-not $line) { return }
-    $enc = New-Object System.Text.UTF8Encoding $false
-    try { [System.IO.File]::AppendAllText([string]$Event.MessageData, "$line`n", $enc) } catch {}
+    ([System.Collections.Concurrent.ConcurrentQueue[string]]$Event.MessageData).Enqueue([string]$line)
   } | Out-Null
   $started.BeginErrorReadLine()
   $started.BeginOutputReadLine()
   return $started
+}
+
+function Receive-CapturedLines([System.Diagnostics.Process]$Proc) {
+  $held = $script:CaptureQueues[$Proc.Id]
+  if (-not $held) { return }
+  $utf8 = New-Object System.Text.UTF8Encoding $false
+  $line = ""
+  while ($held.Queue.TryDequeue([ref]$line)) {
+    try { [System.IO.File]::AppendAllText([string]$held.Log, "$line`n", $utf8) } catch {}
+  }
 }
 
 if ($ProbeLogDir) {
@@ -46,8 +60,13 @@ if ($ProbeLogDir) {
   $probeLog = Join-Path $ProbeLogDir "watcher.err.log"
   $probeNode = (Get-Command node -ErrorAction Stop).Source
   $probe = Start-CapturedProcess $probeNode "-e `"for (let i = 0; i < 5; i++) { console.error('err-' + i); console.log('out-' + i); }`"" (Get-Location).Path $probeLog
-  while (-not $probe.HasExited) { Start-Sleep -Milliseconds 200 }
+  while (-not $probe.HasExited) {
+    Receive-CapturedLines $probe
+    Start-Sleep -Milliseconds 200
+  }
+  $probe.WaitForExit() | Out-Null
   Start-Sleep -Milliseconds 500
+  Receive-CapturedLines $probe
   exit $probe.ExitCode
 }
 
@@ -68,7 +87,7 @@ $nodeCmd = (Get-Command node -ErrorAction Stop).Source
 
 if ($InstallScheduledTask) {
   # Launch this script, not node. A direct node action skips stderr capture.
-  $launcherArgs = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`""
+  $launcherArgs = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$PSCommandPath`""
   if ($StateDir) { $launcherArgs += " -StateDir `"$StateDir`"" }
   if ($BuildOnStart) { $launcherArgs += " -BuildOnStart" }
   if ($DryRun) { $launcherArgs += " -DryRun" }
@@ -148,7 +167,10 @@ try {
 # Start-Sleep pumps the error-line events. A blocking WaitForExit does not, so a
 # full stderr buffer would stall node until the launcher itself was stuck.
 while (-not $proc.HasExited) {
+  Receive-CapturedLines $proc
   Start-Sleep -Milliseconds 500
 }
+$proc.WaitForExit() | Out-Null
 Start-Sleep -Milliseconds 500
+Receive-CapturedLines $proc
 exit $proc.ExitCode

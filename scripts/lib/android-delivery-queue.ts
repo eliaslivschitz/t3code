@@ -158,7 +158,7 @@ export const callAcpMcpTool = Effect.fn("callAcpMcpTool")(function* (
       }),
     )
     .pipe(
-      Effect.timeout(Duration.minutes(2)),
+      Effect.timeout(toolName === "android_push_file" ? Duration.minutes(13) : Duration.minutes(2)),
       Effect.mapError(
         (error) =>
           new DeliveryQueueError({
@@ -249,7 +249,9 @@ const writeQueueFile = Effect.fn("writeQueueFile")(function* (
   const stamp = yield* Clock.currentTimeMillis;
   const tempPath = `${queuePath}.${process.pid}.${stamp}.tmp`;
   yield* fs.writeFileString(tempPath, `${encoded}\n`);
-  yield* fs.rename(tempPath, queuePath);
+  yield* fs
+    .rename(tempPath, queuePath)
+    .pipe(Effect.tapError(() => fs.remove(tempPath).pipe(Effect.ignore)));
 });
 
 export const enqueueDeliveryItem = Effect.fn("enqueueDeliveryItem")(function* (
@@ -532,7 +534,9 @@ export const confirmDeliveryState = Effect.fn("confirmDeliveryState")(function* 
       const stamp = yield* Clock.currentTimeMillis;
       const tempReceipts = `${receiptsPath}.${process.pid}.${stamp}.tmp`;
       yield* fs.writeFileString(tempReceipts, `${encodedReceipts}\n`);
-      yield* fs.rename(tempReceipts, receiptsPath);
+      yield* fs
+        .rename(tempReceipts, receiptsPath)
+        .pipe(Effect.tapError(() => fs.remove(tempReceipts).pipe(Effect.ignore)));
 
       return { item: updated, receiptsPath };
     }),

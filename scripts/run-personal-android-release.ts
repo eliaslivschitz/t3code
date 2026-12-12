@@ -36,7 +36,7 @@ import {
 } from "./lib/android-version-allocator.ts";
 import { killProcessTree, writeBuildOutcome } from "./lib/android-release-watcher.ts";
 
-const DEFAULT_ESCALATION_THREAD_ID =
+export const DEFAULT_ESCALATION_THREAD_ID =
   "mcp:launch:ce0609857a22ed79f3ba196fdbaa9068879802d8da941cacb59cca69d89738ba";
 const MAX_LOG_TAIL_CHARS = 4_000;
 
@@ -197,7 +197,87 @@ function unlinkReparsePoints(dir: string): void {
   }
 }
 
-function pruneOldLogs(dir: string): void {
+const RELEASE_WORKTREE_MARKER = ".t3-release-worktree";
+
+export function releaseWorktreeReusable(worktreeDir: string, sourceSha: string): boolean {
+  try {
+    if (!NodeFS.existsSync(NodePath.join(worktreeDir, ".git"))) return false;
+    const marker = NodeFS.readFileSync(
+      NodePath.join(worktreeDir, RELEASE_WORKTREE_MARKER),
+      "utf8",
+    ).trim();
+    if (marker !== sourceSha) return false;
+    if (!NodeFS.existsSync(NodePath.join(worktreeDir, "apps", "mobile", "node_modules"))) {
+      return false;
+    }
+    const head = NodeChildProcess.execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: worktreeDir,
+      encoding: "utf8",
+      windowsHide: true,
+    }).trim();
+    return head === sourceSha;
+  } catch {
+    return false;
+  }
+}
+
+export function removeReleaseWorktree(repoRoot: string, worktreeDir: string): void {
+  try {
+    unlinkReparsePoints(worktreeDir);
+  } catch {
+    // A junction that is still open is removed again after git reports the failure.
+  }
+  try {
+    NodeChildProcess.spawnSync("git", ["worktree", "remove", "--force", worktreeDir], {
+      cwd: repoRoot,
+      windowsHide: true,
+      stdio: "ignore",
+    });
+  } catch {
+    // git worktree remove stops on a junction. The directory remove below finishes it.
+  }
+  try {
+    unlinkReparsePoints(worktreeDir);
+  } catch {
+    // The second pass covers links git recreated while it was failing.
+  }
+  try {
+    NodeFS.rmSync(worktreeDir, { recursive: true, force: true });
+  } catch {
+    // EPERM or EBUSY must not fail a release that already finished.
+  }
+  try {
+    NodeChildProcess.spawnSync("git", ["worktree", "prune"], {
+      cwd: repoRoot,
+      windowsHide: true,
+      stdio: "ignore",
+    });
+  } catch {
+    // prune is bookkeeping. The pipeline result does not depend on it.
+  }
+}
+
+function pruneOtherReleaseWorktrees(worktreeRoot: string, keepDir: string): void {
+  let names: string[];
+  try {
+    names = NodeFS.readdirSync(worktreeRoot);
+  } catch {
+    return;
+  }
+  const keep = NodePath.resolve(keepDir);
+  for (const name of names) {
+    const full = NodePath.join(worktreeRoot, name);
+    if (NodePath.resolve(full) === keep) continue;
+    try {
+      if (!NodeFS.lstatSync(full).isDirectory()) continue;
+    } catch {
+      continue;
+    }
+    removeReleaseWorktree(worktreeRoot, full);
+  }
+}
+
+function pruneOldFiles(dir: string): void {
   let names: string[];
   try {
     names = NodeFS.readdirSync(dir);
@@ -223,9 +303,20 @@ const materializeInstalledModules = (
   const source = NodePath.join(repoRoot, relativeDir, "node_modules");
   const target = NodePath.join(worktreeDir, relativeDir, "node_modules");
   if (!NodeFS.existsSync(source)) return;
-  if (NodeFS.existsSync(target)) {
-    if (!NodeFS.lstatSync(target).isSymbolicLink()) return;
-    NodeFS.unlinkSync(target);
+  try {
+    const existing = NodeFS.lstatSync(target);
+    if (existing.isSymbolicLink()) {
+      try {
+        NodeFS.rmdirSync(target);
+      } catch {
+        NodeFS.unlinkSync(target);
+      }
+    } else {
+      unlinkReparsePoints(target);
+      NodeFS.rmSync(target, { recursive: true, force: true });
+    }
+  } catch {
+    // The target is not there yet.
   }
   NodeFS.mkdirSync(NodePath.dirname(target), { recursive: true });
   copyInstalledEntry(repoRoot, worktreeDir, source, target);
@@ -410,6 +501,7 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
           method: "POST",
           headers: { "content-type": "application/json" },
           body: webhookBody,
+          signal: AbortSignal.timeout(15_000),
         }),
       catch: (error) =>
         new PipelineError({
@@ -567,6 +659,7 @@ export function runLoggedCommand(input: {
     // grandchild holding the inherited pipe never sends. Windows can also deliver
     // exit before the last chunk, so wait briefly for close and then drop the pipes.
     child.on("exit", (code, signal) => {
+      if (!timedOut && timer !== undefined) clearTimeout(timer);
       graceTimer = setTimeout(() => finish(code, signal), 1_500);
     });
     child.on("close", (code, signal) => {
@@ -655,19 +748,44 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
   const stageLog = (stage: string) =>
     path.join(options.stateDir, "logs", `${shortSha}-${stage.replace(/[^a-z0-9]+/gi, "_")}.log`);
   yield* fs.makeDirectory(options.worktreeRoot, { recursive: true });
-  pruneOldLogs(path.join(options.stateDir, "logs"));
+  yield* Effect.sync(() => {
+    try {
+      pruneOldFiles(path.join(options.stateDir, "logs"));
+      pruneOldFiles(path.join(options.stateDir, "builds"));
+      pruneOtherReleaseWorktrees(options.worktreeRoot, worktreeDir);
+    } catch {
+      // A locked stale worktree stays until the next run.
+    }
+  });
 
-  const createdWorktree = !(yield* fs.exists(worktreeDir));
-  if (createdWorktree) {
+  let createdWorktree = false;
+  if (!releaseWorktreeReusable(worktreeDir, options.sourceSha)) {
+    createdWorktree = true;
+    yield* Effect.sync(() => {
+      removeReleaseWorktree(options.repoRoot, worktreeDir);
+    });
     yield* runCommandCapture(
       "worktree",
       "git",
       ["worktree", "add", "--detach", worktreeDir, options.sourceSha],
       { cwd: options.repoRoot, logPath: stageLog("worktree") },
     );
+    yield* linkInstalledModules(options.repoRoot, worktreeDir);
+    yield* Effect.try({
+      try: () =>
+        NodeFS.writeFileSync(
+          NodePath.join(worktreeDir, RELEASE_WORKTREE_MARKER),
+          `${options.sourceSha}\n`,
+        ),
+      catch: (error) =>
+        new PipelineError({
+          stage: "worktree",
+          message: `Could not mark the build worktree ready: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        }),
+    });
   }
-
-  yield* linkInstalledModules(options.repoRoot, worktreeDir);
 
   const executeInWorktree = Effect.gen(function* () {
     const plannerStdout = yield* runCommandCapture(
@@ -903,35 +1021,15 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
 
   return yield* executeInWorktree.pipe(
     Effect.ensuring(
-      createdWorktree && !options.keepWorktree
-        ? Effect.gen(function* () {
-            // git worktree remove stops on a junction and the next run then
-            // reuses the dirty tree. Unlink the junction itself, never its target.
-            yield* Effect.sync(() => unlinkReparsePoints(worktreeDir));
-            yield* runCommandCapture(
-              "cleanup-worktree",
-              "git",
-              ["worktree", "remove", "--force", worktreeDir],
-              {
-                cwd: options.repoRoot,
-                logPath: stageLog("cleanup-worktree"),
-              },
-            ).pipe(
-              Effect.catch(() =>
-                Effect.gen(function* () {
-                  yield* Effect.sync(() => {
-                    unlinkReparsePoints(worktreeDir);
-                    NodeFS.rmSync(worktreeDir, { recursive: true, force: true });
-                  });
-                  yield* runCommandCapture("cleanup-worktree", "git", ["worktree", "prune"], {
-                    cwd: options.repoRoot,
-                    logPath: stageLog("cleanup-worktree"),
-                  }).pipe(Effect.ignore);
-                }),
-              ),
-            );
-          })
-        : Effect.void,
+      Effect.sync(() => {
+        try {
+          if (createdWorktree && !options.keepWorktree) {
+            removeReleaseWorktree(options.repoRoot, worktreeDir);
+          }
+        } catch {
+          // EPERM while deleting the worktree must not turn a finished release into exit 1.
+        }
+      }).pipe(Effect.ignore),
     ),
   );
 });

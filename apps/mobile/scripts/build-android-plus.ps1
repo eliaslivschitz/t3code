@@ -158,8 +158,12 @@ try {
       "-x", "lintVitalAnalyzeRelease",
       "-x", "lintVitalRelease",
       "--no-daemon",
-      "-Dkotlin.compiler.execution.strategy=in-process"
+      "-Pkotlin.compiler.execution.strategy=in-process"
     )
+    # In-process Kotlin compiles on this Gradle JVM. 4 GB covers it without a Kotlin daemon.
+    if (-not $env:GRADLE_OPTS -or $env:GRADLE_OPTS -notmatch "Xmx") {
+      $env:GRADLE_OPTS = "-Xmx4g -XX:MaxMetaspaceSize=1g $($env:GRADLE_OPTS)".Trim()
+    }
     if ($Fast) {
       $gradleArgs += "-Pandroid.enableMinifyInReleaseBuilds=false"
     }

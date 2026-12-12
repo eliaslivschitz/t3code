@@ -52,13 +52,21 @@ function Invoke-QuotedNode {
   $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
   $stderrTask = $proc.StandardError.ReadToEndAsync()
   # A stuck child would hold the drain mutex until the machine reboots.
-  if (-not $proc.WaitForExit(600000)) {
-    try { $proc.Kill() } catch {}
-    $proc.WaitForExit() | Out-Null
+  $exited = $proc.WaitForExit(600000)
+  if (-not $exited) {
+    # Kill() stops only node. cmd.exe and t3.cmd keep the pipes, and .Result then blocks on the mutex.
+    & taskkill.exe /PID $proc.Id /T /F 2>$null | Out-Null
+    [void]$stdoutTask.Wait(5000)
+    [void]$stderrTask.Wait(5000)
+    try { $proc.Dispose() } catch {}
+    Add-Content -LiteralPath $LogPath -Value "drain child killed after 10 minutes"
+    return
   }
-  $text = $stdoutTask.Result
-  if ($stderrTask.Result) { $text += $stderrTask.Result }
+  $text = ""
+  try { $text = $stdoutTask.Result } catch {}
+  try { if ($stderrTask.Result) { $text += $stderrTask.Result } } catch {}
   if ($text) { Add-Content -LiteralPath $LogPath -Value $text.TrimEnd() }
+  try { $proc.Dispose() } catch {}
 }
 
 while ($true) {

@@ -14,7 +14,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { isProcessAlive, lockStampPredatesBoot } from "./android-version-allocator.ts";
+import {
+  isProcessAlive,
+  lockStampPredatesBoot,
+  processStartedAfter,
+} from "./android-version-allocator.ts";
 
 export interface RunningBuildHandle {
   readonly sha: string;
@@ -45,7 +49,9 @@ export type WatcherEvent =
       readonly sha: string;
       readonly exitCode: number | null;
       readonly superseded: boolean;
-    };
+    }
+  | { readonly type: "retries_exhausted"; readonly sha: string }
+  | { readonly type: "external_build_unknown"; readonly sha: string; readonly pid: number };
 
 const WatcherStateSchema = Schema.Struct({
   version: Schema.Literal(1),
@@ -109,6 +115,9 @@ function watcherSnapshotKey(state: Omit<WatcherState, "version" | "updatedAt">):
 }
 
 const MAX_INTERRUPTED_RETRIES = 3;
+// Two release APKs, two OTA packs, and the shorter stages. An adopted pid we cannot
+// identify is not left running past that.
+export const MAX_EXTERNAL_BUILD_MS = 2 * 45 * 60 * 1000 + 2 * 15 * 60 * 1000 + 6 * 5 * 60 * 1000;
 
 export function classifyBuildExit(input: {
   readonly code: number | null;
@@ -141,8 +150,16 @@ export function writeBuildOutcome(
       finishedAt: new Date().toISOString(),
     })}\n`;
     const temp = `${target}.${process.pid}.tmp`;
-    NodeFS.writeFileSync(temp, body);
-    NodeFS.renameSync(temp, target);
+    try {
+      NodeFS.writeFileSync(temp, body);
+      NodeFS.renameSync(temp, target);
+    } finally {
+      try {
+        NodeFS.rmSync(temp, { force: true });
+      } catch {
+        // The rename already consumed the temp file.
+      }
+    }
   } catch {
     // The failure record and the watcher exit handler are the other copies.
   }
@@ -363,6 +380,7 @@ export class MainReleaseWatchController {
   private retriesExhausted = false;
   private buildStartedAt: number | undefined;
   private externalConfirmed = false;
+  private externalUnknownLogged = false;
   private externalBuild: {
     readonly sha: string;
     readonly pid: number;
@@ -452,6 +470,7 @@ export class MainReleaseWatchController {
       this.interruptedSha = undefined;
       this.interruptedCount = 0;
       this.retriesExhausted = true;
+      this.runner.onEvent?.({ type: "retries_exhausted", sha });
       return;
     }
     this.interruptedSha = sha;
@@ -472,6 +491,10 @@ export class MainReleaseWatchController {
     const recorded = pid !== undefined ? this.runner.readBuildOutcome?.(sha, pid) : undefined;
     if (typeof recorded === "number" && recorded !== 0) {
       this.noteFailure(sha, recorded);
+      return;
+    }
+    if (recorded === 0 && signal !== null) {
+      this.noteInterrupted(sha, code);
       return;
     }
     const hasFailureRecord =
@@ -500,6 +523,8 @@ export class MainReleaseWatchController {
     // Seeding lastCompleted here would mark that SHA finished before it is.
     if (
       this.lastCompletedSha === undefined &&
+      this.lastAttemptedSha === undefined &&
+      this.interruptedSha === undefined &&
       !this.options.buildOnStart &&
       this.externalBuild === null
     ) {
@@ -521,35 +546,62 @@ export class MainReleaseWatchController {
 
     if (this.externalBuild) {
       const held = this.externalBuild;
-      const alive = isProcessAlive(held.pid);
-      const predatesBoot =
-        held.startedAt !== undefined &&
-        lockStampPredatesBoot(new Date(held.startedAt).toISOString());
-      if (!alive || predatesBoot) this.externalConfirmed = false;
-      const match: ExternalBuildMatch =
-        !alive || predatesBoot
-          ? "other"
-          : this.externalConfirmed
+      const outcome = this.runner.readBuildOutcome?.(held.sha, held.pid);
+      const failed =
+        this.runner.failureRecordSince?.(held.sha, held.startedAt ?? Number.POSITIVE_INFINITY) ??
+        false;
+      const settleHeld = () => {
+        this.externalBuild = null;
+        this.externalConfirmed = false;
+        this.externalUnknownLogged = false;
+        if (outcome === 0) this.noteSuccess(held.sha);
+        else if (typeof outcome === "number" || failed) this.noteFailure(held.sha, outcome ?? 1);
+        else this.settleObservedExit(held.sha, held.pid, null, null, held.startedAt);
+      };
+      if (outcome === 0 || (typeof outcome === "number" && outcome !== 0) || failed) {
+        settleHeld();
+      } else {
+        const alive = isProcessAlive(held.pid);
+        const startedIso =
+          held.startedAt !== undefined ? new Date(held.startedAt).toISOString() : undefined;
+        const reused = alive && processStartedAfter(held.pid, startedIso);
+        const predatesBoot = startedIso !== undefined && lockStampPredatesBoot(startedIso);
+        const expired =
+          held.startedAt !== undefined && nowMs >= held.startedAt + MAX_EXTERNAL_BUILD_MS;
+        if (!alive || predatesBoot || reused) this.externalConfirmed = false;
+        if (!alive || predatesBoot || reused || (expired && !this.externalConfirmed)) {
+          settleHeld();
+        } else {
+          const match: ExternalBuildMatch = this.externalConfirmed
             ? "ours"
             : (this.runner.externalBuildMatch?.(held.pid, held.sha) ?? "unknown");
-      if (match === "ours") this.externalConfirmed = true;
-      // Unknown stays running and is not killed. A CIM miss must not taskkill
-      // whatever now owns the pid, and must not start a second Gradle.
-      if (match === "unknown" || (match === "ours" && mainSha === held.sha)) {
-        return { mainSha, action: "running" };
-      }
-      this.externalBuild = null;
-      if (match === "ours") {
-        await this.runner.cancelExternal?.(held.pid, held.sha);
-        this.noteInterrupted(held.sha, null);
-      } else {
-        const outcome = this.runner.readBuildOutcome?.(held.sha, held.pid);
-        if (outcome === 0) {
-          this.noteSuccess(held.sha);
-        } else if (typeof outcome === "number") {
-          this.noteFailure(held.sha, outcome);
-        } else {
-          this.settleObservedExit(held.sha, held.pid, null, null, held.startedAt);
+          if (match === "ours" && !reused) {
+            this.externalConfirmed = true;
+            if (mainSha === held.sha) return { mainSha, action: "running" };
+            this.externalBuild = null;
+            this.externalConfirmed = false;
+            await this.runner.cancelExternal?.(held.pid, held.sha);
+            this.runner.onEvent?.({
+              type: "build_cancelled",
+              cancelledSha: held.sha,
+              nextSha: mainSha,
+            });
+            this.pendingSha = mainSha;
+            this.pendingSinceMs = nowMs;
+            return { mainSha, action: "cancelled_and_queued" };
+          }
+          if (match === "unknown" && !expired) {
+            if (!this.externalUnknownLogged) {
+              this.externalUnknownLogged = true;
+              this.runner.onEvent?.({
+                type: "external_build_unknown",
+                sha: held.sha,
+                pid: held.pid,
+              });
+            }
+            return { mainSha, action: "running" };
+          }
+          settleHeld();
         }
       }
     }
@@ -594,6 +646,7 @@ export class MainReleaseWatchController {
 
     this.pendingSha = undefined;
     this.externalBuild = null;
+    this.externalUnknownLogged = false;
     this.buildStartedAt = Date.now();
     const startedAt = this.buildStartedAt;
     const handle = this.runner.startBuild(mainSha);

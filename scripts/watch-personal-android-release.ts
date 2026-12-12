@@ -35,7 +35,11 @@ import {
   isProcessAlive,
   withFileLock,
 } from "./lib/android-version-allocator.ts";
-import { defaultWorktreeRoot } from "./run-personal-android-release.ts";
+import {
+  DEFAULT_ESCALATION_THREAD_ID,
+  defaultWorktreeRoot,
+  escalateReleaseFailure,
+} from "./run-personal-android-release.ts";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeJsonSync = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -53,11 +57,20 @@ export function ignoreBrokenPipe(stream: NodeJS.WriteStream): void {
   });
 }
 
-function stateDirFromArgv(): string | undefined {
-  const index = process.argv.indexOf("--state-dir");
-  const value = index >= 0 ? process.argv[index + 1] : undefined;
+export function stateDirFromArgs(argv: readonly string[]): string | undefined {
+  for (const arg of argv) {
+    if (!arg.startsWith("--state-dir=")) continue;
+    const value = arg.slice("--state-dir=".length).trim();
+    return value.length > 0 ? value : undefined;
+  }
+  const index = argv.indexOf("--state-dir");
+  const value = index >= 0 ? argv[index + 1] : undefined;
   const trimmed = value?.trim();
   return trimmed && !trimmed.startsWith("-") ? trimmed : undefined;
+}
+
+function stateDirFromArgv(): string | undefined {
+  return stateDirFromArgs(process.argv);
 }
 
 function rememberStderr(text: string): void {
@@ -176,6 +189,22 @@ const command = Command.make(
 
           const logEvent = (event: WatcherEvent) => {
             appendWatcherLog(watcherLogPath, `${encodeJsonSync(event)}\n`);
+            if (event.type !== "retries_exhausted") return;
+            void Effect.runPromise(
+              escalateReleaseFailure({
+                stateDir,
+                payload: {
+                  sourceSha: event.sha,
+                  stage: "watch",
+                  message:
+                    "The release was interrupted three times and will not be retried until main changes.",
+                },
+                threadId:
+                  process.env.T3_ANDROID_ESCALATION_THREAD_ID?.trim() ||
+                  DEFAULT_ESCALATION_THREAD_ID,
+                notify: "owner",
+              }).pipe(Effect.provide(NodeServices.layer), Effect.ignore),
+            );
           };
 
           const controller = new MainReleaseWatchController(
