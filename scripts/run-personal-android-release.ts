@@ -172,6 +172,49 @@ const copyInstalledEntry = (repoRoot: string, worktreeDir: string, from: string,
   rewriteCopiedModuleText(repoRoot, worktreeDir, to);
 };
 
+function unlinkReparsePoints(dir: string): void {
+  let entries: NodeFS.Dirent[];
+  try {
+    entries = NodeFS.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    const full = NodePath.join(dir, entry.name);
+    if (entry.isSymbolicLink()) {
+      try {
+        NodeFS.rmdirSync(full);
+      } catch {
+        try {
+          NodeFS.unlinkSync(full);
+        } catch {
+          // A live scanner can hold the link. git worktree remove reports that.
+        }
+      }
+      continue;
+    }
+    if (entry.isDirectory()) unlinkReparsePoints(full);
+  }
+}
+
+function pruneOldLogs(dir: string): void {
+  let names: string[];
+  try {
+    names = NodeFS.readdirSync(dir);
+  } catch {
+    return;
+  }
+  const cutoff = Date.now() - 14 * 24 * 60 * 60 * 1000;
+  for (const name of names) {
+    const full = NodePath.join(dir, name);
+    try {
+      if (NodeFS.statSync(full).mtimeMs < cutoff) NodeFS.rmSync(full, { force: true });
+    } catch {
+      // A log still open for the current build stays.
+    }
+  }
+}
+
 const materializeInstalledModules = (
   repoRoot: string,
   worktreeDir: string,
@@ -404,6 +447,22 @@ export function stageTimeoutMs(stage: string): number {
   return 5 * 60 * 1000;
 }
 
+function readLogTail(filePath: string, stdout: string): string {
+  let fd: number | undefined;
+  try {
+    fd = NodeFS.openSync(filePath, "r");
+    const size = NodeFS.fstatSync(fd).size;
+    const bytes = Math.min(size, MAX_LOG_TAIL_CHARS * 4);
+    const buffer = Buffer.alloc(bytes);
+    if (bytes > 0) NodeFS.readSync(fd, buffer, 0, bytes, size - bytes);
+    return buffer.toString("utf8").slice(-MAX_LOG_TAIL_CHARS);
+  } catch {
+    return stdout.slice(-MAX_LOG_TAIL_CHARS);
+  } finally {
+    if (fd !== undefined) NodeFS.closeSync(fd);
+  }
+}
+
 export function runLoggedCommand(input: {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
@@ -449,6 +508,8 @@ export function runLoggedCommand(input: {
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let killTimer: ReturnType<typeof setTimeout> | undefined;
+    let graceTimer: ReturnType<typeof setTimeout> | undefined;
+    const decoder = new TextDecoder("utf8");
     const append = (chunk: Buffer) => {
       try {
         NodeFS.appendFileSync(input.logPath, chunk);
@@ -456,25 +517,36 @@ export function runLoggedCommand(input: {
         // Losing a log chunk must not hang the stage.
       }
     };
+    const takeStdout = (chunk: Buffer, flush: boolean) => {
+      stdout = (stdout + decoder.decode(chunk, { stream: !flush })).slice(-1_000_000);
+    };
     child.stdout?.on("data", (chunk: Buffer) => {
-      stdout = (stdout + chunk.toString("utf8")).slice(-1_000_000);
+      takeStdout(chunk, false);
       append(chunk);
     });
     child.stderr?.on("data", append);
+    const releasePipes = () => {
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      child.stdout?.unref();
+      child.stderr?.unref();
+    };
     const finish = (code: number | null, signal: NodeJS.Signals | null) => {
       if (settled) return;
       settled = true;
       if (timer !== undefined) clearTimeout(timer);
       if (killTimer !== undefined) clearTimeout(killTimer);
+      if (graceTimer !== undefined) clearTimeout(graceTimer);
+      takeStdout(Buffer.alloc(0), true);
+      releasePipes();
       setImmediate(() => {
-        let logTail = stdout.slice(-MAX_LOG_TAIL_CHARS);
-        try {
-          const file = NodeFS.readFileSync(input.logPath);
-          logTail = file.subarray(Math.max(0, file.length - MAX_LOG_TAIL_CHARS)).toString("utf8");
-        } catch {
-          // stdout is the fallback tail.
-        }
-        resolve({ code, signal, stdout, logTail, timedOut });
+        resolve({
+          code,
+          signal,
+          stdout,
+          logTail: readLogTail(input.logPath, stdout),
+          timedOut,
+        });
       });
     };
     timer = setTimeout(() => {
@@ -482,12 +554,22 @@ export function runLoggedCommand(input: {
       if (child.pid !== undefined) void killProcessTree(child.pid);
       killTimer = setTimeout(() => finish(null, null), 15_000);
     }, input.timeoutMs);
-    child.on("error", () => {
-      if (child.pid !== undefined) void killProcessTree(child.pid);
+    child.on("error", (error) => {
+      const message = error instanceof Error ? error.message : String(error);
+      try {
+        NodeFS.appendFileSync(input.logPath, message);
+      } catch {
+        // The returned log tail still carries the spawn error.
+      }
+      finish(1, null);
     });
     // 'exit' fires when the process ends. 'close' waits for stdout EOF, which a
-    // grandchild holding the inherited pipe never sends.
+    // grandchild holding the inherited pipe never sends. Windows can also deliver
+    // exit before the last chunk, so wait briefly for close and then drop the pipes.
     child.on("exit", (code, signal) => {
+      graceTimer = setTimeout(() => finish(code, signal), 1_500);
+    });
+    child.on("close", (code, signal) => {
       finish(code, signal);
     });
   });
@@ -573,6 +655,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
   const stageLog = (stage: string) =>
     path.join(options.stateDir, "logs", `${shortSha}-${stage.replace(/[^a-z0-9]+/gi, "_")}.log`);
   yield* fs.makeDirectory(options.worktreeRoot, { recursive: true });
+  pruneOldLogs(path.join(options.stateDir, "logs"));
 
   const createdWorktree = !(yield* fs.exists(worktreeDir));
   if (createdWorktree) {
@@ -821,15 +904,33 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
   return yield* executeInWorktree.pipe(
     Effect.ensuring(
       createdWorktree && !options.keepWorktree
-        ? runCommandCapture(
-            "cleanup-worktree",
-            "git",
-            ["worktree", "remove", "--force", worktreeDir],
-            {
-              cwd: options.repoRoot,
-              logPath: stageLog("cleanup-worktree"),
-            },
-          ).pipe(Effect.ignore)
+        ? Effect.gen(function* () {
+            // git worktree remove stops on a junction and the next run then
+            // reuses the dirty tree. Unlink the junction itself, never its target.
+            yield* Effect.sync(() => unlinkReparsePoints(worktreeDir));
+            yield* runCommandCapture(
+              "cleanup-worktree",
+              "git",
+              ["worktree", "remove", "--force", worktreeDir],
+              {
+                cwd: options.repoRoot,
+                logPath: stageLog("cleanup-worktree"),
+              },
+            ).pipe(
+              Effect.catch(() =>
+                Effect.gen(function* () {
+                  yield* Effect.sync(() => {
+                    unlinkReparsePoints(worktreeDir);
+                    NodeFS.rmSync(worktreeDir, { recursive: true, force: true });
+                  });
+                  yield* runCommandCapture("cleanup-worktree", "git", ["worktree", "prune"], {
+                    cwd: options.repoRoot,
+                    logPath: stageLog("cleanup-worktree"),
+                  }).pipe(Effect.ignore);
+                }),
+              ),
+            );
+          })
         : Effect.void,
     ),
   );
@@ -928,6 +1029,7 @@ const command = Command.make(
           yield* Console.error(yield* encodeJson({ status: "retrying", attempt, ...payload }));
           continue;
         }
+        writeBuildOutcome(stateDir, sourceSha, process.pid, 1);
 
         const escalation = noEscalate
           ? { escalated: false, channel: "disabled" as const }

@@ -19,6 +19,32 @@ function hermesCommandPatch(indent, expr) {
   ].join("\n");
 }
 
+// A package whose real path is the main checkout's pnpm store is outside this
+// worktree. Junctioning android/build there would write into that store.
+const LINK_LINES = [
+  '    def t3PlusBuildLink = new File(sub.projectDir, "build")',
+  "    def t3PlusWorktreeRoot = rootProject.projectDir.parentFile.parentFile.parentFile.canonicalFile",
+  "    def t3PlusPackageDir = sub.projectDir.canonicalFile",
+  "    def t3PlusInsideWorktree = t3PlusPackageDir.absolutePath.toLowerCase().startsWith(t3PlusWorktreeRoot.absolutePath.toLowerCase() + File.separator)",
+  "    if (t3PlusInsideWorktree && org.gradle.internal.os.OperatingSystem.current().isWindows()) {",
+  '      def t3PlusQuery = ["cmd", "/c", "fsutil", "reparsepoint", "query", t3PlusBuildLink.absolutePath].execute()',
+  "      t3PlusQuery.waitFor()",
+  "      if (t3PlusQuery.exitValue() == 0) {",
+  '        def t3PlusRemove = ["cmd", "/c", "rmdir", t3PlusBuildLink.absolutePath].execute()',
+  "        t3PlusRemove.waitFor()",
+  "      } else if (t3PlusBuildLink.isDirectory()) {",
+  "        t3PlusBuildLink.deleteDir()",
+  "      }",
+  "      t3PlusShortBuild.mkdirs()",
+  '      def t3PlusMkLink = ["cmd", "/c", "mklink", "/J", t3PlusBuildLink.absolutePath, t3PlusShortBuild.absolutePath].execute()',
+  "      t3PlusMkLink.waitFor()",
+  "      if (t3PlusMkLink.exitValue() != 0) {",
+  '        throw new GradleException("Could not junction ${t3PlusBuildLink} to the short build dir: " + t3PlusMkLink.err.text)',
+  "      }",
+  "    }",
+  "    sub.layout.buildDirectory.set(t3PlusShortBuild)",
+];
+
 const CXX_BLOCK = [
   "subprojects { sub ->",
   '  def t3PlusCxxRoot = System.getenv("T3CODE_PLUS_CXX_DIR") ? new File(System.getenv("T3CODE_PLUS_CXX_DIR")) : new File(rootProject.projectDir.parentFile.parentFile.parentFile, ".c")',
@@ -28,26 +54,8 @@ const CXX_BLOCK = [
   '  def t3PlusHasCmake = ["CMakeLists.txt", "src/main/jni/CMakeLists.txt", "src/main/cpp/CMakeLists.txt"].any { new File(sub.projectDir, it).isFile() }',
   '  def t3PlusShortBuild = new File(t3PlusShortCxxDir, "b")',
   "  if (t3PlusHasCmake && sub.projectDir.absolutePath.length() > 150) {",
-  "    // CMake in libraries such as react-native-enriched-markdown includes",
-  "    // <project>/android/build/generated. Gradle writes codegen into layout.buildDirectory.",
-  "    // Those are the same directory only when android/build junctions to the short dir.",
-  '    def t3PlusBuildLink = new File(sub.projectDir, "build")',
-  "    def t3PlusLinkReady = false",
-  "    if (t3PlusBuildLink.exists()) {",
-  '      def t3PlusQuery = ["cmd", "/c", "fsutil", "reparsepoint", "query", t3PlusBuildLink.absolutePath].execute()',
-  "      t3PlusQuery.waitFor()",
-  "      t3PlusLinkReady = t3PlusQuery.exitValue() == 0",
-  "      if (!t3PlusLinkReady) t3PlusBuildLink.deleteDir()",
-  "    }",
-  "    if (!t3PlusLinkReady) {",
-  "      t3PlusShortBuild.mkdirs()",
-  '      def t3PlusMkLink = ["cmd", "/c", "mklink", "/J", t3PlusBuildLink.absolutePath, t3PlusShortBuild.absolutePath].execute()',
-  "      t3PlusMkLink.waitFor()",
-  "      if (t3PlusMkLink.exitValue() != 0) {",
-  '        throw new GradleException("Could not junction ${t3PlusBuildLink} to the short build dir: " + t3PlusMkLink.err.text)',
-  "      }",
-  "    }",
-  "    sub.layout.buildDirectory.set(t3PlusShortBuild)",
+  "    // CMake includes <project>/android/build/generated. Gradle writes codegen into layout.buildDirectory.",
+  ...LINK_LINES,
   "    sub.gradle.projectsEvaluated {",
   '      def androidExt = sub.extensions.findByName("android")',
   "      if (androidExt != null) {",
@@ -73,6 +81,10 @@ const CXX_BLOCK = [
   "        args << \"-DCMAKE_MAKE_PROGRAM=${t3PlusNinja.absolutePath.replace(File.separatorChar, '/' as char)}\".toString()",
   "      }",
   "      ext.defaultConfig.externalNativeBuild.cmake.arguments(*args)",
+  "      if (sub.projectDir.absolutePath.length() > 150) {",
+  "        def t3PlusCodegenInclude = new File(t3PlusShortBuild, \"generated/source/codegen/jni\").absolutePath.replace(File.separatorChar, '/' as char)",
+  '        ext.defaultConfig.externalNativeBuild.cmake.cppFlags("-I${t3PlusCodegenInclude}")',
+  "      }",
   "    }",
   "  }",
   '  sub.plugins.withId("com.android.library") {',
@@ -95,6 +107,66 @@ const PDFIUM_BLOCK = [
   '    packagingOptions.jniLibs.pickFirsts += ["**/libpdfn.so"]',
   "}",
 ].join("\n");
+
+function patchProjectBuildGradle(contents) {
+  if (contents.includes("t3PlusLinkReady")) {
+    contents = contents.replace(
+      /def t3PlusBuildLink = new File\(sub\.projectDir, "build"\)[\s\S]*?sub\.layout\.buildDirectory\.set\(t3PlusShortBuild\)/,
+      LINK_LINES.join("\n").trim(),
+    );
+  }
+  if (!contents.includes("t3PlusShortCxxDir")) {
+    const anchor = 'apply plugin: "expo-root-project"';
+    if (!contents.includes(anchor)) {
+      throw new Error(
+        `withT3PlusAndroidBuildPaths: android/build.gradle has no ${anchor} line; the Expo template changed`,
+      );
+    }
+    return contents.replace(anchor, `${CXX_BLOCK}\n\n${anchor}`);
+  }
+  if (!contents.includes("def t3PlusShortBuild")) {
+    contents = contents.replace(
+      "def t3PlusShortCxxDir = new File(t3PlusCxxRoot, String.format('%06x', sub.path.hashCode() & 0xffffff))",
+      "def t3PlusShortCxxDir = new File(t3PlusCxxRoot, String.format('%06x', sub.path.hashCode() & 0xffffff))\n  def t3PlusShortBuild = new File(t3PlusShortCxxDir, \"b\")",
+    );
+  }
+  const oneLiner = 'sub.layout.buildDirectory.set(new File(t3PlusShortCxxDir, "b"))';
+  if (contents.includes(oneLiner)) {
+    contents = contents.replace(oneLiner, LINK_LINES.join("\n").trim());
+  } else if (
+    contents.includes("layout.buildDirectory.set") &&
+    !contents.includes("t3PlusBuildLink")
+  ) {
+    contents = contents.replace(
+      "sub.layout.buildDirectory.set(t3PlusShortBuild)",
+      LINK_LINES.join("\n").trim(),
+    );
+  } else if (!contents.includes("layout.buildDirectory.set")) {
+    contents = contents.replace(
+      "def t3PlusShortCxxDir = new File(t3PlusCxxRoot, String.format('%06x', sub.path.hashCode() & 0xffffff))",
+      [
+        "def t3PlusShortCxxDir = new File(t3PlusCxxRoot, String.format('%06x', sub.path.hashCode() & 0xffffff))",
+        '  def t3PlusHasCmake = ["CMakeLists.txt", "src/main/jni/CMakeLists.txt", "src/main/cpp/CMakeLists.txt"].any { new File(sub.projectDir, it).isFile() }',
+        "  if (t3PlusHasCmake && sub.projectDir.absolutePath.length() > 150) {",
+        ...LINK_LINES,
+        "  }",
+      ].join("\n"),
+    );
+  }
+  if (!contents.includes("t3PlusCodegenInclude") && contents.includes("cmake.arguments(*args)")) {
+    contents = contents.replace(
+      "ext.defaultConfig.externalNativeBuild.cmake.arguments(*args)",
+      [
+        "ext.defaultConfig.externalNativeBuild.cmake.arguments(*args)",
+        "      if (sub.projectDir.absolutePath.length() > 150) {",
+        "        def t3PlusCodegenInclude = new File(t3PlusShortBuild, \"generated/source/codegen/jni\").absolutePath.replace(File.separatorChar, '/' as char)",
+        '        ext.defaultConfig.externalNativeBuild.cmake.cppFlags("-I${t3PlusCodegenInclude}")',
+        "      }",
+      ].join("\n"),
+    );
+  }
+  return contents;
+}
 
 module.exports = function withT3PlusAndroidBuildPaths(config) {
   config = withAppBuildGradle(config, (mod) => {
@@ -119,56 +191,9 @@ module.exports = function withT3PlusAndroidBuildPaths(config) {
     return mod;
   });
   return withProjectBuildGradle(config, (mod) => {
-    const contents = mod.modResults.contents;
-    if (contents.includes("t3PlusShortCxxDir")) {
-      if (contents.includes("layout.buildDirectory.set") && !contents.includes("t3PlusBuildLink")) {
-        mod.modResults.contents = contents.replace(
-          "sub.layout.buildDirectory.set(t3PlusShortBuild)",
-          [
-            'def t3PlusBuildLink = new File(sub.projectDir, "build")',
-            "    def t3PlusLinkReady = false",
-            "    if (t3PlusBuildLink.exists()) {",
-            '      def t3PlusQuery = ["cmd", "/c", "fsutil", "reparsepoint", "query", t3PlusBuildLink.absolutePath].execute()',
-            "      t3PlusQuery.waitFor()",
-            "      t3PlusLinkReady = t3PlusQuery.exitValue() == 0",
-            "      if (!t3PlusLinkReady) t3PlusBuildLink.deleteDir()",
-            "    }",
-            "    if (!t3PlusLinkReady) {",
-            "      t3PlusShortBuild.mkdirs()",
-            '      def t3PlusMkLink = ["cmd", "/c", "mklink", "/J", t3PlusBuildLink.absolutePath, t3PlusShortBuild.absolutePath].execute()',
-            "      t3PlusMkLink.waitFor()",
-            "      if (t3PlusMkLink.exitValue() != 0) {",
-            '        throw new GradleException("Could not junction ${t3PlusBuildLink} to the short build dir: " + t3PlusMkLink.err.text)',
-            "      }",
-            "    }",
-            "    sub.layout.buildDirectory.set(t3PlusShortBuild)",
-          ].join("\n"),
-        );
-        return mod;
-      }
-      if (!contents.includes("layout.buildDirectory.set")) {
-        mod.modResults.contents = contents.replace(
-          "def t3PlusShortCxxDir = new File(t3PlusCxxRoot, String.format('%06x', sub.path.hashCode() & 0xffffff))",
-          [
-            "def t3PlusShortCxxDir = new File(t3PlusCxxRoot, String.format('%06x', sub.path.hashCode() & 0xffffff))",
-            "  // Prefab writes its launcher under the module build dir. node_modules paths here exceed MAX_PATH.",
-            "  // Only native modules move: Java libraries also compile a relative build/generated tree.",
-            '  def t3PlusHasCmake = ["CMakeLists.txt", "src/main/jni/CMakeLists.txt", "src/main/cpp/CMakeLists.txt"].any { new File(sub.projectDir, it).isFile() }',
-            "  if (t3PlusHasCmake && sub.projectDir.absolutePath.length() > 150) {",
-            '    sub.layout.buildDirectory.set(new File(t3PlusShortCxxDir, "b"))',
-            "  }",
-          ].join("\n"),
-        );
-      }
-      return mod;
-    }
-    const anchor = 'apply plugin: "expo-root-project"';
-    if (!contents.includes(anchor)) {
-      throw new Error(
-        `withT3PlusAndroidBuildPaths: android/build.gradle has no ${anchor} line; the Expo template changed`,
-      );
-    }
-    mod.modResults.contents = contents.replace(anchor, `${CXX_BLOCK}\n\n${anchor}`);
+    mod.modResults.contents = patchProjectBuildGradle(mod.modResults.contents);
     return mod;
   });
 };
+
+module.exports.patchProjectBuildGradle = patchProjectBuildGradle;

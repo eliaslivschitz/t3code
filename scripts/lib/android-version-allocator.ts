@@ -1,8 +1,11 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Lock owner tokens are random bytes, not an Effect service.
 import * as NodeCrypto from "node:crypto";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- A reused pid is recognized from its command start time.
+import * as NodeChildProcess from "node:child_process";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Exclusive lockfile creation uses Node fs/promises open("wx").
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -63,11 +66,71 @@ export function lockStampPredatesBoot(acquiredAtIso: string | undefined): boolea
   return stamp + 5_000 < bootMs;
 }
 
-async function claimStaleLock(lockPath: string): Promise<boolean> {
+const processStartCache = new Map<number, number | null>();
+
+function processStartMs(pid: number): number | null {
+  const cached = processStartCache.get(pid);
+  if (cached !== undefined) return cached;
+  let start: number | null = null;
+  if (HostProcess.Platform.defaultValue() === "win32") {
+    try {
+      const output = NodeChildProcess.execFileSync(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          `[DateTimeOffset](Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CreationDate.ToUniversalTime() | ForEach-Object { $_.ToUnixTimeMilliseconds() }`,
+        ],
+        { encoding: "utf8", timeout: 8_000, windowsHide: true },
+      );
+      const parsed = Number(output.trim());
+      start = Number.isFinite(parsed) ? parsed : null;
+    } catch {
+      start = null;
+    }
+  }
+  processStartCache.set(pid, start);
+  return start;
+}
+
+function processStartedAfter(pid: number, acquiredAtIso: string | undefined): boolean {
+  if (!acquiredAtIso) return false;
+  const stamp = Date.parse(acquiredAtIso);
+  if (Number.isNaN(stamp)) return false;
+  const start = processStartMs(pid);
+  if (start === null) return false;
+  // The holder is already running when it writes the lock. A pid whose process
+  // started later was reused, including across Fast Startup when uptime does not reset.
+  return start > stamp + 1_000;
+}
+
+async function renameReplacing(from: string, to: string): Promise<void> {
+  let last: unknown;
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    try {
+      await NodeFSP.rename(from, to);
+      return;
+    } catch (error) {
+      last = error;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES") throw error;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
+  throw last;
+}
+
+async function claimStaleLock(lockPath: string, expected: string): Promise<boolean> {
   const claimed = `${lockPath}.reclaim.${process.pid}.${NodeCrypto.randomBytes(4).toString("hex")}`;
   try {
     await NodeFSP.rename(lockPath, claimed);
   } catch {
+    return false;
+  }
+  const actual = await NodeFSP.readFile(claimed, "utf8").catch(() => undefined);
+  if (actual !== expected) {
+    await NodeFSP.rename(claimed, lockPath).catch(() => undefined);
     return false;
   }
   await NodeFSP.rm(claimed, { force: true }).catch(() => undefined);
@@ -92,11 +155,15 @@ async function reclaimDeadLock(lockPath: string): Promise<boolean> {
   if (pid === undefined) {
     const stat = await NodeFSP.stat(lockPath).catch(() => undefined);
     if (!stat || Date.now() - stat.mtimeMs < 5_000) return false;
-    return claimStaleLock(lockPath);
+    return claimStaleLock(lockPath, raw);
   }
-  const holderAlive = isProcessAlive(pid) && !lockStampPredatesBoot(acquiredAt);
+  if (!isProcessAlive(pid)) processStartCache.delete(pid);
+  const holderAlive =
+    isProcessAlive(pid) &&
+    !lockStampPredatesBoot(acquiredAt) &&
+    !processStartedAfter(pid, acquiredAt);
   if (holderAlive) return false;
-  return claimStaleLock(lockPath);
+  return claimStaleLock(lockPath, raw);
 }
 
 async function releaseOwnLock(lockPath: string, token: string): Promise<void> {
@@ -104,7 +171,7 @@ async function releaseOwnLock(lockPath: string, token: string): Promise<void> {
     const parsed = JSON.parse(await NodeFSP.readFile(lockPath, "utf8")) as { token?: unknown };
     if (parsed.token !== token) return;
     const claimed = `${lockPath}.release.${token}`;
-    await NodeFSP.rename(lockPath, claimed);
+    await renameReplacing(lockPath, claimed);
     await NodeFSP.rm(claimed, { force: true });
   } catch {
     // The lock was already reclaimed or replaced.
@@ -142,17 +209,20 @@ export const withFileLock = <A, E, R>(
         );
         const acquired = yield* Effect.tryPromise({
           try: async () => {
+            let handle: NodeFSP.FileHandle | undefined;
             try {
-              const handle = await NodeFSP.open(lockPath, "wx");
+              handle = await NodeFSP.open(lockPath, "wx");
               await handle.writeFile(lockBody, "utf8");
-              await handle.close();
-              return true;
             } catch (error) {
               if ((error as NodeJS.ErrnoException | undefined)?.code === "EEXIST") {
                 return false;
               }
               throw error;
+            } finally {
+              await handle?.close();
             }
+            const current = await NodeFSP.readFile(lockPath, "utf8").catch(() => "");
+            return current.includes(token);
           },
           catch: (error) =>
             new VersionAllocationError({

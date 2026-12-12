@@ -1,5 +1,6 @@
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Config from "effect/Config";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -157,6 +158,7 @@ export const callAcpMcpTool = Effect.fn("callAcpMcpTool")(function* (
       }),
     )
     .pipe(
+      Effect.timeout(Duration.minutes(2)),
       Effect.mapError(
         (error) =>
           new DeliveryQueueError({

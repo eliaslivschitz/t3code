@@ -1,5 +1,6 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -31,6 +32,7 @@ import {
   readBuildOutcome,
   rotateLegacyUtf16Log,
   runWatcherLoop,
+  watchRestartOptions,
   writeBuildOutcome,
   type RunningBuildHandle,
   type WatcherEvent,
@@ -1081,7 +1083,10 @@ it("reads a success marker and a failure record from disk", () => {
     expect(hasFailureRecordSince(dir, SHA_2, 0)).toBe(false);
     const failures = NodePath.join(dir, "failures");
     NodeFS.mkdirSync(failures);
-    NodeFS.writeFileSync(NodePath.join(failures, `${SHA_2.slice(0, 12)}-1.json`), "{}\n");
+    NodeFS.writeFileSync(
+      NodePath.join(failures, `${SHA_2.slice(0, 12)}-1.json`),
+      `${JSON.stringify({ sourceSha: SHA_2 })}\n`,
+    );
     expect(hasFailureRecordSince(dir, SHA_2, 0)).toBe(true);
     expect(hasFailureRecordSince(dir, SHA_2, Number.MAX_SAFE_INTEGER)).toBe(false);
   } finally {
@@ -1275,6 +1280,7 @@ it.live("returns when the child exits while a grandchild keeps the pipe open", (
       [
         "import { spawn } from 'node:child_process';",
         "import fs from 'node:fs';",
+        "process.stdout.write('{\"ok\":true}\\n');",
         "const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'inherit', windowsHide: true });",
         "fs.writeFileSync(process.argv[2], String(child.pid));",
         "child.unref();",
@@ -1289,6 +1295,7 @@ it.live("returns when the child exits while a grandchild keeps the pipe open", (
     });
     expect(result.timedOut).toBe(false);
     expect(result.code).toBe(0);
+    expect(result.stdout).toContain('{"ok":true}');
     const grandPid = Number(NodeFS.readFileSync(pidFile, "utf8"));
     if (HostProcess.Platform.defaultValue() === "win32") {
       NodeChildProcess.spawnSync("taskkill", ["/PID", String(grandPid), "/T", "/F"], {
@@ -1322,6 +1329,26 @@ it("junctions a shortened Android build directory back to android/build", () => 
   );
   expect(plugin).toContain("t3PlusBuildLink");
   expect(plugin).toContain("mklink");
+  expect(plugin).toContain("rmdir");
+  expect(plugin).toContain("t3PlusInsideWorktree");
+  const { patchProjectBuildGradle } = NodeModule.createRequire(import.meta.url)(
+    "../apps/mobile/plugins/withT3PlusAndroidBuildPaths.cjs",
+  ) as {
+    patchProjectBuildGradle: (contents: string) => string;
+  };
+  const fresh = patchProjectBuildGradle('apply plugin: "expo-root-project"\n');
+  expect(fresh).toContain("rmdir");
+  expect(fresh).toContain("t3PlusCodegenInclude");
+  const oneLiner = patchProjectBuildGradle(
+    "def t3PlusShortCxxDir = new File(t3PlusCxxRoot, String.format('%06x', sub.path.hashCode() & 0xffffff))\nsub.layout.buildDirectory.set(new File(t3PlusShortCxxDir, \"b\"))\n",
+  );
+  expect(oneLiner).toContain("rmdir");
+  expect(oneLiner).not.toContain('set(new File(t3PlusShortCxxDir, "b"))');
+  const stale = patchProjectBuildGradle(
+    "def t3PlusShortCxxDir = new File(t3PlusCxxRoot, String.format('%06x', sub.path.hashCode() & 0xffffff))\ndef t3PlusBuildLink = new File(sub.projectDir, \"build\")\ndef t3PlusLinkReady = false\nif (!t3PlusLinkReady) t3PlusBuildLink.deleteDir()\nsub.layout.buildDirectory.set(t3PlusShortBuild)\n",
+  );
+  expect(stale).toContain("rmdir");
+  expect(stale).not.toContain("t3PlusLinkReady");
   const gradle = NodeFS.readFileSync(
     NodePath.join(import.meta.dirname, "../apps/mobile/scripts/build-android-plus.ps1"),
     "utf8",
@@ -1360,4 +1387,226 @@ it("quotes a drain relaunch whose path contains spaces", () => {
   );
   expect(NodeFS.readFileSync(result, "utf8")).toContain("Detached=True");
   NodeFS.rmSync(root, { recursive: true, force: true });
+});
+
+it("restores an interrupted count and a recorded failure across a restart", async () => {
+  const saved = {
+    lastCompletedSha: SHA_1,
+    lastAttemptedSha: SHA_2,
+    lastExitCode: 1,
+    interruptedSha: SHA_2,
+    interruptedCount: 2,
+    activeBuildPid: 2147483646,
+    activeBuildSha: SHA_2,
+    activeBuildStartedAt: 1,
+  };
+  const options = watchRestartOptions(saved, { debounceMs: 0, buildOnStart: false });
+  expect(options.initialInterruptedCount).toBe(2);
+  expect(options.initialInterruptedSha).toBe(SHA_2);
+  expect(options.initialLastExitCode).toBe(1);
+  expect(options.initialExternalBuild?.pid).toBe(2147483646);
+  let started = 0;
+  const controller = new MainReleaseWatchController(
+    {
+      resolveMainSha: async () => SHA_2,
+      startBuild: () => {
+        started += 1;
+        return {
+          sha: SHA_2,
+          pid: 1,
+          done: new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
+            () => undefined,
+          ),
+          cancel: async () => undefined,
+        };
+      },
+      readBuildOutcome: () => 1,
+    },
+    options,
+  );
+  await controller.initialize(0);
+  expect(controller.getLastCompletedSha()).toBe(SHA_1);
+  expect((await controller.tick(1_000)).action).toBe("idle");
+  expect(started).toBe(0);
+  expect(controller.getLastAttemptedSha()).toBe(SHA_2);
+  expect(controller.stateSnapshot().lastExitCode).toBe(1);
+
+  const counted = new MainReleaseWatchController(
+    {
+      resolveMainSha: async () => SHA_2,
+      startBuild: () => {
+        started += 1;
+        return {
+          sha: SHA_2,
+          pid: started,
+          done: Promise.resolve({ code: 1, signal: null }),
+          cancel: async () => undefined,
+        };
+      },
+    },
+    watchRestartOptions(
+      { lastCompletedSha: SHA_1, interruptedSha: SHA_2, interruptedCount: 2 },
+      { debounceMs: 0, buildOnStart: false },
+    ),
+  );
+  await counted.initialize(0);
+  expect((await counted.tick(1_000)).action).toBe("started");
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(counted.stateSnapshot().retriesExhausted).toBe(true);
+  expect(counted.getLastAttemptedSha()).toBe(SHA_2);
+});
+
+it("does not mark the current SHA complete while its build is still saved", async () => {
+  const controller = new MainReleaseWatchController(
+    {
+      resolveMainSha: async () => SHA_2,
+      startBuild: () => {
+        throw new Error("should not start");
+      },
+      externalBuildMatch: () => "ours",
+    },
+    {
+      debounceMs: 0,
+      buildOnStart: false,
+      initialExternalBuild: { sha: SHA_2, pid: process.pid, startedAt: Date.parse("2099-01-01") },
+    },
+  );
+  await controller.initialize(0);
+  expect(controller.getLastCompletedSha()).toBeUndefined();
+  expect((await controller.tick(1_000)).action).toBe("running");
+});
+
+it("settles a finished build whose pid now belongs to someone else", async () => {
+  let started = 0;
+  let cancelled = 0;
+  const controller = new MainReleaseWatchController(
+    {
+      resolveMainSha: async () => SHA_2,
+      startBuild: () => {
+        started += 1;
+        return {
+          sha: SHA_2,
+          pid: 3,
+          done: new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
+            () => undefined,
+          ),
+          cancel: async () => undefined,
+        };
+      },
+      readBuildOutcome: () => 0,
+      externalBuildMatch: () => "other",
+      cancelExternal: async () => {
+        cancelled += 1;
+      },
+    },
+    {
+      debounceMs: 0,
+      initialCompletedSha: SHA_1,
+      initialExternalBuild: { sha: SHA_2, pid: process.pid },
+    },
+  );
+  await controller.initialize(0);
+  expect((await controller.tick(1_000)).action).toBe("idle");
+  expect(started).toBe(0);
+  expect(cancelled).toBe(0);
+  expect(controller.getLastCompletedSha()).toBe(SHA_2);
+});
+
+it.live("returns a spawn error without waiting for the stage timeout", () =>
+  Effect.promise(async () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-enoent-"));
+    const result = await runLoggedCommand({
+      command: NodePath.join(dir, "missing-command.exe"),
+      args: [],
+      logPath: NodePath.join(dir, "stage.log"),
+      timeoutMs: 30_000,
+    });
+    expect(result.timedOut).toBe(false);
+    expect(result.code).toBe(1);
+    NodeFS.rmSync(dir, { recursive: true, force: true });
+  }),
+);
+
+it("captures launcher stdout and stderr from a real child", () => {
+  if (HostProcess.Platform.defaultValue() !== "win32") return;
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-launcher-"));
+  const script = NodePath.join(import.meta.dirname, "start-android-release-watcher.ps1");
+  const ran = NodeChildProcess.spawnSync(
+    "powershell.exe",
+    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-ProbeLogDir", dir],
+    { timeout: 20_000, windowsHide: true },
+  );
+  const log = NodeFS.readFileSync(NodePath.join(dir, "watcher.err.log"), "utf8");
+  expect(ran.status).toBe(0);
+  for (let i = 0; i < 5; i += 1) {
+    expect(log).toContain(`err-${i}`);
+    expect(log).toContain(`out-${i}`);
+  }
+  NodeFS.rmSync(dir, { recursive: true, force: true });
+});
+
+it("lets only one process hold a reclaimed lock", async () => {
+  const root = NodePath.resolve(import.meta.dirname, "..");
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-lock-race-"));
+  const lock = NodePath.join(dir, "lock");
+  const log = NodePath.join(dir, "holders.log");
+  const child = NodePath.join(root, "scripts", "lib", `.lock-race-${process.pid}.ts`);
+  NodeFS.writeFileSync(
+    lock,
+    JSON.stringify({ pid: 2147483646, token: "stale", acquiredAt: "2020-01-01T00:00:00.000Z" }),
+  );
+  NodeFS.writeFileSync(
+    child,
+    [
+      'import * as Effect from "effect/Effect";',
+      'import * as NodeServices from "@effect/platform-node/NodeServices";',
+      'import * as NodeFS from "node:fs";',
+      'import { withFileLock } from "./android-version-allocator.ts";',
+      "const lockPath = process.argv[2];",
+      "const logPath = process.argv[3];",
+      "await Effect.runPromise(",
+      "  withFileLock(",
+      "    lockPath,",
+      "    Effect.promise(async () => {",
+      '      NodeFS.appendFileSync(logPath, "enter\\n");',
+      "      await new Promise((resolve) => setTimeout(resolve, 40));",
+      '      const text = NodeFS.readFileSync(logPath, "utf8");',
+      "      const open = (text.match(/enter/g) ?? []).length - (text.match(/leave/g) ?? []).length;",
+      '      if (open !== 1) NodeFS.appendFileSync(logPath, "overlap\\n");',
+      '      NodeFS.appendFileSync(logPath, "leave\\n");',
+      '      return "ok";',
+      "    }),",
+      "    { timeoutMs: 8_000 },",
+      "  ).pipe(Effect.provide(NodeServices.layer)),",
+      ");",
+    ].join("\n"),
+  );
+  const stderr: string[] = [];
+  try {
+    const children = Array.from({ length: 8 }, () =>
+      NodeChildProcess.spawn(process.execPath, ["--experimental-strip-types", child, lock, log], {
+        cwd: root,
+        windowsHide: true,
+      }),
+    );
+    const codes = await Promise.all(
+      children.map(
+        (proc) =>
+          new Promise<number | null>((resolve) => {
+            proc.stderr?.on("data", (chunk: Buffer) => {
+              stderr.push(chunk.toString("utf8"));
+            });
+            proc.on("exit", (code) => resolve(code));
+          }),
+      ),
+    );
+    const text = NodeFS.existsSync(log) ? NodeFS.readFileSync(log, "utf8") : "";
+    expect(codes, stderr.join("").slice(-2_000)).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(text).not.toContain("overlap");
+    expect(text.match(/leave/g)?.length).toBe(8);
+  } finally {
+    NodeFS.rmSync(child, { force: true });
+    NodeFS.rmSync(dir, { recursive: true, force: true });
+  }
 });

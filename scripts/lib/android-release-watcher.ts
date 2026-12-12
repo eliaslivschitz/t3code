@@ -23,6 +23,8 @@ export interface RunningBuildHandle {
   readonly cancel: () => Promise<void>;
 }
 
+export type ExternalBuildMatch = "ours" | "other" | "unknown";
+
 export interface WatcherRunner {
   readonly resolveMainSha: () => Promise<string>;
   readonly startBuild: (sha: string) => RunningBuildHandle;
@@ -30,7 +32,7 @@ export interface WatcherRunner {
   readonly readBuildOutcome?: (sha: string, pid: number) => number | undefined;
   readonly failureRecordSince?: (sha: string, sinceMs: number) => boolean;
   readonly recordBuildOutcome?: (sha: string, pid: number, exitCode: number) => void;
-  readonly externalBuildIsOurs?: (pid: number, sha: string) => boolean;
+  readonly externalBuildMatch?: (pid: number, sha: string) => ExternalBuildMatch;
   readonly cancelExternal?: (pid: number, sha: string) => Promise<void>;
 }
 
@@ -170,8 +172,12 @@ export function hasFailureRecordSince(stateDir: string, sha: string, sinceMs: nu
   const prefix = sha.slice(0, 12);
   return names.some((name) => {
     if (!name.startsWith(prefix) || !name.endsWith(".json")) return false;
+    const filePath = NodePath.join(dir, name);
     try {
-      return NodeFS.statSync(NodePath.join(dir, name)).mtimeMs >= sinceMs;
+      const parsed = JSON.parse(NodeFS.readFileSync(filePath, "utf8")) as { sourceSha?: unknown };
+      if (parsed.sourceSha !== sha) return false;
+      // NTFS timestamps exposed to Node can sit a few milliseconds behind Date.now().
+      return NodeFS.statSync(filePath).mtimeMs + 2_000 >= sinceMs;
     } catch {
       return false;
     }
@@ -283,14 +289,14 @@ export function spawnReleaseBuildProcess(options: {
     readonly code: number | null;
     readonly signal: NodeJS.Signals | null;
   }>((resolve) => {
-    child.on("close", (code, signal) => {
+    const finish = (code: number | null, signal: NodeJS.Signals | null) => {
+      if (exited) return;
       exited = true;
       resolve({ code, signal });
-    });
-    child.on("error", () => {
-      exited = true;
-      resolve({ code: 1, signal: null });
-    });
+    };
+    // 'exit' does not wait for a grandchild to drop an inherited log handle.
+    child.on("exit", (code, signal) => finish(code, signal));
+    child.on("error", () => finish(1, null));
   });
   const cancel = async () => {
     if (exited || child.pid === undefined) return;
@@ -300,21 +306,55 @@ export function spawnReleaseBuildProcess(options: {
   return { sha: options.sha, pid: child.pid, done, cancel };
 }
 
+export interface WatchControllerOptions {
+  readonly debounceMs: number;
+  readonly initialCompletedSha?: string;
+  readonly initialAttemptedSha?: string;
+  readonly initialLastExitCode?: number | null;
+  readonly initialInterruptedSha?: string;
+  readonly initialExternalBuild?: {
+    readonly sha: string;
+    readonly pid: number;
+    readonly startedAt?: number;
+  };
+  readonly initialInterruptedCount?: number;
+  readonly initialRetriesExhausted?: boolean;
+  readonly buildOnStart?: boolean;
+}
+
+export function adoptedBuildFromState(
+  state: WatcherRestartState | undefined,
+): WatchControllerOptions["initialExternalBuild"] {
+  if (state?.activeBuildPid === undefined || state.activeBuildSha === undefined) return undefined;
+  return {
+    sha: state.activeBuildSha,
+    pid: state.activeBuildPid,
+    ...(state.activeBuildStartedAt !== undefined ? { startedAt: state.activeBuildStartedAt } : {}),
+  };
+}
+
+export function watchRestartOptions(
+  state: WatcherRestartState | undefined,
+  extras: { readonly debounceMs: number; readonly buildOnStart: boolean },
+): WatchControllerOptions {
+  const attemptedSha = initialAttemptedShaForRestart(state);
+  const adopted = adoptedBuildFromState(state);
+  return {
+    debounceMs: extras.debounceMs,
+    buildOnStart: extras.buildOnStart,
+    ...(state?.lastCompletedSha ? { initialCompletedSha: state.lastCompletedSha } : {}),
+    ...(attemptedSha ? { initialAttemptedSha: attemptedSha } : {}),
+    ...(state?.lastExitCode !== undefined ? { initialLastExitCode: state.lastExitCode } : {}),
+    ...(state?.interruptedSha ? { initialInterruptedSha: state.interruptedSha } : {}),
+    ...(state?.interruptedCount ? { initialInterruptedCount: state.interruptedCount } : {}),
+    ...(state?.retriesExhausted ? { initialRetriesExhausted: true } : {}),
+    ...(adopted ? { initialExternalBuild: adopted } : {}),
+  };
+}
+
 export class MainReleaseWatchController {
   private readonly runner: WatcherRunner;
-  private readonly options: {
-    readonly debounceMs: number;
-    readonly initialCompletedSha?: string;
-    readonly initialAttemptedSha?: string;
-    readonly initialExternalBuild?: {
-      readonly sha: string;
-      readonly pid: number;
-      readonly startedAt?: number;
-    };
-    readonly initialInterruptedCount?: number;
-    readonly initialRetriesExhausted?: boolean;
-    readonly buildOnStart?: boolean;
-  };
+  private readonly options: WatchControllerOptions;
   private lastCompletedSha: string | undefined;
   private lastAttemptedSha: string | undefined;
   private lastExitCode: number | null | undefined;
@@ -335,26 +375,13 @@ export class MainReleaseWatchController {
   private pendingSha: string | undefined;
   private pendingSinceMs = 0;
 
-  constructor(
-    runner: WatcherRunner,
-    options: {
-      readonly debounceMs: number;
-      readonly initialCompletedSha?: string;
-      readonly initialAttemptedSha?: string;
-      readonly initialExternalBuild?: {
-        readonly sha: string;
-        readonly pid: number;
-        readonly startedAt?: number;
-      };
-      readonly initialInterruptedCount?: number;
-      readonly initialRetriesExhausted?: boolean;
-      readonly buildOnStart?: boolean;
-    },
-  ) {
+  constructor(runner: WatcherRunner, options: WatchControllerOptions) {
     this.runner = runner;
     this.options = options;
     this.lastCompletedSha = options.initialCompletedSha;
     this.lastAttemptedSha = options.initialAttemptedSha;
+    this.lastExitCode = options.initialLastExitCode;
+    this.interruptedSha = options.initialInterruptedSha;
     this.interruptedCount = options.initialInterruptedCount ?? 0;
     this.retriesExhausted = options.initialRetriesExhausted ?? false;
     this.externalBuild = options.initialExternalBuild ?? null;
@@ -442,9 +469,18 @@ export class MainReleaseWatchController {
     signal: NodeJS.Signals | null,
     sinceMs: number | undefined,
   ): void {
+    const recorded = pid !== undefined ? this.runner.readBuildOutcome?.(sha, pid) : undefined;
+    if (typeof recorded === "number" && recorded !== 0) {
+      this.noteFailure(sha, recorded);
+      return;
+    }
     const hasFailureRecord =
       this.runner.failureRecordSince?.(sha, sinceMs ?? Number.POSITIVE_INFINITY) ?? false;
-    const kind = classifyBuildExit({ code, signal, hasFailureRecord });
+    const kind = classifyBuildExit({
+      code: recorded === 0 ? 0 : code,
+      signal,
+      hasFailureRecord,
+    });
     if (kind === "success") {
       this.noteSuccess(sha);
       if (pid !== undefined) this.runner.recordBuildOutcome?.(sha, pid, 0);
@@ -460,7 +496,13 @@ export class MainReleaseWatchController {
   async initialize(nowMs: number): Promise<string> {
     const sha = (await this.runner.resolveMainSha()).trim();
     this.runner.onEvent?.({ type: "initialized", sha });
-    if (this.lastCompletedSha === undefined && !this.options.buildOnStart) {
+    // A build saved from the previous process is still the current attempt.
+    // Seeding lastCompleted here would mark that SHA finished before it is.
+    if (
+      this.lastCompletedSha === undefined &&
+      !this.options.buildOnStart &&
+      this.externalBuild === null
+    ) {
       this.lastCompletedSha = sha;
       return sha;
     }
@@ -484,24 +526,30 @@ export class MainReleaseWatchController {
         held.startedAt !== undefined &&
         lockStampPredatesBoot(new Date(held.startedAt).toISOString());
       if (!alive || predatesBoot) this.externalConfirmed = false;
-      const ours =
-        alive &&
-        !predatesBoot &&
-        (this.externalConfirmed || (this.runner.externalBuildIsOurs?.(held.pid, held.sha) ?? true));
-      if (ours) this.externalConfirmed = true;
-      if (ours && mainSha === held.sha) {
+      const match: ExternalBuildMatch =
+        !alive || predatesBoot
+          ? "other"
+          : this.externalConfirmed
+            ? "ours"
+            : (this.runner.externalBuildMatch?.(held.pid, held.sha) ?? "unknown");
+      if (match === "ours") this.externalConfirmed = true;
+      // Unknown stays running and is not killed. A CIM miss must not taskkill
+      // whatever now owns the pid, and must not start a second Gradle.
+      if (match === "unknown" || (match === "ours" && mainSha === held.sha)) {
         return { mainSha, action: "running" };
       }
       this.externalBuild = null;
-      if (ours) {
+      if (match === "ours") {
         await this.runner.cancelExternal?.(held.pid, held.sha);
         this.noteInterrupted(held.sha, null);
-      } else if (!alive || predatesBoot) {
+      } else {
         const outcome = this.runner.readBuildOutcome?.(held.sha, held.pid);
         if (outcome === 0) {
           this.noteSuccess(held.sha);
+        } else if (typeof outcome === "number") {
+          this.noteFailure(held.sha, outcome);
         } else {
-          this.settleObservedExit(held.sha, held.pid, outcome ?? null, null, held.startedAt);
+          this.settleObservedExit(held.sha, held.pid, null, null, held.startedAt);
         }
       }
     }
@@ -623,12 +671,24 @@ function renameReplacing(from: string, to: string): void {
     } catch (error) {
       last = error;
       const code = (error as NodeJS.ErrnoException).code;
-      if (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES") throw error;
+      if (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES") {
+        try {
+          NodeFS.rmSync(from, { force: true });
+        } catch {
+          // The temp file is already gone.
+        }
+        throw error;
+      }
       const until = Date.now() + 25;
       while (Date.now() < until) {
         // Windows renames fail while a scanner still has the destination open.
       }
     }
+  }
+  try {
+    NodeFS.rmSync(from, { force: true });
+  } catch {
+    // The temp file is already gone.
   }
   throw last;
 }

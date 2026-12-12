@@ -51,7 +51,11 @@ function Invoke-QuotedNode {
   $proc = [System.Diagnostics.Process]::Start($start)
   $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
   $stderrTask = $proc.StandardError.ReadToEndAsync()
-  $proc.WaitForExit()
+  # A stuck child would hold the drain mutex until the machine reboots.
+  if (-not $proc.WaitForExit(600000)) {
+    try { $proc.Kill() } catch {}
+    $proc.WaitForExit() | Out-Null
+  }
   $text = $stdoutTask.Result
   if ($stderrTask.Result) { $text += $stderrTask.Result }
   if ($text) { Add-Content -LiteralPath $LogPath -Value $text.TrimEnd() }

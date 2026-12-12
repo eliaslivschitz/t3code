@@ -17,7 +17,6 @@ import { Command, Flag } from "effect/cli";
 
 import {
   hasFailureRecordSince,
-  initialAttemptedShaForRestart,
   killProcessTree,
   MainReleaseWatchController,
   readBuildOutcome,
@@ -26,13 +25,14 @@ import {
   writeWatcherState,
   runWatcherLoop,
   spawnReleaseBuildProcess,
+  watchRestartOptions,
   writeBuildOutcome,
+  type ExternalBuildMatch,
   type WatcherEvent,
 } from "./lib/android-release-watcher.ts";
 import {
   defaultAndroidReleaseStateDir,
   isProcessAlive,
-  lockStampPredatesBoot,
   withFileLock,
 } from "./lib/android-version-allocator.ts";
 import { defaultWorktreeRoot } from "./run-personal-android-release.ts";
@@ -53,8 +53,18 @@ export function ignoreBrokenPipe(stream: NodeJS.WriteStream): void {
   });
 }
 
+function stateDirFromArgv(): string | undefined {
+  const index = process.argv.indexOf("--state-dir");
+  const value = index >= 0 ? process.argv[index + 1] : undefined;
+  const trimmed = value?.trim();
+  return trimmed && !trimmed.startsWith("-") ? trimmed : undefined;
+}
+
 function rememberStderr(text: string): void {
-  const dir = process.env.T3_ANDROID_RELEASE_STATE_DIR?.trim() || defaultAndroidReleaseStateDir();
+  const dir =
+    stateDirFromArgv() ||
+    process.env.T3_ANDROID_RELEASE_STATE_DIR?.trim() ||
+    defaultAndroidReleaseStateDir();
   try {
     NodeFS.mkdirSync(dir, { recursive: true });
     NodeFS.appendFileSync(
@@ -104,11 +114,12 @@ function readProcessCommandLine(pid: number): string | undefined {
   }
 }
 
-function externalBuildIsOurs(pid: number, sha: string): boolean {
-  if (!isProcessAlive(pid)) return false;
+function externalBuildMatch(pid: number, sha: string): ExternalBuildMatch {
+  if (!isProcessAlive(pid)) return "other";
   const command = readProcessCommandLine(pid);
-  if (command === undefined) return true;
-  return command.includes("run-personal-android-release") && command.includes(sha);
+  if (command === undefined) return "unknown";
+  if (command.includes("run-personal-android-release") && command.includes(sha)) return "ours";
+  return "other";
 }
 
 function gitRevParseMain(repoRoot: string): Promise<string> {
@@ -156,23 +167,7 @@ const command = Command.make(
           rotateLegacyUtf16Log(watcherLogPath);
           rotateLegacyUtf16Log(path.join(stateDir, "watcher.err.log"));
           const previousState = yield* readWatcherState(stateDir);
-          const attemptedSha = initialAttemptedShaForRestart(previousState);
-          const activePid = previousState?.activeBuildPid;
-          const activeSha = previousState?.activeBuildSha;
-          const startedAt = previousState?.activeBuildStartedAt;
-          const predatesBoot =
-            startedAt !== undefined && lockStampPredatesBoot(new Date(startedAt).toISOString());
-          const adoptedBuild =
-            activePid !== undefined &&
-            activeSha !== undefined &&
-            isProcessAlive(activePid) &&
-            !predatesBoot
-              ? {
-                  sha: activeSha,
-                  pid: activePid,
-                  ...(startedAt !== undefined ? { startedAt } : {}),
-                }
-              : undefined;
+          const restart = watchRestartOptions(previousState, { debounceMs, buildOnStart });
 
           const extraArgs = [
             ...(dryRun ? ["--dry-run"] : []),
@@ -198,25 +193,13 @@ const command = Command.make(
               readBuildOutcome: (sha, pid) => readBuildOutcome(stateDir, sha, pid),
               failureRecordSince: (sha, since) => hasFailureRecordSince(stateDir, sha, since),
               recordBuildOutcome: (sha, pid, code) => writeBuildOutcome(stateDir, sha, pid, code),
-              externalBuildIsOurs,
+              externalBuildMatch,
               cancelExternal: async (pid, sha) => {
-                if (!externalBuildIsOurs(pid, sha)) return;
+                if (externalBuildMatch(pid, sha) !== "ours") return;
                 await killProcessTree(pid);
               },
             },
-            {
-              debounceMs,
-              ...(previousState?.lastCompletedSha
-                ? { initialCompletedSha: previousState.lastCompletedSha }
-                : {}),
-              ...(attemptedSha ? { initialAttemptedSha: attemptedSha } : {}),
-              ...(previousState?.interruptedCount
-                ? { initialInterruptedCount: previousState.interruptedCount }
-                : {}),
-              ...(previousState?.retriesExhausted ? { initialRetriesExhausted: true } : {}),
-              ...(adoptedBuild ? { initialExternalBuild: adoptedBuild } : {}),
-              buildOnStart,
-            },
+            restart,
           );
 
           const statusLine = yield* encodeJson({

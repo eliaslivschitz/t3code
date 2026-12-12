@@ -157,7 +157,8 @@ try {
       "--console=plain",
       "-x", "lintVitalAnalyzeRelease",
       "-x", "lintVitalRelease",
-      "--no-daemon"
+      "--no-daemon",
+      "-Dkotlin.compiler.execution.strategy=in-process"
     )
     if ($Fast) {
       $gradleArgs += "-Pandroid.enableMinifyInReleaseBuilds=false"

@@ -6,10 +6,50 @@ param(
   [int]$PollMs = 3000,
   [int]$DebounceMs = 2000,
   [string]$StateDir = "",
-  [string]$TaskName = "T3Code-Android-Main-Release-Watcher"
+  [string]$TaskName = "T3Code-Android-Main-Release-Watcher",
+  [string]$ProbeLogDir = ""
 )
 
 $ErrorActionPreference = "Stop"
+
+function Start-CapturedProcess([string]$FileName, [string]$Arguments, [string]$WorkingDirectory, [string]$ErrLog) {
+  $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+  $startInfo.FileName = $FileName
+  $startInfo.Arguments = $Arguments
+  $startInfo.WorkingDirectory = $WorkingDirectory
+  $startInfo.UseShellExecute = $false
+  $startInfo.RedirectStandardOutput = $true
+  $startInfo.RedirectStandardError = $true
+  $startInfo.CreateNoWindow = $true
+  $started = [System.Diagnostics.Process]::Start($startInfo)
+  # -MessageData, not $using:. Windows PowerShell 5.1 throws on $using inside
+  # Register-ObjectEvent, and an empty catch then leaves the log empty.
+  Register-ObjectEvent -InputObject $started -EventName ErrorDataReceived -MessageData $ErrLog -Action {
+    $line = $EventArgs.Data
+    if (-not $line) { return }
+    $enc = New-Object System.Text.UTF8Encoding $false
+    try { [System.IO.File]::AppendAllText([string]$Event.MessageData, "$line`n", $enc) } catch {}
+  } | Out-Null
+  Register-ObjectEvent -InputObject $started -EventName OutputDataReceived -MessageData $ErrLog -Action {
+    $line = $EventArgs.Data
+    if (-not $line) { return }
+    $enc = New-Object System.Text.UTF8Encoding $false
+    try { [System.IO.File]::AppendAllText([string]$Event.MessageData, "$line`n", $enc) } catch {}
+  } | Out-Null
+  $started.BeginErrorReadLine()
+  $started.BeginOutputReadLine()
+  return $started
+}
+
+if ($ProbeLogDir) {
+  New-Item -ItemType Directory -Force -Path $ProbeLogDir | Out-Null
+  $probeLog = Join-Path $ProbeLogDir "watcher.err.log"
+  $probeNode = (Get-Command node -ErrorAction Stop).Source
+  $probe = Start-CapturedProcess $probeNode "-e `"for (let i = 0; i < 5; i++) { console.error('err-' + i); console.log('out-' + i); }`"" (Get-Location).Path $probeLog
+  while (-not $probe.HasExited) { Start-Sleep -Milliseconds 200 }
+  Start-Sleep -Milliseconds 500
+  exit $probe.ExitCode
+}
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $watcherScript = Join-Path $PSScriptRoot "watch-personal-android-release.ts"
@@ -25,18 +65,16 @@ if ($UninstallScheduledTask) {
 }
 
 $nodeCmd = (Get-Command node -ErrorAction Stop).Source
-$nodeArgs = @(
-  "`"$watcherScript`"",
-  "--repo-root", "`"$repoRoot`"",
-  "--poll-ms", "$PollMs",
-  "--debounce-ms", "$DebounceMs"
-)
-if ($StateDir) { $nodeArgs += @("--state-dir", "`"$StateDir`"") }
-if ($BuildOnStart) { $nodeArgs += "--build-on-start" }
-if ($DryRun) { $nodeArgs += "--dry-run" }
 
 if ($InstallScheduledTask) {
-  $action = New-ScheduledTaskAction -Execute $nodeCmd -Argument ($nodeArgs -join " ") -WorkingDirectory $repoRoot
+  # Launch this script, not node. A direct node action skips stderr capture.
+  $launcherArgs = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`""
+  if ($StateDir) { $launcherArgs += " -StateDir `"$StateDir`"" }
+  if ($BuildOnStart) { $launcherArgs += " -BuildOnStart" }
+  if ($DryRun) { $launcherArgs += " -DryRun" }
+  if ($PollMs -ne 3000) { $launcherArgs += " -PollMs $PollMs" }
+  if ($DebounceMs -ne 2000) { $launcherArgs += " -DebounceMs $DebounceMs" }
+  $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument $launcherArgs -WorkingDirectory $repoRoot
   $trigger = New-ScheduledTaskTrigger -AtLogOn
   $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
   Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
@@ -45,8 +83,13 @@ if ($InstallScheduledTask) {
 }
 
 $drainLoopScript = Join-Path $PSScriptRoot "drain-android-release-loop.ps1"
-$drainCommand = Get-CimInstance Win32_Process | Where-Object {
-  ($_.Name -eq "powershell.exe" -or $_.Name -eq "pwsh.exe") -and $_.CommandLine -like "*drain-android-release-loop.ps1*"
+$drainCommand = $null
+try {
+  $drainCommand = Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
+    ($_.Name -eq "powershell.exe" -or $_.Name -eq "pwsh.exe") -and $_.CommandLine -like "*drain-android-release-loop.ps1*"
+  }
+} catch {
+  $drainCommand = $null
 }
 if (-not $drainCommand -and (Test-Path -LiteralPath $drainLoopScript)) {
   # ShellExecute does not inherit handles. One argument string, because
@@ -96,31 +139,12 @@ $argList = "`"$watcherScript`" --repo-root `"$repoRoot`" --poll-ms $PollMs --deb
 if ($StateDir) { $argList += " --state-dir `"$StateDir`"" }
 if ($BuildOnStart) { $argList += " --build-on-start" }
 if ($DryRun) { $argList += " --dry-run" }
-$startInfo = New-Object System.Diagnostics.ProcessStartInfo
-$startInfo.FileName = $nodeCmd
-$startInfo.Arguments = $argList
-$startInfo.WorkingDirectory = $repoRoot
-$startInfo.UseShellExecute = $false
-$startInfo.RedirectStandardOutput = $true
-$startInfo.RedirectStandardError = $true
-$startInfo.CreateNoWindow = $true
 try {
-  $proc = [System.Diagnostics.Process]::Start($startInfo)
+  $proc = Start-CapturedProcess $nodeCmd $argList $repoRoot $errLog
 } catch {
   Add-WatcherErr "$($_.Exception.Message)`n"
   exit 1
 }
-$errLogPath = $errLog
-Register-ObjectEvent -InputObject $proc -EventName ErrorDataReceived -Action {
-  $line = $EventArgs.Data
-  if ($line) {
-    $enc = New-Object System.Text.UTF8Encoding $false
-    try { [System.IO.File]::AppendAllText($using:errLogPath, "$line`n", $enc) } catch {}
-  }
-} | Out-Null
-Register-ObjectEvent -InputObject $proc -EventName OutputDataReceived -Action { } | Out-Null
-$proc.BeginErrorReadLine()
-$proc.BeginOutputReadLine()
 # Start-Sleep pumps the error-line events. A blocking WaitForExit does not, so a
 # full stderr buffer would stall node until the launcher itself was stuck.
 while (-not $proc.HasExited) {
