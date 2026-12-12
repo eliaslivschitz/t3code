@@ -196,6 +196,7 @@ const command = Command.make(
             void Effect.runPromise(
               escalateReleaseFailure({
                 stateDir,
+                ...(repeatedLock ? { terminal: false } : {}),
                 payload: {
                   sourceSha: event.sha,
                   stage: repeatedLock ? "lock-busy" : "watch",
@@ -226,18 +227,28 @@ const command = Command.make(
                   extraArgs,
                 }),
               onEvent: logEvent,
-              readBuildOutcome: (sha, pid) => readBuildOutcome(stateDir, sha, pid),
-              isSkippedBuildOutcome: (sha, pid) => isSkippedBuildOutcome(stateDir, sha, pid),
-              readSkippedBuildReason: (sha, pid) => readSkippedBuildReason(stateDir, sha, pid),
+              readBuildOutcome: (sha, pid, startedAt) =>
+                readBuildOutcome(stateDir, sha, pid, startedAt),
+              isSkippedBuildOutcome: (sha, pid, startedAt) =>
+                isSkippedBuildOutcome(stateDir, sha, pid, startedAt),
+              readSkippedBuildReason: (sha, pid, startedAt) =>
+                readSkippedBuildReason(stateDir, sha, pid, startedAt),
               failureRecordSince: (sha, since) => hasFailureRecordSince(stateDir, sha, since),
-              recordBuildOutcome: (sha, pid, code) => writeBuildOutcome(stateDir, sha, pid, code),
+              recordBuildOutcome: (sha, pid, code, startedAtMs) =>
+                writeBuildOutcome(
+                  stateDir,
+                  sha,
+                  pid,
+                  code,
+                  startedAtMs === undefined ? undefined : new Date(startedAtMs).toISOString(),
+                ),
               externalBuildMatch,
               cancelExternal: async (pid, sha) => {
                 if (externalBuildMatch(pid, sha) !== "ours") return;
                 await killProcessTree(pid);
               },
             },
-            restart,
+            { ...restart, dryRun },
           );
 
           const statusLine = yield* encodeJson({

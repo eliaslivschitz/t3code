@@ -132,6 +132,7 @@ const RELEASE_WORKTREE_OWNED = ".t3-release-owned";
 const RELEASE_WORKTREE_NAME = /^[0-9a-f]{10}$/;
 const RELEASE_TRASH_NAME = /^\.trash-(\d+)-(\d+)(?:-[0-9a-f]+)?$/;
 const GIT_WORKTREE_TIMEOUT_MS = 120_000;
+const RUNNER_STARTED_AT = new Date().toISOString();
 const CMAKE_RELATIVE_PATHS = [
   "CMakeLists.txt",
   "android/CMakeLists.txt",
@@ -145,16 +146,52 @@ const INSTALL_ENV = {
   COREPACK_ENABLE_DOWNLOAD_PROMPT: "0",
 } as const;
 
-function resolveCorepackEntry(nodePath: string): string {
+function node24CorepackCandidates(nodePath: string, includeEnvironment: boolean): string[] {
   const dir = NodePath.dirname(nodePath);
   const candidates = [
     NodePath.join(dir, "node_modules", "corepack", "dist", "corepack.js"),
     NodePath.join(dir, "..", "node_modules", "corepack", "dist", "corepack.js"),
   ];
-  for (const candidate of candidates) {
+  const homes = new Set<string>([NodePath.dirname(dir)]);
+  if (includeEnvironment) {
+    if (process.env.NVM_HOME) homes.add(process.env.NVM_HOME);
+    if (process.env.APPDATA) homes.add(NodePath.join(process.env.APPDATA, "nvm"));
+  }
+  for (const home of homes) {
+    let names: string[] = [];
+    try {
+      names = NodeFS.readdirSync(home);
+    } catch {
+      continue;
+    }
+    for (const name of names) {
+      if (!/^v?24\.\d+\.\d+/.test(name)) continue;
+      candidates.push(NodePath.join(home, name, "node_modules", "corepack", "dist", "corepack.js"));
+    }
+  }
+  return candidates;
+}
+
+export function resolveCorepackEntry(nodePath: string, includeEnvironment = true): string {
+  for (const candidate of node24CorepackCandidates(nodePath, includeEnvironment)) {
     if (NodeFS.existsSync(candidate)) return candidate;
   }
   throw new Error(`Could not find corepack.js next to ${nodePath}`);
+}
+
+function commandOnPath(name: string): string | undefined {
+  if (HostProcess.Platform.defaultValue() !== "win32") return undefined;
+  const result = NodeChildProcess.spawnSync("where.exe", [name], {
+    encoding: "utf8",
+    windowsHide: true,
+    timeout: 10_000,
+  });
+  if (result.status !== 0) return undefined;
+  const first = (result.stdout ?? "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line.length > 0);
+  return first !== undefined && NodeFS.existsSync(first) ? first : undefined;
 }
 
 export function corepackCommand(
@@ -163,8 +200,22 @@ export function corepackCommand(
   entryPath?: string,
 ): { readonly command: string; readonly args: ReadonlyArray<string> } {
   if (platform !== "win32") return { command: "corepack", args: [...args] };
-  const entry = entryPath ?? resolveCorepackEntry(process.execPath);
-  return { command: process.execPath, args: [entry, ...args] };
+  if (entryPath) return { command: process.execPath, args: [entryPath, ...args] };
+  try {
+    return { command: process.execPath, args: [resolveCorepackEntry(process.execPath), ...args] };
+  } catch {
+    // Node 26 does not ship corepack.js. pnpm or corepack already on PATH still works.
+  }
+  const pnpm = commandOnPath("pnpm.cmd") ?? commandOnPath("pnpm");
+  if (pnpm) {
+    const rest = args[0] === "pnpm" ? args.slice(1) : [...args];
+    return { command: pnpm, args: rest };
+  }
+  const corepack = commandOnPath("corepack.cmd") ?? commandOnPath("corepack");
+  if (corepack) return { command: corepack, args: [...args] };
+  throw new Error(
+    `Could not find corepack.js next to ${process.execPath}, or pnpm/corepack on PATH`,
+  );
 }
 
 function pathInside(root: string, target: string): boolean {
@@ -261,7 +312,25 @@ function rmReleaseTree(dir: string): void {
   NodeFS.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
 
-function detachGitWorktree(repoRoot: string, worktreeDir: string): void {
+function gitWorktreeLog(name: string): string {
+  return NodePath.join(NodeOS.tmpdir(), `t3-android-git-${name}-${process.pid}.log`);
+}
+
+async function runGitWorktree(
+  repoRoot: string,
+  args: ReadonlyArray<string>,
+  name: string,
+): Promise<{ readonly code: number | null; readonly timedOut: boolean; readonly stdout: string }> {
+  return runLoggedCommand({
+    command: "git",
+    args,
+    cwd: repoRoot,
+    logPath: gitWorktreeLog(name),
+    timeoutMs: GIT_WORKTREE_TIMEOUT_MS,
+  });
+}
+
+function detachMarkerAndJunctions(worktreeDir: string): void {
   try {
     NodeFS.rmSync(NodePath.join(worktreeDir, RELEASE_WORKTREE_MARKER), { force: true });
   } catch {
@@ -272,31 +341,35 @@ function detachGitWorktree(repoRoot: string, worktreeDir: string): void {
   } catch {
     // A junction that is still open is removed again after git reports the failure.
   }
-  try {
-    NodeChildProcess.spawnSync("git", ["worktree", "remove", "--force", "--force", worktreeDir], {
-      cwd: repoRoot,
-      windowsHide: true,
-      stdio: "ignore",
-      timeout: GIT_WORKTREE_TIMEOUT_MS,
-    });
-  } catch {
-    // git worktree remove stops on a junction. The directory remove below finishes it.
-  }
-  try {
-    unlinkReparsePoints(worktreeDir);
-  } catch {
-    // The second pass covers links git recreated while it was failing.
-  }
-  try {
-    NodeChildProcess.spawnSync("git", ["worktree", "prune"], {
-      cwd: repoRoot,
-      windowsHide: true,
-      stdio: "ignore",
-      timeout: GIT_WORKTREE_TIMEOUT_MS,
-    });
-  } catch {
-    // prune is bookkeeping. The pipeline result does not depend on it.
-  }
+}
+
+async function detachGitWorktree(repoRoot: string, worktreeDir: string): Promise<boolean> {
+  detachMarkerAndJunctions(worktreeDir);
+  const removed = await runGitWorktree(
+    repoRoot,
+    ["worktree", "remove", "--force", "--force", worktreeDir],
+    "remove",
+  );
+  detachMarkerAndJunctions(worktreeDir);
+  const pruned = await runGitWorktree(repoRoot, ["worktree", "prune"], "prune");
+  detachMarkerAndJunctions(worktreeDir);
+  return removed.timedOut || pruned.timedOut;
+}
+
+export async function worktreePathIsReusable(
+  repoRoot: string,
+  worktreeDir: string,
+): Promise<boolean> {
+  const exists = NodeFS.existsSync(worktreeDir);
+  const listed = await runGitWorktree(repoRoot, ["worktree", "list", "--porcelain"], "list");
+  if (listed.timedOut) return false;
+  if (listed.code !== 0) return !exists;
+  const resolved = NodePath.resolve(worktreeDir).toLowerCase();
+  const registered = listed.stdout.split(/\r?\n/).some((line) => {
+    if (!line.startsWith("worktree ")) return false;
+    return NodePath.resolve(line.slice("worktree ".length)).toLowerCase() === resolved;
+  });
+  return !exists || !registered;
 }
 
 function forgetOwnedFile(worktreeDir: string): void {
@@ -308,11 +381,14 @@ function forgetOwnedFile(worktreeDir: string): void {
   }
 }
 
-export function quarantineReleaseWorktree(
+export async function quarantineReleaseWorktree(
   repoRoot: string,
   worktreeDir: string,
-): string | undefined {
-  detachGitWorktree(repoRoot, worktreeDir);
+): Promise<string | undefined> {
+  const timedOut = await detachGitWorktree(repoRoot, worktreeDir);
+  if (timedOut && !(await worktreePathIsReusable(repoRoot, worktreeDir))) {
+    throw new Error(`git worktree cleanup timed out and ${worktreeDir} is still registered`);
+  }
   if (!NodeFS.existsSync(worktreeDir)) {
     forgetOwnedFile(worktreeDir);
     return undefined;
@@ -336,18 +412,20 @@ export function quarantineReleaseWorktree(
   }
 }
 
-export function deleteQuarantinedReleaseWorktree(trashDir: string, worktreeDir: string): void {
+export async function deleteQuarantinedReleaseWorktree(
+  trashDir: string,
+  _worktreeDir: string,
+): Promise<void> {
   try {
     rmReleaseTree(trashDir);
   } catch {
     // EPERM while deleting the trash dir must not turn a finished release into exit 1.
   }
-  if (!NodeFS.existsSync(trashDir)) forgetOwnedFile(worktreeDir);
 }
 
-export function removeReleaseWorktree(repoRoot: string, worktreeDir: string): void {
-  const trashDir = quarantineReleaseWorktree(repoRoot, worktreeDir);
-  if (trashDir !== undefined) deleteQuarantinedReleaseWorktree(trashDir, worktreeDir);
+export async function removeReleaseWorktree(repoRoot: string, worktreeDir: string): Promise<void> {
+  const trashDir = await quarantineReleaseWorktree(repoRoot, worktreeDir);
+  if (trashDir !== undefined) await deleteQuarantinedReleaseWorktree(trashDir, worktreeDir);
 }
 
 function trashHolderIsLive(name: string): boolean {
@@ -361,12 +439,12 @@ function trashHolderIsLive(name: string): boolean {
   return !processStartedAfter(pid, createdIso);
 }
 
-export function pruneOtherReleaseWorktrees(
+export async function pruneOtherReleaseWorktrees(
   repoRoot: string,
   worktreeRoot: string,
   keepDir: string,
   logPath: string,
-): void {
+): Promise<void> {
   let names: string[];
   try {
     names = NodeFS.readdirSync(worktreeRoot);
@@ -406,7 +484,7 @@ export function pruneOtherReleaseWorktrees(
       NodeFS.existsSync(NodePath.join(full, RELEASE_WORKTREE_OWNED)) ||
       NodeFS.existsSync(releaseOwnedPath(full));
     if (!owned) continue;
-    removeReleaseWorktree(repoRoot, full);
+    await removeReleaseWorktree(repoRoot, full);
     if (!NodeFS.existsSync(full)) removed.push(full);
   }
   if (removed.length === 0) return;
@@ -454,7 +532,13 @@ export interface EscalationPayload {
   readonly logTail?: string;
 }
 
-const SILENT_RETRY_STAGES = new Set(["worktree", "resolve-main", "unexpected", "install"]);
+const SILENT_RETRY_STAGES = new Set([
+  "worktree",
+  "resolve-main",
+  "unexpected",
+  "install",
+  "native-deps",
+]);
 
 function isSilentRetryStage(stage: string): boolean {
   return (
@@ -531,6 +615,7 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
   readonly threadId?: string;
   readonly repairThreadId?: string;
   readonly notify?: "owner" | "repair";
+  readonly terminal?: boolean;
   readonly mcpCallCommand?: string;
   readonly fetchImpl?: typeof fetch;
 }) {
@@ -544,7 +629,11 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
     failuresDir,
     `${options.payload.sourceSha.slice(0, 12)}-${stamp}.json`,
   );
-  const record = { ...options.payload, recordedAt: now };
+  const record = {
+    ...options.payload,
+    recordedAt: now,
+    ...(options.terminal === false ? { terminal: false } : {}),
+  };
   yield* fs.writeFileString(recordPath, `${yield* encodeJson(record)}\n`);
 
   const alertText = ownerAlertText(options.payload, recordPath);
@@ -849,12 +938,12 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
   return yield* withFileLock(
     path.join(options.stateDir, "run.lock"),
     Effect.gen(function* () {
-      yield* Effect.sync(() => {
+      yield* Effect.promise(async () => {
         try {
           pruneOldFiles(path.join(options.stateDir, "logs"));
           pruneOldFiles(path.join(options.stateDir, "builds"));
           if (!options.dryRun) {
-            pruneOtherReleaseWorktrees(
+            await pruneOtherReleaseWorktrees(
               options.repoRoot,
               options.worktreeRoot,
               worktreeDir,
@@ -866,8 +955,13 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
         }
       });
 
-      yield* Effect.sync(() => {
-        removeReleaseWorktree(options.repoRoot, worktreeDir);
+      yield* Effect.tryPromise({
+        try: () => removeReleaseWorktree(options.repoRoot, worktreeDir),
+        catch: (error) =>
+          new PipelineError({
+            stage: "worktree",
+            message: error instanceof Error ? error.message : String(error),
+          }),
       });
       createdWorktree = true;
       yield* Effect.try({
@@ -884,7 +978,11 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
         "worktree",
         "git",
         ["worktree", "add", "--force", "--force", "--detach", worktreeDir, options.sourceSha],
-        { cwd: options.repoRoot, logPath: stageLog("worktree") },
+        {
+          cwd: options.repoRoot,
+          logPath: stageLog("worktree"),
+          timeoutMs: GIT_WORKTREE_TIMEOUT_MS,
+        },
       );
       const installArgs = [
         "pnpm",
@@ -908,14 +1006,21 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
           // The install output is still captured by the stage log.
         }
       };
-      const runInstall = (flags: ReadonlyArray<string>) => {
-        const spawn = corepackCommand(platform, [...installArgs, ...flags]);
-        return runCommandCapture("install", spawn.command, spawn.args, {
+      const runInstall = Effect.fn("runInstall")(function* (flags: ReadonlyArray<string>) {
+        const spawn = yield* Effect.try({
+          try: () => corepackCommand(platform, [...installArgs, ...flags]),
+          catch: (error) =>
+            new PipelineError({
+              stage: "install",
+              message: error instanceof Error ? error.message : String(error),
+            }),
+        });
+        return yield* runCommandCapture("install", spawn.command, spawn.args, {
           cwd: worktreeDir,
           logPath: installLog,
           env: INSTALL_ENV,
         });
-      };
+      });
       noteInstall("--offline");
       const installedOffline = yield* runInstall(["--offline"]).pipe(Effect.option);
       if (installedOffline._tag === "None") {
@@ -1197,23 +1302,35 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
         Effect.tap(() =>
           Effect.sync(() => {
             if (options.dryRun) {
-              writeSkippedBuildOutcome(options.stateDir, options.sourceSha, process.pid, "dry-run");
+              writeSkippedBuildOutcome(
+                options.stateDir,
+                options.sourceSha,
+                process.pid,
+                "dry-run",
+                RUNNER_STARTED_AT,
+              );
               return;
             }
-            writeBuildOutcome(options.stateDir, options.sourceSha, process.pid, 0);
+            writeBuildOutcome(
+              options.stateDir,
+              options.sourceSha,
+              process.pid,
+              0,
+              RUNNER_STARTED_AT,
+            );
           }),
         ),
       );
     }).pipe(
       Effect.ensuring(
-        Effect.sync(() => {
+        Effect.promise(async () => {
           if (!createdWorktree || options.keepWorktree) return;
           try {
-            trashDir = quarantineReleaseWorktree(options.repoRoot, worktreeDir);
+            trashDir = await quarantineReleaseWorktree(options.repoRoot, worktreeDir);
           } catch {
             trashDir = undefined;
           }
-        }).pipe(Effect.ignore),
+        }),
       ),
     ),
     { timeoutMs: 60_000 },
@@ -1223,10 +1340,10 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
         Effect.fail(new PipelineError({ stage: "lock-busy", message: error.message })),
     }),
     Effect.ensuring(
-      Effect.sync(() => {
+      Effect.promise(async () => {
         if (trashDir === undefined) return;
-        deleteQuarantinedReleaseWorktree(trashDir, worktreeDir);
-      }).pipe(Effect.ignore),
+        await deleteQuarantinedReleaseWorktree(trashDir, worktreeDir);
+      }),
     ),
   );
 });
@@ -1297,8 +1414,15 @@ const command = Command.make(
       while (true) {
         const outcome = yield* Effect.result(runPipeline(pipelineOptions));
         if (outcome._tag === "Success") {
-          if (dryRun) writeSkippedBuildOutcome(stateDir, sourceSha, process.pid, "dry-run");
-          else writeBuildOutcome(stateDir, sourceSha, process.pid, 0);
+          if (dryRun) {
+            writeSkippedBuildOutcome(
+              stateDir,
+              sourceSha,
+              process.pid,
+              "dry-run",
+              RUNNER_STARTED_AT,
+            );
+          } else writeBuildOutcome(stateDir, sourceSha, process.pid, 0, RUNNER_STARTED_AT);
           yield* Console.log(yield* encodeJson(outcome.success));
           return;
         }
@@ -1323,6 +1447,7 @@ const command = Command.make(
             sourceSha,
             process.pid,
             dryRun ? "dry-run" : "lock-busy",
+            RUNNER_STARTED_AT,
           );
           yield* Console.error(yield* encodeJson({ status: "not-escalated", attempt, ...payload }));
           return yield* error;
@@ -1336,7 +1461,7 @@ const command = Command.make(
           yield* Console.error(yield* encodeJson({ status: "retrying", attempt, ...payload }));
           continue;
         }
-        writeBuildOutcome(stateDir, sourceSha, process.pid, 1);
+        writeBuildOutcome(stateDir, sourceSha, process.pid, 1, RUNNER_STARTED_AT);
 
         const escalation = noEscalate
           ? { escalated: false, channel: "disabled" as const }
