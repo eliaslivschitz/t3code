@@ -5,6 +5,7 @@ import * as Exit from "effect/Exit";
 import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { FORK_MIGRATION_NAMES } from "./forkMigrationLedger.ts";
 import { migrationManifest, runMigrations } from "./Migrations.ts";
 import PullRequestFilesViewed from "./Migrations/053_PullRequestFilesViewed.ts";
 import RemoveRedundantProjectionIndexes from "./Migrations/056_RemoveRedundantProjectionIndexes.ts";
@@ -105,7 +106,7 @@ describe("V2 preview upgrade", () => {
         [123, "WorkflowRunTagIndex"],
         [124, "PullRequestThreadIndex"],
         [125, "WorkflowRunReferenceLookup"],
-        [126, "ProjectHistoryImport"],
+        ...FORK_MIGRATION_NAMES,
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -254,7 +255,7 @@ describe("V2 preview upgrade", () => {
         [123, "WorkflowRunTagIndex"],
         [124, "PullRequestThreadIndex"],
         [125, "WorkflowRunReferenceLookup"],
-        [126, "ProjectHistoryImport"],
+        ...FORK_MIGRATION_NAMES,
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
