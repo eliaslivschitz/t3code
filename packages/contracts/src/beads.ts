@@ -105,13 +105,16 @@ export const BeadsProjectInput = Schema.Struct({
 });
 export type BeadsProjectInput = typeof BeadsProjectInput.Type;
 
-/** Closes or reopens one bead as the owner, the only way to close an `owner-closes` bead. */
-export const BeadsSetClosedInput = Schema.Struct({
+/**
+ * The owner closes or reopens a bead, or releases it so agents may close it again: the only
+ * way past `owner-closes`.
+ */
+export const BeadsOwnerActionInput = Schema.Struct({
   projectId: ProjectId,
-  issueId: Schema.String,
-  closed: Schema.Boolean,
+  issueId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
+  action: Schema.Literals(["close", "reopen", "release"]),
 });
-export type BeadsSetClosedInput = typeof BeadsSetClosedInput.Type;
+export type BeadsOwnerActionInput = typeof BeadsOwnerActionInput.Type;
 
 /** A bead with this label is closed only by the owner; agents and the turn judge cannot. */
 export const BEADS_OWNER_CLOSES_LABEL = "owner-closes";

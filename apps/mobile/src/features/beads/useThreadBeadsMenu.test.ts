@@ -95,6 +95,7 @@ const labels: ThreadBeadsMenuLabels = {
   goToPrompt: "Go to its prompt",
   closeTask: "Close task",
   reopenTask: "Reopen task",
+  letAgentsClose: "Let agents close it",
 };
 
 const gitMenu: AppBarMenu = {
@@ -114,13 +115,13 @@ function menuFor(
     readonly canClose?: boolean;
   } = {},
 ) {
-  const onSetClosed = vi.fn();
+  const onOwnerAction = vi.fn();
   const callbacks = {
     onOpenMessage: vi.fn(),
     onRefresh: vi.fn(),
     onSettings: vi.fn(),
     onRestart: vi.fn(),
-    onSetClosed: options.canClose === false ? null : onSetClosed,
+    onOwnerAction: options.canClose === false ? null : onOwnerAction,
   };
   const menu = buildThreadBeadsMenu({
     status,
@@ -129,7 +130,7 @@ function menuFor(
     flattenSections: options.flattenSections,
     ...callbacks,
   });
-  return { menu, ...callbacks, onSetClosed };
+  return { menu, ...callbacks, onOwnerAction };
 }
 
 /** Every row at every depth, so a check cannot miss a row nested in a group. */
@@ -279,7 +280,7 @@ it("gives a task only the owner closes its prompt and a close, and a closed one 
     ownerCloses: true,
   });
   const done = { ...voice, id: "t3-voice-old", status: "closed" };
-  const { menu, onOpenMessage, onSetClosed } = menuFor(running([voice, done]));
+  const { menu, onOpenMessage, onOwnerAction } = menuFor(running([voice, done]));
   const row = itemById(menu.items, "beads-task:t3-voice");
   expect(row.title).toBe("Live voice · Open · P1 · You close it");
   const prompt = itemById(menu.items, "beads-task:t3-voice:prompt");
@@ -288,7 +289,13 @@ it("gives a task only the owner closes its prompt and a close, and a closed one 
   if ("onPress" in prompt) prompt.onPress();
   if ("onPress" in close) close.onPress();
   expect(onOpenMessage).toHaveBeenCalledWith(fromLogin);
-  expect(onSetClosed).toHaveBeenCalledWith(voice);
+  expect(onOwnerAction).toHaveBeenCalledWith(voice, "close");
+  const reopen = itemById(menu.items, "beads-task:t3-voice-old:reopen");
+  const release = itemById(menu.items, "beads-task:t3-voice:release");
+  if ("onPress" in reopen) reopen.onPress();
+  if ("onPress" in release) release.onPress();
+  expect(onOwnerAction).toHaveBeenCalledWith(done, "reopen");
+  expect(onOwnerAction).toHaveBeenCalledWith(voice, "release");
   expect(itemById(menu.items, "beads-task:t3-voice-old:reopen").title).toBe("Reopen task");
 });
 

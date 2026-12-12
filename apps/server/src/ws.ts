@@ -3886,8 +3886,8 @@ export const layerWsRpc = (
           beads.projectStatus(projectId, threadId),
         [WS_METHODS.beadsInitialize]: ({ projectId }) => beads.initialize(projectId),
         [WS_METHODS.beadsRestart]: ({ projectId }) => beads.restart(projectId),
-        [WS_METHODS.beadsSetClosed]: ({ projectId, issueId, closed }) =>
-          beads.setClosed(projectId, issueId, closed),
+        [WS_METHODS.beadsOwnerAction]: ({ projectId, issueId, action }) =>
+          beads.ownerAction(projectId, issueId, action),
         [WS_METHODS.deviceTestHost]: (input) => deviceService.testHost(input),
         [WS_METHODS.deviceEasAccount]: (input) => deviceService.easAccount(input),
         [WS_METHODS.deviceSimlockIdentity]: (input) => deviceService.simlockIdentity(input),

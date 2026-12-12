@@ -195,6 +195,7 @@ function fakeBeads(
       }
       const labeled = /^\/issues\/([^/:]+)$/.exec(path)?.[1];
       if (method === "GET" && labeled !== undefined && options.labels?.[labeled] !== undefined) {
+        // Like bd 1.3.4: the issue itself, with its labels at the top level.
         return json({ id: labeled, title: labeled, labels: options.labels[labeled] });
       }
       if (path === "/issues/x-missing") {
@@ -798,7 +799,9 @@ it("gates only a close or the removal of owner-closes, on one issue", () => {
   const patch = (body: unknown) => ({ method: "PATCH" as const, path: "/issues/app-1", body });
   expect(ownerOnlyTarget({ method: "POST", path: "/issues/app-1:close" })).toBe("app-1");
   expect(ownerOnlyTarget(patch({ patch: { status: " Closed " } }))).toBe("app-1");
-  expect(ownerOnlyTarget(patch({ patch: { remove_labels: ["owner-closes"] } }))).toBe("app-1");
+  // A custom status can count as done in bd, so only the working ones pass unchecked.
+  expect(ownerOnlyTarget(patch({ patch: { status: "shipped" } }))).toBe("app-1");
+  expect(ownerOnlyTarget(patch({ patch: { remove_labels: ["Owner-Closes"] } }))).toBe("app-1");
   expect(ownerOnlyTarget(patch({ patch: { status: "in_progress", remove_labels: ["x"] } }))).toBe(
     null,
   );
@@ -807,42 +810,48 @@ it("gates only a close or the removal of owner-closes, on one issue", () => {
   expect(ownerOnlyTarget({ method: "GET", path: "/issues/app-1" })).toBe(null);
 });
 
-it.effect(
-  "refuses an agent's close of an owner-closes bead; the owner closes and reopens it",
-  () => {
-    const fake = fakeBeads({
-      modes: { [ALPHA_ROOT]: "server" },
-      labels: { "app-voice": ["owner-closes"], "app-fix": ["bug"] },
-    });
-    return Effect.gen(function* () {
-      const beads = yield* BeadsService;
-      const close = (id: string) =>
-        beads.request(alpha, { method: "POST", path: `/issues/${id}:close`, body: {} });
-      const refused = yield* close("app-voice").pipe(Effect.asVoid, Effect.flip);
-      expect(refused.message).toContain("only the owner closes it");
-      const unlabel = yield* beads
-        .request(alpha, {
-          method: "PATCH",
-          path: "/issues/app-voice",
-          body: { patch: { remove_labels: ["owner-closes"] } },
-        })
-        .pipe(Effect.asVoid, Effect.flip);
-      expect(unlabel.message).toContain("only the owner closes it");
-      yield* close("app-fix");
-      yield* beads.setClosed(alpha, "app-voice", true);
-      yield* beads.setClosed(alpha, "app-voice", false);
-      const writes = fake
-        .requests()
-        .filter((request) => request.method !== "GET")
-        .map((request) => request.path);
-      expect(writes).toEqual([
-        "/issues/app-fix:close",
-        "/issues/app-voice:close",
-        "/issues/app-voice:reopen",
-      ]);
-    }).pipe(Effect.provide(layerFor(fake.deps, { enabled: true })));
-  },
-);
+it.effect("refuses an agent's close of an owner-closes bead; the owner changes it", () => {
+  const fake = fakeBeads({
+    modes: { [ALPHA_ROOT]: "server" },
+    labels: { "app-voice": ["Owner-Closes"], "app-fix": ["bug"] },
+  });
+  return Effect.gen(function* () {
+    const beads = yield* BeadsService;
+    const close = (id: string) =>
+      beads.request(alpha, { method: "POST", path: `/issues/${id}:close`, body: {} });
+    const refused = yield* close("app-voice").pipe(Effect.asVoid, Effect.flip);
+    expect(refused.message).toContain("only the owner closes it");
+    const unlabel = yield* beads
+      .request(alpha, {
+        method: "PATCH",
+        path: "/issues/app-voice",
+        body: { patch: { remove_labels: ["owner-closes"] } },
+      })
+      .pipe(Effect.asVoid, Effect.flip);
+    expect(unlabel.message).toContain("only the owner closes it");
+    // An issue the gate cannot read is refused, not let through.
+    const unread = yield* close("app-unknown").pipe(Effect.asVoid, Effect.flip);
+    expect(unread.message).toContain("Could not read app-unknown");
+    const batch = yield* beads
+      .request(alpha, { method: "POST", path: "/issues:batchClose", body: {} })
+      .pipe(Effect.asVoid, Effect.flip);
+    expect(batch.message).toContain("Batch changes");
+    yield* close("app-fix");
+    yield* beads.ownerAction(alpha, "app-voice", "close");
+    yield* beads.ownerAction(alpha, "app-voice", "reopen");
+    yield* beads.ownerAction(alpha, "app-voice", "release");
+    const writes = fake
+      .requests()
+      .filter((request) => request.method !== "GET")
+      .map((request) => `${request.method} ${request.path}`);
+    expect(writes).toEqual([
+      "POST /issues/app-fix:close",
+      "POST /issues/app-voice:close",
+      "POST /issues/app-voice:reopen",
+      "PATCH /issues/app-voice",
+    ]);
+  }).pipe(Effect.provide(layerFor(fake.deps, { enabled: true })));
+});
 
 it("marks a thread's owner-closes beads", () => {
   const issues = toThreadIssues([

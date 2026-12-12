@@ -4,6 +4,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   beadsIsSetUp,
+  type BeadsOwnerActionInput,
   type BeadsProjectStatus,
   type BeadsThreadIssue,
   type EnvironmentId,
@@ -11,6 +12,10 @@ import {
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { CheckIcon, CircleDotIcon, CircleIcon, TriangleAlertIcon } from "lucide-react";
@@ -39,6 +44,9 @@ import {
   MenuSubTrigger,
   MenuTrigger,
 } from "../ui/menu";
+import { toastManager } from "../ui/toast";
+
+type BeadsOwnerAction = BeadsOwnerActionInput["action"];
 
 /**
  * A task as a sentence that opens the prompt it came from, with its state as quiet metadata. A
@@ -47,10 +55,10 @@ import {
 function BeadsTaskItem(props: {
   readonly issue: BeadsThreadIssue;
   readonly threadRef: ScopedThreadRef;
-  readonly onSetClosed: ((issue: BeadsThreadIssue) => void) | null;
+  readonly onOwnerAction: ((issue: BeadsThreadIssue, action: BeadsOwnerAction) => void) | null;
 }) {
   const gt = useGT();
-  const { issue, threadRef, onSetClosed } = props;
+  const { issue, threadRef, onOwnerAction } = props;
   const { sourceMessageId } = issue;
   const openPrompt = () => {
     if (sourceMessageId !== null) {
@@ -80,7 +88,7 @@ function BeadsTaskItem(props: {
       </span>
     </>
   );
-  if (!issue.ownerCloses || onSetClosed === null) {
+  if (!issue.ownerCloses || onOwnerAction === null) {
     return (
       <MenuItem disabled={sourceMessageId === null} onClick={openPrompt}>
         {label}
@@ -94,8 +102,11 @@ function BeadsTaskItem(props: {
         <MenuItem disabled={sourceMessageId === null} onClick={openPrompt}>
           <T>Go to its prompt</T>
         </MenuItem>
-        <MenuItem onClick={() => onSetClosed(issue)}>
+        <MenuItem onClick={() => onOwnerAction(issue, closed ? "reopen" : "close")}>
           {closed ? <T>Reopen task</T> : <T>Close task</T>}
+        </MenuItem>
+        <MenuItem onClick={() => onOwnerAction(issue, "release")}>
+          <T>Let agents close it</T>
         </MenuItem>
       </MenuSubPopup>
     </MenuSub>
@@ -117,19 +128,25 @@ function BeadsThreadControl(props: {
   const { environmentId } = threadRef;
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const restart = useAtomCommand(serverEnvironment.beadsRestart, { label: "restart beads" });
-  const setClosed = useAtomCommand(serverEnvironment.beadsSetClosed, {
-    label: "close or reopen a bead",
+  const ownerAction = useAtomCommand(serverEnvironment.beadsOwnerAction, {
+    label: "change a bead as the owner",
   });
-  const onSetClosed = canOperate
-    ? (issue: BeadsThreadIssue) =>
-        void setClosed({
+  const onOwnerAction = canOperate
+    ? (issue: BeadsThreadIssue, action: BeadsOwnerAction) =>
+        void ownerAction({
           environmentId,
-          input: {
-            projectId: status.projectId,
-            issueId: issue.id,
-            closed: issue.status !== "closed",
-          },
-        }).then(props.onOpen)
+          input: { projectId: status.projectId, issueId: issue.id, action },
+        }).then((result) => {
+          props.onOpen();
+          if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+            const error = squashAtomCommandFailure(result);
+            toastManager.add({
+              type: "error",
+              title: gt`Could not change ${{ title: issue.title }}`,
+              description: error instanceof Error ? error.message : gt`An error occurred.`,
+            });
+          }
+        })
     : null;
   const unhealthy = status.state !== "running";
   const openTasks = status.thread.filter((issue) => issue.status !== "closed");
@@ -215,7 +232,7 @@ function BeadsThreadControl(props: {
                     key={issue.id}
                     issue={issue}
                     threadRef={threadRef}
-                    onSetClosed={onSetClosed}
+                    onOwnerAction={onOwnerAction}
                   />
                 ))
               )}
@@ -230,7 +247,7 @@ function BeadsThreadControl(props: {
                     key={issue.id}
                     issue={issue}
                     threadRef={threadRef}
-                    onSetClosed={onSetClosed}
+                    onOwnerAction={onOwnerAction}
                   />
                 ))}
               </MenuGroup>

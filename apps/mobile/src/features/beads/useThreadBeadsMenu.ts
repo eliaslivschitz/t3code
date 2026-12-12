@@ -5,6 +5,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   beadsIsSetUp,
+  type BeadsOwnerActionInput,
   type BeadsProjectStatus,
   type BeadsThreadIssue,
   type EnvironmentId,
@@ -12,8 +13,12 @@ import {
   type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { useGT } from "gt-react-native";
-import { Platform } from "react-native";
+import { Alert, Platform } from "react-native";
 
 import type { AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
 import { scopedThreadKey } from "../../lib/scopedEntities";
@@ -22,6 +27,8 @@ import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { openSettings } from "../settings/settings-navigation";
+
+type BeadsOwnerAction = BeadsOwnerActionInput["action"];
 
 export interface ThreadBeadsMenuLabels {
   readonly beads: string;
@@ -42,6 +49,7 @@ export interface ThreadBeadsMenuLabels {
   readonly goToPrompt: string;
   readonly closeTask: string;
   readonly reopenTask: string;
+  readonly letAgentsClose: string;
 }
 
 function statusLabel(status: string, labels: ThreadBeadsMenuLabels): string {
@@ -73,7 +81,7 @@ export function buildThreadBeadsMenu(input: {
   readonly onSettings: () => void;
   readonly onRestart: () => void;
   /** Null when this client may not close or reopen tasks. */
-  readonly onSetClosed: ((issue: BeadsThreadIssue) => void) | null;
+  readonly onOwnerAction: ((issue: BeadsThreadIssue, action: BeadsOwnerAction) => void) | null;
   readonly flattenSections?: boolean;
 }): AppBarMenu {
   const { status, gitMenu, labels } = input;
@@ -94,8 +102,8 @@ export function buildThreadBeadsMenu(input: {
       `P${issue.priority}`,
       ...(issue.ownerCloses && !closed ? [labels.youClose] : []),
     ].join(" · ");
-    const { onSetClosed } = input;
-    if (!issue.ownerCloses || onSetClosed === null) {
+    const { onOwnerAction } = input;
+    if (!issue.ownerCloses || onOwnerAction === null) {
       return {
         id,
         title: issue.title,
@@ -118,7 +126,12 @@ export function buildThreadBeadsMenu(input: {
         {
           id: `${id}:${closed ? "reopen" : "close"}`,
           title: closed ? labels.reopenTask : labels.closeTask,
-          onPress: () => onSetClosed(issue),
+          onPress: () => onOwnerAction(issue, closed ? "reopen" : "close"),
+        },
+        {
+          id: `${id}:release`,
+          title: labels.letAgentsClose,
+          onPress: () => onOwnerAction(issue, "release"),
         },
       ],
     };
@@ -225,7 +238,7 @@ export function useThreadBeadsMenu(input: {
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const restart = useAtomCommand(serverEnvironment.beadsRestart);
-  const setClosed = useAtomCommand(serverEnvironment.beadsSetClosed);
+  const ownerAction = useAtomCommand(serverEnvironment.beadsOwnerAction);
   const enabled = config?.settings.beads.enabled === true && projectId !== null && canRead;
   const query = useEnvironmentQuery(
     enabled && projectId !== null
@@ -260,6 +273,7 @@ export function useThreadBeadsMenu(input: {
       goToPrompt: gt`Go to its prompt`,
       closeTask: gt`Close task`,
       reopenTask: gt`Reopen task`,
+      letAgentsClose: gt`Let agents close it`,
     },
     onOpenMessage: (messageId) => {
       if (threadId === null) return;
@@ -275,16 +289,21 @@ export function useThreadBeadsMenu(input: {
       }
       void restart({ environmentId, input: { projectId: status.projectId } }).then(query.refresh);
     },
-    onSetClosed: canOperate
-      ? (issue) =>
-          void setClosed({
+    onOwnerAction: canOperate
+      ? (issue, action) =>
+          void ownerAction({
             environmentId,
-            input: {
-              projectId: status.projectId,
-              issueId: issue.id,
-              closed: issue.status !== "closed",
-            },
-          }).then(query.refresh)
+            input: { projectId: status.projectId, issueId: issue.id, action },
+          }).then((result) => {
+            query.refresh();
+            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+              const error = squashAtomCommandFailure(result);
+              Alert.alert(
+                gt`Could not change ${{ title: issue.title }}`,
+                error instanceof Error ? error.message : undefined,
+              );
+            }
+          })
       : null,
     flattenSections: Platform.OS === "android",
   });

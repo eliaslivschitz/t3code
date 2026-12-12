@@ -8,6 +8,7 @@ import {
   BEADS_THREAD_KEY,
   BeadsError,
   type BeadsIssueBrief,
+  type BeadsOwnerActionInput,
   type BeadsProjectStatus,
   type BeadsProjectSummary,
   type BeadsSettings,
@@ -359,10 +360,17 @@ const closedAtOf = (record: Record<string, unknown>) => {
   return typeof at === "string" ? Date.parse(at) || 0 : 0;
 };
 
-const labelsOf = (record: Record<string, unknown> | null): ReadonlyArray<string> =>
-  Array.isArray(record?.labels) ? record.labels.filter((label) => typeof label === "string") : [];
+const isOwnerClosesLabel = (label: unknown) =>
+  typeof label === "string" && label.trim().toLowerCase() === BEADS_OWNER_CLOSES_LABEL;
+
+const hasOwnerCloses = (record: Record<string, unknown> | null) =>
+  Array.isArray(record?.labels) && record.labels.some(isOwnerClosesLabel);
 
 const ISSUE_PATH = /^\/issues\/([^/:]+)(:close)?$/;
+/** Statuses an `owner-closes` bead may still move between; any other one may count as done. */
+const WORKING_STATUSES = new Set(["open", "in_progress", "blocked", "deferred"]);
+/** Batch routes such as `/issues:batchClose`; no tool uses them, so none may write. */
+const BATCH_PATH = /^\/issues[:.]/;
 
 /** The bead a request would close or strip of `owner-closes`, which the gate checks first. */
 export const ownerOnlyTarget = (request: BeadsHttpRequest): string | null => {
@@ -372,9 +380,11 @@ export const ownerOnlyTarget = (request: BeadsHttpRequest): string | null => {
   if (match[2] === ":close") return request.method === "POST" ? id : null;
   if (request.method !== "PATCH") return null;
   const patch = asRecord(asRecord(request.body)?.patch);
-  const status = typeof patch?.status === "string" ? patch.status.trim().toLowerCase() : "";
+  const status = typeof patch?.status === "string" ? patch.status.trim().toLowerCase() : null;
   const removed = Array.isArray(patch?.remove_labels) ? patch.remove_labels : [];
-  return status === "closed" || removed.includes(BEADS_OWNER_CLOSES_LABEL) ? id : null;
+  return (status !== null && !WORKING_STATUSES.has(status)) || removed.some(isOwnerClosesLabel)
+    ? id
+    : null;
 };
 
 const OWNER_ACTOR = "t3:owner";
@@ -393,7 +403,7 @@ export const toThreadIssues = (items: ReadonlyArray<unknown>): ReadonlyArray<Bea
     const issue = {
       ...brief,
       sourceMessageId: sourceMessageOf(record),
-      ownerCloses: labelsOf(record).includes(BEADS_OWNER_CLOSES_LABEL),
+      ownerCloses: hasOwnerCloses(record),
     };
     if (brief.status === "closed") closed.push({ issue, at: closedAtOf(record) });
     const rank = OPEN_RANK[brief.status];
@@ -440,15 +450,15 @@ export class BeadsService extends Context.Service<
     /** Runs `bd init --server` in the project's root when it has no `.beads`, then starts it. */
     readonly initialize: (projectId: ProjectId) => Effect.Effect<BeadsProjectStatus, BeadsError>;
     readonly restart: (projectId: ProjectId) => Effect.Effect<BeadsProjectStatus>;
-    /** The owner closes or reopens a bead, `owner-closes` or not. */
-    readonly setClosed: (
+    /** The owner closes, reopens, or releases a bead from `owner-closes`. */
+    readonly ownerAction: (
       projectId: ProjectId,
       issueId: string,
-      closed: boolean,
-    ) => Effect.Effect<BeadsProjectStatus, BeadsError>;
+      action: BeadsOwnerActionInput["action"],
+    ) => Effect.Effect<void, BeadsError>;
     /**
      * One call to the project's `bd serve`, started on demand. Refuses to close an
-     * `owner-closes` bead or remove that label; only `setClosed` does that.
+     * `owner-closes` bead or remove that label; only `ownerAction` does that.
      */
     readonly request: (
       projectId: ProjectId,
@@ -931,15 +941,21 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
 
   /** Agents and the turn judge reach `bd serve` only through here. */
   const guardedCall = async (target: Serve, httpRequest: BeadsHttpRequest) => {
+    if (httpRequest.method !== "GET" && BATCH_PATH.test(httpRequest.path)) {
+      throw new BeadsError({ message: "Batch changes to Beads issues are not available here." });
+    }
     const issueId = ownerOnlyTarget(httpRequest);
     if (issueId !== null) {
-      const issue = await call(target, {
-        method: "GET",
-        path: `/issues/${encodeURIComponent(issueId)}`,
-      });
-      if (labelsOf(asRecord(issue)).includes(BEADS_OWNER_CLOSES_LABEL)) {
+      const issue = asRecord(
+        await call(target, { method: "GET", path: `/issues/${encodeURIComponent(issueId)}` }),
+      );
+      // Unreadable is refused rather than let through, since the label decides.
+      if (issue?.id !== issueId) {
+        throw new BeadsError({ message: `Could not read ${issueId} to check who may close it.` });
+      }
+      if (hasOwnerCloses(issue)) {
         throw new BeadsError({
-          message: `${issueId} is labeled ${BEADS_OWNER_CLOSES_LABEL}: only the owner closes it, from T3. Add a note saying what is done and what is still missing instead.`,
+          message: `${issueId} is labeled ${BEADS_OWNER_CLOSES_LABEL}: only the owner closes it, from T3. Do not close it or remove the label any other way, including the bd CLI. Add a note saying what is done and what is still missing instead.`,
         });
       }
     }
@@ -981,23 +997,29 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
     return yield* send(target, () => guardedCall(target, httpRequest));
   });
 
-  const setClosed = Effect.fn("BeadsService.setClosed")(function* (
+  const ownerAction = Effect.fn("BeadsService.ownerAction")(function* (
     projectId: ProjectId,
     issueId: string,
-    closed: boolean,
+    action: BeadsOwnerActionInput["action"],
   ) {
     const target = yield* targetOf(projectId);
+    const path = `/issues/${encodeURIComponent(issueId)}`;
     yield* send(target, () =>
-      call(target, {
-        method: "POST",
-        path: `/issues/${encodeURIComponent(issueId)}${closed ? ":close" : ":reopen"}`,
-        body: {
-          actor: OWNER_ACTOR,
-          reason: closed ? "Closed by the owner" : "Reopened by the owner",
-        },
-      }),
+      action === "release"
+        ? call(target, {
+            method: "PATCH",
+            path,
+            body: { actor: OWNER_ACTOR, patch: { remove_labels: [BEADS_OWNER_CLOSES_LABEL] } },
+          })
+        : call(target, {
+            method: "POST",
+            path: `${path}:${action}`,
+            body: {
+              actor: OWNER_ACTOR,
+              reason: action === "close" ? "Closed by the owner" : "Reopened by the owner",
+            },
+          }),
     );
-    return yield* projectStatus(projectId);
   });
 
   const stopIdle = Effect.sync(() => {
@@ -1031,7 +1053,7 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
     projectStatus,
     initialize,
     restart,
-    setClosed,
+    ownerAction,
     request,
   });
 });

@@ -1671,9 +1671,9 @@ export function createServerEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) => JSON.stringify([environmentId, input.projectId]),
       },
     }),
-    beadsSetClosed: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:beads:set-closed",
-      tag: WS_METHODS.beadsSetClosed,
+    beadsOwnerAction: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:beads:owner-action",
+      tag: WS_METHODS.beadsOwnerAction,
       concurrency: {
         mode: "singleFlight",
         key: ({ environmentId, input }) =>

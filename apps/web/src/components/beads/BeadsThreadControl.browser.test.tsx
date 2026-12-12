@@ -37,7 +37,7 @@ const status: VcsStatusResult = {
 };
 
 const restart = vi.hoisted(() => vi.fn(async () => ({ _tag: "Success" })));
-const setClosed = vi.hoisted(() => vi.fn(async () => ({ _tag: "Success" })));
+const ownerAction = vi.hoisted(() => vi.fn(async () => ({ _tag: "Success" })));
 
 vi.mock("~/state/session", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/state/session")>()),
@@ -52,8 +52,8 @@ vi.mock("~/state/use-atom-command", async (importOriginal) => {
     useAtomCommand: ((command, options) =>
       typeof options === "object" && options.label === "restart beads"
         ? restart
-        : typeof options === "object" && options.label === "close or reopen a bead"
-          ? setClosed
+        : typeof options === "object" && options.label === "change a bead as the owner"
+          ? ownerAction
           : actual.useAtomCommand(command, options)) as typeof actual.useAtomCommand,
   };
 });
@@ -319,10 +319,12 @@ it("closes a task only the owner closes from its own submenu", async () => {
   await using _screen = await render(threadControl({ ...running, thread: [voice] }, onOpen));
   await page.getByRole("button", { name: /^Beads/ }).click();
   await page.getByRole("menuitem", { name: /Live voice\s*Open · P1 · You close it/ }).hover();
+  // Opening the menu already refreshes once; the close must refresh again.
+  const refreshesBefore = onOpen.mock.calls.length;
   await page.getByRole("menuitem", { name: "Close task" }).click();
-  expect(setClosed).toHaveBeenCalledWith({
+  expect(ownerAction).toHaveBeenCalledWith({
     environmentId: threadRef.environmentId,
-    input: { projectId, issueId: "t3-voice", closed: true },
+    input: { projectId, issueId: "t3-voice", action: "close" },
   });
-  await vi.waitFor(() => expect(onOpen).toHaveBeenCalled());
+  await vi.waitFor(() => expect(onOpen.mock.calls.length).toBeGreaterThan(refreshesBefore));
 });
