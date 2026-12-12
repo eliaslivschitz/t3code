@@ -10,6 +10,13 @@ import {
   DATABASE_MIGRATIONS_STARTED_MESSAGE,
 } from "@t3tools/shared/databaseMigrationLog";
 import { reconcileV2PreviewMigration } from "./reconcileV2PreviewMigration.ts";
+import {
+  FORK_MIGRATION_NAMES,
+  FORK_MIGRATION_TABLE,
+  forkMigrationsPending,
+  latestForkMigrationId,
+  reconcileForkMigrations,
+} from "./forkMigrationLedger.ts";
 
 import Migration0001 from "./Migrations/001_OrchestrationEvents.ts";
 import Migration0002 from "./Migrations/002_OrchestrationCommandReceipts.ts";
@@ -270,15 +277,32 @@ const migrationEntries = [
   [123, "WorkflowRunTagIndex", Migration0123],
   [124, "PullRequestThreadIndex", Migration0124],
   [125, "WorkflowRunReferenceLookup", Migration0125],
-  [126, "ProjectHistoryImport", Migration0126],
-  [127, "ContinuityMemory", Migration0127],
-  [128, "AndroidUpdateMailbox", Migration0128],
-  [129, "WorkItems", Migration0129],
-  [130, "WorkItemVerifications", Migration0130],
-  [131, "DropWorkItems", Migration0131],
 ] as const;
 
+const forkMigrationEffects = {
+  126: Migration0126,
+  127: Migration0127,
+  128: Migration0128,
+  129: Migration0129,
+  130: Migration0130,
+  131: Migration0131,
+};
+
+// Fork-only migrations live in their own ledger table; see forkMigrationLedger.ts.
+export const forkMigrationEntries = FORK_MIGRATION_NAMES.map(
+  ([id, name]) => [id, name, forkMigrationEffects[id]] as const,
+);
+
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
+
+const makeForkMigrationLoader = (throughId: number) =>
+  Migrator.fromRecord(
+    Object.fromEntries(
+      forkMigrationEntries
+        .filter(([id]) => id <= throughId)
+        .map(([id, name, migration]) => [`${id}_${name}`, migration]),
+    ),
+  );
 
 const makeMigrationLoader = (throughId?: number) =>
   Migrator.fromRecord(
@@ -310,6 +334,7 @@ export function skippedV2Migrations(
 }
 
 // Migrators skip ids up to the highest recorded; reject collisions that would skip V2 schema.
+// Fork rows have already moved to their own ledger (reconcileForkMigrations) by the time this reads.
 const assertV2MigrationsCanRun = Effect.fn("assertV2MigrationsCanRun")(function* (
   throughId?: number,
 ) {
@@ -343,6 +368,7 @@ export const hasPendingMigrations = Effect.fn("hasPendingMigrations")(function* 
     SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
   `;
   if (tables.length === 0) return true;
+  if (yield* forkMigrationsPending()) return true;
   const rows = yield* sql<{ readonly latestId: number | null; readonly previewRows: number }>`
     SELECT
       MAX(migration_id) AS latestId,
@@ -369,6 +395,12 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   const includesV2 =
     toMigrationInclusive === undefined || toMigrationInclusive >= FIRST_V2_MIGRATION_ID;
   // The reconcile takes the write lock; CLI startup must not contend with the server for a no-op.
+  const forkRowsMoved = includesV2 && hasPending ? yield* reconcileForkMigrations() : [];
+  if (forkRowsMoved.length > 0) {
+    yield* Effect.log("Moved fork migration rows to their own ledger").pipe(
+      Effect.annotateLogs({ migrations: forkRowsMoved.map(([id, name]) => `${id}_${name}`) }),
+    );
+  }
   const previewMigrations = includesV2 && hasPending ? yield* reconcileV2PreviewMigration() : [];
   if (includesV2) {
     yield* assertV2MigrationsCanRun(toMigrationInclusive);
@@ -388,25 +420,50 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
     ([id]) =>
       id > latestRecordedId && (toMigrationInclusive === undefined || id <= toMigrationInclusive),
   );
+  const latestForkId = yield* latestForkMigrationId();
+  const pendingFork = forkMigrationEntries.filter(
+    ([id]) =>
+      id > latestForkId && (toMigrationInclusive === undefined || id <= toMigrationInclusive),
+  );
+  const totalPending = pending.length + pendingFork.length;
   // One transaction per migration: an index build on a large database can take minutes, and a
   // restart then resumes after the last finished migration instead of rolling all of them back.
   const executedMigrations: Array<readonly [id: number, name: string]> = [...previewMigrations];
   yield* Effect.gen(function* () {
     for (const [index, [id, name]] of pending.entries()) {
       if (Option.isSome(progress)) {
-        yield* Ref.set(progress.value.current, { current: index + 1, total: pending.length });
+        yield* Ref.set(progress.value.current, { current: index + 1, total: totalPending });
       }
       if (latestRecordedId > 0) {
         yield* Effect.log(
-          `${DATABASE_MIGRATION_PROGRESS_MESSAGE} (${index + 1} of ${pending.length})`,
+          `${DATABASE_MIGRATION_PROGRESS_MESSAGE} (${index + 1} of ${totalPending})`,
         ).pipe(
           Effect.annotateLogs({
             migration: `${id}_${name}`,
-            progress: `${index + 1} of ${pending.length}`,
+            progress: `${index + 1} of ${totalPending}`,
           }),
         );
       }
       executedMigrations.push(...(yield* run({ loader: makeMigrationLoader(id) })));
+    }
+    for (const [forkIndex, [id, name]] of pendingFork.entries()) {
+      const index = pending.length + forkIndex;
+      if (Option.isSome(progress)) {
+        yield* Ref.set(progress.value.current, { current: index + 1, total: totalPending });
+      }
+      if (latestRecordedId > 0) {
+        yield* Effect.log(
+          `${DATABASE_MIGRATION_PROGRESS_MESSAGE} (${index + 1} of ${totalPending})`,
+        ).pipe(
+          Effect.annotateLogs({
+            migration: `${id}_${name}`,
+            progress: `${index + 1} of ${totalPending}`,
+          }),
+        );
+      }
+      executedMigrations.push(
+        ...(yield* run({ loader: makeForkMigrationLoader(id), table: FORK_MIGRATION_TABLE })),
+      );
     }
   }).pipe(
     Effect.ensuring(Option.isSome(progress) ? Ref.set(progress.value.current, null) : Effect.void),
