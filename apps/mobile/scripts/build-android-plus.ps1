@@ -10,6 +10,207 @@ param(
   [string]$InstallDevice = ""
 )
 
+function Invoke-CapturedNativeCommand {
+  param(
+    [Parameter(Mandatory = $true)][string]$FilePath,
+    [string[]]$ArgumentList = @()
+  )
+  $start = New-Object System.Diagnostics.ProcessStartInfo
+  $start.UseShellExecute = $false
+  $start.RedirectStandardOutput = $true
+  $start.RedirectStandardError = $true
+  $start.CreateNoWindow = $true
+  $quotedArgs = @($ArgumentList | ForEach-Object {
+    if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ }
+  })
+  $extension = [System.IO.Path]::GetExtension($FilePath).ToLowerInvariant()
+  if ($extension -eq ".bat" -or $extension -eq ".cmd") {
+    $start.FileName = if ($env:ComSpec) { $env:ComSpec } else { "cmd.exe" }
+    # cmd /s strips one outer quote pair. The extra pair keeps a path that contains spaces.
+    $start.Arguments = "/d /s /c `"`"$FilePath`" " + ($quotedArgs -join " ") + "`""
+  } else {
+    $start.FileName = $FilePath
+    $start.Arguments = $quotedArgs -join " "
+  }
+  $proc = [System.Diagnostics.Process]::Start($start)
+  $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+  $stderrTask = $proc.StandardError.ReadToEndAsync()
+  [void]$proc.WaitForExit()
+  $stdout = ""
+  $stderr = ""
+  try { $stdout = $stdoutTask.Result } catch {}
+  try { $stderr = $stderrTask.Result } catch {}
+  $code = $proc.ExitCode
+  $proc.Dispose()
+  return @{ ExitCode = $code; Stdout = $stdout; Stderr = $stderr }
+}
+
+function Remove-KotlinComments {
+  param([Parameter(Mandatory = $true)][string]$Source)
+  $out = New-Object System.Text.StringBuilder
+  $index = 0
+  $block = 0
+  $quote = ""
+  while ($index -lt $Source.Length) {
+    $ch = $Source[$index]
+    $pair = if ($index + 1 -lt $Source.Length) { $Source.Substring($index, 2) } else { "" }
+    $triple = if ($index + 2 -lt $Source.Length) { $Source.Substring($index, 3) } else { "" }
+    if ($quote -ne "") {
+      [void]$out.Append($ch)
+      if ($quote.Length -eq 3) {
+        if ($triple -eq $quote) {
+          [void]$out.Append($Source.Substring($index + 1, 2))
+          $index += 3
+          $quote = ""
+          continue
+        }
+        $index += 1
+        continue
+      }
+      if ($ch -eq [char]92 -and $index + 1 -lt $Source.Length) {
+        [void]$out.Append($Source[$index + 1])
+        $index += 2
+        continue
+      }
+      if ([string]$ch -eq $quote) { $quote = "" }
+      $index += 1
+      continue
+    }
+    if ($block -gt 0) {
+      if ($pair -eq "/*") { $block += 1; [void]$out.Append("  "); $index += 2; continue }
+      if ($pair -eq "*/") { $block -= 1; [void]$out.Append("  "); $index += 2; continue }
+      if ($ch -eq [char]10 -or $ch -eq [char]13) { [void]$out.Append($ch) } else { [void]$out.Append(" ") }
+      $index += 1
+      continue
+    }
+    if ($triple -eq '"""' -or $triple -eq "'''") {
+      [void]$out.Append($triple)
+      $quote = $triple
+      $index += 3
+      continue
+    }
+    if ($ch -eq [char]34 -or $ch -eq [char]39) {
+      [void]$out.Append($ch)
+      $quote = [string]$ch
+      $index += 1
+      continue
+    }
+    if ($pair -eq "/*") { $block = 1; [void]$out.Append("  "); $index += 2; continue }
+    if ($pair -eq "//") {
+      while ($index -lt $Source.Length -and $Source[$index] -ne [char]10) {
+        [void]$out.Append(" ")
+        $index += 1
+      }
+      continue
+    }
+    [void]$out.Append($ch)
+    $index += 1
+  }
+  return $out.ToString()
+}
+
+function Get-KotlinConstHex {
+  param(
+    [Parameter(Mandatory = $true)][string]$Source,
+    [Parameter(Mandatory = $true)][string]$Name
+  )
+  $stripped = Remove-KotlinComments -Source $Source
+  $name = [regex]::Escape($Name)
+  $declarations = [regex]::Matches(
+    $stripped,
+    "(?m)^[ \t]*(?:(?:private|internal)[ \t]+)?const[ \t]+val[ \t]+$name\b"
+  )
+  if ($declarations.Count -ne 1) {
+    throw "Expected exactly one non-comment const val $Name, found $($declarations.Count)"
+  }
+  $value = [regex]::Match(
+    $stripped,
+    "(?m)^[ \t]*(?:(?:private|internal)[ \t]+)?const[ \t]+val[ \t]+$name\b(?:[ \t]*:[ \t]*String)?[ \t]*=[ \t]*`"([0-9a-fA-F]{64})`""
+  )
+  if (-not $value.Success) {
+    throw "const val $Name is not a 64-character hex literal"
+  }
+  return $value.Groups[1].Value.ToLower()
+}
+
+function Get-ApkSignerSha256Set {
+  param([Parameter(Mandatory = $true)][string]$CertText)
+  $found = New-Object "System.Collections.Generic.HashSet[string]"
+  foreach ($line in ($CertText -split '\r?\n')) {
+    $trimmed = $line.Trim()
+    if ($trimmed.StartsWith("Source Stamp")) { continue }
+    $match = [regex]::Match($trimmed, "certificate SHA-256 digest:\s*([0-9A-Fa-f:]+)\s*$")
+    if ($match.Success) {
+      [void]$found.Add(($match.Groups[1].Value.ToLower() -replace ":", ""))
+    }
+  }
+  return @($found)
+}
+
+function Assert-ApkReleaseSigner {
+  param(
+    [Parameter(Mandatory = $true)][string]$CertText,
+    [Parameter(Mandatory = $true)][string]$ExpectedDigest,
+    [Parameter(Mandatory = $true)][string]$Variant,
+    [string]$SigningDir = ""
+  )
+  $digests = @(Get-ApkSignerSha256Set -CertText $CertText)
+  $names = @()
+  foreach ($line in ($CertText -split '\r?\n')) {
+    $trimmed = $line.Trim()
+    if ($trimmed.StartsWith("Source Stamp")) { continue }
+    $match = [regex]::Match($trimmed, "certificate DN:\s*(.+)$")
+    if ($match.Success) { $names += $match.Groups[1].Value.Trim() }
+  }
+  $cn = if ($names.Count -eq 0) { "(unknown CN)" } else { ($names -join "; ") }
+  if ($digests.Count -eq 1 -and $digests[0] -eq $ExpectedDigest.ToLower()) { return }
+  $shown = if ($digests.Count -eq 0) { "(none)" } else { ($digests -join ",") }
+  throw "APK signer SHA-256 $shown (CN: $cn) does not match the $Variant release certificate $($ExpectedDigest.ToLower()). T3CODE_PLUS_SIGNING_DIR may point at the wrong variant ($SigningDir). Refusing to publish."
+}
+
+function Assert-ApkSignerResult {
+  param(
+    [Parameter(Mandatory = $true)]$Captured
+  )
+  if ($Captured.ExitCode -ne 0) {
+    throw "apksigner verify failed with exit code $($Captured.ExitCode): $($Captured.Stdout) $($Captured.Stderr)"
+  }
+}
+
+function Get-BuildToolsVersionKey {
+  param([Parameter(Mandatory = $true)][string]$Name)
+  $numbers = @([regex]::Matches($Name, "\d+") | ForEach-Object { [int]$_.Value })
+  while ($numbers.Count -lt 4) { $numbers += 0 }
+  return "{0:D6}.{1:D6}.{2:D6}.{3:D6}" -f $numbers[0], $numbers[1], $numbers[2], $numbers[3]
+}
+
+function Resolve-ApkSigner {
+  param([Parameter(Mandatory = $true)][string]$BuildToolsRoot)
+  $dirs = @(Get-ChildItem $BuildToolsRoot -Directory -ErrorAction SilentlyContinue | Sort-Object { Get-BuildToolsVersionKey $_.Name } -Descending)
+  foreach ($dir in $dirs) {
+    foreach ($name in @("apksigner.bat", "apksigner")) {
+      $candidate = Join-Path $dir.FullName $name
+      if (Test-Path -LiteralPath $candidate) { return $candidate }
+    }
+  }
+  throw "apksigner is missing under $BuildToolsRoot; refusing to publish an unchecked APK"
+}
+
+function Test-StaleGeneratedAndroidGradle {
+  param(
+    [Parameter(Mandatory = $true)][string]$Gradle,
+    [Parameter(Mandatory = $true)][string]$ExpectedPackage,
+    [string]$ExpectedVersionCode = ""
+  )
+  $escapedPkg = [regex]::Escape($ExpectedPackage)
+  $code = Remove-KotlinComments -Source $Gradle
+  $hasDefinition = $code -match '(?m)^[ \t]*localRelease[ \t]*\{'
+  $hasWiring = $code -match 'signingConfig[ \t]+signingConfigs\.findByName\(\s*"localRelease"\s*\)'
+  return ($Gradle -notmatch "applicationId\s+['""]$escapedPkg['""]" -or ($ExpectedVersionCode -and $Gradle -notmatch "versionCode\s+$ExpectedVersionCode\b") -or -not ($hasDefinition -and $hasWiring))
+}
+
+if ($MyInvocation.InvocationName -eq '.') { return }
+
 $ErrorActionPreference = "Stop"
 
 $mobileDir = Split-Path -Parent $PSScriptRoot
@@ -95,8 +296,7 @@ $expectedVc = if ($env:T3CODE_ANDROID_VERSION_CODE) { $env:T3CODE_ANDROID_VERSIO
 $staleGeneratedGradle = $false
 if (Test-Path $appGradlePath) {
   $gradleRaw = Get-Content $appGradlePath -Raw
-  $escapedPkg = [regex]::Escape($expectedPackage)
-  if ($gradleRaw -notmatch "applicationId\s+['""]$escapedPkg['""]" -or ($expectedVc -and $gradleRaw -notmatch "versionCode\s+$expectedVc\b")) {
+  if (Test-StaleGeneratedAndroidGradle -Gradle $gradleRaw -ExpectedPackage $expectedPackage -ExpectedVersionCode $expectedVc) {
     Write-Host "Detected stale android/app/build.gradle metadata; forcing expo prebuild..."
     $staleGeneratedGradle = $true
   }
@@ -197,7 +397,7 @@ try {
   }
 
   $buildToolsRoot = Join-Path $env:ANDROID_HOME "build-tools"
-  $latestBuildTools = Get-ChildItem $buildToolsRoot -Directory | Sort-Object Name -Descending | Select-Object -First 1
+  $latestBuildTools = Get-ChildItem $buildToolsRoot -Directory | Sort-Object { Get-BuildToolsVersionKey $_.Name } -Descending | Select-Object -First 1
   if (-not $latestBuildTools) {
     throw "Verification failed: no Android SDK build-tools directory found under $buildToolsRoot"
   }
@@ -249,13 +449,19 @@ try {
   } else {
     Write-Host "Verified: $expectedPackage versionCode=$expectedVersionCode, runtime=$packedRuntime."
   }
-  $apksigner = Join-Path $latestBuildTools.FullName "apksigner.bat"
-  if (Test-Path $apksigner) {
-    & $apksigner verify --print-certs $apkSrc
-    if ($LASTEXITCODE -ne 0) {
-      throw "apksigner verify failed with exit code $LASTEXITCODE"
-    }
+  $apksigner = Resolve-ApkSigner -BuildToolsRoot $buildToolsRoot
+  $captured = Invoke-CapturedNativeCommand -FilePath $apksigner -ArgumentList @("verify", "--print-certs", $apkSrc)
+  Assert-ApkSignerResult -Captured $captured
+  $signerConst = if ($isLite) { "CERT_SHA256" } else { "PLUS_SIGNER" }
+  $signerFile = if ($isLite) {
+    Join-Path $mobileDir "native\t3plus-android-control\src\main\kotlin\com\t3tools\t3code\plus\control\LitePairGate.kt"
+  } else {
+    Join-Path $mobileDir "native\update-archive\UpdatePeer.kt"
   }
+  $signerSource = Get-Content -LiteralPath $signerFile -Raw
+  $expectedDigest = Get-KotlinConstHex -Source $signerSource -Name $signerConst
+  Assert-ApkReleaseSigner -CertText $captured.Stdout -ExpectedDigest $expectedDigest -Variant $Variant -SigningDir $env:T3CODE_PLUS_SIGNING_DIR
+  Write-Host "Verified: $Variant release certificate $expectedDigest"
 
   if ($OutApk) {
     $outParent = Split-Path -Parent $OutApk

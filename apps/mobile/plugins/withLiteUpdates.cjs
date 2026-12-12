@@ -13,6 +13,7 @@ function allowPlusPackage(manifest) {
 }
 
 module.exports = function withLiteUpdates(config) {
+  config = require("./withPersonalAndroidReleaseSigning.cjs")(config);
   config = withAndroidManifest(config, (mod) => {
     allowPlusPackage(mod.modResults.manifest);
     const app = AndroidConfig.Manifest.getMainApplicationOrThrow(mod.modResults);

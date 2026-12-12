@@ -7,6 +7,7 @@ const {
   withSettingsGradle,
 } = require("expo/config-plugins");
 const withT3PlusAndroidBuildPaths = require("./withT3PlusAndroidBuildPaths.cjs");
+const patchSource = require("./patchOnce.cjs");
 
 const FOLD_CONFIG_CHANGES = [
   "orientation",
@@ -20,18 +21,8 @@ const FOLD_CONFIG_CHANGES = [
   "density",
 ];
 
-function patchOnce(contents, { marker, find, replace, what }) {
-  if (contents.includes(marker)) return contents;
-  const next = contents.replace(find, replace);
-  if (next === contents) {
-    throw new Error(
-      `withT3PlusAndroidControl: could not ${what}; the Expo template changed, so update plugins/withT3PlusAndroidControl.cjs`,
-    );
-  }
-  if (!next.includes(marker)) {
-    throw new Error(`withT3PlusAndroidControl: ${what} did not leave its marker "${marker}"`);
-  }
-  return next;
+function patchOnce(contents, options) {
+  return patchSource(contents, { ...options, plugin: "withT3PlusAndroidControl" });
 }
 
 function hasIntentFilter(activity, actionName, categoryNames) {
@@ -51,42 +42,8 @@ function addIntentFilter(activity, actionName, categoryNames) {
   });
 }
 
-const SIGNING_SETUP = [
-  'def t3PlusSigningDir = System.getenv("T3CODE_PLUS_SIGNING_DIR") ? new File(System.getenv("T3CODE_PLUS_SIGNING_DIR")) : null',
-  "def t3PlusSigningProps = new Properties()",
-  "if (t3PlusSigningDir != null) {",
-  '    def t3PlusKeystoreProps = new File(t3PlusSigningDir, "keystore.properties")',
-  "    if (!t3PlusKeystoreProps.isFile()) {",
-  '        throw new GradleException("T3CODE_PLUS_SIGNING_DIR=${t3PlusSigningDir} must contain keystore.properties")',
-  "    }",
-  "    t3PlusKeystoreProps.withInputStream { t3PlusSigningProps.load(it) }",
-  '    def t3PlusStoreFile = new File(t3PlusSigningDir, t3PlusSigningProps.getProperty("storeFile", "bbhost.jks"))',
-  "    if (!t3PlusStoreFile.isFile()) {",
-  '        throw new GradleException("T3CODE_PLUS_SIGNING_DIR=${t3PlusSigningDir} missing keystore file ${t3PlusStoreFile.name}")',
-  "    }",
-  "}",
-  "gradle.taskGraph.whenReady { graph ->",
-  '    if (t3PlusSigningDir == null && graph.allTasks.any { it.project == project && it.name.toLowerCase().contains("release") }) {',
-  '        throw new GradleException("T3Code+ release builds require T3CODE_PLUS_SIGNING_DIR with keystore.properties and keystore file")',
-  "    }",
-  "}",
-].join("\n");
-
-const LOCAL_RELEASE = [
-  "signingConfigs {",
-  "        if (t3PlusSigningDir != null) {",
-  "            localRelease {",
-  '                storeFile new File(t3PlusSigningDir, t3PlusSigningProps.getProperty("storeFile", "bbhost.jks"))',
-  '                storePassword t3PlusSigningProps.getProperty("storePassword")',
-  '                keyAlias t3PlusSigningProps.getProperty("keyAlias")',
-  '                keyPassword t3PlusSigningProps.getProperty("keyPassword")',
-  "                enableV1Signing true",
-  "                enableV2Signing true",
-  "            }",
-  "        }",
-].join("\n");
-
 module.exports = function withT3PlusAndroidControl(config) {
+  config = require("./withPersonalAndroidReleaseSigning.cjs")(config);
   config = withSettingsGradle(config, (mod) => {
     if (!mod.modResults.contents.includes('":t3plus-android-control"')) {
       mod.modResults.contents = [
@@ -126,27 +83,6 @@ module.exports = function withT3PlusAndroidControl(config) {
 
   config = withAppBuildGradle(config, (mod) => {
     let contents = mod.modResults.contents;
-    if (!contents.includes("import java.util.Properties")) {
-      contents = `import java.util.Properties\n${contents}`;
-    }
-    contents = patchOnce(contents, {
-      marker: "t3PlusSigningDir",
-      find: /^android \{/m,
-      replace: `${SIGNING_SETUP}\n\nandroid {`,
-      what: "add the T3Code+ signing setup before android {}",
-    });
-    contents = patchOnce(contents, {
-      marker: "localRelease {",
-      find: "signingConfigs {",
-      replace: LOCAL_RELEASE,
-      what: "add the T3Code+ release signing config",
-    });
-    contents = patchOnce(contents, {
-      marker: 'signingConfigs.findByName("localRelease")',
-      find: /(release\s*\{[\s\S]*?)signingConfig signingConfigs\.debug/,
-      replace: '$1signingConfig signingConfigs.findByName("localRelease")',
-      what: "sign release builds with the T3Code+ key instead of the debug key",
-    });
     contents = patchOnce(contents, {
       marker: 'implementation(project(":t3plus-android-control"))',
       find: /^dependencies \{/m,
@@ -215,7 +151,9 @@ module.exports = function withT3PlusAndroidControl(config) {
     return mod;
   });
 
-  config = require("./withSignedUpdateStartup.cjs")(config,
-    'com.t3tools.updates.UpdateArchiveImporter.install(this, "updates.t3plus.invalid")');
+  config = require("./withSignedUpdateStartup.cjs")(
+    config,
+    'com.t3tools.updates.UpdateArchiveImporter.install(this, "updates.t3plus.invalid")',
+  );
   return withT3PlusAndroidBuildPaths(config);
 };
