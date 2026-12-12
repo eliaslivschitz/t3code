@@ -20,6 +20,7 @@ import {
   useWorkspaceTabControls,
 } from "../layout/workspace/WorkspaceTabsContext";
 import { FLOATING_TABS, floatingTabsMetrics } from "../layout/workspace/floating-workspace-tabs";
+import { navigationDockTabCount } from "../layout/workspace/navigation-tab-order";
 import { useEnabledNavigationTabs } from "../layout/workspace/navigation-tabs";
 import {
   useAppearancePreferences,
@@ -41,7 +42,8 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
       ? undefined
       : layoutWidth - (Math.max(insets.left, FLOATING_TABS.edge) - FLOATING_TABS.edge);
   const size = floatingTabsEnabled
-    ? floatingTabsMetrics(enabledTabs.length + 1, scale, fabSize, barWidth).height
+    ? floatingTabsMetrics(navigationDockTabCount(enabledTabs.length), scale, fabSize, barWidth)
+        .height
     : fabSize;
   const workspace = useWorkspaceTabControls();
   const bottomClearance = insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + size;

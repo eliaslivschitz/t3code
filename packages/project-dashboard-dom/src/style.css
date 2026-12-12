@@ -1,7 +1,8 @@
 .t3-projects {
   --pd-muted: var(--muted-foreground, GrayText);
   --pd-border: var(--border, color-mix(in srgb, currentColor 16%, transparent));
-  --pd-hover: var(--accent, color-mix(in srgb, currentColor 6%, transparent));
+  /* `--accent` is the brand color in the mobile WebView theme, so a hover or tap surface can't use it. */
+  --pd-hover: color-mix(in srgb, var(--foreground, currentColor) 10%, transparent);
   display: flex;
   flex-direction: column;
   gap: 1.5rem;
@@ -11,7 +12,7 @@
   font-size: 0.875rem;
   line-height: 1.45;
   touch-action: manipulation;
-  -webkit-tap-highlight-color: var(--pd-hover);
+  -webkit-tap-highlight-color: transparent;
 }
 .t3-projects :where(h1, h2, p, dl, dd, ul) {
   margin: 0;
@@ -87,9 +88,11 @@
   box-sizing: border-box;
   padding: 0.65rem 0.375rem;
 }
-.pd-project-link:hover,
-.pd-refresh:hover {
-  background-color: var(--pd-hover);
+@media (hover: hover) {
+  .pd-project-link:hover,
+  .pd-refresh:hover {
+    background-color: var(--pd-hover);
+  }
 }
 .pd-project-name :where(strong, small) {
   display: block;
@@ -942,8 +945,10 @@
   text-align: start;
   cursor: pointer;
 }
-.pd-group-row:hover {
-  background: var(--pd-hover);
+@media (hover: hover) {
+  .pd-group-row:hover {
+    background: var(--pd-hover);
+  }
 }
 .pd-group-mark {
   display: grid;
@@ -1037,7 +1042,12 @@
 :is(a, button).pd-thread-row {
   cursor: pointer;
 }
-:is(a, button).pd-thread-row:hover {
+@media (hover: hover) {
+  :is(a, button).pd-thread-row:hover {
+    background: var(--pd-hover);
+  }
+}
+:is(a, button).pd-thread-row:active {
   background: var(--pd-hover);
 }
 .pd-row-when {
@@ -1059,7 +1069,12 @@
 button.pd-automation-row {
   cursor: pointer;
 }
-button.pd-automation-row:hover {
+@media (hover: hover) {
+  button.pd-automation-row:hover {
+    background: var(--pd-hover);
+  }
+}
+button.pd-automation-row:active {
   background: var(--pd-hover);
 }
 .pd-automation-row-body {
