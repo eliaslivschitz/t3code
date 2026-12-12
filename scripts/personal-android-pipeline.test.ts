@@ -1,7 +1,14 @@
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeModule from "node:module";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { expect, it } from "@effect/vitest";
@@ -21,9 +28,16 @@ import {
   makeMcpAndroidBridgeClient,
 } from "./lib/android-delivery-queue.ts";
 import {
+  classifyBuildExit,
+  hasFailureRecordSince,
   initialAttemptedShaForRestart,
+  MAX_EXTERNAL_BUILD_MS,
   MainReleaseWatchController,
+  readBuildOutcome,
+  rotateLegacyUtf16Log,
   runWatcherLoop,
+  watchRestartOptions,
+  writeBuildOutcome,
   type RunningBuildHandle,
   type WatcherEvent,
 } from "./lib/android-release-watcher.ts";
@@ -32,9 +46,14 @@ import {
   isProcessAlive,
   withFileLock,
 } from "./lib/android-version-allocator.ts";
+import { ignoreBrokenPipe, stateDirFromArgs } from "./watch-personal-android-release.ts";
 import {
+  assertWorktreeNativeDeps,
+  corepackCommand,
   escalateReleaseFailure,
-  linkInstalledModules,
+  pruneOtherReleaseWorktrees,
+  removeReleaseWorktree,
+  runLoggedCommand,
   readCommittedAndroidVersionFloor,
   releaseFailureDisposition,
 } from "./run-personal-android-release.ts";
@@ -307,6 +326,8 @@ it("retries a build failure once, then repairs quietly or alerts the owner", () 
       repairThreadId: "repair-thread",
     }),
   ).toBe("repair-quietly");
+  expect(releaseFailureDisposition({ attempt: 1, stage: "install" })).toBe("retry-silently");
+  expect(releaseFailureDisposition({ attempt: 2, stage: "install" })).toBe("alert-owner");
   expect(releaseFailureDisposition({ attempt: 1, stage: "preflight" })).toBe("alert-owner");
   expect(releaseFailureDisposition({ attempt: 1, stage: "planner" })).toBe("alert-owner");
   expect(
@@ -399,6 +420,39 @@ it.live(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it("rotates a PowerShell UTF-16 log and leaves a UTF-8 log in place", () => {
+  const sep = HostProcess.Platform.defaultValue() === "win32" ? "\\" : "/";
+  const base = process.env.TEMP || process.env.TMPDIR || "/tmp";
+  const dir = NodeFS.mkdtempSync(`${base}${sep}t3-watcher-log-`);
+  try {
+    const log = `${dir}${sep}watcher.log`;
+    const prior = `${log}.utf16.prior`;
+    NodeFS.writeFileSync(prior, Buffer.from([0xfe, 0xff, 0x00, 0x41]));
+    NodeFS.writeFileSync(log, Buffer.from([0xff, 0xfe, 0x41, 0x00]));
+    expect(rotateLegacyUtf16Log(log)).toBe(true);
+    expect(NodeFS.existsSync(log)).toBe(false);
+    expect(NodeFS.existsSync(prior)).toBe(true);
+    const archived = NodeFS.readdirSync(dir).find(
+      (name) => name.startsWith("watcher.log.utf16.") && name !== "watcher.log.utf16.prior",
+    );
+    expect(archived).toBeDefined();
+    expect(NodeFS.readFileSync(`${dir}${sep}${archived}`).subarray(0, 2)).toEqual(
+      Buffer.from([0xff, 0xfe]),
+    );
+
+    NodeFS.writeFileSync(log, Buffer.from([0xfe, 0xff, 0x00, 0x42]));
+    expect(rotateLegacyUtf16Log(log)).toBe(true);
+    expect(NodeFS.existsSync(prior)).toBe(true);
+
+    NodeFS.writeFileSync(log, '{"type":"ok"}\n');
+    expect(rotateLegacyUtf16Log(log)).toBe(false);
+    expect(NodeFS.readFileSync(log, "utf8")).toBe('{"type":"ok"}\n');
+    expect(rotateLegacyUtf16Log(`${dir}${sep}missing.log`)).toBe(false);
+  } finally {
+    NodeFS.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 it("treats a start-only attempt with no exit code as interrupted", () => {
   expect(
     initialAttemptedShaForRestart({
@@ -473,6 +527,7 @@ it("does not rebuild a SHA whose build exited with a real failure", async () => 
   const controller = new MainReleaseWatchController(
     {
       resolveMainSha: async () => SHA_2,
+      failureRecordSince: () => true,
       startBuild: () => {
         started += 1;
         const done = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
@@ -606,7 +661,11 @@ it.live("reclaims a lock whose pid is dead and waits on a live pid", () =>
     const liveLock = path.join(dir, "live.lock");
     yield* fs.writeFileString(
       liveLock,
-      JSON.stringify({ pid: process.pid, acquiredAt: "2026-01-01T00:00:00.000Z" }),
+      JSON.stringify({
+        pid: process.pid,
+        token: "live",
+        acquiredAt: "2099-01-01T00:00:00.000Z",
+      }),
     );
     const blocked = yield* withFileLock(liveLock, Effect.succeed("nope"), {
       timeoutMs: 200,
@@ -944,71 +1003,817 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.live("copies installed modules into a detached build worktree", () =>
+it("fails when a CMake package or autolinked sourceDir is outside the worktree", () => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-deps-"));
+  const outside = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-deps-out-"));
+  try {
+    const outsidePkg = NodePath.join(outside, "lib");
+    NodeFS.mkdirSync(NodePath.join(outsidePkg, "android"), { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(outsidePkg, "android", "CMakeLists.txt"), "cmake\n");
+    const modules = NodePath.join(root, "apps", "mobile", "node_modules");
+    NodeFS.mkdirSync(modules, { recursive: true });
+    NodeFS.symlinkSync(outsidePkg, NodePath.join(modules, "native-lib"), "junction");
+    expect(() => assertWorktreeNativeDeps(root)).toThrow(/outside the release worktree/);
+
+    NodeFS.rmSync(NodePath.join(modules, "native-lib"), { recursive: true, force: true });
+    const insidePkg = NodePath.join(root, "vendor", "lib");
+    NodeFS.mkdirSync(NodePath.join(insidePkg, "src", "main", "jni"), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(insidePkg, "src", "main", "jni", "CMakeLists.txt"),
+      "cmake\n",
+    );
+    NodeFS.symlinkSync(insidePkg, NodePath.join(modules, "native-lib"), "junction");
+    expect(() => assertWorktreeNativeDeps(root)).not.toThrow();
+
+    const autolinking = NodePath.join(
+      root,
+      "apps",
+      "mobile",
+      "android",
+      "build",
+      "generated",
+      "autolinking",
+      "autolinking.json",
+    );
+    NodeFS.mkdirSync(NodePath.dirname(autolinking), { recursive: true });
+    NodeFS.writeFileSync(
+      autolinking,
+      JSON.stringify({ dependencies: [{ sourceDir: outsidePkg }] }),
+    );
+    expect(() => assertWorktreeNativeDeps(root)).toThrow(/outside the release worktree/);
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
+    NodeFS.rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+it("classifies a non-zero exit without a failure record as interrupted", () => {
+  expect(classifyBuildExit({ code: 0, signal: null, hasFailureRecord: false })).toBe("success");
+  expect(classifyBuildExit({ code: 1, signal: null, hasFailureRecord: true })).toBe("failed");
+  expect(classifyBuildExit({ code: 1, signal: null, hasFailureRecord: false })).toBe("interrupted");
+  expect(classifyBuildExit({ code: 0xc000013a, signal: null, hasFailureRecord: false })).toBe(
+    "interrupted",
+  );
+  expect(classifyBuildExit({ code: 0xc000013a, signal: null, hasFailureRecord: true })).toBe(
+    "failed",
+  );
+});
+
+it("reads a success marker and a failure record from disk", () => {
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-outcome-"));
+  try {
+    writeBuildOutcome(dir, SHA_2, 42, 0);
+    expect(readBuildOutcome(dir, SHA_2, 42)).toBe(0);
+    expect(hasFailureRecordSince(dir, SHA_2, 0)).toBe(false);
+    const failures = NodePath.join(dir, "failures");
+    NodeFS.mkdirSync(failures);
+    NodeFS.writeFileSync(
+      NodePath.join(failures, `${SHA_2.slice(0, 12)}-1.json`),
+      `${JSON.stringify({ sourceSha: SHA_2 })}\n`,
+    );
+    expect(hasFailureRecordSince(dir, SHA_2, 0)).toBe(true);
+    expect(hasFailureRecordSince(dir, SHA_2, Number.MAX_SAFE_INTEGER)).toBe(false);
+  } finally {
+    NodeFS.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("does not rebuild an adopted build that already finished", async () => {
+  let started = 0;
+  const idleHandle = {
+    sha: SHA_2,
+    pid: 9,
+    done: new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(() => undefined),
+    cancel: async () => undefined,
+  };
+  const succeeded = new MainReleaseWatchController(
+    {
+      resolveMainSha: async () => SHA_2,
+      startBuild: () => {
+        started += 1;
+        return idleHandle;
+      },
+      readBuildOutcome: () => 0,
+    },
+    {
+      debounceMs: 0,
+      initialCompletedSha: SHA_1,
+      initialExternalBuild: { sha: SHA_2, pid: 2147483646 },
+    },
+  );
+  await succeeded.initialize(0);
+  expect((await succeeded.tick(1_000)).action).toBe("idle");
+  expect(succeeded.getLastCompletedSha()).toBe(SHA_2);
+  expect(started).toBe(0);
+
+  const failed = new MainReleaseWatchController(
+    {
+      resolveMainSha: async () => SHA_2,
+      startBuild: () => {
+        started += 1;
+        return idleHandle;
+      },
+      failureRecordSince: () => true,
+    },
+    {
+      debounceMs: 0,
+      initialCompletedSha: SHA_1,
+      initialExternalBuild: { sha: SHA_2, pid: 2147483646, startedAt: 1 },
+    },
+  );
+  await failed.initialize(0);
+  expect((await failed.tick(1_000)).action).toBe("idle");
+  expect(failed.getLastAttemptedSha()).toBe(SHA_2);
+  expect(started).toBe(0);
+});
+
+it("stops retrying the same SHA after three interrupted builds", async () => {
+  let started = 0;
+  let resolveDone: (result: { code: number | null; signal: NodeJS.Signals | null }) => void = () =>
+    undefined;
+  const controller = new MainReleaseWatchController(
+    {
+      resolveMainSha: async () => SHA_2,
+      startBuild: () => {
+        started += 1;
+        const done = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
+          (resolve) => {
+            resolveDone = resolve;
+          },
+        );
+        return {
+          sha: SHA_2,
+          pid: started,
+          done,
+          cancel: async () => undefined,
+        };
+      },
+    },
+    { debounceMs: 0, initialCompletedSha: SHA_1 },
+  );
+  await controller.initialize(0);
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    expect((await controller.tick(1_000 + attempt)).action).toBe("started");
+    resolveDone({ code: 1, signal: null });
+    await Promise.resolve();
+    await Promise.resolve();
+  }
+  expect((await controller.tick(4_000)).action).toBe("idle");
+  expect(started).toBe(3);
+  expect(controller.getLastAttemptedSha()).toBe(SHA_2);
+  expect(controller.stateSnapshot().retriesExhausted).toBe(true);
+  expect(
+    initialAttemptedShaForRestart({
+      lastCompletedSha: SHA_1,
+      lastAttemptedSha: SHA_2,
+      lastExitCode: 1,
+      retriesExhausted: true,
+    }),
+  ).toBe(SHA_2);
+});
+
+it.live("keeps polling when resolving main fails", () =>
+  Effect.gen(function* () {
+    let calls = 0;
+    const controller = new MainReleaseWatchController(
+      {
+        resolveMainSha: async () => {
+          calls += 1;
+          if (calls < 3) throw new Error("git");
+          return SHA_1;
+        },
+        startBuild: () => ({
+          sha: SHA_1,
+          pid: 1,
+          done: Promise.resolve({ code: 0, signal: null }),
+          cancel: async () => undefined,
+        }),
+      },
+      { debounceMs: 0 },
+    );
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-watch-"));
+    yield* runWatcherLoop({
+      stateDir: dir,
+      controller,
+      pollMs: 10,
+      maxTicks: 2,
+    });
+    expect(calls).toBeGreaterThan(1);
+    NodeFS.rmSync(dir, { recursive: true, force: true });
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.live("reclaims an empty stale lock and does not take a fresh empty one", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const repoRoot = yield* fs.makeTempDirectoryScoped();
-    const worktreeDir = yield* fs.makeTempDirectoryScoped();
-    const source = path.join(repoRoot, "scripts", "node_modules");
-    yield* fs.makeDirectory(source, { recursive: true });
-    yield* fs.writeFileString(path.join(source, "marker.txt"), "ok");
+    const dir = yield* fs.makeTempDirectoryScoped();
+    const stale = path.join(dir, "stale.lock");
+    yield* fs.writeFileString(stale, "");
+    const old = new Date("2020-01-01T00:00:00.000Z");
+    NodeFS.utimesSync(stale, old, old);
+    expect(yield* withFileLock(stale, Effect.succeed("ok"), { timeoutMs: 1_000 })).toBe("ok");
 
-    const packageDir = path.join(repoRoot, "packages", "contracts");
-    yield* fs.makeDirectory(packageDir, { recursive: true });
-    yield* fs.writeFileString(path.join(packageDir, "marker.txt"), "pkg");
-    const mobileScope = path.join(repoRoot, "apps", "mobile", "node_modules", "@t3tools");
-    yield* fs.makeDirectory(mobileScope, { recursive: true });
-    NodeFS.symlinkSync(packageDir, path.join(mobileScope, "contracts"), "junction");
+    const fresh = path.join(dir, "fresh.lock");
+    yield* fs.writeFileString(fresh, "");
+    const blocked = yield* withFileLock(fresh, Effect.succeed("nope"), {
+      timeoutMs: 250,
+      pollMs: 40,
+    }).pipe(Effect.flip);
+    expect(blocked.message).toContain("Timed out");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
 
-    const storeDir = path.join(
-      repoRoot,
-      "node_modules",
-      ".pnpm",
-      "effect",
-      "node_modules",
-      "effect",
+it.live("does not let two waiters hold one stale lock", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* fs.makeTempDirectoryScoped();
+    const lock = path.join(dir, "lock");
+    yield* fs.writeFileString(
+      lock,
+      JSON.stringify({ pid: 2147483646, token: "stale", acquiredAt: "2020-01-01T00:00:00.000Z" }),
     );
-    yield* fs.makeDirectory(storeDir, { recursive: true });
-    NodeFS.symlinkSync(
-      storeDir,
-      path.join(repoRoot, "apps", "mobile", "node_modules", "effect"),
-      "junction",
+    let held = 0;
+    let maxHeld = 0;
+    const once = withFileLock(
+      lock,
+      Effect.promise(async () => {
+        held += 1;
+        maxHeld = Math.max(maxHeld, held);
+        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- Both waiters have to be inside the lock at once, which only a wall-clock overlap can show.
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        held -= 1;
+        return "ok";
+      }),
+      { timeoutMs: 3_000 },
     );
+    const both = yield* Effect.all([once, once], { concurrency: 2 });
+    expect(both).toEqual(["ok", "ok"]);
+    expect(maxHeld).toBe(1);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
 
-    yield* linkInstalledModules(repoRoot, worktreeDir);
-    const linked = yield* fs.readFileString(
-      path.join(worktreeDir, "scripts", "node_modules", "marker.txt"),
+it.live("returns when the child exits while a grandchild keeps the pipe open", () =>
+  Effect.promise(async () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pipe-"));
+    const pidFile = NodePath.join(dir, "grand.pid");
+    const script = NodePath.join(dir, "child.mjs");
+    NodeFS.writeFileSync(
+      script,
+      [
+        "import { spawn } from 'node:child_process';",
+        "import fs from 'node:fs';",
+        "process.stdout.write('{\"ok\":true}\\n');",
+        "const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'inherit', windowsHide: true });",
+        "fs.writeFileSync(process.argv[2], String(child.pid));",
+        "child.unref();",
+        "process.exit(0);",
+      ].join("\n"),
     );
-    expect(linked).toBe("ok");
-    expect(
-      NodeFS.lstatSync(path.join(worktreeDir, "apps", "mobile", "node_modules")).isSymbolicLink(),
-    ).toBe(false);
+    const result = await runLoggedCommand({
+      command: process.execPath,
+      args: [script, pidFile],
+      logPath: NodePath.join(dir, "stage.log"),
+      timeoutMs: 8_000,
+    });
+    expect(result.timedOut).toBe(false);
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain('{"ok":true}');
+    const grandPid = Number(NodeFS.readFileSync(pidFile, "utf8"));
+    if (HostProcess.Platform.defaultValue() === "win32") {
+      NodeChildProcess.spawnSync("taskkill", ["/PID", String(grandPid), "/T", "/F"], {
+        windowsHide: true,
+      });
+    } else {
+      try {
+        process.kill(grandPid, "SIGTERM");
+      } catch {
+        // The grandchild already exited.
+      }
+    }
+    NodeFS.rmSync(dir, { recursive: true, force: true });
+  }),
+);
 
-    const copiedPackage = path.join(
-      worktreeDir,
-      "apps",
-      "mobile",
-      "node_modules",
-      "@t3tools",
-      "contracts",
-    );
-    expect(NodeFS.readlinkSync(copiedPackage).toLowerCase()).toBe(
-      path.join(worktreeDir, "packages", "contracts").toLowerCase(),
-    );
-    expect(
-      NodeFS.readlinkSync(
-        path.join(worktreeDir, "apps", "mobile", "node_modules", "effect"),
-      ).toLowerCase(),
-    ).toBe(storeDir.toLowerCase());
-    expect(NodeFS.readlinkSync(path.join(mobileScope, "contracts")).toLowerCase()).toBe(
-      packageDir.toLowerCase(),
-    );
+it("swallows a closed-pipe error on the watcher console", () => {
+  const stream = NodeFS.createWriteStream(
+    NodePath.join(NodeOS.tmpdir(), `t3-pipe-${process.pid}.log`),
+  );
+  ignoreBrokenPipe(stream);
+  const closed = Object.assign(new Error("closed"), { code: "EPIPE" });
+  expect(() => stream.emit("error", closed)).not.toThrow();
+  stream.destroy();
+});
 
-    yield* linkInstalledModules(repoRoot, worktreeDir);
-    const again = yield* fs.readFileString(
-      path.join(worktreeDir, "scripts", "node_modules", "marker.txt"),
+it("junctions a shortened Android build directory back to android/build", () => {
+  const plugin = NodeFS.readFileSync(
+    NodePath.join(import.meta.dirname, "../apps/mobile/plugins/withT3PlusAndroidBuildPaths.cjs"),
+    "utf8",
+  );
+  expect(plugin).toContain("t3PlusBuildLink");
+  expect(plugin).toContain("mklink");
+  expect(plugin).toContain("rmdir");
+  expect(plugin).toContain("t3PlusInsideWorktree");
+  const { patchProjectBuildGradle } = NodeModule.createRequire(import.meta.url)(
+    "../apps/mobile/plugins/withT3PlusAndroidBuildPaths.cjs",
+  ) as {
+    patchProjectBuildGradle: (contents: string) => string;
+  };
+  const fresh = patchProjectBuildGradle('apply plugin: "expo-root-project"\n');
+  expect(fresh).toContain("rmdir");
+  expect(fresh).toContain("NOFOLLOW_LINKS");
+  expect(fresh).toContain("sourceSets");
+  expect(fresh).not.toContain("cppFlags");
+  expect(fresh.indexOf("layout.buildDirectory.set")).toBeGreaterThan(
+    fresh.indexOf("t3PlusInsideWorktree"),
+  );
+  expect(fresh).toContain("withCloseable");
+  expect(fresh).toContain("resolves outside the release worktree");
+  expect(fresh).toContain("android/src/main/jni/CMakeLists.txt");
+  expect(fresh).not.toContain("length() > 150");
+  expect(() =>
+    patchProjectBuildGradle(
+      "def t3PlusShortCxxDir = new File(t3PlusCxxRoot, String.format('%06x', sub.path.hashCode() & 0xffffff))\nsub.layout.buildDirectory.set(new File(t3PlusShortCxxDir, \"b\"))\n",
+    ),
+  ).toThrow(/subprojects/);
+  const oldest = patchProjectBuildGradle(
+    'subprojects { sub ->\n  def t3PlusShortCxxDir = new File(t3PlusCxxRoot, "x")\n  sub.layout.buildDirectory.set(t3PlusShortBuild)\n}\napply plugin: "expo-root-project"\n',
+  );
+  expect(oldest.indexOf("def t3PlusShortBuild")).toBeLessThan(
+    oldest.indexOf("t3PlusShortBuild.mkdirs()"),
+  );
+  expect(oldest).toContain("sourceSets");
+  expect(oldest).not.toContain("cppFlags");
+  const stale = patchProjectBuildGradle(
+    "subprojects { sub ->\n  def t3PlusShortCxxDir = new File(t3PlusCxxRoot, String.format('%06x', sub.path.hashCode() & 0xffffff))\n  def t3PlusBuildLink = new File(sub.projectDir, \"build\")\n  def t3PlusLinkReady = false\n  if (!t3PlusLinkReady) t3PlusBuildLink.deleteDir()\n  sub.layout.buildDirectory.set(t3PlusShortBuild)\n}\n",
+  );
+  expect(stale).toContain("rmdir");
+  expect(stale).not.toContain("t3PlusLinkReady");
+  const gradle = NodeFS.readFileSync(
+    NodePath.join(import.meta.dirname, "../apps/mobile/scripts/build-android-plus.ps1"),
+    "utf8",
+  );
+  expect(gradle).toContain("assert-android-worktree-deps.ts");
+  expect(gradle).toContain(".t3\\android-release\\tools\\ninja.exe");
+  expect(gradle).toContain("--no-daemon");
+  expect(gradle).toContain("-Pkotlin.compiler.execution.strategy=in-process");
+  expect(gradle).not.toContain("-Dkotlin.compiler.execution.strategy");
+  const drain = NodeFS.readFileSync(
+    NodePath.join(import.meta.dirname, "../scripts/drain-android-release-loop.ps1"),
+    "utf8",
+  );
+  expect(drain).toContain("Local\\T3Code-Android-Delivery-Drain");
+  expect(drain).toContain("taskkill.exe /PID $proc.Id /T /F");
+  const watcher = NodeFS.readFileSync(
+    NodePath.join(import.meta.dirname, "watch-personal-android-release.ts"),
+    "utf8",
+  );
+  expect(watcher).toContain("T3_ANDROID_ESCALATION_WEBHOOK_URL");
+  const release = NodeFS.readFileSync(
+    NodePath.join(import.meta.dirname, "run-personal-android-release.ts"),
+    "utf8",
+  );
+  expect(release).toContain('"--frozen-lockfile"');
+  expect(release).toContain('"@t3tools/mobile..."');
+  expect(release).toContain('"/d", "/s", "/c"');
+  expect(release).toContain('"--force", "--force"');
+  expect(release.indexOf("assertWorktreeNativeDeps(worktreeDir)")).toBeLessThan(
+    release.indexOf("Could not mark the build worktree ready"),
+  );
+  expect(release.indexOf("writeBuildOutcome(options.stateDir")).toBeLessThan(
+    release.lastIndexOf("Effect.ensuring"),
+  );
+  expect(drain).toContain("$stdoutTask.Wait(5000)");
+  expect(drain).toContain("90 * 60 * 1000");
+  expect(drain).toContain('`"$PSCommandPath`"');
+});
+
+it("quotes a drain relaunch whose path contains spaces", () => {
+  if (HostProcess.Platform.defaultValue() !== "win32") return;
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-space-"));
+  const dir = NodePath.join(root, "t3 drain space");
+  NodeFS.mkdirSync(dir);
+  const result = NodePath.join(dir, "result.txt");
+  const script = NodePath.join(dir, "probe.ps1");
+  NodeFS.writeFileSync(
+    script,
+    `param([switch]$Detached)\n[System.IO.File]::WriteAllText('${result.replaceAll("'", "''")}', "Detached=$Detached")\n`,
+    "utf8",
+  );
+  const launch = NodePath.join(dir, "launch.ps1");
+  NodeFS.writeFileSync(
+    launch,
+    `$relaunch = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "${script.replaceAll('"', '`"')}" -Detached'\nStart-Process -FilePath powershell.exe -WindowStyle Hidden -Wait -ArgumentList $relaunch | Out-Null\n`,
+    "utf8",
+  );
+  NodeChildProcess.spawnSync(
+    "powershell.exe",
+    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", launch],
+    { timeout: 20_000, windowsHide: true },
+  );
+  expect(NodeFS.readFileSync(result, "utf8")).toContain("Detached=True");
+  NodeFS.rmSync(root, { recursive: true, force: true });
+});
+
+it("restores an interrupted count and a recorded failure across a restart", async () => {
+  const saved = {
+    lastCompletedSha: SHA_1,
+    lastAttemptedSha: SHA_2,
+    lastExitCode: 1,
+    interruptedSha: SHA_2,
+    interruptedCount: 2,
+    activeBuildPid: 2147483646,
+    activeBuildSha: SHA_2,
+    activeBuildStartedAt: 1,
+  };
+  const options = watchRestartOptions(saved, { debounceMs: 0, buildOnStart: false });
+  expect(options.initialInterruptedCount).toBe(2);
+  expect(options.initialInterruptedSha).toBe(SHA_2);
+  expect(options.initialLastExitCode).toBe(1);
+  expect(options.initialExternalBuild?.pid).toBe(2147483646);
+  let started = 0;
+  const controller = new MainReleaseWatchController(
+    {
+      resolveMainSha: async () => SHA_2,
+      startBuild: () => {
+        started += 1;
+        return {
+          sha: SHA_2,
+          pid: 1,
+          done: new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
+            () => undefined,
+          ),
+          cancel: async () => undefined,
+        };
+      },
+      readBuildOutcome: () => 1,
+    },
+    options,
+  );
+  await controller.initialize(0);
+  expect(controller.getLastCompletedSha()).toBe(SHA_1);
+  expect((await controller.tick(1_000)).action).toBe("idle");
+  expect(started).toBe(0);
+  expect(controller.getLastAttemptedSha()).toBe(SHA_2);
+  expect(controller.stateSnapshot().lastExitCode).toBe(1);
+
+  const exhausted: WatcherEvent[] = [];
+  const counted = new MainReleaseWatchController(
+    {
+      resolveMainSha: async () => SHA_2,
+      startBuild: () => {
+        started += 1;
+        return {
+          sha: SHA_2,
+          pid: started,
+          done: Promise.resolve({ code: 1, signal: null }),
+          cancel: async () => undefined,
+        };
+      },
+      onEvent: (event) => exhausted.push(event),
+    },
+    watchRestartOptions(
+      { lastCompletedSha: SHA_1, interruptedSha: SHA_2, interruptedCount: 2 },
+      { debounceMs: 0, buildOnStart: false },
+    ),
+  );
+  await counted.initialize(0);
+  expect((await counted.tick(1_000)).action).toBe("started");
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(counted.stateSnapshot().retriesExhausted).toBe(true);
+  expect(counted.getLastAttemptedSha()).toBe(SHA_2);
+  expect(exhausted.some((event) => event.type === "retries_exhausted")).toBe(true);
+});
+
+it("does not mark the current SHA complete while its build is still saved", async () => {
+  const controller = new MainReleaseWatchController(
+    {
+      resolveMainSha: async () => SHA_2,
+      startBuild: () => {
+        throw new Error("should not start");
+      },
+      externalBuildMatch: () => "ours",
+    },
+    {
+      debounceMs: 0,
+      buildOnStart: false,
+      initialExternalBuild: { sha: SHA_2, pid: process.pid, startedAt: Date.parse("2099-01-01") },
+    },
+  );
+  await controller.initialize(0);
+  expect(controller.getLastCompletedSha()).toBeUndefined();
+  expect((await controller.tick(1_000)).action).toBe("running");
+});
+
+it("settles a finished build whose pid now belongs to someone else", async () => {
+  let started = 0;
+  let cancelled = 0;
+  const controller = new MainReleaseWatchController(
+    {
+      resolveMainSha: async () => SHA_2,
+      startBuild: () => {
+        started += 1;
+        return {
+          sha: SHA_2,
+          pid: 3,
+          done: new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
+            () => undefined,
+          ),
+          cancel: async () => undefined,
+        };
+      },
+      readBuildOutcome: () => 0,
+      externalBuildMatch: () => "other",
+      cancelExternal: async () => {
+        cancelled += 1;
+      },
+    },
+    {
+      debounceMs: 0,
+      initialCompletedSha: SHA_1,
+      initialExternalBuild: { sha: SHA_2, pid: process.pid },
+    },
+  );
+  await controller.initialize(0);
+  expect((await controller.tick(1_000)).action).toBe("idle");
+  expect(started).toBe(0);
+  expect(cancelled).toBe(0);
+  expect(controller.getLastCompletedSha()).toBe(SHA_2);
+});
+
+it.live("returns a spawn error without waiting for the stage timeout", () =>
+  Effect.promise(async () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-enoent-"));
+    const result = await runLoggedCommand({
+      command: NodePath.join(dir, "missing-command.exe"),
+      args: [],
+      logPath: NodePath.join(dir, "stage.log"),
+      timeoutMs: 30_000,
+    });
+    expect(result.timedOut).toBe(false);
+    expect(result.code).toBe(1);
+    NodeFS.rmSync(dir, { recursive: true, force: true });
+  }),
+);
+
+it("captures launcher stdout and stderr from a real child", () => {
+  if (HostProcess.Platform.defaultValue() !== "win32") return;
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-launcher-"));
+  const script = NodePath.join(import.meta.dirname, "start-android-release-watcher.ps1");
+  const ran = NodeChildProcess.spawnSync(
+    "powershell.exe",
+    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-ProbeLogDir", dir],
+    { timeout: 20_000, windowsHide: true },
+  );
+  const log = NodeFS.readFileSync(NodePath.join(dir, "watcher.err.log"), "utf8");
+  expect(ran.status).toBe(0);
+  for (let i = 0; i < 5; i += 1) {
+    expect(log).toContain(`err-${i}`);
+    expect(log).toContain(`out-${i}`);
+  }
+  NodeFS.rmSync(dir, { recursive: true, force: true });
+});
+
+it("lets only one process hold a reclaimed lock", async () => {
+  const root = NodePath.resolve(import.meta.dirname, "..");
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-lock-race-"));
+  const lock = NodePath.join(dir, "lock");
+  const log = NodePath.join(dir, "holders.log");
+  const child = NodePath.join(dir, "holder.mts");
+  NodeFS.writeFileSync(
+    lock,
+    JSON.stringify({ pid: 2147483646, token: "stale", acquiredAt: "2020-01-01T00:00:00.000Z" }),
+  );
+  NodeFS.writeFileSync(
+    child,
+    [
+      'import * as NodeFS from "node:fs";',
+      `import { runWithFileLock } from ${JSON.stringify(NodeURL.pathToFileURL(NodePath.join(root, "scripts", "lib", "android-version-allocator.ts")).href)};`,
+      "const lockPath = process.argv[2];",
+      "const logPath = process.argv[3];",
+      "await runWithFileLock(lockPath, async () => {",
+      '  NodeFS.appendFileSync(logPath, "enter\\n");',
+      "  await new Promise((resolve) => setTimeout(resolve, 40));",
+      '  const text = NodeFS.readFileSync(logPath, "utf8");',
+      "  const open = (text.match(/enter/g) ?? []).length - (text.match(/leave/g) ?? []).length;",
+      '  if (open !== 1) NodeFS.appendFileSync(logPath, "overlap\\n");',
+      '  NodeFS.appendFileSync(logPath, "leave\\n");',
+      '  return "ok";',
+      "});",
+    ].join("\n"),
+  );
+  const stderr: string[] = [];
+  try {
+    const children = Array.from({ length: 8 }, () =>
+      NodeChildProcess.spawn(process.execPath, ["--experimental-strip-types", child, lock, log], {
+        cwd: root,
+        windowsHide: true,
+      }),
     );
-    expect(again).toBe("ok");
+    const codes = await Promise.all(
+      children.map(
+        (proc) =>
+          new Promise<number | null>((resolve) => {
+            proc.stderr?.on("data", (chunk: Buffer) => {
+              stderr.push(chunk.toString("utf8"));
+            });
+            proc.on("exit", (code) => resolve(code));
+          }),
+      ),
+    );
+    const text = NodeFS.existsSync(log) ? NodeFS.readFileSync(log, "utf8") : "";
+    expect(codes, stderr.join("").slice(-2_000)).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(text).not.toContain("overlap");
+    expect(text.match(/leave/g)?.length).toBe(8);
+  } finally {
+    NodeFS.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("does not seed lastCompleted while a SHA is already in progress", async () => {
+  const controller = new MainReleaseWatchController(
+    {
+      resolveMainSha: async () => SHA_2,
+      startBuild: () => {
+        throw new Error("should not start");
+      },
+    },
+    {
+      debounceMs: 0,
+      buildOnStart: false,
+      initialAttemptedSha: SHA_2,
+      initialLastExitCode: 1,
+    },
+  );
+  await controller.initialize(0);
+  expect(controller.getLastCompletedSha()).toBeUndefined();
+});
+
+it("stops waiting on an unidentified build after the build budget", async () => {
+  const events: WatcherEvent[] = [];
+  const startedAt = Date.parse("2099-01-01T00:00:00.000Z");
+  const controller = new MainReleaseWatchController(
+    {
+      resolveMainSha: async () => SHA_2,
+      startBuild: () => ({
+        sha: SHA_2,
+        pid: 4,
+        done: new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(() => undefined),
+        cancel: async () => undefined,
+      }),
+      externalBuildMatch: () => "unknown",
+      onEvent: (event) => events.push(event),
+    },
+    {
+      debounceMs: 0,
+      initialCompletedSha: SHA_1,
+      initialExternalBuild: { sha: SHA_2, pid: process.pid, startedAt },
+    },
+  );
+  await controller.initialize(0);
+  expect((await controller.tick(startedAt + 1_000)).action).toBe("running");
+  expect(events.some((event) => event.type === "external_build_unknown")).toBe(true);
+  const later = await controller.tick(startedAt + MAX_EXTERNAL_BUILD_MS);
+  expect(later.action).not.toBe("running");
+});
+
+it("treats a recorded success as finished even when the process also got a signal", async () => {
+  let resolveDone: (result: { code: number | null; signal: NodeJS.Signals | null }) => void = () =>
+    undefined;
+  const controller = new MainReleaseWatchController(
+    {
+      resolveMainSha: async () => SHA_2,
+      startBuild: () => ({
+        sha: SHA_2,
+        pid: 1,
+        done: new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
+          resolveDone = resolve;
+        }),
+        cancel: async () => undefined,
+      }),
+      readBuildOutcome: () => 0,
+    },
+    { debounceMs: 0, initialCompletedSha: SHA_1 },
+  );
+  await controller.initialize(0);
+  expect((await controller.tick(1_000)).action).toBe("started");
+  resolveDone({ code: 0, signal: "SIGTERM" });
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(controller.getLastCompletedSha()).toBe(SHA_2);
+  expect(controller.getInterruptedSha()).toBeUndefined();
+});
+
+it("reads --state-dir=path as well as the split flag", () => {
+  expect(stateDirFromArgs(["node", "watch", "--state-dir=C:/t3/state"])).toBe("C:/t3/state");
+  expect(stateDirFromArgs(["node", "watch", "--state-dir", "C:/t3/other"])).toBe("C:/t3/other");
+});
+
+it("prunes only sha-named release worktrees and logs each removal", () => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-prune-"));
+  try {
+    const repo = NodePath.join(root, "repo");
+    const trees = NodePath.join(root, "trees");
+    const keep = NodePath.join(trees, "0123456789");
+    const stale = NodePath.join(trees, "abcdef0123");
+    const notes = NodePath.join(trees, "notes");
+    const bare = NodePath.join(trees, "1111111111");
+    const ownedOnly = NodePath.join(trees, "fedcba9876");
+    for (const dir of [repo, keep, stale, notes, bare, ownedOnly]) {
+      NodeFS.mkdirSync(dir, { recursive: true });
+    }
+    NodeFS.writeFileSync(NodePath.join(keep, ".git"), "gitdir: keep\n");
+    NodeFS.writeFileSync(NodePath.join(stale, ".git"), "gitdir: stale\n");
+    NodeFS.writeFileSync(NodePath.join(stale, ".t3-release-worktree"), `${SHA_2}\n`);
+    NodeFS.writeFileSync(NodePath.join(ownedOnly, ".t3-release-owned"), `${SHA_1}\n`);
+    NodeFS.writeFileSync(NodePath.join(notes, "keep.txt"), "notes");
+    NodeFS.writeFileSync(NodePath.join(bare, "readme.txt"), "not ours");
+    const log = NodePath.join(root, "prune.log");
+    pruneOtherReleaseWorktrees(repo, trees, keep, log);
+    expect(NodeFS.existsSync(keep)).toBe(true);
+    expect(NodeFS.existsSync(notes)).toBe(true);
+    expect(NodeFS.existsSync(bare)).toBe(true);
+    expect(NodeFS.existsSync(stale)).toBe(false);
+    expect(NodeFS.existsSync(ownedOnly)).toBe(false);
+    expect(NodeFS.readFileSync(log, "utf8")).toContain("abcdef0123");
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("removes a worktree junction without deleting its target", () => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-wt-rm-"));
+  const target = NodePath.join(root, "store");
+  const tree = NodePath.join(root, "tree");
+  NodeFS.mkdirSync(target);
+  NodeFS.writeFileSync(NodePath.join(target, "keep.txt"), "x");
+  NodeFS.mkdirSync(tree);
+  NodeFS.symlinkSync(target, NodePath.join(tree, "link"), "junction");
+  removeReleaseWorktree(root, tree);
+  expect(NodeFS.readFileSync(NodePath.join(target, "keep.txt"), "utf8")).toBe("x");
+  expect(NodeFS.existsSync(tree)).toBe(false);
+  NodeFS.rmSync(root, { recursive: true, force: true });
+});
+
+it.live("spawns corepack --version through the resolved command", () =>
+  Effect.promise(async () => {
+    const spawn = corepackCommand(HostProcess.Platform.defaultValue(), ["--version"]);
+    const logPath = NodePath.join(NodeOS.tmpdir(), `t3-corepack-${process.pid}.log`);
+    const result = await runLoggedCommand({
+      command: spawn.command,
+      args: [...spawn.args],
+      logPath,
+      timeoutMs: 30_000,
+      env: { CI: "true", COREPACK_ENABLE_DOWNLOAD_PROMPT: "0" },
+    });
+    expect(result.code).toBe(0);
+    expect(result.timedOut).toBe(false);
+  }),
+);
+
+it.live("skips a second delivery drain while the first is still pushing", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const stateDir = yield* fs.makeTempDirectoryScoped();
+    yield* enqueueDeliveryItem(stateDir, {
+      jobId: `${SHA_1}:plus`,
+      sourceSha: SHA_1,
+      variant: "plus",
+      package: "com.t3tools.t3code",
+      kind: "apk",
+      artifactPath: "C:/artifacts/plus.apk",
+      artifactSha256: ARTIFACT_SHA,
+      runtimeVersion: "rt-1",
+      updateCertificate: CERT_FP,
+      versionCode: 24,
+    });
+    const pushing = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    let pushes = 0;
+    const bridge: AndroidBridgeClient = {
+      listDevices: Effect.succeed([
+        { clientId: "fold8-client", deviceName: "Fold 8", appVariant: "plus" },
+      ]),
+      pushFile: () =>
+        Effect.gen(function* () {
+          pushes += 1;
+          yield* Deferred.succeed(pushing, undefined);
+          yield* Deferred.await(release);
+          return { ok: true };
+        }),
+      act: () => Effect.succeed({ ok: true }),
+    };
+    const fiber = yield* drainDeliveryQueue({ stateDir, bridge }).pipe(Effect.forkScoped);
+    yield* Deferred.await(pushing);
+    const second = yield* drainDeliveryQueue({ stateDir, bridge });
+    expect(pushes).toBe(1);
+    expect(second.delivered).toEqual([]);
+    expect(second.remaining).toBe(1);
+    yield* Deferred.succeed(release, undefined);
+    const finished = yield* Fiber.join(fiber);
+    expect(finished.delivered).toEqual([`${SHA_1}:plus`]);
+    expect(pushes).toBe(1);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

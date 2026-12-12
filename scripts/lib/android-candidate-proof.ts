@@ -1,5 +1,6 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- X.509 certificate SHA-256 fingerprinting requires node:crypto.
 import * as NodeCrypto from "node:crypto";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -86,6 +87,7 @@ export const resolveAndroidRuntimeVersion = Effect.fn("resolveAndroidRuntimeVers
       ),
     )
     .pipe(
+      Effect.timeout(Duration.minutes(2)),
       Effect.mapError(
         (error) =>
           new CandidateMeasurementError({

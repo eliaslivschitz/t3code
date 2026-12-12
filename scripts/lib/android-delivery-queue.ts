@@ -1,5 +1,6 @@
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Config from "effect/Config";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -157,6 +158,7 @@ export const callAcpMcpTool = Effect.fn("callAcpMcpTool")(function* (
       }),
     )
     .pipe(
+      Effect.timeout(toolName === "android_push_file" ? Duration.minutes(13) : Duration.minutes(2)),
       Effect.mapError(
         (error) =>
           new DeliveryQueueError({
@@ -247,7 +249,9 @@ const writeQueueFile = Effect.fn("writeQueueFile")(function* (
   const stamp = yield* Clock.currentTimeMillis;
   const tempPath = `${queuePath}.${process.pid}.${stamp}.tmp`;
   yield* fs.writeFileString(tempPath, `${encoded}\n`);
-  yield* fs.rename(tempPath, queuePath);
+  yield* fs
+    .rename(tempPath, queuePath)
+    .pipe(Effect.tapError(() => fs.remove(tempPath).pipe(Effect.ignore)));
 });
 
 export const enqueueDeliveryItem = Effect.fn("enqueueDeliveryItem")(function* (
@@ -361,12 +365,18 @@ export const drainDeliveryQueue = Effect.fn("drainDeliveryQueue")(function* (opt
   yield* fs.makeDirectory(options.stateDir, { recursive: true });
   const queuePath = path.join(options.stateDir, "delivery-queue.json");
   const lockPath = path.join(options.stateDir, "delivery-queue.lock");
+  const drainLockPath = path.join(options.stateDir, "delivery-drain.lock");
 
   return yield* withFileLock(
-    lockPath,
+    drainLockPath,
     Effect.gen(function* () {
-      const queue = yield* readQueueFile(queuePath);
-      const pending = queue.items.filter((item) => item.state === "queued");
+      const snapshot = yield* withFileLock(
+        lockPath,
+        Effect.gen(function* () {
+          return (yield* readQueueFile(queuePath)).items;
+        }),
+      );
+      const pending = snapshot.filter((item) => item.state === "queued");
       if (pending.length === 0) {
         return { deviceConnected: false, delivered: [] as Array<string>, remaining: 0 };
       }
@@ -396,17 +406,10 @@ export const drainDeliveryQueue = Effect.fn("drainDeliveryQueue")(function* (opt
       const mailboxOnly = liveTarget === undefined;
       const delivered: Array<string> = [];
       const queuedOnMailbox: Array<string> = [];
-      const updatedItems: Array<DeliveryItem> = [];
-      for (const item of queue.items) {
-        if (item.state !== "queued") {
-          updatedItems.push(item);
-          continue;
-        }
+      const updates = new Map<string, DeliveryItem>();
+      for (const item of pending) {
         // Two-step Lite APK delivery needs a live WebSocket for phonePath + installApk; leave queued while offline.
-        if (mailboxOnly && !isMailboxEligibleItem(item)) {
-          updatedItems.push(item);
-          continue;
-        }
+        if (mailboxOnly && !isMailboxEligibleItem(item)) continue;
         const outcome = yield* pushSingleItem(options.bridge, target.clientId, item).pipe(
           Effect.map((result) => ({ ok: true as const, result })),
           Effect.catch((error) =>
@@ -424,7 +427,7 @@ export const drainDeliveryQueue = Effect.fn("drainDeliveryQueue")(function* (opt
               outcome.result.status === "queued_on_mailbox"
                 ? outcome.result.mailboxJobId
                 : undefined;
-            updatedItems.push({
+            updates.set(item.jobId, {
               ...item,
               state: "queued_on_mailbox",
               attempts: item.attempts + 1,
@@ -435,7 +438,7 @@ export const drainDeliveryQueue = Effect.fn("drainDeliveryQueue")(function* (opt
             });
           } else {
             delivered.push(item.jobId);
-            updatedItems.push({
+            updates.set(item.jobId, {
               ...item,
               state: "delivered",
               attempts: item.attempts + 1,
@@ -445,24 +448,62 @@ export const drainDeliveryQueue = Effect.fn("drainDeliveryQueue")(function* (opt
             });
           }
         } else {
-          updatedItems.push({
+          updates.set(item.jobId, {
             ...item,
             attempts: item.attempts + 1,
             lastError: outcome.error,
           });
         }
       }
-      yield* writeQueueFile(queuePath, { version: 1, items: updatedItems });
-      const remaining = updatedItems.filter((item) => item.state === "queued").length;
-      const deviceConnected =
-        !mailboxOnly && (delivered.length > 0 || queuedOnMailbox.length === 0);
-      return {
-        deviceConnected,
-        clientId: target.clientId,
-        delivered,
-        ...(queuedOnMailbox.length > 0 ? { queuedOnMailbox } : {}),
-        remaining,
-      };
+
+      return yield* withFileLock(
+        lockPath,
+        Effect.gen(function* () {
+          const queue = yield* readQueueFile(queuePath);
+          const items = queue.items.map((item) => {
+            const next = updates.get(item.jobId);
+            if (!next || item.state !== "queued" || item.artifactSha256 !== next.artifactSha256) {
+              return item;
+            }
+            return next;
+          });
+          yield* writeQueueFile(queuePath, { version: 1, items });
+          const mergedDelivered = items
+            .filter((item) => delivered.includes(item.jobId) && item.state === "delivered")
+            .map((item) => item.jobId);
+          const mergedMailbox = items
+            .filter(
+              (item) => queuedOnMailbox.includes(item.jobId) && item.state === "queued_on_mailbox",
+            )
+            .map((item) => item.jobId);
+          const remaining = items.filter((item) => item.state === "queued").length;
+          const deviceConnected =
+            !mailboxOnly && (mergedDelivered.length > 0 || mergedMailbox.length === 0);
+          return {
+            deviceConnected,
+            clientId: target.clientId,
+            delivered: mergedDelivered,
+            ...(mergedMailbox.length > 0 ? { queuedOnMailbox: mergedMailbox } : {}),
+            remaining,
+          };
+        }),
+      );
+    }),
+    { timeoutMs: 0 },
+  ).pipe(
+    Effect.catchTags({
+      VersionAllocationError: () =>
+        Effect.gen(function* () {
+          const queued = yield* readQueueFile(queuePath).pipe(
+            Effect.map((queue) => queue.items.filter((item) => item.state === "queued").length),
+            Effect.orElseSucceed(() => 0),
+          );
+          return {
+            deviceConnected: false,
+            delivered: [] as Array<string>,
+            remaining: queued,
+          };
+        }),
     }),
   );
 });
@@ -530,7 +571,9 @@ export const confirmDeliveryState = Effect.fn("confirmDeliveryState")(function* 
       const stamp = yield* Clock.currentTimeMillis;
       const tempReceipts = `${receiptsPath}.${process.pid}.${stamp}.tmp`;
       yield* fs.writeFileString(tempReceipts, `${encodedReceipts}\n`);
-      yield* fs.rename(tempReceipts, receiptsPath);
+      yield* fs
+        .rename(tempReceipts, receiptsPath)
+        .pipe(Effect.tapError(() => fs.remove(tempReceipts).pipe(Effect.ignore)));
 
       return { item: updated, receiptsPath };
     }),
