@@ -8,6 +8,7 @@ import * as NodePath from "node:path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -16,10 +17,11 @@ import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
 
 import {
+  attemptOutcomeIsFinalizing,
   hasFailureRecordSince,
-  killProcessTree,
+  confirmProcessStop,
   MainReleaseWatchController,
-  readBuildOutcome,
+  readAttemptOutcome,
   readWatcherState,
   rotateLegacyUtf16Log,
   writeWatcherState,
@@ -104,8 +106,22 @@ function appendWatcherLog(filePath: string, line: string): void {
   }
 }
 
+const processCommandLineCache = new Map<
+  number,
+  { readonly value: string | undefined; readonly at: number }
+>();
+let processCommandLineCacheTtlMs = 3_000;
+
+function setProcessCommandLineCacheTtl(pollMs: number): void {
+  processCommandLineCacheTtlMs = Math.max(pollMs, 1);
+}
+
 function readProcessCommandLine(pid: number): string | undefined {
   if (!Number.isInteger(pid) || pid <= 0) return undefined;
+  const now = DateTime.toEpochMillis(DateTime.nowUnsafe());
+  const cached = processCommandLineCache.get(pid);
+  if (cached !== undefined && now - cached.at < processCommandLineCacheTtlMs) return cached.value;
+  let value: string | undefined;
   try {
     if (HostProcess.Platform.defaultValue() === "win32") {
       const output = NodeChildProcess.execFileSync(
@@ -116,15 +132,24 @@ function readProcessCommandLine(pid: number): string | undefined {
           "-Command",
           `(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CommandLine`,
         ],
-        { encoding: "utf8", timeout: 8_000, windowsHide: true },
+        {
+          encoding: "utf8",
+          timeout: 8_000,
+          windowsHide: true,
+          stdio: ["ignore", "pipe", "ignore"],
+        },
       );
       const text = output.trim();
-      return text.length > 0 ? text : undefined;
+      value = text.length > 0 ? text : undefined;
+    } else {
+      const text = NodeFS.readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ").trim();
+      value = text.length > 0 ? text : undefined;
     }
-    return NodeFS.readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ").trim();
   } catch {
-    return undefined;
+    value = undefined;
   }
+  processCommandLineCache.set(pid, { value, at: now });
+  return value;
 }
 
 function externalBuildMatch(pid: number, sha: string): ExternalBuildMatch {
@@ -171,6 +196,7 @@ const command = Command.make(
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       yield* fs.makeDirectory(stateDir, { recursive: true });
+      setProcessCommandLineCacheTtl(pollMs);
       const resolvedRepo = Option.getOrElse(repoRoot, () => process.cwd());
       const lockPath = path.join(stateDir, "watcher.lock");
       const watcherLogPath = path.join(stateDir, "watcher.log");
@@ -189,15 +215,33 @@ const command = Command.make(
 
           const logEvent = (event: WatcherEvent) => {
             appendWatcherLog(watcherLogPath, `${encodeJsonSync(event)}\n`);
-            if (event.type !== "retries_exhausted") return;
+            if (
+              event.type !== "retries_exhausted" &&
+              event.type !== "lock_busy_repeated" &&
+              event.type !== "worktree_busy_repeated"
+            ) {
+              return;
+            }
+            const advisory =
+              event.type === "lock_busy_repeated" || event.type === "worktree_busy_repeated";
+            const worktreeBusy = event.type === "worktree_busy_repeated";
             void Effect.runPromise(
               escalateReleaseFailure({
                 stateDir,
+                ...(advisory ? { terminal: false } : {}),
+                ...(event.attemptId !== undefined ? { attemptId: event.attemptId } : {}),
                 payload: {
                   sourceSha: event.sha,
-                  stage: "watch",
-                  message:
-                    "The release was interrupted three times and will not be retried until main changes.",
+                  stage: worktreeBusy
+                    ? "worktree"
+                    : event.type === "lock_busy_repeated"
+                      ? "lock-busy"
+                      : "watch",
+                  message: worktreeBusy
+                    ? `${event.message} The watcher will keep trying until that path is free or main moves.`
+                    : event.type === "lock_busy_repeated"
+                      ? "The release lock stayed busy across three skips. The watcher will keep trying."
+                      : "The release was interrupted three times and will not be retried until main changes.",
                 },
                 threadId:
                   process.env.T3_ANDROID_ESCALATION_THREAD_ID?.trim() ||
@@ -222,16 +266,20 @@ const command = Command.make(
                   extraArgs,
                 }),
               onEvent: logEvent,
-              readBuildOutcome: (sha, pid) => readBuildOutcome(stateDir, sha, pid),
-              failureRecordSince: (sha, since) => hasFailureRecordSince(stateDir, sha, since),
-              recordBuildOutcome: (sha, pid, code) => writeBuildOutcome(stateDir, sha, pid, code),
+              readAttemptOutcome: (sha, pid, attempt) =>
+                readAttemptOutcome(stateDir, sha, pid, attempt),
+              attemptIsFinalizing: (sha, pid) => attemptOutcomeIsFinalizing(stateDir, sha, pid),
+              failureRecordSince: (sha, since, attempt) =>
+                hasFailureRecordSince(stateDir, sha, since, attempt),
+              recordBuildOutcome: (sha, pid, code, attempt) =>
+                writeBuildOutcome(stateDir, sha, pid, code, attempt?.startedAt, attempt?.attemptId),
               externalBuildMatch,
-              cancelExternal: async (pid, sha) => {
-                if (externalBuildMatch(pid, sha) !== "ours") return;
-                await killProcessTree(pid);
+              cancelExternal: (pid, sha) => {
+                if (externalBuildMatch(pid, sha) !== "ours") return Promise.resolve(false);
+                return confirmProcessStop(pid);
               },
             },
-            restart,
+            { ...restart, dryRun },
           );
 
           const statusLine = yield* encodeJson({

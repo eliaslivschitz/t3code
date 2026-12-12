@@ -23,3 +23,37 @@ For each release, record source SHA, app/package, Android version code, signing 
 Verify what each release changed and investigate any reported regression.
 
 Consolidation baseline checklist (2026-12-04, pending owner confirmation): full-height WhatsApp conversations, return to the bottom dock, Gemini Live, and update support.
+
+## Watcher rollout
+
+Stop, then merge, then start. The merge commit is the next build, so do not restart the watcher in the same step as the merge.
+
+Stop only while it is idle. `watcher-state.json` has no `activeBuildPid`, no `run-personal-android-release` process is running, and `run.lock` is absent. Read the pid from `watcher.lock`, confirm its command line is `watch-personal-android-release`, then kill that pid.
+
+The launcher that actually runs is the Startup-folder `T3Code-Android-Release-Watcher.vbs`. It is hidden and detached, and it runs `~/.t3/android-release/start-watcher-at-logon.ps1`. Start it with `wscript.exe` on that `.vbs`. A foreground `scripts/start-android-release-watcher.ps1` is not that launcher.
+
+The delivery drain loop is a separate process. It keeps running across a watcher restart, and that is safe.
+
+Merge into local `main`. The version floors in `scripts/lib/android-version-allocator.ts` are an uncommitted local edit, so stash only that file around the merge and put it back:
+
+```powershell
+git stash push -m "android version floors" -- scripts/lib/android-version-allocator.ts
+git merge --no-edit <branch tip>
+git stash pop
+```
+
+If the merge stops, run `git merge --abort` and then `git stash pop`.
+
+`-BuildOnStart` does not override a parked SHA. Clear the parked state first (`lastAttemptedSha`, and `lastCompletedSha` when it was parked there by mistake), then start.
+
+A protocol-2 dry-run record (`skipped`, `exitCode: 1`) is written only when the runner runs with `--dry-run`. A `lock-busy` outcome has no `exitCode`. Recover a parked SHA while the watcher is stopped: clear that SHA from `lastAttemptedSha`, and from `lastCompletedSha` when it was parked there by mistake, then start. Do not delete `C:\t3rel` worktrees by hand.
+
+`git worktree add`, `remove`, and `prune` hold `run.lock` until git exits. If one is still running after 300s, the stage log and one advisory alert say `git worktree <op> still running after Ns, pid X; holding run.lock`. Leave that process alone. The checkout continues when git exits. The path is reused only after git has exited, the directory is gone, and git no longer lists it.
+
+`Release worktree <path> is still in use` means the directory is still there after git has exited. The watcher retries that SHA after 1 minute, then 5, then 15, and then every 15 minutes until the path is free or main moves. The third refusal alerts once. The alert names the path, and the holder pid when the refusal names one. Do not delete `C:\t3rel` worktrees by hand.
+
+Optional preflight, before starting the watcher. It runs a full checkout and install under `run.lock`, which takes minutes:
+
+```powershell
+node scripts/run-personal-android-release.ts --dry-run --no-escalate
+```

@@ -68,12 +68,16 @@ export function lockStampPredatesBoot(acquiredAtIso: string | undefined): boolea
 }
 
 const PROCESS_START_TTL_MS = 2_000;
-const processStartCache = new Map<number, { readonly at: number; readonly value: number }>();
+const processStartCache = new Map<number, { readonly at: number; readonly value: number | null }>();
 
 function processStartMs(pid: number): number | null {
   const now = Date.now();
   const cached = processStartCache.get(pid);
   if (cached !== undefined && now - cached.at < PROCESS_START_TTL_MS) return cached.value;
+  if (!isProcessAlive(pid)) {
+    processStartCache.set(pid, { at: now, value: null });
+    return null;
+  }
   let start: number | null = null;
   if (HostProcess.Platform.defaultValue() === "win32") {
     try {
@@ -85,16 +89,21 @@ function processStartMs(pid: number): number | null {
           "-Command",
           `[DateTimeOffset](Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CreationDate.ToUniversalTime() | ForEach-Object { $_.ToUnixTimeMilliseconds() }`,
         ],
-        { encoding: "utf8", timeout: 8_000, windowsHide: true },
+        {
+          encoding: "utf8",
+          timeout: 8_000,
+          windowsHide: true,
+          // A CIM notice on stderr is not a failed lookup. A dead pid is handled above.
+          stdio: ["ignore", "pipe", "ignore"],
+        },
       );
-      const parsed = Number(output.trim());
+      const parsed = Number(String(output).trim());
       // Number("") is 0. A missing CreationDate must not count as a real start time.
       start = Number.isFinite(parsed) && parsed > 0 ? parsed : null;
     } catch {
       start = null;
     }
   }
-  if (start === null) return null;
   processStartCache.set(pid, { at: now, value: start });
   return start;
 }
