@@ -320,8 +320,8 @@ const override = Effect.fn("checkChanged.override")(function* (
   return value;
 });
 
-// The Nitro client stays installed, but the fork does not check it. It is also not a
-// workspace package here, so a file under it would have no owner and run everything.
+// The Nitro client stays installed but the fork does not check it, so files under it are dropped
+// here; the package itself is filtered out of the checked workspace below.
 export const withoutUncheckedApps = (files: ReadonlyArray<string>) =>
   files.filter((file) => !file.startsWith("apps/mobile-nitro/"));
 
