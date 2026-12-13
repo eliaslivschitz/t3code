@@ -1093,9 +1093,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const isLongResume = (signal: ConnectedLeaseSignal) =>
     signal._tag === "Wakeup" && signal.reason === "application-active-long";
 
+  // A held return (background sync kept timers running) also confirms the socket on its probe's
+  // answer; without that, thread lists stay "syncing" after the app opens from the sync
+  // notification.
   const isMobileResume = (signal: ConnectedLeaseSignal) =>
     signal._tag === "Wakeup" &&
-    (signal.reason === "application-active-probe" || signal.reason === "application-active-long");
+    (signal.reason === "application-active-probe" ||
+      signal.reason === "application-active-long" ||
+      signal.reason === "application-active-held");
 
   const answersQuickly = (routeKind: ConnectionRouteKind | undefined) =>
     routeKind === "loopback" || routeKind === "lan";

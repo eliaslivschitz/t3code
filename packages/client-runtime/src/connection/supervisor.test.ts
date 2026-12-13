@@ -900,6 +900,25 @@ describe("EnvironmentSupervisor", () => {
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
+  it.effect("confirms a live mobile session after a held background return", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ probe: () => Effect.void });
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      yield* harness.wake("application-active-held");
+      yield* TestClock.adjust("5 seconds");
+
+      // Thread lists stay "syncing" until a resume is confirmed, so held returns count too.
+      expect(yield* SubscriptionRef.get(supervisor.state)).toMatchObject({
+        phase: "connected",
+        confirmedResumes: 1,
+      });
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
   const makeSilentSocketHarness = (options?: {
     readonly probe?: (attempt: number) => Effect.Effect<void, ConnectionAttemptError>;
     readonly checkHost?: (check: number) => ConnectionDriver.RouteCheck;
