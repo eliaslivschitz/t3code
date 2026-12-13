@@ -16,6 +16,7 @@ import {
   runSteps,
   type InputCategoryDigests,
   type Step,
+  withoutUncheckedApps,
 } from "./check-changed.ts";
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 
@@ -81,6 +82,19 @@ describe("check:changed", () => {
         assert.strictEqual(maxSerial, 1);
       }),
   );
+
+  it("ignores the unchecked Nitro client so it never runs everything", () => {
+    const packages = readWorkspace().filter((pkg) => !pkg.dir.startsWith("apps/mobile-nitro"));
+    const nitro = ["apps/mobile-nitro/src/index.ts", "apps/mobile-nitro/package.json"];
+    assert.deepStrictEqual(withoutUncheckedApps(nitro), []);
+    // Unfiltered, a file nobody owns runs everything.
+    assert.isTrue(decide(nitro, packages, false).outputs.build);
+    const mixed = withoutUncheckedApps([...nitro, "apps/web/src/components/chat/ChatView.tsx"]);
+    assert.deepStrictEqual(mixed, ["apps/web/src/components/chat/ChatView.tsx"]);
+    const { affected } = decide(mixed, packages, false);
+    assert.isTrue(affected.includes("@t3tools/web"));
+    assert.isFalse(affected.includes("@t3tools/mobile"));
+  });
 
   it("opens the built desktop app only for startup, settlement, and sidebar changes", () => {
     const packages = readWorkspace();

@@ -321,6 +321,11 @@ const override = Effect.fn("checkChanged.override")(function* (
 });
 
 // Tests that read a doc; a changed doc has no test beside it to select them.
+// The Nitro client stays installed, but the fork does not check it. It is also not a
+// workspace package here, so a file under it would have no owner and run everything.
+export const withoutUncheckedApps = (files: ReadonlyArray<string>) =>
+  files.filter((file) => !file.startsWith("apps/mobile-nitro/"));
+
 export const docReaderTests = (files: ReadonlyArray<string>) =>
   files.includes("docs/user/t3-connect-troubleshooting.md")
     ? ["apps/server/src/cloud/ConnectReachability.test.ts"]
@@ -362,7 +367,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const changedFiles = lines("diff", "--name-only", "--no-renames", base, "--");
   const untrackedFiles = lines("ls-files", "--others", "--exclude-standard");
   const listChangedFiles = Effect.gen(function* () {
-    return [...new Set([...(yield* changedFiles), ...(yield* untrackedFiles)])].sort();
+    return withoutUncheckedApps([
+      ...new Set([...(yield* changedFiles), ...(yield* untrackedFiles)]),
+    ]).sort();
   });
   let files = yield* listChangedFiles;
 
@@ -495,7 +502,6 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
 
   const present = yield* Effect.filter(files, (file) => fs.exists(inRoot(file)));
   const code = present.filter((file) => CODE.test(file));
-  // The Nitro client stays installed, but the fork does not check it.
   const packages = readWorkspace().filter((pkg) => !pkg.dir.startsWith("apps/mobile-nitro"));
   const { affected, outputs } = decide(files, packages, false);
 
