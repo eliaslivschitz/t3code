@@ -72,6 +72,8 @@ const repository = Effect.gen(function* () {
       updatedAt: at,
     },
   });
+  const tipOf = (branch: string) =>
+    git("rev-parse", branch).pipe(Effect.map((result) => result.stdout.trim()));
   const status = yield* BeadBranchStatus.BeadBranchStatus;
   const link = (beadId: string, branch: string) =>
     status.link({ projectId, beadId, branch, threadId, cwd: null });
@@ -80,7 +82,7 @@ const repository = Effect.gen(function* () {
     .pipe(
       Effect.map((links) => Object.fromEntries(links.map((link) => [link.branch, link.state]))),
     );
-  return { git, commitOn, status, link, states };
+  return { git, commitOn, tipOf, status, link, states };
 });
 
 // Links are made at this time; pull requests are merged before or after it.
@@ -89,6 +91,7 @@ const linkTime = Date.parse("2026-12-14T12:00:00.000Z");
 const seedMergedPullRequests = (
   pullRequests: ReadonlyArray<{
     readonly headBranch: string;
+    readonly baseBranch?: string;
     readonly headSha?: string;
     readonly mergedAt: string;
   }>,
@@ -96,8 +99,8 @@ const seedMergedPullRequests = (
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const payload = JSON.stringify({
-      pullRequests: pullRequests.map(({ headBranch, headSha, mergedAt }) => ({
-        snapshot: { state: "merged", headBranch, baseBranch: "main", headSha, mergedAt },
+      pullRequests: pullRequests.map(({ baseBranch = "main", ...snapshot }) => ({
+        snapshot: { state: "merged", baseBranch, ...snapshot },
       })),
     });
     // A deleted thread still records its merges.
@@ -168,9 +171,7 @@ it.effect("tells merged, open, gone and abandoned branches apart from Git", () =
 
 it.effect("counts a merged pull request only for the commit it merged, since the link", () =>
   Effect.gen(function* () {
-    const { git, commitOn, link, states } = yield* repository;
-    const tipOf = (branch: string) =>
-      git("rev-parse", branch).pipe(Effect.map((result) => result.stdout.trim()));
+    const { git, commitOn, tipOf, link, states } = yield* repository;
     const squash = (branch: string) =>
       Effect.gen(function* () {
         yield* git("merge", "-q", "--squash", branch);
@@ -206,6 +207,76 @@ it.effect("counts a merged pull request only for the commit it merged, since the
 
     yield* git("branch", "-D", "gone");
     assert.strictEqual((yield* states).gone, "merged");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("counts a branch merged only when its local and remote tips both are", () =>
+  Effect.gen(function* () {
+    const { git, commitOn, tipOf, link, states } = yield* repository;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const origin = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-bead-origin-" });
+    yield* git("init", "-q", "--bare", origin);
+    yield* git("remote", "add", "origin", origin);
+    yield* TestClock.setTime(linkTime);
+    for (const branch of ["shipped", "ahead", "updated", "elsewhere"]) {
+      yield* git("branch", branch);
+      yield* link(`app-${branch}`, branch);
+      yield* commitOn(branch, `${branch}.txt`);
+    }
+    // Merged on the host, then deleted here.
+    yield* git("push", "-q", "origin", "shipped");
+    yield* git("merge", "-q", "--no-ff", "-m", "merge shipped", "shipped");
+    yield* git("branch", "-D", "shipped");
+    // Merged here, while the remote branch has moved on.
+    const merged = yield* tipOf("ahead");
+    yield* git("merge", "-q", "--no-ff", "-m", "merge ahead", "ahead");
+    yield* commitOn("ahead", "ahead-more.txt");
+    yield* git("push", "-q", "origin", "ahead");
+    yield* git("branch", "-f", "ahead", merged);
+    // The host's "Update branch" merged main into the remote branch, and the pull request
+    // squashed that head.
+    const local = yield* tipOf("updated");
+    yield* git("push", "-q", "origin", "updated");
+    yield* commitOn("main", "main-more.txt");
+    yield* git("checkout", "-q", "updated");
+    yield* git("merge", "-q", "--no-ff", "-m", "update branch", "main");
+    yield* git("push", "-q", "origin", "updated");
+    const updated = yield* tipOf("updated");
+    yield* git("checkout", "-q", "main");
+    yield* git("branch", "-f", "updated", local);
+    for (const branch of ["updated", "elsewhere"]) {
+      yield* git("merge", "-q", "--squash", branch);
+      yield* git("commit", "-q", "-m", `squash ${branch}`);
+    }
+    const after = "2026-12-14T13:00:00Z";
+    yield* seedMergedPullRequests([
+      { headBranch: "updated", headSha: updated, mergedAt: after },
+      // Merged, but not into the default branch.
+      {
+        headBranch: "elsewhere",
+        baseBranch: "release",
+        headSha: yield* tipOf("elsewhere"),
+        mergedAt: after,
+      },
+    ]);
+    // A thread whose stored payload is not JSON does not fail the read.
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_threads (
+        thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+        created_at, updated_at, deleted_at, payload_json
+      ) VALUES (
+        'thread:malformed', ${projectId}, 'Malformed', 'codex', 'full-access', 'default',
+        '2026-12-13T00:00:00.000Z', '2026-12-13T00:00:00.000Z', NULL, '{"pullRequests":['
+      )
+    `;
+
+    assert.deepStrictEqual(yield* states, {
+      shipped: "merged",
+      ahead: "open",
+      updated: "merged",
+      elsewhere: "open",
+    });
   }).pipe(Effect.provide(layer)),
 );
 

@@ -714,6 +714,7 @@ export const make = Effect.gen(function* () {
             additions: summary.additions,
             deletions: summary.deletions,
             changedFiles: pullRequest.changedFiles ?? 0,
+            ...(pullRequest.head.sha ? { headSha: pullRequest.head.sha } : {}),
           };
         }),
         Effect.mapError(fail("getChangeRequestSummary")),

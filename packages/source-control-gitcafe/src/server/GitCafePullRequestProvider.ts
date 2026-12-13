@@ -975,6 +975,7 @@ export const make = Effect.gen(function* () {
         return {
           ...summary,
           ...(changes === null ? {} : changes),
+          ...(pull.headOid === null ? {} : { headSha: pull.headOid }),
           closedAt: pull.closedAt,
           mergedAt: pull.mergedAt,
           ...settledMerge(pull),

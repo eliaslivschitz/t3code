@@ -114,7 +114,8 @@ const make = Effect.gen(function* () {
       WHERE thread.project_id = ${projectId}
         AND (CASE WHEN json_valid(thread.payload_json) THEN json_type(thread.payload_json, '$.pullRequests[0]') END) IS NOT NULL
         AND json_extract(pr.value, '$.snapshot.state') = 'merged'
-        AND json_extract(pr.value, '$.snapshot.headBranch') IN ${sql.in(branches)}
+        AND json_extract(pr.value, '$.snapshot.headBranch')
+          IN (SELECT value FROM json_each(${JSON.stringify(branches)}))
         AND json_extract(pr.value, '$.snapshot.baseBranch') IS NOT NULL
     `,
   });

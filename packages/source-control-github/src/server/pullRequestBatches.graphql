@@ -16,6 +16,7 @@ fragment PullRequestSummaryFields on PullRequest {
   mergedAt
   closedAt
   headRefName
+  headRefOid
   baseRefName
   author {
     login

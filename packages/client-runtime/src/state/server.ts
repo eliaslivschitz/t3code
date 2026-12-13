@@ -2082,7 +2082,13 @@ export function createServerEnvironmentAtoms<R, E>(
       concurrency: {
         mode: "singleFlight",
         key: ({ environmentId, input }) =>
-          JSON.stringify([environmentId, input.projectId, input.issueId, input.branch]),
+          JSON.stringify([
+            environmentId,
+            input.projectId,
+            input.issueId,
+            input.branch,
+            input.action,
+          ]),
       },
     }),
     mcpOAuthStatus: createEnvironmentRpcQueryAtomFamily(runtime, {
