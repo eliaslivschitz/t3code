@@ -93,6 +93,34 @@ describe("buildThreadTerminalMenu", () => {
     ]);
   });
 
+  it("lists thread scripts before project scripts", () => {
+    const menu = buildThreadTerminalMenu({
+      canOpenTerminal: true,
+      canOperateTerminal: true,
+      projectScripts: scripts,
+      threadScripts: [
+        {
+          id: "dev",
+          name: "Dev server",
+          command: "pnpm dev",
+          icon: "play",
+          runOnWorktreeCreate: false,
+        },
+      ],
+      terminalSessions: [],
+      onOpenTerminal: () => {},
+      onOpenNewTerminal: () => {},
+      onRunProjectScript: async () => {},
+    });
+
+    expect(menuActionsFromAppBarItems(menu!.items).map((action) => action.id)).toEqual([
+      "terminal-new",
+      "script-dev",
+      "script-setup",
+      "script-archive",
+    ]);
+  });
+
   it("places Open new terminal before the empty project scripts placeholder", () => {
     const menu = buildThreadTerminalMenu({
       canOpenTerminal: true,
