@@ -117,8 +117,9 @@ module.exports = function withT3PlusAndroidControl(config) {
     contents = patchOnce(contents, {
       marker: "import com.t3tools.t3code.plus.control.BbBridgeCoordinator",
       find: "import android.os.Bundle",
-      replace:
-        "import android.content.Intent\nimport android.os.Bundle\nimport com.t3tools.t3code.plus.control.BbBridgeCoordinator",
+      replace: `${
+        /^import android\.content\.Intent$/m.test(contents) ? "" : "import android.content.Intent\n"
+      }import android.os.Bundle\nimport com.t3tools.t3code.plus.control.BbBridgeCoordinator`,
       what: "import BbBridgeCoordinator in MainActivity",
     });
     contents = patchOnce(contents, {
