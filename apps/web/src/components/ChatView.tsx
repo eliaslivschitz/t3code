@@ -3682,6 +3682,15 @@ export default function ChatView(props: ChatViewProps) {
       onSendAnnotation={sendPreviewAnnotationStable}
       onCloseSurface={closeRightPanelSurface}
       sideChatParentPanel={sideChatParentPanel}
+      threadPageTerminal={
+        activeProject?.workspaceRoot
+          ? {
+              projectScripts: activeProjectScripts,
+              onRunScript: runProjectScriptStable,
+              onOpenTerminal: addTerminalSurfaceStable,
+            }
+          : undefined
+      }
       terminal={{
         launchContext: activeTerminalLaunchContext ?? null,
         keybindings,

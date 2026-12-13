@@ -24,13 +24,11 @@ import { m, type MessageResolver } from "../../i18n/messages";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
-import {
-  basename,
-  getTerminalStatusLabel,
-  projectScriptMenuIcon,
-  type TerminalMenuSession,
-} from "../terminal/terminalMenu";
+import { basename, getTerminalStatusLabel, projectScriptMenuIcon } from "../terminal/terminalMenu";
 import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
+import type { useThreadTerminalControls } from "./useThreadTerminalControls";
+
+type ThreadTerminalControls = ReturnType<typeof useThreadTerminalControls>;
 import { compactMenuBranchLabel } from "./ThreadGitControls.logic";
 
 function compactMenuStatus(gitStatus: VcsStatusResult | null, resolve: MessageResolver): string {
@@ -116,14 +114,7 @@ export type ThreadGitMenuProps = {
 };
 
 export type ThreadGitControlsProps = ThreadGitMenuProps & {
-  readonly canOpenTerminal: boolean;
-  readonly canOperateTerminal: boolean;
   readonly canOpenFiles: boolean;
-  readonly projectScripts: ReadonlyArray<ProjectScript>;
-  readonly terminalSessions: ReadonlyArray<TerminalMenuSession>;
-  readonly onOpenTerminal: (terminalId?: string | null) => void;
-  readonly onOpenNewTerminal: () => void;
-  readonly onRunProjectScript: (script: ProjectScript) => Promise<void>;
   readonly onOpenThreadPage?: (() => void) | undefined;
 };
 
@@ -317,58 +308,39 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
   };
 }
 
+/** The thread page's terminal menu: the thread's scripts, the project's, and its terminals. */
 export function threadTerminalMenu(
-  props: ThreadGitControlsProps,
+  controls: ThreadTerminalControls,
   resolve: MessageResolver = m,
 ): AppBarMenu | null {
-  const threadPageItems =
-    props.onOpenThreadPage === undefined
-      ? []
-      : [
-          {
-            id: "thread-page",
-            title: resolve(msg("Thread page")),
-            icon: "doc.text" as const,
-            subtitle: resolve(msg("The page this thread keeps up to date")),
-            onPress: props.onOpenThreadPage,
-          },
-        ];
-  if (!props.canOpenTerminal) {
-    return threadPageItems.length === 0
-      ? null
-      : {
-          title: resolve(msg("Thread page")),
-          icon: "doc.text",
-          separateBackground: false,
-          items: threadPageItems,
-        };
-  }
+  if (!controls.canOpenTerminal) return null;
+  const scriptItem = (script: ProjectScript) => ({
+    id: `script-${script.id}`,
+    title: projectScriptMenuLabel(script, resolve),
+    icon: projectScriptMenuIcon(script.icon),
+    subtitle: script.command,
+    disabled: !controls.canOperateTerminal,
+    onPress: () => void controls.onRunProjectScript(script),
+  });
+  const scripts = [...controls.threadScripts, ...controls.projectScripts];
   return {
-    title: resolve(msg("Thread page")),
-    icon: "doc.text",
+    title: resolve(msg("Terminal and scripts")),
+    icon: "terminal",
     separateBackground: false,
     items: [
-      ...threadPageItems,
-      ...(props.projectScripts.length > 0
-        ? props.projectScripts.map((script) => ({
-            id: `script-${script.id}`,
-            title: projectScriptMenuLabel(script, resolve),
-            icon: projectScriptMenuIcon(script.icon),
-            subtitle: script.command,
-            disabled: !props.canOperateTerminal,
-            onPress: () => void props.onRunProjectScript(script),
-          }))
+      ...(scripts.length > 0
+        ? scripts.map(scriptItem)
         : [
             {
               id: "script-none",
-              title: resolve(msg("No project scripts")),
+              title: resolve(msg("No scripts")),
               icon: "play",
-              subtitle: resolve(msg("This project has no saved scripts yet")),
+              subtitle: resolve(msg("Ask the agent to add scripts to the thread page")),
               disabled: true,
               onPress: () => {},
             },
           ]),
-      ...props.terminalSessions.map((session) => ({
+      ...controls.terminalSessions.map((session) => ({
         id: `terminal-${session.terminalId}`,
         title: session.displayLabel,
         icon: "terminal",
@@ -384,15 +356,15 @@ export function threadTerminalMenu(
         ]
           .filter(Boolean)
           .join(" · "),
-        onPress: () => props.onOpenTerminal(session.terminalId),
+        onPress: () => controls.onOpenTerminal(session.terminalId),
       })),
       {
         id: "terminal-new",
         title: resolve(msg("Open new terminal")),
         icon: "plus",
         subtitle: resolve(msg("Start another shell for this thread")),
-        disabled: !props.canOperateTerminal,
-        onPress: props.onOpenNewTerminal,
+        disabled: !controls.canOperateTerminal,
+        onPress: controls.onOpenNewTerminal,
       },
     ],
   };

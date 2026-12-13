@@ -14,7 +14,7 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { lazy, Suspense } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
-import { ThreadPagePanel } from "./ThreadPagePanel";
+import { ThreadPagePanel, type ThreadPageTerminalActions } from "./ThreadPagePanel";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
@@ -66,6 +66,7 @@ interface RightPanelFileProps {
 
 export function RightPanelSurfaceContent(props: {
   readonly surface: RightPanelSurface | null;
+  readonly threadPageTerminal?: ThreadPageTerminalActions | undefined;
   readonly activeSurfaceId: string | null;
   readonly threadRef: ScopedThreadRef;
   readonly environmentId: EnvironmentId;
@@ -115,7 +116,13 @@ export function RightPanelSurfaceContent(props: {
         />
       );
     case "thread-page":
-      return <ThreadPagePanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
+      return (
+        <ThreadPagePanel
+          key={scopedThreadKey(threadRef)}
+          threadRef={threadRef}
+          terminal={props.threadPageTerminal}
+        />
+      );
     case "diff":
       return (
         <Suspense fallback={null}>
