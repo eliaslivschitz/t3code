@@ -18,10 +18,8 @@ const BeadBranchRow = Schema.Struct({
   branch: Schema.String,
   linkedAt: IsoDateTime,
   linkedByThreadId: Schema.NullOr(ThreadId),
-  /** The branch tip when it was linked; null when Git could not resolve it then. */
-  tipAtLink: Schema.NullOr(Schema.String),
-  /** The branch tip when it was first seen merged; kept, so a merge stays known. */
-  mergedTipSha: Schema.NullOr(Schema.String),
+  /** Where the branch left the default branch when it was linked. */
+  forkPoint: Schema.String,
   abandonedAt: Schema.NullOr(IsoDateTime),
   abandonReason: Schema.NullOr(Schema.String),
 });
@@ -30,7 +28,10 @@ export type BeadBranchRow = typeof BeadBranchRow.Type;
 const MergedPullRequestRow = Schema.Struct({
   headBranch: Schema.String,
   baseBranch: Schema.String,
+  headSha: Schema.NullOr(Schema.String),
+  mergedAt: Schema.NullOr(Schema.String),
 });
+export type MergedPullRequestRow = typeof MergedPullRequestRow.Type;
 
 export interface BeadBranchKey {
   readonly projectId: ProjectId;
@@ -47,7 +48,7 @@ export class BeadBranchesRepository extends Context.Service<
       input: BeadBranchKey & {
         readonly linkedAt: string;
         readonly linkedByThreadId: ThreadId | null;
-        readonly tipAtLink: string | null;
+        readonly forkPoint: string;
       },
     ) => Effect.Effect<void, BeadBranchesRepositoryError>;
     readonly list: (
@@ -59,16 +60,14 @@ export class BeadBranchesRepository extends Context.Service<
     ) => Effect.Effect<boolean, BeadBranchesRepositoryError>;
     /** False when there is no such link. */
     readonly restore: (input: BeadBranchKey) => Effect.Effect<boolean, BeadBranchesRepositoryError>;
-    readonly markMerged: (
-      input: BeadBranchKey & { readonly tipSha: string },
-    ) => Effect.Effect<void, BeadBranchesRepositoryError>;
-    /** Head and base branches of the merged pull requests linked to the project's threads. */
-    readonly mergedPullRequests: (
-      projectId: ProjectId,
-    ) => Effect.Effect<
-      ReadonlyArray<typeof MergedPullRequestRow.Type>,
-      BeadBranchesRepositoryError
-    >;
+    /**
+     * Merged pull requests from `branches`, as linked to the project's threads. Deleted threads
+     * count: the merge they recorded still happened.
+     */
+    readonly mergedPullRequests: (input: {
+      readonly projectId: ProjectId;
+      readonly branches: ReadonlyArray<string>;
+    }) => Effect.Effect<ReadonlyArray<MergedPullRequestRow>, BeadBranchesRepositoryError>;
   }
 >()("t3/persistence/BeadBranches/BeadBranchesRepository") {}
 
@@ -88,28 +87,34 @@ const make = Effect.gen(function* () {
     execute: (projectId) => sql`
       SELECT project_id AS "projectId", bead_id AS "beadId", branch AS "branch",
         linked_at AS "linkedAt", linked_by_thread_id AS "linkedByThreadId",
-        tip_at_link AS "tipAtLink", merged_tip_sha AS "mergedTipSha",
-        abandoned_at AS "abandonedAt", abandon_reason AS "abandonReason"
+        fork_point AS "forkPoint", abandoned_at AS "abandonedAt",
+        abandon_reason AS "abandonReason"
       FROM bead_branches
       WHERE project_id = ${projectId}
       ORDER BY linked_at, bead_id, branch
     `,
   });
 
+  // Walks the project's threads by (project_id, updated_at); migration 124's partial index leaves
+  // out deleted threads, so its pull-request test only screens rows here before json_each parses.
   const listMergedPullRequests = SqlSchema.findAll({
-    Request: ProjectId,
+    Request: Schema.Struct({ projectId: ProjectId, branches: Schema.Array(Schema.String) }),
     Result: MergedPullRequestRow,
-    execute: (projectId) => sql`
-      SELECT DISTINCT
+    execute: ({ projectId, branches }) => sql`
+      SELECT
         json_extract(pr.value, '$.snapshot.headBranch') AS "headBranch",
-        json_extract(pr.value, '$.snapshot.baseBranch') AS "baseBranch"
+        json_extract(pr.value, '$.snapshot.baseBranch') AS "baseBranch",
+        json_extract(pr.value, '$.snapshot.headSha') AS "headSha",
+        json_extract(pr.value, '$.snapshot.mergedAt') AS "mergedAt"
       FROM orchestration_v2_projection_threads AS thread,
-        json_each(thread.payload_json, '$.pullRequests') AS pr
+        json_each(
+          CASE WHEN json_valid(thread.payload_json) THEN thread.payload_json ELSE '{}' END,
+          '$.pullRequests'
+        ) AS pr
       WHERE thread.project_id = ${projectId}
-        AND thread.deleted_at IS NULL
-        AND json_valid(thread.payload_json)
+        AND (CASE WHEN json_valid(thread.payload_json) THEN json_type(thread.payload_json, '$.pullRequests[0]') END) IS NOT NULL
         AND json_extract(pr.value, '$.snapshot.state') = 'merged'
-        AND json_extract(pr.value, '$.snapshot.headBranch') IS NOT NULL
+        AND json_extract(pr.value, '$.snapshot.headBranch') IN ${sql.in(branches)}
         AND json_extract(pr.value, '$.snapshot.baseBranch') IS NOT NULL
     `,
   });
@@ -118,10 +123,10 @@ const make = Effect.gen(function* () {
     link: Effect.fn("BeadBranchesRepository.link")(
       function* (input) {
         yield* sql`
-          INSERT INTO bead_branches (project_id, bead_id, branch, linked_at, linked_by_thread_id, tip_at_link)
+          INSERT INTO bead_branches (project_id, bead_id, branch, linked_at, linked_by_thread_id, fork_point)
           VALUES (
             ${input.projectId}, ${input.beadId}, ${input.branch}, ${input.linkedAt},
-            ${input.linkedByThreadId}, ${input.tipAtLink}
+            ${input.linkedByThreadId}, ${input.forkPoint}
           )
           ON CONFLICT (project_id, bead_id, branch) DO NOTHING
         `;
@@ -159,22 +164,12 @@ const make = Effect.gen(function* () {
         (cause) => new PersistenceSqlError({ operation: "restoreBeadBranch", cause }),
       ),
     ),
-    markMerged: Effect.fn("BeadBranchesRepository.markMerged")(
-      function* (input) {
-        yield* sql`
-          UPDATE bead_branches SET merged_tip_sha = ${input.tipSha}
-          WHERE project_id = ${input.projectId} AND bead_id = ${input.beadId} AND branch = ${input.branch}
-        `;
-      },
-      Effect.mapError(
-        (cause) => new PersistenceSqlError({ operation: "markBeadBranchMerged", cause }),
-      ),
-    ),
-    mergedPullRequests: Effect.fn("BeadBranchesRepository.mergedPullRequests")(
-      (projectId: ProjectId) =>
-        listMergedPullRequests(projectId).pipe(
-          Effect.mapError(toSqlOrDecodeError("listMergedPullRequests", "MergedPullRequestRow")),
-        ),
+    mergedPullRequests: Effect.fn("BeadBranchesRepository.mergedPullRequests")((input) =>
+      input.branches.length === 0
+        ? Effect.succeed([])
+        : listMergedPullRequests(input).pipe(
+            Effect.mapError(toSqlOrDecodeError("listMergedPullRequests", "MergedPullRequestRow")),
+          ),
     ),
   });
 });

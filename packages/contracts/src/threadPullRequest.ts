@@ -56,6 +56,8 @@ export const ThreadPullRequestSnapshot = Schema.Struct({
   checksState: Schema.optional(Schema.NullOr(PullRequestChecksState)),
   mergeability: Schema.optional(PullRequestMergeability),
   rebaseRequired: Schema.optional(Schema.Boolean),
+  /** The head commit when read; absent on snapshots saved before it was recorded. */
+  headSha: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
 });
 export type ThreadPullRequestSnapshot = typeof ThreadPullRequestSnapshot.Type;
 

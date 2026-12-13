@@ -7,6 +7,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -82,19 +83,32 @@ const repository = Effect.gen(function* () {
   return { git, commitOn, status, link, states };
 });
 
-const seedMergedPullRequest = (headBranch: string) =>
+// Links are made at this time; pull requests are merged before or after it.
+const linkTime = Date.parse("2026-12-14T12:00:00.000Z");
+
+const seedMergedPullRequests = (
+  pullRequests: ReadonlyArray<{
+    readonly headBranch: string;
+    readonly headSha?: string;
+    readonly mergedAt: string;
+  }>,
+) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const payload = JSON.stringify({
-      pullRequests: [{ snapshot: { state: "merged", headBranch, baseBranch: "main" } }],
+      pullRequests: pullRequests.map(({ headBranch, headSha, mergedAt }) => ({
+        snapshot: { state: "merged", headBranch, baseBranch: "main", headSha, mergedAt },
+      })),
     });
+    // A deleted thread still records its merges.
     yield* sql`
       INSERT INTO orchestration_v2_projection_threads (
         thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
-        created_at, updated_at, payload_json
+        created_at, updated_at, deleted_at, payload_json
       ) VALUES (
-        ${threadId}, ${projectId}, 'Squash', 'codex', 'full-access', 'default',
-        '2026-12-13T00:00:00.000Z', '2026-12-13T00:00:00.000Z', ${payload}
+        ${threadId}, ${projectId}, 'Merged', 'codex', 'full-access', 'default',
+        '2026-12-13T00:00:00.000Z', '2026-12-13T00:00:00.000Z', '2026-12-14T00:00:00.000Z',
+        ${payload}
       )
     `;
   });
@@ -103,13 +117,25 @@ const seedMergedPullRequest = (headBranch: string) =>
 it.effect("tells merged, open, gone and abandoned branches apart from Git", () =>
   Effect.gen(function* () {
     const { git, commitOn, status, link, states } = yield* repository;
-    for (const branch of ["merged", "fresh", "deleted", "dropped"]) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const origin = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-bead-origin-" });
+    yield* git("init", "-q", "--bare", origin);
+    yield* git("remote", "add", "origin", origin);
+    for (const branch of ["merged", "fresh", "deleted", "dropped", "pushed"]) {
       yield* git("branch", branch);
       yield* link(`app-${branch}`, branch);
     }
+    // Claimed after its work was done, then merged with no further commit.
+    yield* git("branch", "late");
+    yield* commitOn("late", "late.txt");
+    yield* link("app-late", "late");
     yield* commitOn("merged", "merged.txt");
     yield* git("merge", "-q", "--no-ff", "-m", "merge", "merged");
+    yield* git("merge", "-q", "--no-ff", "-m", "merge late", "late");
     yield* git("branch", "-D", "deleted");
+    yield* commitOn("pushed", "pushed.txt");
+    yield* git("push", "-q", "origin", "main", "pushed");
+    yield* git("branch", "-D", "pushed");
     yield* commitOn("dropped", "dropped.txt");
     yield* status.branchAction({
       projectId,
@@ -119,12 +145,15 @@ it.effect("tells merged, open, gone and abandoned branches apart from Git", () =
       reason: "Superseded",
     });
 
-    // "fresh" has no commit of its own, so the default branch reaching it means nothing.
+    // "fresh" has no commit of its own, so the default branch reaching it means nothing; "pushed"
+    // lives on only at the remote, unmerged.
     assert.deepStrictEqual(yield* states, {
       merged: "merged",
       fresh: "open",
       deleted: "gone",
       dropped: "abandoned",
+      pushed: "open",
+      late: "merged",
     });
 
     yield* status.branchAction({
@@ -137,28 +166,64 @@ it.effect("tells merged, open, gone and abandoned branches apart from Git", () =
   }).pipe(Effect.provide(layer)),
 );
 
-it.effect("counts a squash-merged pull request until the branch moves on", () =>
+it.effect("counts a merged pull request only for the commit it merged, since the link", () =>
   Effect.gen(function* () {
     const { git, commitOn, link, states } = yield* repository;
-    yield* git("branch", "squashed");
-    yield* link("app-squash", "squashed");
-    yield* commitOn("squashed", "squashed.txt");
-    yield* git("merge", "-q", "--squash", "squashed");
-    yield* git("commit", "-q", "-m", "squash");
-    assert.strictEqual((yield* states).squashed, "open");
+    const tipOf = (branch: string) =>
+      git("rev-parse", branch).pipe(Effect.map((result) => result.stdout.trim()));
+    const squash = (branch: string) =>
+      Effect.gen(function* () {
+        yield* git("merge", "-q", "--squash", branch);
+        yield* git("commit", "-q", "-m", `squash ${branch}`);
+      });
+    // Merged under this name before anyone claimed it here.
+    yield* git("branch", "reused");
+    yield* commitOn("reused", "reused.txt");
+    yield* squash("reused");
+    yield* TestClock.setTime(linkTime);
+    for (const branch of ["squashed", "moved", "gone"]) {
+      yield* git("branch", branch);
+      yield* link(`app-${branch}`, branch);
+      yield* commitOn(branch, `${branch}.txt`);
+      yield* squash(branch);
+    }
+    yield* link("app-reused", "reused");
+    const after = "2026-12-14T13:00:00Z";
+    yield* seedMergedPullRequests([
+      { headBranch: "squashed", headSha: yield* tipOf("squashed"), mergedAt: after },
+      { headBranch: "moved", headSha: yield* tipOf("moved"), mergedAt: after },
+      // A snapshot without a head counts only once the branch is gone.
+      { headBranch: "gone", mergedAt: after },
+      { headBranch: "reused", headSha: yield* tipOf("reused"), mergedAt: "2026-12-01T00:00:00Z" },
+    ]);
+    yield* commitOn("moved", "after.txt");
+    assert.deepStrictEqual(yield* states, {
+      squashed: "merged",
+      moved: "open",
+      gone: "open",
+      reused: "open",
+    });
 
-    yield* seedMergedPullRequest("squashed");
-    assert.strictEqual((yield* states).squashed, "merged");
-
-    yield* commitOn("squashed", "after.txt");
-    assert.strictEqual((yield* states).squashed, "open");
+    yield* git("branch", "-D", "gone");
+    assert.strictEqual((yield* states).gone, "merged");
   }).pipe(Effect.provide(layer)),
 );
 
-it.effect("keeps an abandon across a second claim, and refuses an unknown link", () =>
+it.effect("links no default, placeholder or unrelated branch, and keeps an abandon", () =>
   Effect.gen(function* () {
     const { git, status, link } = yield* repository;
     const repo = yield* BeadBranches.BeadBranchesRepository;
+    yield* link("app-main", "main");
+    yield* git("branch", "t3/0a1b2c3d");
+    yield* link("app-placeholder", "t3/0a1b2c3d");
+    // An orphan branch shares no history with main, so it has no fork point.
+    yield* git("checkout", "-q", "--orphan", "orphan");
+    yield* git("commit", "-q", "--allow-empty", "-m", "orphan");
+    yield* git("checkout", "-q", "main");
+    const unrelated = yield* Effect.flip(link("app-orphan", "orphan"));
+    assert.include(unrelated.message, "orphan");
+    assert.deepStrictEqual(yield* repo.list(projectId), []);
+
     yield* git("branch", "work");
     yield* link("app-a1", "work");
     yield* status.branchAction({
@@ -176,6 +241,15 @@ it.effect("keeps an abandon across a second claim, and refuses an unknown link",
       status.branchAction({ projectId, issueId: "app-zz", branch: "work", action: "restore" }),
     );
     assert.include(missing.message, "not linked");
+    const elsewhere = yield* Effect.flip(
+      status.branchAction({
+        projectId: ProjectId.make("project:gone"),
+        issueId: "app-a1",
+        branch: "work",
+        action: "restore",
+      }),
+    );
+    assert.include(elsewhere.message, "not on this server");
   }).pipe(Effect.provide(layer)),
 );
 

@@ -13,8 +13,7 @@ export default Effect.gen(function* () {
       branch TEXT NOT NULL,
       linked_at TEXT NOT NULL,
       linked_by_thread_id TEXT,
-      tip_at_link TEXT,
-      merged_tip_sha TEXT,
+      fork_point TEXT NOT NULL,
       abandoned_at TEXT,
       abandon_reason TEXT,
       PRIMARY KEY (project_id, bead_id, branch)
