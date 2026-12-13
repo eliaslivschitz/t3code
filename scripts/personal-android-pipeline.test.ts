@@ -59,6 +59,7 @@ import {
 } from "./lib/android-release-watcher.ts";
 import {
   allocateAndroidVersionCode,
+  DEFAULT_VERSION_FLOORS,
   isProcessAlive,
   withFileLock,
 } from "./lib/android-version-allocator.ts";
@@ -140,7 +141,9 @@ it.live(
         packageName: "com.t3tools.t3code",
         sourceSha: SHA_1,
       });
-      expect(first.versionCode).toBe(42);
+      const plusFloor = DEFAULT_VERSION_FLOORS["com.t3tools.t3code"];
+      const liteFloor = DEFAULT_VERSION_FLOORS["local.t3.lite"];
+      expect(first.versionCode).toBe(plusFloor + 1);
       expect(first.reused).toBe(false);
 
       // Same SHA + content reuses allocation idempotently.
@@ -149,7 +152,7 @@ it.live(
         packageName: "com.t3tools.t3code",
         sourceSha: SHA_1,
       });
-      expect(repeat.versionCode).toBe(42);
+      expect(repeat.versionCode).toBe(plusFloor + 1);
       expect(repeat.reused).toBe(true);
 
       // Different SHA gets strictly higher versionCode.
@@ -158,7 +161,7 @@ it.live(
         packageName: "com.t3tools.t3code",
         sourceSha: SHA_2,
       });
-      expect(second.versionCode).toBe(43);
+      expect(second.versionCode).toBe(plusFloor + 2);
       expect(second.reused).toBe(false);
 
       // Parallel allocations for distinct content keys never collide.
@@ -186,16 +189,18 @@ it.live(
         { concurrency: "unbounded" },
       );
       expect([p1.versionCode, p2.versionCode, p3.versionCode].sort((a, b) => a - b)).toEqual([
-        24, 25, 26,
+        liteFloor + 1,
+        liteFloor + 2,
+        liteFloor + 3,
       ]);
 
       const floored = yield* allocateAndroidVersionCode({
         stateDir,
         packageName: "com.t3tools.t3code",
         sourceSha: "3".repeat(40),
-        floorVersionCode: 50,
+        floorVersionCode: second.versionCode + 10,
       });
-      expect(floored.versionCode).toBe(51);
+      expect(floored.versionCode).toBe(second.versionCode + 11);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
