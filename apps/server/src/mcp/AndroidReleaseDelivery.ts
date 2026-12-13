@@ -26,6 +26,7 @@ import {
   inspectRelease,
   invalidArtifact,
   isDeliveryError,
+  releases,
   snapshot,
 } from "./androidReleaseArtifact.ts";
 
@@ -100,6 +101,55 @@ interface Intent {
   item: string;
   reason: string | null;
   winner: number;
+}
+
+function releaseAlertText(
+  item: InboxItem | undefined,
+  version: number | undefined,
+  reason: string,
+  outcome: string,
+  action: string,
+  packageName = item?.package ?? "Unknown package",
+  reported = false,
+) {
+  const artifact = item ? NodePath.basename(item.artifactPath).replace(/[\r\n]/g, " ") : "unknown";
+  const versionLabel =
+    version === undefined
+      ? "unknown"
+      : `${version}${reported ? " (reported by release record)" : ""}`;
+  const source = item ? item.sourceSha.slice(0, 10) : "unknown";
+  return [
+    "Android release delivery",
+    `Package: ${packageName}`,
+    `versionCode: ${versionLabel}`,
+    `Artifact: ${artifact}`,
+    `Source: ${source}`,
+    `Reason: ${reason}`,
+    `Outcome: ${outcome}`,
+    `Action: ${action}`,
+  ].join("\n");
+}
+
+export function invalidReleaseAlertText(
+  item: InboxItem,
+  version: number | undefined,
+  reason: string,
+  reported = false,
+) {
+  const mismatch = /APK signer mismatch/i.test(reason);
+  return releaseAlertText(
+    item,
+    version,
+    mismatch
+      ? `The APK signing certificate does not match the T3 ${item.variant === "lite" ? "Lite" : "Plus"} release key.`
+      : reason.replace(/^AndroidReleaseDeliveryError:\s*/, ""),
+    "This APK was skipped. Other eligible releases can still be delivered.",
+    mismatch
+      ? "If this was a test build, no action is needed. Otherwise rebuild it with the release key."
+      : "Inspect the release record and rebuild if necessary.",
+    item.package,
+    reported,
+  );
 }
 
 export function selectWinner(rows: readonly InboxItem[], versions: ReadonlyMap<string, number>) {
@@ -199,7 +249,7 @@ export const layerWithConfig = (config: typeof settings.Type) =>
             }>`SELECT body FROM android_release_alert_owner WHERE id=${id}`;
             message =
               owner?.body ??
-              "Android release repair thread unavailable.\n" +
+              "Android release: repair thread unavailable.\nPackage: unknown; versionCode: unknown; artifact: unknown.\nOutcome: automatic repair could not be requested.\nAction: inspect the failure details below and repair the release.\n" +
                 message.split("\n").slice(2).join("\n");
             yield* sql`UPDATE android_release_alert_payload SET target=${destination},body=${message} WHERE id=${id}`;
             shell = yield* threads.getThreadShell(ThreadId.make(destination));
@@ -261,21 +311,66 @@ export const layerWithConfig = (config: typeof settings.Type) =>
           Effect.logWarning("Android release alert deferred", { cause }),
         ),
       );
+      const reportedVersion = Effect.fn("AndroidReleaseDelivery.reportedVersion")(function* (
+        item: InboxItem,
+      ) {
+        const reportPath = NodePath.join(
+          config.releaseDir,
+          "releases",
+          item.sourceSha + "-" + item.variant + ".json",
+        );
+        const report = yield* parse(decodeRecord, reportPath).pipe(Effect.option);
+        if (
+          Option.isSome(report) &&
+          report.value.sourceSha === item.sourceSha &&
+          report.value.variant === item.variant &&
+          report.value.package === item.package &&
+          report.value.artifactSha256 === item.artifactSha256 &&
+          typeof report.value.versionCode === "number" &&
+          Number.isSafeInteger(report.value.versionCode) &&
+          report.value.versionCode > 0
+        )
+          return report.value.versionCode;
+        return undefined;
+      });
       const delayed = Effect.fn("AndroidReleaseDelivery.delayed")(function* (
         target: string,
         reason: string,
+        queuedItem?: InboxItem,
+        knownVersion?: number | null,
       ) {
         const now = yield* Clock.currentTimeMillis;
         yield* sql`INSERT OR IGNORE INTO android_release_delay VALUES(${target},${now})`;
         const [row] = yield* sql<{
           since: number;
         }>`SELECT since FROM android_release_delay WHERE target=${target}`;
-        if (row && now - row.since >= config.alertHours * 3_600_000)
+        if (row && now - row.since >= config.alertHours * 3_600_000) {
+          const [winner] =
+            yield* sql<Intent>`SELECT * FROM android_release_intent WHERE target=${target} AND winner=1`;
+          const savedItem = winner
+            ? yield* decodeInboxItem(winner.item).pipe(Effect.option)
+            : Option.none();
+          const item = queuedItem ?? Option.getOrUndefined(savedItem);
+          const version =
+            knownVersion ?? winner?.version ?? (item ? yield* reportedVersion(item) : undefined);
+          const packageName =
+            item?.package ??
+            (target === "plus" || target === "lite" ? releases[target].package : "Unknown package");
+          const hours = Math.floor((now - row.since) / 3_600_000);
           yield* alert(
             "server:android-release-alert:delay:" + target + ":" + row.since,
             config.ownerThread,
-            target + " undelivered: " + reason,
+            releaseAlertText(
+              item,
+              version ?? undefined,
+              reason,
+              `Delivery has been waiting for ${hours} hours.`,
+              "Check the delivery reason and restore the required connection or tooling.",
+              packageName,
+              knownVersion == null && winner?.version == null && version !== undefined,
+            ),
           );
+        }
       });
       const acknowledgedFiles = new Set<string>();
       const alerts = Effect.fn("AndroidReleaseDelivery.readAlerts")(function* () {
@@ -467,13 +562,25 @@ export const layerWithConfig = (config: typeof settings.Type) =>
           yield* alert(
             "server:android-release-alert:ahead:" + item.package + ":" + intent.digest,
             config.ownerThread,
-            "Delivery superseded because the phone has a newer APK",
+            releaseAlertText(
+              item,
+              intent.version ?? undefined,
+              "The phone reports a newer APK is already installed.",
+              "This offer was superseded.",
+              "No action is needed if the newer installation is expected.",
+            ),
           );
         if (!ahead && job.state === "failed")
           yield* alert(
             "server:android-release-alert:failed:" + item.package + ":" + intent.digest,
             config.ownerThread,
-            detail.error ?? "Phone reported an APK delivery failure",
+            releaseAlertText(
+              item,
+              intent.version ?? undefined,
+              detail.error ?? "The phone reported an APK delivery failure.",
+              "The APK was not delivered successfully.",
+              "Check the phone and retry the release if needed.",
+            ),
           );
         const state = ahead
           ? "superseded"
@@ -697,7 +804,12 @@ export const layerWithConfig = (config: typeof settings.Type) =>
                       ":" +
                       item.artifactSha256,
                     config.ownerThread,
-                    prior.reason ?? "Invalid APK",
+                    invalidReleaseAlertText(
+                      item,
+                      prior.version ?? (yield* reportedVersion(item)),
+                      prior.reason ?? "Invalid APK",
+                      prior.version == null,
+                    ),
                   );
                   continue;
                 }
@@ -709,7 +821,11 @@ export const layerWithConfig = (config: typeof settings.Type) =>
                         ":" +
                         item.artifactSha256,
                       config.ownerThread,
-                      "Release metadata changed for a verified digest",
+                      invalidReleaseAlertText(
+                        item,
+                        prior.version,
+                        "Release metadata changed for a verified digest",
+                      ),
                     );
                     continue;
                   }
@@ -740,7 +856,7 @@ export const layerWithConfig = (config: typeof settings.Type) =>
                         ":" +
                         item.artifactSha256,
                       config.ownerThread,
-                      reason,
+                      invalidReleaseAlertText(item, yield* reportedVersion(item), reason, true),
                     );
                   else verificationIssue = { item, reason, since: prior?.since ?? now };
                   continue;
@@ -756,7 +872,7 @@ export const layerWithConfig = (config: typeof settings.Type) =>
                 (!item ||
                   seq.get(verificationIssue.item.artifactSha256)! > seq.get(item.artifactSha256)!)
               ) {
-                yield* delayed(variant, verificationIssue.reason);
+                yield* delayed(variant, verificationIssue.reason, verificationIssue.item);
                 return;
               }
               const clearDelay = sql`DELETE FROM android_release_delay WHERE target=${variant}`;
@@ -865,11 +981,17 @@ export const layerWithConfig = (config: typeof settings.Type) =>
                 yield* alert(
                   "server:android-release-alert:held:" + item.package + ":" + digest,
                   config.ownerThread,
-                  winner.reason ?? "Release offer held",
+                  releaseAlertText(
+                    item,
+                    winner.version ?? undefined,
+                    winner.reason ?? "The release offer was revoked or superseded externally.",
+                    "Delivery is on hold.",
+                    "Check the other device delivery job before retrying.",
+                  ),
                 );
                 return;
               }
-              yield* delayed(variant, winner.reason ?? winner.state);
+              yield* delayed(variant, winner.reason ?? winner.state, item, winner.version);
             }).pipe(
               Effect.catchCause((cause) => {
                 allVariantsCompleted = false;

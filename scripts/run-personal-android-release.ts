@@ -1010,9 +1010,18 @@ export function readCommittedAndroidVersionFloor(
 }
 
 function ownerAlertText(payload: EscalationPayload, recordPath: string): string {
+  const packageName = payload.stage.endsWith(":lite")
+    ? "local.t3.lite"
+    : payload.stage.endsWith(":plus")
+      ? "com.t3tools.t3code"
+      : "unknown";
   return [
     "בניית האנדרואיד נכשלה.",
-    `SHA: ${payload.sourceSha}`,
+    `SHA: ${payload.sourceSha.slice(0, 10)}`,
+    `Package: ${packageName} (build stage: ${payload.stage})`,
+    "versionCode: unknown; artifact: not available",
+    "Outcome: the Android release build did not complete.",
+    "Action: inspect the failure record and resolve the build error.",
     `שלב: ${payload.stage}`,
     `שגיאה: ${payload.message}`,
     `רשומה: ${recordPath}`,
@@ -1129,7 +1138,7 @@ export const retryUnacknowledgedAlerts = Effect.fn("retryUnacknowledgedAlerts")(
       ) {
         const ownerText =
           envelope.ownerText ??
-          "Android release repair thread unavailable.\n" +
+          "Android release: repair thread unavailable.\nPackage: unknown; versionCode: unknown; artifact: unknown.\nOutcome: automatic repair could not be requested.\nAction: inspect the failure details below and repair the release.\n" +
             envelope.text.split("\n").slice(2).join("\n");
         envelope = { ...envelope, target: options.owner, text: ownerText };
         yield* Effect.acquireUseRelease(

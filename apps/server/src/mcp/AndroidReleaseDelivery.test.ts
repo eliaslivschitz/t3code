@@ -5,7 +5,12 @@ import * as NodePath from "node:path";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as NodeOS from "node:os";
-import { fileStamp, checkPublication, selectWinner } from "./AndroidReleaseDelivery.ts";
+import {
+  fileStamp,
+  checkPublication,
+  selectWinner,
+  invalidReleaseAlertText,
+} from "./AndroidReleaseDelivery.ts";
 import {
   classifySignerFailure,
   signerFailure,
@@ -136,4 +141,21 @@ it("binds retry IDs to the episode, target and text across send routes", () => {
   expect(releaseAlertCommandId(episode, "another", "failure")).not.toBe(key);
   expect(releaseAlertCommandId(episode, "intake", "different")).not.toBe(key);
   expect(releaseAlertCommandId("unrelated", "intake", "failure")).toBeUndefined();
+});
+
+it("explains why a Lite APK with a mismatched signer was skipped", () => {
+  const item = row("lite", "lite-vc35.apk");
+  const body = invalidReleaseAlertText(
+    item,
+    35,
+    "AndroidReleaseDeliveryError: APK signer mismatch",
+    true,
+  );
+  expect(body).toContain("Package: local.t3.lite");
+  expect(body).toContain("versionCode: 35 (reported by release record)");
+  expect(body).toContain("Artifact: lite-vc35.apk");
+  expect(body).toContain("Source: aaaaaaaaaa");
+  expect(body).toContain("does not match the T3 Lite release key");
+  expect(body).toContain("This APK was skipped");
+  expect(body).toContain("If this was a test build, no action is needed");
 });
