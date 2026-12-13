@@ -59,22 +59,28 @@ function SubscriptionUsage(
   const shownPercent = (remaining: number) =>
     props.showUsed !== false ? 100 - remaining : remaining;
   // English until the app publishes its first snapshot in the UI language.
-  const text = props.text ?? {
-    refresh: "Open T3 to refresh",
-    noSessionLimit: "No session limit reported",
-    noWeeklyLimit: "No weekly limit reported",
-    subscriptionRemaining: "Subscription remaining",
-    percentLeft: "{remaining}% left",
-    windowPercentLeft: "{window} · {remaining}% left",
-    notApplicable: "N/A",
-    openApp: "Open T3",
-    noLimits: "No subscription limits available.",
-    asOf: "As of {time}",
-    tapToConnect: "Tap to connect in T3",
-    providerAccessibility: "{provider}. {detail}.",
-    windowAccessibility: "{provider}, {window}, {remaining} percent remaining. {reset}. {detail}.",
-    moreInApp: {} as Record<string, string>,
-  };
+  const text = props.text?.percentLeft
+    ? props.text
+    : {
+        refresh: "Open T3 to refresh",
+        noSessionLimit: "No session limit reported",
+        noWeeklyLimit: "No weekly limit reported",
+        subscriptionRemaining: "Subscription remaining",
+        percentLeft: props.showUsed === false ? "{remaining}% left" : "{remaining}% used",
+        windowPercentLeft:
+          props.showUsed === false
+            ? "{window} · {remaining}% left"
+            : "{window} · {remaining}% used",
+        notApplicable: "N/A",
+        openApp: "Open T3",
+        noLimits: "No subscription limits available.",
+        asOf: "As of {time}",
+        tapToConnect: "Tap to connect in T3",
+        providerAccessibility: "{provider}. {detail}.",
+        windowAccessibility:
+          "{provider}, {window}, {remaining} percent remaining. {reset}. {detail}.",
+        moreInApp: {} as Record<string, string>,
+      };
   const providers = props.providers ?? [
     // oxlint-disable-next-line t3code/no-untranslated-copy -- widget fallback until the app publishes translated text
     { name: "Codex", detail: "Open T3 to connect", windows: [], expiresAt: 0 },
