@@ -140,7 +140,7 @@ function AccountSegment({
   readonly refillPercent: number;
   readonly solid?: boolean;
 }) {
-  const showUsed = useAtomValue(usageLimitsShowUsedAtom) === true;
+  const showUsed = useAtomValue(usageLimitsShowUsedAtom) !== false;
   const patternId = useId().replace(/:/g, "");
   const [size, setSize] = useState({ width: 0, height: 0 });
   return (
@@ -203,7 +203,7 @@ function PoolWindowRow({
   readonly description?: string;
   readonly wide: boolean;
 }) {
-  const showUsed = useAtomValue(usageLimitsShowUsedAtom) === true;
+  const showUsed = useAtomValue(usageLimitsShowUsedAtom) !== false;
   const navigation = useNavigation();
   const gt = useGT();
   const m = useMessages();
@@ -547,7 +547,7 @@ export function UsageLimitsSection({
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
   readonly wide?: boolean;
 }) {
-  const showUsed = useAtomValue(usageLimitsShowUsedAtom) === true;
+  const showUsed = useAtomValue(usageLimitsShowUsedAtom) !== false;
   const presentations = useAtomValueWhileVisible(
     environmentPresentations.presentationsWithProvidersAtom,
     use(NativeWorkspaceTabActivityContext)?.active ?? true,
@@ -727,7 +727,7 @@ type AccountScreenProps = StaticScreenProps<{
 
 export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
   const insets = useSafeAreaInsets();
-  const showUsed = useAtomValue(usageLimitsShowUsedAtom) === true;
+  const showUsed = useAtomValue(usageLimitsShowUsedAtom) !== false;
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const { accountKey, windowId, windowKind, environmentIds } = route.params;
   const now = useNowMinuteMs();

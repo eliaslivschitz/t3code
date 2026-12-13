@@ -64,7 +64,7 @@ function WindowRow(props: {
   readonly now: number;
 }) {
   const { window, now } = props;
-  const showUsed = useAtomValue(usageLimitsShowUsedAtom) === true;
+  const showUsed = useAtomValue(usageLimitsShowUsedAtom) !== false;
   const remaining = remainingPercent(window);
   const displayed = usageLimitDisplayPercent(remaining, showUsed);
   const timeLeft = paceRemainingPercent(window, now);

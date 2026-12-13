@@ -163,7 +163,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
   const low = (remaining: number) => remaining <= 10;
   // Percentages follow the app's Usage setting; the bars still fill with what is left.
   const shownPercent = (remaining: number) =>
-    props.showUsed === true ? 100 - remaining : remaining;
+    props.showUsed !== false ? 100 - remaining : remaining;
   const timeLeft = (account: WidgetLimitAccount) =>
     account.resetsAt && account.durationMs
       ? Math.max(0, Math.min(1, (account.resetsAt - now) / account.durationMs))
@@ -194,7 +194,10 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
       : [size(safeWidth, barHeight)];
     if (account.remaining === undefined)
       return <Spacer key={account.name} modifiers={frameModifiers} />;
-    const fill = Math.max(0, Math.min(safeWidth, (safeWidth * account.remaining) / 100));
+    const showUsed = props.showUsed !== false;
+    // Bars fill with the number the label shows, so used mode grows from the left as usage rises.
+    const barPercent = shownPercent(account.remaining);
+    const fill = Math.max(0, Math.min(safeWidth, (safeWidth * barPercent) / 100));
     const refill = Math.max(
       0,
       Math.min(
@@ -202,15 +205,18 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
         (safeWidth * Math.min(100 - account.remaining, account.refill ?? 0)) / 100,
       ),
     );
+    // Refill hatches what is about to reset: the tail of the fill when showing used, the right end when showing left.
+    const refillStart = showUsed ? Math.max(0, fill - refill) : 0;
     const left = timeLeft(account);
+    const tickPosition = left === null ? null : showUsed ? 1 - left : left;
     const tick =
-      left === null || safeWidth < 5
+      tickPosition === null || safeWidth < 5
         ? null
-        : Math.max(0, Math.min(safeWidth - 5, safeWidth * left - 2.5));
+        : Math.max(0, Math.min(safeWidth - 5, safeWidth * tickPosition - 2.5));
     const resetPillWidth = account.reset ? account.reset.length * 5.6 + 20 : 0;
     const showReset = Boolean(labels.reset && account.reset && safeWidth >= resetPillWidth + 24);
     const showTick = tick !== null && (!showReset || tick + 5 < safeWidth - resetPillWidth - 4);
-    const fullFill = fillWidth && account.remaining >= 100;
+    const fullFill = fillWidth && barPercent >= 100;
     return (
       <Box
         key={account.name}
@@ -226,7 +232,10 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
           />
         ) : null}
         {refill > 0 ? (
-          <Box contentAlignment="centerEnd" modifiers={[fillMaxSize()]}>
+          <Box
+            contentAlignment={showUsed ? "centerStart" : "centerEnd"}
+            modifiers={[fillMaxSize(), ...(showUsed ? [padding(refillStart, 0, 0, 0)] : [])]}
+          >
             <Image
               source={{ uri: "t3_widget_hatch" }}
               tint={color}

@@ -57,7 +57,7 @@ function SubscriptionUsage(
   const secondary = palette?.secondary ?? "secondary";
   // Percentages follow the app's Usage setting.
   const shownPercent = (remaining: number) =>
-    props.showUsed === true ? 100 - remaining : remaining;
+    props.showUsed !== false ? 100 - remaining : remaining;
   // English until the app publishes its first snapshot in the UI language.
   const text = props.text ?? {
     refresh: "Open T3 to refresh",
