@@ -1145,7 +1145,12 @@ export const retryUnacknowledgedAlerts = Effect.fn("retryUnacknowledgedAlerts")(
               yield* fs.writeFileString(file + ".tmp", yield* encodeJson(envelope));
               yield* fs.rename(file + ".tmp", file);
             }),
-          (release) => Effect.sync(release).pipe(Effect.ignore),
+          (release) =>
+            Effect.sync(release).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Android release alert lock cleanup failed", { cause }),
+              ),
+            ),
         );
         accepted = Option.isSome(
           yield* callAcpMcpTool(

@@ -318,7 +318,12 @@ export const layerWithConfig = (config: typeof settings.Type) =>
                     yield* sql`SELECT id FROM android_release_alert WHERE id=${key} AND acked=1`;
                   if (ack) acknowledgedFiles.add(entry.name);
                 }),
-              (release) => Effect.sync(release).pipe(Effect.ignore),
+              (release) =>
+                Effect.sync(release).pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("Android release alert lock cleanup failed", { cause }),
+                  ),
+                ),
             ).pipe(Effect.catch((e) => Effect.logWarning(String(e))));
           }
         const ackPath = NodePath.join(dir, "acknowledged-alerts.json");
