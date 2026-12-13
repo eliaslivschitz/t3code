@@ -1,4 +1,5 @@
 import {
+  CAMERA_TAKE_TUS_ROUTE_PREFIX,
   CAMERA_TAKE_UPLOAD_OFFSET_HEADER,
   CAMERA_TAKE_UPLOAD_ROUTE_PREFIX,
 } from "@t3tools/contracts";
@@ -76,4 +77,17 @@ const chunkRoute = HttpRouter.add(
   ROUTE_OPTIONS,
 );
 
-export const layer = Layer.mergeAll(statusRoute, chunkRoute);
+// tus is a Web Request handler; the body streams through unread until tus writes it to disk.
+const tusRoute = HttpRouter.add(
+  "*",
+  `${CAMERA_TAKE_TUS_ROUTE_PREFIX}/*`,
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const cameraTakes = yield* CameraTakes.CameraTakes;
+    const webRequest = yield* HttpServerRequest.toWeb(request);
+    return HttpServerResponse.fromWeb(yield* cameraTakes.handleTusRequest(webRequest));
+  }).pipe(Effect.catchTags({ RequestParseError: () => Effect.succeed(notFound) })),
+  ROUTE_OPTIONS,
+);
+
+export const layer = Layer.mergeAll(statusRoute, chunkRoute, tusRoute);

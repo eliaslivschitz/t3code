@@ -3,6 +3,8 @@ import * as Schema from "effect/Schema";
 import { NonNegativeInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 export const CAMERA_TAKE_UPLOAD_ROUTE_PREFIX = "/api/camera-takes/upload";
+/** tus 1.0 endpoint; the upload URL is this prefix plus the token from `relativeUrl`. */
+export const CAMERA_TAKE_TUS_ROUTE_PREFIX = "/api/camera-takes/tus";
 /** A take can sit on the phone for a day before the PC is reachable; the client re-mints after this. */
 export const CAMERA_TAKE_UPLOAD_URL_TTL_MS = 24 * 60 * 60_000;
 const CAMERA_TAKE_MAX_BYTES = 256 * 1024 ** 3;
@@ -50,6 +52,8 @@ export const CameraTakeUploadState = Schema.Struct({
   complete: Schema.Boolean,
   /** Absolute path of the verified file on the server machine, once complete. */
   path: Schema.optional(Schema.String),
+  /** SHA-256 the server verified, once complete. */
+  sha256: Schema.optional(Schema.String),
 });
 export type CameraTakeUploadState = typeof CameraTakeUploadState.Type;
 
