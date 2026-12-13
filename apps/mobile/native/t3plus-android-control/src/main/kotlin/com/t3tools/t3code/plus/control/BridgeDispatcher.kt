@@ -27,7 +27,10 @@ object BridgeDispatcher {
         },
     )
 
-    /** [fromAgent] marks remote agent requests; screen-driving ones wait for [ControlConsent]. */
+    /**
+     * [fromAgent] marks the remote agent channel. Screen-driving requests wait for [ControlConsent]
+     * from every path; a page may only open apps and links right after the owner touched it.
+     */
     fun handle(context: Context, message: String, fromAgent: Boolean = false, reply: (String) -> Unit) {
         scope.launch {
             val appCtx = context.applicationContext
@@ -39,7 +42,8 @@ object BridgeDispatcher {
                 return@launch
             }
             val answer = try {
-                val refusal = if (fromAgent) controlDescription(appCtx, request)?.let { ControlConsent.require(it) } else null
+                val ownerGesture = !fromAgent && ownerMayOpen(request) && ControlConsent.ownerJustTouched()
+                val refusal = if (ownerGesture) null else controlDescription(appCtx, request)?.let { ControlConsent.require(it) }
                 refusal?.let { AndroidBridge.error(request.id, it) } ?: route(context, appCtx, request)
             } catch (e: CancellationException) {
                 throw e
@@ -49,6 +53,9 @@ object BridgeDispatcher {
             reply(answer)
         }
     }
+
+    private fun ownerMayOpen(r: AndroidBridge.Request) =
+        r is AndroidBridge.Launch || r is AndroidBridge.Open || r is AndroidBridge.OpenHost || r is AndroidBridge.DeviceAction
 
     fun failure(id: Any?, e: Throwable): String = when (e) {
         is FilesDoor.Failure, is HealthReader.Busy, is JSONException -> AndroidBridge.error(id, e.message.orEmpty())
@@ -64,9 +71,12 @@ object BridgeDispatcher {
     private fun controlDescription(appCtx: Context, r: AndroidBridge.Request): String? = when (r) {
         is AndroidBridge.Launch -> appCtx.getString(R.string.control_what_launch, appLabel(appCtx, r.pkg))
         is AndroidBridge.Open -> appCtx.getString(R.string.control_what_open, r.uri.take(80))
-        is AndroidBridge.OpenHost -> appCtx.getString(R.string.control_what_screen, r.screen)
-        is AndroidBridge.StartIntent -> appCtx.getString(R.string.control_what_screen, r.params.optString("action").substringAfterLast('.'))
-        is AndroidBridge.ScreenAction -> if (r.action == "ui_tree") null else appCtx.getString(R.string.control_what_screen, r.action)
+        is AndroidBridge.OpenHost -> appCtx.getString(R.string.control_what_t3_screen)
+        is AndroidBridge.StartIntent -> r.params.optString("package").ifEmpty { null }
+            ?.let { appCtx.getString(R.string.control_what_launch, appLabel(appCtx, it)) }
+            ?: appCtx.getString(R.string.control_what_intent)
+        is AndroidBridge.DeviceAction -> if (r.action == "call") appCtx.getString(R.string.control_what_call, r.params.optString("number")) else null
+        is AndroidBridge.ScreenAction -> if (r.action == "ui_tree") null else appCtx.getString(R.string.control_what_screen)
         else -> null
     }
 

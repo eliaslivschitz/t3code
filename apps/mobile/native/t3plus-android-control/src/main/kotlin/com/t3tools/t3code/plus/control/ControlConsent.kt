@@ -1,5 +1,6 @@
 package com.t3tools.t3code.plus.control
 
+import android.app.KeyguardManager
 import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -9,6 +10,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
@@ -25,35 +27,65 @@ import kotlinx.coroutines.withTimeoutOrNull
 object ControlConsent {
     private const val ANSWER_TIMEOUT_MS = 45_000L
     private const val IDLE_WINDOW_MS = 120_000L
+    private const val REFUSAL_COOLDOWN_MS = 30_000L
+    private const val ALLOW_ARM_DELAY_MS = 600L
+    private const val OWNER_GESTURE_MS = 1_500L
 
     private val main = Handler(Looper.getMainLooper())
     private var grantedUntil = 0L
+    private var quietUntil = 0L
+    private var lastOwnerTouch = 0L
     private var pending: CompletableDeferred<Boolean>? = null
     private var prompt: View? = null
     private var pill: View? = null
     private val expire = Runnable { revoke() }
 
+    /** A page the owner just touched may open apps and links without asking. */
+    fun ownerTouched() {
+        lastOwnerTouch = SystemClock.uptimeMillis()
+    }
+
+    fun ownerJustTouched() = SystemClock.uptimeMillis() - lastOwnerTouch < OWNER_GESTURE_MS
+
     /** Null when control may go ahead; otherwise the refusal to return to the agent. */
     suspend fun require(what: String): String? {
         val service = BbAccessibilityService.instance
             ?: return "T3Code+ needs its accessibility service to ask the person before controlling the phone: ask with requestSpecial accessibility"
-        if (SystemClock.elapsedRealtime() < grantedUntil && pill != null) {
+        if (SystemClock.elapsedRealtime() < grantedUntil && pill?.isAttachedToWindow == true) {
             extend()
             return null
         }
+        if (service.getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
+            return "The phone is locked; the person must unlock it before an agent can control it"
+        }
+        if (SystemClock.elapsedRealtime() < quietUntil) {
+            return "The person just refused control of the phone; ask in chat before trying again"
+        }
         val answer = pending ?: CompletableDeferred<Boolean>().also {
+            if (!showPrompt(service, what, it)) return "Could not show the approval popup on the phone"
             pending = it
-            showPrompt(service, what, it)
         }
         val approved = withTimeoutOrNull(ANSWER_TIMEOUT_MS) { answer.await() } ?: false
+        answer.complete(approved)
         if (pending === answer) {
             pending = null
             dismissPrompt(service)
+            if (!approved) quietUntil = SystemClock.elapsedRealtime() + REFUSAL_COOLDOWN_MS
         }
         if (!approved) return "The person did not allow controlling the phone"
-        if (pill == null) showPill(service)
+        if (pill?.isAttachedToWindow != true && !showPill(service)) return "Could not show the control indicator on the phone"
         extend()
         return null
+    }
+
+    /** The service's windows die with it; never leave a grant without its Stop pill. */
+    fun serviceGone() {
+        pending?.complete(false)
+        pending = null
+        prompt = null
+        pill = null
+        grantedUntil = 0L
+        main.removeCallbacks(expire)
     }
 
     private fun extend() {
@@ -62,17 +94,27 @@ object ControlConsent {
         main.postDelayed(expire, IDLE_WINDOW_MS)
     }
 
+    private fun stop() {
+        quietUntil = SystemClock.elapsedRealtime() + REFUSAL_COOLDOWN_MS
+        revoke()
+    }
+
     private fun revoke() {
         grantedUntil = 0L
         main.removeCallbacks(expire)
         val service = BbAccessibilityService.instance
-        pill?.let { view -> service?.let { runCatching { windows(it).removeView(view) } } }
+        pill?.let { view -> service?.let { runCatching { windows(it).removeViewImmediate(view) } } }
         pill = null
     }
 
-    private fun showPrompt(context: Context, what: String, answer: CompletableDeferred<Boolean>) {
+    private fun showPrompt(context: Context, what: String, answer: CompletableDeferred<Boolean>): Boolean {
+        val allow = button(context, R.string.control_consent_allow, Color.rgb(10, 132, 255)) { answer.complete(true) }.apply {
+            isEnabled = false
+            alpha = 0.5f
+        }
         val card = column(context, 24).apply {
             background = rounded(Color.rgb(28, 28, 30), dp(context, 20))
+            isClickable = true
             addView(text(context, context.getString(R.string.control_consent_title), 20f, Color.WHITE))
             addView(text(context, context.getString(R.string.control_consent_body, what), 15f, Color.rgb(200, 200, 205)).apply {
                 setPadding(0, dp(context, 8), 0, dp(context, 20))
@@ -81,47 +123,65 @@ object ControlConsent {
                 orientation = LinearLayout.HORIZONTAL
                 addView(button(context, R.string.control_consent_deny, Color.rgb(58, 58, 60)) { answer.complete(false) }, weighted())
                 addView(View(context), LinearLayout.LayoutParams(dp(context, 12), 1))
-                addView(button(context, R.string.control_consent_allow, Color.rgb(10, 132, 255)) { answer.complete(true) }, weighted())
+                addView(allow, weighted())
             })
         }
-        val scrim = LinearLayout(context).apply {
+        val scrim = object : LinearLayout(context) {
+            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                if (event.keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) answer.complete(false)
+                return event.keyCode == KeyEvent.KEYCODE_BACK || super.dispatchKeyEvent(event)
+            }
+        }.apply {
             gravity = Gravity.CENTER
             setBackgroundColor(Color.argb(150, 0, 0, 0))
             setPadding(dp(context, 24), 0, dp(context, 24), 0)
+            setOnClickListener { answer.complete(false) }
             addView(card, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         }
+        val added = runCatching {
+            windows(context).addView(scrim, overlayParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT, Gravity.CENTER))
+        }.isSuccess
+        if (!added) return false
         prompt = scrim
-        windows(context).addView(scrim, overlayParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT, Gravity.CENTER))
+        // A tap already in flight when the card appears must not count as Allow.
+        main.postDelayed({
+            allow.isEnabled = true
+            allow.alpha = 1f
+        }, ALLOW_ARM_DELAY_MS)
+        return true
     }
 
     private fun dismissPrompt(context: Context) {
-        prompt?.let { runCatching { windows(context).removeView(it) } }
+        prompt?.let { runCatching { windows(context).removeViewImmediate(it) } }
         prompt = null
     }
 
-    private fun showPill(context: Context) {
+    private fun showPill(context: Context): Boolean {
         val view = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = rounded(Color.rgb(255, 159, 10), dp(context, 18))
-            setPadding(dp(context, 14), dp(context, 6), dp(context, 6), dp(context, 6))
+            background = rounded(Color.rgb(255, 159, 10), dp(context, 24))
+            setPadding(dp(context, 14), dp(context, 4), dp(context, 4), dp(context, 4))
             addView(text(context, context.getString(R.string.control_consent_active), 13f, Color.BLACK))
-            addView(button(context, R.string.control_consent_stop, Color.BLACK) { revoke() }.apply {
-                minHeight = 0
-                minimumHeight = 0
-                setPadding(dp(context, 12), dp(context, 4), dp(context, 12), dp(context, 4))
-            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            addView(button(context, R.string.control_consent_stop, Color.BLACK) { stop() }.apply {
+                minimumHeight = dp(context, 48)
+                minHeight = dp(context, 48)
+                setPadding(dp(context, 16), 0, dp(context, 16), 0)
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(context, 48)).apply {
                 marginStart = dp(context, 10)
             })
         }
-        pill = view
-        windows(context).addView(
-            view,
-            overlayParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
-                flags = flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                y = dp(context, 48)
-            },
-        )
+        val added = runCatching {
+            windows(context).addView(
+                view,
+                overlayParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                    flags = flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                    y = dp(context, 48)
+                },
+            )
+        }.isSuccess
+        if (added) pill = view
+        return added
     }
 
     private fun overlayParams(width: Int, height: Int, gravity: Int) = WindowManager.LayoutParams(

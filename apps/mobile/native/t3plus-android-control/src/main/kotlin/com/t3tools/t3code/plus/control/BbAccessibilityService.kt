@@ -21,7 +21,10 @@ class BbAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
-        if (instance === this) instance = null
+        if (instance === this) {
+            instance = null
+            ControlConsent.serviceGone()
+        }
         super.onDestroy()
     }
 

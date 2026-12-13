@@ -93,12 +93,15 @@
     <string name="thread_sync_title">T3Code+ שומר על סנכרון הטרדים</string>
     <string name="thread_sync_body">נשאר מחובר כשהטלפון נעול או שהאפליקציה סגורה.</string>
     <string name="control_consent_title">לאפשר לסוכן לשלוט בטלפון?</string>
-    <string name="control_consent_body">סוכן של T3 רוצה: %1$s. אם תאשר, הוא יוכל להקיש ולפתוח אפליקציות עד שתקיש "עצור" או עד שלא יפעל במשך 2 דקות.</string>
+    <string name="control_consent_body">סוכן של T3 רוצה: %1$s. אם תאשר, הוא יוכל להקיש ולפתוח אפליקציות עד שתקיש \"עצור\" או עד שלא יפעל במשך 2 דקות.</string>
     <string name="control_consent_allow">אישור</string>
     <string name="control_consent_deny">דחייה</string>
     <string name="control_consent_active">סוכן שולט בטלפון</string>
     <string name="control_consent_stop">עצור</string>
     <string name="control_what_launch">לפתוח את %1$s</string>
     <string name="control_what_open">לפתוח את %1$s</string>
-    <string name="control_what_screen">%1$s במסך</string>
+    <string name="control_what_screen">להקיש, להחליק ולהקליד במסך</string>
+    <string name="control_what_t3_screen">לפתוח מסך של T3Code+</string>
+    <string name="control_what_intent">לפתוח אפליקציה אחרת</string>
+    <string name="control_what_call">להתקשר אל %1$s</string>
 </resources>

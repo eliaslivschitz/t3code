@@ -98,5 +98,8 @@
     <string name="control_consent_stop">Stop</string>
     <string name="control_what_launch">open %1$s</string>
     <string name="control_what_open">open %1$s</string>
-    <string name="control_what_screen">%1$s on screen</string>
+    <string name="control_what_screen">tap, swipe and type on the screen</string>
+    <string name="control_what_t3_screen">open a T3Code+ screen</string>
+    <string name="control_what_intent">open another app</string>
+    <string name="control_what_call">call %1$s</string>
 </resources>
