@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
 import { parseSrt, secToSrt, srtTimeToSeconds } from "./srt.ts";
-import { DEFAULT_CAPTION_STYLE, DEFAULT_HOOK_STYLE, styleToAss } from "./textStyle.ts";
+import { captionStyleFor, DEFAULT_HOOK_STYLE, styleToAss, type TextStyle } from "./textStyle.ts";
 
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
 
@@ -14,12 +14,13 @@ export async function burnCaptioned(
   output: string,
   captionsSrt: string,
   hookText: string | null,
+  captionStyle: TextStyle = captionStyleFor(),
 ): Promise<void> {
   const directory = NodePath.dirname(output);
   await NodeFSP.mkdir(directory, { recursive: true });
   const stamped = NodePath.join(directory, `._caption_${Date.now()}.mp4`);
   try {
-    await burnSrt(input, stamped, captionsSrt, DEFAULT_CAPTION_STYLE);
+    await burnSrt(input, stamped, captionsSrt, captionStyle);
     const hook = hookText?.trim();
     if (!hook) {
       await NodeFSP.rename(stamped, output);
@@ -36,7 +37,7 @@ async function burnSrt(
   input: string,
   output: string,
   srt: string,
-  style: typeof DEFAULT_CAPTION_STYLE,
+  style: TextStyle,
 ): Promise<void> {
   const directory = NodePath.dirname(output);
   const dims = await probeDims(input);

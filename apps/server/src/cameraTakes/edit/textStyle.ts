@@ -17,7 +17,7 @@
 type TextAlign = "left" | "center" | "right";
 type BgMode = "none" | "box" | "pill";
 
-interface TextStyle {
+export interface TextStyle {
   fontFamily: string; // one of CURATED_FONTS below
   fontSizePct: number; // text height as % of VIDEO HEIGHT (resolution-independent), e.g. 6
   color: string; // '#RRGGBB' fill
@@ -260,7 +260,7 @@ const CURATED_FONTS = [
   "Rod",
 ];
 
-export const DEFAULT_CAPTION_STYLE: TextStyle = {
+const CLASSIC_CAPTION_STYLE: TextStyle = {
   fontFamily: "Arial",
   fontSizePct: 6,
   color: "#FFFFFF",
@@ -275,8 +275,65 @@ export const DEFAULT_CAPTION_STYLE: TextStyle = {
   bgOpacity: 0.5,
   align: "center",
   posX: 0.5,
-  posY: 0.85,
+  // The top of the lower third, the owner's pick.
+  posY: 0.72,
 };
+
+/** Caption looks a take can name in its edit note (`captionStyle`); classic is the default. */
+export const CAPTION_STYLE_PRESETS = {
+  classic: CLASSIC_CAPTION_STYLE,
+  tiktok: {
+    ...CLASSIC_CAPTION_STYLE,
+    fontSizePct: 7,
+    color: "#FFE600",
+    outlinePct: 0.6,
+    shadowPct: 0,
+    posY: 0.5,
+  },
+  box: {
+    ...CLASSIC_CAPTION_STYLE,
+    outlinePct: 0,
+    shadowPct: 0,
+    bg: "box",
+    bgOpacity: 0.75,
+    boxPadPct: 0.8,
+  },
+  pill: {
+    ...CLASSIC_CAPTION_STYLE,
+    color: "#111111",
+    outlinePct: 0,
+    shadowPct: 0,
+    bg: "pill",
+    bgColor: "#FFFFFF",
+    bgOpacity: 1,
+    boxPadPct: 0.8,
+  },
+  bold: {
+    ...CLASSIC_CAPTION_STYLE,
+    fontSizePct: 7,
+    outlineColor: "#E53935",
+    outlinePct: 0.6,
+    shadowPct: 0,
+  },
+  soft: {
+    ...CLASSIC_CAPTION_STYLE,
+    bold: false,
+    italic: true,
+    outlinePct: 0,
+    shadowPct: 0.2,
+    posY: 0.2,
+  },
+} satisfies Record<string, TextStyle>;
+
+/** An unknown preset id burns as classic; `posY` moves the captions without changing the look. */
+export function captionStyleFor(preset?: string, posY?: number): TextStyle {
+  const style =
+    preset !== undefined && Object.hasOwn(CAPTION_STYLE_PRESETS, preset)
+      ? CAPTION_STYLE_PRESETS[preset as keyof typeof CAPTION_STYLE_PRESETS]
+      : CLASSIC_CAPTION_STYLE;
+  if (posY === undefined || !Number.isFinite(posY)) return style;
+  return { ...style, posY: Math.min(0.95, Math.max(0.05, posY)) };
+}
 
 export const DEFAULT_HOOK_STYLE: TextStyle = {
   fontFamily: "Arial",

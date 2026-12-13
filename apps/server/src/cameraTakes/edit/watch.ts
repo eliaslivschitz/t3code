@@ -3,7 +3,8 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { isSettled, processTake, shouldProcess } from "./pipeline.ts";
+import { planGroup } from "./join.ts";
+import { groupSidecar, isSettled, processEdit, processTake, shouldProcess } from "./pipeline.ts";
 import { parseJournalTake, readSidecar, type JournalTake } from "./sidecar.ts";
 
 const home =
@@ -38,23 +39,29 @@ async function run(): Promise<void> {
   }, 15_000);
 }
 
+/**
+ * The offset only moves past settled lines. A group still waiting for clips holds the offset but
+ * not the queue: later takes are edited meanwhile and skipped as settled once it moves.
+ */
 async function tick(): Promise<void> {
   if (ticking) return;
   ticking = true;
   try {
     const offsetFile = NodePath.join(home, "journal.offset");
+    let advance = true;
+    let journal: Promise<Array<JournalTake>> | null = null;
     for (const line of await pendingLines()) {
       if (line.take) {
-        const sidecar = await readSidecar(line.take.path);
-        if (isSettled(sidecar)) {
-          await NodeFSP.writeFile(offsetFile, String(line.end));
+        const outcome = line.take.group
+          ? await editGroup(line.take.group.id, await (journal ??= journalTakes()))
+          : await editTake(line.take);
+        if (outcome === "blocked") break;
+        if (outcome === "waiting") {
+          advance = false;
           continue;
         }
-        if (!shouldProcess(sidecar)) break;
-        await processTake(line.take);
-        if (!isSettled(await readSidecar(line.take.path))) break;
       }
-      await NodeFSP.writeFile(offsetFile, String(line.end));
+      if (advance) await NodeFSP.writeFile(offsetFile, String(line.end));
     }
     await writeStatus("up");
   } catch (error) {
@@ -64,6 +71,43 @@ async function tick(): Promise<void> {
   } finally {
     ticking = false;
   }
+}
+
+type Outcome = "settled" | "waiting" | "blocked";
+
+async function editTake(take: JournalTake): Promise<Outcome> {
+  const sidecar = await readSidecar(take.path);
+  if (isSettled(sidecar)) return "settled";
+  if (!shouldProcess(sidecar)) return "blocked";
+  await processTake(take);
+  return isSettled(await readSidecar(take.path)) ? "settled" : "blocked";
+}
+
+async function editGroup(groupId: string, journal: ReadonlyArray<JournalTake>): Promise<Outcome> {
+  const members = journal.filter((take) => take.group?.id === groupId);
+  const sidecar = groupSidecar(await Promise.all(members.map((take) => readSidecar(take.path))));
+  if (isSettled(sidecar)) return "settled";
+  const plan = planGroup(members, Date.now());
+  if (plan.kind === "wait") return "waiting";
+  if (!shouldProcess(sidecar)) return "blocked";
+  const settled = await processEdit({ clips: plan.clips, groupId, missing: plan.missing });
+  return isSettled(settled) ? "settled" : "blocked";
+}
+
+/** Every take in the journal; a group's earlier clips can sit before the offset. */
+async function journalTakes(): Promise<Array<JournalTake>> {
+  let text = "";
+  try {
+    text = await NodeFSP.readFile(NodePath.join(mediaRoot, "journal.jsonl"), "utf8");
+  } catch {
+    return [];
+  }
+  const takes: Array<JournalTake> = [];
+  for (const line of text.split("\n")) {
+    const take = parseJournalTake(line);
+    if (take) takes.push(take);
+  }
+  return takes;
 }
 
 async function ensureOffset(): Promise<void> {
