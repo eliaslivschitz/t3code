@@ -527,7 +527,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const isRecordingDictation = voiceInput.state.phase === "recording";
   // The bars stand in for an empty draft until the transcript lands, so stopping never flashes the
   // placeholder. A draft that already had text stays readable, and its level floats above instead.
-  // Hex Live types into the draft as it listens, so the draft stays visible.
+  // Hex Live types into the draft as it listens, so the draft stays visible and the level floats.
   const dictationCoversDraft =
     !voiceInput.isLiveMode &&
     !voiceInput.draftHadText &&
@@ -535,12 +535,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       voiceInput.state.phase === "transcribing" ||
       voiceInput.state.phase === "post-processing");
   const dictationLevelFloats =
-    voiceInput.draftHadText && (isRecordingDictation || voiceInput.state.phase === "transcribing");
-  // The spoken message is the content, so Send takes the slot an empty draft gives to Stop or Resume.
-  const dictationOwnsSend = isRecordingDictation || voiceInput.sendPending;
+    (voiceInput.draftHadText || voiceInput.isLiveMode) &&
+    (isRecordingDictation || voiceInput.state.phase === "transcribing");
   // Hex Live owns its own recording, so the built-in send queue has nothing to release; Send goes
   // through handleSend, which drains Hex first.
   const dictationQueuesSend = isRecordingDictation && !voiceInput.isLiveMode;
+  // The spoken message is the content, so Send takes the slot an empty draft gives to Stop or
+  // Resume. Hex Live keeps Stop, since its Send is only reachable once the draft has text.
+  const dictationOwnsSend = dictationQueuesSend || voiceInput.sendPending;
   const geminiLive = useGeminiLiveCall(composerOwnerKey);
   // Gemini Live holds the microphone, so dictation stays out of the composer during a call.
   const isGeminiLiveIdle = geminiLive.snapshot.phase === "idle";
