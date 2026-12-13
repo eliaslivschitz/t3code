@@ -146,16 +146,17 @@ export function SettingsAndroidRouteScreen() {
 
   const refreshStatus = useCallback(async () => {
     if (!available) return;
-    try {
-      const [next, nextMailbox] = await Promise.all([
-        getAndroidControlStatus(),
-        mailboxSupported ? getAndroidMailboxStatus().catch(() => null) : Promise.resolve(null),
-      ]);
-      setStatus(next);
-      if (nextMailbox) setMailboxStatus(nextMailbox);
-    } catch {
-      // Ignore transient native read failures; next focus refreshes.
-    }
+    await Promise.all([
+      getAndroidControlStatus(),
+      mailboxSupported ? getAndroidMailboxStatus().catch(() => null) : Promise.resolve(null),
+    ])
+      .then(([next, nextMailbox]) => {
+        setStatus(next);
+        if (nextMailbox) setMailboxStatus(nextMailbox);
+      })
+      .catch(() => {
+        // Ignore transient native read failures; next focus refreshes.
+      });
   }, [available, mailboxSupported]);
 
   useFocusEffect(
@@ -251,12 +252,11 @@ export function SettingsAndroidRouteScreen() {
 
   async function handleRunMailboxSelfTest() {
     setBusyKey("mailbox:selftest");
-    try {
-      const result = await runAndroidMailboxSelfTest(null);
-      if (result) setMailboxStatus(result);
-    } finally {
-      setBusyKey(null);
-    }
+    await runAndroidMailboxSelfTest(null)
+      .then((result) => {
+        if (result) setMailboxStatus(result);
+      })
+      .finally(() => setBusyKey(null));
   }
 
   async function handleOpenStagedInstaller(target: "plus" | "lite") {

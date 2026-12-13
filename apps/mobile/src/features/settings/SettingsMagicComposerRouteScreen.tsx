@@ -80,17 +80,13 @@ export function SettingsMagicComposerRouteScreen() {
   const saveMcPatch = async (patch: Partial<MagicComposerSettings>) => {
     if (!canWriteSettings || displayTargets.length === 0 || saving) return;
     setSaving(true);
-    try {
-      await writeSettings(
-        displayTargets,
-        displayTargets.map((target) => ({
-          environmentId: target.environment.environmentId,
-          patch: { magicComposer: patch },
-        })),
-      );
-    } finally {
-      setSaving(false);
-    }
+    await writeSettings(
+      displayTargets,
+      displayTargets.map((target) => ({
+        environmentId: target.environment.environmentId,
+        patch: { magicComposer: patch },
+      })),
+    ).finally(() => setSaving(false));
   };
 
   const runTryIt = async () => {
@@ -98,27 +94,26 @@ export function SettingsMagicComposerRouteScreen() {
     if (!environmentId || trimmed.length === 0 || testBusy || !canAssess) return;
     setTestBusy(true);
     setTestError(null);
-    try {
-      const outcome = await runAssess({
-        environmentId,
-        input: {
-          text: trimmed,
-          target: {
-            kind: "new",
-            ...(tryItProjectId !== undefined ? { projectId: tryItProjectId } : {}),
-          },
-          dryRun: true,
+    await runAssess({
+      environmentId,
+      input: {
+        text: trimmed,
+        target: {
+          kind: "new",
+          ...(tryItProjectId !== undefined ? { projectId: tryItProjectId } : {}),
         },
-      });
-      if (outcome._tag === "Success") {
-        setTestResult(outcome.value);
-      } else {
-        setTestResult(null);
-        setTestError(formatErrorMessage(outcome.cause));
-      }
-    } finally {
-      setTestBusy(false);
-    }
+        dryRun: true,
+      },
+    })
+      .then((outcome) => {
+        if (outcome._tag === "Success") {
+          setTestResult(outcome.value);
+        } else {
+          setTestResult(null);
+          setTestError(formatErrorMessage(outcome.cause));
+        }
+      })
+      .finally(() => setTestBusy(false));
   };
 
   const instructionsDirty = instructionsDraft !== mc.instructions;

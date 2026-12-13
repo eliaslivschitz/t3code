@@ -89,8 +89,10 @@ export function WhatsAppInbox({
     setReady(false);
     setFailed(false);
   }
-  const source = useMemo(() => displayed ? { html: displayed.html, baseUrl: INBOX_ORIGIN + "/" } : bundledSource,
-    [displayed, bundledSource]);
+  const source = useMemo(
+    () => (displayed ? { html: displayed.html, baseUrl: INBOX_ORIGIN + "/" } : bundledSource),
+    [displayed, bundledSource],
+  );
   const controls = useWorkspaceTabControls();
   const publishConversation = useEffectEvent((open: boolean) => {
     controls?.dispatch({ type: "whatsAppConversation", open });
@@ -181,51 +183,56 @@ export function WhatsAppInbox({
       post(target, { type: "openwa-response", id: message.id, ok: false });
       return;
     }
-    const writes = message.operation === "send" || (message.operation === "localDraft" && "text" in message.input);
+    const writes =
+      message.operation === "send" ||
+      (message.operation === "localDraft" && "text" in message.input);
     if (writes) setPendingWrites((count) => count + 1);
-    try {
-      const data =
-        message.operation === "syncChats" && supportsCheckpoint
-          ? await syncCheckpoint(message.input.cursor, async (cursor) => {
-              const result = await Effect.runPromise(
-                awaitAtomResult(
-                  appAtomRegistry,
-                  serverEnvironment.whatsappSyncChats({
-                    environmentId,
-                    input: { ...account, ...(cursor ? { cursor } : {}) },
-                  }),
-                  { refresh: true },
-                ),
-              );
-              if (target !== view.current) throw new Error("WhatsApp view closed");
-              return result;
-            })
-          : await executeOpenWaRequest(
-              {
-                registry: appAtomRegistry,
-                server: serverEnvironment,
-                environmentId,
-                account,
-                newId: uuidv4,
-                copy: async (chatId: string, name: string) => {
-                  const { text, fragment } = whatsAppContextFragment(
-                    environmentId,
-                    { ...account, chatId },
-                    name,
-                  );
-                  await writeComposerContextClipboard(text, fragment);
-                },
-              },
-              message,
+    const perform = async () =>
+      message.operation === "syncChats" && supportsCheckpoint
+        ? await syncCheckpoint(message.input.cursor, async (cursor) => {
+            const result = await Effect.runPromise(
+              awaitAtomResult(
+                appAtomRegistry,
+                serverEnvironment.whatsappSyncChats({
+                  environmentId,
+                  input: { ...account, ...(cursor ? { cursor } : {}) },
+                }),
+                { refresh: true },
+              ),
             );
-      if (target === view.current)
-        post(target, { type: "openwa-response", id: message.id, ok: true, data });
-    } catch {
-      if (target === view.current)
-        post(target, { type: "openwa-response", id: message.id, ok: false });
-    } finally {
-      if (writes) setPendingWrites((count) => count - 1);
-    }
+            if (target !== view.current) throw new Error("WhatsApp view closed");
+            return result;
+          })
+        : await executeOpenWaRequest(
+            {
+              registry: appAtomRegistry,
+              server: serverEnvironment,
+              environmentId,
+              account,
+              newId: uuidv4,
+              copy: async (chatId: string, name: string) => {
+                const { text, fragment } = whatsAppContextFragment(
+                  environmentId,
+                  { ...account, chatId },
+                  name,
+                );
+                await writeComposerContextClipboard(text, fragment);
+              },
+            },
+            message,
+          );
+    await perform()
+      .then((data) => {
+        if (target === view.current)
+          post(target, { type: "openwa-response", id: message.id, ok: true, data });
+      })
+      .catch(() => {
+        if (target === view.current)
+          post(target, { type: "openwa-response", id: message.id, ok: false });
+      })
+      .finally(() => {
+        if (writes) setPendingWrites((count) => count - 1);
+      });
   }
   if (failed)
     return (
