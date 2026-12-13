@@ -55,6 +55,9 @@ describe("subscription widget snapshots", () => {
     const snapshot = buildSubscriptionUsageSnapshot(
       presentations([provider({ displayName: "private@example.com" })]),
       deepLink,
+      6,
+      undefined,
+      true,
     );
     expect(snapshot.checkedAt).toBe(now);
     expect(snapshot.providers[0]).toMatchObject({
@@ -66,7 +69,7 @@ describe("subscription widget snapshots", () => {
     expect(JSON.stringify(snapshot)).not.toContain("private@example.com");
   });
   it("words the widget by what is used when the app shows used", () => {
-    const left = buildSubscriptionUsageSnapshot(presentations(), deepLink);
+    const left = buildSubscriptionUsageSnapshot(presentations(), deepLink, 6, undefined, false);
     const used = buildSubscriptionUsageSnapshot(presentations(), deepLink, 6, undefined, true);
     expect(left.showUsed).toBe(false);
     expect(left.text?.left).toBe("left");
@@ -93,7 +96,7 @@ describe("subscription widget snapshots", () => {
         ],
       },
     });
-    const snapshot = buildSubscriptionUsageSnapshot(input, deepLink);
+    const snapshot = buildSubscriptionUsageSnapshot(input, deepLink, 6, undefined, true);
     expect(snapshot.providers[0]?.detail).toBe("Subscription remaining");
     expect(snapshot.providers[0]?.windows[0]?.remaining).toBe(20);
   });
@@ -142,6 +145,9 @@ describe("subscription widget snapshots", () => {
     const before = buildSubscriptionUsageSnapshot(
       makePresentations([initialProvider], [initialHub]),
       deepLink,
+      6,
+      undefined,
+      true,
     );
     expect(before.checkedAt).toBe(now);
     expect(before.providers.map((entry) => entry.expiresAt)).toEqual([
@@ -185,6 +191,9 @@ describe("subscription widget snapshots", () => {
     const after = buildSubscriptionUsageSnapshot(
       makePresentations(updatedProviders, updatedSources),
       deepLink,
+      6,
+      undefined,
+      true,
     );
     expect(after.checkedAt).toBe(tenMinutesLaterMs);
     expect(after.providers.map((entry) => entry.expiresAt)).toEqual([
