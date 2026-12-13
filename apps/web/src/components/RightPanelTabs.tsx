@@ -59,6 +59,7 @@ import {
   FileDiff,
   Files,
   Globe2,
+  LayoutTemplate,
   MessagesSquare,
   Plus,
   TerminalSquare,
@@ -665,6 +666,8 @@ function surfaceTitle(
   resolve: MessageResolver = m,
 ): string {
   switch (surface.kind) {
+    case "thread-page":
+      return resolve(msg("Thread page"));
     case "diff":
       return resolve(msg("Diff"));
     case "files":
@@ -761,6 +764,8 @@ function SurfaceIcon({
   switch (surface.kind) {
     case "preview":
       return <PreviewFavicon capturedUrl={previewCapturedUrl} url={previewUrl} />;
+    case "thread-page":
+      return <LayoutTemplate className="size-3 shrink-0" />;
     case "diff":
       return <FileDiff className="size-3 shrink-0" />;
     case "files":

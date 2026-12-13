@@ -37,6 +37,7 @@ export function AttachmentDocumentBody(props: {
   readonly name: string;
   readonly environmentId: EnvironmentId | null;
   readonly htmlRender: boolean;
+  readonly threadPage?: boolean;
   readonly nativeViewer: "pending" | "open" | "unavailable" | null;
   readonly nativeError: string | null;
   readonly onOpenNative: () => void;
@@ -48,9 +49,13 @@ export function AttachmentDocumentBody(props: {
     return (
       <View className="flex-1 items-center justify-center bg-sheet px-6">
         <EmptyState
-          title={gt`File unavailable`}
-          detail={document.error}
-          actionLabel={gt`Try again`}
+          title={props.threadPage ? gt`No thread page yet` : gt`File unavailable`}
+          detail={
+            props.threadPage
+              ? gt`Ask the agent to build this thread's page: status, decisions, links, files and commands in one place it keeps up to date.`
+              : document.error
+          }
+          actionLabel={props.threadPage ? gt`Check again` : gt`Try again`}
           onAction={document.retry}
         />
       </View>

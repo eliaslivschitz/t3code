@@ -222,6 +222,10 @@
       "types": "./src/htmlRender.ts",
       "import": "./src/htmlRender.ts"
     },
+    "./threadPage": {
+      "types": "./src/threadPage.ts",
+      "import": "./src/threadPage.ts"
+    },
     "./favicon": {
       "types": "./src/favicon.ts",
       "import": "./src/favicon.ts"

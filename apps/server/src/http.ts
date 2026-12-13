@@ -18,6 +18,7 @@ import {
   HTML_RENDER_ESCAPE_SCRIPT,
   HTML_RENDER_FULLSCREEN_PARAM,
 } from "@t3tools/shared/htmlRender";
+import { isThreadPageAttachmentId } from "@t3tools/shared/threadPage";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import {
   DESKTOP_READINESS_CHALLENGE_MAX_LENGTH,
@@ -288,8 +289,11 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
 ) {
   const headers = assetResponseHeaders(asset.path, asset);
   const isFilePreview = asset.renderIntent === "file-preview";
-  if (isFilePreview) {
-    // The signed URL stays the same while the workspace file changes, so a reload must revalidate.
+  if (
+    isFilePreview ||
+    isThreadPageAttachmentId(asset.path.replace(/^.*[\\/]/, "").replace(/\.html$/i, ""))
+  ) {
+    // The signed URL stays the same while the file changes, so a reload must revalidate.
     headers["Cache-Control"] = "private, no-cache";
   }
   if (

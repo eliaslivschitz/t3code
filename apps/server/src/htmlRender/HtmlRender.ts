@@ -26,6 +26,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -33,6 +34,7 @@ import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { openMediaFile } from "../assets/MediaFile.ts";
 import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
 import { createAttachmentId } from "../attachmentStore.ts";
+import { threadPageAttachmentId } from "@t3tools/shared/threadPage";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerConfig from "../config.ts";
@@ -45,6 +47,8 @@ import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
 const MIB = 1024 * 1024;
 const MAX_IMAGE_BYTES = 10 * MIB;
 const MAX_PAGE_BYTES = 25 * MIB;
+// Edits grow the source an agent reads back into its context, so cap it like inline html.
+const MAX_THREAD_PAGE_SOURCE_BYTES = 512_000;
 const HTML_FILE_EXTENSION = /\.html?$/i;
 // Like the image check, judge the bytes: a renamed .env or key does not start like a page.
 const HTML_DOCUMENT_START = /^\s*<(?:!doctype\s+html|html)[\s>]/i;
@@ -192,6 +196,34 @@ export class HtmlRenderStoreError extends Schema.TaggedError<HtmlRenderStoreErro
   }
 }
 
+export class ThreadPageEditError extends Schema.TaggedError<ThreadPageEditError>()(
+  "ThreadPageEditError",
+  {
+    edit: Schema.Number,
+    reason: Schema.Literals(["no-page", "not-found", "ambiguous", "too-large"]),
+  },
+) {
+  override get message(): string {
+    switch (this.reason) {
+      case "no-page":
+        return "This thread has no page source to edit yet. Pass html for the whole page.";
+      case "not-found":
+        return `Edit ${this.edit + 1}: oldText is not in the page. Read the page with thread_page_read and copy the text exactly.`;
+      case "ambiguous":
+        return `Edit ${this.edit + 1}: oldText occurs more than once. Include more of the surrounding text.`;
+      case "too-large":
+        return "The page source would pass 500 KB. Trim it, or link to files for the detail.";
+    }
+  }
+}
+
+export interface ThreadPageEdit {
+  readonly oldText: string;
+  readonly newText: string;
+}
+
+export type ThreadPageSource = HtmlRenderSource | { readonly edits: ReadonlyArray<ThreadPageEdit> };
+
 export type HtmlRenderPrepareError =
   | HtmlRenderImagesNotFoundError
   | HtmlRenderLocalImagesDeniedError
@@ -232,6 +264,19 @@ export class HtmlRender extends Context.Service<
       | HtmlRenderPrepareError
       | HtmlRenderStoreError
     >;
+    readonly publishThreadPage: (
+      input: ThreadPageSource & { readonly threadId: ThreadId; readonly localImages: boolean },
+    ) => Effect.Effect<
+      { readonly attachmentId: string },
+      | HtmlRenderFileError
+      | HtmlRenderFileTooLargeError
+      | HtmlRenderPrepareError
+      | HtmlRenderStoreError
+      | ThreadPageEditError
+    >;
+    readonly readThreadPage: (
+      threadId: ThreadId,
+    ) => Effect.Effect<string | undefined, HtmlRenderStoreError>;
     readonly preview: (
       input: HtmlRenderSource & {
         readonly threadId?: ThreadId | undefined;
@@ -698,6 +743,114 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const threadPagePath = (threadId: ThreadId) => {
+    const attachmentId = threadPageAttachmentId(threadId);
+    const filePath =
+      attachmentId === null
+        ? null
+        : resolveAttachmentRelativePath({
+            attachmentsDir: config.attachmentsDir,
+            relativePath: `${attachmentId}.html`,
+          });
+    return attachmentId === null || filePath === null
+      ? Effect.fail(new HtmlRenderStoreError({ cause: new Error("Invalid thread id.") }))
+      : Effect.succeed({ attachmentId, filePath });
+  };
+
+  // The source the agent wrote, before the theme and inlined images, sits in the attachment's
+  // text sidecar, which every attachment cleanup already removes with the page.
+  const readPageSource = (filePath: string) =>
+    fileSystem.readFileString(`${filePath}.txt`).pipe(
+      Effect.map((source): string | undefined => source),
+      Effect.catchTags({
+        PlatformError: (error) =>
+          error.reason._tag === "NotFound"
+            ? Effect.undefined
+            : Effect.fail(new HtmlRenderStoreError({ cause: error })),
+      }),
+    );
+
+  const applyEdits = Effect.fn("HtmlRender.applyEdits")(function* (
+    source: string | undefined,
+    edits: ReadonlyArray<ThreadPageEdit>,
+  ) {
+    if (source === undefined) {
+      return yield* new ThreadPageEditError({ edit: 0, reason: "no-page" });
+    }
+    let html = source;
+    for (const [edit, { oldText, newText }] of edits.entries()) {
+      const at = oldText.length === 0 ? -1 : html.indexOf(oldText);
+      if (at === -1) return yield* new ThreadPageEditError({ edit, reason: "not-found" });
+      if (html.indexOf(oldText, at + 1) !== -1) {
+        return yield* new ThreadPageEditError({ edit, reason: "ambiguous" });
+      }
+      html = html.slice(0, at) + newText + html.slice(at + oldText.length);
+    }
+    return html;
+  });
+
+  // Viewers read these files while they are replaced, so swap each in whole.
+  // Windows refuses to rename over a file a viewer is still streaming, so after a few tries write
+  // the bytes in place: a reader mid-stream may then see a mixed page, but the write lands.
+  const replaceFile = (threadId: ThreadId, filePath: string, content: string) => {
+    const tempPath = `${filePath}.${createAttachmentId(threadId) ?? "page"}.tmp`;
+    return fileSystem.writeFileString(tempPath, content).pipe(
+      Effect.andThen(
+        fileSystem.rename(tempPath, filePath).pipe(
+          Effect.retry({ times: 4, schedule: Schedule.spaced("50 millis") }),
+          Effect.catch(() =>
+            fileSystem
+              .writeFileString(filePath, content)
+              .pipe(Effect.andThen(fileSystem.remove(tempPath, { force: true }))),
+          ),
+        ),
+      ),
+      Effect.onError(() => fileSystem.remove(tempPath, { force: true }).pipe(Effect.ignore)),
+      Effect.mapError((cause) => new HtmlRenderStoreError({ cause })),
+    );
+  };
+
+  // A parent and its subagent may edit one page at once; serialize per page so neither edit is lost.
+  const pageWrites = new Map<string, Semaphore.Semaphore>();
+  const pageLock = (filePath: string) => {
+    let lock = pageWrites.get(filePath);
+    if (lock === undefined) {
+      lock = Semaphore.makeUnsafe(1);
+      pageWrites.set(filePath, lock);
+    }
+    return lock;
+  };
+
+  const publishThreadPage = Effect.fn("HtmlRender.publishThreadPage")(function* (
+    input: ThreadPageSource & { readonly threadId: ThreadId; readonly localImages: boolean },
+  ) {
+    const { attachmentId, filePath } = yield* threadPagePath(input.threadId);
+    return yield* pageLock(filePath).withPermits(1)(
+      Effect.gen(function* () {
+        const source =
+          "edits" in input
+            ? yield* applyEdits(yield* readPageSource(filePath), input.edits)
+            : yield* readSource(input);
+        const sourceBytes = Buffer.byteLength(source);
+        if (sourceBytes > MAX_THREAD_PAGE_SOURCE_BYTES) {
+          return yield* new ThreadPageEditError({ edit: 0, reason: "too-large" });
+        }
+        const html = yield* prepare(source, input.localImages);
+        // Source first: if the page swap then fails, the next write rebuilds it from the source.
+        yield* replaceFile(input.threadId, `${filePath}.txt`, source).pipe(
+          Effect.andThen(replaceFile(input.threadId, filePath, html)),
+          Effect.uninterruptible,
+        );
+        return { attachmentId };
+      }),
+    );
+  });
+
+  const readThreadPage = Effect.fn("HtmlRender.readThreadPage")(function* (threadId: ThreadId) {
+    const { filePath } = yield* threadPagePath(threadId);
+    return yield* readPageSource(filePath);
+  });
+
   const preview = Effect.fn("HtmlRender.preview")(function* (
     input: HtmlRenderSource & {
       readonly threadId?: ThreadId | undefined;
@@ -753,7 +906,7 @@ const make = Effect.gen(function* () {
     } satisfies HtmlPreview;
   });
 
-  return HtmlRender.of({ prepare, publish, preview });
+  return HtmlRender.of({ prepare, publish, publishThreadPage, readThreadPage, preview });
 });
 
 export const layer = Layer.effect(HtmlRender, make);

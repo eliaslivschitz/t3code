@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- tests inject swaps at the native open boundary.
+import { threadPageAttachmentId } from "@t3tools/shared/threadPage";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
@@ -1458,6 +1459,25 @@ describe("AssetAccess", () => {
       expect(
         yield* resolveAsset(suffix.slice(0, separatorIndex), suffix.slice(separatorIndex + 1)),
       ).toEqual({ kind: "file", path: attachmentPath });
+    }).pipe(Effect.provide(layerTest)),
+  );
+  it.effect("gives the thread page a revision that moves when the page is rewritten", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const attachmentId = threadPageAttachmentId("thread-1")!;
+      const pagePath = path.join(config.attachmentsDir, `${attachmentId}.html`);
+      const resource = { _tag: "attachment" as const, attachmentId, mimeType: "text/html" };
+      yield* fileSystem.makeDirectory(config.attachmentsDir, { recursive: true });
+      yield* fileSystem.writeFileString(pagePath, "<!doctype html><p>one</p>");
+      const first = yield* issueAssetUrl({ resource });
+      yield* fileSystem.writeFileString(`${pagePath}.next`, "<!doctype html><p>two, longer</p>");
+      yield* fileSystem.rename(`${pagePath}.next`, pagePath);
+      const second = yield* issueAssetUrl({ resource });
+
+      expect(first.fileRevision).toEqual(expect.any(String));
+      expect(second.fileRevision).not.toBe(first.fileRevision);
     }).pipe(Effect.provide(layerTest)),
   );
   it.effect("issues project favicon capabilities with a signed fallback", () =>

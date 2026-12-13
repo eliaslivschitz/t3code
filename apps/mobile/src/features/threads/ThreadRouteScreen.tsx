@@ -1,4 +1,5 @@
 import { standaloneThreadMessage } from "@t3tools/client-runtime/operations";
+import { threadPageAttachmentId } from "@t3tools/shared/threadPage";
 import * as Dialog from "../../components/ui/Dialog";
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -1162,6 +1163,22 @@ function ThreadRouteContent(
     }
   };
 
+  const threadPageId = selectedThread ? threadPageAttachmentId(selectedThread.id) : null;
+  const handleOpenThreadPage =
+    selectedThread && threadPageId !== null
+      ? () =>
+          void navigation.navigate("ThreadAttachment", {
+            environmentId: String(selectedThread.environmentId),
+            threadId: String(selectedThread.id),
+            attachmentId: threadPageId,
+            name: selectedThread.title || gt`Thread page`,
+            mimeType: "text/html",
+            sizeBytes: "0",
+            htmlRender: "1",
+            threadPage: "1",
+          })
+      : undefined;
+
   const handleOpenTerminal = (nextTerminalId?: string | null) => {
     if (
       !selectedThread ||
@@ -1281,6 +1298,7 @@ function ThreadRouteContent(
     onOpenTerminal: handleOpenTerminal,
     onOpenNewTerminal: handleOpenNewTerminal,
     onRunProjectScript: handleRunProjectScript,
+    onOpenThreadPage: handleOpenThreadPage,
     onPull: gitActions.onPullSelectedThreadBranch,
     onRunAction: gitActions.onRunSelectedThreadGitAction,
   };

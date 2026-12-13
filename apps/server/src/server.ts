@@ -68,6 +68,7 @@ import * as BeadsTurnJudge from "./beads/BeadsTurnJudge.ts";
 import * as LocalSpeechSynthesis from "./speech/LocalSpeechSynthesis.ts";
 import * as MathSpeech from "./speech/MathSpeech.ts";
 import * as SpeechAligner from "./speech/SpeechAligner.ts";
+import * as StallWatchdog from "./stallWatchdog/StallWatchdog.ts";
 import * as SpeechService from "./speech/SpeechService.ts";
 import * as CloudSpeech from "./speech/CloudSpeech.ts";
 import * as DecisionEngine from "./decisionEngine/DecisionEngine.ts";
@@ -843,6 +844,15 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     }),
   ).pipe(
     Layer.provide(BeadsTurnJudge.layer),
+    Layer.provide(BeadsService.layer),
+    Layer.provide(ProjectionStoreV2.layer),
+  ),
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      yield* (yield* StallWatchdog.StallWatchdog).start();
+    }),
+  ).pipe(
+    Layer.provide(StallWatchdog.layer),
     Layer.provide(BeadsService.layer),
     Layer.provide(ProjectionStoreV2.layer),
   ),

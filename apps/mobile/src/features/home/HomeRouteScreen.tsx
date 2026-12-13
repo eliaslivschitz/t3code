@@ -190,10 +190,30 @@ export function HomeRouteScreen() {
     setSelection(effectiveSelection);
   }
 
+  const filter = {
+    customized: selectedEnvironmentId !== null || selectedProjectKey !== null,
+    items: buildHomeListFilterMenuItems(
+      {
+        environments,
+        projects: projectFilterOptions,
+        selectedEnvironmentId,
+        selectedProjectKey,
+        onEnvironmentChange: setSelectedEnvironmentId,
+        onOpenProjects: () => navigation.navigate("ProjectDirectory"),
+        onProjectChange: setSelectedProjectKey,
+        ...(hasSelectableThreads && !effectiveSelection.active
+          ? { onSelectThreads: () => setSelection(enterThreadSelection()) }
+          : {}),
+      },
+      m,
+    ),
+  };
+
   if (layout.usesSplitView && !nativePrimaryColumn) {
     return (
       <WorkspaceListEmptyDetail
         hasConnections={catalogState.hasConnections}
+        {...(Platform.OS === "android" ? { filter } : {})}
         onAddConnection={() => openSettings(navigation, "SettingsEnvironmentNew")}
         onStartNewTask={startNewTask}
       />
@@ -211,24 +231,7 @@ export function HomeRouteScreen() {
           placeholder: gt({ context: "search field placeholder" })`Search`,
           accessibilityLabel: gt`Search threads`,
         }}
-        filter={{
-          customized: selectedEnvironmentId !== null || selectedProjectKey !== null,
-          items: buildHomeListFilterMenuItems(
-            {
-              environments,
-              projects: projectFilterOptions,
-              selectedEnvironmentId,
-              selectedProjectKey,
-              onEnvironmentChange: setSelectedEnvironmentId,
-              onOpenProjects: () => navigation.navigate("ProjectDirectory"),
-              onProjectChange: setSelectedProjectKey,
-              ...(hasSelectableThreads && !effectiveSelection.active
-                ? { onSelectThreads: () => setSelection(enterThreadSelection()) }
-                : {}),
-            },
-            m,
-          ),
-        }}
+        filter={filter}
       />
 
       <HomeScreen

@@ -41,6 +41,7 @@ import {
   ORCHESTRATION_PROTOCOL_HEADER,
 } from "@t3tools/contracts";
 import { layerOtlpSerialization } from "@t3tools/shared/observability";
+import { threadPageAttachmentId } from "@t3tools/shared/threadPage";
 import {
   DESKTOP_READINESS_PROOF_PATH,
   isValidDesktopReadinessProof,
@@ -145,6 +146,27 @@ describe("workspace page preview responses", () => {
       expect(yield* read({ path: page, renderIntent: "file-preview", download: true })).toBe(html);
       expect(yield* read({ path: page })).toBe(html);
       expect(yield* read({ path: style, renderIntent: "file-preview" })).toBe("body{}");
+    }).pipe(Effect.provide(layerFileResponse)),
+  );
+
+  it.effect("make the browser revalidate a thread page, which changes at the same URL", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-page-" });
+      const page = path.join(directory, `${threadPageAttachmentId("thread-1")}.html`);
+      const render = path.join(
+        directory,
+        "thread-1-00000000-0000-4000-8000-000000000001-html.html",
+      );
+      yield* fs.writeFileString(page, "<!doctype html><p>page</p>");
+      yield* fs.writeFileString(render, "<!doctype html><p>render</p>");
+      const cacheControl = (file: string) =>
+        assetFileResponse({ path: file }).pipe(
+          Effect.map((response) => HttpServerResponse.toWeb(response).headers.get("cache-control")),
+        );
+      expect(yield* cacheControl(page)).toBe("private, no-cache");
+      expect(yield* cacheControl(render)).toBe("private, max-age=3600");
     }).pipe(Effect.provide(layerFileResponse)),
   );
 });

@@ -1,5 +1,5 @@
 import {
-  PanelBottomIcon,
+  LayoutTemplateIcon,
   PanelRightIcon,
   SquareMenuIcon,
   Maximize2Icon,
@@ -17,18 +17,18 @@ import { PopoverCreateHandle, PopoverTrigger } from "../ui/popover";
 import { useMobileSidebarSheetMounted } from "../ui/sidebar";
 import { Toggle } from "../ui/toggle";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { preloadThreadTerminalDrawer } from "../PersistentThreadTerminals";
 
 /** Matches the right inset of `ThreadPanelHeaderControl`. */
 const THREAD_PANEL_HEADER_INSET_PX = 12;
 
 export interface PanelLayoutControlsProps {
   showThreadPanelControl?: boolean;
-  showTerminalControl?: boolean;
+  showThreadPageControl?: boolean;
   showRightPanelControl?: boolean;
-  terminalAvailable: boolean;
-  terminalOpen: boolean;
-  terminalShortcutLabel: string | null;
+  threadPageAvailable: boolean;
+  threadPageOpen: boolean;
+  /** The page changed since the reader last had it open. */
+  threadPageUpdated?: boolean;
   threadPanelOpen: boolean;
   threadPanelPresentation: ThreadPanelPresentation;
   threadPanelPopoverHandle?: ReturnType<typeof PopoverCreateHandle>;
@@ -37,18 +37,18 @@ export interface PanelLayoutControlsProps {
   rightPanelOpen: boolean;
   rightPanelShortcutLabel: string | null;
   rightPanelUnavailableLabel?: string;
-  onToggleTerminal: () => void;
+  onToggleThreadPage: () => void;
   onToggleThreadPanel: () => void;
   onToggleRightPanel: () => void;
 }
 
 export const PanelLayoutControls = memo(function PanelLayoutControls({
   showThreadPanelControl = true,
-  showTerminalControl = true,
+  showThreadPageControl = true,
   showRightPanelControl = true,
-  terminalAvailable,
-  terminalOpen,
-  terminalShortcutLabel,
+  threadPageAvailable,
+  threadPageOpen,
+  threadPageUpdated = false,
   threadPanelOpen,
   threadPanelPresentation,
   threadPanelPopoverHandle,
@@ -57,7 +57,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   rightPanelOpen,
   rightPanelShortcutLabel,
   rightPanelUnavailableLabel,
-  onToggleTerminal,
+  onToggleThreadPage,
   onToggleThreadPanel,
   onToggleRightPanel,
 }: PanelLayoutControlsProps) {
@@ -100,30 +100,32 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
       data-panel-layout-controls
     >
       {showThreadPanelControl ? threadPanelControl : null}
-      {showTerminalControl ? (
+      {showThreadPageControl ? (
         <SharedTooltipTrigger
           render={<span className="flex shrink-0" />}
           label={
-            terminalAvailable
-              ? terminalShortcutLabel
-                ? gt`Toggle terminal drawer (${{ shortcut: terminalShortcutLabel }})`
-                : gt`Toggle terminal drawer`
-              : gt`Terminal drawer is unavailable`
+            !threadPageAvailable
+              ? gt`Thread page is unavailable`
+              : threadPageUpdated
+                ? gt`Thread page (updated)`
+                : gt`Thread page`
           }
           side="bottom"
         >
           <Toggle
-            className="shrink-0 [-webkit-app-region:no-drag]"
-            pressed={terminalOpen}
-            onPointerEnter={terminalAvailable ? preloadThreadTerminalDrawer : undefined}
-            onFocus={terminalAvailable ? preloadThreadTerminalDrawer : undefined}
-            onPressedChange={onToggleTerminal}
-            aria-label={gt`Toggle terminal drawer`}
+            className="relative shrink-0 [-webkit-app-region:no-drag]"
+            pressed={threadPageOpen}
+            onPressedChange={onToggleThreadPage}
+            aria-label={gt`Toggle thread page`}
             variant="ghost"
             size="sm"
-            disabled={!terminalAvailable}
+            disabled={!threadPageAvailable}
           >
-            <PanelBottomIcon className="size-4" />
+            <LayoutTemplateIcon className="size-4" />
+            {/* desktop-only: mobile has no persistent page button; its menu item mints the page fresh each visit */}
+            {threadPageUpdated ? (
+              <span className="absolute top-1 right-1 size-1.5 rounded-full bg-info" aria-hidden />
+            ) : null}
           </Toggle>
         </SharedTooltipTrigger>
       ) : null}
@@ -218,7 +220,7 @@ export function ThreadPanelHeaderControl(props: PanelLayoutControlsProps) {
       )}
       data-workspace-titlebar-controls
     >
-      <PanelLayoutControls {...props} showTerminalControl={false} showRightPanelControl={false} />
+      <PanelLayoutControls {...props} showThreadPageControl={false} showRightPanelControl={false} />
     </div>
   );
 }

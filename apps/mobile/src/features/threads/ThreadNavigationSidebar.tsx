@@ -81,6 +81,7 @@ import { usePendingTaskListActions } from "../home/usePendingTaskListActions";
 import { useThreadListActions } from "../home/useThreadListActions";
 import { useFabScroll } from "../home/FabScrollContext";
 import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
+import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { WorkspaceSidebarColumn } from "../layout/workspace/WorkspaceSidebarColumn";
 import { useThreadRowLayout } from "./thread-row-layout";
 import {
@@ -208,6 +209,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const activeNewTask = useActiveNewTask();
   const queuedThreadKeys = useQueuedThreadKeys();
   const selectDetail = useSelectWorkspaceDetail();
+  const { openWorkspaceTab } = useAdaptiveWorkspaceLayout();
   const { confirmDeletePendingTask } = usePendingTaskListActions((params) =>
     selectDetail({ name: "Thread", params }),
   );
@@ -732,6 +734,12 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       accessibilityLabel={gt`${{ appName: "T3 Code" }}, Threads`}
       onOpenEnvironments={props.onOpenEnvironmentSettings}
       onOpenSettings={props.onOpenSettings}
+      onOpenProjects={
+        Platform.OS === "android"
+          ? // Without columns this reveals the Projects pane beside the list, never a remembered thread.
+            () => openWorkspaceTab("threads", { columns: false })
+          : undefined
+      }
       search={{
         value: props.searchQuery,
         onChangeText: props.onSearchQueryChange,

@@ -1,4 +1,4 @@
-import { useGT, useMessages, select } from "gt-react-native";
+import { msg, useGT, useMessages, select } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
@@ -74,6 +74,7 @@ export type ThreadGitControlsProps = ThreadGitMenuProps & {
   readonly onOpenTerminal: (terminalId?: string | null) => void;
   readonly onOpenNewTerminal: () => void;
   readonly onRunProjectScript: (script: ProjectScript) => Promise<void>;
+  readonly onOpenThreadPage?: (() => void) | undefined;
 };
 
 function useThreadGitControlModel(props: ThreadGitMenuProps) {
@@ -309,7 +310,30 @@ export function threadTerminalMenu(
   props: ThreadGitControlsProps,
   resolve: MessageResolver = m,
 ): AppBarMenu | null {
-  return buildThreadTerminalMenu(props, resolve);
+  const terminalMenu = buildThreadTerminalMenu(props, resolve);
+  if (props.onOpenThreadPage === undefined) return terminalMenu;
+  // The page leads the menu, ahead of the terminal groups it shares the button with.
+  return {
+    title: resolve(msg("Thread page")),
+    icon: "doc.text",
+    separateBackground: false,
+    items: [
+      {
+        id: "thread-page",
+        inline: true,
+        items: [
+          {
+            id: "thread-page-open",
+            title: resolve(msg("Thread page")),
+            icon: "doc.text",
+            subtitle: resolve(msg("The page this thread keeps up to date")),
+            onPress: props.onOpenThreadPage,
+          },
+        ],
+      },
+      ...(terminalMenu?.items ?? []),
+    ],
+  };
 }
 
 /** The thread's git menu, shared by the thread bar and Review. */

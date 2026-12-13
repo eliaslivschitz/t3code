@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- plain local servers stand in for LAN services.
+import { threadPageAttachmentId } from "@t3tools/shared/threadPage";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
@@ -340,6 +341,124 @@ describe("HtmlRender", () => {
       yield* htmlRender.publish({ localImages: true, threadId, ...page });
       yield* mcpSessions.clear(threadId);
       expect(yield* mcpSessions.takeHtmlRender(threadId, page)).toBe(undefined);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("rewrites the thread page in place at the id every client derives", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const config = yield* ServerConfig.ServerConfig;
+      const htmlRender = yield* HtmlRender.HtmlRender;
+      const threadId = ThreadId.make("thread-page-owner");
+
+      const first = yield* htmlRender.publishThreadPage({
+        localImages: false,
+        threadId,
+        html: "<p>Draft</p>",
+      });
+      const second = yield* htmlRender.publishThreadPage({
+        localImages: false,
+        threadId,
+        html: "<p>Shipped</p>",
+      });
+
+      expect(first.attachmentId).toBe(threadPageAttachmentId(threadId));
+      expect(second.attachmentId).toBe(first.attachmentId);
+      const stored = resolveAttachmentPathById({
+        attachmentsDir: config.attachmentsDir,
+        attachmentId: second.attachmentId,
+      });
+      const html = yield* fileSystem.readFileString(stored ?? "");
+      expect(html).toContain('<style id="t3-theme">');
+      expect(html).toContain("<p>Shipped</p>");
+      expect(html).not.toContain("Draft");
+      const leftovers = (yield* fileSystem.readDirectory(config.attachmentsDir)).filter((name) =>
+        name.endsWith(".tmp"),
+      );
+      expect(leftovers).toEqual([]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("edits the thread page source in place and refuses edits that do not match once", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const config = yield* ServerConfig.ServerConfig;
+      const htmlRender = yield* HtmlRender.HtmlRender;
+      const threadId = ThreadId.make("thread-page-editor");
+
+      const noPage = yield* htmlRender
+        .publishThreadPage({
+          localImages: false,
+          threadId,
+          edits: [{ oldText: "a", newText: "b" }],
+        })
+        .pipe(Effect.flip);
+      expect(noPage).toMatchObject({ _tag: "ThreadPageEditError", reason: "no-page" });
+
+      yield* htmlRender.publishThreadPage({
+        localImages: false,
+        threadId,
+        html: "<h1>Status: draft</h1><p>Next</p><p>Next</p>",
+      });
+      yield* htmlRender.publishThreadPage({
+        localImages: false,
+        threadId,
+        edits: [{ oldText: "draft", newText: "shipped" }],
+      });
+      expect(yield* htmlRender.readThreadPage(threadId)).toBe(
+        "<h1>Status: shipped</h1><p>Next</p><p>Next</p>",
+      );
+      const stored = resolveAttachmentPathById({
+        attachmentsDir: config.attachmentsDir,
+        attachmentId: threadPageAttachmentId(threadId)!,
+      });
+      expect(yield* fileSystem.readFileString(stored ?? "")).toContain("Status: shipped");
+
+      const ambiguous = yield* htmlRender
+        .publishThreadPage({
+          localImages: false,
+          threadId,
+          edits: [
+            { oldText: "shipped", newText: "done" },
+            { oldText: "<p>Next</p>", newText: "" },
+          ],
+        })
+        .pipe(Effect.flip);
+      expect(ambiguous).toMatchObject({ reason: "ambiguous", edit: 1 });
+      expect(yield* htmlRender.readThreadPage(threadId)).toContain("Status: shipped");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.live("updates the thread page while a viewer still holds it open", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const config = yield* ServerConfig.ServerConfig;
+      const htmlRender = yield* HtmlRender.HtmlRender;
+      const threadId = ThreadId.make("thread-page-viewed");
+      const { attachmentId } = yield* htmlRender.publishThreadPage({
+        localImages: false,
+        threadId,
+        html: "<p>Before</p>",
+      });
+      const stored = resolveAttachmentPathById({
+        attachmentsDir: config.attachmentsDir,
+        attachmentId,
+      });
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* fileSystem.open(stored ?? "", { flag: "r" });
+          yield* htmlRender.publishThreadPage({
+            localImages: false,
+            threadId,
+            edits: [{ oldText: "Before", newText: "After" }],
+          });
+        }),
+      );
+      expect(yield* fileSystem.readFileString(stored ?? "")).toContain("<p>After</p>");
+      const leftovers = (yield* fileSystem.readDirectory(config.attachmentsDir)).filter((name) =>
+        name.endsWith(".tmp"),
+      );
+      expect(leftovers).toEqual([]);
     }).pipe(Effect.provide(layerTest)),
   );
 
