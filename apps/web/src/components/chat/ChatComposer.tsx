@@ -178,6 +178,7 @@ import {
   useAttachmentUploadStore,
 } from "../../lib/attachmentUploadQueue";
 import { attachmentUploadBlockReason } from "../../lib/attachmentUploadState";
+import { resolveDictationLayout } from "../../speech/dictationLayout";
 import { useDictationShortcut } from "../../speech/useDictationShortcut";
 import { useDictationSubmissionShortcut } from "../../speech/useDictationSubmissionShortcut";
 import {
@@ -2415,15 +2416,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // The level row stands in for an empty draft from the first sound until the transcript lands, so
   // stopping never flashes the placeholder. A draft that already had text stays readable, and its
   // level floats above the composer instead.
-  const dictationCoversDraft =
-    !speechInput.draftHadText &&
-    (speechInput.state.phase === "recording" ||
-      speechInput.state.phase === "transcribing" ||
-      speechInput.state.phase === "post-processing");
+  const { coversDraft: dictationCoversDraft, levelFloats: dictationLevelFloats } =
+    resolveDictationLayout({
+      phase: speechInput.state.phase,
+      draftHadText: speechInput.draftHadText,
+      hexLiveMode: speechInput.hexLiveMode,
+    });
   const dictationOwnerKey = questionAttachmentTarget ?? composerDraftTargetKey;
-  const dictationLevelFloats =
-    speechInput.draftHadText &&
-    (speechInput.state.phase === "recording" || speechInput.state.phase === "transcribing");
   // The stack holds this form and the cards a parent renders above it, so the meter clears them all.
   const [dictationPillHost, setDictationPillHost] = useState<HTMLElement | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- finds the composer stack a parent renders, in the DOM
@@ -2447,6 +2446,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       <ComposerDictationLevelPill
         ownerKey={dictationOwnerKey}
         live={speechInput.state.phase === "recording"}
+        level={speechInput.hexLiveMode ? speechInput.level : undefined}
       />
     </div>
   ) : null;
@@ -2458,6 +2458,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         <ComposerSpeechNotice
           state={speechInput.state}
           download={speechDownload}
+          statusMessage={speechInput.statusMessage}
           disabled={dictationDisabled}
           onStart={() => void speechInput.start()}
           onCancel={() => speechInput.cancel()}

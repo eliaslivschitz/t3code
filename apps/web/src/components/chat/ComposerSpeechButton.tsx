@@ -396,13 +396,39 @@ function ComposerSpeechDownload(props: {
 
 /**
  * While a draft records, a full row of level bars stands in for its text. It subscribes to the
- * level itself, so the editor around it does not re-render many times a second.
+ * level itself, so the editor around it does not re-render many times a second. Pass `level` when
+ * another recorder (Hex) owns the microphone; the bars then follow that number instead.
  */
 export function ComposerDictationLevel(props: {
   ownerKey: string;
   live: boolean;
   /** `row` fills an empty draft; `pill` is the short meter that floats above a draft with text. `compact` shares the controls row. */
   size?: "row" | "pill" | "compact";
+  level?: number | undefined;
+}) {
+  return props.level === undefined ? (
+    <SessionDictationLevel {...props} />
+  ) : (
+    <LiveLevelLine {...props} level={props.level} />
+  );
+}
+
+function dictationLevelClassName(size: "row" | "pill" | "compact" | undefined, live: boolean) {
+  return cn(
+    "text-foreground",
+    size === "pill"
+      ? "h-5 w-40 shrink-0"
+      : size === "compact"
+        ? "h-5 min-w-6 flex-1"
+        : "h-8 w-full",
+    !live && "opacity-50",
+  );
+}
+
+function SessionDictationLevel(props: {
+  ownerKey: string;
+  live: boolean;
+  size?: "row" | "pill" | "compact" | undefined;
 }) {
   const session = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
   const { levels } = useVoiceInputSessionActivity(session, props.ownerKey);
@@ -412,15 +438,37 @@ export function ComposerDictationLevel(props: {
       revision={levels}
       history={session?.getLevelHistory() ?? SILENT_LEVEL_HISTORY}
       fadeEdges
-      className={cn(
-        "text-foreground",
-        props.size === "pill"
-          ? "h-5 w-40 shrink-0"
-          : props.size === "compact"
-            ? "h-5 min-w-6 flex-1"
-            : "h-8 w-full",
-        !props.live && "opacity-50",
-      )}
+      className={dictationLevelClassName(props.size, props.live)}
+    />
+  );
+}
+
+const LIVE_LEVEL_TRAIL = 128;
+
+function LiveLevelLine(props: {
+  live: boolean;
+  level: number;
+  size?: "row" | "pill" | "compact" | undefined;
+}) {
+  const [trail, setTrail] = useState(() => ({
+    level: props.level,
+    revision: 0,
+    history: new Float32Array(LIVE_LEVEL_TRAIL),
+  }));
+  let current = trail;
+  if (props.level !== trail.level) {
+    const history = new Float32Array(LIVE_LEVEL_TRAIL);
+    history.set(trail.history.subarray(1));
+    history[LIVE_LEVEL_TRAIL - 1] = props.level;
+    current = { level: props.level, revision: trail.revision + 1, history };
+    setTrail(current);
+  }
+  return (
+    <VoiceLevelLine
+      revision={current.revision}
+      history={current.history}
+      fadeEdges
+      className={dictationLevelClassName(props.size, props.live)}
     />
   );
 }
@@ -429,13 +477,22 @@ export function ComposerDictationLevel(props: {
  * The level meter for a draft that already had text when dictation began. It floats above the
  * composer, so the text stays readable while its transcript is on the way.
  */
-export function ComposerDictationLevelPill(props: { ownerKey: string; live: boolean }) {
+export function ComposerDictationLevelPill(props: {
+  ownerKey: string;
+  live: boolean;
+  level?: number | undefined;
+}) {
   return (
     // The capsule is translucent; this backs it so the conversation under it does not show through.
     <div className="rounded-full bg-popover shadow-lg">
       <VoiceInputPill>
         <span className="flex items-center px-3">
-          <ComposerDictationLevel size="pill" ownerKey={props.ownerKey} live={props.live} />
+          <ComposerDictationLevel
+            size="pill"
+            ownerKey={props.ownerKey}
+            live={props.live}
+            level={props.level}
+          />
         </span>
       </VoiceInputPill>
     </div>
@@ -465,6 +522,8 @@ export function useQuietNoSpeech(state: VoiceInputState, onDismiss: () => void):
 export function ComposerSpeechNotice(props: {
   state: VoiceInputState;
   download: DownloadProgress;
+  /** Hex's own progress note (for example "Finishing…"), shown while it holds the microphone. */
+  statusMessage?: string | null | undefined;
   disabled?: boolean;
   onStart(): void;
   onCancel(): void;
@@ -513,6 +572,15 @@ export function ComposerSpeechNotice(props: {
         >
           {gt({ context: "verb, skips cleaning up the transcript" })`Skip`}
         </Button>
+      </VoiceInputPill>
+    ) : props.statusMessage && (phase === "preparing" || phase === "transcribing") ? (
+      <VoiceInputPill>
+        <div role="status" className="flex min-w-0 items-center gap-2 px-3">
+          <Spinner aria-hidden size="sm" tone="muted" className="shrink-0" />
+          <span className="min-w-0 truncate text-sm text-muted-foreground">
+            {props.statusMessage}
+          </span>
+        </div>
       </VoiceInputPill>
     ) : null;
   // The capsules are translucent; this backs them so text under the notice does not show through.
