@@ -144,8 +144,9 @@ class T3CameraModule : Module() {
       if (manager.requestPinShortcut(shortcut, null)) "requested" else "unsupported"
     }
 
-    AsyncFunction("startRecording") { projectId: String, projectTitle: String, takeId: String, hevc: Boolean ->
-      engine().startRecording(projectId, projectTitle, takeId, hevc)
+    AsyncFunction("startRecording") {
+        projectId: String, projectTitle: String, takeId: String, hevc: Boolean, groupId: String?, clipIndex: Int? ->
+      engine().startRecording(projectId, projectTitle, takeId, hevc, groupId, clipIndex ?: 0)
     }
 
     AsyncFunction("stopRecording").Coroutine<Map<String, Any?>?> {
@@ -155,16 +156,17 @@ class T3CameraModule : Module() {
     AsyncFunction("listTakes").Coroutine<List<Map<String, Any?>>> {
       withContext(Dispatchers.IO) {
         val store = engine().store
-        store.all().map { take ->
-          store.publish(take)
-          jsonToMap(take)
-        }
+        store.withGroups(store.all().onEach(store::publish)).map(::jsonToMap)
       }
     }
 
     AsyncFunction("deleteTake") { takeId: String ->
       check(!CameraEngine.isRecording) { "Stop recording first." }
       engine().store.delete(takeId)
+    }
+
+    AsyncFunction("keepGroup").Coroutine { groupId: String, clipIds: List<String> ->
+      withContext(Dispatchers.IO) { engine().store.keepGroup(groupId, clipIds) }
     }
 
     AsyncFunction("takeThumbnail").Coroutine { takeId: String ->

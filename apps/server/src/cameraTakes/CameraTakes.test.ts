@@ -7,12 +7,18 @@ import * as NodePath from "node:path";
 import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { ProjectId, type CameraTakeCreateUploadUrlInput } from "@t3tools/contracts";
+import {
+  CAMERA_TAKE_TUS_ROUTE_PREFIX,
+  CameraTakeUploadState,
+  ProjectId,
+  type CameraTakeCreateUploadUrlInput,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as AssetSigner from "../assets/AssetSigner.ts";
@@ -45,15 +51,7 @@ const lockingFileSystem = Layer.effect(
           if (!path.endsWith(".part")) return fileSystem.writeFile(path, data, options);
           if (locked) {
             locked = false;
-            return Effect.fail(
-              PlatformError.systemError({
-                _tag: "Busy",
-                module: "FileSystem",
-                method: "writeFile",
-                syscall: "open",
-                pathOrDescriptor: path,
-              }),
-            );
+            return Effect.fail(busy(path, "writeFile"));
           }
           return fileSystem.writeFile(path, data, options).pipe(
             Effect.tap(() =>
@@ -67,16 +65,52 @@ const lockingFileSystem = Layer.effect(
   }),
 );
 
-const lockingLayerTest = CameraTakes.layer.pipe(
-  Layer.provide(lockingFileSystem),
-  Layer.provideMerge(AssetSigner.layer),
-  Layer.provideMerge(ServerSecretStore.layer),
-  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-camera-takes-cfg-" })),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCryptoLayer.layer)),
-  Layer.provide(
-    Layer.succeed(HostProcess.Environment, { T3_CAMERA_MEDIA_DIR: mediaRoot } as NodeJS.ProcessEnv),
-  ),
+const busy = (path: string, method: string) =>
+  PlatformError.systemError({
+    _tag: "Busy",
+    module: "FileSystem",
+    method,
+    syscall: "open",
+    pathOrDescriptor: path,
+  });
+
+// tus opens the take with r+ for every PATCH; the open after a write is the one Windows refuses.
+const lockingOpenFileSystem = Layer.effect(
+  FileSystem.FileSystem,
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    let locked = false;
+    return FileSystem.FileSystem.of({
+      ...fileSystem,
+      open: (path, options) =>
+        Effect.suspend(() => {
+          if (options?.flag !== "r+") return fileSystem.open(path, options);
+          if (locked) {
+            locked = false;
+            return Effect.fail(busy(path, "open"));
+          }
+          locked = true;
+          return fileSystem.open(path, options);
+        }),
+    });
+  }),
 );
+
+const lockingLayer = (
+  fileSystem: Layer.Layer<FileSystem.FileSystem, never, FileSystem.FileSystem>,
+) =>
+  CameraTakes.layer.pipe(
+    Layer.provide(fileSystem),
+    Layer.provideMerge(AssetSigner.layer),
+    Layer.provideMerge(ServerSecretStore.layer),
+    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-camera-takes-cfg-" })),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCryptoLayer.layer)),
+    Layer.provide(
+      Layer.succeed(HostProcess.Environment, {
+        T3_CAMERA_MEDIA_DIR: mediaRoot,
+      } as NodeJS.ProcessEnv),
+    ),
+  );
 
 // 2026-12-08 around 22:15 UTC; the folder name follows the server's local day.
 const CAPTURED_AT = 1_796_768_130_000;
@@ -110,6 +144,41 @@ const input = (overrides: Partial<CameraTakeCreateUploadUrlInput> = {}) =>
   }) satisfies CameraTakeCreateUploadUrlInput;
 
 const tokenOf = (relativeUrl: string) => relativeUrl.split("/").at(-1) ?? "";
+
+const tus = (
+  token: string,
+  method: string,
+  headers: Record<string, string> = {},
+  body?: Uint8Array | ReadableStream<Uint8Array>,
+) =>
+  new Request(`http://127.0.0.1${CAMERA_TAKE_TUS_ROUTE_PREFIX}/${token}`, {
+    method,
+    headers: { "tus-resumable": "1.0.0", ...headers },
+    ...(body === undefined ? {} : { body, duplex: "half" }),
+  } as RequestInit);
+
+const tusCreate = (token: string, sizeBytes = bytes.byteLength) =>
+  tus(token, "POST", { "upload-length": String(sizeBytes) });
+
+const tusPatch = (token: string, offset: number, body: Uint8Array | ReadableStream<Uint8Array>) =>
+  tus(
+    token,
+    "PATCH",
+    { "upload-offset": String(offset), "content-type": "application/offset+octet-stream" },
+    body,
+  );
+
+const uploadState = (response: Response) =>
+  Effect.promise(() => response.json()).pipe(
+    Effect.flatMap(Schema.decodeUnknownEffect(CameraTakeUploadState)),
+  );
+
+/** The phone's connection drops after the first piece of the body. */
+const dropsAfter = (piece: Uint8Array) =>
+  new ReadableStream<Uint8Array>({
+    start: (controller) => controller.enqueue(piece),
+    pull: (controller) => controller.error(new Error("connection reset")),
+  });
 
 describe("CameraTakes", () => {
   it.effect("resumes a chunked upload, verifies SHA-256 and files it by project and date", () =>
@@ -196,7 +265,136 @@ describe("CameraTakes", () => {
       expect(last.ok).toBe(true);
       const path = last.ok ? last.state.path! : "";
       expect(new Uint8Array(NodeFS.readFileSync(path))).toEqual(bytes);
-    }).pipe(Effect.provide(lockingLayerTest)),
+    }).pipe(Effect.provide(lockingLayer(lockingFileSystem))),
+  );
+
+  it.effect("resumes a tus upload after the connection drops and proves the verified take", () =>
+    Effect.gen(function* () {
+      const cameraTakes = yield* CameraTakes.CameraTakes;
+      const minted = yield* cameraTakes.createUploadUrl(
+        input({ takeId: "take-0007-abcd", fileName: "resumed.mp4" }),
+      );
+      const token = tokenOf(minted.relativeUrl);
+
+      const created = yield* cameraTakes.handleTusRequest(tusCreate(token));
+      expect(created.status).toBe(201);
+      expect(created.headers.get("location")).toBe(`${CAMERA_TAKE_TUS_ROUTE_PREFIX}/${token}`);
+
+      yield* cameraTakes.handleTusRequest(tusPatch(token, 0, dropsAfter(bytes.slice(0, 400))));
+      const head = yield* cameraTakes.handleTusRequest(tus(token, "HEAD"));
+      expect(head.status).toBe(200);
+      expect(head.headers.get("upload-length")).toBe(String(bytes.byteLength));
+      const offset = Number(head.headers.get("upload-offset"));
+      expect(offset).toBeLessThanOrEqual(400);
+
+      const last = yield* cameraTakes.handleTusRequest(
+        tusPatch(token, offset, bytes.slice(offset)),
+      );
+      expect(last.status).toBe(200);
+      expect(last.headers.get("upload-offset")).toBe(String(bytes.byteLength));
+      const proof = yield* uploadState(last);
+      expect(proof).toEqual({
+        receivedBytes: bytes.byteLength,
+        complete: true,
+        sha256,
+        path: NodePath.join(
+          mediaRoot,
+          "Vlog_ _Day 1_",
+          CameraTakes.localDateFolder(CAPTURED_AT),
+          "resumed.mp4",
+        ),
+      });
+      expect(new Uint8Array(NodeFS.readFileSync(proof.path!))).toEqual(bytes);
+      expect(NodeFS.existsSync(NodePath.join(mediaRoot, ".incoming", "take-0007-abcd"))).toBe(
+        false,
+      );
+      expect(NodeFS.existsSync(NodePath.join(mediaRoot, ".incoming", "take-0007-abcd.json"))).toBe(
+        false,
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("restarts a tus take whose bytes do not match the announced SHA-256", () =>
+    Effect.gen(function* () {
+      const cameraTakes = yield* CameraTakes.CameraTakes;
+      const minted = yield* cameraTakes.createUploadUrl(
+        input({ takeId: "take-0008-abcd", sha256: "0".repeat(64) }),
+      );
+      const token = tokenOf(minted.relativeUrl);
+      yield* cameraTakes.handleTusRequest(tusCreate(token));
+      const result = yield* cameraTakes.handleTusRequest(tusPatch(token, 0, bytes));
+      expect(result.status).toBe(422);
+      expect(yield* uploadState(result)).toMatchObject({ receivedBytes: 0, complete: false });
+      expect((yield* cameraTakes.handleTusRequest(tus(token, "HEAD"))).status).toBe(404);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("refuses tus requests without a valid token or with another size", () =>
+    Effect.gen(function* () {
+      const cameraTakes = yield* CameraTakes.CameraTakes;
+      const minted = yield* cameraTakes.createUploadUrl(input({ takeId: "take-0009-abcd" }));
+      const token = tokenOf(minted.relativeUrl);
+      for (const request of [
+        tusCreate(`${token}x`),
+        tusCreate("not-a-token"),
+        tus(`${token}x`, "HEAD"),
+        tusPatch(`${token}x`, 0, bytes),
+      ]) {
+        expect((yield* cameraTakes.handleTusRequest(request)).status).toBe(404);
+      }
+      expect(
+        (yield* cameraTakes.handleTusRequest(tusCreate(token, bytes.byteLength + 1))).status,
+      ).toBe(400);
+      expect(NodeFS.existsSync(NodePath.join(mediaRoot, ".incoming", "take-0009-abcd"))).toBe(
+        false,
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("answers complete when the final tus reply was lost, even before it was filed", () =>
+    Effect.gen(function* () {
+      const cameraTakes = yield* CameraTakes.CameraTakes;
+      const minted = yield* cameraTakes.createUploadUrl(input({ takeId: "take-0010-abcd" }));
+      const token = tokenOf(minted.relativeUrl);
+      yield* cameraTakes.handleTusRequest(tusCreate(token));
+      // Every byte reached the disk, then the server stopped before filing the take.
+      NodeFS.writeFileSync(NodePath.join(mediaRoot, ".incoming", "take-0010-abcd"), bytes);
+
+      const head = yield* cameraTakes.handleTusRequest(tus(token, "HEAD"));
+      expect(head.status).toBe(200);
+      expect(head.headers.get("upload-offset")).toBe(String(bytes.byteLength));
+      expect(head.headers.get("upload-length")).toBe(String(bytes.byteLength));
+
+      const retried = yield* cameraTakes.handleTusRequest(tusPatch(token, 400, bytes.slice(400)));
+      expect(retried.status).toBe(200);
+      const recreated = yield* cameraTakes.handleTusRequest(tusCreate(token));
+      expect(recreated.status).toBe(201);
+      expect(recreated.headers.get("upload-offset")).toBe(String(bytes.byteLength));
+      const proof = yield* uploadState(recreated);
+      expect(proof).toMatchObject({ complete: true, receivedBytes: bytes.byteLength, sha256 });
+      expect(new Uint8Array(NodeFS.readFileSync(proof.path!))).toEqual(bytes);
+
+      const again = yield* cameraTakes.createUploadUrl(input({ takeId: "take-0010-abcd" }));
+      expect(again).toMatchObject({ complete: true, path: proof.path, sha256 });
+      const journal = NodeFS.readFileSync(NodePath.join(mediaRoot, "journal.jsonl"), "utf8");
+      expect(journal.split("take-0010-abcd").length - 1).toBe(1);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.live("stores a tus PATCH while Windows briefly locks the take after each write", () =>
+    Effect.gen(function* () {
+      const cameraTakes = yield* CameraTakes.CameraTakes;
+      const minted = yield* cameraTakes.createUploadUrl(input({ takeId: "take-0011-abcd" }));
+      const token = tokenOf(minted.relativeUrl);
+      yield* cameraTakes.handleTusRequest(tusCreate(token));
+      const first = yield* cameraTakes.handleTusRequest(tusPatch(token, 0, bytes.slice(0, 400)));
+      expect(first.status).toBe(204);
+      expect(first.headers.get("upload-offset")).toBe("400");
+      const last = yield* cameraTakes.handleTusRequest(tusPatch(token, 400, bytes.slice(400)));
+      expect(last.status).toBe(200);
+      const proof = yield* uploadState(last);
+      expect(new Uint8Array(NodeFS.readFileSync(proof.path!))).toEqual(bytes);
+    }).pipe(Effect.provide(lockingLayer(lockingOpenFileSystem))),
   );
 
   it.effect("keeps every take inside the media folder whatever the phone sends", () =>
