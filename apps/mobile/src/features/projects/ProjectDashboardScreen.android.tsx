@@ -3,6 +3,7 @@ import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { presentedProjectDashboard } from "@t3tools/client-runtime/state/project-board";
 import projectDashboardHtml from "@t3tools/mobile-project-dashboard";
 import { projectCountLabels, projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
+import type { ProjectDirectorySort } from "@t3tools/project-dashboard-dom";
 import { useGT, useLocale, useMessages } from "gt-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Platform, useWindowDimensions, View } from "react-native";
@@ -239,12 +240,13 @@ export function ProjectPickerDirectory({
   );
 }
 
-export function ProjectDirectoryScreen() {
+function useDirectoryPage(
+  projects: ReadonlyArray<EnvironmentProject>,
+  query: string,
+  sort: ProjectDirectorySort,
+): ProjectPage {
   const gt = useGT();
   const labels = projectDashboardLabels(useMessages());
-  const { query, sort, menus, search } = useProjectDirectoryToolbar(labels);
-  const navigation = useNavigation();
-  const projects = useProjects();
   const { environments, state } = useWorkspaceState();
   const card = useDirectoryCard();
   const groups = new Map<
@@ -269,7 +271,7 @@ export function ProjectDirectoryScreen() {
     }
     group.projects.push(card(project));
   }
-  const page: ProjectPage = {
+  return {
     kind: "directory",
     content: {
       groups: [...groups.values()],
@@ -283,26 +285,65 @@ export function ProjectDirectoryScreen() {
           : gt`No projects yet.`,
     },
   };
+}
+
+function projectActionHandler(
+  projects: ReadonlyArray<EnvironmentProject>,
+  onSelect: (project: EnvironmentProject) => void,
+) {
+  return (action: ProjectPageAction) => {
+    if (action.kind !== "project") return;
+    const target = projects.find(
+      (p) => p.environmentId === action.environmentId && p.id === action.projectId,
+    );
+    if (target) onSelect(target);
+  };
+}
+
+/** The projects directory both its route and the thread list's empty pane render. */
+export function ProjectDirectoryList({
+  projects,
+  query,
+  sort,
+  onSelect,
+}: {
+  readonly projects: ReadonlyArray<EnvironmentProject>;
+  readonly query: string;
+  readonly sort: ProjectDirectorySort;
+  readonly onSelect: (project: EnvironmentProject) => void;
+}) {
+  const gt = useGT();
+  const page = useDirectoryPage(projects, query, sort);
+  return (
+    <ProjectPageBody
+      title={gt`Projects`}
+      page={page}
+      onAction={projectActionHandler(projects, onSelect)}
+    />
+  );
+}
+
+export function ProjectDirectoryScreen() {
+  const gt = useGT();
+  const labels = projectDashboardLabels(useMessages());
+  const { query, sort, menus, search } = useProjectDirectoryToolbar(labels);
+  const navigation = useNavigation();
+  const projects = useProjects();
+  const page = useDirectoryPage(projects, query, sort);
   return (
     <ProjectWebView
       page={page}
       title={gt`Projects`}
       header={<UsageLimitsStrip />}
-      toolbar={groups.size ? { menus, search } : undefined}
-      onAction={(action) => {
-        if (
-          action.kind === "project" &&
-          projects.some(
-            (p) => p.environmentId === action.environmentId && p.id === action.projectId,
-          )
-        )
-          navigation.dispatch(
-            StackActions.push("ProjectDashboard", {
-              environmentId: action.environmentId,
-              projectId: action.projectId,
-            }),
-          );
-      }}
+      toolbar={projects.length ? { menus, search } : undefined}
+      onAction={projectActionHandler(projects, (project) =>
+        navigation.dispatch(
+          StackActions.push("ProjectDashboard", {
+            environmentId: project.environmentId,
+            projectId: project.id,
+          }),
+        ),
+      )}
     />
   );
 }

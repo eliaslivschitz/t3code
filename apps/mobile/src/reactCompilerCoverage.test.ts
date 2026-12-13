@@ -206,10 +206,15 @@ describe("React Compiler coverage", () => {
     const android = "src/features/projects/ProjectDashboardScreen.android.tsx";
     const ios = "src/features/projects/ProjectDashboardScreen.tsx";
     expect(compilerCachedCalls(android, "presentedProjectDashboard")).toEqual([true]);
-    expect(compilerCachedCalls(android, "projectDashboardLabels")).toEqual([true, true, true]);
+    expect(compilerCachedCalls(android, "projectDashboardLabels")).toEqual([
+      true,
+      true,
+      true,
+      true,
+    ]);
     expect(compilerCachedCalls(ios, "presentedProjectDashboard")).toEqual([true]);
     expect(compilerCachedCalls(ios, "presentTopicBrowser")).toEqual([true]);
-    expect(compilerCachedCalls(ios, "projectDashboardLabels")).toEqual([true, true]);
+    expect(compilerCachedCalls(ios, "projectDashboardLabels")).toEqual([true, true, true]);
     expect(compilerCachedCalls(ios, "threadsSinceVisit")).toEqual([true]);
     expect(compilerCachedCalls(ios, "indexThreadTopics")).toEqual([true]);
   });
