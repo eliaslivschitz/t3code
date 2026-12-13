@@ -52,6 +52,8 @@ export function CameraSettingsSheet(props: {
   readonly onPinToHomeScreen: () => void;
   readonly clipTapMode: boolean;
   readonly onClipTapMode: (next: boolean) => void;
+  readonly deleteAfterUpload: boolean;
+  readonly onDeleteAfterUpload: (next: boolean) => void;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -156,6 +158,19 @@ export function CameraSettingsSheet(props: {
           value={props.clipTapMode}
           disabled={recording}
           onChange={props.onClipTapMode}
+        />
+      </SheetSection>
+
+      <SheetSection title={gt`Phone storage`}>
+        <SheetToggle
+          label={gt`Delete from phone after it reaches the computer`}
+          detail={
+            props.deleteAfterUpload
+              ? gt`Only once the computer confirms an identical copy. The take stays in Takes.`
+              : gt`Takes stay on the phone until you delete them`
+          }
+          value={props.deleteAfterUpload}
+          onChange={props.onDeleteAfterUpload}
         />
       </SheetSection>
 

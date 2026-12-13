@@ -49,7 +49,15 @@ export interface LocalCameraTake {
     readonly receivedBytes: number;
     readonly path?: string;
     readonly error?: string;
+    /** The computer's final reply, as it sent it; `sha256` is absent from older computers. */
+    readonly proof?: {
+      readonly complete: boolean;
+      readonly receivedBytes: number;
+      readonly sha256?: string;
+    };
   };
+  /** The video left the phone after the computer proved it holds the same bytes; the card stays. */
+  readonly videoRemoved?: boolean;
   /**
    * Set on a clip of a take group. Until the group is kept, `index` is the shooting order;
    * once kept, `index` and `count` are the clip's place in the kept sequence.
@@ -117,6 +125,33 @@ export function takesAwaitingUpload(
         !isUnkeptClip(take),
     )
     .sort((left, right) => left.capturedAt - right.capturedAt);
+}
+
+/** The computer's final reply names the phone's own SHA-256 and size: it holds these exact bytes. */
+function computerHoldsExactCopy(take: LocalCameraTake): boolean {
+  const proof = take.upload.proof;
+  return (
+    proof?.complete === true &&
+    take.sha256 !== undefined &&
+    /^[0-9a-f]{64}$/u.test(take.sha256) &&
+    proof.sha256 === take.sha256 &&
+    take.sizeBytes > 0 &&
+    proof.receivedBytes === take.sizeBytes
+  );
+}
+
+/**
+ * Takes whose video the phone deletes after upload, keeping the card and poster. Only an exact
+ * copy on the computer frees a video, and never a clip of a group that was not kept.
+ */
+export function videosToRemoveFromPhone(
+  takes: ReadonlyArray<LocalCameraTake>,
+  deleteAfterUpload: boolean,
+): ReadonlyArray<LocalCameraTake> {
+  if (!deleteAfterUpload) return [];
+  return takes.filter(
+    (take) => take.videoRemoved !== true && !isUnkeptClip(take) && computerHoldsExactCopy(take),
+  );
 }
 
 const count = (value: number | undefined) => Math.max(0, Math.round(value ?? 0));

@@ -3,16 +3,18 @@ import {
   cameraTakeUploadInput,
   createCameraTakeEnvironmentAtoms,
   takesAwaitingUpload,
+  videosToRemoveFromPhone,
   type LocalCameraTake,
 } from "@t3tools/client-runtime/state/camera-takes";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, CAMERA_TAKE_TUS_ROUTE_PREFIX } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentProjects } from "../../state/projects";
 import { environmentSession, readEnvironmentScope } from "../../state/session";
+import { deleteAfterUpload } from "./cameraToggles";
 import { nativeCamera } from "./nativeCamera";
 
 export const cameraTakeEnvironment = createCameraTakeEnvironmentAtoms(connectionAtomRuntime);
@@ -50,16 +52,22 @@ export const CAMERA_LIBRARY_TITLE = "Camera";
 let queue: Promise<unknown> = Promise.resolve();
 
 /**
- * Sends every finished take that the computer does not have yet, one at a time. Safe to call
- * often: each take resumes from the bytes the server already holds.
+ * Sends every finished take that the computer does not have yet, one at a time, then frees the
+ * phone's copy of each one the computer proved it holds. Safe to call often: each take resumes
+ * from the bytes the server already holds.
  */
 export function uploadPendingTakes(): Promise<ReadonlyArray<CameraUploadOutcome>> {
   const run = queue.then(async () => {
     const camera = nativeCamera;
     if (!camera) return [];
-    const pending = takesAwaitingUpload(await camera.listTakes());
+    const takes = await camera.listTakes();
     const outcomes: CameraUploadOutcome[] = [];
-    for (const take of pending) outcomes.push(await uploadTake(take));
+    for (const take of takesAwaitingUpload(takes)) outcomes.push(await uploadTake(take));
+    const latest = outcomes.length > 0 ? await camera.listTakes() : takes;
+    for (const take of videosToRemoveFromPhone(latest, await deleteAfterUpload.load())) {
+      // The native side checks the proof again; any failure keeps the file for the next run.
+      await camera.removeTakeVideo(take.takeId).catch(() => false);
+    }
     return outcomes;
   });
   queue = run.catch(() => undefined);
@@ -86,31 +94,35 @@ async function uploadTake(take: LocalCameraTake): Promise<CameraUploadOutcome> {
     return { takeId: take.takeId, status: "waiting", reason: "offline" };
   }
   try {
-    const sha256 = await camera.hashTake(take.takeId);
-    const minted = await runAtomCommand(
-      appAtomRegistry,
-      cameraTakeEnvironment.createUploadUrl,
-      { environmentId, input: cameraTakeUploadInput(take, sha256) },
-      { reportFailure: false },
-    );
-    if (minted._tag === "Failure") {
-      const error = squashAtomCommandFailure(minted);
-      return {
-        takeId: take.takeId,
-        status: "failed",
-        reason: error instanceof Error ? { message: error.message } : "server-rejected",
-      };
-    }
-    const url = resolveAssetUrl(connection.value.httpBaseUrl, minted.value.relativeUrl);
-    if (!url) return { takeId: take.takeId, status: "waiting", reason: "offline" };
-    const state = await camera.uploadTake(take.takeId, url, minted.value.receivedBytes);
-    return state.complete
-      ? { takeId: take.takeId, status: "verified", path: state.path }
-      : {
+    // A rejected token or a checksum mismatch gets one fresh hash and token.
+    for (let attempt = 0; ; attempt += 1) {
+      const input = cameraTakeUploadInput(take, await camera.hashTake(take.takeId));
+      const minted = await runAtomCommand(
+        appAtomRegistry,
+        cameraTakeEnvironment.createUploadUrl,
+        { environmentId, input },
+        { reportFailure: false },
+      );
+      if (minted._tag === "Failure") {
+        const error = squashAtomCommandFailure(minted);
+        return {
           takeId: take.takeId,
-          status: "waiting",
-          reason: state.error ? { message: state.error } : "incomplete",
+          status: "failed",
+          reason: error instanceof Error ? { message: error.message } : "server-rejected",
         };
+      }
+      const { relativeUrl } = minted.value;
+      const token = relativeUrl.slice(relativeUrl.lastIndexOf("/") + 1);
+      const base = connection.value.httpBaseUrl;
+      const tusUrl = resolveAssetUrl(base, `${CAMERA_TAKE_TUS_ROUTE_PREFIX}/${token}`);
+      const putUrl = resolveAssetUrl(base, relativeUrl);
+      if (!tusUrl || !putUrl) return { takeId: take.takeId, status: "waiting", reason: "offline" };
+      const state = await camera.uploadTake(take.takeId, tusUrl, putUrl, input.sizeBytes);
+      if (state.remint && attempt === 0) continue;
+      if (state.complete) return { takeId: take.takeId, status: "verified", path: state.path };
+      const reason = state.error ? { message: state.error } : "incomplete";
+      return { takeId: take.takeId, status: state.remint ? "failed" : "waiting", reason };
+    }
   } catch (error) {
     return {
       takeId: take.takeId,

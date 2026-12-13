@@ -20,5 +20,6 @@ dependencies {
   implementation 'androidx.media3:media3-common:1.9.1'
   implementation 'androidx.media3:media3-muxer:1.9.1'
   implementation 'androidx.media3:media3-container:1.9.1'
+  implementation 'io.tus.java.client:tus-java-client:0.5.1'
   testImplementation 'junit:junit:4.13.2'
 }

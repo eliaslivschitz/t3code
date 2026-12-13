@@ -5,6 +5,7 @@ import {
   nextClipIndex,
   openTakeGroup,
   takesAwaitingUpload,
+  videosToRemoveFromPhone,
   type LocalCameraTake,
 } from "./cameraTakes.ts";
 
@@ -94,6 +95,57 @@ describe("camera takes", () => {
         clipCount: 3,
       });
       expect(cameraTakeUploadInput(take({}), "f".repeat(64))).not.toHaveProperty("groupId");
+    });
+  });
+
+  describe("removing the phone's copy", () => {
+    const phoneSha = "a".repeat(64);
+    const proven = (overrides: Partial<LocalCameraTake> = {}) =>
+      take({
+        sha256: phoneSha,
+        upload: {
+          state: "verified",
+          receivedBytes: 1000,
+          proof: { complete: true, receivedBytes: 1000, sha256: phoneSha },
+        },
+        ...overrides,
+      });
+    const removed = (takes: ReadonlyArray<LocalCameraTake>, enabled = true) =>
+      videosToRemoveFromPhone(takes, enabled).map((entry) => entry.takeId);
+    const withProof = (proof: NonNullable<LocalCameraTake["upload"]["proof"]>) => ({
+      upload: { state: "verified" as const, receivedBytes: 1000, proof },
+    });
+
+    it("removes only a video whose SHA-256 and size the computer confirmed", () => {
+      expect(
+        removed([
+          proven({ takeId: "match" }),
+          proven({
+            takeId: "other-sha",
+            ...withProof({ complete: true, receivedBytes: 1000, sha256: "b".repeat(64) }),
+          }),
+          proven({
+            takeId: "no-computer-sha",
+            ...withProof({ complete: true, receivedBytes: 1000 }),
+          }),
+          take({ takeId: "no-phone-sha", upload: proven().upload }),
+          proven({
+            takeId: "short",
+            ...withProof({ complete: true, receivedBytes: 999, sha256: phoneSha }),
+          }),
+          proven({
+            takeId: "incomplete",
+            ...withProof({ complete: false, receivedBytes: 1000, sha256: phoneSha }),
+          }),
+          proven({ takeId: "legacy-verified", upload: { state: "verified", receivedBytes: 1000 } }),
+          proven({ takeId: "already-removed", videoRemoved: true }),
+          proven({ takeId: "unkept-clip", group: { id: "group-3", index: 0 } }),
+        ]),
+      ).toEqual(["match"]);
+    });
+
+    it("removes nothing when the setting is off", () => {
+      expect(removed([proven({ takeId: "match" })], false)).toEqual([]);
     });
   });
 });
