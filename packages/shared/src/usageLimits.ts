@@ -871,10 +871,6 @@ export function remainingPercent(window: ServerProviderUsageWindow): number {
   return Math.round(100 - Math.max(0, Math.min(100, window.usedPercent)));
 }
 
-export function usedPercent(window: ServerProviderUsageWindow): number {
-  return Math.round(Math.max(0, Math.min(100, window.usedPercent)));
-}
-
 export function usageLimitDisplayPercent(remaining: number, showUsed: boolean): number {
   return showUsed ? 100 - remaining : remaining;
 }
