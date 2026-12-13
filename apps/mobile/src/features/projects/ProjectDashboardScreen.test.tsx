@@ -10,6 +10,8 @@ import {
   ProjectPickerDirectory,
 } from "./ProjectDashboardScreen";
 
+// The usage strip reaches Expo native views, which this jsdom file does not load.
+vi.mock("../usage/UsageLimitsStrip", () => ({ UsageLimitsStrip: () => null }));
 // The real project atoms import the native connection runtime, which this jsdom file does not load.
 vi.mock("../../state/projects", async () => {
   const { Atom } = await import("effect/reactivity");
