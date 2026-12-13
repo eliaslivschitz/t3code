@@ -19,15 +19,37 @@ import * as BeadBranchStatus from "./BeadBranchStatus.ts";
 const projectId = ProjectId.make("project:bead-branches");
 const threadId = ThreadId.make("thread:bead-branches");
 
-const layer = BeadBranchStatus.layer.pipe(
-  Layer.provideMerge(Layer.mergeAll(BeadBranches.layer, ProjectStore.layer)),
-  Layer.provideMerge(SqlitePersistence.layerMemory),
-  Layer.provideMerge(
-    GitVcsDriver.layer.pipe(
-      Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-bead-branches-" })),
-      Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-    ),
-  ),
+const gitLayer = GitVcsDriver.layer.pipe(
+  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-bead-branches-" })),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
+
+const layerOver = <E, R>(git: Layer.Layer<GitVcsDriver.GitVcsDriver | R, E>) =>
+  BeadBranchStatus.layer.pipe(
+    Layer.provideMerge(Layer.mergeAll(BeadBranches.layer, ProjectStore.layer)),
+    Layer.provideMerge(SqlitePersistence.layerMemory),
+    Layer.provideMerge(git),
+  );
+
+const layer = layerOver(gitLayer);
+
+// `git remote` fails, as it does on a broken remote configuration.
+const layerRemotesUnlisted = layerOver(
+  Layer.effect(
+    GitVcsDriver.GitVcsDriver,
+    Effect.gen(function* () {
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      return GitVcsDriver.GitVcsDriver.of({
+        ...driver,
+        execute: (input) =>
+          driver.execute(
+            input.args.length === 1 && input.args[0] === "remote"
+              ? { ...input, args: ["remote", "--no-such-option"] }
+              : input,
+          ),
+      });
+    }),
+  ).pipe(Layer.provideMerge(gitLayer)),
 );
 
 /** A repository on `main` whose project record points at it, and the service over both. */
@@ -227,6 +249,9 @@ it.effect("counts a branch merged only when its local and remote tips both are",
     const origin = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-bead-origin-" });
     yield* git("init", "-q", "--bare", origin);
     yield* git("remote", "add", "origin", origin);
+    const upstream = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-bead-upstream-" });
+    yield* git("init", "-q", "--bare", upstream);
+    yield* git("remote", "add", "upstream", upstream);
     yield* TestClock.setTime(linkTime);
     // Pushed before any work: the remote tip stays at the fork point.
     for (const branch of ["stale", "idle"]) {
@@ -236,7 +261,7 @@ it.effect("counts a branch merged only when its local and remote tips both are",
     }
     yield* commitOn("stale", "stale.txt");
     yield* git("merge", "-q", "--no-ff", "-m", "merge stale", "stale");
-    for (const branch of ["shipped", "ahead", "updated", "elsewhere"]) {
+    for (const branch of ["shipped", "ahead", "updated", "elsewhere", "forked", "survivor"]) {
       yield* git("branch", branch);
       yield* link(`app-${branch}`, branch);
       yield* commitOn(branch, `${branch}.txt`);
@@ -251,6 +276,31 @@ it.effect("counts a branch merged only when its local and remote tips both are",
     yield* commitOn("ahead", "ahead-more.txt");
     yield* git("push", "-q", "origin", "ahead");
     yield* git("branch", "-f", "ahead", merged);
+    // Merged here, while another remote holds a later commit.
+    const forked = yield* tipOf("forked");
+    yield* git("merge", "-q", "--no-ff", "-m", "merge forked", "forked");
+    yield* commitOn("forked", "forked-more.txt");
+    yield* git("push", "-q", "upstream", "forked");
+    yield* git("branch", "-f", "forked", forked);
+    // Its pull request merged; deleted here and from origin, but another remote holds a later
+    // commit.
+    const survivor = yield* tipOf("survivor");
+    yield* git("merge", "-q", "--squash", "survivor");
+    yield* git("commit", "-q", "-m", "squash survivor");
+    yield* commitOn("survivor", "survivor-more.txt");
+    yield* git("push", "-q", "upstream", "survivor");
+    yield* git("branch", "-D", "survivor");
+    // Claimed here, but the work was pushed from another clone, merged, and deleted on the host.
+    yield* git("branch", "carried");
+    yield* link("app-carried", "carried");
+    yield* git("branch", "carried-elsewhere");
+    yield* commitOn("carried-elsewhere", "carried.txt");
+    const carried = yield* tipOf("carried-elsewhere");
+    yield* git("push", "-q", "origin", "carried-elsewhere:carried");
+    yield* git("merge", "-q", "--squash", "carried-elsewhere");
+    yield* git("commit", "-q", "-m", "squash carried");
+    yield* git("push", "-q", "origin", "--delete", "carried");
+    yield* git("branch", "-D", "carried-elsewhere");
     // The host's "Update branch" merged main into the remote branch, and the pull request
     // squashed that head.
     const local = yield* tipOf("updated");
@@ -269,6 +319,8 @@ it.effect("counts a branch merged only when its local and remote tips both are",
     const after = "2026-12-14T13:00:00Z";
     yield* seedMergedPullRequests([
       { headBranch: "updated", headSha: updated, mergedAt: after },
+      { headBranch: "survivor", headSha: survivor, mergedAt: after },
+      { headBranch: "carried", headSha: carried, mergedAt: after },
       // Merged, but not into the default branch.
       {
         headBranch: "elsewhere",
@@ -296,8 +348,25 @@ it.effect("counts a branch merged only when its local and remote tips both are",
       ahead: "open",
       updated: "merged",
       elsewhere: "open",
+      forked: "open",
+      survivor: "open",
+      carried: "merged",
     });
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect("reads every branch open when the remotes cannot be listed", () =>
+  Effect.gen(function* () {
+    const { git, commitOn, link, states } = yield* repository;
+    for (const branch of ["merged", "deleted"]) {
+      yield* git("branch", branch);
+      yield* link(`app-${branch}`, branch);
+    }
+    yield* commitOn("merged", "merged.txt");
+    yield* git("merge", "-q", "--no-ff", "-m", "merge", "merged");
+    yield* git("branch", "-D", "deleted");
+    assert.deepStrictEqual(yield* states, { merged: "open", deleted: "open" });
+  }).pipe(Effect.provide(layerRemotesUnlisted)),
 );
 
 it.effect("links no default, placeholder or unrelated branch, and keeps an abandon", () =>

@@ -51,29 +51,28 @@ const branchState = (
   link: Pick<BeadBranches.BeadBranchRow, "abandonedAt" | "forkPoint">,
   facts: {
     readonly defaultBranchKnown: boolean;
-    /** The branch's tips: the local branch and the primary remote's, where each exists. */
+    /** False when the remotes could not be listed, so a remote may hold commits unseen. */
+    readonly remotesKnown: boolean;
+    /** The branch's tips: the local branch and each remote's, where each exists. */
     readonly tips: ReadonlyArray<Tip>;
     readonly inDefault: (tip: Tip) => boolean;
     /** Pull requests from this branch merged into the default branch since the link. */
     readonly mergedPullRequests: number;
     /** Whether the tip is the head of one of those pull requests, or behind it. */
     readonly inMergedHead: (tip: Tip) => boolean;
-    /** Whether another remote holds the branch; null when the remotes could not be listed. */
-    readonly onOtherRemote: boolean | null;
   },
 ): BeadsBranchState => {
   if (link.abandonedAt !== null) return "abandoned";
-  if (!facts.defaultBranchKnown) return "open";
-  if (facts.tips.length === 0) {
-    if (facts.mergedPullRequests > 0) return "merged";
-    return facts.onOtherRemote === false ? "gone" : "open";
-  }
-  // Every tip must be merged, since the local and remote branch can each hold commits the other
-  // lacks, and some tip must have moved past the fork point. A pull request vouches only for the
-  // commits it merged. Known limit: a branch with no work of its own, reset or fast-forwarded onto
-  // a newer default branch, reads merged.
+  if (!facts.defaultBranchKnown || !facts.remotesKnown) return "open";
+  const pullRequestMerged = facts.mergedPullRequests > 0;
+  if (facts.tips.length === 0) return pullRequestMerged ? "merged" : "gone";
+  // Every tip must be merged, since each copy of the branch can hold commits the others lack, and
+  // there must be work: a merged pull request, or a tip past the fork point. A pull request vouches
+  // only for the commits it merged. Known limit: a branch with no work of its own, reset or
+  // fast-forwarded onto a newer default branch, reads merged.
   const merged = (tip: Tip) => facts.inDefault(tip) || facts.inMergedHead(tip);
-  return facts.tips.every(merged) && facts.tips.some((tip) => tip.sha !== link.forkPoint)
+  return facts.tips.every(merged) &&
+    (pullRequestMerged || facts.tips.some((tip) => tip.sha !== link.forkPoint))
     ? "merged"
     : "open";
 };
@@ -124,13 +123,9 @@ const make = Effect.gen(function* () {
           allowNonZeroExit,
         })
         .pipe(Effect.map((result) => (result.exitCode === 0 ? outputLines(result.stdout) : [])));
-    const branchRefs = ["refs/heads", ...(remote === null ? [] : [`refs/remotes/${remote}`])];
+    const branchRefs = ["refs/heads", "refs/remotes"];
     const tips = new Map(
-      (yield* forEachRef(
-        ["--format=%(objectname) %(refname)"],
-        ["refs/heads", "refs/remotes"],
-        false,
-      )).map((line) => {
+      (yield* forEachRef(["--format=%(objectname) %(refname)"], branchRefs, false)).map((line) => {
         const space = line.indexOf(" ");
         return [line.slice(space + 1), line.slice(0, space)] as const;
       }),
@@ -169,15 +164,11 @@ const make = Effect.gen(function* () {
     const tipsOf = (branch: string): ReadonlyArray<Tip> =>
       [
         `refs/heads/${branch}`,
-        ...(remote === null ? [] : [`refs/remotes/${remote}/${branch}`]),
+        ...(remotes ?? []).map((name) => `refs/remotes/${name}/${branch}`),
       ].flatMap((ref) => {
         const sha = tips.get(ref);
         return sha === undefined ? [] : [{ ref, sha }];
       });
-    const onOtherRemote = (branch: string) =>
-      remotes === null
-        ? null
-        : remotes.some((name) => name !== remote && tips.has(`refs/remotes/${name}/${branch}`));
     /**
      * The branches, or only `refs`, whose tips the commit reaches. None when the commit is not in
      * this clone: a host-made head that was never fetched leaves a tip behind it open, and the
@@ -187,7 +178,14 @@ const make = Effect.gen(function* () {
       forEachRef([`--merged=${commit}`, "--format=%(refname)"], refs, true).pipe(
         Effect.map((lines): ReadonlySet<string> => new Set(lines)),
       );
-    return { tips, defaultBranch, defaultRefs, tipsOf, onOtherRemote, reachedFrom };
+    return {
+      tips,
+      remotesKnown: remotes !== null,
+      defaultBranch,
+      defaultRefs,
+      tipsOf,
+      reachedFrom,
+    };
   });
 
   const forProject = Effect.fn("BeadBranchStatus.forProject")(function* (projectId: ProjectId) {
@@ -254,7 +252,7 @@ const make = Effect.gen(function* () {
         mergedPullRequests: headsOf(link).length,
         inMergedHead: (tip) =>
           isHead(tip, headsOf(link)) || (behindHead.get(link)?.has(tip.ref) ?? false),
-        onOtherRemote: refs.onOtherRemote(link.branch),
+        remotesKnown: refs.remotesKnown,
       }),
       abandonReason: link.abandonReason,
       linkedAt: link.linkedAt,
