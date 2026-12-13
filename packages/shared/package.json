@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./serviceSelectionLock": "./src/serviceSelectionLock.ts",
     "./projectThreadTopics": "./src/projectThreadTopics.ts",
     "./projectThreadLane": "./src/projectThreadLane.ts",
     "./projectVisit": {

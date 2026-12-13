@@ -15,6 +15,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { releaseAlertCommandId } from "./releaseAlertCommandId.ts";
 import { ServerConfig } from "../config.ts";
+import { acquireServiceSelectionLock } from "../cloud/serviceSelectionLock.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { AndroidUpdateMailbox as Mailbox } from "./AndroidUpdateMailbox.ts";
 import {
@@ -151,7 +152,13 @@ export const layerWithConfig = (config: typeof settings.Type) =>
       const unconfiguredAlerts = new Set<string>();
       const rejectedUntil = new Map<string, number>();
       const alert = Effect.fn("AndroidReleaseDelivery.alert")(
-        function* (id: string, target: string, text: string, ownerText?: string) {
+        function* (
+          id: string,
+          target: string,
+          text: string,
+          ownerText?: string,
+          envelopePath?: string,
+        ) {
           if (target !== config.ownerThread && target !== config.repairThread) {
             if (!unconfiguredAlerts.has(id)) {
               unconfiguredAlerts.add(id);
@@ -171,6 +178,8 @@ export const layerWithConfig = (config: typeof settings.Type) =>
           }>`SELECT * FROM android_release_alert WHERE id=${id}`;
           if (!row || row.acked) return;
           yield* sql`INSERT OR IGNORE INTO android_release_alert_payload VALUES(${id},${target},${text})`;
+          if (id.startsWith("server:android-release-alert:build:") && target === config.ownerThread)
+            yield* sql`UPDATE android_release_alert_payload SET target=${target},body=${text} WHERE id=${id} AND target!=${target}`;
           if (ownerText)
             yield* sql`INSERT OR IGNORE INTO android_release_alert_owner VALUES(${id},${ownerText})`;
           const [payload] = yield* sql<{
@@ -205,6 +214,17 @@ export const layerWithConfig = (config: typeof settings.Type) =>
             return;
           }
           missingThreads.delete(target);
+          if (envelopePath) {
+            const current = yield* parse(decodeDisposition, envelopePath).pipe(Effect.option);
+            if (
+              Option.isNone(current) ||
+              (current.value.id !== id &&
+                "server:android-release-alert:build:" + current.value.id !== id) ||
+              current.value.target !== target ||
+              current.value.text !== text
+            )
+              return;
+          }
           const result = yield* threads
             .sendToThread({
               threadId,
@@ -274,16 +294,32 @@ export const layerWithConfig = (config: typeof settings.Type) =>
             entry.name.endsWith(".json") &&
             !acknowledgedFiles.has(entry.name)
           ) {
-            yield* Effect.gen(function* () {
-              const envelope = yield* parse(decodeDisposition, NodePath.join(folder, entry.name));
-              const key = envelope.id.startsWith("server:android-release-alert:build:")
-                ? envelope.id
-                : "server:android-release-alert:build:" + envelope.id;
-              yield* alert(key, envelope.target, envelope.text, envelope.ownerText);
-              const [ack] =
-                yield* sql`SELECT id FROM android_release_alert WHERE id=${key} AND acked=1`;
-              if (ack) acknowledgedFiles.add(entry.name);
-            }).pipe(Effect.catch((e) => Effect.logWarning(String(e))));
+            const envelopePath = NodePath.join(folder, entry.name);
+            yield* Effect.acquireUseRelease(
+              Effect.tryPromise({
+                try: () =>
+                  acquireServiceSelectionLock(NodePath.join(dir, "alert-locks", entry.name)),
+                catch: deliveryError,
+              }),
+              () =>
+                Effect.gen(function* () {
+                  const envelope = yield* parse(decodeDisposition, envelopePath);
+                  const key = envelope.id.startsWith("server:android-release-alert:build:")
+                    ? envelope.id
+                    : "server:android-release-alert:build:" + envelope.id;
+                  yield* alert(
+                    key,
+                    envelope.target,
+                    envelope.text,
+                    envelope.ownerText,
+                    envelopePath,
+                  );
+                  const [ack] =
+                    yield* sql`SELECT id FROM android_release_alert WHERE id=${key} AND acked=1`;
+                  if (ack) acknowledgedFiles.add(entry.name);
+                }),
+              (release) => Effect.sync(release).pipe(Effect.ignore),
+            ).pipe(Effect.catch((e) => Effect.logWarning(String(e))));
           }
         const ackPath = NodePath.join(dir, "acknowledged-alerts.json");
         const body = yield* encode([...acknowledgedFiles].sort());
@@ -551,7 +587,10 @@ export const layerWithConfig = (config: typeof settings.Type) =>
             target: string;
             body: string;
           }>`SELECT p.* FROM android_release_alert_payload p LEFT JOIN android_release_alert a ON p.id=a.id WHERE COALESCE(a.acked,0)=0`;
-          for (const row of pending) yield* alert(row.id, row.target, row.body);
+          for (const row of pending) {
+            if (!row.id.startsWith("server:android-release-alert:build:"))
+              yield* alert(row.id, row.target, row.body);
+          }
           const targets: string[] = [];
           for (const target of new Set([config.ownerThread, config.repairThread])) {
             if (!target) continue;

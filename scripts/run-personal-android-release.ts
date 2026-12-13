@@ -20,6 +20,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
+import { acquireServiceSelectionLock } from "@t3tools/shared/serviceSelectionLock";
 
 import {
   measureCandidateProof,
@@ -1131,8 +1132,21 @@ export const retryUnacknowledgedAlerts = Effect.fn("retryUnacknowledgedAlerts")(
           "Android release repair thread unavailable.\n" +
             envelope.text.split("\n").slice(2).join("\n");
         envelope = { ...envelope, target: options.owner, text: ownerText };
-        yield* fs.writeFileString(file + ".tmp", yield* encodeJson(envelope));
-        yield* fs.rename(file + ".tmp", file);
+        yield* Effect.acquireUseRelease(
+          Effect.tryPromise({
+            try: () =>
+              acquireServiceSelectionLock(
+                path.join(path.dirname(options.observations), "alert-locks", name),
+              ),
+            catch: (error) => new PipelineError({ stage: "escalation", message: String(error) }),
+          }),
+          () =>
+            Effect.gen(function* () {
+              yield* fs.writeFileString(file + ".tmp", yield* encodeJson(envelope));
+              yield* fs.rename(file + ".tmp", file);
+            }),
+          (release) => Effect.sync(release).pipe(Effect.ignore),
+        );
         accepted = Option.isSome(
           yield* callAcpMcpTool(
             "t3_thread_send",

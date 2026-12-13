@@ -1021,6 +1021,41 @@ describe("AndroidUpdateMailbox", () => {
                   expect(
                     yield* sql`SELECT * FROM android_release_alert_payload WHERE id='repair-test'`,
                   ).toHaveLength(0);
+                  const alertsDir = NodePath.join(releaseDir, "alerts");
+                  NodeFS.mkdirSync(alertsDir, { recursive: true });
+                  const envelopeName = "aaaaaaaaaaaa-1-terminal-deadbeef.json";
+                  const envelopeId = "server:android-release-alert:build:" + envelopeName;
+                  yield* sql`INSERT INTO android_release_alert(id,attempt,acked) VALUES(${envelopeId},0,0)`;
+                  yield* sql`INSERT INTO android_release_alert_payload(id,target,body) VALUES(${envelopeId},'repair','stale repair request')`;
+                  NodeFS.writeFileSync(
+                    NodePath.join(alertsDir, envelopeName),
+                    JSON.stringify({ id: envelopeId, target: "intake", text: "Owner warning" }),
+                  );
+                  repairArchived = false;
+                  acceptAlert = false;
+                  const beforeRace = sentTargets.length;
+                  yield* worker.drain();
+                  expect(sentTargets.slice(beforeRace)).not.toContain("repair");
+                  expect(
+                    (yield* sql<{
+                      acked: number;
+                    }>`SELECT acked FROM android_release_alert WHERE id=${envelopeId}`)[0]?.acked,
+                  ).toBe(0);
+                  expect(
+                    (yield* sql<{
+                      target: string;
+                    }>`SELECT target FROM android_release_alert_payload WHERE id=${envelopeId}`)[0]
+                      ?.target,
+                  ).toBe("intake");
+                  acceptAlert = true;
+                  yield* worker.drain();
+                  expect(
+                    (yield* sql<{
+                      acked: number;
+                    }>`SELECT acked FROM android_release_alert WHERE id=${envelopeId}`)[0]?.acked,
+                  ).toBe(1);
+                  expect(sentTargets.at(-1)).toBe("intake");
+                  NodeFS.unlinkSync(NodePath.join(alertsDir, envelopeName));
                   const countAfterFallback = sentTargets.length;
                   repairArchived = false;
                   repairDeleted = true;
