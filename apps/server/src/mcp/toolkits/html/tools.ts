@@ -9,7 +9,11 @@ import {
   HTML_RENDER_THEME_GUIDE,
   HTML_RENDER_TOOL_NAME,
 } from "@t3tools/shared/htmlRender";
-import { THREAD_PAGE_READ_TOOL_NAME, THREAD_PAGE_TOOL_NAME } from "@t3tools/shared/threadPage";
+import {
+  THREAD_PAGE_READ_TOOL_NAME,
+  THREAD_PAGE_SCRIPTS_ELEMENT_ID,
+  THREAD_PAGE_TOOL_NAME,
+} from "@t3tools/shared/threadPage";
 import { ThreadId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
@@ -126,7 +130,7 @@ const PageEdit = Schema.Struct({
 
 // Like html_render, this changes only a thread's page, so read-only sandboxes and plan mode may use it.
 const ThreadPageTool = Tool.make(THREAD_PAGE_TOOL_NAME, {
-  description: `Write this thread's page: one living HTML page the user opens from the thread header. Keep it current as the work moves: goal, status, decisions, open questions, links, files, commands, previews, charts. Pass exactly one of html or path to replace the whole page, or edits to change parts of it in order; ${THREAD_PAGE_READ_TOOL_NAME} returns the source the edits apply to. A subagent writing its parent's page passes the parent's threadId, which its brief must give it. The page fills a full panel and scrolls. ${PAGE_RULES} ${HTML_RENDER_THEME_GUIDE}`,
+  description: `Write this thread's page: one living HTML page the user opens from the thread header. Keep it current as the work moves: goal, status, decisions, open questions, links, files, commands, previews, charts. Pass exactly one of html or path to replace the whole page, or edits to change parts of it in order; ${THREAD_PAGE_READ_TOOL_NAME} returns the source the edits apply to. Commands the user should be able to run for this thread go in one block the page's terminal menu lists above the project's scripts: <script type="application/json" id="${THREAD_PAGE_SCRIPTS_ELEMENT_ID}">[{"name":"Dev server","command":"vp run dev"}]</script>; each runs in a thread terminal at the thread's workspace when the user taps it. A subagent writing its parent's page passes the parent's threadId, which its brief must give it. The page fills a full panel and scrolls. ${PAGE_RULES} ${HTML_RENDER_THEME_GUIDE}`,
   parameters: Schema.Struct({
     path: Schema.optional(HtmlPath),
     html: Schema.optional(Html),

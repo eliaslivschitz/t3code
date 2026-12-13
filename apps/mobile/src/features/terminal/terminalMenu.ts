@@ -172,6 +172,7 @@ export interface ThreadTerminalMenuInput {
   readonly canOpenTerminal: boolean;
   readonly canOperateTerminal: boolean;
   readonly projectScripts: ReadonlyArray<ProjectScript>;
+  readonly threadScripts?: ReadonlyArray<ProjectScript>;
   readonly terminalSessions: ReadonlyArray<TerminalMenuSession>;
   readonly onOpenTerminal: (terminalId?: string | null) => void;
   readonly onOpenNewTerminal: () => void;
@@ -211,9 +212,10 @@ export function buildThreadTerminalMenu(
       onPress: props.onOpenNewTerminal,
     },
   ];
+  const scripts = [...(props.threadScripts ?? []), ...props.projectScripts];
   const scriptItems: AppBarMenuItem[] =
-    props.projectScripts.length > 0
-      ? props.projectScripts.map((script) => ({
+    scripts.length > 0
+      ? scripts.map((script) => ({
           id: `script-${script.id}`,
           title: projectScriptMenuLabel(script, resolve),
           icon: projectScriptMenuIcon(script.icon),
@@ -224,15 +226,15 @@ export function buildThreadTerminalMenu(
       : [
           {
             id: "script-none",
-            title: resolve(msg("No project scripts")),
+            title: resolve(msg("No scripts")),
             icon: "play",
-            subtitle: resolve(msg("This project has no saved scripts yet")),
+            subtitle: resolve(msg("Ask the agent to add scripts to the thread page")),
             disabled: true,
             onPress: () => {},
           },
         ];
   return {
-    title: resolve(msg("Terminal")),
+    title: resolve(msg("Terminal and scripts")),
     icon: "terminal",
     separateBackground: false,
     items: [

@@ -1,4 +1,4 @@
-import { useGT, useMessages } from "gt-react-native";
+import { useGT } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import {
   AuthOrchestrationOperateScope,
@@ -16,7 +16,7 @@ import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 import { AppBar } from "../../components/ui/AppBar";
-import type { AppBarAction, AppBarMenu } from "../../components/ui/AppBar.types";
+import type { AppBarAction } from "../../components/ui/AppBar.types";
 import {
   useAdaptiveWorkspaceLayout,
   useWorkspacePaneState,
@@ -27,11 +27,7 @@ import {
   useWorkspaceBackAffordance,
   useWorkspaceBackNavigation,
 } from "../layout/workspace/useAndroidWorkspaceNavigation";
-import {
-  threadTerminalMenu,
-  useThreadGitMenuDefinition,
-  type ThreadGitControlsProps,
-} from "./ThreadGitControls";
+import { useThreadGitMenuDefinition, type ThreadGitControlsProps } from "./ThreadGitControls";
 
 export function ThreadHeader(props: {
   readonly title: string;
@@ -49,13 +45,11 @@ export function ThreadHeader(props: {
   readonly onOpenAgentsInspector?: () => void;
 }) {
   const gt = useGT();
-  const m = useMessages();
   const goBack = useWorkspaceBackNavigation();
   const showBack = useWorkspaceBackAffordance();
   const { toggleAuxiliaryPane } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
-  const terminalMenu = threadTerminalMenu(props.gitControls, m);
   const environmentId = EnvironmentId.make(String(props.gitControls.environmentId));
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
@@ -110,7 +104,16 @@ export function ThreadHeader(props: {
     });
   }
   const primaryMenu = beadsMenu ?? gitMenu;
-  const menus = [primaryMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);
+  const menus = primaryMenu === null ? [] : [primaryMenu];
+  const openThreadPage = props.gitControls.onOpenThreadPage;
+  if (openThreadPage) {
+    actions.push({
+      accessibilityLabel: gt`Thread page`,
+      icon: "doc.text",
+      separateBackground: false,
+      onPress: openThreadPage,
+    });
+  }
 
   return (
     <AppBar

@@ -676,6 +676,7 @@ export function HomeScreen(props: HomeScreenProps) {
           }
           project={projectByKey.get(pendingScopeKey) ?? null}
           projectIconFallbacks={projectIconFallbacksByKey.get(pendingScopeKey)}
+          hideProjectIcon={v2ScopedProjectGroup !== null}
           environmentLabel={
             environmentLabelsById.size > 1
               ? (environmentLabelsById.get(item.pendingTask.environmentId) ?? null)
@@ -777,6 +778,7 @@ export function HomeScreen(props: HomeScreenProps) {
         projectIconFallbacks={projectIconFallbacksByKey.get(
           scopedProjectKey(thread.environmentId, thread.projectId),
         )}
+        hideProjectIcon={v2ScopedProjectGroup !== null}
         providerInstance={resolveProviderInstance(thread)}
         providers={providersByEnvironmentId.get(thread.environmentId)}
         environmentLabel={
@@ -838,6 +840,7 @@ export function HomeScreen(props: HomeScreenProps) {
     activeNewTask,
     projectByKey,
     projectIconFallbacksByKey,
+    hideProjectIcon: v2ScopedProjectGroup !== null,
     projectTitleByProjectKey: v2ProjectTitleByProjectKey,
     providersByEnvironmentId,
     machineByEnvironmentId,

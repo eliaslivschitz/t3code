@@ -1,4 +1,4 @@
-import { msg, useGT, useMessages, select } from "gt-react-native";
+import { useGT, useMessages, select } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
@@ -7,7 +7,6 @@ import {
   AuthSourceControlWriteScope,
   EnvironmentId,
   type GitRunStackedActionResult,
-  type ProjectScript,
   ThreadId,
   type ThreadPullRequestLink,
   type VcsStatusResult,
@@ -33,13 +32,16 @@ import { useReconciledThreadPullRequests } from "../../state/pull-request-observ
 import { useEnvironmentScope } from "../../state/session";
 import { useRemoteEnvironmentRuntime } from "../../state/use-remote-environment-registry";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
-import { buildThreadTerminalMenu, type TerminalMenuSession } from "../terminal/terminalMenu";
+import { buildThreadTerminalMenu } from "../terminal/terminalMenu";
 import {
   compactMenuBranchLabel,
   compactMenuStatus,
   linkedPullRequestMenuIcon,
   linkedPullRequestMenuSubtitle,
 } from "./ThreadGitControls.logic";
+import type { useThreadTerminalControls } from "./useThreadTerminalControls";
+
+type ThreadTerminalControls = ReturnType<typeof useThreadTerminalControls>;
 
 const NO_LINKED_PULL_REQUESTS: ReadonlyArray<ThreadPullRequestLink> = [];
 
@@ -66,14 +68,7 @@ export type ThreadGitMenuProps = {
 };
 
 export type ThreadGitControlsProps = ThreadGitMenuProps & {
-  readonly canOpenTerminal: boolean;
-  readonly canOperateTerminal: boolean;
   readonly canOpenFiles: boolean;
-  readonly projectScripts: ReadonlyArray<ProjectScript>;
-  readonly terminalSessions: ReadonlyArray<TerminalMenuSession>;
-  readonly onOpenTerminal: (terminalId?: string | null) => void;
-  readonly onOpenNewTerminal: () => void;
-  readonly onRunProjectScript: (script: ProjectScript) => Promise<void>;
   readonly onOpenThreadPage?: (() => void) | undefined;
 };
 
@@ -306,34 +301,12 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
   };
 }
 
+/** The thread page's terminal menu: the thread's scripts, the project's, and its terminals. */
 export function threadTerminalMenu(
-  props: ThreadGitControlsProps,
+  controls: ThreadTerminalControls,
   resolve: MessageResolver = m,
 ): AppBarMenu | null {
-  const terminalMenu = buildThreadTerminalMenu(props, resolve);
-  if (props.onOpenThreadPage === undefined) return terminalMenu;
-  // The page leads the menu, ahead of the terminal groups it shares the button with.
-  return {
-    title: resolve(msg("Thread page")),
-    icon: "doc.text",
-    separateBackground: false,
-    items: [
-      {
-        id: "thread-page",
-        inline: true,
-        items: [
-          {
-            id: "thread-page-open",
-            title: resolve(msg("Thread page")),
-            icon: "doc.text",
-            subtitle: resolve(msg("The page this thread keeps up to date")),
-            onPress: props.onOpenThreadPage,
-          },
-        ],
-      },
-      ...(terminalMenu?.items ?? []),
-    ],
-  };
+  return buildThreadTerminalMenu(controls, resolve);
 }
 
 /** The thread's git menu, shared by the thread bar and Review. */

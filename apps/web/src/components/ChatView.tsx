@@ -4018,6 +4018,15 @@ export default function ChatView(props: ChatViewProps) {
       sideChatParentPanel={sideChatParentPanel}
       onBackToSubagents={subagentsSurfaceAvailable ? addSubagentsSurfaceStable : undefined}
       onOpenInMainView={openSurfaceInMainView}
+      threadPageTerminal={
+        activeProject?.workspaceRoot
+          ? {
+              projectScripts: activeProjectScripts,
+              onRunScript: runProjectScriptStable,
+              onOpenTerminal: addTerminalSurfaceStable,
+            }
+          : undefined
+      }
       terminal={{
         launchContext: activeTerminalLaunchContext ?? null,
         keybindings,

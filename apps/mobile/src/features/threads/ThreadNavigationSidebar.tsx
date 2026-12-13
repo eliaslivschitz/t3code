@@ -515,6 +515,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     folderScopeByKey,
     projectByKey,
     projectIconFallbacksByKey,
+    hideProjectIcon: selectedProjectScope !== null,
     projectTitleByProjectKey,
     environmentLabelsById,
     providersByEnvironmentId,
@@ -564,6 +565,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             }
             project={projectByKey.get(pendingScopeKey) ?? null}
             projectIconFallbacks={projectIconFallbacksByKey.get(pendingScopeKey)}
+            hideProjectIcon={selectedProjectScope !== null}
             environmentLabel={
               environmentLabelsById.size > 1
                 ? (environmentLabelsById.get(item.pendingTask.environmentId) ?? null)
@@ -612,6 +614,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             timeLabel={item.timeLabel}
             project={projectByKey.get(scopeKey) ?? null}
             projectIconFallbacks={projectIconFallbacksByKey.get(scopeKey)}
+            hideProjectIcon={selectedProjectScope !== null}
             providerInstance={resolveProviderInstance(thread)}
             providers={providersByEnvironmentId.get(thread.environmentId)}
             environmentLabel={
