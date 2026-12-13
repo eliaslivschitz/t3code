@@ -11,6 +11,10 @@ crosses, and what is intended. The reasoning behind each boundary lives in
 [remote environments](docs/internals/05_remote.md); read those before reporting
 in their area.
 
+## Personal Android release delivery
+
+A host operator can authorize the server to offer signed Plus and Lite releases to one enrolled device. The local configuration pins its client ID and Connect proof-key thumbprint. Mailbox authentication, managed policy and expiry still apply to device requests over relay or tunnel. Treat the configured Java executable, signing tool, artifact directory and server state as owner-controlled. Keep the config and directories writable only by the host operator. A revoked offer cannot recall a package installer already staged on the device.
+
 ## The model in one paragraph
 
 An environment is a T3 server running as an OS user. It is not a sandbox: it

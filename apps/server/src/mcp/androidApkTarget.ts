@@ -16,8 +16,7 @@ const UTF8_FLAG = 0x100;
 const NO_INDEX = 0xffffffff;
 const TYPE_STRING = 0x03;
 
-/** Reads the `package` attribute of `<manifest>` from a compiled (binary XML) AndroidManifest.xml. */
-const readCompiledManifestPackage = (buf: Uint8Array): string | undefined => {
+const readCompiledManifest = (buf: Uint8Array) => {
   const data = Buffer.from(buf.buffer, buf.byteOffset, buf.byteLength);
   try {
     if (data.readUInt16LE(0) !== AXML_FILE_TYPE) return undefined;
@@ -55,14 +54,37 @@ const readCompiledManifestPackage = (buf: Uint8Array): string | undefined => {
         const attrBase = offset + headerSize + data.readUInt16LE(offset + 24);
         const attrSize = data.readUInt16LE(offset + 26);
         const attrCount = data.readUInt16LE(offset + 28);
+        let packageName: string | undefined;
+        let versionCode: number | undefined;
+        let versionCodeMajor = 0;
         for (let i = 0; i < attrCount; i++) {
           const attr = attrBase + i * attrSize;
-          if (str(data.readUInt32LE(attr + 4)) !== "package") continue;
-          const raw = data.readUInt32LE(attr + 8);
-          if (raw !== NO_INDEX) return str(raw);
-          return data[attr + 15] === TYPE_STRING ? str(data.readUInt32LE(attr + 16)) : undefined;
+          const name = str(data.readUInt32LE(attr + 4));
+          const ns = data.readUInt32LE(attr);
+          const value = data.readUInt32LE(attr + 16);
+          if (name === "package" && ns === NO_INDEX) {
+            const raw = data.readUInt32LE(attr + 8);
+            packageName =
+              raw !== NO_INDEX
+                ? str(raw)
+                : data[attr + 15] === TYPE_STRING
+                  ? str(value)
+                  : undefined;
+          }
+          if (
+            str(ns) === "http://schemas.android.com/apk/res/android" &&
+            (data[attr + 15] === 0x10 || data[attr + 15] === 0x11)
+          ) {
+            if (name === "versionCode") versionCode = value;
+            if (name === "versionCodeMajor") versionCodeMajor = value;
+          }
         }
-        return undefined;
+        const fullVersion =
+          versionCode === undefined ? undefined : versionCodeMajor * 0x100000000 + versionCode;
+        return {
+          packageName,
+          versionCode: Number.isSafeInteger(fullVersion) ? fullVersion : undefined,
+        };
       }
       offset += size;
     }
@@ -75,9 +97,15 @@ const readCompiledManifestPackage = (buf: Uint8Array): string | undefined => {
 const apkError = (message: string) => new PhoneBridgeError({ code: "bridge_error", message });
 
 /** Which T3 app an APK installs into, read from its manifest package. */
-export const readAndroidApkTarget = Effect.fn("androidApkTarget.read")(function* (apkPath: string) {
-  const archive = yield* openZipArchive(apkPath, () =>
-    apkError("Could not read the APK. Pass a valid T3Code+ or T3 Lite APK."),
+export const readAndroidApkManifest = Effect.fn("androidApkTarget.readManifest")(function* (
+  apkPath: string,
+) {
+  const archive = yield* openZipArchive(apkPath, (_detail, cause) =>
+    apkError(
+      cause instanceof Error && "code" in cause && /^E[A-Z]+$/.test(String(cause.code))
+        ? "Could not read the APK."
+        : "Could not read the APK. Invalid APK archive. Pass a valid T3Code+ or T3 Lite APK.",
+    ),
   );
   let manifest: Uint8Array | undefined;
   for (;;) {
@@ -94,7 +122,8 @@ export const readAndroidApkTarget = Effect.fn("androidApkTarget.read")(function*
     }).pipe(Effect.scoped);
     break;
   }
-  const packageName = manifest ? readCompiledManifestPackage(manifest) : undefined;
+  const parsed = manifest ? readCompiledManifest(manifest) : undefined;
+  const packageName = parsed?.packageName;
   const target = (Object.keys(ANDROID_APK_PACKAGES) as AndroidApkTarget[]).find(
     (key) => ANDROID_APK_PACKAGES[key] === packageName,
   );
@@ -103,5 +132,9 @@ export const readAndroidApkTarget = Effect.fn("androidApkTarget.read")(function*
       `The APK package is ${packageName ?? "unreadable"}. Only ${ANDROID_APK_PACKAGES.plus} (T3Code+) and ${ANDROID_APK_PACKAGES.lite} (T3 Lite) APKs can be queued for background install.`,
     );
   }
-  return target;
+  return { target, versionCode: parsed?.versionCode };
 }, Effect.scoped);
+
+export const readAndroidApkTarget = Effect.fn("androidApkTarget.read")(function* (apkPath: string) {
+  return (yield* readAndroidApkManifest(apkPath)).target;
+});

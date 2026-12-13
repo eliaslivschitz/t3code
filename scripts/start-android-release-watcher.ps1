@@ -121,7 +121,7 @@ try {
 } catch {
   $drainCommand = $null
 }
-if (-not $drainCommand -and (Test-Path -LiteralPath $drainLoopScript)) {
+if (-not $env:T3_ANDROID_RELEASE_OBSERVATIONS -and -not $drainCommand -and (Test-Path -LiteralPath $drainLoopScript)) {
   # ShellExecute does not inherit handles. One argument string, because
   # Windows PowerShell 5.1 joins an -ArgumentList array with spaces and
   # drops the quotes a path under "AI Development" needs.
