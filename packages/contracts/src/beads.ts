@@ -124,10 +124,9 @@ export const BeadsOwnerActionInput = Schema.Struct({
 export type BeadsOwnerActionInput = typeof BeadsOwnerActionInput.Type;
 
 /**
- * What became of a branch a bead was claimed from. Merged into the project's default branch,
- * abandoned by the owner, and deleted ("gone") are settled; "open" is not. A merged branch reads
- * open again once it gets commits not yet merged: work on it has carried on. A merged pull request
- * whose head commit is unknown (Azure DevOps does not report it) counts once the branch is gone.
+ * Merged into the default branch, abandoned, or deleted here and on every remote ("gone") is
+ * settled; new unmerged commits reopen a merged branch. A merged pull request with no known head
+ * (Azure DevOps) counts once the branch is gone; a tip behind a head never fetched stays open.
  */
 export const BeadsBranchState = Schema.Literals(["open", "merged", "gone", "abandoned"]);
 export type BeadsBranchState = typeof BeadsBranchState.Type;

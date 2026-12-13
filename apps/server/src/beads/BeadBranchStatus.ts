@@ -54,27 +54,28 @@ const branchState = (
     /** The branch's tips: the local branch and the primary remote's, where each exists. */
     readonly tips: ReadonlyArray<Tip>;
     readonly inDefault: (tip: Tip) => boolean;
-    /**
-     * Heads of the pull requests from this branch merged into the default branch since the link,
-     * null where the host did not say.
-     */
-    readonly mergedPullRequestHeads: ReadonlyArray<string | null>;
-    /** Whether the tip is that head or behind it. */
-    readonly inHead: (head: string, tip: Tip) => boolean;
+    /** Pull requests from this branch merged into the default branch since the link. */
+    readonly mergedPullRequests: number;
+    /** Whether the tip is the head of one of those pull requests, or behind it. */
+    readonly inMergedHead: (tip: Tip) => boolean;
+    /** Whether another remote holds the branch; null when the remotes could not be listed. */
+    readonly onOtherRemote: boolean | null;
   },
 ): BeadsBranchState => {
   if (link.abandonedAt !== null) return "abandoned";
   if (!facts.defaultBranchKnown) return "open";
-  const heads = facts.mergedPullRequestHeads;
-  if (facts.tips.length === 0) return heads.length > 0 ? "merged" : "gone";
-  // Every tip must be merged: the local branch and the remote's can each hold commits the other
-  // lacks. A pull request vouches only for the commits it merged.
-  // Known limit: a branch with no work of its own, reset or fast-forwarded onto a newer default
-  // branch, reads merged.
-  const merged = (tip: Tip) =>
-    (tip.sha !== link.forkPoint && facts.inDefault(tip)) ||
-    heads.some((head) => head !== null && facts.inHead(head, tip));
-  return facts.tips.every(merged) ? "merged" : "open";
+  if (facts.tips.length === 0) {
+    if (facts.mergedPullRequests > 0) return "merged";
+    return facts.onOtherRemote === false ? "gone" : "open";
+  }
+  // Every tip must be merged, since the local and remote branch can each hold commits the other
+  // lacks, and some tip must have moved past the fork point. A pull request vouches only for the
+  // commits it merged. Known limit: a branch with no work of its own, reset or fast-forwarded onto
+  // a newer default branch, reads merged.
+  const merged = (tip: Tip) => facts.inDefault(tip) || facts.inMergedHead(tip);
+  return facts.tips.every(merged) && facts.tips.some((tip) => tip.sha !== link.forkPoint)
+    ? "merged"
+    : "open";
 };
 
 const outputLines = (stdout: string) =>
@@ -125,11 +126,21 @@ const make = Effect.gen(function* () {
         .pipe(Effect.map((result) => (result.exitCode === 0 ? outputLines(result.stdout) : [])));
     const branchRefs = ["refs/heads", ...(remote === null ? [] : [`refs/remotes/${remote}`])];
     const tips = new Map(
-      (yield* forEachRef(["--format=%(objectname) %(refname)"], branchRefs, false)).map((line) => {
+      (yield* forEachRef(
+        ["--format=%(objectname) %(refname)"],
+        ["refs/heads", "refs/remotes"],
+        false,
+      )).map((line) => {
         const space = line.indexOf(" ");
         return [line.slice(space + 1), line.slice(0, space)] as const;
       }),
     );
+    const remotes = yield* git
+      .execute({ operation: "BeadBranchStatus.listRemotes", cwd, args: ["remote"] })
+      .pipe(
+        Effect.map((result) => outputLines(result.stdout)),
+        Effect.orElseSucceed(() => null),
+      );
     const remoteDefault =
       remote === null
         ? null
@@ -163,12 +174,20 @@ const make = Effect.gen(function* () {
         const sha = tips.get(ref);
         return sha === undefined ? [] : [{ ref, sha }];
       });
-    /** The branches, or only `refs`, whose tips the commit reaches; none when it is not here. */
+    const onOtherRemote = (branch: string) =>
+      remotes === null
+        ? null
+        : remotes.some((name) => name !== remote && tips.has(`refs/remotes/${name}/${branch}`));
+    /**
+     * The branches, or only `refs`, whose tips the commit reaches. None when the commit is not in
+     * this clone: a host-made head that was never fetched leaves a tip behind it open, and the
+     * owner can abandon the link.
+     */
     const reachedFrom = (commit: string, refs: ReadonlyArray<string> = branchRefs) =>
       forEachRef([`--merged=${commit}`, "--format=%(refname)"], refs, true).pipe(
         Effect.map((lines): ReadonlySet<string> => new Set(lines)),
       );
-    return { tips, defaultBranch, defaultRefs, tipsOf, reachedFrom };
+    return { tips, defaultBranch, defaultRefs, tipsOf, onOtherRemote, reachedFrom };
   });
 
   const forProject = Effect.fn("BeadBranchStatus.forProject")(function* (projectId: ProjectId) {
@@ -200,22 +219,30 @@ const make = Effect.gen(function* () {
             Date.parse(pullRequest.mergedAt) >= Date.parse(link.linkedAt),
         )
         .map(({ headSha }) => (headSha !== null && isCommitSha(headSha) ? headSha : null));
-    const headKey = (branch: string, head: string) => JSON.stringify([branch, head]);
-    const { inDefault, inHead } = yield* Effect.gen(function* () {
+    const isHead = (tip: Tip, heads: ReadonlyArray<string | null>) =>
+      heads.some((head) => head !== null && tip.sha.startsWith(head.toLowerCase()));
+    const { inDefault, behindHead } = yield* Effect.gen(function* () {
       const inDefault = new Set<string>();
       for (const target of live.length === 0 ? [] : refs.defaultRefs) {
         for (const ref of yield* refs.reachedFrom(target)) inDefault.add(ref);
       }
-      const inHead = new Map<string, ReadonlySet<string>>();
+      const behindHead = new Map<BeadBranches.BeadBranchRow, ReadonlySet<string>>();
       for (const link of live) {
-        const branchTips = (tipsByBranch.get(link.branch) ?? []).map((tip) => tip.ref);
-        for (const head of headsOf(link)) {
-          if (head === null || branchTips.length === 0) continue;
-          const key = headKey(link.branch, head);
-          if (!inHead.has(key)) inHead.set(key, yield* refs.reachedFrom(head, branchTips));
+        const heads = headsOf(link);
+        // Git is asked only about tips not already merged or at a head.
+        let pending = (tipsByBranch.get(link.branch) ?? [])
+          .filter((tip) => !inDefault.has(tip.ref) && !isHead(tip, heads))
+          .map((tip) => tip.ref);
+        const behind = new Set<string>();
+        for (const head of heads) {
+          if (head === null || pending.length === 0) continue;
+          const reached = yield* refs.reachedFrom(head, pending);
+          for (const ref of reached) behind.add(ref);
+          pending = pending.filter((ref) => !reached.has(ref));
         }
+        behindHead.set(link, behind);
       }
-      return { inDefault, inHead };
+      return { inDefault, behindHead };
     }).pipe(Effect.mapError(toBeadsError("Could not read the project's branches")));
     return links.map((link): BeadsBranchLink => ({
       issueId: link.beadId,
@@ -224,8 +251,10 @@ const make = Effect.gen(function* () {
         defaultBranchKnown: refs.defaultBranch !== null,
         tips: tipsByBranch.get(link.branch) ?? [],
         inDefault: (tip) => inDefault.has(tip.ref),
-        mergedPullRequestHeads: headsOf(link),
-        inHead: (head, tip) => inHead.get(headKey(link.branch, head))?.has(tip.ref) ?? false,
+        mergedPullRequests: headsOf(link).length,
+        inMergedHead: (tip) =>
+          isHead(tip, headsOf(link)) || (behindHead.get(link)?.has(tip.ref) ?? false),
+        onOtherRemote: refs.onOtherRemote(link.branch),
       }),
       abandonReason: link.abandonReason,
       linkedAt: link.linkedAt,

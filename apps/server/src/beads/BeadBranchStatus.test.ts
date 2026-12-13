@@ -139,6 +139,15 @@ it.effect("tells merged, open, gone and abandoned branches apart from Git", () =
     yield* commitOn("pushed", "pushed.txt");
     yield* git("push", "-q", "origin", "main", "pushed");
     yield* git("branch", "-D", "pushed");
+    // Deleted here and from the primary remote, but still on another one.
+    const upstream = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-bead-upstream-" });
+    yield* git("init", "-q", "--bare", upstream);
+    yield* git("remote", "add", "upstream", upstream);
+    yield* git("branch", "mirrored");
+    yield* link("app-mirrored", "mirrored");
+    yield* commitOn("mirrored", "mirrored.txt");
+    yield* git("push", "-q", "upstream", "mirrored");
+    yield* git("branch", "-D", "mirrored");
     yield* commitOn("dropped", "dropped.txt");
     yield* status.branchAction({
       projectId,
@@ -157,6 +166,7 @@ it.effect("tells merged, open, gone and abandoned branches apart from Git", () =
       dropped: "abandoned",
       pushed: "open",
       late: "merged",
+      mirrored: "open",
     });
 
     yield* status.branchAction({
@@ -218,6 +228,14 @@ it.effect("counts a branch merged only when its local and remote tips both are",
     yield* git("init", "-q", "--bare", origin);
     yield* git("remote", "add", "origin", origin);
     yield* TestClock.setTime(linkTime);
+    // Pushed before any work: the remote tip stays at the fork point.
+    for (const branch of ["stale", "idle"]) {
+      yield* git("branch", branch);
+      yield* link(`app-${branch}`, branch);
+      yield* git("push", "-q", "origin", branch);
+    }
+    yield* commitOn("stale", "stale.txt");
+    yield* git("merge", "-q", "--no-ff", "-m", "merge stale", "stale");
     for (const branch of ["shipped", "ahead", "updated", "elsewhere"]) {
       yield* git("branch", branch);
       yield* link(`app-${branch}`, branch);
@@ -272,6 +290,8 @@ it.effect("counts a branch merged only when its local and remote tips both are",
     `;
 
     assert.deepStrictEqual(yield* states, {
+      stale: "merged",
+      idle: "open",
       shipped: "merged",
       ahead: "open",
       updated: "merged",
