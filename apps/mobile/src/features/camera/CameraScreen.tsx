@@ -23,7 +23,6 @@ import {
   formatBytes,
   formatEv,
   formatMode,
-  formatSampleRate,
   formatTakeDuration,
   formatZoom,
   micLabel,
@@ -238,13 +237,7 @@ export function CameraScreen() {
     routedKind != null &&
     routedKind !== "unknown" &&
     status.audioRequestedKind !== routedKind;
-  const bluetoothVoice = routedKind === "bluetooth" || routedKind === "bluetooth-le";
-  const micTone =
-    audioMismatch || status?.audioSilenced
-      ? CAMERA_COLORS.record
-      : bluetoothVoice
-        ? CAMERA_COLORS.warn
-        : CAMERA_COLORS.ok;
+  const micTone = audioMismatch || status?.audioSilenced ? CAMERA_COLORS.record : CAMERA_COLORS.ok;
   const liveMicLabel = micLabel(routedKind, status?.audioRoutedName, gt);
   const zoom = status?.zoom ?? 1;
   const ev = status?.ev ?? 0;
@@ -259,12 +252,7 @@ export function CameraScreen() {
         }
       : status && status.thermal >= 3
         ? { tone: "warning", text: gt`The phone is hot. Recording may stop to cool down.` }
-        : bluetoothVoice && !recording
-          ? {
-              tone: "warning",
-              text: gt`Bluetooth mics record voice quality (${{ rate: formatSampleRate(status?.audioSampleRate) }}). The USB receiver records 48 kHz.`,
-            }
-          : null;
+        : null;
 
   const micPill = (
     <CameraPill
