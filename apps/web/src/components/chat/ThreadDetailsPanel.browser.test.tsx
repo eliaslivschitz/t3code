@@ -220,7 +220,9 @@ function setup(input: {
   state.pullRequests = input.pullRequests ?? [];
   state.issues = input.issues ?? [];
   state.hasServerThread = input.hasServerThread ?? true;
-  updateClientSettings({ threadDetailsItems: input.gitActions ? { gitActions: true } : {} });
+  updateClientSettings({
+    threadDetailsItems: input.gitActions === undefined ? {} : { gitActions: input.gitActions },
+  });
   state.statusAtom = input.repo
     ? Atom.make(
         AsyncResult.success({
@@ -379,7 +381,6 @@ it("shows a linked pull request in a folder that is not a git repository", async
     workspaceRoot: "/work/plain",
     folder: "/work/plain",
     pullRequests: [linkedPullRequest],
-    gitActions: true,
   });
   await using _screen = await render(<Panel fixture={fixture} />);
   await expect.element(page.getByRole("region", { name: "Workspace" })).toBeVisible();
@@ -387,11 +388,12 @@ it("shows a linked pull request in a folder that is not a git repository", async
   await expect.element(page.getByRole("button", { name: "Initialize Git" })).toBeVisible();
 });
 
-it("hides Git actions by default until enabled in thread details settings", async () => {
+it("hides Git actions once thread details settings turn them off", async () => {
   using fixture = setup({
     workspaceRoot: "/work/plain",
     folder: "/work/plain",
     pullRequests: [linkedPullRequest],
+    gitActions: false,
   });
   await using _screen = await render(<Panel fixture={fixture} />);
   await expect.element(page.getByRole("region", { name: "Workspace" })).toBeVisible();
