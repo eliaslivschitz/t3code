@@ -161,7 +161,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
     contentWidth - 48 - estimateSuffixWidth(`${text.left} ↗`) - stackedHeaderGap >= 64;
 
   const low = (remaining: number) => remaining <= 10;
-  // Percentages follow the app's Usage setting; the bars still fill with what is left.
+  // Percentages and bars follow the app's Usage setting: used by default, what is left when it is off.
   const shownPercent = (remaining: number) =>
     props.showUsed !== false ? 100 - remaining : remaining;
   const timeLeft = (account: WidgetLimitAccount) =>
