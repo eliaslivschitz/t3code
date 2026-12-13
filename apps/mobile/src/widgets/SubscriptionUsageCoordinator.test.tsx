@@ -55,6 +55,11 @@ vi.mock("../connection/catalog", async () => {
   };
 });
 
+vi.mock("../state/preferences", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return { usageLimitsShowUsedAtom: Atom.make<boolean | null>(true) };
+});
+
 vi.mock("../state/presentation", async () => {
   const { Atom } = await import("effect/reactivity");
   return {

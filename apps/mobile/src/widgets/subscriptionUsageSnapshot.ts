@@ -48,6 +48,8 @@ export interface WidgetLimitAccount {
 }
 
 export interface SubscriptionUsageSnapshot {
+  /** Percentages show what is used, not what is left, as the app's Usage setting says. */
+  showUsed?: boolean;
   theme?: WidgetTheme;
   url?: string;
   text?: SubscriptionUsageText;
@@ -170,17 +172,29 @@ const resetTime = (at: number) =>
 function subscriptionUsageText(
   resolve: MessageResolver,
   maxHiddenWindows: number,
+  showUsed: boolean,
 ): SubscriptionUsageText {
   return {
     refresh: resolve(msg`Open ${{ app: "T3" }} to refresh`),
     noSessionLimit: resolve(msg("No session limit reported")),
     noWeeklyLimit: resolve(msg("No weekly limit reported")),
     subscriptionRemaining: resolve(msg("Subscription remaining")),
-    percentLeft: resolve(msg`${{ remaining: "{remaining}" }}% left`),
-    windowPercentLeft: resolve(
-      msg`${{ window: "{window}" }} · ${{ remaining: "{remaining}" }}% left`,
+    // The widget fills `{remaining}` with the shown percentage, which is what is used in used mode.
+    percentLeft: resolve(
+      showUsed
+        ? msg`${{ remaining: "{remaining}" }}% used`
+        : msg`${{ remaining: "{remaining}" }}% left`,
     ),
-    left: resolve(msg({ context: "follows a bold percentage, as in 40% left" })`left`),
+    windowPercentLeft: resolve(
+      showUsed
+        ? msg`${{ window: "{window}" }} · ${{ remaining: "{remaining}" }}% used`
+        : msg`${{ window: "{window}" }} · ${{ remaining: "{remaining}" }}% left`,
+    ),
+    left: resolve(
+      showUsed
+        ? msg({ context: "follows a bold percentage, as in 40% used" })`used`
+        : msg({ context: "follows a bold percentage, as in 40% left" })`left`,
+    ),
     notApplicable: resolve(msg({ context: "no usage limit for the chosen period" })`N/A`),
     openApp: resolve(msg`Open ${{ app: "T3" }}`),
     noLimits: resolve(msg("No subscription limits available.")),
@@ -191,8 +205,11 @@ function subscriptionUsageText(
       msg`${{ provider: "{provider}" }}. ${{ detail: "{detail}" }}.`,
     ),
     windowAccessibility: resolve(
-      // oxlint-disable-next-line t3code/no-untranslated-copy -- placeholders the widget fills in
-      msg`${{ provider: "{provider}" }}, ${{ window: "{window}" }}, ${{ remaining: "{remaining}" }} percent remaining. ${{ reset: "{reset}" }}. ${{ detail: "{detail}" }}.`,
+      showUsed
+        ? // oxlint-disable-next-line t3code/no-untranslated-copy -- placeholders the widget fills in
+          msg`${{ provider: "{provider}" }}, ${{ window: "{window}" }}, ${{ remaining: "{remaining}" }} percent used. ${{ reset: "{reset}" }}. ${{ detail: "{detail}" }}.`
+        : // oxlint-disable-next-line t3code/no-untranslated-copy -- placeholders the widget fills in
+          msg`${{ provider: "{provider}" }}, ${{ window: "{window}" }}, ${{ remaining: "{remaining}" }} percent remaining. ${{ reset: "{reset}" }}. ${{ detail: "{detail}" }}.`,
     ),
     moreInApp: Object.fromEntries(
       Array.from({ length: maxHiddenWindows }, (_, index) => [
@@ -305,6 +322,7 @@ export function buildSubscriptionUsageSnapshot(
   url: string,
   maxWindowsPerProvider = 6,
   resolve: MessageResolver = m,
+  showUsed = false,
 ): SubscriptionUsageSnapshot {
   const configuredDrivers = new Set(
     [...presentations.values()].flatMap((presentation) =>
@@ -329,10 +347,12 @@ export function buildSubscriptionUsageSnapshot(
   return {
     ...props,
     url,
+    showUsed,
     // The Android widget counts hidden rows across providers, a note row included.
     text: subscriptionUsageText(
       resolve,
       props.providers.reduce((sum, provider) => sum + Math.max(1, provider.totalWindows), 0),
+      showUsed,
     ),
   };
 }

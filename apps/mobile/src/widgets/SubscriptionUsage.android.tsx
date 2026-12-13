@@ -161,6 +161,9 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
     contentWidth - 48 - estimateSuffixWidth(`${text.left} ↗`) - stackedHeaderGap >= 64;
 
   const low = (remaining: number) => remaining <= 10;
+  // Percentages follow the app's Usage setting; the bars still fill with what is left.
+  const shownPercent = (remaining: number) =>
+    props.showUsed === true ? 100 - remaining : remaining;
   const timeLeft = (account: WidgetLimitAccount) =>
     account.resetsAt && account.durationMs
       ? Math.max(0, Math.min(1, (account.resetsAt - now) / account.durationMs))
@@ -262,7 +265,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
               maxLines={1}
               style={{ fontSize: 10, fontWeight: "bold" }}
             >
-              {`${account.remaining}%`}
+              {`${shownPercent(account.remaining)}%`}
             </Text>
           </Row>
         ) : null}
@@ -338,7 +341,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
       maxLines={1}
       style={{ fontSize, fontWeight: "bold" }}
     >
-      {`${remaining}%`}
+      {`${shownPercent(remaining)}%`}
     </Text>
   );
 
@@ -384,7 +387,8 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
     if (layout === "stacked") {
       const arrow = paceArrow(line.window.accounts ?? []);
       const suffix = showStackedLeft ? `${text.left}${arrow}` : arrow.trim();
-      const metricWidth = `${line.window.remaining}%`.length * 10 + 8 + estimateSuffixWidth(suffix);
+      const metricWidth =
+        `${shownPercent(line.window.remaining)}%`.length * 10 + 8 + estimateSuffixWidth(suffix);
       const stackedLabelWidth = Math.max(0, contentWidth - metricWidth - stackedHeaderGap);
       return (
         <Column

@@ -6,6 +6,7 @@ import { useEffect, useEffectEvent } from "react";
 import { Platform } from "react-native";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { environmentCatalog } from "../connection/catalog";
+import { usageLimitsShowUsedAtom } from "../state/preferences";
 import { environmentPresentations } from "../state/presentation";
 import { republishAgentActivityWidget } from "./publishAgentActivityWidget";
 import { publishSubscriptionUsage } from "./publishSubscriptionUsage";
@@ -25,6 +26,8 @@ function makeSnapshotAtom(resolve: MessageResolver) {
       Linking.createURL("settings/usage", { queryParams: { tab: "limits" } }),
       Platform.OS === "android" ? Infinity : 6,
       resolve,
+      // The app shows what is used until someone turns that off, and so does the widget.
+      get(usageLimitsShowUsedAtom) !== false,
     ),
   ).pipe(Atom.withEquality((a, b) => JSON.stringify(a) === JSON.stringify(b)));
 }

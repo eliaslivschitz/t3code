@@ -65,6 +65,19 @@ describe("subscription widget snapshots", () => {
     expect(snapshot.url).toBe(deepLink);
     expect(JSON.stringify(snapshot)).not.toContain("private@example.com");
   });
+  it("words the widget by what is used when the app shows used", () => {
+    const left = buildSubscriptionUsageSnapshot(presentations(), deepLink);
+    const used = buildSubscriptionUsageSnapshot(presentations(), deepLink, 6, undefined, true);
+    expect(left.showUsed).toBe(false);
+    expect(left.text?.left).toBe("left");
+    expect(left.text?.percentLeft).toBe("{remaining}% left");
+    expect(used.showUsed).toBe(true);
+    expect(used.text?.left).toBe("used");
+    expect(used.text?.percentLeft).toBe("{remaining}% used");
+    expect(used.text?.windowAccessibility).toContain("percent used");
+    // The widget turns remaining into used when it draws.
+    expect(used.providers[0]?.windows[0]?.remaining).toBe(60);
+  });
   it("uses the freshest copy of an account across environments before pooling", () => {
     const input = presentations();
     input.set(EnvironmentId.make("other"), {
