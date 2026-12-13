@@ -495,7 +495,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
 
   const present = yield* Effect.filter(files, (file) => fs.exists(inRoot(file)));
   const code = present.filter((file) => CODE.test(file));
-  const packages = readWorkspace();
+  // The Nitro client stays installed, but the fork does not check it.
+  const packages = readWorkspace().filter((pkg) => !pkg.dir.startsWith("apps/mobile-nitro"));
   const { affected, outputs } = decide(files, packages, false);
 
   // Changed test files, and the test files beside a changed source file
