@@ -42,6 +42,10 @@ export const CameraTakeCreateUploadUrlInput = Schema.Struct({
   sha256: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u)),
   capturedAt: NonNegativeInt,
   capture: CameraTakeCapture,
+  /** Set on a clip of a kept take group; the computer joins the group's clips in `clipIndex` order. */
+  groupId: Schema.optional(CameraTakeId),
+  clipIndex: Schema.optional(NonNegativeInt),
+  clipCount: Schema.optional(NonNegativeInt.check(Schema.isGreaterThanOrEqualTo(1))),
 });
 export type CameraTakeCreateUploadUrlInput = typeof CameraTakeCreateUploadUrlInput.Type;
 
