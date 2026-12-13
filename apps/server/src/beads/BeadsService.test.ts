@@ -110,7 +110,12 @@ function fakeBeads(
   const failingPorts = new Map<number, FakeChild>();
   const changed: Array<() => boolean> = [];
   const issues = new Map<string, Array<{ id: string; title: string }>>();
-  const requests: Array<{ readonly method: string; readonly path: string; readonly url: URL }> = [];
+  const requests: Array<{
+    readonly method: string;
+    readonly path: string;
+    readonly url: URL;
+    readonly body: unknown;
+  }> = [];
   let clock = 0;
   let nextPort = 41_000;
   const spawned: Array<Spawned> = [];
@@ -179,7 +184,12 @@ function fakeBeads(
       issues.set(root, mine);
       const method = init?.method ?? "GET";
       const path = url.pathname.replace("/v0/beads", "");
-      requests.push({ method, path, url });
+      requests.push({
+        method,
+        path,
+        url,
+        body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+      });
       if (path === "/issues" && url.searchParams.has("metadata_field")) {
         return json({ has_more: false, items: options.threadIssues ?? [] });
       }
@@ -836,6 +846,19 @@ it.effect("refuses an agent's close of an owner-closes bead; the owner changes i
       .request(alpha, { method: "POST", path: "/issues:batchClose", body: {} })
       .pipe(Effect.asVoid, Effect.flip);
     expect(batch.message).toContain("Batch changes");
+    // Paths bd would decode or normalize into a gated route are refused before any lookup.
+    for (const path of [
+      "/x/../issues/app-voice:close",
+      "/issues/./app-voice:close",
+      "/issues/app-voice:close?x=1",
+      "/issues/app-voice%3Aclose",
+      "/issues%3AbatchClose",
+    ]) {
+      const odd = yield* beads
+        .request(alpha, { method: "POST", path, body: {} })
+        .pipe(Effect.asVoid, Effect.flip);
+      expect(odd.message).toContain("not available here");
+    }
     yield* close("app-fix");
     yield* beads.ownerAction(alpha, "app-voice", "close");
     yield* beads.ownerAction(alpha, "app-voice", "reopen");
@@ -844,6 +867,8 @@ it.effect("refuses an agent's close of an owner-closes bead; the owner changes i
       .requests()
       .filter((request) => request.method !== "GET")
       .map((request) => `${request.method} ${request.path}`);
+    const release = fake.requests().find((request) => request.method === "PATCH");
+    expect(release?.body).toMatchObject({ patch: { remove_labels: ["Owner-Closes"] } });
     expect(writes).toEqual([
       "POST /issues/app-fix:close",
       "POST /issues/app-voice:close",
