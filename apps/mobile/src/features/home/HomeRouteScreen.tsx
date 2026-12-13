@@ -190,7 +190,7 @@ export function HomeRouteScreen() {
     setSelection(effectiveSelection);
   }
 
-  const filter = {
+  const buildFilter = (onSelectThreads?: () => void) => ({
     customized: selectedEnvironmentId !== null || selectedProjectKey !== null,
     items: buildHomeListFilterMenuItems(
       {
@@ -201,19 +201,23 @@ export function HomeRouteScreen() {
         onEnvironmentChange: setSelectedEnvironmentId,
         onOpenProjects: () => navigation.navigate("ProjectDirectory"),
         onProjectChange: setSelectedProjectKey,
-        ...(hasSelectableThreads && !effectiveSelection.active
-          ? { onSelectThreads: () => setSelection(enterThreadSelection()) }
-          : {}),
+        ...(onSelectThreads ? { onSelectThreads } : {}),
       },
       m,
     ),
-  };
+  });
+  const filter = buildFilter(
+    hasSelectableThreads && !effectiveSelection.active
+      ? () => setSelection(enterThreadSelection())
+      : undefined,
+  );
 
   if (layout.usesSplitView && !nativePrimaryColumn) {
     return (
       <WorkspaceListEmptyDetail
         hasConnections={catalogState.hasConnections}
-        {...(Platform.OS === "android" ? { filter } : {})}
+        // The list is not rendered beside the empty detail, so there is nothing to select.
+        {...(Platform.OS === "android" ? { filter: buildFilter() } : {})}
         onAddConnection={() => openSettings(navigation, "SettingsEnvironmentNew")}
         onStartNewTask={startNewTask}
       />
