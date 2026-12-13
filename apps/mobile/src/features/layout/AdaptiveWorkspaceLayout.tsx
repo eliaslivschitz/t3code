@@ -20,6 +20,7 @@ import { CommonActions, useNavigation } from "@react-navigation/native";
 import { use, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   BackHandler,
+  I18nManager,
   Keyboard,
   Platform,
   Pressable,
@@ -347,7 +348,12 @@ function AdaptiveWorkspaceLayoutContent(
     ],
   );
   const savePreferences = useAtomCommand(saveMobilePreferences);
-  const resizeSidebar = (nextWidth: number | null) =>
+  // The strip's slot takes the new width in the commit, so the rendered width must land with it.
+  const snapSidebarWidth = useRef(false);
+  const resizeSidebar = (nextWidth: number | null) => {
+    const target =
+      nextWidth ?? resolveSidebarWidth(sidebarPosture, alignedLayout.listPaneWidth ?? 0, undefined);
+    snapSidebarWidth.current = Math.round(target) !== layout.listPaneWidth;
     void savePreferences({
       transform: (current) => {
         const { [sidebarWidthKey]: _previous, ...others } = current.sidebarWidths ?? {};
@@ -365,6 +371,7 @@ function AdaptiveWorkspaceLayoutContent(
         };
       },
     });
+  };
   // The rail keeps its room even while the sidebar floats; only the list pane overlays the page.
   const width = viewportWidth - navigationRailWidth;
   // The sidebar stays mounted under a workspace page, so its list is ready on the way back.
@@ -788,8 +795,9 @@ function AdaptiveWorkspaceLayoutContent(
       leavingWorkspacePage.current = true;
       return;
     }
-    const snap = leavingWorkspacePage.current;
+    const snap = leavingWorkspacePage.current || snapSidebarWidth.current;
     leavingWorkspacePage.current = false;
+    snapSidebarWidth.current = false;
     const targetWidth = panes.primarySidebarVisible
       ? (layout.listPaneWidth ?? 0) + (layout.listPaneGap ?? 0)
       : 0;
@@ -1138,12 +1146,15 @@ function AdaptiveWorkspaceLayoutContent(
       {sidebarResizable &&
       sidebarBounds &&
       layout.listPaneWidth !== null &&
-      panes.primarySidebarVisible ? (
+      panes.primarySidebarVisible &&
+      !railOverlay &&
+      !I18nManager.isRTL ? (
         <SidebarResizeHandle
+          key={layout.listPaneWidth}
           edge={sidebarEdge}
           width={layout.listPaneWidth}
           min={sidebarBounds.min}
-          max={sidebarBounds.max}
+          max={Math.max(sidebarBounds.max, layout.listPaneWidth)}
           onResize={resizeSidebar}
           onReset={() => resizeSidebar(null)}
         />

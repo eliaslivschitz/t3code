@@ -35,13 +35,13 @@ function createResizeGesture(input: {
     .onUpdate((event) => {
       offset.set(Math.min(max, Math.max(min, width + event.translationX)) - width);
     })
-    .onEnd(() => {
-      runOnJS(onResize)(width + offset.get());
+    .onEnd((_event, success) => {
+      if (success) runOnJS(onResize)(width + offset.get());
     })
-    .onFinalize(() => {
+    .onFinalize((_event, success) => {
       dragging.set(withTiming(0, { duration: 120 }));
-      // The sidebar animates to the released width while the handle settles, so it stays put.
-      offset.set(withTiming(0, WORKSPACE_PANE_TIMING));
+      // A released drag keeps its offset until the new width lands; a cancelled one springs back.
+      if (!success) offset.set(withTiming(0, WORKSPACE_PANE_TIMING));
     });
   const doubleTap = Gesture.Tap()
     .numberOfTaps(2)
@@ -53,7 +53,8 @@ function createResizeGesture(input: {
 
 /**
  * The grip on the sidebar's trailing edge. A drag moves only this handle and a guide line on the UI
- * thread; the layout takes the new width once, on release, through its normal resize animation.
+ * thread; the layout takes the new width once, on release, and keys the handle by that width, so
+ * the released offset ends as the remount lands at the new edge.
  */
 export function SidebarResizeHandle(props: {
   /** Where the sidebar's trailing edge is, in window dp, while it animates. */

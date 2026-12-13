@@ -2352,6 +2352,31 @@ export function ThreadRowLines(props: {
       })}
     </>
   );
+  // Hiding the project icon must not hide the agent it carried when no row item shows it.
+  const providerLeading =
+    content.hideProjectIcon &&
+    content.project &&
+    layout.top[0]?.id === "projectIcon" &&
+    !agentsVisible &&
+    content.agents
+      ? content.agents
+      : null;
+  if (providerLeading) {
+    return (
+      <View className="flex-row items-start gap-2">
+        <ProviderInstanceIcon
+          iconUrl={providerLeading.iconUrl}
+          provider={providerLeading.instance.driverKind}
+          size={metrics.leadingIconSize}
+          displayName={providerLeading.instance.displayName}
+          accentColor={providerLeading.instance.accentColor}
+          showBadge={providerLeading.instance.showBadge}
+          surfaceColor={content.tone.providerSurfaceColor}
+        />
+        <View className="min-w-0 flex-1">{body}</View>
+      </View>
+    );
+  }
   if (!leadingToken) return body;
   return (
     <View className="flex-row items-start gap-2">
