@@ -88,6 +88,7 @@ import {
   worktreePendingMessage,
   runLoggedCommand,
   readCommittedAndroidVersionFloor,
+  redactOwnerAlertText,
   releaseFailureDisposition,
   mergeReleaseObservations,
   syncReleaseObservations,
@@ -3595,4 +3596,15 @@ it("records a worktree-busy skip without an exit code", () => {
   expect(readAttemptOutcome(dir, SHA_1, 42, { attemptId: "attempt-a" })?.detail).toBe(message);
   expect(readBuildOutcome(dir, SHA_1, 42, { attemptId: "attempt-a" })).toBeUndefined();
   NodeFS.rmSync(dir, { recursive: true, force: true });
+});
+
+it("redacts absolute paths before truncating owner alerts", () => {
+  const text = redactOwnerAlertText(
+    String.raw`Failure C:\Users\elias\private\secrets.txt and D:\build\output.apk`,
+    String.raw`C:\Users\elias`,
+  );
+  expect(text).toContain("~/secrets.txt");
+  expect(text).toContain("output.apk");
+  expect(text).not.toContain("private");
+  expect(text).not.toContain("D:");
 });

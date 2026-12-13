@@ -180,6 +180,9 @@ it("explains which other job is present when an offer is held", () => {
   expect(heldReleaseAlertText(item, 69, "offer revoked externally", "manual-job-1")).toContain(
     "job manual-job-1",
   );
+  expect(heldReleaseAlertText(item, 69, "Mailbox digest changed", "manual-job-1")).toContain(
+    "job manual-job-1",
+  );
   expect(heldReleaseAlertText(item, 69, "offer revoked externally")).toContain(
     "no other active mailbox job was found",
   );

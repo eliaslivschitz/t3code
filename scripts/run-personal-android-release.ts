@@ -1009,6 +1009,20 @@ export function readCommittedAndroidVersionFloor(
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
 }
 
+export function redactOwnerAlertText(
+  text: string,
+  profile = process.env.USERPROFILE ?? "",
+): string {
+  const escaped = profile.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const withoutProfile = escaped ? text.replace(new RegExp(escaped, "gi"), "~") : text;
+  return withoutProfile
+    .replace(
+      /(?:~[\\/]|[A-Za-z]:[\\/]|\/)(?:[^\\/\s"'<>|:]+[\\/])*[^\\/\s"'<>|:]+/g,
+      (match) => (match.startsWith("~") ? "~/" : "") + match.split(/[\\/]/).pop(),
+    )
+    .slice(0, 300);
+}
+
 function ownerAlertText(payload: EscalationPayload, recordPath: string): string {
   const packageName = payload.stage.endsWith(":lite")
     ? "local.t3.lite"
@@ -1023,9 +1037,11 @@ function ownerAlertText(payload: EscalationPayload, recordPath: string): string 
     "Outcome: the Android release build did not complete.",
     "Action: inspect the failure record and resolve the build error.",
     `שלב: ${payload.stage}`,
-    `שגיאה: ${payload.message.slice(0, 300)}`,
+    `שגיאה: ${redactOwnerAlertText(payload.message)}`,
     `רשומה: ${NodePath.basename(recordPath)}`,
-    ...(payload.logTail ? ["", "זנב הלוג:", "```", payload.logTail.slice(0, 300), "```"] : []),
+    ...(payload.logTail
+      ? ["", "זנב הלוג:", "```", redactOwnerAlertText(payload.logTail), "```"]
+      : []),
   ].join("\n");
 }
 

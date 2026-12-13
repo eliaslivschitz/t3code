@@ -206,7 +206,7 @@ export function heldReleaseAlertText(
 ) {
   const explanation =
     reason === "Mailbox digest changed"
-      ? "The mailbox job's digest changed, so it was revoked."
+      ? `The mailbox job's digest changed, so it was revoked.${otherJobId ? ` Another active mailbox job exists (job ${otherJobId}).` : ""}`
       : otherJobId
         ? `The offer was revoked; another mailbox job exists (job ${otherJobId}).`
         : "The offer was revoked outside release delivery; no other active mailbox job was found.";
@@ -261,6 +261,7 @@ export const layerWithConfig = (config: typeof settings.Type) =>
       yield* sql`CREATE TABLE IF NOT EXISTS android_release_observation(target TEXT PRIMARY KEY, proof TEXT NOT NULL)`;
       yield* sql`CREATE TABLE IF NOT EXISTS android_release_order(seq INTEGER PRIMARY KEY, target TEXT NOT NULL,digest TEXT UNIQUE NOT NULL)`;
       yield* sql`CREATE TABLE IF NOT EXISTS android_release_reoffered(digest TEXT PRIMARY KEY, prior_job TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0)`;
+      yield* sql`CREATE TABLE IF NOT EXISTS android_release_disabled_notifications(digest TEXT PRIMARY KEY)`;
       yield* sql`CREATE TABLE IF NOT EXISTS android_release_delay(target TEXT PRIMARY KEY,since INTEGER NOT NULL)`;
       yield* sql`CREATE TABLE IF NOT EXISTS android_release_alert_payload(id TEXT PRIMARY KEY,target TEXT NOT NULL,body TEXT NOT NULL)`;
       yield* sql`CREATE TABLE IF NOT EXISTS android_release_floor(target TEXT PRIMARY KEY, version INTEGER, installed INTEGER NOT NULL)`;
@@ -587,7 +588,13 @@ export const layerWithConfig = (config: typeof settings.Type) =>
           const [retry] =
             yield* sql`SELECT digest FROM android_release_reoffered WHERE digest=${intent.digest}`;
           if (retry || intent.state === "staged") {
-            yield* sql`UPDATE android_release_intent SET state='staged',reason='awaiting installation confirmation' WHERE digest=${intent.digest}`;
+            const [disabled] =
+              yield* sql`SELECT digest FROM android_release_disabled_notifications WHERE digest=${intent.digest}`;
+            const reason =
+              disabled || intent.reason === "notifications_disabled"
+                ? "notifications_disabled"
+                : "awaiting installation confirmation";
+            yield* sql`UPDATE android_release_intent SET state='staged',reason=${reason} WHERE digest=${intent.digest}`;
             return;
           }
           if (job && job.state !== "expired") yield* mailbox.revokeJob(jobId);
@@ -661,6 +668,8 @@ export const layerWithConfig = (config: typeof settings.Type) =>
               "Check the phone and retry the release if needed.",
             ),
           );
+        if (job.state === "staged_notified")
+          yield* sql`DELETE FROM android_release_disabled_notifications WHERE digest=${intent.digest}`;
         const state = ahead
           ? "superseded"
           : job.state === "revoked"
@@ -671,7 +680,11 @@ export const layerWithConfig = (config: typeof settings.Type) =>
                   ["staged_notified", "notifications_disabled", "imported"].includes(job.state)
                 ? "staged"
                 : "offered";
-        yield* sql`UPDATE android_release_intent SET since=CASE WHEN state!='staged' AND ${state}='staged' THEN ${yield* Clock.currentTimeMillis} ELSE since END,state=${state},reason=${detail.error ?? (job.state === "revoked" ? "offer revoked externally" : job.state)} WHERE digest=${intent.digest}`;
+        const reason =
+          job.state === "notifications_disabled"
+            ? "notifications_disabled"
+            : (detail.error ?? (job.state === "revoked" ? "offer revoked externally" : job.state));
+        yield* sql`UPDATE android_release_intent SET since=CASE WHEN state!='staged' AND ${state}='staged' THEN ${yield* Clock.currentTimeMillis} ELSE since END,state=${state},reason=${reason} WHERE digest=${intent.digest}`;
       });
       let loggedOta = false;
       let cachedInbox:
@@ -1003,9 +1016,17 @@ export const layerWithConfig = (config: typeof settings.Type) =>
                   yield* sql`SELECT digest FROM android_release_reoffered WHERE digest=${digest}`;
                 if (!retry) {
                   const priorJob = winner.job;
+                  const [prior] = yield* sql<{
+                    state: string;
+                  }>`SELECT state FROM android_update_mailbox_jobs WHERE job_id=${priorJob}`;
                   yield* sql.withTransaction(
                     Effect.gen(function* () {
                       yield* sql`INSERT INTO android_release_reoffered(digest,prior_job) VALUES(${digest},${priorJob})`;
+                      if (
+                        prior?.state === "notifications_disabled" ||
+                        winner.reason === "notifications_disabled"
+                      )
+                        yield* sql`INSERT OR IGNORE INTO android_release_disabled_notifications(digest) VALUES(${digest})`;
                       yield* sql`UPDATE android_release_intent SET state='pending',job=NULL,since=${now} WHERE digest=${digest}`;
                     }),
                   );
