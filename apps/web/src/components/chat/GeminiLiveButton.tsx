@@ -23,6 +23,22 @@ export type GeminiLivePhase = "idle" | "connecting" | "active";
 
 let activeCall: { controller: AbortController; end: () => void } | null = null;
 
+async function imageToJpegBase64(file: File) {
+  const bitmap = await createImageBitmap(file);
+  try {
+    const canvas = document.createElement("canvas");
+    const scale = Math.min(1, 1024 / Math.max(bitmap.width, bitmap.height));
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Canvas unavailable");
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", 0.75).split(",")[1]!;
+  } finally {
+    bitmap.close();
+  }
+}
+
 export function GeminiLiveButton({
   prepared,
   disabled = false,
@@ -326,20 +342,8 @@ export function GeminiLiveButton({
           if (!file) return;
           const target = call.current;
           try {
-            const bitmap = await createImageBitmap(file);
-            try {
-              const canvas = document.createElement("canvas");
-              const scale = Math.min(1, 1024 / Math.max(bitmap.width, bitmap.height));
-              canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-              canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-              const context = canvas.getContext("2d");
-              if (!context) throw new Error("Canvas unavailable");
-              context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-              if (target && call.current === target)
-                send.current?.(canvas.toDataURL("image/jpeg", 0.75).split(",")[1]!, true);
-            } finally {
-              bitmap.close();
-            }
+            const frame = await imageToJpegBase64(file);
+            if (target && call.current === target) send.current?.(frame, true);
             setPanel(null);
           } catch {
             toastManager.add({
