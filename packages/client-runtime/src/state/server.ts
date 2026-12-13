@@ -2069,7 +2069,7 @@ export function createServerEnvironmentAtoms<R, E>(
       concurrency: {
         mode: "singleFlight",
         key: ({ environmentId, input }) =>
-          JSON.stringify([environmentId, input.projectId, input.issueId]),
+          JSON.stringify([environmentId, input.projectId, input.issueId, input.action]),
       },
     }),
     beadsBranches: createEnvironmentRpcQueryAtomFamily(runtime, {

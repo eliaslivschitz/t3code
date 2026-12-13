@@ -371,6 +371,14 @@ const ISSUE_PATH = /^\/issues\/([^/:]+)(:close)?$/;
 const WORKING_STATUSES = new Set(["open", "in_progress", "blocked", "deferred"]);
 /** Batch routes such as `/issues:batchClose`; no tool uses them, so none may write. */
 const BATCH_PATH = /^\/issues[:.]/;
+/**
+ * The only write routes agents and the judge use. Anything else is refused, because bd decodes
+ * and normalizes a path (and the URL parser drops tabs and spaces), so a denylist can miss a gated
+ * route written another way.
+ */
+const WRITE_PATH =
+  /^\/(?:issues|dependencies:(?:add|remove)|issues\/[A-Za-z0-9._%-]+(?::(?:claim|close|reopen)|\/comments)?)$/;
+const NON_CANONICAL_PATH = /%(?:2f|3a|5c|2e|3f|23)|(?:^|\/)\.{1,2}(?:\/|$)/i;
 
 /** The bead a request would close or strip of `owner-closes`, which the gate checks first. */
 export const ownerOnlyTarget = (request: BeadsHttpRequest): string | null => {
@@ -944,6 +952,12 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
     if (httpRequest.method !== "GET" && BATCH_PATH.test(httpRequest.path)) {
       throw new BeadsError({ message: "Batch changes to Beads issues are not available here." });
     }
+    if (
+      httpRequest.method !== "GET" &&
+      (!WRITE_PATH.test(httpRequest.path) || NON_CANONICAL_PATH.test(httpRequest.path))
+    ) {
+      throw new BeadsError({ message: "That Beads request path is not available here." });
+    }
     const issueId = ownerOnlyTarget(httpRequest);
     if (issueId !== null) {
       const issue = asRecord(
@@ -1004,22 +1018,29 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
   ) {
     const target = yield* targetOf(projectId);
     const path = `/issues/${encodeURIComponent(issueId)}`;
-    yield* send(target, () =>
-      action === "release"
-        ? call(target, {
-            method: "PATCH",
-            path,
-            body: { actor: OWNER_ACTOR, patch: { remove_labels: [BEADS_OWNER_CLOSES_LABEL] } },
-          })
-        : call(target, {
-            method: "POST",
-            path: `${path}:${action}`,
-            body: {
-              actor: OWNER_ACTOR,
-              reason: action === "close" ? "Closed by the owner" : "Reopened by the owner",
-            },
-          }),
-    );
+    yield* send(target, async () => {
+      if (action === "release") {
+        // bd matches a label by its exact spelling, so remove it the way the issue spells it.
+        const labels = asRecord(await call(target, { method: "GET", path }))?.labels;
+        const spelled = Array.isArray(labels) ? labels.filter(isOwnerClosesLabel) : [];
+        return call(target, {
+          method: "PATCH",
+          path,
+          body: {
+            actor: OWNER_ACTOR,
+            patch: { remove_labels: spelled.length > 0 ? spelled : [BEADS_OWNER_CLOSES_LABEL] },
+          },
+        });
+      }
+      return call(target, {
+        method: "POST",
+        path: `${path}:${action}`,
+        body: {
+          actor: OWNER_ACTOR,
+          reason: action === "close" ? "Closed by the owner" : "Reopened by the owner",
+        },
+      });
+    });
   });
 
   const stopIdle = Effect.sync(() => {
