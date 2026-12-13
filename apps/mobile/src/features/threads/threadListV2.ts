@@ -155,6 +155,11 @@ export function resolveThreadListV2SnoozeMenuSelection(input: {
   return preset ? { _tag: "selected", preset } : { _tag: "expired" };
 }
 
+/** Settled and snoozed rows are the card row configured differently, so they share its recycle pool. */
+export function threadListV2RecycleType(variant: ThreadListV2Variant): string {
+  return variant === "folder" ? "v2-thread:folder" : "v2-thread";
+}
+
 export function resolveThreadListV2SwipeActions(input: {
   readonly variant: ThreadListV2Variant;
   readonly settlementSupported: boolean;

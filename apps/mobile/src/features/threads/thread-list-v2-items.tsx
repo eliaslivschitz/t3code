@@ -1851,7 +1851,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     titleClassName: cn(
       "text-sm",
       !recede && "font-t3-medium",
-      selected ? selectedThreadRowColors.foregroundClassName : rowAppearance.foregroundClassName,
+      selected
+        ? selectedThreadRowColors.foregroundClassName
+        : variant === "slim"
+          ? rowAppearance.mutedForegroundClassName
+          : rowAppearance.foregroundClassName,
       isRegeneratingTitle && "opacity-55",
     ),
     project: props.project,
@@ -2047,7 +2051,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       pointerEvents="none"
       importantForAccessibility="no-hide-descendants"
       className="justify-center"
-      style={variant === "card" ? { height: metrics.titleLineHeight } : undefined}
+      style={variant !== "folder" ? { height: metrics.titleLineHeight } : undefined}
     >
       <View
         className={cn(
@@ -2119,7 +2123,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       : rowAppearance.style;
 
   const rowContent = (close: () => void) =>
-    variant === "card" || props.outline ? (
+    variant !== "folder" ? (
       <RowPressable
         key={`${thread.environmentId}:${thread.id}`}
         interactionClassName={rowAppearance.interactionClassName}
@@ -2196,46 +2200,22 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         <View
           style={syncDimmed ? SYNC_DIMMED_STYLE : undefined}
           className={cn(
-            "flex-row items-center gap-2",
-            inFolder
-              ? cn(
-                  "min-h-[38px] py-1.5",
-                  sidebarPane
-                    ? THREAD_LIST_V2_SIDEBAR_FOLDER_ROW_CONTENT_CLASS_NAME
-                    : THREAD_LIST_V2_FOLDER_ROW_CONTENT_CLASS_NAME,
-                )
-              : cn(
-                  "min-h-[44px] py-2",
-                  THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME,
-                  sidebarPane && "px-3",
-                ),
+            "flex-row items-center gap-2 min-h-[38px] py-1.5",
+            sidebarPane
+              ? THREAD_LIST_V2_SIDEBAR_FOLDER_ROW_CONTENT_CLASS_NAME
+              : THREAD_LIST_V2_FOLDER_ROW_CONTENT_CLASS_NAME,
           )}
         >
           {selectionCheckbox}
-          {!inFolder && props.project && !props.hideProjectIcon ? (
-            <View className={selected && snoozedRow ? undefined : "opacity-40"}>
-              <ProjectFavicon
-                environmentId={thread.environmentId}
-                faviconPath={props.project.faviconPath}
-                projectIcon={props.project.projectIcon}
-                size={metrics.projectIconSize}
-                projectTitle={props.project.title}
-                workspaceRoot={props.project.workspaceRoot}
-                fallbackProjects={projectIconFallbacks}
-              />
-            </View>
-          ) : null}
           <View className="min-w-0 flex-1">
             <Text
               className={cn(
                 "text-sm",
-                inFolder && !recede && "font-t3-medium",
+                !recede && "font-t3-medium",
                 selected
                   ? selectedThreadRowColors.foregroundClassName
-                  : inFolder
-                    ? rowAppearance.foregroundClassName
-                    : rowAppearance.mutedForegroundClassName,
-                (isRegeneratingTitle || (inFolder && fadeCard)) && "opacity-55",
+                  : rowAppearance.foregroundClassName,
+                (isRegeneratingTitle || fadeCard) && "opacity-55",
               )}
               ellipsizeMode="tail"
               numberOfLines={1}
@@ -2243,21 +2223,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             >
               {thread.title}
             </Text>
-            {!inFolder && providerNameLabel ? (
-              <Text
-                className={cn(
-                  "text-xs",
-                  selected
-                    ? selectedThreadRowColors.mutedForegroundClassName
-                    : rowAppearance.tertiaryForegroundClassName,
-                )}
-                ellipsizeMode="middle"
-                numberOfLines={1}
-                style={NATURAL_DIRECTION}
-              >
-                {providerNameLabel}
-              </Text>
-            ) : null}
             {props.searchMatch ? (
               <ThreadSearchMatchExcerpt
                 sidebar={sidebarPane}
@@ -2291,7 +2256,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             ? threadRowItemNode({ id: "issues", form: null, key: "issues" }, rowItemContent)
             : null}
           {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
-          {inFolder && statusNode ? (
+          {statusNode ? (
             fadeCard ? (
               <View className="opacity-55">{statusNode}</View>
             ) : (
@@ -2308,30 +2273,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             >
               {pendingLabel}
             </Text>
-          ) : snoozedRow && snoozeWakeLabelText !== undefined ? (
-            <View className="flex-row items-center gap-1">
-              <SymbolView
-                name="alarm"
-                size={12}
-                tintColorClassName={
-                  selected
-                    ? selectedThreadRowColors.mutedIconTintClassName
-                    : "accent-adaptive-sky-600-400"
-                }
-                type="monochrome"
-              />
-              <Text
-                className={cn(
-                  "text-2xs tabular-nums",
-                  selected
-                    ? selectedThreadRowColors.mutedForegroundClassName
-                    : "text-adaptive-sky-600-400",
-                )}
-                style={NATURAL_DIRECTION}
-              >
-                {snoozeWakeLabelText}
-              </Text>
-            </View>
           ) : null}
         </View>
       </RowPressable>
@@ -2349,7 +2290,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         dormant={dormant}
         threadKey={`${thread.environmentId}:${thread.id}`}
         backgroundColor={rowAppearance.swipeBackgroundColor}
-        compactActions={variant !== "card"}
+        compactActions={variant === "folder"}
         containerStyle={rowAppearance.swipeContainerStyle}
         enableTrackpadSwipe
         fullSwipeAction="primary"
