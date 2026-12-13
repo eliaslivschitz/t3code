@@ -1150,7 +1150,6 @@ function AdaptiveWorkspaceLayoutContent(
       !railOverlay &&
       !I18nManager.isRTL ? (
         <SidebarResizeHandle
-          key={layout.listPaneWidth}
           edge={sidebarEdge}
           width={layout.listPaneWidth}
           min={sidebarBounds.min}

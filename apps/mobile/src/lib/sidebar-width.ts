@@ -6,7 +6,7 @@ const FLOATING_SIDEBAR_SCRIM = 72;
 const STRIP_CONTENT_MIN_WIDTH = 320;
 // A floating portrait sidebar opens over more than half the window.
 const FLOATING_SIDEBAR_DEFAULT_FRACTION = 0.58;
-const SAVED_FRACTION_RANGE = { min: 0.15, max: 0.95 } as const;
+const SAVED_FRACTION_RANGE = { min: 0.05, max: 0.95 } as const;
 
 export interface SidebarPosture {
   /** The window width beside the navigation rail. */
