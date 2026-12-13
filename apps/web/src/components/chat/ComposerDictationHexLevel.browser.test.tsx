@@ -10,6 +10,9 @@ it("draws the Hex level pill from the level it is given", async () => {
   );
   const canvas = screen.container.querySelector("canvas");
   expect(canvas).not.toBeNull();
+  // The line is sized by its host, so a collapsed canvas would draw nothing.
+  expect(canvas?.getBoundingClientRect().width).toBeGreaterThan(0);
+  expect(canvas?.getBoundingClientRect().height).toBeGreaterThan(0);
 });
 
 it("shows Hex's own status note while it finishes", async () => {

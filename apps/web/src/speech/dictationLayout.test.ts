@@ -28,3 +28,12 @@ it("floats the Hex live level over an empty draft", () => {
     resolveDictationLayout({ phase: "recording", draftHadText: false, hexLiveMode: true }),
   ).toEqual({ coversDraft: false, levelFloats: true });
 });
+
+it("keeps the Hex live level off the spot its finishing note takes", () => {
+  expect(
+    resolveDictationLayout({ phase: "transcribing", draftHadText: true, hexLiveMode: true }),
+  ).toEqual({ coversDraft: false, levelFloats: false });
+  expect(
+    resolveDictationLayout({ phase: "transcribing", draftHadText: true, hexLiveMode: false }),
+  ).toEqual({ coversDraft: false, levelFloats: true });
+});
