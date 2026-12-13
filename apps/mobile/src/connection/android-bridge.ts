@@ -121,7 +121,7 @@ export const layerAndroidBridge = Layer.effectDiscard(
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const storage = yield* MobileStorage.MobileStorage;
     const deviceName = resolveDeviceName();
-    const appVersion = Constants.expoConfig?.version ?? "2.4.0";
+    const appVersion = Constants.expoConfig?.version ?? "2.5.0";
 
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
