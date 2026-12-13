@@ -212,6 +212,7 @@ describe("CameraTakes", () => {
       expect(new Uint8Array(NodeFS.readFileSync(path))).toEqual(bytes);
       const sidecar = JSON.parse(NodeFS.readFileSync(`${path}.t3take.json`, "utf8"));
       expect(sidecar).toMatchObject({ takeId: "take-0001-abcd" });
+      expect("groupId" in sidecar).toBe(false);
       expect(sidecar.capture.audioDevice).toBe("DJI Mic Mini");
 
       const again = yield* cameraTakes.createUploadUrl(input());
@@ -272,7 +273,13 @@ describe("CameraTakes", () => {
     Effect.gen(function* () {
       const cameraTakes = yield* CameraTakes.CameraTakes;
       const minted = yield* cameraTakes.createUploadUrl(
-        input({ takeId: "take-0007-abcd", fileName: "resumed.mp4" }),
+        input({
+          takeId: "take-0007-abcd",
+          fileName: "resumed.mp4",
+          groupId: "group-0007-abcd",
+          clipIndex: 1,
+          clipCount: 2,
+        }),
       );
       const token = tokenOf(minted.relativeUrl);
 
@@ -305,6 +312,11 @@ describe("CameraTakes", () => {
         ),
       });
       expect(new Uint8Array(NodeFS.readFileSync(proof.path!))).toEqual(bytes);
+      expect(JSON.parse(NodeFS.readFileSync(`${proof.path}.t3take.json`, "utf8"))).toMatchObject({
+        groupId: "group-0007-abcd",
+        clipIndex: 1,
+        clipCount: 2,
+      });
       expect(NodeFS.existsSync(NodePath.join(mediaRoot, ".incoming", "take-0007-abcd"))).toBe(
         false,
       );

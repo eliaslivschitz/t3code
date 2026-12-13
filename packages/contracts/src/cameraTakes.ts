@@ -31,6 +31,13 @@ export const CameraTakeCapture = Schema.Struct({
 });
 export type CameraTakeCapture = typeof CameraTakeCapture.Type;
 
+/** Set on a clip of a kept take group; the computer joins the group's clips in `clipIndex` order. */
+export const CameraTakeGroupFields = {
+  groupId: Schema.optional(CameraTakeId),
+  clipIndex: Schema.optional(NonNegativeInt),
+  clipCount: Schema.optional(NonNegativeInt.check(Schema.isGreaterThanOrEqualTo(1))),
+};
+
 export const CameraTakeCreateUploadUrlInput = Schema.Struct({
   takeId: CameraTakeId,
   projectId: ProjectId,
@@ -44,10 +51,7 @@ export const CameraTakeCreateUploadUrlInput = Schema.Struct({
   sha256: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u)),
   capturedAt: NonNegativeInt,
   capture: CameraTakeCapture,
-  /** Set on a clip of a kept take group; the computer joins the group's clips in `clipIndex` order. */
-  groupId: Schema.optional(CameraTakeId),
-  clipIndex: Schema.optional(NonNegativeInt),
-  clipCount: Schema.optional(NonNegativeInt.check(Schema.isGreaterThanOrEqualTo(1))),
+  ...CameraTakeGroupFields,
 });
 export type CameraTakeCreateUploadUrlInput = typeof CameraTakeCreateUploadUrlInput.Type;
 
@@ -82,6 +86,7 @@ export const CameraTakeRecord = Schema.Struct({
   capturedAt: NonNegativeInt,
   receivedAt: NonNegativeInt,
   capture: CameraTakeCapture,
+  ...CameraTakeGroupFields,
 });
 export type CameraTakeRecord = typeof CameraTakeRecord.Type;
 

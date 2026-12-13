@@ -10,6 +10,7 @@ import {
   CameraTakeCapture,
   CameraTakeEdit,
   CameraTakeEditError,
+  CameraTakeGroupFields,
   CameraTakeId,
   CameraTakeRecord,
   CameraTakeStorageError,
@@ -88,6 +89,7 @@ const CameraTakeUploadClaims = Schema.Struct({
   sha256: Schema.String,
   capturedAt: Schema.Number,
   capture: CameraTakeCapture,
+  ...CameraTakeGroupFields,
   expiresAt: Schema.Number,
 });
 export type CameraTakeUploadClaims = typeof CameraTakeUploadClaims.Type;
@@ -270,6 +272,9 @@ const make = Effect.gen(function* () {
       capturedAt: claims.capturedAt,
       receivedAt: yield* Clock.currentTimeMillis,
       capture: claims.capture,
+      groupId: claims.groupId,
+      clipIndex: claims.clipIndex,
+      clipCount: claims.clipCount,
     };
     const line = encodeRecordJson(record);
     yield* fileSystem.writeFileString(`${finalPath}.t3take.json`, `${line}\n`);
@@ -301,6 +306,9 @@ const make = Effect.gen(function* () {
       sha256: input.sha256,
       capturedAt: input.capturedAt,
       capture: input.capture,
+      groupId: input.groupId,
+      clipIndex: input.clipIndex,
+      clipCount: input.clipCount,
       expiresAt,
     };
     const encodedPayload = base64UrlEncode(encodeClaimsJson(claims));
