@@ -538,6 +538,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     voiceInput.draftHadText && (isRecordingDictation || voiceInput.state.phase === "transcribing");
   // The spoken message is the content, so Send takes the slot an empty draft gives to Stop or Resume.
   const dictationOwnsSend = isRecordingDictation || voiceInput.sendPending;
+  // Hex Live owns its own recording, so the built-in send queue has nothing to release; Send goes
+  // through handleSend, which drains Hex first.
+  const dictationQueuesSend = isRecordingDictation && !voiceInput.isLiveMode;
   const geminiLive = useGeminiLiveCall(composerOwnerKey);
   // Gemini Live holds the microphone, so dictation stays out of the composer during a call.
   const isGeminiLiveIdle = geminiLive.snapshot.phase === "idle";
@@ -599,7 +602,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     sendBlockedReason === null &&
     !modelUnavailable;
   const canSend = canSendAfterDictation && hasContent && !isSubmissionLocked;
-  const canTapSend = isRecordingDictation
+  const canTapSend = dictationQueuesSend
     ? canSendAfterDictation && !voiceInput.sendPending
     : canSend;
 
@@ -1339,7 +1342,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     accessibilityLabel={sendBlockedReason ?? sendLabel}
                     presentation={sendPresentation}
                     disabled={!canTapSend}
-                    onSend={isRecordingDictation ? handleDictationSend : handleSend}
+                    onSend={dictationQueuesSend ? handleDictationSend : handleSend}
                   />
                 )}
               </View>
