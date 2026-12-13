@@ -126,6 +126,8 @@ interface T3CameraModule {
   uploadTake(takeId: string, url: string, offset: number): Promise<UploadState>;
   /** Opens Android's share sheet for an edited take already in Download/T3 Camera. */
   shareEditedTake(phonePath: string): void;
+  /** Asks the launcher to pin a home screen icon that opens `url` (this app's `camera` link). */
+  pinToHomeScreen(url: string, label: string): Promise<"requested" | "pinned" | "unsupported">;
   addListener(event: "onCameraStatus", listener: (status: CameraStatus) => void): EventSubscription;
   addListener(
     event: "onCameraError",

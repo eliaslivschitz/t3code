@@ -2,6 +2,10 @@ package expo.modules.t3camera
 
 import android.content.ClipData
 import android.content.Intent
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
+import android.graphics.drawable.Icon
+import android.net.Uri
 import android.hardware.camera2.CameraMetadata
 import android.os.Build
 import android.os.Environment
@@ -122,6 +126,24 @@ class T3CameraModule : Module() {
       context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
+    // The camera opens from the home screen like its own app, while staying inside this one APK.
+    AsyncFunction("pinToHomeScreen") { url: String, label: String ->
+      val context = appContext.reactContext ?: error("The app is not active.")
+      val link = Uri.parse(url)
+      require(link.host == "camera" && link.path.isNullOrEmpty()) { "Only the camera can be pinned." }
+      val manager = context.getSystemService(ShortcutManager::class.java)
+      if (manager == null || !manager.isRequestPinShortcutSupported) return@AsyncFunction "unsupported"
+      if (manager.pinnedShortcuts.any { it.id == HOME_SCREEN_SHORTCUT_ID && it.isEnabled }) return@AsyncFunction "pinned"
+      val open = Intent(Intent.ACTION_VIEW, link).setPackage(context.packageName)
+      val shortcut = ShortcutInfo.Builder(context, HOME_SCREEN_SHORTCUT_ID)
+        .setShortLabel(label)
+        .setLongLabel(label)
+        .setIcon(Icon.createWithResource(context, R.drawable.t3_camera_shortcut))
+        .setIntent(open)
+        .build()
+      if (manager.requestPinShortcut(shortcut, null)) "requested" else "unsupported"
+    }
+
     AsyncFunction("startRecording") { projectId: String, projectTitle: String, takeId: String, hevc: Boolean ->
       engine().startRecording(projectId, projectTitle, takeId, hevc)
     }
@@ -168,3 +190,5 @@ class T3CameraModule : Module() {
     View(T3CameraView::class) {}
   }
 }
+
+private const val HOME_SCREEN_SHORTCUT_ID = "t3-camera"
