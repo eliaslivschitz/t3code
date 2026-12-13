@@ -44,7 +44,7 @@ internal interface MailboxArtifactApplier {
     fun postOtaReadyNotification(context: Context, lite: Boolean): Boolean
     fun postLiteOtaOpenPlusNotification(context: Context): Boolean
     fun repostStagedApkNotification(context: Context, stagedFileName: String, lite: Boolean): Boolean
-    fun isStagedApkInstalled(context: Context, packageName: String, versionCode: Long): Boolean
+    fun installedStagedVersion(context: Context, packageName: String, versionCode: Long): Long?
     fun stagedApkExists(context: Context, stagedFileName: String): Boolean
     fun deleteStagedApkFile(context: Context, stagedFileName: String)
 }
@@ -68,8 +68,8 @@ internal object DefaultMailboxArtifactApplier : MailboxArtifactApplier {
     override fun repostStagedApkNotification(context: Context, stagedFileName: String, lite: Boolean): Boolean =
         InstallDoor(context).repostStagedApkNotification(stagedFileName, lite)
 
-    override fun isStagedApkInstalled(context: Context, packageName: String, versionCode: Long): Boolean =
-        InstallDoor(context).isStagedApkInstalled(packageName, versionCode)
+    override fun installedStagedVersion(context: Context, packageName: String, versionCode: Long): Long? =
+        InstallDoor(context).installedStagedVersion(packageName, versionCode)
 
     override fun stagedApkExists(context: Context, stagedFileName: String): Boolean =
         InstallDoor(context).stagedApkFile(stagedFileName) != null
@@ -103,25 +103,20 @@ object UpdateMailboxExecutor {
         return proc?.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
     }
 
-    /**
-     * Reconciles locally staged APK records against installed package versions and files on disk.
-     * Clears records once installed (queueing a terminal receipt if the server job was still waiting
-     * in notifications_disabled) or when the staged file has been evicted.
-     */
+    /** Keep installation evidence across a restart before removing the staged record. */
     fun reconcileStagedApks(context: Context) {
         val appCtx = context.applicationContext
         val stagedList = MailboxEnrollmentStore.listStagedApks(appCtx)
         for (staged in stagedList) {
-            val installed = applier.isStagedApkInstalled(appCtx, staged.packageName, staged.versionCode)
-            if (installed) {
-                applier.deleteStagedApkFile(appCtx, staged.stagedFileName)
-                MailboxEnrollmentStore.clearStagedApk(appCtx, staged.target, expectedFileName = staged.stagedFileName)
-                if (staged.notificationsDisabled && staged.environmentId.isNotEmpty() && staged.jobId.isNotEmpty()) {
+            val installed = applier.installedStagedVersion(appCtx, staged.packageName, staged.versionCode)
+            if (installed != null) {
+                if (staged.environmentId.isNotEmpty() && staged.jobId.isNotEmpty()) {
                     val receiptId = MailboxEnrollmentStore.getOrCreateReceiptId(appCtx, staged.jobId, "imported-local")
                     val detail = JSONObject()
                         .put("target", staged.target)
                         .put("packageName", staged.packageName)
-                        .put("versionCode", staged.versionCode)
+                        .put("versionCode", installed)
+                        .put("observedVersionCode", installed)
                         .put("installedLocally", true)
                     MailboxEnrollmentStore.savePendingReceipt(
                         appCtx,
@@ -135,6 +130,8 @@ object UpdateMailboxExecutor {
                         ),
                     )
                 }
+                applier.deleteStagedApkFile(appCtx, staged.stagedFileName)
+                MailboxEnrollmentStore.clearStagedApk(appCtx, staged.target, expectedFileName = staged.stagedFileName)
             } else if (!applier.stagedApkExists(appCtx, staged.stagedFileName)) {
                 MailboxEnrollmentStore.clearStagedApk(appCtx, staged.target, expectedFileName = staged.stagedFileName)
             }

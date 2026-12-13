@@ -585,62 +585,86 @@ export const confirmDeliveryState = Effect.fn("confirmDeliveryState")(function* 
   const receiptsPath = path.join(options.stateDir, "installed.json");
 
   return yield* withFileLock(
-    lockPath,
-    Effect.gen(function* () {
-      const queue = yield* readQueueFile(queuePath);
-      const index = queue.items.findIndex((entry) => entry.jobId === options.jobId);
-      if (index === -1) {
-        return yield* new DeliveryQueueError({
-          message: `Delivery job ${options.jobId} not found in ${queuePath}.`,
-        });
-      }
-      const target = queue.items[index]!;
-      if (options.state === "ota_activated" && target.kind !== "ota") {
-        return yield* new DeliveryQueueError({
-          message: `Job ${options.jobId} is an APK job; confirm with state "installed".`,
-        });
-      }
-      const now = DateTime.formatIso(yield* DateTime.now);
-      const updated: DeliveryItem = {
-        ...target,
-        state: options.state,
-        ...(options.state === "installed" ? { installedAt: now } : { otaActivatedAt: now }),
-      };
-      const items = [...queue.items];
-      items[index] = updated;
-      yield* writeQueueFile(queuePath, { version: 1, items });
+    path.join(options.stateDir, "run.lock"),
+    withFileLock(
+      lockPath,
+      Effect.gen(function* () {
+        const queue = yield* readQueueFile(queuePath);
+        const index = queue.items.findIndex((entry) => entry.jobId === options.jobId);
+        if (index === -1) {
+          return yield* new DeliveryQueueError({
+            message: `Delivery job ${options.jobId} not found in ${queuePath}.`,
+          });
+        }
+        const target = queue.items[index]!;
+        if (options.state === "ota_activated" && target.kind !== "ota") {
+          return yield* new DeliveryQueueError({
+            message: `Job ${options.jobId} is an APK job; confirm with state "installed".`,
+          });
+        }
+        const now = DateTime.formatIso(yield* DateTime.now);
+        const updated: DeliveryItem = {
+          ...target,
+          state: options.state,
+          ...(options.state === "installed" ? { installedAt: now } : { otaActivatedAt: now }),
+        };
+        const items = [...queue.items];
+        items[index] = updated;
+        yield* writeQueueFile(queuePath, { version: 1, items });
 
-      const existingReceipts: Record<string, unknown> = (yield* fs.exists(receiptsPath))
-        ? yield* decodeRecordJson(yield* fs.readFileString(receiptsPath)).pipe(
-            Effect.mapError(
-              (error) =>
-                new DeliveryQueueError({
-                  message: `Invalid receipts file ${receiptsPath}: ${error instanceof Error ? error.message : String(error)}`,
-                }),
-            ),
-          )
-        : {};
-      const nextReceipts = {
-        ...existingReceipts,
-        [updated.variant]: {
-          variant: updated.variant,
-          package: updated.package,
-          sourceSha: updated.sourceSha,
-          runtime: updated.runtimeVersion,
-          updateCertificate: updated.updateCertificate,
-          privateRouteVerified: true,
-          installed: true,
-        },
-      };
-      const encodedReceipts = yield* encodeJson(nextReceipts);
-      const stamp = yield* Clock.currentTimeMillis;
-      const tempReceipts = `${receiptsPath}.${process.pid}.${stamp}.tmp`;
-      yield* fs.writeFileString(tempReceipts, `${encodedReceipts}\n`);
-      yield* fs
-        .rename(tempReceipts, receiptsPath)
-        .pipe(Effect.tapError(() => fs.remove(tempReceipts).pipe(Effect.ignore)));
+        const existingReceipts: Record<string, unknown> = (yield* fs.exists(receiptsPath))
+          ? yield* decodeRecordJson(yield* fs.readFileString(receiptsPath)).pipe(
+              Effect.mapError(
+                (error) =>
+                  new DeliveryQueueError({
+                    message: `Invalid receipts file ${receiptsPath}: ${error instanceof Error ? error.message : String(error)}`,
+                  }),
+              ),
+            )
+          : {};
+        const previous = existingReceipts[updated.variant];
+        const apkBaseline =
+          updated.kind === "ota" && typeof previous === "object" && previous !== null
+            ? previous
+            : {};
+        const nextReceipts = {
+          ...existingReceipts,
+          [updated.variant]: {
+            ...apkBaseline,
+            ...(updated.kind === "apk"
+              ? { artifactSha256: updated.artifactSha256, versionCode: updated.versionCode }
+              : {}),
+            variant: updated.variant,
+            package: updated.package,
+            sourceSha: updated.sourceSha,
+            runtime: updated.runtimeVersion,
+            updateCertificate: updated.updateCertificate,
+            privateRouteVerified: true,
+            installed: true,
+          },
+        };
+        const encodedReceipts = yield* encodeJson(nextReceipts);
+        const stamp = yield* Clock.currentTimeMillis;
+        const tempReceipts = `${receiptsPath}.${process.pid}.${stamp}.tmp`;
+        yield* fs.writeFileString(tempReceipts, `${encodedReceipts}\n`);
+        yield* fs
+          .rename(tempReceipts, receiptsPath)
+          .pipe(Effect.tapError(() => fs.remove(tempReceipts).pipe(Effect.ignore)));
 
-      return { item: updated, receiptsPath };
+        return { item: updated, receiptsPath };
+      }),
+    ),
+  ).pipe(
+    Effect.catchTags({
+      VersionAllocationError: (error) =>
+        Effect.fail(
+          new DeliveryQueueError({
+            message:
+              error.message.includes("run.lock") && error.message.includes("Timed out")
+                ? "A release build is running. Retry confirmation after it finishes."
+                : error.message,
+          }),
+        ),
     }),
   );
 });

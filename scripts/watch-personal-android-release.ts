@@ -11,6 +11,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Config from "effect/Config";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -41,6 +42,7 @@ import {
   DEFAULT_ESCALATION_THREAD_ID,
   defaultWorktreeRoot,
   escalateReleaseFailure,
+  retryUnacknowledgedAlerts,
 } from "./run-personal-android-release.ts";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -291,6 +293,30 @@ const command = Command.make(
             buildOnStart,
           });
           appendWatcherLog(watcherLogPath, `${statusLine}\n`);
+          const observations = yield* Config.String("T3_ANDROID_RELEASE_OBSERVATIONS").pipe(
+            Config.withDefault(""),
+          );
+          if (observations && !dryRun)
+            yield* retryUnacknowledgedAlerts({
+              stateDir,
+              observations,
+              owner: yield* Config.String("T3_ANDROID_ESCALATION_THREAD_ID").pipe(
+                Config.withDefault(DEFAULT_ESCALATION_THREAD_ID),
+              ),
+              repair: yield* Config.String("T3_ANDROID_REPAIR_THREAD_ID").pipe(
+                Config.withDefault(""),
+              ),
+              webhook: yield* Config.String("T3_ANDROID_ESCALATION_WEBHOOK_URL").pipe(
+                Config.withDefault(""),
+              ),
+            }).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Release alert retry deferred", { cause }),
+              ),
+              Effect.andThen(Effect.sleep("1 minute")),
+              Effect.forever,
+              Effect.forkScoped,
+            );
           yield* runWatcherLoop({
             stateDir,
             controller,
@@ -321,6 +347,7 @@ if (import.meta.main) {
   ignoreBrokenPipe(process.stdout);
   ignoreBrokenPipe(process.stderr);
   Command.run(command, { version: "1" }).pipe(
+    Effect.scoped,
     Effect.provide(NodeServices.layer),
     NodeRuntime.runMain,
   );

@@ -1,3 +1,4 @@
+import { approvalFromGit } from "./personal-android-release.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
@@ -8,6 +9,9 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
+import * as ConfigProvider from "effect/ConfigProvider";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -81,6 +85,9 @@ import {
   runLoggedCommand,
   readCommittedAndroidVersionFloor,
   releaseFailureDisposition,
+  mergeReleaseObservations,
+  syncReleaseObservations,
+  retryUnacknowledgedAlerts,
 } from "./run-personal-android-release.ts";
 
 function thrownMessage(cause: unknown): string {
@@ -106,6 +113,82 @@ const SHA_1 = "1".repeat(40);
 const SHA_2 = "2".repeat(40);
 const CERT_FP = "a".repeat(64);
 const ARTIFACT_SHA = "f".repeat(64);
+
+it.effect(
+  "falls back to full APKs for absent or malformed receipts and prunes only acknowledged alerts",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem,
+        path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped(),
+        receipts = path.join(dir, "installed.json"),
+        observations = path.join(dir, "observations.json");
+      for (const malformed of [false, true]) {
+        if (malformed) yield* fs.writeFileString(receipts, "{");
+        const plan = yield* approvalFromGit(SHA_1, receipts, undefined);
+        expect(plan.kind).toBe("release");
+      }
+      const ack = "abcdef012345-123-terminal-deadbeef.json";
+      yield* fs.makeDirectory(path.join(dir, "alerts"));
+      yield* fs.writeFileString(path.join(dir, "alerts", ack), "{}");
+      yield* fs.writeFileString(
+        path.join(dir, "acknowledged-alerts.json"),
+        JSON.stringify([ack, "../installed.json"]),
+      );
+      yield* fs.writeFileString(observations, "{");
+      yield* syncReleaseObservations(dir, receipts, observations);
+      expect(yield* fs.exists(path.join(dir, "alerts", ack))).toBe(false);
+      expect(yield* fs.readFileString(receipts)).toBe("{");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("merges confirmed observations once and preserves a newer installed APK", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* fs.makeTempDirectoryScoped();
+    const receipts = path.join(dir, "installed.json"),
+      observations = path.join(dir, "observations.json");
+    const proof = {
+      variant: "plus",
+      package: "com.t3tools.t3code",
+      sourceSha: SHA_1,
+      runtime: "r1",
+      updateCertificate: CERT_FP,
+      artifactSha256: ARTIFACT_SHA,
+      versionCode: 64,
+      installed: true,
+      privateRouteVerified: true,
+    };
+    yield* fs.writeFileString(
+      receipts,
+      JSON.stringify({ plus: { versionCode: 63 }, lite: { installed: false } }),
+    );
+    yield* fs.writeFileString(observations, JSON.stringify({ plus: proof }));
+    yield* mergeReleaseObservations(receipts, observations);
+    const first = yield* fs.readFileString(receipts);
+    expect(JSON.parse(first)).toEqual({ plus: proof, lite: { installed: false } });
+    yield* fs.writeFileString(
+      observations,
+      JSON.stringify({
+        plus: {
+          ...proof,
+          sourceSha: SHA_2,
+          artifactSha256: "2".repeat(64),
+          updateId: "imported-only",
+        },
+      }),
+    );
+    yield* mergeReleaseObservations(receipts, observations);
+    expect(yield* fs.readFileString(receipts)).toBe(first);
+    yield* fs.writeFileString(
+      observations,
+      JSON.stringify({ plus: { ...proof, artifactSha256: "1".repeat(64), versionCode: 62 } }),
+    );
+    yield* mergeReleaseObservations(receipts, observations);
+    expect(yield* fs.readFileString(receipts)).toBe(first);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
 
 it.effect(
   "computes deterministic 64-char SHA-256 fingerprints for Plus and Lite update certs",
@@ -198,7 +281,7 @@ it.live(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect(
+it.live(
   "queues Fold 8 deliveries while offline, drains on reconnect, and only promotes installed.json after confirmation",
   () =>
     Effect.gen(function* () {
@@ -313,6 +396,23 @@ it.effect(
       }).pipe(Effect.flip);
       expect(badConfirm).toBeInstanceOf(DeliveryQueueError);
 
+      const runLock = path.join(stateDir, "run.lock");
+      yield* fs.writeFileString(
+        runLock,
+        JSON.stringify({
+          pid: process.pid,
+          token: "build",
+          acquiredAt: DateTime.formatIso(yield* DateTime.now),
+        }),
+      );
+      const confirmation = yield* confirmDeliveryState({
+        stateDir,
+        jobId: `${SHA_1}:lite`,
+        state: "installed",
+      }).pipe(Effect.timeoutOption("250 millis"));
+      expect(confirmation._tag).toBe("None");
+      expect(yield* fs.exists(path.join(stateDir, "installed.json"))).toBe(false);
+      yield* fs.remove(runLock);
       // Confirming ota_activated / installed updates queue and promotes installed.json.
       yield* confirmDeliveryState({ stateDir, jobId: `${SHA_1}:plus`, state: "ota_activated" });
       yield* confirmDeliveryState({ stateDir, jobId: `${SHA_1}:lite`, state: "installed" });
@@ -328,6 +428,8 @@ it.effect(
         lite: {
           sourceSha: SHA_1,
           runtime: "rt-lite-1",
+          versionCode: 24,
+          artifactSha256: ARTIFACT_SHA,
           installed: true,
           privateRouteVerified: true,
         },
@@ -397,6 +499,54 @@ it.effect("escalates failures via webhook and always persists a local failure re
       stage: "build-apk:plus",
     });
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "falls back for an unresolved heartbeat target and replays overdue envelopes with their episode ID",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem,
+        path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped(),
+        observations = path.join(dir, "observations.json"),
+        status = path.join(dir, "alert-consumer.json");
+      const now = yield* Clock.currentTimeMillis;
+      const ids: string[] = [];
+      const opts = {
+        stateDir: dir,
+        threadId: "intake",
+        owner: "intake",
+        observations,
+        webhookUrl: "https://example.invalid",
+        webhook: "https://example.invalid",
+        mcpCallCommand: path.join(dir, "absent-tool"),
+        payload: { sourceSha: SHA_1, stage: "test", message: "failed" },
+        fetchImpl: (async (_url, init) => {
+          ids.push(new Headers(init?.headers).get("Idempotency-Key")!);
+          return new Response(null, { status: 204 });
+        }) as typeof fetch,
+      };
+      const send = escalateReleaseFailure(opts).pipe(
+        Effect.provide(
+          ConfigProvider.layer(
+            ConfigProvider.fromEnv({ env: { T3_ANDROID_RELEASE_OBSERVATIONS: observations } }),
+          ),
+        ),
+      );
+      yield* fs.writeFileString(status, JSON.stringify({ at: now, targets: [] }));
+      expect((yield* send).channel).toBe("webhook");
+      yield* fs.writeFileString(status, JSON.stringify({ at: now, targets: ["intake"] }));
+      const queued = yield* send;
+      expect(queued.channel).toBe("outbox");
+      const envelope = path.join(dir, "alerts", path.basename(queued.recordPath));
+      const pending = JSON.parse(yield* fs.readFileString(envelope));
+      yield* retryUnacknowledgedAlerts(opts);
+      expect(ids).toHaveLength(1);
+      yield* fs.writeFileString(envelope, JSON.stringify({ ...pending, createdAt: now - 120001 }));
+      yield* retryUnacknowledgedAlerts(opts);
+      expect(ids[1]).toBe(pending.id);
+      expect(yield* fs.exists(envelope)).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect("records the triggering attempt on a watcher failure", () =>
@@ -568,6 +718,165 @@ it.live(
       expect(sent.message).toContain("Do not message Elias when you fix this");
       expect(sent.message).not.toContain("בניית האנדרואיד נכשלה");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.live("alerts the owner when the repair thread is unavailable", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const stateDir = yield* fs.makeTempDirectoryScoped();
+    const tempDir = yield* fs.makeTempDirectoryScoped();
+    const logPath = path.join(tempDir, "mcp-log.jsonl");
+    const helperScript = path.join(tempDir, "fake-acp-mcp.mjs");
+    yield* fs.writeFileString(
+      helperScript,
+      [
+        'import * as fs from "node:fs";',
+        'const toolName = process.argv[2] ?? "";',
+        'const args = process.argv[3] ?? "";',
+        `fs.appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({ toolName, args }) + "\\n");`,
+        "const parsed = JSON.parse(args);",
+        "process.stdout.write(JSON.stringify(parsed.threadId === 'repair-thread' ? { isError: true, content: [{ text: 'thread not found' }] } : { ok: true }));",
+      ].join("\n"),
+    );
+    const isWin = (yield* HostProcess.Platform) === "win32";
+    const nodeExecutable = yield* HostProcess.ExecutablePath;
+    const fakeCmd = path.join(tempDir, isWin ? "fake-acp-mcp.cmd" : "fake-acp-mcp.sh");
+    if (isWin) {
+      yield* fs.writeFileString(
+        fakeCmd,
+        `@echo off\r\n"${nodeExecutable}" "${helperScript}" %*\r\n`,
+      );
+    } else {
+      yield* fs.writeFileString(
+        fakeCmd,
+        `#!/bin/sh\nexec "${nodeExecutable}" "${helperScript}" "$@"\n`,
+      );
+      yield* Effect.promise(() =>
+        import("node:fs/promises").then((nodeFs) => nodeFs.chmod(fakeCmd, 0o755)),
+      );
+    }
+
+    const result = yield* escalateReleaseFailure({
+      stateDir,
+      payload: {
+        sourceSha: SHA_1,
+        stage: "build-apk:plus",
+        message: "gradlew exited with 1",
+      },
+      threadId: "owner-thread",
+      repairThreadId: "repair-thread",
+      notify: "repair",
+      mcpCallCommand: fakeCmd,
+    });
+
+    expect(result.channel).toBe("t3_thread_send");
+    const calls = (yield* fs.readFileString(logPath))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { toolName: string; args: string });
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.toolName).toBe("t3_thread_send");
+    const sent = JSON.parse(calls[1]?.args ?? "{}") as {
+      threadId?: string;
+      message?: string;
+    };
+    expect(sent.threadId).toBe("owner-thread");
+    expect(sent.message).toContain("gradlew exited with 1");
+    const folder = path.join(stateDir, "alerts");
+    yield* fs.makeDirectory(folder, { recursive: true });
+    const name = "111111111111-1-terminal-deadbeef.json";
+    const envelope = path.join(folder, name);
+    yield* fs.writeFileString(
+      envelope,
+      JSON.stringify({
+        id: "server:android-release-alert:build:" + name,
+        target: "repair-thread",
+        text: "Internal repair instructions",
+        ownerText: "Build failed",
+        createdAt: (yield* Clock.currentTimeMillis) - 120001,
+      }),
+    );
+    yield* retryUnacknowledgedAlerts({
+      stateDir,
+      observations: path.join(tempDir, "observations.json"),
+      owner: "owner-thread",
+      repair: "repair-thread",
+      mcpCallCommand: fakeCmd,
+    });
+    expect(yield* fs.exists(envelope)).toBe(false);
+    const retriedCalls = (yield* fs.readFileString(logPath))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { args: string });
+    expect(JSON.parse(retriedCalls[3]!.args)).toMatchObject({
+      threadId: "owner-thread",
+      message: "Build failed",
+    });
+    yield* escalateReleaseFailure({
+      stateDir,
+      payload: { sourceSha: SHA_1, stage: "build-apk:plus", message: "gradlew exited with 1" },
+      threadId: "owner-thread",
+      repairThreadId: "repair-thread",
+      notify: "repair",
+      mcpCallCommand: fakeCmd,
+    });
+    const repeated = (yield* fs.readFileString(logPath))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { args: string });
+    expect(JSON.parse(repeated[4]!.args).clientRequestId).toBe(
+      JSON.parse(repeated[0]!.args).clientRequestId,
+    );
+    expect(JSON.parse(repeated[5]!.args).clientRequestId).toBe(
+      JSON.parse(repeated[1]!.args).clientRequestId,
+    );
+    const recovered = path.join(tempDir, "recovered");
+    yield* fs.writeFileString(
+      helperScript,
+      [
+        'import * as fs from "node:fs";',
+        'const args = process.argv[3] ?? "";',
+        `fs.appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({ args }) + "\\n");`,
+        `const recovered = fs.existsSync(${JSON.stringify(recovered)});`,
+        "process.stdout.write(JSON.stringify(recovered ? { ok: true } : { isError: true, content: [{ text: 'thread not found' }] }));",
+      ].join("\n"),
+    );
+    const retryFile = path.join(folder, "111111111111-2-terminal-deadbeef.json");
+    yield* fs.writeFileString(
+      retryFile,
+      JSON.stringify({
+        id: "server:android-release-alert:build:111111111111-2-terminal-deadbeef.json",
+        target: "repair-thread",
+        text: "repair request",
+        ownerText: "Owner warning",
+        createdAt: (yield* Clock.currentTimeMillis) - 120001,
+      }),
+    );
+    const retryOptions = {
+      stateDir,
+      observations: path.join(tempDir, "observations.json"),
+      owner: "owner-thread",
+      repair: "repair-thread",
+      mcpCallCommand: fakeCmd,
+    };
+    yield* retryUnacknowledgedAlerts(retryOptions);
+    expect(JSON.parse(yield* fs.readFileString(retryFile))).toMatchObject({
+      target: "owner-thread",
+      text: "Owner warning",
+    });
+    yield* fs.writeFileString(recovered, "yes");
+    yield* retryUnacknowledgedAlerts(retryOptions);
+    expect(yield* fs.exists(retryFile)).toBe(false);
+    const finalCalls = (yield* fs.readFileString(logPath))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { args: string });
+    expect(JSON.parse(finalCalls.at(-1)!.args)).toMatchObject({
+      threadId: "owner-thread",
+      message: "Owner warning",
+    });
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it("rotates a PowerShell UTF-16 log and leaves a UTF-8 log in place", () => {

@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Config from "effect/Config";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -393,7 +394,7 @@ function needsCandidateMeasurement(
   );
 }
 
-const approvalFromGit = Effect.fn("approvalFromGit")(function* (
+export const approvalFromGit = Effect.fn("approvalFromGit")(function* (
   source: string,
   receiptsPath: string,
   base: string | undefined,
@@ -404,11 +405,29 @@ const approvalFromGit = Effect.fn("approvalFromGit")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const sourceSha = yield* decodeSha(source);
-  const receipts = yield* decodeReceipts(yield* fs.readFileString(receiptsPath));
-  if (receipts.plus.variant !== "plus" || (receipts.lite && receipts.lite.variant !== "lite")) {
-    return yield* new ReleasePlanError({
-      message: "Receipt variant does not match its slot.",
-    });
+  const receipts = yield* fs.readFileString(receiptsPath).pipe(
+    Effect.flatMap(decodeReceipts),
+    Effect.filterOrFail(
+      (value) => value.plus.variant === "plus" && (!value.lite || value.lite.variant === "lite"),
+      () => new ReleasePlanError({ message: "Receipt variant does not match its slot." }),
+    ),
+    Effect.catch((error) =>
+      Console.error("Invalid Android receipts; building full APKs", String(error)).pipe(
+        Effect.as(undefined),
+      ),
+    ),
+  );
+  if (!receipts) {
+    return {
+      kind: "release" as const,
+      surfaces: { plus: emptySurfaces, lite: emptySurfaces },
+      approval: {
+        approvalId: `collected:${sourceSha}`,
+        sourceSha,
+        plus: unverifiedInstall(),
+        lite: { scope: "shared" as const, evidence: unverifiedInstall() },
+      } satisfies Approval,
+    };
   }
   const plusFrom = receipts.plus.installed ? (base ?? receipts.plus.sourceSha) : undefined;
   const liteFrom = receipts.lite?.installed
@@ -424,15 +443,20 @@ const approvalFromGit = Effect.fn("approvalFromGit")(function* (
         ? plusPaths
         : yield* changedPaths(liteFrom, sourceSha, options?.repoRoot);
   const repoRoot = options?.repoRoot ?? process.cwd();
+  const apkOnly = Boolean(
+    yield* Config.String("T3_ANDROID_RELEASE_OBSERVATIONS").pipe(Config.withDefault("")),
+  );
   const plusCandidate =
     receipts.candidates?.plus ??
-    (options?.measureCandidates &&
+    (!apkOnly &&
+    options?.measureCandidates &&
     needsCandidateMeasurement(receipts.plus, plusPaths, "plus", receipts.candidates?.plus)
       ? yield* measureCandidateProof({ repoRoot, variant: "plus" })
       : undefined);
   const liteCandidate =
     receipts.candidates?.lite ??
-    (options?.measureCandidates &&
+    (!apkOnly &&
+    options?.measureCandidates &&
     needsCandidateMeasurement(receipts.lite, litePaths, "lite", receipts.candidates?.lite)
       ? yield* measureCandidateProof({ repoRoot, variant: "lite" })
       : undefined);
@@ -454,8 +478,11 @@ const approvalFromGit = Effect.fn("approvalFromGit")(function* (
     approval: {
       approvalId: `collected:${sourceSha}`,
       sourceSha,
-      plus: collected.plus,
-      lite: collected.lite,
+      plus: apkOnly && !("scope" in collected.plus) ? { nativeChanged: true } : collected.plus,
+      lite:
+        apkOnly && collected.lite.scope === "shared"
+          ? { scope: "shared", evidence: { nativeChanged: true } }
+          : collected.lite,
     } satisfies Approval,
   };
 });
