@@ -111,15 +111,20 @@ interface T3CameraModule {
   setControls(update: CameraControlUpdate): void;
   resetFocus(): void;
   setAudioInput(uid: string): void;
+  /** A `groupId` records a clip of that take group at `clipIndex`; null records a single take. */
   startRecording(
     projectId: string,
     projectTitle: string,
     takeId: string,
     hevc: boolean,
+    groupId: string | null,
+    clipIndex: number | null,
   ): Promise<LocalCameraTake>;
   stopRecording(): Promise<LocalCameraTake | null>;
   listTakes(): Promise<LocalCameraTake[]>;
   deleteTake(takeId: string): Promise<void>;
+  /** Commits a group's clips in this order; only then do they upload. */
+  keepGroup(groupId: string, clipIds: ReadonlyArray<string>): Promise<void>;
   /** A cached poster frame as a file URI; null while the take is still recording. */
   takeThumbnail(takeId: string): Promise<string | null>;
   hashTake(takeId: string): Promise<string>;

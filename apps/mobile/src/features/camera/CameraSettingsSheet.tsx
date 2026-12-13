@@ -50,6 +50,8 @@ export function CameraSettingsSheet(props: {
   readonly onAudio: (uid: string) => void;
   readonly onRefreshInputs: () => void;
   readonly onPinToHomeScreen: () => void;
+  readonly clipTapMode: boolean;
+  readonly onClipTapMode: (next: boolean) => void;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -140,6 +142,20 @@ export function CameraSettingsSheet(props: {
             const mode = modeFor(props.lens, shortSide, fps);
             if (mode) props.onMode(mode);
           }}
+        />
+      </SheetSection>
+
+      <SheetSection title={gt`Clips`}>
+        <SheetToggle
+          label={gt`Tap to record clips`}
+          detail={
+            props.clipTapMode
+              ? gt`Each tap starts or stops a clip`
+              : gt`Hold the shutter to record a clip; a tap records a single take`
+          }
+          value={props.clipTapMode}
+          disabled={recording}
+          onChange={props.onClipTapMode}
         />
       </SheetSection>
 

@@ -398,10 +398,25 @@ object CameraEngine {
 
   private val takeLock = Any()
 
-  fun startRecording(projectId: String, projectTitle: String, takeId: String, hevc: Boolean): Map<String, Any?> =
-    synchronized(takeLock) { beginTake(projectId, projectTitle, takeId, hevc) }
+  /** A [groupId] makes the take a clip of that group, recorded at [clipIndex] in shooting order. */
+  fun startRecording(
+    projectId: String,
+    projectTitle: String,
+    takeId: String,
+    hevc: Boolean,
+    groupId: String?,
+    clipIndex: Int,
+  ): Map<String, Any?> =
+    synchronized(takeLock) { beginTake(projectId, projectTitle, takeId, hevc, groupId, clipIndex) }
 
-  private fun beginTake(projectId: String, projectTitle: String, takeId: String, hevc: Boolean): Map<String, Any?> {
+  private fun beginTake(
+    projectId: String,
+    projectTitle: String,
+    takeId: String,
+    hevc: Boolean,
+    groupId: String?,
+    clipIndex: Int,
+  ): Map<String, Any?> {
     check(recording == null) { "Already recording" }
     val gl = renderer ?: error("Camera is not open")
     val lens = lens ?: error("Camera is not open")
@@ -434,7 +449,7 @@ object CameraEngine {
       .put("audioSampleRate", audio?.sampleRate ?: 0)
       .put("audioChannels", audio?.channelCount ?: 0)
       .put("durationMs", 0)
-    val take = store.create(takeId, projectId, projectTitle, capturedAt, capture)
+    val take = store.create(takeId, projectId, projectTitle, capturedAt, capture, groupId, clipIndex)
     val writer = TakeWriter(take.output, expectsAudio = audio != null, rotationDegrees = rotation)
     var video: VideoEncoder? = null
     try {
