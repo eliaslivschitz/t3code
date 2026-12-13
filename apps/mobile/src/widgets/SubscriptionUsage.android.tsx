@@ -55,16 +55,15 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
         error: material.error,
       };
   // English until the app publishes its first snapshot in the UI language. A snapshot stored by an
-  // older build has text but not `left`, so it takes the same fallback.
-  const text = props.text?.left
-    ? props.text
-    : {
-        refresh: "Open T3 to refresh",
-        left: props.showUsed === false ? "left" : "used",
-        asOf: "As of {time}",
-        tapToConnect: "Tap to connect in T3",
-        moreInApp: {} as Record<string, string>,
-      };
+  // older build has translated text but not `left`, so only that word takes the fallback.
+  const fallbackText = {
+    refresh: "Open T3 to refresh",
+    left: props.showUsed === false ? "left" : "used",
+    asOf: "As of {time}",
+    tapToConnect: "Tap to connect in T3",
+    moreInApp: {} as Record<string, string>,
+  };
+  const text = { ...fallbackText, ...props.text, left: props.text?.left || fallbackText.left };
   const providers = props.providers ?? [
     // oxlint-disable-next-line t3code/no-untranslated-copy -- widget fallback until the app publishes translated text
     { name: "Codex", detail: "Open T3 to connect", windows: [], expiresAt: 0, totalWindows: 0 },

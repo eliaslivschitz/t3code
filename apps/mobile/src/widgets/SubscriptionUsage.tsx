@@ -78,7 +78,9 @@ function SubscriptionUsage(
         tapToConnect: "Tap to connect in T3",
         providerAccessibility: "{provider}. {detail}.",
         windowAccessibility:
-          "{provider}, {window}, {remaining} percent remaining. {reset}. {detail}.",
+          props.showUsed === false
+            ? "{provider}, {window}, {remaining} percent remaining. {reset}. {detail}."
+            : "{provider}, {window}, {remaining} percent used. {reset}. {detail}.",
         moreInApp: {} as Record<string, string>,
       };
   const providers = props.providers ?? [

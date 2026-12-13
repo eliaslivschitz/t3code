@@ -81,6 +81,19 @@ describe("Android SubscriptionUsage widget", () => {
     expect(text).toContain("used");
   });
 
+  it("keeps the translated words of an older snapshot and fills only `left`", () => {
+    const stored = {
+      providers: [{ ...providers[0]!, expiresAt: now - 1 }],
+      checkedAt: now,
+      text: { refresh: "פתחו את T3 לרענון", asOf: "נכון ל-{time}", moreInApp: {} },
+    } as never;
+
+    const text = textOf(SubscriptionUsage(stored, environment));
+
+    expect(text).toContain("פתחו את T3 לרענון");
+    expect(text).not.toContain("Open T3 to refresh");
+  });
+
   it("keeps the app's own words once the snapshot has them", () => {
     const published = {
       providers,
