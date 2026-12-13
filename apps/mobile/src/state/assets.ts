@@ -1,4 +1,5 @@
 import { useAtomMount, useAtomSubscribe, useAtomValue } from "@effect/atom-react";
+import { isAssetAttachmentNotFoundFailure } from "@t3tools/client-runtime/state/attachments";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import {
@@ -169,6 +170,8 @@ class AssetUrlUnavailableError extends Schema.TaggedError<AssetUrlUnavailableErr
   "AssetUrlUnavailableError",
   {
     message: Schema.String,
+    /** The server has no such attachment, as opposed to a connection or access failure. */
+    missing: Schema.optional(Schema.Boolean),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}
@@ -180,10 +183,11 @@ const freshAssetUrlFamily = Atom.family((key: FreshAssetUrlKey) =>
       try: async (signal) =>
         key.environmentId === null
           ? null
-          : await refreshAssetUrl(key.environmentId, key.resource, signal).catch(() => null),
+          : await refreshAssetUrl(key.environmentId, key.resource, signal),
       catch: (cause) =>
         new AssetUrlUnavailableError({
           message: errorDisplayMessage(cause, m) ?? m(msg("The attachment is unavailable.")),
+          missing: isAssetAttachmentNotFoundFailure(cause),
           cause,
         }),
     }).pipe(

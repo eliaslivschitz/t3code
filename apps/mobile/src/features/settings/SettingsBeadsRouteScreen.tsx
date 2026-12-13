@@ -62,7 +62,7 @@ function EnvironmentBeadsSection(props: {
     <>
       <SettingsSection
         title={props.environmentLabel}
-        footer={gt`Each project keeps its own Beads database in its .beads folder, served by bd on this machine. In threads of a project with a database, Beads takes the main Git menu; Git stays inside it.`}
+        footer={gt`Each project keeps its own Beads database in its .beads folder, served by bd on this machine. In threads of a project with a database, the thread header lists Beads and opens its tasks beside the chat.`}
       >
         <SettingsSwitchRow
           label={gt`Use Beads`}

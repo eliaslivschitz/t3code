@@ -157,6 +157,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       key={menu.title}
       actions={menuActionsFromAppBarItems(menu.items)}
       title={menu.status ?? menu.title}
+      wide={menu.wide}
       onPressAction={({ nativeEvent }) => selectMenuItem(menu.items, nativeEvent.event)}
     >
       {(open) => (

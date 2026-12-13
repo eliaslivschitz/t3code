@@ -1,14 +1,8 @@
-import { useEnvironmentQuery } from "../../state/query";
-import { useSelectedThreadGitActions } from "../../state/use-selected-thread-git-actions";
-import { useSelectedThreadGitState } from "../../state/use-selected-thread-git-state";
-import { useThreadSelection } from "../../state/use-thread-selection";
-import { vcsEnvironment } from "../../state/vcs";
-import { useThreadBeadsMenu } from "../beads/useThreadBeadsMenu";
-import { useThreadGitMenuDefinition } from "../threads/ThreadGitControls";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { ReviewSectionItem } from "./reviewModel";
 import type { AppBarMenuItem, AppBarMenu } from "../../components/ui/AppBar.types";
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
+import { useReviewGitMenu } from "./useReviewGitMenu";
 
 interface ReviewHeaderPresentation {
   readonly title: string;
@@ -29,42 +23,10 @@ export function useReviewHeaderPresentation(props: {
   readonly onRefresh: () => Promise<void>;
   readonly onReturnToThread: () => void;
 }): ReviewHeaderPresentation {
-  const { selectedThread, selectedThreadProject } = useThreadSelection();
-  const gitState = useSelectedThreadGitState();
-  const gitActions = useSelectedThreadGitActions();
-  const gitStatusQuery = useEnvironmentQuery(
-    selectedThread !== null && props.selectedThreadCwd !== null
-      ? vcsEnvironment.status({
-          environmentId: selectedThread.environmentId,
-          input: { cwd: props.selectedThreadCwd },
-        })
-      : null,
-  );
-  // Selection-based git hooks apply only to reviews of the selected thread.
-  const gitMenuAvailable =
-    selectedThread !== null && String(selectedThread.id) === String(props.threadId);
-  const gitMenu = useThreadGitMenuDefinition({
-    environmentId: props.environmentId,
-    threadId: props.threadId,
-    currentBranch: selectedThread?.branch ?? null,
-    tracksRepositories: (selectedThreadProject?.trackedFolders?.length ?? 0) > 0,
-    gitStatus: gitStatusQuery.data,
-    gitOperationLabel: gitState.gitOperationLabel,
-    onPull: gitActions.onPullSelectedThreadBranch,
-    onRunAction: gitActions.onRunSelectedThreadGitAction,
-  });
-  const available = gitMenuAvailable ? gitMenu : null;
-  const beadsMenu = useThreadBeadsMenu({
-    environmentId: props.environmentId,
-    projectId: gitMenuAvailable ? selectedThread.projectId : null,
-    threadId: gitMenuAvailable ? selectedThread.id : null,
-    gitMenu: available,
-    onOpenTask: props.onReturnToThread,
-  });
   return {
     title: props.title,
     subtitle: props.subtitle,
     menuIcon: "ellipsis",
-    gitMenu: beadsMenu ?? available,
+    gitMenu: useReviewGitMenu(props),
   };
 }

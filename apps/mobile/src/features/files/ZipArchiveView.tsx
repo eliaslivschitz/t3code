@@ -929,6 +929,7 @@ function ZipEntryView(props: {
             content: text,
             table,
             error: null,
+            errorMissing: false,
             needsText: isText,
             retry: () => setRevision((value) => value + 1),
             revision,

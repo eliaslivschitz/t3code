@@ -47,6 +47,8 @@ export interface AppBarMenu {
   readonly icon: AppSymbolName;
   readonly status?: string;
   readonly separateBackground?: boolean;
+  /** Android: a wider popup, for a menu whose rows are sentences. */
+  readonly wide?: boolean;
   readonly items: ReadonlyArray<AppBarMenuItem>;
 }
 

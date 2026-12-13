@@ -36,6 +36,7 @@ import {
   EnvironmentId,
   isProviderNativeSubagentThread,
   MessageId,
+  type ProjectId,
   type RunId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -81,6 +82,7 @@ import { draftRouteIdentity } from "./thread-route-state";
 import { NewTaskDraftRouteScreen, type NewTaskDraftRouteParams } from "./NewTaskDraftRouteScreen";
 import { GitOverviewSheet } from "./git/GitOverviewSheet";
 import { ThreadAgentsSheet, useThreadHasSubagents } from "./ThreadAgentsSheet";
+import { ThreadBeadsPane } from "../beads/ThreadBeadsPane";
 import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSelectedThreadGitActions } from "../../state/use-selected-thread-git-actions";
@@ -836,6 +838,11 @@ function ThreadRouteContent(
   const openPullRequest = useOpenPullRequest();
   const mergeBack = useAtomCommand(threadEnvironment.mergeBack, "merge thread back");
   const mergeBackTargetThreadId = resolveMergeBackTargetThreadId(selectedThreadDetail);
+  const mergeBackTargetThread = useThreadShell(
+    selectedThread !== null && mergeBackTargetThreadId !== null
+      ? scopeThreadRef(selectedThread.environmentId, mergeBackTargetThreadId)
+      : null,
+  );
   const mergeBackRun =
     selectedThreadDetail === null ? null : resolveLatestMergeBackRun(selectedThreadDetail);
   const mergeBackBusyRef = useRef(false);
@@ -843,6 +850,7 @@ function ThreadRouteContent(
     if (
       mergeBackBusyRef.current ||
       !selectedThread ||
+      !readEnvironmentScope(selectedThread.environmentId, AuthOrchestrationOperateScope) ||
       mergeBackTargetThreadId === null ||
       mergeBackRun === null
     ) {
@@ -965,6 +973,14 @@ function ThreadRouteContent(
     setChosenInspectorMode(props.renderInspector === undefined ? "files" : "route");
     showInspector();
   };
+  const handleOpenBeadsInspector = () => {
+    if (selectedThread === null) {
+      return;
+    }
+    navigation.setParams({ inspector: undefined });
+    setChosenInspectorMode("beads");
+    showInspector();
+  };
   const handleOpenAgentsInspector = () => {
     if (selectedThread === null) {
       return;
@@ -1003,6 +1019,15 @@ function ThreadRouteContent(
       <ThreadAgentsInspectorWhileVisible
         active={inspectorMode === "agents"}
         environmentId={environmentId}
+        threadId={ThreadId.make(threadId)}
+      />
+    ) : null;
+  const renderBeadsInspector = () =>
+    environmentId !== null && threadId !== null && selectedThread !== null ? (
+      <ThreadBeadsInspectorWhileVisible
+        active={inspectorMode === "beads"}
+        environmentId={environmentId}
+        projectId={selectedThread.projectId}
         threadId={ThreadId.make(threadId)}
       />
     ) : null;
@@ -1067,6 +1092,7 @@ function ThreadRouteContent(
             { key: "files", render: renderFilesInspector, prewarm: true },
             { key: "git", render: renderGitInspector, prewarm: true },
             { key: "agents", render: renderAgentsInspector },
+            { key: "beads", render: renderBeadsInspector },
             ...(props.renderInspector ? [{ key: "route", render: props.renderInspector }] : []),
           ],
         };
@@ -1144,10 +1170,6 @@ function ThreadRouteContent(
     threadId: threadId ?? "",
     onOpenFilesInspector: selectedThreadCwd !== null ? handleOpenFilesInspector : undefined,
     onOpenGitInspector: handleOpenGitInspector,
-    onMergeBack:
-      mergeBackTargetThreadId !== null && mergeBackRun !== null
-        ? () => void handleMergeBack()
-        : undefined,
     currentBranch: selectedThread?.branch ?? null,
     tracksRepositories: (selectedThreadProject?.trackedFolders?.length ?? 0) > 0,
     gitStatus: gitStatus.data,
@@ -1434,6 +1456,15 @@ function ThreadRouteContent(
               onOpenFilesInspector={handleOpenFilesInspector}
               hasSubagents={hasSubagents}
               onOpenAgentsInspector={handleOpenAgentsInspector}
+              onOpenBeadsInspector={handleOpenBeadsInspector}
+              mergeBack={
+                mergeBackTargetThreadId !== null && mergeBackRun !== null
+                  ? {
+                      targetTitle: mergeBackTargetThread?.title ?? null,
+                      onPress: () => void handleMergeBack(),
+                    }
+                  : undefined
+              }
               onReturnToThread={props.onReturnToThread}
             />
           )
@@ -1605,6 +1636,25 @@ export function FullscreenThreadRouteScreen(
 function ThreadInspectorPreviewWhileVisible(props: Parameters<typeof ThreadInspectorPreview>[0]) {
   const { panes } = useWorkspacePaneState();
   return panes.auxiliaryPaneVisible ? <ThreadInspectorPreview {...props} /> : null;
+}
+
+/** Keeps the Beads pane's query idle while it is detached or hidden. */
+function ThreadBeadsInspectorWhileVisible(props: {
+  readonly active: boolean;
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly threadId: ThreadId;
+}) {
+  const { panes } = useWorkspacePaneState();
+  const closeInspectorSheet = use(InspectorSheetContext);
+  if (!props.active || (!panes.auxiliaryPaneVisible && closeInspectorSheet === null)) return null;
+  return (
+    <ThreadBeadsPane
+      environmentId={props.environmentId}
+      projectId={props.projectId}
+      threadId={props.threadId}
+    />
+  );
 }
 
 /** Avoids keeping overview derivations and live timers active while the Agents pane is detached or hidden. */

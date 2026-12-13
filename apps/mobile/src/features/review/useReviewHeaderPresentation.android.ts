@@ -1,6 +1,7 @@
 import { useGT } from "gt-react-native";
 
 import type { useReviewHeaderPresentation as useIosReviewHeaderPresentation } from "./useReviewHeaderPresentation";
+import { useReviewGitMenu } from "./useReviewGitMenu";
 
 export function useReviewHeaderPresentation(
   props: Parameters<typeof useIosReviewHeaderPresentation>[0],
@@ -9,7 +10,7 @@ export function useReviewHeaderPresentation(
   return {
     title: gt`Review changes`,
     subtitle: props.androidSubtitle || gt`Select a diff`,
-    gitMenu: null,
+    gitMenu: useReviewGitMenu(props),
     menuIcon: "ellipsis.circle",
     refreshAction: {
       id: "refresh",
