@@ -16,6 +16,7 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { McpSchema } from "effect/ai";
 
+import * as BeadBranchStatus from "../../../beads/BeadBranchStatus.ts";
 import * as BeadsService from "../../../beads/BeadsService.ts";
 import { OrchestratorProjectionError } from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -67,9 +68,13 @@ const harness = (
     /** A background subagent of the caller's provider keeps a run-less thread a live caller. */
     readonly pendingBackgroundSubagent?: boolean;
     readonly runLookupFails?: boolean;
+    /** The caller's branch and worktree; a root thread has neither. */
+    readonly branch?: string;
+    readonly linkFails?: boolean;
   } = {},
 ) => {
   const sent: Array<Sent> = [];
+  const linked: Array<Parameters<BeadBranchStatus.BeadBranchStatus["Service"]["link"]>[0]> = [];
   const initialized: Array<ProjectId> = [];
   const thread = "thread" in options ? options.thread : threadId;
   const layer = McpToolAccess.HandlersLayer.layer(BeadsHandlers.layer).pipe(
@@ -95,6 +100,9 @@ const harness = (
                   }
                 : {}),
               projectId: id === otherThreadId ? otherProjectId : projectId,
+              ...(options.branch === undefined
+                ? {}
+                : { branch: options.branch, worktreePath: `/work/${options.branch}` }),
             }),
           // Only the caller's active run is looked up; it is the one run this harness knows.
           // Only the runs are read here, so the projection's other fields are left out.
@@ -110,6 +118,14 @@ const harness = (
                     filter?.runIds?.includes(run.id),
                   ),
                 })) as unknown as ThreadManagement.ThreadManagementService["Service"]["getThreadRecords"],
+        }),
+        Layer.mock(BeadBranchStatus.BeadBranchStatus)({
+          link: (input) => {
+            linked.push(input);
+            return options.linkFails === true
+              ? Effect.fail(new BeadsError({ message: "database is locked" }))
+              : Effect.void;
+          },
         }),
         Layer.unwrap(
           Effect.map(ServerSettings.ServerSettingsService, (settings) =>
@@ -159,7 +175,7 @@ const harness = (
       ),
     ),
   );
-  return { sent, initialized, layer };
+  return { sent, initialized, linked, layer };
 };
 
 const callTool = Effect.fn("callTool")(function* (name: string, params: unknown) {
@@ -301,6 +317,43 @@ it.effect("maps claim, update, close, reopen, dep, and comment onto bd serve's r
       },
     ]);
   }).pipe(Effect.provide(layer));
+});
+
+it.effect("links a bead claimed from a branch thread to that branch, under bd's full id", () => {
+  const onBranch = harness({
+    branch: "t3/fix-login",
+    answer: () => Effect.succeed({ id: "app-a1b2", status: "in_progress" }),
+  });
+  const failingLink = harness({ branch: "t3/fix-login", linkFails: true });
+  const root = harness();
+  const refused = harness({
+    branch: "t3/fix-login",
+    answer: () => Effect.fail(new BeadsError({ message: "already claimed" })),
+  });
+  return Effect.gen(function* () {
+    yield* callTool("beads_claim", { id: "a1b2" }).pipe(Effect.provide(onBranch.layer));
+    expect(onBranch.linked).toEqual([
+      {
+        projectId,
+        beadId: "app-a1b2",
+        branch: "t3/fix-login",
+        threadId,
+        cwd: "/work/t3/fix-login",
+      },
+    ]);
+
+    expect(
+      yield* callTool("beads_claim", { id: "app-a1" }).pipe(Effect.provide(failingLink.layer)),
+    ).toEqual({});
+    expect(failingLink.linked).toHaveLength(1);
+
+    yield* callTool("beads_claim", { id: "app-a1" }).pipe(Effect.provide(root.layer));
+    yield* callTool("beads_claim", { id: "app-a1" }).pipe(Effect.provide(refused.layer));
+    yield* callTool("beads_create", { title: "Fix login" }).pipe(Effect.provide(onBranch.layer));
+    expect(root.linked).toEqual([]);
+    expect(refused.linked).toEqual([]);
+    expect(onBranch.linked).toHaveLength(1);
+  });
 });
 
 it.effect("tells a thread whose project has no database where to create it", () => {

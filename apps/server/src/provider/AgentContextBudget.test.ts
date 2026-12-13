@@ -60,6 +60,7 @@ import { UsageService } from "../usage/UsageService.ts";
 import { SecretRequests } from "../secrets/SecretRequests.ts";
 import { FeedbackStore } from "../feedback/FeedbackStore.ts";
 import { DecisionEngine } from "../decisionEngine/DecisionEngine.ts";
+import { BeadBranchStatus } from "../beads/BeadBranchStatus.ts";
 import { BeadsService } from "../beads/BeadsService.ts";
 import { AnalyticsService } from "../telemetry/AnalyticsService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
@@ -117,6 +118,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(FeedbackStore)({}),
   Layer.mock(DecisionEngine)({}),
   Layer.mock(BeadsService)({}),
+  Layer.mock(BeadBranchStatus)({}),
   NodeSqliteClient.layer({ filename: ":memory:" }),
   ServerConfig.layerTest(process.cwd(), { prefix: "t3-agent-context-budget-" }),
   Layer.mock(ServerEnvironment)({}),

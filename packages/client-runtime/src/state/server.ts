@@ -2072,6 +2072,19 @@ export function createServerEnvironmentAtoms<R, E>(
           JSON.stringify([environmentId, input.projectId, input.issueId]),
       },
     }),
+    beadsBranches: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:beads:branches",
+      tag: WS_METHODS.beadsBranches,
+    }),
+    beadsBranchAction: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:beads:branch-action",
+      tag: WS_METHODS.beadsBranchAction,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.projectId, input.issueId, input.branch]),
+      },
+    }),
     mcpOAuthStatus: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:mcp:oauth-status",
       tag: WS_METHODS.mcpOAuthStatus,

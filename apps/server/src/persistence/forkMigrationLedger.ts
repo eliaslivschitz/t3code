@@ -8,7 +8,7 @@ import * as SqlClient from "effect/sql/SqlClient";
  */
 export const FORK_MIGRATION_TABLE = "t3_fork_migrations";
 
-// These ids were first recorded in effect_sql_migrations by fork builds, so live databases hold them there.
+// 126-131 were first recorded in effect_sql_migrations by fork builds, so live databases may hold them there.
 export const FORK_MIGRATION_NAMES = [
   [126, "ProjectHistoryImport"],
   [127, "ContinuityMemory"],
@@ -16,6 +16,7 @@ export const FORK_MIGRATION_NAMES = [
   [129, "WorkItems"],
   [130, "WorkItemVerifications"],
   [131, "DropWorkItems"],
+  [132, "BeadBranches"],
 ] as const;
 
 const FORK_MIGRATION_HEAD = Math.max(...FORK_MIGRATION_NAMES.map(([id]) => id));

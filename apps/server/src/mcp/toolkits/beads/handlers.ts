@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
+import * as BeadBranchStatus from "../../../beads/BeadBranchStatus.ts";
 import * as BeadsService from "../../../beads/BeadsService.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import { assertNotLinked } from "../../linkOrigin.ts";
@@ -20,6 +21,9 @@ type Scope = "project" | "thread";
 interface BeadsCaller {
   readonly threadId: ThreadId | null;
   readonly projectId: ProjectId | null;
+  /** The caller's branch and its worktree; a root thread has neither. */
+  readonly branch: string | null;
+  readonly worktreePath: string | null;
   /** Beads' audit actor and claim assignee. */
   readonly actor: string;
   /** The user message of the caller's active run, which a new bead records as its source. */
@@ -43,6 +47,8 @@ const callerOf = Effect.fn("BeadsToolkit.caller")(function* (writes: boolean) {
   return {
     threadId,
     projectId: shell?.projectId ?? null,
+    branch: shell?.branch ?? null,
+    worktreePath: shell?.worktreePath ?? null,
     actor: threadId === null ? "t3" : `t3:${threadId}`,
     sourceMessage:
       shell === undefined || runId === null
@@ -83,6 +89,33 @@ const send = (caller: BeadsCaller, request: BeadsService.BeadsHttpRequest) => {
   return Effect.flatMap(BeadsService.BeadsService, (beads) =>
     beads.request(projectId, request),
   ).pipe(Effect.mapError(toFailure));
+};
+
+/** Links a claimed bead to the caller's branch. A link that fails is logged; the claim stands. */
+const linkClaimedBranch = (caller: BeadsCaller, claimed: unknown, requestedId: string) => {
+  const { projectId, branch } = caller;
+  if (projectId === null || branch === null) return Effect.void;
+  // bd answers with the issue under its full id, which the agent may have shortened.
+  const beadId =
+    typeof claimed === "object" &&
+    claimed !== null &&
+    "id" in claimed &&
+    typeof claimed.id === "string"
+      ? claimed.id
+      : requestedId;
+  return Effect.flatMap(BeadBranchStatus.BeadBranchStatus, (branches) =>
+    branches.link({
+      projectId,
+      beadId,
+      branch,
+      threadId: caller.threadId,
+      cwd: caller.worktreePath,
+    }),
+  ).pipe(
+    Effect.catch((cause) =>
+      Effect.logWarning("linking a claimed bead to its branch failed", { beadId, branch, cause }),
+    ),
+  );
 };
 
 const issuePath = (id: string, suffix = "") => `/issues/${encodeURIComponent(id)}${suffix}`;
@@ -218,11 +251,13 @@ export const layer = McpToolAccess.toLayer(BeadsToolkit, {
   beads_claim: McpToolAccess.actsAsCaller(({ id }) =>
     Effect.gen(function* () {
       const caller = yield* callerOf(true);
-      return yield* send(caller, {
+      const claimed = yield* send(caller, {
         method: "POST",
         path: issuePath(id, ":claim"),
         body: { actor: caller.actor },
       });
+      yield* linkClaimedBranch(caller, claimed, id);
+      return claimed;
     }),
   ),
   beads_update: McpToolAccess.actsAsCaller(

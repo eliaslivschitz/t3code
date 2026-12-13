@@ -63,6 +63,7 @@ import * as PullRequestHttp from "./pullRequest/http.ts";
 import * as SpeechCleanupTagger from "./speech/cleanup/CleanupTagger.ts";
 import * as SpeechModelStore from "./speech/SpeechModelStore.ts";
 import * as HexService from "./speech/hex/HexService.ts";
+import * as BeadBranchStatus from "./beads/BeadBranchStatus.ts";
 import * as BeadsService from "./beads/BeadsService.ts";
 import * as BeadsTurnJudge from "./beads/BeadsTurnJudge.ts";
 import * as LocalSpeechSynthesis from "./speech/LocalSpeechSynthesis.ts";
@@ -81,6 +82,7 @@ import * as PullRequestProviderRegistry from "./pullRequest/PullRequestProviderR
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import * as IssueService from "./issue/IssueService.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
+import * as BeadBranches from "./persistence/BeadBranches.ts";
 import * as IssueTrackerBindings from "./persistence/IssueTrackerBindings.ts";
 import * as IssueTrackerRegistry from "./issue/IssueTrackerRegistry.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
@@ -1108,7 +1110,13 @@ const layerMakeRoutes = Layer.mergeAll(
     ),
   ),
   Layer.provide(
-    Layer.merge(HexService.layer, BeadsService.layer).pipe(Layer.provide(layerServerSettings)),
+    Layer.mergeAll(
+      HexService.layer,
+      BeadsService.layer,
+      BeadBranchStatus.layer.pipe(
+        Layer.provide(Layer.merge(BeadBranches.layer, GitVcsDriver.layer)),
+      ),
+    ).pipe(Layer.provide(layerServerSettings)),
   ),
   Layer.provide(layerServerSettings),
   Layer.provide(PreviewAutomationBroker.layer),

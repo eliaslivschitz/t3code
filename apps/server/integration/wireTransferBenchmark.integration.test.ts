@@ -169,6 +169,7 @@ import * as AntigravityInstallation from "../src/provider/AntigravityInstallatio
 import * as CodexInstallation from "../src/provider/CodexInstallation.ts";
 import * as DocumentText from "../src/provider/DocumentText.ts";
 import * as PhoneBridgeBroker from "../src/mcp/PhoneBridgeBroker.ts";
+import * as BeadBranchStatus from "../src/beads/BeadBranchStatus.ts";
 import * as BeadsService from "../src/beads/BeadsService.ts";
 import * as CameraTakes from "../src/cameraTakes/CameraTakes.ts";
 import * as DecisionEngine from "../src/decisionEngine/DecisionEngine.ts";
@@ -1317,6 +1318,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(BuiltInDrivers.SourceControlDrivers)({ kinds: [], loaded: () => [] }),
         Layer.mock(DocumentText.DocumentText)({}),
         Layer.mock(BeadsService.BeadsService)({}),
+        Layer.mock(BeadBranchStatus.BeadBranchStatus)({}),
         Layer.mock(CameraTakes.CameraTakes)({ mediaRoot: process.cwd() }),
         Layer.mock(DecisionEngine.DecisionEngine)({}),
         Layer.mock(OnDemandMcpServers)({}),

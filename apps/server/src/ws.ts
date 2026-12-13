@@ -21,6 +21,7 @@ import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import { listAgentTools } from "./mcp/resolveAgentTools.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as DecisionEngine from "./decisionEngine/DecisionEngine.ts";
+import * as BeadBranchStatus from "./beads/BeadBranchStatus.ts";
 import * as BeadsService from "./beads/BeadsService.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
@@ -2239,6 +2240,7 @@ export const layerWsRpc = (
       const secretCheck = yield* SecretCheck.SecretCheck;
       const decisionEngine = yield* DecisionEngine.DecisionEngine;
       const beads = yield* BeadsService.BeadsService;
+      const beadBranches = yield* BeadBranchStatus.BeadBranchStatus;
       const otlpEndpointCheck = yield* OtlpEndpointCheck.OtlpEndpointCheck;
       const textGenerators = yield* TextGenerators.TextGenerators;
       const sourceControlRepositories =
@@ -4624,6 +4626,8 @@ export const layerWsRpc = (
         [WS_METHODS.beadsRestart]: ({ projectId }) => beads.restart(projectId),
         [WS_METHODS.beadsOwnerAction]: ({ projectId, issueId, action }) =>
           beads.ownerAction(projectId, issueId, action),
+        [WS_METHODS.beadsBranches]: ({ projectId }) => beadBranches.forProject(projectId),
+        [WS_METHODS.beadsBranchAction]: (input) => beadBranches.branchAction(input),
         [WS_METHODS.deviceTestHost]: (input) => deviceService.testHost(input),
         [WS_METHODS.deviceEasAccount]: (input) => deviceService.easAccount(input),
         [WS_METHODS.deviceSimlockIdentity]: (input) => deviceService.simlockIdentity(input),
@@ -5023,6 +5027,7 @@ export const layer = Layer.unwrap(
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
     const beads = yield* BeadsService.BeadsService;
+    const beadBranches = yield* BeadBranchStatus.BeadBranchStatus;
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
       "GET",
@@ -5145,7 +5150,12 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
               Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
-              Layer.provide(Layer.succeed(BeadsService.BeadsService, beads)),
+              Layer.provide(
+                Layer.merge(
+                  Layer.succeed(BeadsService.BeadsService, beads),
+                  Layer.succeed(BeadBranchStatus.BeadBranchStatus, beadBranches),
+                ),
+              ),
               Layer.provide(
                 SourceControlDiscovery.layer.pipe(
                   Layer.provide(

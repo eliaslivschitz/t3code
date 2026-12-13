@@ -1,7 +1,14 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { MessageId, ProjectId, ThreadId } from "./baseSchemas.ts";
+import {
+  GitRefName,
+  IsoDateTime,
+  MessageId,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 
 export const BeadsSettings = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
@@ -115,6 +122,55 @@ export const BeadsOwnerActionInput = Schema.Struct({
   action: Schema.Literals(["close", "reopen", "release"]),
 });
 export type BeadsOwnerActionInput = typeof BeadsOwnerActionInput.Type;
+
+/**
+ * What became of a branch a bead was claimed from. Merged into the project's default branch,
+ * abandoned by the owner, and deleted ("gone") are settled; "open" is not.
+ */
+export const BeadsBranchState = Schema.Literals(["open", "merged", "gone", "abandoned"]);
+export type BeadsBranchState = typeof BeadsBranchState.Type;
+
+export const BeadsBranchLink = Schema.Struct({
+  issueId: Schema.String,
+  branch: Schema.String,
+  state: BeadsBranchState,
+  abandonReason: Schema.NullOr(Schema.String),
+  linkedAt: IsoDateTime,
+  linkedByThreadId: Schema.NullOr(ThreadId),
+});
+export type BeadsBranchLink = typeof BeadsBranchLink.Type;
+
+export const BeadsBranchesInput = Schema.Struct({ projectId: ProjectId });
+export type BeadsBranchesInput = typeof BeadsBranchesInput.Type;
+
+const BeadsBranchTarget = {
+  projectId: ProjectId,
+  issueId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
+  branch: GitRefName.check(Schema.isMaxLength(255)),
+};
+
+/** The owner abandons a linked branch, which then counts as settled, or takes that back. */
+export const BeadsBranchActionInput = Schema.Union([
+  Schema.Struct({
+    ...BeadsBranchTarget,
+    action: Schema.Literal("abandon"),
+    reason: TrimmedNonEmptyString.check(Schema.isMaxLength(200), Schema.isPattern(/^[^\p{Cc}]+$/u)),
+  }),
+  Schema.Struct({ ...BeadsBranchTarget, action: Schema.Literal("restore") }),
+]);
+export type BeadsBranchActionInput = typeof BeadsBranchActionInput.Type;
+
+/**
+ * Settled once every branch the bead was claimed from is merged, abandoned or gone (a bead with
+ * no branch is settled). Done is closed in Beads and settled.
+ */
+export const beadSettledState = (
+  beadStatus: string,
+  branches: ReadonlyArray<{ readonly state: BeadsBranchState }>,
+): { readonly settled: boolean; readonly done: boolean } => {
+  const settled = branches.every((branch) => branch.state !== "open");
+  return { settled, done: settled && beadStatus === "closed" };
+};
 
 /** A bead with this label is closed only by the owner; agents and the turn judge cannot. */
 export const BEADS_OWNER_CLOSES_LABEL = "owner-closes";

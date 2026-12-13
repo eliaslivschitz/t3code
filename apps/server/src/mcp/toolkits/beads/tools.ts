@@ -2,6 +2,7 @@ import { OrchestratorMcpFailure } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
+import * as BeadBranchStatus from "../../../beads/BeadBranchStatus.ts";
 import * as BeadsService from "../../../beads/BeadsService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
@@ -92,7 +93,9 @@ const BeadsCreateTool = Tool.make("beads_create", {
 
 const BeadsClaimTool = Tool.make("beads_claim", {
   ...shared,
-  description: "Claim a Beads issue for this thread: assigns it and marks it in_progress.",
+  dependencies: [...shared.dependencies, BeadBranchStatus.BeadBranchStatus],
+  description:
+    "Claim a Beads issue for this thread: assigns it and marks it in_progress. Claiming from a branch thread links the issue to that branch.",
   parameters: Schema.Struct({ id: Id }),
 })
   .annotate(Tool.Readonly, false)

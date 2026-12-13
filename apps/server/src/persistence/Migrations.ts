@@ -159,6 +159,7 @@ import ForkMigration0128 from "./Migrations/128_AndroidUpdateMailbox.ts";
 import ForkMigration0129 from "./Migrations/129_WorkItems.ts";
 import ForkMigration0130 from "./Migrations/130_WorkItemVerifications.ts";
 import ForkMigration0131 from "./Migrations/131_DropWorkItems.ts";
+import ForkMigration0132 from "./Migrations/132_BeadBranches.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -306,6 +307,7 @@ const forkMigrationEffects = {
   129: ForkMigration0129,
   130: ForkMigration0130,
   131: ForkMigration0131,
+  132: ForkMigration0132,
 };
 
 // Fork-only migrations live in their own ledger table; see forkMigrationLedger.ts.

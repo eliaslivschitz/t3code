@@ -294,10 +294,12 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.subscribeAuthAccess]: AuthAccessReadScope,
   [WS_METHODS.beadsStatus]: AuthOrchestrationReadScope,
   [WS_METHODS.beadsProjectStatus]: AuthOrchestrationReadScope,
+  [WS_METHODS.beadsBranches]: AuthOrchestrationReadScope,
   // Both run the configured `bd` on this host.
   [WS_METHODS.beadsInitialize]: AuthOrchestrationOperateScope,
   [WS_METHODS.beadsRestart]: AuthOrchestrationOperateScope,
   [WS_METHODS.beadsOwnerAction]: AuthOrchestrationOperateScope,
+  [WS_METHODS.beadsBranchAction]: AuthOrchestrationOperateScope,
 } as const satisfies Readonly<Record<WsRpcMethod, AuthEnvironmentScope>>;
 
 export function requiredScopeForRpcMethod(method: string): AuthEnvironmentScope {

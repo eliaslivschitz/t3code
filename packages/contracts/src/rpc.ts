@@ -231,6 +231,9 @@ import {
   DecisionEngineError,
 } from "./decisionEngine.ts";
 import {
+  BeadsBranchActionInput,
+  BeadsBranchesInput,
+  BeadsBranchLink,
   BeadsError,
   BeadsProjectInput,
   BeadsProjectStatus,
@@ -911,6 +914,8 @@ export const WS_METHODS = {
   beadsInitialize: "beads.initialize",
   beadsRestart: "beads.restart",
   beadsOwnerAction: "beads.ownerAction",
+  beadsBranches: "beads.branches",
+  beadsBranchAction: "beads.branchAction",
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -2628,6 +2633,18 @@ const WsBeadsOwnerActionRpc = Rpc.make(WS_METHODS.beadsOwnerAction, {
   error: Schema.Union([BeadsError, EnvironmentAuthorizationError]),
 });
 
+const WsBeadsBranchesRpc = Rpc.make(WS_METHODS.beadsBranches, {
+  payload: BeadsBranchesInput,
+  success: Schema.Array(BeadsBranchLink),
+  error: Schema.Union([BeadsError, EnvironmentAuthorizationError]),
+});
+
+const WsBeadsBranchActionRpc = Rpc.make(WS_METHODS.beadsBranchAction, {
+  payload: BeadsBranchActionInput,
+  success: Schema.Void,
+  error: Schema.Union([BeadsError, EnvironmentAuthorizationError]),
+});
+
 const WsDeviceTestHostRpc = Rpc.make(WS_METHODS.deviceTestHost, {
   payload: SshDeviceHostConfig,
   success: DeviceHostSummary,
@@ -3385,6 +3402,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsBeadsInitializeRpc,
   WsBeadsRestartRpc,
   WsBeadsOwnerActionRpc,
+  WsBeadsBranchesRpc,
+  WsBeadsBranchActionRpc,
   WsDeviceConfigureRpc,
   WsDeviceListRpc,
   WsDeviceTestHostRpc,

@@ -138,6 +138,7 @@ import {
 } from "../../../packages/client-runtime/src/state/threadStream.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
+import * as BeadBranchStatus from "./beads/BeadBranchStatus.ts";
 import * as BeadsService from "./beads/BeadsService.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
@@ -1721,8 +1722,12 @@ const layerUnusedRuntimeServices = Layer.mergeAll(
   FeatureFlags.layerTest(),
 );
 
-// server.ts provides BeadsService to the routes inside `HttpRouter.serve`, not to the runtime.
-const layerUnusedBeads = Layer.mock(BeadsService.BeadsService)({});
+// server.ts provides the Beads services to the routes inside `HttpRouter.serve`, not to the runtime.
+const layerUnusedBeadBranches = Layer.mock(BeadBranchStatus.BeadBranchStatus)({});
+const layerUnusedBeads = Layer.merge(
+  Layer.mock(BeadsService.BeadsService)({}),
+  layerUnusedBeadBranches,
+);
 const layerUnusedConfigRpcServices = Layer.merge(layerUnusedRuntimeServices, layerUnusedBeads);
 
 const layerConfigSources = Layer.mergeAll(
@@ -1871,6 +1876,7 @@ it.live(
       const origin = yield* serveWsFixture(
         Ws.layer.pipe(
           Layer.provide(Layer.mock(BeadsService.BeadsService)({ status: Effect.succeed(status) })),
+          Layer.provide(layerUnusedBeadBranches),
         ),
         { subject: "one-time-token", scopes: [AuthOrchestrationReadScope] },
       );
