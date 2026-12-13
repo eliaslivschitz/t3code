@@ -1,10 +1,10 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- execFile invokes the pinned Java binary with an abort signal and bounded output.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- execFile invokes the pinned Java binary with an abort signal and bounded output.
 import * as NodeChildProcess from "node:child_process";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Hash the opened file incrementally while copying its bytes.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Hash the opened file incrementally while copying its bytes.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Snapshot verification needs inode identity and exclusive file descriptors.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Snapshot verification needs inode identity and exclusive file descriptors.
 import * as NodeFSP from "node:fs/promises";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Host-native canonical path comparisons enforce the release root.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Host-native canonical path comparisons enforce the release root.
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import * as HostProcess from "@t3tools/shared/HostProcess";

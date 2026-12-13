@@ -1,4 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Exercise snapshot cleanup against real files.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercise snapshot cleanup against real files.
+// oxlint-disable t3code/no-mock-soup-in-tests -- A failing file-handle close cannot be produced against the real filesystem.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";

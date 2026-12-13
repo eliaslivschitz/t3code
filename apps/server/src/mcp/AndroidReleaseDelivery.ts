@@ -1,6 +1,6 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Inspect directory entries without following symlinks in the local outbox.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Inspect directory entries without following symlinks in the local outbox.
 import * as NodeFSP from "node:fs/promises";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Validate absolute native tool and custody paths.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Validate absolute native tool and custody paths.
 import * as NodePath from "node:path";
 import { CommandId, MessageId, PhoneBridgeError, ThreadId } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The pin parity test reads the Kotlin sources from the checkout.
+// oxlint-disable effecttsgo/node-builtin-import -- The pin parity test reads the Kotlin sources from the checkout.
 import { releaseAlertCommandId } from "./releaseAlertCommandId.ts";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

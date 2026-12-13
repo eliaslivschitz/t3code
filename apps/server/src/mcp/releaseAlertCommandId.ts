@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Bind cross-transport release receipts to the exact target and text.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Bind cross-transport release receipts to the exact target and text.
 import * as NodeCrypto from "node:crypto";
 
 export function releaseAlertCommandId(episode: string, target: string, text: string) {
