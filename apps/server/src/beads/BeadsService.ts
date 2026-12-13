@@ -372,10 +372,13 @@ const WORKING_STATUSES = new Set(["open", "in_progress", "blocked", "deferred"])
 /** Batch routes such as `/issues:batchClose`; no tool uses them, so none may write. */
 const BATCH_PATH = /^\/issues[:.]/;
 /**
- * A write path is exact: bd decodes and normalizes what it receives, so a query, an encoded
- * separator or a dot segment could name a route the checks above never matched.
+ * The only write routes agents and the judge use. Anything else is refused, because bd decodes
+ * and normalizes a path (and the URL parser drops tabs and spaces), so a denylist can miss a gated
+ * route written another way.
  */
-const NON_CANONICAL_PATH = /[?#\\]|%(?:2f|3a|5c|2e|3f|23)|(?:^|\/)\.{1,2}(?:\/|$)/i;
+const WRITE_PATH =
+  /^\/(?:issues|dependencies:(?:add|remove)|issues\/[A-Za-z0-9._%-]+(?::(?:claim|close|reopen)|\/comments)?)$/;
+const NON_CANONICAL_PATH = /%(?:2f|3a|5c|2e|3f|23)|(?:^|\/)\.{1,2}(?:\/|$)/i;
 
 /** The bead a request would close or strip of `owner-closes`, which the gate checks first. */
 export const ownerOnlyTarget = (request: BeadsHttpRequest): string | null => {
@@ -946,11 +949,14 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
 
   /** Agents and the turn judge reach `bd serve` only through here. */
   const guardedCall = async (target: Serve, httpRequest: BeadsHttpRequest) => {
-    if (httpRequest.method !== "GET" && NON_CANONICAL_PATH.test(httpRequest.path)) {
-      throw new BeadsError({ message: "That Beads request path is not available here." });
-    }
     if (httpRequest.method !== "GET" && BATCH_PATH.test(httpRequest.path)) {
       throw new BeadsError({ message: "Batch changes to Beads issues are not available here." });
+    }
+    if (
+      httpRequest.method !== "GET" &&
+      (!WRITE_PATH.test(httpRequest.path) || NON_CANONICAL_PATH.test(httpRequest.path))
+    ) {
+      throw new BeadsError({ message: "That Beads request path is not available here." });
     }
     const issueId = ownerOnlyTarget(httpRequest);
     if (issueId !== null) {

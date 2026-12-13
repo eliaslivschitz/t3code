@@ -853,6 +853,11 @@ it.effect("refuses an agent's close of an owner-closes bead; the owner changes i
       "/issues/app-voice:close?x=1",
       "/issues/app-voice%3Aclose",
       "/issues%3AbatchClose",
+      "/issues/app-voice:cl	ose",
+      "/issues/app-voice:close ",
+      "//issues/app-voice:close",
+      "/issues/app-voice:close/",
+      "/Issues/app-voice:close",
     ]) {
       const odd = yield* beads
         .request(alpha, { method: "POST", path, body: {} })
