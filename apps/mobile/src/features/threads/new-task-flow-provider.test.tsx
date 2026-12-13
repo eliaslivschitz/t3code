@@ -67,6 +67,9 @@ vi.mock("../../state/session", () => ({
 vi.mock("../../state/presentation", () => ({
   useEnvironmentPresentation: mocks.presentation,
 }));
+vi.mock("../../state/magicComposer", () => ({
+  magicComposerEnvironment: { assess: { permissionAtom: () => Atom.make(false) } },
+}));
 vi.mock("../../state/orchestration", () => ({ orchestrationEnvironment: {} }));
 vi.mock("../../state/threads", () => ({ olderSettledThreads: {}, threadFamilies: {} }));
 vi.mock("../../state/pull-requests", () => ({ composerPullRequests: {} }));
