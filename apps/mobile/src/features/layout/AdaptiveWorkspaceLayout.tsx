@@ -46,12 +46,19 @@ import {
   isWorkspaceListPath,
   nativeInspectorColumnWidth,
 } from "../../lib/layout";
+import {
+  resolveSidebarWidth,
+  sidebarPostureKey,
+  sidebarWidthBounds,
+  sidebarWidthFraction,
+} from "../../lib/sidebar-width";
 import type { ThreadListFilters } from "../../persistence/mobile-preferences";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useProjects } from "../../state/entities";
 import { environmentThreadShells } from "../../state/threads";
 import { withKnownPullRequestSummary } from "../../state/use-thread-pr";
-import { mobilePreferencesAtom } from "../../state/preferences";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { savedConnectionsByIdAtom } from "../../state/use-remote-environment-registry";
 import { workspaceConnections } from "../../state/workspace";
 import {
@@ -86,6 +93,7 @@ import { newTaskDestination, newTaskFilteredProject } from "../threads/new-task-
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
 import { PaneContext } from "../../components/ui/Pane";
 import { WORKSPACE_PANE_TIMING } from "./workspace-pane-animation";
+import { SidebarResizeHandle } from "./SidebarResizeHandle";
 import { WorkspaceInspectorPane } from "./workspace-inspector-pane";
 import { WorkspaceInspectorSheet } from "./workspace-inspector-sheet";
 import type { InspectorContent } from "./inspector-panes";
@@ -172,6 +180,7 @@ export function AdaptiveWorkspaceLayout(props: {
       {...props}
       projectGroupingMode={groupingSettings.sidebarProjectGroupingMode}
       savedThreadListFilters={preferencesResult.value.threadListFilters}
+      savedSidebarWidths={preferencesResult.value.sidebarWidths}
     />
   );
 }
@@ -185,6 +194,7 @@ function AdaptiveWorkspaceLayoutContent(
   } & {
     readonly projectGroupingMode: SidebarProjectGroupingMode;
     readonly savedThreadListFilters?: ThreadListFilters | undefined;
+    readonly savedSidebarWidths?: Readonly<Record<string, number>> | undefined;
   },
 ) {
   const gt = useGT();
@@ -277,14 +287,84 @@ function AdaptiveWorkspaceLayoutContent(
     setHinge(next);
     setWindowHinge(nextWindow);
   };
-  const layout = useMemo(() => {
-    return alignListPaneToHinge({
-      layout: baseLayout,
-      hinge,
+  const alignedLayout = useMemo(
+    () =>
+      alignListPaneToHinge({
+        layout: baseLayout,
+        hinge,
+        viewportWidth,
+        leadingWidth: navigationRailWidth,
+      }),
+    [baseLayout, hinge, navigationRailWidth, viewportWidth],
+  );
+  // The user sizes the Android sidebar, except beside a hinge (the crease places it) and under a
+  // workspace page (Settings lays its own list out at this width).
+  const sidebarPosture = {
+    width: viewportWidth - navigationRailWidth,
+    height,
+    variant: baseLayout.variant,
+    detailOpen: !primarySidebarPinned,
+    floating: sidebarFloats,
+  };
+  const sidebarWidthKey = sidebarPostureKey(sidebarPosture);
+  const sidebarBounds = sidebarWidthBounds(sidebarPosture);
+  const sidebarResizable =
+    Platform.OS === "android" &&
+    alignedLayout.usesSplitView &&
+    alignedLayout.listPaneWidth !== null &&
+    alignedLayout.listPaneGap === undefined &&
+    !workspacePage &&
+    sidebarBounds !== null;
+  const savedSidebarFraction = props.savedSidebarWidths?.[sidebarWidthKey];
+  const layout = useMemo(
+    () =>
+      sidebarResizable && alignedLayout.listPaneWidth !== null
+        ? {
+            ...alignedLayout,
+            listPaneWidth: resolveSidebarWidth(
+              {
+                width: viewportWidth - navigationRailWidth,
+                height,
+                variant: baseLayout.variant,
+                detailOpen: !primarySidebarPinned,
+                floating: sidebarFloats,
+              },
+              alignedLayout.listPaneWidth,
+              savedSidebarFraction,
+            ),
+          }
+        : alignedLayout,
+    [
+      alignedLayout,
+      baseLayout.variant,
+      height,
+      navigationRailWidth,
+      primarySidebarPinned,
+      savedSidebarFraction,
+      sidebarFloats,
+      sidebarResizable,
       viewportWidth,
-      leadingWidth: navigationRailWidth,
+    ],
+  );
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const resizeSidebar = (nextWidth: number | null) =>
+    void savePreferences({
+      transform: (current) => {
+        const { [sidebarWidthKey]: _previous, ...others } = current.sidebarWidths ?? {};
+        return {
+          sidebarWidths:
+            nextWidth === null
+              ? others
+              : {
+                  ...others,
+                  [sidebarWidthKey]: sidebarWidthFraction(
+                    nextWidth,
+                    viewportWidth - navigationRailWidth,
+                  ),
+                },
+        };
+      },
     });
-  }, [baseLayout, hinge, navigationRailWidth, viewportWidth]);
   // The rail keeps its room even while the sidebar floats; only the list pane overlays the page.
   const width = viewportWidth - navigationRailWidth;
   // The sidebar stays mounted under a workspace page, so its list is ready on the way back.
@@ -736,6 +816,7 @@ function AdaptiveWorkspaceLayoutContent(
     listPaneRevision,
     workspacePage,
   ]);
+  const sidebarEdge = useDerivedValue(() => renderedRailWidth.get() + renderedSidebarWidth.get());
   const railAnimatedStyle = useAnimatedStyle(() => ({ width: renderedRailWidth.value }));
   const floatingSidebarAnimatedStyle = useAnimatedStyle(() => ({
     left: sidebarFloats ? renderedRailWidth.value : 0,
@@ -1053,6 +1134,19 @@ function AdaptiveWorkspaceLayoutContent(
             onPress={() => setPrimarySidebarVisible(false)}
           />
         </Animated.View>
+      ) : null}
+      {sidebarResizable &&
+      sidebarBounds &&
+      layout.listPaneWidth !== null &&
+      panes.primarySidebarVisible ? (
+        <SidebarResizeHandle
+          edge={sidebarEdge}
+          width={layout.listPaneWidth}
+          min={sidebarBounds.min}
+          max={sidebarBounds.max}
+          onResize={resizeSidebar}
+          onReset={() => resizeSidebar(null)}
+        />
       ) : null}
       <PaneContext value="inspector">
         <WorkspaceInspectorPane
