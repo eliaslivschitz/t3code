@@ -90,4 +90,13 @@
     <string name="thread_sync_channel_description">Keeps T3Code+ connected so threads stay current while the phone is locked.</string>
     <string name="thread_sync_title">T3Code+ is keeping threads in sync</string>
     <string name="thread_sync_body">Stays connected while the phone is locked or the app is closed.</string>
+    <string name="control_consent_title">Let the agent control this phone?</string>
+    <string name="control_consent_body">A T3 agent wants to: %1$s. If you allow it, it can tap and open apps until you tap Stop or it goes quiet for 2 minutes.</string>
+    <string name="control_consent_allow">Allow</string>
+    <string name="control_consent_deny">Deny</string>
+    <string name="control_consent_active">Agent is controlling the phone</string>
+    <string name="control_consent_stop">Stop</string>
+    <string name="control_what_launch">open %1$s</string>
+    <string name="control_what_open">open %1$s</string>
+    <string name="control_what_screen">%1$s on screen</string>
 </resources>

@@ -133,7 +133,7 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
     fun dispatchBridge(messageJson: String, promise: Promise) {
         val settled = AtomicBoolean(false)
         val context = reactContext.currentActivity ?: reactContext.applicationContext
-        BridgeDispatcher.handle(context, messageJson) { reply ->
+        BridgeDispatcher.handle(context, messageJson, fromAgent = true) { reply ->
             if (settled.compareAndSet(false, true)) {
                 promise.resolve(reply)
             }

@@ -27,7 +27,8 @@ object BridgeDispatcher {
         },
     )
 
-    fun handle(context: Context, message: String, reply: (String) -> Unit) {
+    /** [fromAgent] marks remote agent requests; screen-driving ones wait for [ControlConsent]. */
+    fun handle(context: Context, message: String, fromAgent: Boolean = false, reply: (String) -> Unit) {
         scope.launch {
             val appCtx = context.applicationContext
             val request = try {
@@ -38,7 +39,8 @@ object BridgeDispatcher {
                 return@launch
             }
             val answer = try {
-                route(context, appCtx, request)
+                val refusal = if (fromAgent) controlDescription(appCtx, request)?.let { ControlConsent.require(it) } else null
+                refusal?.let { AndroidBridge.error(request.id, it) } ?: route(context, appCtx, request)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -57,6 +59,21 @@ object BridgeDispatcher {
             AndroidBridge.error(id, e.message ?: e.javaClass.simpleName)
         }
     }
+
+    /** What the person is asked to approve, or null when the request does not drive the screen. */
+    private fun controlDescription(appCtx: Context, r: AndroidBridge.Request): String? = when (r) {
+        is AndroidBridge.Launch -> appCtx.getString(R.string.control_what_launch, appLabel(appCtx, r.pkg))
+        is AndroidBridge.Open -> appCtx.getString(R.string.control_what_open, r.uri.take(80))
+        is AndroidBridge.OpenHost -> appCtx.getString(R.string.control_what_screen, r.screen)
+        is AndroidBridge.StartIntent -> appCtx.getString(R.string.control_what_screen, r.params.optString("action").substringAfterLast('.'))
+        is AndroidBridge.ScreenAction -> if (r.action == "ui_tree") null else appCtx.getString(R.string.control_what_screen, r.action)
+        else -> null
+    }
+
+    private fun appLabel(appCtx: Context, pkg: String): String = runCatching {
+        val pm = appCtx.packageManager
+        pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+    }.getOrDefault(pkg)
 
     private suspend fun route(context: Context, appCtx: Context, r: AndroidBridge.Request): String {
         val serverUrl = BbBridgeCoordinator.getActiveServerUrl(appCtx)
