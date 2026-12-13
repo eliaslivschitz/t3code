@@ -47,7 +47,7 @@ import {
   ShutterButton,
 } from "./CameraControls";
 import { CameraSettingsSheet } from "./CameraSettingsSheet";
-import { clipTapModeSnapshot, loadClipTapMode, saveClipTapMode } from "./clipTapMode";
+import { clipTapMode, deleteAfterUpload } from "./cameraToggles";
 import { CAMERA_LIBRARY_TITLE, INBOX_PROJECT_ID, uploadPendingTakes } from "./cameraUploads";
 import {
   CameraPreview,
@@ -120,7 +120,8 @@ export function CameraScreen() {
   const groupRef = useRef<CameraTakeGroup | null>(null);
   const [clipRecording, setClipRecording] = useState(false);
   const [reviewing, setReviewing] = useState(false);
-  const [tapMode, setTapMode] = useState(clipTapModeSnapshot);
+  const [tapMode, setTapMode] = useState(clipTapMode.snapshot);
+  const [removeAfterUpload, setRemoveAfterUpload] = useState(deleteAfterUpload.snapshot);
   const holdRef = useRef<{ released: boolean } | null>(null);
   const permissionDenied = useStableCallback(() =>
     setError(gt`Allow camera and microphone access to record.`),
@@ -156,7 +157,8 @@ export function CameraScreen() {
         void uploadPendingTakes();
       }),
     ];
-    void loadClipTapMode().then(setTapMode);
+    void clipTapMode.load().then(setTapMode);
+    void deleteAfterUpload.load().then(setRemoveAfterUpload);
     void (async () => {
       if (!(await requestPermissions())) {
         permissionDenied();
@@ -339,7 +341,7 @@ export function CameraScreen() {
       void uploadPendingTakes();
     });
   const chooseTapMode = (next: boolean) => {
-    saveClipTapMode(next);
+    clipTapMode.save(next);
     setTapMode(next);
   };
   const pinToHomeScreen = async () => {
@@ -680,6 +682,11 @@ export function CameraScreen() {
           onRefreshInputs={() => void camera.getAudioInputs().then(setInputs)}
           clipTapMode={tapMode}
           onClipTapMode={chooseTapMode}
+          deleteAfterUpload={removeAfterUpload}
+          onDeleteAfterUpload={(next) => {
+            deleteAfterUpload.save(next);
+            setRemoveAfterUpload(next);
+          }}
           onClose={() => setSheet("none")}
         />
       ) : null}

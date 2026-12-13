@@ -32,7 +32,8 @@ import androidx.annotation.RequiresApi
 class TakeStore(private val context: Context) {
   private val journalDir = File(context.filesDir, "t3camera/takes").apply { mkdirs() }
   private val groupDir = File(context.filesDir, "t3camera/groups").apply { mkdirs() }
-  private val thumbnailDir = File(context.cacheDir, "t3camera/thumbnails")
+  // Not the cache: a take whose video left the phone keeps only this poster.
+  private val thumbnailDir = File(context.filesDir, "t3camera/thumbnails")
   private val resolver get() = context.contentResolver
 
   class OpenTake(val json: JSONObject, val descriptor: ParcelFileDescriptor) {
@@ -296,18 +297,64 @@ class TakeStore(private val context: Context) {
   }
 
   /**
-   * Sends the take in chunks, resuming from whatever the server already has. Returns the
-   * server's final state; a 409 means the server is ahead or behind and we continue from its offset.
+   * Sends the take with tus to [tusUrl]; a computer from before tus gets the older chunked PUT at
+   * [putUrl]. [size] is the size the token was minted for. A result with `remint` asks for a new
+   * token: the computer no longer knows this one, or it hashed different bytes than the phone.
    */
-  fun upload(takeId: String, url: String, startOffset: Long, onProgress: (Long, Long) -> Unit): JSONObject {
+  fun upload(
+    takeId: String,
+    tusUrl: String,
+    putUrl: String,
+    size: Long,
+    onProgress: (Long, Long) -> Unit,
+  ): JSONObject {
     val json = get(takeId) ?: error("Unknown take")
+    check(size == json.getLong("sizeBytes")) { "The video changed on the phone. Send it again." }
+    var sent = json.optJSONObject("upload")?.optLong("receivedBytes") ?: 0L
+    setUpload(json, "uploading", sent, null, null)
+    val outcome = try {
+      open(json).use { input ->
+        TusTakeUpload.send(URL(tusUrl), size, input) { offset ->
+          sent = offset
+          setUpload(json, "uploading", offset, null, null)
+          onProgress(offset, size)
+        }
+      }
+    } catch (error: java.io.IOException) {
+      setUpload(json, "pending", sent, null, error.message)
+      throw error
+    }
+    return when (outcome) {
+      is TusOutcome.Settled -> settle(json, outcome.state)
+      TusOutcome.Unsettled -> waiting(json, sent, null)
+      TusOutcome.NotTus ->
+        serverState(putUrl)?.let { uploadByPut(json, putUrl, it, onProgress) }
+          ?: remint(json, sent, "The computer did not accept the upload link.")
+      is TusOutcome.Refused -> when (outcome.status) {
+        404 -> remint(json, sent, outcome.reason)
+        422 -> checksumMismatch(json)
+        409, in 200..299 -> waiting(json, sent, outcome.reason)
+        else -> {
+          setUpload(json, "failed", sent, null, outcome.reason)
+          error("Upload failed: ${outcome.reason}")
+        }
+      }
+    }
+  }
+
+  /** The chunked PUT that computers from before tus accept, resuming from [initial]. */
+  private fun uploadByPut(
+    json: JSONObject,
+    url: String,
+    initial: JSONObject,
+    onProgress: (Long, Long) -> Unit,
+  ): JSONObject {
     val total = json.getLong("sizeBytes")
-    var state = serverState(url) ?: JSONObject().put("receivedBytes", startOffset).put("complete", false)
-    var offset = state.optLong("receivedBytes", startOffset)
-    setUpload(json, "uploading", offset, null, null)
+    var state = initial
+    var offset = state.optLong("receivedBytes")
     val buffer = ByteArray(CHUNK_BYTES)
     var stalls = 0
-    while (offset < total) {
+    while (offset < total && !state.optBoolean("complete")) {
       val length = open(json).use { input ->
         skipFully(input, offset)
         readUpTo(input, buffer)
@@ -326,25 +373,17 @@ class TakeStore(private val context: Context) {
       try {
         connection.outputStream.use { it.write(buffer, 0, length) }
         val status = connection.responseCode
-        val body = (if (status < 400) connection.inputStream else connection.errorStream)
-          ?.bufferedReader()?.use { it.readText() }.orEmpty()
+        val body = TusTakeUpload.bodyOf(connection, status)
         val reply = runCatching { JSONObject(body) }.getOrNull()
-        when {
-          status in 200..299 && reply != null -> state = reply
-          status == 409 && reply != null -> state = reply
-          status == 422 -> {
-            // The computer received different bytes than the phone hashed; recompute next time.
-            json.remove("sha256")
-            setUpload(json, "failed", 0, null, "Checksum mismatch")
-            error("The computer received a different file; it will be sent again from the start.")
-          }
-          else -> {
-            val reason = reply?.optString("error")?.takeIf { it.isNotBlank() }
-              ?: body.trim().take(200).ifBlank { null }
-            val message = if (reason != null) "$reason (HTTP $status)" else "HTTP $status"
-            setUpload(json, "failed", offset, null, message)
-            error("Upload failed: $message")
-          }
+        // A 409 carries the computer's offset; the next chunk continues from there.
+        if ((status in 200..299 || status == 409) && reply != null) {
+          state = reply
+        } else if (status == 422) {
+          return checksumMismatch(json)
+        } else {
+          val reason = TusTakeUpload.reasonOf(status, body)
+          setUpload(json, "failed", offset, null, reason)
+          error("Upload failed: $reason")
         }
       } catch (error: java.io.IOException) {
         setUpload(json, "pending", offset, null, error.message)
@@ -363,14 +402,63 @@ class TakeStore(private val context: Context) {
       }
       setUpload(json, "uploading", offset, null, null)
       onProgress(offset, total)
-      if (state.optBoolean("complete")) break
     }
-    if (state.optBoolean("complete")) {
-      setUpload(json, "verified", total, state.optString("path").ifBlank { null }, null)
-    } else {
-      setUpload(json, "pending", offset, null, null)
+    return settle(json, state)
+  }
+
+  /** Keeps the computer's final word; once complete, its SHA-256 and byte count are the proof. */
+  private fun settle(json: JSONObject, state: JSONObject): JSONObject {
+    val received = state.optLong("receivedBytes")
+    if (!state.optBoolean("complete")) {
+      setUpload(json, "pending", received, null, null)
+      return state
     }
+    val proof = JSONObject().put("complete", true).put("receivedBytes", received)
+    state.optString("sha256").takeIf { it.isNotEmpty() }?.let { proof.put("sha256", it) }
+    setUpload(json, "verified", received, state.optString("path").ifBlank { null }, null, proof)
     return state
+  }
+
+  private fun waiting(json: JSONObject, received: Long, reason: String?): JSONObject {
+    setUpload(json, "pending", received, null, reason)
+    return JSONObject().put("receivedBytes", received).put("complete", false).put("error", reason)
+  }
+
+  private fun remint(json: JSONObject, received: Long, reason: String): JSONObject =
+    waiting(json, received, reason).put("remint", true)
+
+  /** The computer received different bytes than the phone hashed; hash again and start over. */
+  private fun checksumMismatch(json: JSONObject): JSONObject {
+    json.remove("sha256")
+    setUpload(json, "failed", 0, null, "Checksum mismatch")
+    return JSONObject()
+      .put("receivedBytes", 0)
+      .put("complete", false)
+      .put("remint", true)
+      .put("error", "The computer received a different file; it is sent again from the start.")
+  }
+
+  /**
+   * Deletes a take's video once the computer's proof names the phone's own SHA-256 and size.
+   * The journal entry and poster stay, so the take keeps its card. Returns whether the video is gone.
+   */
+  fun removeVideo(takeId: String): Boolean {
+    // The poster must exist before the video it is drawn from goes.
+    thumbnail(takeId)
+    synchronized(this) {
+      val json = get(takeId) ?: return false
+      if (json.optBoolean("videoRemoved")) return true
+      val proof = json.optJSONObject("upload")?.optJSONObject("proof") ?: return false
+      val sha256 = json.optString("sha256")
+      val size = json.optLong("sizeBytes")
+      val proven = proof.optBoolean("complete") && sha256.length == 64 &&
+        proof.optString("sha256") == sha256 && size > 0 && proof.optLong("receivedBytes", -1) == size
+      if (!proven) return false
+      resolver.delete(Uri.parse(json.getString("uri")), null, null)
+      json.put("videoRemoved", true)
+      save(json)
+      return true
+    }
   }
 
   private fun serverState(url: String): JSONObject? = runCatching {
@@ -386,10 +474,18 @@ class TakeStore(private val context: Context) {
     }
   }.getOrNull()
 
-  private fun setUpload(json: JSONObject, state: String, received: Long, path: String?, error: String?) {
+  private fun setUpload(
+    json: JSONObject,
+    state: String,
+    received: Long,
+    path: String?,
+    error: String?,
+    proof: JSONObject? = null,
+  ) {
     val upload = json.optJSONObject("upload") ?: JSONObject()
     upload.put("state", state).put("receivedBytes", received)
     path?.let { upload.put("path", it) }
+    proof?.let { upload.put("proof", it) }
     if (error != null) upload.put("error", error) else upload.remove("error")
     json.put("upload", upload)
     update(json)

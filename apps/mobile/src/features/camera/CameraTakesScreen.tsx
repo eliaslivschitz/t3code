@@ -530,7 +530,7 @@ function TakeViewer(props: {
               style={{ width: stage.width, height: stage.height }}
               className="items-center justify-center"
             >
-              {item.takeId === take.takeId && item.uri ? (
+              {item.takeId === take.takeId && item.uri && !item.videoRemoved ? (
                 <TakePlayer uri={item.uri} width={stage.width} height={stage.height} />
               ) : (
                 <PosterFrame take={item} />
@@ -744,7 +744,7 @@ function uploadStatus(take: LocalCameraTake, progress: number | undefined, gt: G
   switch (take.upload.state) {
     case "verified":
       return {
-        text: `${recovered}${gt`On the computer, checksum verified`}`,
+        text: `${recovered}${take.videoRemoved ? gt`On the computer, removed from the phone` : gt`On the computer, checksum verified`}`,
         short: null,
         color: CAMERA_COLORS.ok,
         icon: "checkmark",

@@ -177,9 +177,9 @@ class T3CameraModule : Module() {
       withContext(Dispatchers.IO) { engine().store.sha256(takeId) }
     }
 
-    AsyncFunction("uploadTake").Coroutine { takeId: String, url: String, offset: Double ->
+    AsyncFunction("uploadTake").Coroutine { takeId: String, tusUrl: String, putUrl: String, sizeBytes: Double ->
       withContext(Dispatchers.IO) {
-        val state = engine().store.upload(takeId, url, offset.toLong()) { sent, total ->
+        val state = engine().store.upload(takeId, tusUrl, putUrl, sizeBytes.toLong()) { sent, total ->
           sendEvent(
             "onUploadProgress",
             mapOf("takeId" to takeId, "sentBytes" to sent.toDouble(), "totalBytes" to total.toDouble()),
@@ -187,6 +187,10 @@ class T3CameraModule : Module() {
         }
         jsonToMap(state)
       }
+    }
+
+    AsyncFunction("removeTakeVideo").Coroutine { takeId: String ->
+      withContext(Dispatchers.IO) { engine().store.removeVideo(takeId) }
     }
 
     View(T3CameraView::class) {}
