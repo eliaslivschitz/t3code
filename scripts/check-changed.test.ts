@@ -183,7 +183,7 @@ function launcherFixture() {
     import fs from 'node:fs';
     import path from 'node:path';
     const args = process.argv.slice(2);
-    fs.writeFileSync(path.join(process.env.RECORDS, process.pid + '.json'), JSON.stringify({ args, cwd: process.cwd() }));
+    fs.writeFileSync(path.join(process.env.RECORDS, process.pid + '.json'), JSON.stringify({ args, cwd: process.cwd(), ...(args[0] === 'install' && { nitroManifest: fs.existsSync(path.join(process.cwd(), 'apps/mobile-nitro/package.json')) }) }));
     if (process.env.FORMAT_ADD_FILE && args[0] === 'fmt' && !args.includes('--check')) {
       const dest = path.join(process.cwd(), process.env.FORMAT_ADD_FILE);
       fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -270,7 +270,7 @@ function launcherFixture() {
         },
       );
     },
-    calls: (): Array<{ args: Array<string>; cwd: string }> =>
+    calls: (): Array<{ args: Array<string>; cwd: string; nitroManifest?: boolean }> =>
       NodeFS.readdirSync(records).map((file) =>
         JSON.parse(NodeFS.readFileSync(NodePath.join(records, file), "utf8")),
       ),
@@ -286,7 +286,7 @@ it("checks changed source paths through the Windows launcher", () => {
   const result = project.run();
   expect(result.status, result.stdout + result.stderr).toBe(0);
   const calls = project.calls();
-  expect(calls.find(({ args }) => args[0] === "exec")).toEqual({
+  expect(calls.find(({ args }) => args[0] === "exec" && args[1] === "effect-tsgo")).toEqual({
     args: [
       "exec",
       "effect-tsgo",
@@ -327,6 +327,23 @@ it.each(["exec"])("reports a failing %s step with its output", (step) => {
   expect(
     NodeFS.existsSync(NodePath.join(project.root, "node_modules/.cache/check-changed.json")),
   ).toBe(false);
+});
+
+it("resolves patches against every workspace package, the unchecked Nitro app included", () => {
+  using project = launcherFixture();
+  project.write("pnpm-workspace.yaml", "packages:\n  - apps/*\n  - packages/*\n");
+  project.write(
+    "apps/mobile-nitro/package.json",
+    JSON.stringify({ name: "@t3tools/mobile-nitro" }),
+  );
+  project.write(
+    "packages/example/package.json",
+    JSON.stringify({ name: "example", version: "1.0.1" }),
+  );
+  const result = project.run();
+  expect(result.status, result.stdout + result.stderr).toBe(0);
+  const install = project.calls().find(({ args }) => args[0] === "install");
+  expect(install?.nitroManifest, result.stdout + result.stderr).toBe(true);
 });
 
 it("extracts the first diagnostic line in compactStepOutput and handles non-diagnostic walls", () => {

@@ -320,12 +320,12 @@ const override = Effect.fn("checkChanged.override")(function* (
   return value;
 });
 
-// Tests that read a doc; a changed doc has no test beside it to select them.
 // The Nitro client stays installed, but the fork does not check it. It is also not a
 // workspace package here, so a file under it would have no owner and run everything.
 export const withoutUncheckedApps = (files: ReadonlyArray<string>) =>
   files.filter((file) => !file.startsWith("apps/mobile-nitro/"));
 
+// Tests that read a doc; a changed doc has no test beside it to select them.
 export const docReaderTests = (files: ReadonlyArray<string>) =>
   files.includes("docs/user/t3-connect-troubleshooting.md")
     ? ["apps/server/src/cloud/ConnectReachability.test.ts"]
@@ -591,7 +591,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       });
       yield* copy("package.json");
       yield* copy("pnpm-workspace.yaml");
-      for (const pkg of packages) yield* copy(`${pkg.dir}/package.json`);
+      // Every workspace package, Nitro included: patches for the packages it pulls in must find a user.
+      for (const pkg of readWorkspace()) yield* copy(`${pkg.dir}/package.json`);
       const modulesDir = "apps/mobile/modules";
       if (yield* fs.exists(inRoot(modulesDir))) {
         for (const entry of yield* fs.readDirectory(inRoot(modulesDir))) {
