@@ -557,6 +557,8 @@ it.each([
 });
 
 it("reopens setup on a running download without abandoning it", async () => {
+  // The recommended model must match the browser's language, whatever the test machine speaks.
+  using _languages = vi.spyOn(navigator, "languages", "get").mockReturnValue(["en-US"]);
   setup({ destination: "env-a" });
   mocks.modelState = "missing-model";
   mocks.statusModelId = "english";

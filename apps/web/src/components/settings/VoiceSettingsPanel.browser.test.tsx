@@ -503,6 +503,8 @@ it.each([{ tier: "cpu", legacy: false }] as const)(
       return fetch(input, init);
     });
     using notify = vi.spyOn(toastManager, "add").mockReturnValue("test");
+    // The recommended model must match the browser's language, whatever the test machine speaks.
+    using _languages = vi.spyOn(navigator, "languages", "get").mockReturnValue(["en-US"]);
     // Restored even when an assertion fails, unlike `withImplementation`.
     using _destination = vi.mocked(useVoiceTranscriptionDestination).mockImplementation(() => ({
       environmentId: target.environmentId,
