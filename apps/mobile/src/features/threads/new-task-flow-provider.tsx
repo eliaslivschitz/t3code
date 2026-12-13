@@ -613,8 +613,8 @@ export function NewTaskFlowProvider(
       return;
     }
     setComposerDraftText(selectedProjectDraftKey, value);
-    magicLiveFillRef.current ??= createMagicLiveFillController();
-    const controller = magicLiveFillRef.current;
+    const controller = magicLiveFillRef.current ?? createMagicLiveFillController();
+    magicLiveFillRef.current = controller;
     if (
       selectedEnvironmentId === null ||
       !selectedEnvironmentServerConfig?.settings.magicComposer.newThreadEnabled ||
