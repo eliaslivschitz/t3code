@@ -1224,6 +1224,10 @@ describe("AndroidUpdateMailbox", () => {
                   expect(
                     yield* sql`SELECT digest FROM android_release_reoffered WHERE digest=${apk.job.sha256}`,
                   ).toHaveLength(1);
+                  const [expiredIntent] = yield* sql<{
+                    reason: string;
+                  }>`SELECT reason FROM android_release_intent WHERE target='plus' AND winner=1`;
+                  expect(expiredIntent?.reason).toBe("notifications_disabled");
                   yield* sql`UPDATE android_update_mailbox_jobs SET state='notifications_disabled' WHERE job_id=${apk.job.jobId}`;
                   // Resume a confirmation offer already staged by the mailbox before the service restarted.
                   yield* sql`UPDATE android_release_reoffered SET revoked=1 WHERE prior_job=${apk.job.jobId}`;

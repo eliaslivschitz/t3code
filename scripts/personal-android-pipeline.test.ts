@@ -21,6 +21,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { expect, it } from "@effect/vitest";
+import { beforeAll, afterAll, vi } from "vitest";
+
+beforeAll(() => vi.stubEnv("T3_ANDROID_RELEASE_OBSERVATIONS", undefined));
+afterAll(() => vi.unstubAllEnvs());
 
 import {
   certificateFingerprint,
@@ -86,6 +90,7 @@ import {
   worktreePendingMessage,
   runLoggedCommand,
   readCommittedAndroidVersionFloor,
+  redactOwnerAlertText,
   releaseFailureDisposition,
   mergeReleaseObservations,
   syncReleaseObservations,
@@ -3597,4 +3602,15 @@ it("records a worktree-busy skip without an exit code", () => {
   expect(readAttemptOutcome(dir, SHA_1, 42, { attemptId: "attempt-a" })?.detail).toBe(message);
   expect(readBuildOutcome(dir, SHA_1, 42, { attemptId: "attempt-a" })).toBeUndefined();
   NodeFS.rmSync(dir, { recursive: true, force: true });
+});
+
+it("redacts absolute paths before truncating owner alerts", () => {
+  const text = redactOwnerAlertText(
+    String.raw`Failure C:\Users\elias\private\secrets.txt and D:\build\output.apk`,
+    String.raw`C:\Users\elias`,
+  );
+  expect(text).toContain("~/secrets.txt");
+  expect(text).toContain("output.apk");
+  expect(text).not.toContain("private");
+  expect(text).not.toContain("D:");
 });
