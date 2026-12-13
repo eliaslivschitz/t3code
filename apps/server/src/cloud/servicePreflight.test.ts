@@ -10,6 +10,7 @@ import {
   BUILD_MIGRATION_HEAD,
   databaseMigrationHead,
 } from "../persistence/databaseMigrationHead.ts";
+import { FORK_MIGRATION_NAMES } from "../persistence/forkMigrationLedger.ts";
 import { migrationManifest } from "../persistence/Migrations.ts";
 
 import { runServicePreflight } from "./servicePreflight.ts";
@@ -49,6 +50,33 @@ it.each([3, SERVICE_LAUNCHER_PROTOCOL])(
 );
 
 it.layer(NodeServices.layer)("service preflight database", (it) => {
+  it.effect("accepts a live database whose shared ledger still holds the fork's own rows", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const databasePath = path.join(
+        yield* fs.makeTempDirectoryScoped({ prefix: "t3-preflight-fork-" }),
+        "state.sqlite",
+      );
+      const db = new NodeSqlite.DatabaseSync(databasePath);
+      db.exec("CREATE TABLE effect_sql_migrations (migration_id INTEGER PRIMARY KEY, name TEXT)");
+      const insert = db.prepare("INSERT INTO effect_sql_migrations VALUES (?, ?)");
+      for (const [id, name] of migrationManifest.filter(
+        ([id]) => id < FORK_MIGRATION_NAMES[0][0],
+      )) {
+        insert.run(id, name);
+      }
+      for (const [id, name] of FORK_MIGRATION_NAMES) insert.run(id, name);
+      db.close();
+
+      // Startup moves these rows to the fork ledger before it checks the shared one.
+      expect(
+        runServicePreflight({ databasePath, launcherProtocol: SERVICE_LAUNCHER_PROTOCOL }).status,
+      ).toBe("ready");
+      expect(databaseMigrationHead(databasePath)).toBe(BUILD_MIGRATION_HEAD);
+    }),
+  );
+
   it.effect("blocks a database that a newer build migrated", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

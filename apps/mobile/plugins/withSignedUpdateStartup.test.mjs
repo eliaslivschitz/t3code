@@ -1,16 +1,16 @@
-import { execFileSync } from "node:child_process";
-import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import * as NodeChildProcess from "node:child_process";
+import * as NodeModule from "node:module";
+import * as NodePath from "node:path";
 import { expect, it } from "vite-plus/test";
 import withPlus from "./withT3PlusAndroidControl.cjs";
 import withLite from "./withLiteUpdates.cjs";
 
-const require = createRequire(import.meta.url);
-const template = execFileSync(
+const require = NodeModule.createRequire(import.meta.url);
+const template = NodeChildProcess.execFileSync(
   "tar",
   [
     "-xOf",
-    join(dirname(require.resolve("expo/package.json")), "template.tgz"),
+    NodePath.join(NodePath.dirname(require.resolve("expo/package.json")), "template.tgz"),
     "package/android/app/src/main/java/com/helloworld/MainApplication.kt",
   ],
   { encoding: "utf8" },
@@ -84,11 +84,11 @@ it("registers the Lite provider, package visibility, and native sources on prebu
   expect(manifest.queries.flatMap((entry) => entry.package)).toContainEqual({
     $: { "android:name": "com.t3tools.t3code" },
   });
-  const appGradle = execFileSync(
+  const appGradle = NodeChildProcess.execFileSync(
     "tar",
     [
       "-xOf",
-      join(dirname(require.resolve("expo/package.json")), "template.tgz"),
+      NodePath.join(NodePath.dirname(require.resolve("expo/package.json")), "template.tgz"),
       "package/android/app/build.gradle",
     ],
     { encoding: "utf8" },

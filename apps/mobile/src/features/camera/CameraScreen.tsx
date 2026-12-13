@@ -4,7 +4,15 @@ import { useKeepAwake } from "expo-keep-awake";
 import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
-import { PermissionsAndroid, Pressable, View, useWindowDimensions } from "react-native";
+import * as Linking from "expo-linking";
+import {
+  AppState,
+  PermissionsAndroid,
+  Pressable,
+  ToastAndroid,
+  View,
+  useWindowDimensions,
+} from "react-native";
 import Animated, { FadeIn, FadeOut, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -15,7 +23,6 @@ import {
   formatBytes,
   formatEv,
   formatMode,
-  formatSampleRate,
   formatTakeDuration,
   formatZoom,
   micLabel,
@@ -45,6 +52,13 @@ import { useTakeThumbnail } from "./takeThumbnails";
 
 // The last format survives closing the camera, so reopening it is one tap to record.
 let lastMode: CameraMode | undefined;
+// Opens and closes run in call order across screen instances; a late close must not land on a fresh open.
+let cameraQueue: Promise<unknown> = Promise.resolve();
+const enqueueCamera = <T,>(task: () => Promise<T>): Promise<T> => {
+  const next = cameraQueue.then(task);
+  cameraQueue = next.catch(() => undefined);
+  return next;
+};
 let lastLensId: string | undefined;
 
 const NOTICE_ENTERING = FadeIn.duration(160).reduceMotion(ReduceMotion.System);
@@ -89,7 +103,9 @@ export function CameraScreen() {
   const [lastTake, setLastTake] = useState<LocalCameraTake | null>(null);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
-  const opening = useRef(Promise.resolve());
+  const permissionDenied = useStableCallback(() =>
+    setError(gt`Allow camera and microphone access to record.`),
+  );
   const thumbnail = useTakeThumbnail(lastTake?.takeId, lastTake?.state !== "recording");
 
   const lens = lenses.find((candidate) => candidate.id === lensId) ?? lenses[0];
@@ -111,7 +127,7 @@ export function CameraScreen() {
     ];
     void (async () => {
       if (!(await requestPermissions())) {
-        setError(gt`Allow camera and microphone access to record.`);
+        permissionDenied();
         return;
       }
       const found = await camera.getCapabilities();
@@ -125,9 +141,9 @@ export function CameraScreen() {
     return () => {
       cancelled = true;
       for (const subscription of subscriptions) subscription.remove();
-      if (!camera.isRecording()) void camera.close();
+      if (!camera.isRecording()) void enqueueCamera(() => camera.close());
     };
-  }, [gt]);
+  }, [permissionDenied]);
 
   // Coming back from the gallery may have deleted the take the gallery button shows.
   useFocusEffect(
@@ -139,16 +155,26 @@ export function CameraScreen() {
     }),
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reopens the native camera when the chosen lens or format changes
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the native camera for the chosen lens and format, and again on return to the app since Android may have taken the camera away
   useEffect(() => {
     const camera = nativeCamera;
     if (!camera || !lens || !activeMode) return;
     lastLensId = lens.id;
     lastMode = activeMode;
-    opening.current = opening.current
-      .then(() => camera.open(lens.id, activeMode.width, activeMode.height, activeMode.fps))
+    const open = () =>
+      enqueueCamera(() =>
+        camera.open(lens.id, activeMode.width, activeMode.height, activeMode.fps),
+      );
+    const showError = (cause: unknown) =>
+      setError(cause instanceof Error ? cause.message : String(cause));
+    void open()
       .then(() => setError(null))
-      .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)));
+      .catch(showError);
+    // A return keeps the notice: it may say a take was cut while the app was away.
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") void open().catch(showError);
+    });
+    return () => subscription.remove();
   }, [lens, activeMode]);
 
   if (!nativeCamera || !CameraPreview) {
@@ -187,6 +213,22 @@ export function CameraScreen() {
         setBusy(false);
       });
   };
+  const pinToHomeScreen = async () => {
+    // "requested" hands over to the launcher's own confirmation.
+    const result = await camera
+      .pinToHomeScreen(Linking.createURL("camera"), gt`Camera`)
+      .catch((cause: unknown) => (cause instanceof Error ? cause.message : String(cause)));
+    if (result === "requested") return;
+    if (result === "pinned") {
+      ToastAndroid.show(gt`Camera is already on the home screen.`, ToastAndroid.SHORT);
+      return;
+    }
+    // Errors show on the camera's notice, which the sheet would cover.
+    setSheet("none");
+    setError(
+      result === "unsupported" ? gt`This launcher cannot add icons to the home screen.` : result,
+    );
+  };
 
   const otherFacing = lenses.find((candidate) => candidate.facing !== lens?.facing);
   const routedKind = status?.audioRoutedKind ?? null;
@@ -195,13 +237,7 @@ export function CameraScreen() {
     routedKind != null &&
     routedKind !== "unknown" &&
     status.audioRequestedKind !== routedKind;
-  const bluetoothVoice = routedKind === "bluetooth" || routedKind === "bluetooth-le";
-  const micTone =
-    audioMismatch || status?.audioSilenced
-      ? CAMERA_COLORS.record
-      : bluetoothVoice
-        ? CAMERA_COLORS.warn
-        : CAMERA_COLORS.ok;
+  const micTone = audioMismatch || status?.audioSilenced ? CAMERA_COLORS.record : CAMERA_COLORS.ok;
   const liveMicLabel = micLabel(routedKind, status?.audioRoutedName, gt);
   const zoom = status?.zoom ?? 1;
   const ev = status?.ev ?? 0;
@@ -216,12 +252,7 @@ export function CameraScreen() {
         }
       : status && status.thermal >= 3
         ? { tone: "warning", text: gt`The phone is hot. Recording may stop to cool down.` }
-        : bluetoothVoice && !recording
-          ? {
-              tone: "warning",
-              text: gt`Bluetooth mics record voice quality (${{ rate: formatSampleRate(status?.audioSampleRate) }}). The USB receiver records 48 kHz.`,
-            }
-          : null;
+        : null;
 
   const micPill = (
     <CameraPill
@@ -418,6 +449,7 @@ export function CameraScreen() {
       {sheet === "settings" && lens ? (
         <CameraSettingsSheet
           lens={lens}
+          onPinToHomeScreen={() => void pinToHomeScreen()}
           status={status}
           mode={activeMode}
           inputs={inputs}

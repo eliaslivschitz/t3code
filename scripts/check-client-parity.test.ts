@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 
 import {
   checkRuleA,
@@ -158,7 +158,9 @@ describe("check-client-parity", () => {
         contractFiles: [
           {
             file: "packages/contracts/src/environmentHttp.ts",
-            sourceLines: ['HttpApiEndpoint.post("geminiLiveToken", "/api/speech/gemini-live-token")'],
+            sourceLines: [
+              'HttpApiEndpoint.post("geminiLiveToken", "/api/speech/gemini-live-token")',
+            ],
             addedLineIndices: new Set([0]),
           },
           {
@@ -183,7 +185,9 @@ describe("check-client-parity", () => {
           contractFiles: [
             {
               file: "packages/contracts/src/environmentHttp.ts",
-              sourceLines: ['HttpApiEndpoint.post("geminiLiveToken", "/api/speech/gemini-live-token")'],
+              sourceLines: [
+                'HttpApiEndpoint.post("geminiLiveToken", "/api/speech/gemini-live-token")',
+              ],
               addedLineIndices: new Set([0]),
             },
           ],

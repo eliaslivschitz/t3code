@@ -1,5 +1,6 @@
 package com.t3tools.t3code.plus.control.doors
 
+import com.t3tools.updates.UpdatePeer
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -116,11 +117,17 @@ class InstallDoor(private val context: Context) {
         stagedApkFile(stagedFileName)?.delete()
     }
 
-    internal fun isStagedApkInstalled(packageName: String, versionCode: Long): Boolean {
-        if (packageName.isBlank() || versionCode <= 0L) return false
+    internal fun installedStagedVersion(packageName: String, versionCode: Long): Long? {
+        val pin = when (packageName) {
+            LitePairGate.PACKAGE -> LitePairGate.CERT_SHA256
+            UpdatePeer.PLUS -> UpdatePeer.PLUS_SIGNER
+            else -> return null
+        }
+        if (versionCode <= 0L) return null
         return runCatching {
-            installedInfo(context.packageManager, packageName).longVersionCode >= versionCode
-        }.getOrDefault(false)
+            val info = installedInfo(context.packageManager, packageName)
+            info.longVersionCode.takeIf { it >= versionCode && currentSigners(info) == setOf(pin) }
+        }.getOrNull()
     }
 
     internal fun repostStagedApkNotification(stagedFileName: String, lite: Boolean): Boolean {

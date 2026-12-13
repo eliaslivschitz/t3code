@@ -281,8 +281,11 @@ class TakeStore(private val context: Context) {
             error("The computer received a different file; it will be sent again from the start.")
           }
           else -> {
-            setUpload(json, "failed", offset, null, "HTTP $status")
-            error("Upload failed with HTTP $status")
+            val reason = reply?.optString("error")?.takeIf { it.isNotBlank() }
+              ?: body.trim().take(200).ifBlank { null }
+            val message = if (reason != null) "$reason (HTTP $status)" else "HTTP $status"
+            setUpload(json, "failed", offset, null, message)
+            error("Upload failed: $message")
           }
         }
       } catch (error: java.io.IOException) {

@@ -161,6 +161,11 @@ export function useAttachmentDocument(input: {
       ? (Option.getOrNull(AsyncResult.error(remote))?.message ??
         resolve(msg("The attachment is unavailable.")))
       : null;
+  const remoteError = AsyncResult.isFailure(remote)
+    ? Option.getOrNull(AsyncResult.error(remote))
+    : null;
+  const errorMissing =
+    !attachment && remoteError !== null && "missing" in remoteError && remoteError.missing === true;
   const share = async () => {
     if (!uri || sharing) return;
     setSharing(true);
@@ -194,6 +199,8 @@ export function useAttachmentDocument(input: {
     content,
     table,
     error: error ?? contentError,
+    /** The server has no such attachment, as opposed to a failure to reach or read it. */
+    errorMissing,
     needsText,
     rendered,
     setRendered,

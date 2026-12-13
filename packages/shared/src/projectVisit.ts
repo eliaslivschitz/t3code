@@ -1,4 +1,3 @@
-// @effect-diagnostics globalDate:off -- Visit stamps and relative labels use the viewer's wall clock. Tests pass a fixed instant.
 import { projectThreadLane, type ProjectThreadMark } from "./projectThreadLane.ts";
 
 const RELATIVE_UNITS = [

@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off - A run's elapsed time is read on demand by a voice socket, outside an Effect runtime.
+// oxlint-disable effecttsgo/global-date -- A run's elapsed time is read on demand by a voice socket, outside an Effect runtime.
 import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2Run,

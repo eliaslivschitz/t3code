@@ -95,6 +95,13 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
     replace: presentation === "sheet",
     context: selectedThread ?? undefined,
   });
+  // Its pull request screen opens over this sheet, so it waits for the sheet to close first.
+  const openPullRequestAfterClose = (url: string) =>
+    closeInspectorSheet
+      ? new Promise<boolean>((resolve) =>
+          closeInspectorSheet(() => void openPullRequest(url).then(resolve, () => resolve(false))),
+        )
+      : openPullRequest(url);
   // A tracked repository instead of the thread's own folder: thread-only rows stay off for it.
   const repository = gitRepositoryTargetFromRoute(props.route.params);
   const repositoryParams = gitRepositoryRouteParams(repository);
@@ -232,7 +239,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
       );
       return;
     }
-    if (!(await openPullRequest(prUrl))) {
+    if (!(await openPullRequestAfterClose(prUrl))) {
       Dialog.alert(
         gt`${select(
           { term },
@@ -319,7 +326,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
       return undefined;
     }
     if (item.dialogAction === "commit" && status.hasWorkingTreeChanges) {
-      const fileCount = status.workingTree?.files.length ?? 0;
+      const fileCount = status.workingTree?.fileCount ?? status.workingTree?.files.length ?? 0;
       return gt`${plural(
         { count: fileCount },
         {
@@ -416,6 +423,30 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
         <RefreshControl refreshing={isRefreshing} onRefresh={() => void handleRefresh()} />
       }
     >
+      {repository === undefined && linkedPrLines.length > 0 ? (
+        <ListSection
+          title={gt`${select(
+            { term: changeRequestTermKind(linkedPrActions.terminology) },
+            {
+              mr: "Linked merge requests",
+              cr: "Linked change requests",
+              other: "Linked pull requests",
+            },
+          )}`}
+        >
+          {linkedPrLines.map((line, index) => (
+            <LinkedPullRequestRow
+              key={linkedPullRequestKey(line)}
+              line={line}
+              separator={index < linkedPrLines.length - 1}
+              surfaceClassName="text-grouped-card"
+              openPullRequest={openPullRequestAfterClose}
+              actions={linkedPrActions}
+            />
+          ))}
+        </ListSection>
+      ) : null}
+
       {sheetMenuItems.length > 0 || behindCount > 0 ? (
         <ListSection>
           {sheetMenuItems.map(({ item, disabledReason }) => (
@@ -540,30 +571,6 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
               }}
             />
           ) : null}
-        </ListSection>
-      ) : null}
-
-      {repository === undefined && linkedPrLines.length > 0 ? (
-        <ListSection
-          title={gt`${select(
-            { term: changeRequestTermKind(linkedPrActions.terminology) },
-            {
-              mr: "Linked merge requests",
-              cr: "Linked change requests",
-              other: "Linked pull requests",
-            },
-          )}`}
-        >
-          {linkedPrLines.map((line, index) => (
-            <LinkedPullRequestRow
-              key={linkedPullRequestKey(line)}
-              line={line}
-              separator={index < linkedPrLines.length - 1}
-              surfaceClassName="text-grouped-card"
-              openPullRequest={openPullRequest}
-              actions={linkedPrActions}
-            />
-          ))}
         </ListSection>
       ) : null}
 

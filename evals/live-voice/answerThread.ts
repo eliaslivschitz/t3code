@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - Standalone eval helper around the server answer.
 import { ThreadId } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";

@@ -8,12 +8,11 @@ declare function registerProcessor(name: string, processor: typeof AudioWorkletP
 
 class PcmCaptureProcessor extends AudioWorkletProcessor {
   private readonly resampler = new PcmResampler(sampleRate);
+  // Hex live sets its own chunk size; others get 100 ms at 16 kHz so audio reaches the recognizer sooner.
   private readonly chunk: Float32Array;
-  private readonly unlimitedDuration: boolean;
   private length = 0;
   private recording = false;
   private flushed = false;
-  private samples = 0;
   private levelSamples = 0;
   private levelEnergy = 0;
   private level = 0;
@@ -23,7 +22,6 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
     readonly processorOptions?: {
       readonly meterOnly?: boolean;
       readonly chunkSamples?: number;
-      readonly unlimitedDuration?: boolean;
     };
   }) {
     super();
@@ -31,9 +29,8 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
     this.chunk = new Float32Array(
       typeof requestedChunk === "number" && requestedChunk >= 320 && requestedChunk <= 16_000
         ? Math.floor(requestedChunk)
-        : 8_000,
+        : 1_600,
     );
-    this.unlimitedDuration = options?.processorOptions?.unlimitedDuration === true;
     this.meterOnly = options?.processorOptions?.meterOnly === true;
     this.port.onmessage = ({ data }) => {
       if (data === "start") this.recording = true;
@@ -56,14 +53,7 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
 
   private append(pcm: Float32Array) {
     for (const sample of pcm) {
-      if (!this.unlimitedDuration && this.samples === 16_000 * 300) {
-        this.recording = false;
-        // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
-        this.port.postMessage("limit");
-        break;
-      }
       this.chunk[this.length++] = sample;
-      this.samples++;
       if (this.length === this.chunk.length) this.publish();
     }
   }
@@ -75,7 +65,7 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
     const mono = new Float32Array(channels[0].length);
     for (const channel of channels)
       for (let i = 0; i < mono.length; i++) mono[i]! += channel[i]! / channels.length;
-    // Metering must not wait for the half-second transcription chunks.
+    // Metering must not wait for the transcription chunks.
     for (const sample of mono) {
       this.levelEnergy += sample * sample;
       this.levelSamples++;

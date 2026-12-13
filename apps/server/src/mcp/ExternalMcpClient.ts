@@ -445,7 +445,7 @@ const connectHttp = Effect.fn("ExternalMcpClient.connectHttp")(function* (
       negotiatedProtocolVersion = initResult.protocolVersion;
     }
     yield* notifyInitialized;
-  }).pipe(Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : close())));
+  }).pipe(Effect.onError(() => close()));
 
   const listTools = Effect.fn("ExternalMcpClient.http.listTools")(function* () {
     const tools: ExternalMcpToolDescriptor[] = [];
@@ -545,7 +545,7 @@ const connectStdio = Effect.fn("ExternalMcpClient.connectStdio")(function* (
           message: `Could not start MCP stdio server '${transport.command}': ${cause.message}`,
         }),
     ),
-    Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : Scope.close(connScope, Exit.void))),
+    Effect.onError(() => Scope.close(connScope, Exit.void)),
   );
 
   let nextId = 1;
@@ -727,7 +727,7 @@ const connectStdio = Effect.fn("ExternalMcpClient.connectStdio")(function* (
       initTimeoutMs,
     );
     yield* writeLine({ jsonrpc: "2.0", method: "notifications/initialized" }).pipe(Effect.ignore);
-  }).pipe(Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : close())));
+  }).pipe(Effect.onError(() => close()));
 
   const listTools = Effect.fn("ExternalMcpClient.stdio.listTools")(function* () {
     const tools: ExternalMcpToolDescriptor[] = [];

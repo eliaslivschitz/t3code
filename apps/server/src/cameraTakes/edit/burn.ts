@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off -- ffmpeg burns the captions. Effect has no video API.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- ffmpeg burns the captions. Effect has no video API.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

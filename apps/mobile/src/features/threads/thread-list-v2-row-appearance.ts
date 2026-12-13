@@ -5,6 +5,8 @@ import { m, type MessageResolver } from "../../i18n/messages";
 import type { MobileThemeVariables } from "../../lib/mobileTheme";
 
 export const THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME = "px-3 py-1";
+export const THREAD_LIST_V2_FOLDER_ROW_CONTENT_CLASS_NAME = "ps-[45px] pe-5";
+export const THREAD_LIST_V2_SIDEBAR_FOLDER_ROW_CONTENT_CLASS_NAME = "ps-[38px] pe-3";
 export const THREAD_LIST_V2_ROW_DIVIDERS = true;
 export const THREAD_LIST_V2_SIDEBAR_ROW_STYLE = {
   borderRadius: 12,

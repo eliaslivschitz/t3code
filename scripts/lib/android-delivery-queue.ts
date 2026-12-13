@@ -4,6 +4,7 @@ import * as Duration from "effect/Duration";
 import * as Config from "effect/Config";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -49,6 +50,7 @@ export const DeliveryItem = Schema.Struct({
   clientId: Schema.optional(Schema.String),
   mailboxJobId: Schema.optional(Schema.String),
   queuedAt: Schema.NonEmptyString,
+  enqueueId: Schema.optional(Schema.NonEmptyString),
   mailboxQueuedAt: Schema.optional(Schema.NonEmptyString),
   deliveredAt: Schema.optional(Schema.NonEmptyString),
   installedAt: Schema.optional(Schema.NonEmptyString),
@@ -254,6 +256,33 @@ const writeQueueFile = Effect.fn("writeQueueFile")(function* (
     .pipe(Effect.tapError(() => fs.remove(tempPath).pipe(Effect.ignore)));
 });
 
+let enqueueSerial = 0;
+
+function nextEnqueueId(nowMs: number): string {
+  enqueueSerial += 1;
+  return `${process.pid}-${nowMs}-${enqueueSerial}`;
+}
+
+export function deliveryUpdateApplies(item: DeliveryItem, next: DeliveryItem): boolean {
+  return (
+    item.jobId === next.jobId &&
+    item.state === "queued" &&
+    item.artifactSha256 === next.artifactSha256 &&
+    item.enqueueId === next.enqueueId
+  );
+}
+
+export function reconcileQueuedUpdate(
+  item: DeliveryItem,
+  next: DeliveryItem | undefined,
+  unpersisted: ReadonlySet<string>,
+): DeliveryItem {
+  if (next === undefined || !unpersisted.has(item.jobId) || !deliveryUpdateApplies(item, next)) {
+    return item;
+  }
+  return next;
+}
+
 export const enqueueDeliveryItem = Effect.fn("enqueueDeliveryItem")(function* (
   stateDir: string,
   item: Omit<DeliveryItem, "state" | "attempts" | "queuedAt">,
@@ -272,12 +301,14 @@ export const enqueueDeliveryItem = Effect.fn("enqueueDeliveryItem")(function* (
       if (existing && existing.artifactSha256 === item.artifactSha256) {
         return { enqueued: false, item: existing };
       }
+      const nowMs = yield* Clock.currentTimeMillis;
       const now = DateTime.formatIso(yield* DateTime.now);
       const nextItem: DeliveryItem = {
         ...item,
         state: "queued",
         attempts: 0,
         queuedAt: now,
+        enqueueId: nextEnqueueId(nowMs),
       };
       const items = [...queue.items.filter((entry) => entry.jobId !== item.jobId), nextItem];
       yield* writeQueueFile(queuePath, { version: 1, items });
@@ -407,67 +438,99 @@ export const drainDeliveryQueue = Effect.fn("drainDeliveryQueue")(function* (opt
       const delivered: Array<string> = [];
       const queuedOnMailbox: Array<string> = [];
       const updates = new Map<string, DeliveryItem>();
-      for (const item of pending) {
-        // Two-step Lite APK delivery needs a live WebSocket for phonePath + installApk; leave queued while offline.
-        if (mailboxOnly && !isMailboxEligibleItem(item)) continue;
-        const outcome = yield* pushSingleItem(options.bridge, target.clientId, item).pipe(
-          Effect.map((result) => ({ ok: true as const, result })),
-          Effect.catch((error) =>
-            Effect.succeed({
-              ok: false as const,
-              error: error instanceof Error ? error.message : String(error),
-            }),
-          ),
+      const unpersisted = new Set<string>();
+      const persistQueuedItem = (next: DeliveryItem) =>
+        withFileLock(
+          lockPath,
+          Effect.gen(function* () {
+            const queue = yield* readQueueFile(queuePath);
+            const items = queue.items.map((item) =>
+              deliveryUpdateApplies(item, next) ? next : item,
+            );
+            yield* writeQueueFile(queuePath, { version: 1, items });
+          }),
         );
-        if (outcome.ok) {
-          const now = DateTime.formatIso(yield* DateTime.now);
-          if (mailboxOnly || outcome.result.status === "queued_on_mailbox") {
-            queuedOnMailbox.push(item.jobId);
-            const mailboxJobId =
-              outcome.result.status === "queued_on_mailbox"
-                ? outcome.result.mailboxJobId
-                : undefined;
-            updates.set(item.jobId, {
-              ...item,
-              state: "queued_on_mailbox",
-              attempts: item.attempts + 1,
-              clientId: target.clientId,
-              mailboxQueuedAt: now,
-              ...(mailboxJobId ? { mailboxJobId } : {}),
-              lastError: undefined,
-            });
-          } else {
-            delivered.push(item.jobId);
-            updates.set(item.jobId, {
-              ...item,
-              state: "delivered",
-              attempts: item.attempts + 1,
-              clientId: target.clientId,
-              deliveredAt: now,
-              lastError: undefined,
-            });
+      const reconcileUpdates = withFileLock(
+        lockPath,
+        Effect.gen(function* () {
+          if (unpersisted.size === 0) return;
+          const queue = yield* readQueueFile(queuePath);
+          const items = queue.items.map((item) =>
+            reconcileQueuedUpdate(item, updates.get(item.jobId), unpersisted),
+          );
+          yield* writeQueueFile(queuePath, { version: 1, items });
+        }),
+      );
+      const loopExit = yield* Effect.exit(
+        Effect.gen(function* () {
+          for (const item of pending) {
+            // Two-step Lite APK delivery needs a live WebSocket for phonePath + installApk; leave queued while offline.
+            if (mailboxOnly && !isMailboxEligibleItem(item)) continue;
+            const outcome = yield* pushSingleItem(options.bridge, target.clientId, item).pipe(
+              Effect.map((result) => ({ ok: true as const, result })),
+              Effect.catch((error) =>
+                Effect.succeed({
+                  ok: false as const,
+                  error: error instanceof Error ? error.message : String(error),
+                }),
+              ),
+            );
+            if (outcome.ok) {
+              const now = DateTime.formatIso(yield* DateTime.now);
+              if (mailboxOnly || outcome.result.status === "queued_on_mailbox") {
+                queuedOnMailbox.push(item.jobId);
+                const mailboxJobId =
+                  outcome.result.status === "queued_on_mailbox"
+                    ? outcome.result.mailboxJobId
+                    : undefined;
+                updates.set(item.jobId, {
+                  ...item,
+                  state: "queued_on_mailbox",
+                  attempts: item.attempts + 1,
+                  clientId: target.clientId,
+                  mailboxQueuedAt: now,
+                  ...(mailboxJobId ? { mailboxJobId } : {}),
+                  lastError: undefined,
+                });
+              } else {
+                delivered.push(item.jobId);
+                updates.set(item.jobId, {
+                  ...item,
+                  state: "delivered",
+                  attempts: item.attempts + 1,
+                  clientId: target.clientId,
+                  deliveredAt: now,
+                  lastError: undefined,
+                });
+              }
+            } else {
+              updates.set(item.jobId, {
+                ...item,
+                attempts: item.attempts + 1,
+                lastError: outcome.error,
+              });
+            }
+            const persisted = updates.get(item.jobId);
+            if (persisted !== undefined) {
+              const wrote = yield* persistQueuedItem(persisted).pipe(Effect.exit);
+              if (Exit.isFailure(wrote)) {
+                unpersisted.add(item.jobId);
+                return yield* Effect.failCause(wrote.cause);
+              }
+            }
           }
-        } else {
-          updates.set(item.jobId, {
-            ...item,
-            attempts: item.attempts + 1,
-            lastError: outcome.error,
-          });
-        }
+        }),
+      );
+      if (Exit.isFailure(loopExit)) {
+        yield* reconcileUpdates.pipe(Effect.ignore);
+        return yield* Effect.failCause(loopExit.cause);
       }
+      yield* reconcileUpdates;
 
       return yield* withFileLock(
         lockPath,
         Effect.gen(function* () {
-          const queue = yield* readQueueFile(queuePath);
-          const items = queue.items.map((item) => {
-            const next = updates.get(item.jobId);
-            if (!next || item.state !== "queued" || item.artifactSha256 !== next.artifactSha256) {
-              return item;
-            }
-            return next;
-          });
-          yield* writeQueueFile(queuePath, { version: 1, items });
+          const items = (yield* readQueueFile(queuePath)).items;
           const mergedDelivered = items
             .filter((item) => delivered.includes(item.jobId) && item.state === "delivered")
             .map((item) => item.jobId);
@@ -492,18 +555,20 @@ export const drainDeliveryQueue = Effect.fn("drainDeliveryQueue")(function* (opt
     { timeoutMs: 0 },
   ).pipe(
     Effect.catchTags({
-      VersionAllocationError: () =>
-        Effect.gen(function* () {
+      VersionAllocationError: (error) => {
+        if (!error.message.includes(drainLockPath)) return Effect.fail(error);
+        return Effect.gen(function* () {
           const queued = yield* readQueueFile(queuePath).pipe(
             Effect.map((queue) => queue.items.filter((item) => item.state === "queued").length),
-            Effect.orElseSucceed(() => 0),
+            Effect.orElseSucceed(() => 1),
           );
           return {
             deviceConnected: false,
             delivered: [] as Array<string>,
             remaining: queued,
           };
-        }),
+        });
+      },
     }),
   );
 });
@@ -520,62 +585,86 @@ export const confirmDeliveryState = Effect.fn("confirmDeliveryState")(function* 
   const receiptsPath = path.join(options.stateDir, "installed.json");
 
   return yield* withFileLock(
-    lockPath,
-    Effect.gen(function* () {
-      const queue = yield* readQueueFile(queuePath);
-      const index = queue.items.findIndex((entry) => entry.jobId === options.jobId);
-      if (index === -1) {
-        return yield* new DeliveryQueueError({
-          message: `Delivery job ${options.jobId} not found in ${queuePath}.`,
-        });
-      }
-      const target = queue.items[index]!;
-      if (options.state === "ota_activated" && target.kind !== "ota") {
-        return yield* new DeliveryQueueError({
-          message: `Job ${options.jobId} is an APK job; confirm with state "installed".`,
-        });
-      }
-      const now = DateTime.formatIso(yield* DateTime.now);
-      const updated: DeliveryItem = {
-        ...target,
-        state: options.state,
-        ...(options.state === "installed" ? { installedAt: now } : { otaActivatedAt: now }),
-      };
-      const items = [...queue.items];
-      items[index] = updated;
-      yield* writeQueueFile(queuePath, { version: 1, items });
+    path.join(options.stateDir, "run.lock"),
+    withFileLock(
+      lockPath,
+      Effect.gen(function* () {
+        const queue = yield* readQueueFile(queuePath);
+        const index = queue.items.findIndex((entry) => entry.jobId === options.jobId);
+        if (index === -1) {
+          return yield* new DeliveryQueueError({
+            message: `Delivery job ${options.jobId} not found in ${queuePath}.`,
+          });
+        }
+        const target = queue.items[index]!;
+        if (options.state === "ota_activated" && target.kind !== "ota") {
+          return yield* new DeliveryQueueError({
+            message: `Job ${options.jobId} is an APK job; confirm with state "installed".`,
+          });
+        }
+        const now = DateTime.formatIso(yield* DateTime.now);
+        const updated: DeliveryItem = {
+          ...target,
+          state: options.state,
+          ...(options.state === "installed" ? { installedAt: now } : { otaActivatedAt: now }),
+        };
+        const items = [...queue.items];
+        items[index] = updated;
+        yield* writeQueueFile(queuePath, { version: 1, items });
 
-      const existingReceipts: Record<string, unknown> = (yield* fs.exists(receiptsPath))
-        ? yield* decodeRecordJson(yield* fs.readFileString(receiptsPath)).pipe(
-            Effect.mapError(
-              (error) =>
-                new DeliveryQueueError({
-                  message: `Invalid receipts file ${receiptsPath}: ${error instanceof Error ? error.message : String(error)}`,
-                }),
-            ),
-          )
-        : {};
-      const nextReceipts = {
-        ...existingReceipts,
-        [updated.variant]: {
-          variant: updated.variant,
-          package: updated.package,
-          sourceSha: updated.sourceSha,
-          runtime: updated.runtimeVersion,
-          updateCertificate: updated.updateCertificate,
-          privateRouteVerified: true,
-          installed: true,
-        },
-      };
-      const encodedReceipts = yield* encodeJson(nextReceipts);
-      const stamp = yield* Clock.currentTimeMillis;
-      const tempReceipts = `${receiptsPath}.${process.pid}.${stamp}.tmp`;
-      yield* fs.writeFileString(tempReceipts, `${encodedReceipts}\n`);
-      yield* fs
-        .rename(tempReceipts, receiptsPath)
-        .pipe(Effect.tapError(() => fs.remove(tempReceipts).pipe(Effect.ignore)));
+        const existingReceipts: Record<string, unknown> = (yield* fs.exists(receiptsPath))
+          ? yield* decodeRecordJson(yield* fs.readFileString(receiptsPath)).pipe(
+              Effect.mapError(
+                (error) =>
+                  new DeliveryQueueError({
+                    message: `Invalid receipts file ${receiptsPath}: ${error instanceof Error ? error.message : String(error)}`,
+                  }),
+              ),
+            )
+          : {};
+        const previous = existingReceipts[updated.variant];
+        const apkBaseline =
+          updated.kind === "ota" && typeof previous === "object" && previous !== null
+            ? previous
+            : {};
+        const nextReceipts = {
+          ...existingReceipts,
+          [updated.variant]: {
+            ...apkBaseline,
+            ...(updated.kind === "apk"
+              ? { artifactSha256: updated.artifactSha256, versionCode: updated.versionCode }
+              : {}),
+            variant: updated.variant,
+            package: updated.package,
+            sourceSha: updated.sourceSha,
+            runtime: updated.runtimeVersion,
+            updateCertificate: updated.updateCertificate,
+            privateRouteVerified: true,
+            installed: true,
+          },
+        };
+        const encodedReceipts = yield* encodeJson(nextReceipts);
+        const stamp = yield* Clock.currentTimeMillis;
+        const tempReceipts = `${receiptsPath}.${process.pid}.${stamp}.tmp`;
+        yield* fs.writeFileString(tempReceipts, `${encodedReceipts}\n`);
+        yield* fs
+          .rename(tempReceipts, receiptsPath)
+          .pipe(Effect.tapError(() => fs.remove(tempReceipts).pipe(Effect.ignore)));
 
-      return { item: updated, receiptsPath };
+        return { item: updated, receiptsPath };
+      }),
+    ),
+  ).pipe(
+    Effect.catchTags({
+      VersionAllocationError: (error) =>
+        Effect.fail(
+          new DeliveryQueueError({
+            message:
+              error.message.includes("run.lock") && error.message.includes("Timed out")
+                ? "A release build is running. Retry confirmation after it finishes."
+                : error.message,
+          }),
+        ),
     }),
   );
 });

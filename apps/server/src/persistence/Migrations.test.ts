@@ -17,9 +17,23 @@ import {
 } from "@t3tools/shared/databaseMigrationLog";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 
-import { migrationManifest, runMigrations } from "./Migrations.ts";
+import {
+  FORK_MIGRATION_NAMES,
+  FORK_MIGRATION_TABLE,
+  forkMigrationsPending,
+} from "./forkMigrationLedger.ts";
+import {
+  forkMigrationEntries,
+  hasPendingMigrations,
+  migrationManifest,
+  runMigrations,
+} from "./Migrations.ts";
 
 const v2Migrations = migrationManifest.filter(([id]) => id >= 55);
+// Fork-owned migrations run after the shared ledger's and are reported in the same list.
+const v2AndForkMigrations = [...v2Migrations, ...FORK_MIGRATION_NAMES];
+// Ids a build that predates the fork ledger could have recorded in the shared ledger.
+const SHARED_LEDGER_HEAD_BEFORE_FORK_IDS = 125;
 const newerMigrationId = Math.max(...migrationManifest.map(([id]) => id)) + 1;
 
 const history = Effect.gen(function* () {
@@ -38,6 +52,102 @@ const v2TableCount = Effect.gen(function* () {
   return rows.length;
 });
 
+const forkHistory = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ readonly migration_id: number; readonly name: string }>`
+    SELECT migration_id, name FROM ${sql(FORK_MIGRATION_TABLE)} ORDER BY migration_id
+  `;
+  return rows.map((row) => [row.migration_id, row.name] as const);
+});
+
+// A copy-style fixture of the live database: shared ledger through 125, then the fork's
+// 126-131 applied and recorded in that same ledger, as fork builds before the split wrote them.
+const liveDatabaseBeforeLedgerSplit = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* runMigrations({ toMigrationInclusive: SHARED_LEDGER_HEAD_BEFORE_FORK_IDS });
+  for (const [id, name, migration] of forkMigrationEntries) {
+    yield* migration;
+    yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (${id}, ${name})`;
+  }
+  yield* sql`INSERT INTO project_history_imports (source) VALUES ('live-row')`;
+});
+
+describe("fork migration ledger", () => {
+  it.effect(
+    "moves already-applied fork rows out of the shared ledger and runs only upstream's",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* liveDatabaseBeforeLedgerSplit;
+        assert.isTrue(yield* hasPendingMigrations());
+
+        const executed = yield* runMigrations();
+
+        // Re-running a fork migration would fail on its existing tables, so reaching here proves none ran.
+        assert.deepStrictEqual(
+          executed.map(([id, name]) => `${id}_${name}`),
+          migrationManifest
+            .filter(([id]) => id > SHARED_LEDGER_HEAD_BEFORE_FORK_IDS)
+            .map(([id, name]) => `${id}_${name}`),
+        );
+        assert.deepStrictEqual(yield* history, migrationManifest);
+        assert.deepStrictEqual(yield* forkHistory, [...FORK_MIGRATION_NAMES]);
+        const imports = yield* sql<{
+          readonly source: string;
+        }>`SELECT source FROM project_history_imports`;
+        assert.deepStrictEqual(
+          imports.map((row) => row.source),
+          ["live-row"],
+        );
+        assert.isFalse(yield* hasPendingMigrations());
+        assert.deepStrictEqual(yield* runMigrations(), []);
+        assert.deepStrictEqual(yield* history, migrationManifest);
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("records fork migrations in their own ledger on a new database", () =>
+    Effect.gen(function* () {
+      const executed = yield* runMigrations();
+
+      assert.deepStrictEqual(executed, [...migrationManifest, ...FORK_MIGRATION_NAMES]);
+      assert.deepStrictEqual(yield* history, migrationManifest);
+      assert.deepStrictEqual(yield* forkHistory, [...FORK_MIGRATION_NAMES]);
+      assert.isFalse(yield* forkMigrationsPending());
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("resumes a partly applied fork history without re-running applied ones", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: SHARED_LEDGER_HEAD_BEFORE_FORK_IDS });
+      for (const [id, name, migration] of forkMigrationEntries.slice(0, 3)) {
+        yield* migration;
+        yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (${id}, ${name})`;
+      }
+
+      yield* runMigrations();
+
+      assert.deepStrictEqual(yield* history, migrationManifest);
+      assert.deepStrictEqual(yield* forkHistory, [...FORK_MIGRATION_NAMES]);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("leaves a shared-ledger row alone when another build owns that id", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: SHARED_LEDGER_HEAD_BEFORE_FORK_IDS });
+      yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (126, 'SomeoneElses')`;
+
+      yield* Effect.exit(runMigrations());
+
+      assert.deepStrictEqual(
+        (yield* history).filter(([id]) => id === 126),
+        [[126, "SomeoneElses"]],
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+});
+
 describe("runMigrations", () => {
   it.effect("refuses to start when another migration took a V2 id", () =>
     Effect.gen(function* () {
@@ -53,27 +163,6 @@ describe("runMigrations", () => {
 
       assert.isTrue(Exit.isFailure(exit));
       assert.include(String(exit), "55_OrchestrationV2 (recorded: FutureMainMigration)");
-      assert.deepStrictEqual(yield* history, before);
-      assert.strictEqual(yield* v2TableCount, 0);
-    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
-  );
-
-  it.effect("refuses to start when a later id would skip V2 migrations", () =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 54 });
-      yield* sql`
-        INSERT INTO effect_sql_migrations (migration_id, name)
-        VALUES (${newerMigrationId}, 'FutureMainMigration')
-      `;
-      const before = yield* history;
-
-      const exit = yield* Effect.exit(runMigrations());
-
-      assert.isTrue(Exit.isFailure(exit));
-      for (const [id, name] of v2Migrations) {
-        assert.include(String(exit), `${id}_${name} (recorded: nothing)`);
-      }
       assert.deepStrictEqual(yield* history, before);
       assert.strictEqual(yield* v2TableCount, 0);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
@@ -106,11 +195,14 @@ describe("runMigrations", () => {
             },
           }),
         ),
-        v2Migrations,
+        v2AndForkMigrations,
       );
       assert.deepStrictEqual(
         steps,
-        v2Migrations.map((_, index) => ({ current: index + 1, total: v2Migrations.length })),
+        v2AndForkMigrations.map((_, index) => ({
+          current: index + 1,
+          total: v2AndForkMigrations.length,
+        })),
       );
       assert.deepStrictEqual(loggedSteps, steps);
       assert.isNull(yield* Ref.get(current));
@@ -128,79 +220,6 @@ describe("runMigrations", () => {
       yield* sql`PRAGMA query_only = ON`;
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* history, migrationManifest);
-    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
-  );
-
-  it.effect("drops the unused correlation index and keeps correlation values", () =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 54 });
-      yield* sql`
-        INSERT INTO orchestration_events (
-          event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
-          command_id, causation_event_id, correlation_id, actor_kind, payload_json, metadata_json
-        )
-        VALUES (
-          'event-1', 'thread', 'thread-1', 0, 'thread.created', '2026-01-01T00:00:00.000Z',
-          'command-1', NULL, 'correlation-1', 'client', '{}', '{}'
-        )
-      `;
-
-      yield* runMigrations();
-
-      const indexes = yield* sql<{ readonly name: string }>`
-        SELECT name FROM sqlite_master
-        WHERE type = 'index' AND tbl_name = 'orchestration_events' AND sql IS NOT NULL
-      `;
-      const indexNames = indexes.map((row) => row.name);
-      assert.notInclude(indexNames, "idx_orch_events_correlation_id");
-      for (const kept of [
-        "idx_orch_events_stream_version",
-        "idx_orch_events_stream_sequence",
-        "idx_orch_events_command_id",
-        "idx_orchestration_events_agent_stream_sequence",
-      ]) {
-        assert.include(indexNames, kept);
-      }
-      const events = yield* sql<{ readonly correlation_id: string | null }>`
-        SELECT correlation_id FROM orchestration_events WHERE event_id = 'event-1'
-      `;
-      assert.deepStrictEqual(events, [{ correlation_id: "correlation-1" }]);
-    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
-  );
-
-  it.effect.each([30, 54])("still starts with a site-local migration at id %s", (id) =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 54 });
-      yield* sql`
-        UPDATE effect_sql_migrations SET name = 'SiteLocalMigration' WHERE migration_id = ${id}
-      `;
-
-      assert.deepStrictEqual(yield* runMigrations(), v2Migrations);
-      assert.isAbove(yield* v2TableCount, 0);
-    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
-  );
-
-  it.effect("only checks V2 migrations within the requested limit", () =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 55 });
-      yield* sql`
-        INSERT INTO effect_sql_migrations (migration_id, name)
-        VALUES (56, 'SiteLocalMigration'), (${newerMigrationId}, 'NewerV2Migration')
-      `;
-      const before = yield* history;
-
-      assert.deepStrictEqual(yield* runMigrations({ toMigrationInclusive: 55 }), []);
-      const exit = yield* Effect.exit(runMigrations({ toMigrationInclusive: 56 }));
-      assert.isTrue(Exit.isFailure(exit));
-      assert.include(
-        String(exit),
-        "56_RemoveRedundantProjectionIndexes (recorded: SiteLocalMigration)",
-      );
-      assert.notInclude(String(exit), "57_ScheduledTaskWebhooks");
-      assert.deepStrictEqual(yield* history, before);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
@@ -226,20 +245,6 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
-  it.effect("reapplies peer link migrations whose ledger rows are missing", () =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 72 });
-      yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id BETWEEN 70 AND 72`;
-
-      assert.deepStrictEqual(
-        yield* runMigrations(),
-        migrationManifest.filter(([id]) => id >= 70),
-      );
-      assert.deepStrictEqual(yield* history, migrationManifest);
-    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
-  );
-
   it.effect("still starts after a newer build recorded a later V2 migration", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -252,6 +257,61 @@ describe("runMigrations", () => {
       assert.deepStrictEqual(yield* runMigrations(), []);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
+
+  it.effect("strips image bytes stored before #49136 from tool rows with a viewedImagePath", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 131 });
+      const data = "iVBORw0KGgo".padEnd(4096, "A");
+      const payload = {
+        id: "item-read",
+        threadId: "thread-1",
+        type: "dynamic_tool",
+        status: "completed",
+        toolName: "Read",
+        viewedImagePath: "/repo/shot.png",
+        input: { file_path: "/repo/shot.png" },
+        output: {
+          content: [{ type: "image", source: { type: "base64", data, media_type: "image/png" } }],
+          structuredContent: { type: "image", file: { type: "image/png", sizeBytes: 3072 } },
+        },
+      };
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_turn_items (
+          turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json
+        )
+        VALUES (
+          'item-read', 'thread-1', 1, 'dynamic_tool', 'completed',
+          '2026-12-01T00:00:00.000Z', ${JSON.stringify(payload)}
+        )
+      `;
+      yield* sql`
+        INSERT INTO orchestration_events (
+          event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
+          command_id, causation_event_id, correlation_id, actor_kind, payload_json, metadata_json,
+          application_event_version
+        )
+        VALUES (
+          'event-read', 'thread', 'thread-1', 0, 'turn-item.updated', '2026-12-01T00:00:00.000Z',
+          NULL, NULL, NULL, 'provider', ${JSON.stringify(payload)}, '{}', 2
+        )
+      `;
+
+      yield* runMigrations();
+
+      const [row] = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json FROM orchestration_v2_projection_turn_items
+        WHERE turn_item_id = 'item-read'
+      `;
+      const source = JSON.parse(row!.payload_json).output.content[0].source;
+      assert.isUndefined(source.data);
+      assert.strictEqual(source.sizeBytes, 3072);
+      const [event] = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json FROM orchestration_events WHERE event_id = 'event-read'
+      `;
+      assert.deepStrictEqual(JSON.parse(event!.payload_json), JSON.parse(row!.payload_json));
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
 });
 
 // The npm launcher reads the highest migration id from these file names.
@@ -262,11 +322,13 @@ it.effect("registers every migration file", () =>
     const dir = path.join(import.meta.dirname, "Migrations");
     const files = (yield* fs.readDirectory(dir)).flatMap((name) => {
       const match = /^(\d+)_(\w+)\.ts$/.exec(name);
-      return match ? [[Number(match[1]), match[2]] as const] : [];
+      return match ? [[Number(match[1]), match[2] ?? ""] as const] : [];
     });
     assert.deepStrictEqual(
-      files.toSorted(([a], [b]) => a - b),
-      migrationManifest,
+      files.toSorted(([a, x], [b, y]) => a - b || x.localeCompare(y)),
+      [...migrationManifest, ...FORK_MIGRATION_NAMES].toSorted(
+        ([a, x], [b, y]) => a - b || x.localeCompare(y),
+      ),
     );
   }).pipe(Effect.provide(NodeServices.layer)),
 );

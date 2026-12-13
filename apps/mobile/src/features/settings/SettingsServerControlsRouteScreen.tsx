@@ -571,6 +571,21 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   </View>
                   <View className="border-t border-border-subtle">
                     <SettingsSwitchRow
+                      icon="bell.badge"
+                      label={gt`Nudge stalled threads`}
+                      subtitle={managedSubtitle(
+                        "nudgeStalledThreads",
+                        projectSelected
+                          ? gt`Environment-wide setting. Select All projects to change it.`
+                          : gt`Ask threads that stopped with work still owed to continue.`,
+                      )}
+                      value={uniform("nudgeStalledThreads")}
+                      disabled={disabledFor("nudgeStalledThreads")}
+                      onValueChange={(value) => write({ nudgeStalledThreads: value })}
+                    />
+                  </View>
+                  <View className="border-t border-border-subtle">
+                    <SettingsSwitchRow
                       icon="bolt.circle"
                       label={gt`Keep awake while agents work`}
                       subtitle={managedSubtitle(

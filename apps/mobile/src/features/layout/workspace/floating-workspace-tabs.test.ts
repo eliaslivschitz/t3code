@@ -39,3 +39,13 @@ it.each([
     expect(metrics.pill / count).toBeGreaterThanOrEqual(metrics.height - 0.001);
   },
 );
+
+it.each([
+  [240, 39.2],
+  [275, 46.2],
+  [380, 67.2],
+])("keeps the compose button the size of a dock cell in a %sdp sidebar", (width, height) => {
+  const metrics = floatingTabsMetrics(4, 1.25, 70, width);
+  expect(metrics.height).toBeCloseTo(Math.min(70, height));
+  expect(metrics.pill / 4).toBeGreaterThanOrEqual(metrics.height - 0.001);
+});

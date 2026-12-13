@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off - The cue clock follows the live socket, outside an Effect runtime.
+// oxlint-disable effecttsgo/global-timers -- The cue clock follows the live socket, outside an Effect runtime.
 import {
   GEMINI_LIVE_OUTPUT_SAMPLE_RATE,
   pcm16FrameFromBytes,

@@ -1,8 +1,8 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off - Streams artifact SHA-256 digests and random tokens.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Streams artifact SHA-256 digests and random tokens.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off - Manages immutable spool files in stateDir with atomic temp+rename.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Manages immutable spool files in stateDir with atomic temp+rename.
 import * as NodeFS from "node:fs";
-// @effect-diagnostics-next-line nodeBuiltinImport:off - Resolves and validates spool paths inside stateDir.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Resolves and validates spool paths inside stateDir.
 import * as NodePath from "node:path";
 import {
   AuthAccessWriteScope,
@@ -87,6 +87,13 @@ export interface MailboxAuthFailure {
 }
 
 export interface EnqueueAndroidUpdateInput {
+  readonly releaseOffer?: {
+    readonly jobId?: string;
+    readonly beforePublish?: (jobId: string) => Effect.Effect<void, PhoneBridgeError>;
+    readonly expectedSha256: string;
+    readonly clientId: string;
+    readonly connectProofKeyThumbprint: string;
+  };
   readonly clientId?: string | undefined;
   readonly enrollmentId?: string | undefined;
   readonly localPath: string;
@@ -145,6 +152,10 @@ export class AndroidUpdateMailbox extends Context.Service<
     readonly authenticateMailboxRequest: (
       request: HttpServerRequest.HttpServerRequest,
     ) => Effect.Effect<MailboxAuthenticatedPrincipal, MailboxAuthFailure>;
+    readonly checkReleaseDestination: (
+      clientId: string,
+      thumbprint: string,
+    ) => Effect.Effect<void, PhoneBridgeError>;
     readonly enqueueUpdate: (
       input: EnqueueAndroidUpdateInput,
     ) => Effect.Effect<
@@ -372,12 +383,38 @@ function isTerminalMailboxJobState(state: AndroidUpdateJobState): boolean {
   return !AndroidUpdateMailboxRepository.isNonTerminalMailboxJobState(state);
 }
 
+const checkReleasePublication = (offer: EnqueueAndroidUpdateInput["releaseOffer"], jobId: string) =>
+  offer?.beforePublish
+    ? offer.beforePublish(jobId).pipe(
+        Effect.timeoutOrElse({
+          duration: "1 second",
+          orElse: () =>
+            Effect.fail(
+              new PhoneBridgeError({
+                code: "bridge_error",
+                message: "Release publication check timed out",
+              }),
+            ),
+        }),
+      )
+    : Effect.void;
+
 const encodeUnknownJson = Schema.encodeOption(Schema.fromJsonString(Schema.Unknown));
 
 function encodeReceiptDetailJson(detail: Record<string, unknown> | undefined): string | null {
   if (detail === undefined) return null;
   const encoded = encodeUnknownJson(detail);
-  return Option.isSome(encoded) ? encoded.value.slice(0, 8_192) : null;
+  if (Option.isNone(encoded)) return null;
+  if (encoded.value.length <= 8192) return encoded.value;
+  const error = typeof detail.error === "string" ? detail.error.slice(0, 1000) : undefined;
+  const bounded = encodeUnknownJson({
+    error,
+    observedVersionCode:
+      typeof detail.observedVersionCode === "number" ? detail.observedVersionCode : undefined,
+    installedLocally:
+      typeof detail.installedLocally === "boolean" ? detail.installedLocally : undefined,
+  });
+  return Option.isSome(bounded) && bounded.value.length <= 8192 ? bounded.value : "{}";
 }
 
 const makeWithQuotas = Effect.fn("AndroidUpdateMailbox.makeWithQuotas")(function* (
@@ -823,7 +860,13 @@ const makeWithQuotas = Effect.fn("AndroidUpdateMailbox.makeWithQuotas")(function
     const maxAttempts = Math.min(Math.max(input.maxAttempts ?? DEFAULT_MAX_ATTEMPTS, 1), 20);
 
     // Stream-copy and hash outside writeLock so large APK copies never block mailbox reads or receipts.
-    const jobId = NodeCrypto.randomUUID();
+    const jobId = input.releaseOffer?.jobId ?? NodeCrypto.randomUUID();
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(jobId)) {
+      return yield* new PhoneBridgeError({
+        code: "bridge_error",
+        message: "Invalid release offer id.",
+      });
+    }
     const staged = yield* Effect.tryPromise({
       try: () => stageArtifactToTempSpool(resolvedPath, spoolDir, jobId, quotas.maxArtifactBytes),
       catch: (cause) =>
@@ -852,9 +895,15 @@ const makeWithQuotas = Effect.fn("AndroidUpdateMailbox.makeWithQuotas")(function
             enrollment = found.value;
           }
         } else if (input.clientId) {
-          const matches = yield* repo
+          const activeForClient = yield* repo
             .listActiveEnrollmentsByClientId(input.clientId, nowIso)
             .pipe(Effect.mapError(mapRepoError));
+          const matches = input.releaseOffer
+            ? activeForClient.filter(
+                (row) =>
+                  row.connectProofKeyThumbprint === input.releaseOffer?.connectProofKeyThumbprint,
+              )
+            : activeForClient;
           if (matches.length > 1) {
             safeUnlinkSync(staged.tmpPath);
             return yield* new PhoneBridgeError({
@@ -888,6 +937,54 @@ const makeWithQuotas = Effect.fn("AndroidUpdateMailbox.makeWithQuotas")(function
           });
         }
 
+        if (input.releaseOffer) {
+          const expected = input.releaseOffer;
+          if (
+            staged.sha256 !== expected.expectedSha256 ||
+            enrollment.clientId !== expected.clientId ||
+            enrollment.connectProofKeyThumbprint !== expected.connectProofKeyThumbprint
+          ) {
+            safeUnlinkSync(staged.tmpPath);
+            return yield* new PhoneBridgeError({
+              code: "bridge_error",
+              message: "Release artifact digest or enrolled device identity changed.",
+            });
+          }
+          if (
+            !ManagedLimits.allowsRemoteClients(managedPolicy) ||
+            (enrollment.ownerSubject === CLOUD_CONNECT_SUBJECT &&
+              !ManagedLimits.allowsConnect(managedPolicy))
+          ) {
+            safeUnlinkSync(staged.tmpPath);
+            return yield* new PhoneBridgeError({
+              code: "bridge_error",
+              message: "Managed policy disallows this device offer.",
+            });
+          }
+          if (Option.isNone(yield* broker.resolveReachableBaseUrl)) {
+            safeUnlinkSync(staged.tmpPath);
+            return yield* new PhoneBridgeError({
+              code: "bridge_error",
+              message: "No reachable base URL for mailbox delivery.",
+            });
+          }
+          const jobs = yield* repo.listAllNonTerminalJobs().pipe(Effect.mapError(mapRepoError));
+          if (
+            jobs.some(
+              (job) =>
+                job.enrollmentId === enrollment.enrollmentId &&
+                job.updateTarget === input.updateTarget &&
+                (job.artifactKind !== input.artifactKind || job.sha256 !== staged.sha256),
+            )
+          ) {
+            safeUnlinkSync(staged.tmpPath);
+            return yield* new PhoneBridgeError({
+              code: "bridge_error",
+              message: "Another mailbox job is active for this release target.",
+            });
+          }
+        }
+
         // Deduplicate on (enrollment, kind, target, sha256) before touching quotas.
         const existingSame = yield* repo
           .findMatchingPendingJob({
@@ -900,6 +997,7 @@ const makeWithQuotas = Effect.fn("AndroidUpdateMailbox.makeWithQuotas")(function
           .pipe(Effect.mapError(mapRepoError));
         if (Option.isSome(existingSame)) {
           safeUnlinkSync(staged.tmpPath);
+          yield* checkReleasePublication(input.releaseOffer, existingSame.value.jobId);
           return { job: toJobSummary(existingSame.value), deduplicated: true };
         }
 
@@ -963,6 +1061,9 @@ const makeWithQuotas = Effect.fn("AndroidUpdateMailbox.makeWithQuotas")(function
           revokedAt: null,
         };
 
+        yield* checkReleasePublication(input.releaseOffer, jobId).pipe(
+          Effect.onError(() => Effect.sync(() => safeUnlinkSync(staged.finalPath))),
+        );
         yield* repo.insertJob(jobRow).pipe(
           Effect.tapError(() => Effect.sync(() => safeUnlinkSync(staged.finalPath))),
           Effect.mapError(mapRepoError),
@@ -1049,7 +1150,20 @@ const makeWithQuotas = Effect.fn("AndroidUpdateMailbox.makeWithQuotas")(function
                 attemptCount: job.attemptCount,
               });
             }
-            if (isTerminalMailboxJobState(job.state) || job.revokedAt !== null) {
+            const installedAfterStaging =
+              job.state === "staged_notified" &&
+              job.artifactKind === "apk" &&
+              input.status === "imported" &&
+              input.detail?.installedLocally === true &&
+              input.detail.packageName ===
+                (job.updateTarget === "lite" ? "local.t3.lite" : "com.t3tools.t3code") &&
+              input.detail.observedVersionCode === input.detail.versionCode &&
+              Number.isSafeInteger(input.detail.versionCode) &&
+              Number(input.detail.versionCode) > 0;
+            if (
+              (isTerminalMailboxJobState(job.state) && !installedAfterStaging) ||
+              job.revokedAt !== null
+            ) {
               return Option.some({
                 ok: true as const,
                 idempotent: true,
@@ -1201,6 +1315,23 @@ const makeWithQuotas = Effect.fn("AndroidUpdateMailbox.makeWithQuotas")(function
     enrollDevice,
     revokeEnrollments,
     authenticateMailboxRequest,
+    checkReleaseDestination: Effect.fn("AndroidUpdateMailbox.checkReleaseDestination")(
+      function* (clientId, thumbprint) {
+        const active = yield* repo
+          .listActiveEnrollmentsByClientId(clientId, DateTime.formatIso(yield* DateTime.now))
+          .pipe(Effect.mapError(mapRepoError));
+        if (active.filter((row) => row.connectProofKeyThumbprint === thumbprint).length !== 1)
+          return yield* new PhoneBridgeError({
+            code: "device_not_found",
+            message: "Release enrollment is unavailable",
+          });
+        if (Option.isNone(yield* broker.resolveReachableBaseUrl))
+          return yield* new PhoneBridgeError({
+            code: "bridge_error",
+            message: "No reachable base URL for mailbox delivery.",
+          });
+      },
+    ),
     enqueueUpdate,
     listPendingJobsForPrincipal,
     resolveArtifactForPrincipal,

@@ -3,7 +3,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { AudioModule, RecordingPresets, type RecordingStatus } from "expo-audio";
 import { File } from "expo-file-system";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import { Platform } from "react-native";
 import { Effect } from "effect";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
@@ -226,11 +226,12 @@ export function useGlobalVoiceInput() {
     ? hexSnapshot.elapsedSeconds
     : batchSnapshot.elapsedSeconds;
   return {
+    ...batchSnapshot,
     state: activeState,
     ownerKey: activeOwnerKey,
     label: activeLabel,
     elapsedSeconds: activeElapsedSeconds,
-    focusedOwners: batchSnapshot.focusedOwners,
+    ownerFocused: activeOwnerKey !== null && batchSnapshot.focusedOwners.has(activeOwnerKey),
     isAvailable: isTranscriberAvailable || isHexLiveAvailable || getNativeShowcaseScene() !== null,
     isHexLiveAvailable,
     isHexLiveActive: hexActive,
@@ -245,12 +246,23 @@ export function useGlobalVoiceInput() {
         session.controller.stop();
       }
     },
-    cancel: () => {
+    cancel: useCallback(() => {
       if (hexLiveSession.isActive || hexSnapshot.state.phase === "error") {
         hexLiveSession.cancel();
-      } else {
-        session.controller.cancel();
+        return;
       }
-    },
+      if (
+        batchSnapshot.state.phase === "error" &&
+        session.getSnapshot().state !== batchSnapshot.state
+      )
+        return;
+      session.cancel(batchSnapshot.ownerKey);
+    }, [
+      batchSnapshot.ownerKey,
+      batchSnapshot.state,
+      hexLiveSession,
+      hexSnapshot.state.phase,
+      session,
+    ]),
   };
 }

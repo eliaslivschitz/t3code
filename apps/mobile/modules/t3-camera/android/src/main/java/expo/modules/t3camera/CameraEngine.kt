@@ -117,25 +117,59 @@ object CameraEngine {
   fun audioInputs(): List<AudioInput> =
     listAudioInputs(context.getSystemService(Context.AUDIO_SERVICE) as AudioManager)
 
-  private fun ensureRenderer(): GlRenderer =
-    renderer ?: GlRenderer { onFrameDrawn(it) }.also { renderer = it }
+  private class PreviewTarget(val surface: Surface, val width: Int, val height: Int, val rotation: Int)
 
-  fun attachPreview(surface: Surface?, width: Int, height: Int, displayRotation: Int) {
-    // A detaching view must not revive a renderer that close() already released.
-    val target = if (surface == null) renderer ?: return else ensureRenderer()
+  /**
+   * The view's surface outlives any one renderer: a close() from the screen being left can
+   * release the renderer after the next screen attached, and the new renderer must adopt it.
+   */
+  private var previewTarget: PreviewTarget? = null
+
+  @Synchronized
+  private fun ensureRenderer(): GlRenderer =
+    renderer ?: GlRenderer { onFrameDrawn(it) }.also { created ->
+      renderer = created
+      previewTarget?.let { target ->
+        created.displayRotationDegrees = target.rotation
+        // A surface that died before adoption is dropped; its view attaches again when recreated.
+        runCatching { created.setPreview(target.surface, target.width, target.height) }
+          .onFailure { previewTarget = null }
+      }
+    }
+
+  @Synchronized
+  fun attachPreview(surface: Surface, width: Int, height: Int, displayRotation: Int) {
+    previewTarget = PreviewTarget(surface, width, height, displayRotation)
+    val target = ensureRenderer()
     target.displayRotationDegrees = displayRotation
-    target.setPreview(surface, width, height)
+    // Runs on the main thread from a surface callback; a dying surface must not crash the app.
+    runCatching { target.setPreview(surface, width, height) }
+  }
+
+  /** Only the view that owns the current surface may clear it; a late detach of a previous view is ignored. */
+  @Synchronized
+  fun detachPreview(surface: Surface) {
+    if (previewTarget?.surface !== surface) return
+    previewTarget = null
+    renderer?.setPreview(null, 0, 0)
+  }
+
+  @Synchronized
+  private fun releaseRenderer() {
+    renderer?.release()
+    renderer = null
   }
 
   fun previewContentRect(): FloatArray = renderer?.previewContentRect() ?: floatArrayOf(0f, 0f, 1f, 1f)
 
   @SuppressLint("MissingPermission")
   suspend fun open(lensId: String, width: Int, height: Int, fps: Int) {
-    check(recording == null) { "Stop recording before changing the camera." }
     val target = capabilities().firstOrNull { it.id == lensId } ?: error("Unknown camera $lensId")
     val requestedMode = target.modes.firstOrNull { it.width == width && it.height == height && it.fps == fps }
       ?: target.modes.first()
-    if (device != null && lens?.id == lensId && mode == requestedMode) return
+    // A device without a session is a half-failed open and must be redone, not kept.
+    if (device != null && session != null && lens?.id == lensId && mode == requestedMode) return
+    check(recording == null) { "Stop recording before changing the camera." }
     closeCamera()
     lens = target
     mode = requestedMode
@@ -567,8 +601,7 @@ object CameraEngine {
     audio = null
     orientationListener?.disable()
     orientationListener = null
-    renderer?.release()
-    renderer = null
+    releaseRenderer()
   }
 
   private const val MIN_FREE_BYTES = 1_000_000_000L

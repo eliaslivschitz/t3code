@@ -21,10 +21,12 @@ import type * as NetAddress from "effect/net/NetAddress";
 
 const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(SpeechStreamEvent));
 
-function client(url: string) {
+function client(url: string, wire: { audioEncoding?: "pcm16"; partialText?: boolean } = {}) {
   const socket = new WebSocket(url);
   socket.addEventListener("open", () =>
-    socket.send(JSON.stringify({ type: "start", options: DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS })),
+    socket.send(
+      JSON.stringify({ type: "start", options: DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, ...wire }),
+    ),
   );
   const events: SpeechStreamEvent[] = [];
   let waiter: ReturnType<typeof Promise.withResolvers<SpeechStreamEvent>> | undefined;
@@ -51,6 +53,10 @@ function client(url: string) {
 const withServer = Effect.fn("test.speech.withServer")(function* (
   startStream: SpeechService["Service"]["startStream"],
   run: (url: string) => Promise<void>,
+  hexOptions: {
+    readonly hex?: Pick<HexService["Service"], "openLiveSession">;
+    readonly isHexActive?: Effect.Effect<boolean>;
+  } = {},
 ) {
   const routes = HttpRouter.add(
     "GET",
@@ -58,7 +64,13 @@ const withServer = Effect.fn("test.speech.withServer")(function* (
     Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest;
       const socket = yield* request.upgrade;
-      yield* runSpeechSocket(socket, { startStream }).pipe(Effect.scoped);
+      yield* runSpeechSocket(
+        socket,
+        { startStream },
+        hexOptions.hex,
+        undefined,
+        hexOptions.isHexActive,
+      ).pipe(Effect.scoped);
       return HttpServerResponse.empty();
     }),
   );
@@ -68,6 +80,34 @@ const withServer = Effect.fn("test.speech.withServer")(function* (
   const host = address._tag === "InetAddressV6" ? "[::1]" : "127.0.0.1";
   const url = `ws://${host}:${address.port}/ws/voice`;
   yield* Effect.promise(() => run(url));
+});
+
+it.live.each([
+  { client: "older", sent: {}, expected: { audioEncoding: "float32", partialText: true } },
+  {
+    client: "PCM16",
+    sent: { audioEncoding: "pcm16", partialText: false },
+    expected: { audioEncoding: "pcm16", partialText: false },
+  },
+] as const)("passes an $client client's audio choices to the stream", ({ sent, expected }) => {
+  const stream: SpeechStream = { feed: () => Effect.never, finish: Effect.never };
+  let wire: unknown;
+  return withServer(
+    (_options, choices) =>
+      Effect.sync(() => {
+        wire = choices;
+        return stream;
+      }),
+    async (url) => {
+      const connection = client(url, sent);
+      try {
+        expect(await connection.next()).toEqual({ type: "ready" });
+        expect(wire).toEqual(expected);
+      } finally {
+        connection.socket.close();
+      }
+    },
+  ).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest));
 });
 
 it.live("acknowledges binary audio and returns the finalized transcript over a real socket", () => {
@@ -312,3 +352,100 @@ it.live("negotiates hex-live PCM16 streaming and drains on finish over a real so
     });
   }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest));
 });
+
+it.effect("releases the stream when the engine never answers a frame", () =>
+  Effect.gen(function* () {
+    const released = yield* Deferred.make<void>();
+    let pulls = 0;
+    const socket = Socket.make({
+      reader: Effect.succeed({
+        pull: Effect.suspend((): Effect.Effect<readonly [string | Uint8Array]> => {
+          const pull = pulls++;
+          if (pull === 0)
+            return Effect.succeed([
+              JSON.stringify({ type: "start", options: DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS }),
+            ]);
+          if (pull === 1) return Effect.succeed([new Uint8Array(new Float32Array([0.25]).buffer)]);
+          return Effect.never;
+        }),
+        upgrade: () => Effect.void,
+      }),
+      writer: Effect.succeed({ write: () => Effect.void, writeAll: () => Effect.void }),
+    });
+    const stream: SpeechStream = { feed: () => Effect.never, finish: Effect.never };
+    yield* runSpeechSocket(socket, {
+      startStream: () =>
+        Effect.acquireRelease(Effect.succeed(stream), () => Deferred.succeed(released, undefined)),
+    }).pipe(Effect.scoped, Effect.forkChild);
+
+    yield* TestClock.adjust("1 minute");
+    expect(yield* Deferred.isDone(released)).toBe(false);
+    yield* TestClock.adjust("2 minutes");
+    expect(yield* Deferred.isDone(released)).toBe(true);
+  }),
+);
+
+const unusedHex: Pick<HexService["Service"], "openLiveSession"> = {
+  openLiveSession: () => Effect.die("unused"),
+};
+
+it.live.each([
+  { client: "float32", sent: {}, expected: { audioEncoding: "float32", partialText: true } },
+  {
+    client: "PCM16",
+    sent: { audioEncoding: "pcm16" },
+    expected: { audioEncoding: "pcm16", partialText: true },
+  },
+] as const)(
+  "gives the built-in engine the $client wire while Hex is installed but not selected",
+  ({ sent, expected }) => {
+    let wire: unknown;
+    return withServer(
+      (_options, choices) =>
+        Effect.sync(() => {
+          wire = choices;
+          return { feed: () => Effect.never, finish: Effect.never } satisfies SpeechStream;
+        }),
+      async (url) => {
+        const connection = client(url, sent);
+        try {
+          expect(await connection.next()).toEqual({ type: "ready" });
+          expect(wire).toEqual(expected);
+        } finally {
+          connection.socket.close();
+        }
+      },
+      { hex: unusedHex, isHexActive: Effect.succeed(false) },
+    ).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest));
+  },
+);
+
+it.live.each([
+  { client: "float32", sent: {} },
+  { client: "PCM16", sent: { audioEncoding: "pcm16" } },
+] as const)(
+  "sends a $client client to Hex live dictation when Hex is the selected engine",
+  ({ sent }) => {
+    let started = false;
+    return withServer(
+      () =>
+        Effect.sync(() => {
+          started = true;
+          return { feed: () => Effect.never, finish: Effect.never } satisfies SpeechStream;
+        }),
+      async (url) => {
+        const connection = client(url, sent);
+        try {
+          expect(await connection.next()).toMatchObject({
+            type: "error",
+            message: expect.stringContaining("Hex is selected"),
+          });
+          expect(started).toBe(false);
+        } finally {
+          connection.socket.close();
+        }
+      },
+      { hex: unusedHex, isHexActive: Effect.succeed(true) },
+    ).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest));
+  },
+);

@@ -135,6 +135,8 @@ class GlRenderer(private val onFrame: (timestampNs: Long) -> Unit) {
         return@runBlocking
       }
       current?.let { releaseTarget(it) }
+      // Cleared first so a failed createTarget cannot leave the released target behind.
+      preview = null
       preview = if (surface != null && surface.isValid) createTarget(surface, width, height) else null
     }
   }

@@ -1,12 +1,14 @@
 import * as Dialog from "../../components/ui/Dialog";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, type ProjectScript } from "@t3tools/contracts";
+import { parseThreadPageScripts } from "@t3tools/shared/threadPage";
 import {
   clampFileAttachmentUploadBytes,
   formatAttachmentSize,
 } from "@t3tools/client-runtime/state/attachments";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { msg, useGT, useMessages } from "gt-react-native";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 
 import { AppBar, type AppBarMenu } from "../../components/ui/AppBar";
@@ -21,6 +23,8 @@ import { useEnvironmentServerConfig } from "../../state/entities";
 import { useRefreshAssetUrl } from "../../state/assets";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { threadTerminalMenu } from "../threads/ThreadGitControls";
+import { useThreadTerminalControls } from "../threads/useThreadTerminalControls";
 import { isZipFile, ZipArchiveView } from "./ZipArchiveView";
 import { AttachmentDocumentBody, nativeViewerKind } from "./AttachmentDocumentBody";
 
@@ -33,6 +37,7 @@ export type AttachmentFileRouteParams = {
   readonly sizeBytes: string;
   readonly draftKey?: string;
   readonly htmlRender?: "1";
+  readonly threadPage?: "1";
 };
 
 type AttachmentFileScreenProps = StaticScreenProps<AttachmentFileRouteParams>;
@@ -41,6 +46,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
   const navigation = useNavigation();
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const { appearance, setCodeWordBreak } = useAppearancePreferences();
   const params = props.route.params;
   const environmentId = params.environmentId?.trim()
@@ -73,6 +79,34 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     if (navigation.canGoBack()) navigation.goBack();
   };
   const { uri, resource } = document;
+  const threadPage = params.threadPage === "1";
+  const [pageScripts, setPageScripts] = useState<{
+    readonly uri: string;
+    readonly scripts: ReadonlyArray<ProjectScript>;
+  } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the scripts the thread page declares from the server each time its address is minted
+  useEffect(() => {
+    if (!threadPage || !uri) return;
+    let cancelled = false;
+    void fetch(uri, { headers: { "Cache-Control": "no-cache" } })
+      .then((response) => (response.ok ? response.text() : ""))
+      .then(
+        (html) => {
+          if (!cancelled) setPageScripts({ uri, scripts: parseThreadPageScripts(html) });
+        },
+        () => {},
+      );
+    return () => {
+      cancelled = true;
+    };
+  }, [threadPage, uri]);
+  const terminalMenu = threadTerminalMenu(
+    useThreadTerminalControls({
+      enabled: threadPage,
+      threadScripts: pageScripts?.uri === uri ? pageScripts.scripts : [],
+    }),
+    messages,
+  );
   // A file only the native viewer can show opens it as soon as the file resolves.
   if (nativeViewer === "pending" && uri) {
     setNativeViewer("open");
@@ -216,11 +250,12 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
         })),
     ],
   };
-  const subtitle =
-    sizeBytes > 0
+  const subtitle = threadPage
+    ? gt`Thread page`
+    : sizeBytes > 0
       ? draftKey
-        ? gt`Draft attachment · ${{ size: formatAttachmentSize(sizeBytes, messages) }}`
-        : gt`Attachment · ${{ size: formatAttachmentSize(sizeBytes, messages) }}`
+        ? gt`Draft attachment · ${{ size: formatAttachmentSize(sizeBytes, messages, locale) }}`
+        : gt`Attachment · ${{ size: formatAttachmentSize(sizeBytes, messages, locale) }}`
       : draftKey
         ? gt`Draft attachment`
         : gt`Attachment`;
@@ -256,12 +291,18 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
 
   return (
     <View className="flex-1 bg-sheet">
-      <AppBar title={params.name} subtitle={subtitle} onBack={handleBack} menus={[fileMenu]} />
+      <AppBar
+        title={params.name}
+        subtitle={subtitle}
+        onBack={handleBack}
+        menus={terminalMenu && threadPage ? [terminalMenu, fileMenu] : [fileMenu]}
+      />
       <AttachmentDocumentBody
         document={document}
         name={params.name}
         environmentId={environmentId}
         htmlRender={params.htmlRender === "1"}
+        threadPage={threadPage}
         nativeViewer={nativeViewer}
         nativeError={nativeError}
         onOpenNative={() => {

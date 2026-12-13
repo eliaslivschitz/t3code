@@ -3,6 +3,7 @@ import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
+import { threadPageAttachmentId } from "@t3tools/shared/threadPage";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
@@ -227,7 +228,10 @@ export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")
     threadId: command.threadId,
     request: { type: "preview.cleanup" },
   });
-  const attachmentIds = Array.from(new Set(input.attachmentIds));
+  const threadPageId = threadPageAttachmentId(command.threadId);
+  const attachmentIds = Array.from(
+    new Set([...input.attachmentIds, ...(threadPageId === null ? [] : [threadPageId])]),
+  );
   if (attachmentIds.length > 0) {
     effects.push({
       id: `effect:${command.commandId}:attachment.cleanup`,

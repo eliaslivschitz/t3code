@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off globalFetchInEffect:off globalTimers:off globalDate:off globalRandom:off abortControllerInEffect:off - manages local embedded Hex child processes and loopback HTTP API.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, effecttsgo/global-date, effecttsgo/global-random, effecttsgo/abort-controller-in-effect -- manages local embedded Hex child processes and loopback HTTP API.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import {

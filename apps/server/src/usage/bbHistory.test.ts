@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The fixture exercises a real SQLite writer and its WAL file.
+// oxlint-disable effecttsgo/node-builtin-import -- The fixture exercises a real SQLite writer and its WAL file.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

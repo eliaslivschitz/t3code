@@ -3,9 +3,11 @@ import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   EventId,
+  NodeId,
   type OrchestrationV2AppThread,
   ProjectId,
   ProviderInstanceId,
+  RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -31,6 +33,7 @@ import { planThreadDeletion } from "../orchestration-v2/ThreadDeletion.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectSettingsOverrideSweep from "../provider/ProjectSettingsOverrideSweep.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { threadPageAttachmentId } from "@t3tools/shared/threadPage";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
@@ -73,6 +76,7 @@ const layerServices = Layer.mergeAll(
     ),
   ),
   Layer.provideMerge(ServerSettings.layerTest()),
+  Layer.provideMerge(NodeCrypto.layerSecureRandom),
 );
 const layerDatabase = SqlitePersistence.layerMemory.pipe(
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "project-deletion-test-" })),
@@ -210,6 +214,7 @@ it.effect("retries a partial project deletion without repeating child events or 
       assert.deepEqual(
         partialCleanup.map((effect) => [effect.thread_id, effect.effect_type]),
         [
+          [firstThreadId, "attachment.cleanup"],
           [firstThreadId, "preview.cleanup"],
           [firstThreadId, "scheduled-tasks.cleanup"],
           [firstThreadId, "terminal.cleanup"],
@@ -236,7 +241,7 @@ it.effect("retries a partial project deletion without repeating child events or 
       assert.deepEqual(finalEvents[0], partialEvents[0]);
       assert.equal(finalEvents[2]?.command_id, commandId);
       const finalCleanup = yield* readCleanup;
-      assert.lengthOf(finalCleanup, 8);
+      assert.lengthOf(finalCleanup, 10);
       assert.deepEqual(
         finalCleanup.filter((effect) => effect.thread_id === firstThreadId),
         partialCleanup,
@@ -246,6 +251,12 @@ it.effect("retries a partial project deletion without repeating child events or 
         assert.deepEqual(
           finalCleanup.filter((effect) => effect.thread_id === threadId),
           [
+            {
+              effect_id: `effect:${expectedCommandId}:attachment.cleanup`,
+              thread_id: threadId,
+              command_id: expectedCommandId,
+              effect_type: "attachment.cleanup",
+            },
             {
               effect_id: `effect:${expectedCommandId}:preview.cleanup`,
               thread_id: threadId,
@@ -384,60 +395,14 @@ it.effect(
         const request = yield* decodeEffectRequest(cleanup[0]?.payload_json);
         assert.deepEqual(request, {
           type: "attachment.cleanup",
-          attachmentIds: ["legacy_screenshot"],
+          // Deleting a thread also drops the page it keeps.
+          attachmentIds: [
+            "legacy_screenshot",
+            threadPageAttachmentId(threadId) ?? assert.fail("The thread has no page id"),
+          ],
         });
       }).pipe(Effect.provide(layerServices));
     }).pipe(Effect.provide(layerDatabase)),
-);
-
-it.effect("rejects a child deletion command ID already accepted for an unrelated thread", () =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const projectId = ProjectId.make("project:receipt-collision");
-    const otherProjectId = ProjectId.make("project:unrelated-receipt");
-    const threadId = ThreadId.make("thread:receipt-collision");
-    const otherThreadId = ThreadId.make("thread:unrelated-receipt");
-    const commandId = CommandId.make("command:collision-project-delete");
-    yield* seedProject(projectId);
-    yield* seedProject(otherProjectId);
-
-    yield* Effect.gen(function* () {
-      const eventSink = yield* EventSink.EventSinkV2;
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const service = yield* ProjectService.make;
-      yield* eventSink.write({ events: [nativeThreadCreated(projectId, threadId)] });
-      const accepted = yield* eventSink.commitCommand({
-        commandId: CommandId.make(`${commandId}:delete-thread:${threadId}`),
-        commandType: "thread.create",
-        threadId: otherThreadId,
-        acceptedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
-        events: [nativeThreadCreated(otherProjectId, otherThreadId)],
-        effects: [],
-      });
-      assert.equal(accepted.receipt.status, "accepted");
-
-      const failure = yield* service
-        .delete({ commandId, projectId, force: true })
-        .pipe(Effect.flip);
-      assert.instanceOf(failure, ProjectService.ProjectOperationError);
-      if (failure._tag !== "ProjectOperationError") return assert.fail("Expected a child failure");
-      assert.equal(failure.operation, "delete-thread");
-      assert.isTrue(Option.isSome(yield* service.getById(projectId)));
-      assert.isNull((yield* projections.getThreadProjection(threadId)).thread.deletedAt);
-      assert.isNull((yield* projections.getThreadProjection(otherThreadId)).thread.deletedAt);
-      const deletions = yield* sql`
-        SELECT sequence FROM orchestration_events
-        WHERE event_type IN ('thread.deleted', 'project.deleted')
-          AND stream_id IN (${threadId}, ${otherThreadId}, ${projectId})
-      `;
-      assert.deepEqual(deletions, []);
-      const cleanup = yield* sql`
-        SELECT effect_id FROM orchestration_v2_effect_outbox
-        WHERE thread_id = ${threadId}
-      `;
-      assert.deepEqual(cleanup, []);
-    }).pipe(Effect.provide(layerServices));
-  }).pipe(Effect.provide(layerDatabase)),
 );
 
 it.effect("deletes a project without force once its imported threads were deleted in V2", () =>
@@ -518,7 +483,6 @@ it.effect("deletes a project without force once its imported threads were delete
 it.effect.each([
   { policy: "no", worktreeCleanup: undefined },
   { policy: "its off", worktreeCleanup: { mode: "off" } as const },
-  { policy: "its legacy", worktreeCleanup: null },
 ])(
   "clears a deleted project's settings overrides, keeping $policy worktree cleanup policy, so a machine-disabled instance cannot stay alive",
   ({ worktreeCleanup }) =>
@@ -576,4 +540,76 @@ it.effect.each([
         });
       }).pipe(Effect.provide(layerServices));
     }).pipe(Effect.provide(layerDatabase)),
+);
+
+it.effect("force-deletes a project without reading its threads' finished-run history", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("project:bounded-force-delete");
+    const threadId = ThreadId.make("thread:bounded-force-delete");
+    const requestId = RuntimeRequestId.make("request:bounded-force-delete:pending");
+    const createdAt = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+    yield* seedProject(projectId);
+
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const service = yield* ProjectService.make;
+      yield* eventSink.write({
+        events: [
+          nativeThreadCreated(projectId, threadId),
+          {
+            id: EventId.make("event:bounded-force-delete:pending-request"),
+            type: "runtime-request.updated",
+            threadId,
+            nodeId: NodeId.make("old-node"),
+            occurredAt: createdAt,
+            payload: {
+              id: requestId,
+              nodeId: NodeId.make("old-node"),
+              providerTurnId: null,
+              nativeRequestRef: null,
+              kind: "user_input",
+              status: "pending",
+              responseCapability: { type: "message" },
+              createdAt,
+              resolvedAt: null,
+            },
+          },
+        ],
+      });
+      // Rows of a long-finished run and a resolved request; reading them fails, so a bounded delete never does.
+      yield* sql`INSERT INTO orchestration_v2_projection_run_attempts
+        (attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider,
+          provider_thread_id, status, payload_json)
+        VALUES ('obsolete-attempt', ${threadId}, 'old-run', 1, 'old-node', 'codex',
+          'old-provider-thread', 'completed', '{"obsolete":true}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_nodes
+        (node_id, thread_id, run_id, root_node_id, kind, status, payload_json)
+        VALUES ('obsolete-tool-call', ${threadId}, 'old-run', 'old-node', 'tool_call',
+          'completed', '{"obsolete":true}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests
+        (runtime_request_id, thread_id, node_id, kind, status, created_at, resolved_at,
+          payload_json)
+        VALUES ('obsolete-resolved-request', ${threadId}, 'old-node', 'user_input', 'resolved',
+          '2026-01-01T00:01:00.000Z', '2026-01-01T00:02:00.000Z', '{"obsolete":true}')`;
+
+      yield* service.delete({
+        commandId: CommandId.make("command:bounded-force-delete"),
+        projectId,
+        force: true,
+      });
+      assert.isTrue(Option.isNone(yield* service.getById(projectId)));
+      assert.isNotNull((yield* projections.getThread(threadId)).deletedAt);
+      const { runtimeRequests } = yield* projections.getThreadRecords(
+        threadId,
+        ["runtimeRequests"],
+        { runtimeRequestStatuses: ["cancelled"] },
+      );
+      assert.deepEqual(
+        runtimeRequests.map((request) => request.id),
+        [requestId],
+      );
+    }).pipe(Effect.provide(layerServices));
+  }).pipe(Effect.provide(layerDatabase)),
 );

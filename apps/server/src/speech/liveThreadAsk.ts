@@ -155,7 +155,10 @@ const make = Effect.gen(function* () {
   const readDialogue = Effect.fn("LiveThreadAsk.readDialogue")(function* (threadId: ThreadId) {
     const threads = yield* sql<{ readonly deleted_at: string | null }>`
       SELECT deleted_at FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
-    `.pipe(Effect.mapError(() => new LiveThreadAskError({ reason: "unavailable" })));
+    `.pipe(
+      Effect.tapError((cause) => Effect.logWarning("liveThreadAsk: replaced a failure", cause)),
+      Effect.mapError(() => new LiveThreadAskError({ reason: "unavailable" })),
+    );
     const thread = threads[0];
     if (thread === undefined || thread.deleted_at !== null) {
       return yield* new LiveThreadAskNotFoundError({ threadId });
@@ -163,7 +166,10 @@ const make = Effect.gen(function* () {
     const counted = yield* sql<{ readonly total: number }>`
       SELECT COUNT(*) AS total FROM orchestration_v2_projection_messages
       WHERE thread_id = ${threadId} AND role IN ('user', 'assistant')
-    `.pipe(Effect.mapError(() => new LiveThreadAskError({ reason: "unavailable" })));
+    `.pipe(
+      Effect.tapError((cause) => Effect.logWarning("liveThreadAsk: replaced a failure", cause)),
+      Effect.mapError(() => new LiveThreadAskError({ reason: "unavailable" })),
+    );
     const total = Number(counted[0]?.total ?? 0);
     const selectEnd = (direction: "ASC" | "DESC", limit: number) => {
       const order = sql.literal(direction);
@@ -182,7 +188,10 @@ const make = Effect.gen(function* () {
         WHERE thread_id = ${threadId} AND role IN ('user', 'assistant')
         ORDER BY created_at ${order}, message_id ${order}
         LIMIT ${limit}
-      `.pipe(Effect.mapError(() => new LiveThreadAskError({ reason: "unavailable" })));
+      `.pipe(
+        Effect.tapError((cause) => Effect.logWarning("liveThreadAsk: replaced a failure", cause)),
+        Effect.mapError(() => new LiveThreadAskError({ reason: "unavailable" })),
+      );
     };
     if (total === 0) return [];
     if (total <= MESSAGE_HEAD + MESSAGE_TAIL) {
@@ -212,15 +221,18 @@ const make = Effect.gen(function* () {
     const response = yield* http.execute(request).pipe(
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
       Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+      Effect.tapError((cause) => Effect.logWarning("liveThreadAsk: replaced a failure", cause)),
       Effect.mapError(() => new LiveThreadAskError({ reason: "model" })),
     );
     if (response.status < 200 || response.status >= 300) {
       return yield* new LiveThreadAskError({ reason: "model" });
     }
     const body = yield* response.json.pipe(
+      Effect.tapError((cause) => Effect.logWarning("liveThreadAsk: replaced a failure", cause)),
       Effect.mapError(() => new LiveThreadAskError({ reason: "model" })),
     );
     const reply = yield* decodeGeminiReply(body).pipe(
+      Effect.tapError((cause) => Effect.logWarning("liveThreadAsk: replaced a failure", cause)),
       Effect.mapError(() => new LiveThreadAskError({ reason: "model" })),
     );
     const text = (reply.candidates?.[0]?.content?.parts ?? [])
@@ -242,6 +254,7 @@ const make = Effect.gen(function* () {
     const lines = threadAskLines(rows);
     if (!question || lines.length === 0) return "The thread does not say.";
     const key = yield* Config.Redacted("GEMINI_API_KEY").pipe(
+      Effect.tapError((cause) => Effect.logWarning("liveThreadAsk: replaced a failure", cause)),
       Effect.mapError(() => new LiveThreadAskError({ reason: "unavailable" })),
     );
     const prompt = buildThreadQuestionPrompt(lines, question, input.language);

@@ -1,8 +1,9 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Lock owner tokens are random bytes, not an Effect service.
+// oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- build and release tooling is a plain Node script that runs outside an Effect service.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Lock owner tokens are random bytes, not an Effect service.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- A reused pid is recognized from its command start time.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A reused pid is recognized from its command start time.
 import * as NodeChildProcess from "node:child_process";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Exclusive lockfile creation uses Node fs/promises open("wx").
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Exclusive lockfile creation uses Node fs/promises open("wx").
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -16,8 +17,8 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 export const DEFAULT_VERSION_FLOORS = {
-  "com.t3tools.t3code": 41,
-  "local.t3.lite": 23,
+  "com.t3tools.t3code": 50,
+  "local.t3.lite": 32,
 } as const;
 
 export class VersionAllocationError extends Schema.TaggedError<VersionAllocationError>()(
@@ -68,12 +69,16 @@ export function lockStampPredatesBoot(acquiredAtIso: string | undefined): boolea
 }
 
 const PROCESS_START_TTL_MS = 2_000;
-const processStartCache = new Map<number, { readonly at: number; readonly value: number }>();
+const processStartCache = new Map<number, { readonly at: number; readonly value: number | null }>();
 
 function processStartMs(pid: number): number | null {
   const now = Date.now();
   const cached = processStartCache.get(pid);
   if (cached !== undefined && now - cached.at < PROCESS_START_TTL_MS) return cached.value;
+  if (!isProcessAlive(pid)) {
+    processStartCache.set(pid, { at: now, value: null });
+    return null;
+  }
   let start: number | null = null;
   if (HostProcess.Platform.defaultValue() === "win32") {
     try {
@@ -85,16 +90,21 @@ function processStartMs(pid: number): number | null {
           "-Command",
           `[DateTimeOffset](Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CreationDate.ToUniversalTime() | ForEach-Object { $_.ToUnixTimeMilliseconds() }`,
         ],
-        { encoding: "utf8", timeout: 8_000, windowsHide: true },
+        {
+          encoding: "utf8",
+          timeout: 8_000,
+          windowsHide: true,
+          // A CIM notice on stderr is not a failed lookup. A dead pid is handled above.
+          stdio: ["ignore", "pipe", "ignore"],
+        },
       );
-      const parsed = Number(output.trim());
+      const parsed = Number(String(output).trim());
       // Number("") is 0. A missing CreationDate must not count as a real start time.
       start = Number.isFinite(parsed) && parsed > 0 ? parsed : null;
     } catch {
       start = null;
     }
   }
-  if (start === null) return null;
   processStartCache.set(pid, { at: now, value: start });
   return start;
 }

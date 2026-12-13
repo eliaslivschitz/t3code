@@ -79,7 +79,9 @@ export function useMagicComposerGate(input: {
   } | null>(null);
   const liveFillControllerRef = useRef<MagicLiveFillController | null>(null);
   const getLiveFillController = () => {
-    liveFillControllerRef.current ??= createMagicLiveFillController();
+    if (liveFillControllerRef.current === null) {
+      liveFillControllerRef.current = createMagicLiveFillController();
+    }
     return liveFillControllerRef.current;
   };
 

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The offline archive reader uses read-only SQLite and host-specific project paths.
+// oxlint-disable effecttsgo/node-builtin-import -- The offline archive reader uses read-only SQLite and host-specific project paths.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalFetch:off globalDate:off - Shared Gemini Live socket for the live-voice evals.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, effecttsgo/global-fetch, effecttsgo/global-date -- Shared Gemini Live socket for the live-voice evals.
 import * as NodeTimersPromises from "node:timers/promises";
 import {
   buildGeminiLiveSetupMessage,

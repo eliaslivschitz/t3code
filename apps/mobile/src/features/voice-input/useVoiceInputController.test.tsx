@@ -13,8 +13,18 @@ const harness = vi.hoisted(() => ({
 }));
 
 vi.mock("@react-navigation/native", () => ({
+  createNavigationContainerRef: () => ({ getRootState: () => undefined, dispatch: () => {} }),
+  StackActions: { pop: () => ({}), push: () => ({}) },
+  useRoute: () => ({ key: "route-1", name: "Thread", params: undefined }),
   useFocusEffect: (callback: () => void | (() => void)) => useEffect(callback, [callback]),
 }));
+vi.mock("./voiceDestination", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    voicePrewarmConnectionAtom: Atom.make(() => null),
+    prewarmVoiceDestination: () => {},
+  };
+});
 vi.mock("./VoiceInputProvider", () => ({
   useGlobalVoiceInput: () => {
     const session = harness.session!;

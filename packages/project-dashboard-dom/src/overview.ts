@@ -95,7 +95,7 @@ export function messageDays(days: NonNullable<ProjectDashboard["days"]>, today: 
   const messages = new Map(days.map((day) => [day.day, day.messageCount]));
   return Array.from({ length: count }, (_, index) => {
     // Calendar arithmetic on the local date parts, so a clock change cannot skip or repeat a day.
-    // @effect-diagnostics-next-line globalDate:off -- Local date parts keep a day from being skipped when the clock changes.
+    // oxlint-disable-next-line effecttsgo/global-date -- Local date parts keep a day from being skipped when the clock changes.
     const date = new Date(
       today.getFullYear(),
       today.getMonth(),

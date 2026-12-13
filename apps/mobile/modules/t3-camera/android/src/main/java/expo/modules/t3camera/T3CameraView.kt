@@ -31,8 +31,7 @@ class T3CameraView(context: Context, appContext: AppContext) : ExpoView(context,
       }
 
       override fun surfaceDestroyed(holder: SurfaceHolder) {
-        surface = null
-        CameraEngine.attachPreview(null, 0, 0, displayRotation())
+        detach()
       }
     })
     addView(view, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -56,7 +55,13 @@ class T3CameraView(context: Context, appContext: AppContext) : ExpoView(context,
   }
 
   private fun attach() {
-    CameraEngine.attachPreview(surface, surfaceWidth, surfaceHeight, displayRotation())
+    val current = surface ?: return
+    CameraEngine.attachPreview(current, surfaceWidth, surfaceHeight, displayRotation())
+  }
+
+  private fun detach() {
+    surface?.let { CameraEngine.detachPreview(it) }
+    surface = null
   }
 
   override fun onConfigurationChanged(newConfig: android.content.res.Configuration?) {
@@ -84,7 +89,6 @@ class T3CameraView(context: Context, appContext: AppContext) : ExpoView(context,
 
   override fun onDetachedFromWindow() {
     super.onDetachedFromWindow()
-    if (surface != null) CameraEngine.attachPreview(null, 0, 0, displayRotation())
-    surface = null
+    detach()
   }
 }

@@ -1,5 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
+import { useState } from "react";
 import { View } from "react-native";
 
 import { EmptyState } from "../../components/ui/EmptyState";
@@ -30,6 +31,7 @@ export function AttachmentDocumentBody(props: {
     | "content"
     | "table"
     | "error"
+    | "errorMissing"
     | "needsText"
     | "retry"
     | "revision"
@@ -37,6 +39,7 @@ export function AttachmentDocumentBody(props: {
   readonly name: string;
   readonly environmentId: EnvironmentId | null;
   readonly htmlRender: boolean;
+  readonly threadPage?: boolean;
   readonly nativeViewer: "pending" | "open" | "unavailable" | null;
   readonly nativeError: string | null;
   readonly onOpenNative: () => void;
@@ -44,13 +47,27 @@ export function AttachmentDocumentBody(props: {
   const { document } = props;
   const gt = useGT();
   const headerInset = useContentTopInset();
-  if (document.error) {
+  // The address minted fine but the server then refused it; a new address clears this.
+  const [failedUri, setFailedUri] = useState<string | null>(null);
+  const loadFailed = props.htmlRender && failedUri !== null && failedUri === document.uri;
+  if (document.error || loadFailed) {
+    const noPageYet = props.threadPage && document.errorMissing && !loadFailed;
     return (
       <View className="flex-1 items-center justify-center bg-sheet px-6">
         <EmptyState
-          title={gt`File unavailable`}
-          detail={document.error}
-          actionLabel={gt`Try again`}
+          title={
+            noPageYet
+              ? gt`No thread page yet`
+              : props.threadPage
+                ? gt`Thread page unavailable`
+                : gt`File unavailable`
+          }
+          detail={
+            noPageYet
+              ? gt`Ask the agent to build this thread's page: status, decisions, links, files and commands in one place it keeps up to date.`
+              : (document.error ?? gt`The page could not be loaded.`)
+          }
+          actionLabel={noPageYet ? gt`Check again` : gt`Try again`}
           onAction={document.retry}
         />
       </View>
@@ -97,7 +114,13 @@ export function AttachmentDocumentBody(props: {
   }
   if (document.kind === "html") {
     return props.htmlRender ? (
-      <HtmlRenderWebView key={document.uri} uri={document.uri} title={props.name} nested={false} />
+      <HtmlRenderWebView
+        key={document.uri}
+        uri={document.uri}
+        title={props.name}
+        nested={false}
+        onLoadError={() => setFailedUri(document.uri)}
+      />
     ) : (
       <WorkspaceFileWebPreview uri={document.uri} />
     );

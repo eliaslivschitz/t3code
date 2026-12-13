@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - test reads temporary git fixture files.
+// oxlint-disable effecttsgo/node-builtin-import -- test reads temporary git fixture files.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

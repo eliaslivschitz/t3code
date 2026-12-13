@@ -4,7 +4,9 @@ import {
   NAVIGATION_TAB_ORDER,
   navigationCustomizationAvailable,
   moveNavigationTab,
+  navigationDockTabCount,
   overflowNavigationTabs,
+  effectiveHiddenNavigationTabs,
   enabledNavigationTabs,
   sharedSlotAbsentee,
   toggleNavigationTabVisibility,
@@ -124,5 +126,35 @@ describe("navigation tab order", () => {
     // Reset saves empty lists.
     expect(enabledNavigationTabs([], [])).toEqual(NAVIGATION_TAB_ORDER);
     expect(NAVIGATION_TAB_ORDER).toContain("beads");
+  });
+});
+
+it("counts the dock's cells as the visible tabs plus Settings", () => {
+  expect([0, 2, 3, 4, 9].map(navigationDockTabCount)).toEqual([1, 3, 4, 4, 4]);
+});
+
+describe("shared slot entries", () => {
+  it("keeps the other shared entry available when its remembered holder is hidden", () => {
+    const hidden = effectiveHiddenNavigationTabs(
+      ["usage", "pullRequests"],
+      "threads",
+      "pullRequests",
+    );
+    expect(visibleNavigationTabs(undefined, hidden)).toEqual(["threads", "issues", "apps"]);
+    const activeHidden = effectiveHiddenNavigationTabs(["issues"], "issues", "issues");
+    expect(visibleNavigationTabs(undefined, activeHidden)).toEqual([
+      "threads",
+      "pullRequests",
+      "usage",
+    ]);
+    expect(
+      visibleNavigationTabs(
+        undefined,
+        effectiveHiddenNavigationTabs(["issues", "pullRequests"], "threads", "issues"),
+      ),
+    ).toEqual(["threads", "usage", "apps"]);
+    expect(
+      visibleNavigationTabs(undefined, effectiveHiddenNavigationTabs([], "threads", "issues")),
+    ).toEqual(["threads", "issues", "usage"]);
   });
 });

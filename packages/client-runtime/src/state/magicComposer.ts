@@ -269,7 +269,7 @@ export function createMagicLiveFillController(options?: {
     cancel();
     if (shouldSkipMagicAssess(input.text, "new")) return;
     const currentSeq = seq;
-    // @effect-diagnostics-next-line globalTimers:off - Pause debounce runs in web and native clients, outside an Effect runtime.
+    // oxlint-disable-next-line effecttsgo/global-timers -- Pause debounce runs in web and native clients, outside an Effect runtime.
     timer = setTimeout(() => {
       timer = null;
       void input

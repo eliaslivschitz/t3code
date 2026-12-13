@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import * as NodeCrypto from "node:crypto";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 import { applyWhatsAppDocument } from "./whatsapp-document-update";
 
@@ -18,7 +18,7 @@ vi.mock("react-native", () => ({
 vi.mock("expo-crypto", () => ({
   CryptoDigestAlgorithm: { SHA256: "SHA-256" },
   digestStringAsync: async (_algorithm: string, text: string) =>
-    createHash("sha256").update(text).digest("hex"),
+    NodeCrypto.createHash("sha256").update(text).digest("hex"),
 }));
 vi.mock("expo-file-system", () => ({
   Paths: { document: "private-files" },
@@ -39,7 +39,7 @@ vi.mock("expo-file-system", () => ({
 }));
 
 const key = "a".repeat(32);
-const sha256 = createHash("sha256").update("<!doctype html>").digest("hex");
+const sha256 = NodeCrypto.createHash("sha256").update("<!doctype html>").digest("hex");
 function release(id: string, documentKey = key) {
   return {
     id,

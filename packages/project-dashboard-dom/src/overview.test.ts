@@ -127,7 +127,7 @@ describe("project overview", () => {
         { day: "2026-03-03", ...hours, messageCount: 2 },
         { day: "2026-03-04", ...hours, messageCount: 99 },
       ],
-      // @effect-diagnostics-next-line globalDate:off -- A fixed local instant keeps the nine-day window deterministic.
+      // oxlint-disable-next-line effecttsgo/global-date -- A fixed local instant keeps the nine-day window deterministic.
       new Date(2026, 2, 3, 23, 30),
     );
     expect(days.map((day) => day.day)).toEqual([

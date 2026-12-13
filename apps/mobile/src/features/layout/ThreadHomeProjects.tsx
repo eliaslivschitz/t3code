@@ -1,10 +1,15 @@
+import { useAtomValue } from "@effect/atom-react";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import { useNavigation } from "@react-navigation/native";
+import { projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import { useGT, useMessages } from "gt-react-native";
-import type { ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { useRef, useState, type ReactNode } from "react";
+import { Pressable, View, type TextInputInstance } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { SearchField } from "../../components/ui/SearchField";
 import { useProjects } from "../../state/entities";
+import { threadListEnvironmentsAtom } from "../../state/presentation";
 import { useWorkspaceState } from "../../state/workspace";
 import { homeListFilterEnvironments } from "../home/home-list-filter-menu";
 import { useHomeListOptions } from "../home/home-list-options";
@@ -13,39 +18,47 @@ import {
   resolveHomeProjectFilterScope,
   sortHomeProjectScopes,
 } from "../home/homeThreadList";
-import { Dashboard, ProjectPickerDirectory } from "../projects/ProjectDashboardScreen";
+import { Dashboard, ProjectDirectoryList } from "../projects/ProjectDashboardScreen";
 import { UsageLimitsStrip } from "../usage/UsageLimitsStrip";
 
 const NATURAL_DIRECTION = { writingDirection: "auto" } as const;
 
-/** Project list for the empty thread pane. Choosing one filters the thread list beside it. */
-
+/**
+ * The project directory for the empty thread pane, the same list the Projects route shows. Choosing
+ * a project filters the thread list beside it; one outside any filter group opens its own dashboard.
+ */
 export function ThreadHomeProjects(props: { readonly fallback: ReactNode }) {
   const gt = useGT();
   const m = useMessages();
+  const navigation = useNavigation();
   const projects = useProjects();
   const { environments, state } = useWorkspaceState();
+  const { machineByEnvironmentId } = useAtomValue(threadListEnvironmentsAtom);
   const environmentIds = new Set(
-    homeListFilterEnvironments(environments).map((environment) => environment.environmentId),
+    homeListFilterEnvironments(environments, machineByEnvironmentId).map(
+      (environment) => environment.environmentId,
+    ),
   );
-  const { options, setSelectedProjectKey } = useHomeListOptions(environmentIds);
-  const scopes = buildHomeProjectScopes(
-    {
-      projects,
-      environmentId: options.selectedEnvironmentId,
-      projectGroupingMode: options.projectGroupingMode,
-    },
-    m,
-  );
+  const { options, setSelectedEnvironmentId, setSelectedProjectKey } =
+    useHomeListOptions(environmentIds);
+  const [query, setQuery] = useState("");
+  const [picked, setPicked] = useState<{ environmentId: string; projectId: string } | null>(null);
+  const searchRef = useRef<TextInputInstance>(null);
+  const labels = projectDashboardLabels(m);
+  const scopeInput = { projects, projectGroupingMode: options.projectGroupingMode };
   const pickable = pickableProjectGroups(
     sortHomeProjectScopes({
-      scopes,
+      scopes: buildHomeProjectScopes({ ...scopeInput, environmentId: null }, m),
       threads: [],
       pendingTasks: [],
       projectSortOrder: options.projectSortOrder,
     }),
   );
-  const selected = resolveHomeProjectFilterScope(scopes, projects, options);
+  const selected = resolveHomeProjectFilterScope(
+    buildHomeProjectScopes({ ...scopeInput, environmentId: options.selectedEnvironmentId }, m),
+    projects,
+    options,
+  );
 
   if (pickable.length === 0) {
     if (
@@ -67,17 +80,47 @@ export function ThreadHomeProjects(props: { readonly fallback: ReactNode }) {
     selected === null ? undefined : pickable.find((scope) => scope.key === selected.key);
   const drilled = chosen ?? (pickable.length === 1 ? pickable[0] : undefined);
   const showBack = chosen !== undefined && pickable.length > 1;
-  const labelFor = (environmentId: string) =>
-    environments.find((environment) => environment.environmentId === environmentId)
-      ?.environmentLabel ?? environmentId;
+  const target =
+    drilled &&
+    (drilled.projects.find(
+      (project) =>
+        project.environmentId === picked?.environmentId && project.id === picked.projectId,
+    ) ??
+      drilled.representative);
+
+  const select = (project: (typeof projects)[number]) => {
+    const scope = pickable.find((candidate) =>
+      candidate.projectRefs.some(
+        (ref) => ref.environmentId === project.environmentId && ref.projectId === project.id,
+      ),
+    );
+    if (!scope) {
+      navigation.navigate("ProjectDashboard", {
+        environmentId: project.environmentId,
+        projectId: project.id,
+      });
+      return;
+    }
+    if (
+      options.selectedEnvironmentId !== null &&
+      !scope.projects.some((member) => member.environmentId === options.selectedEnvironmentId)
+    ) {
+      setSelectedEnvironmentId(null);
+    }
+    setPicked({ environmentId: project.environmentId, projectId: project.id });
+    setSelectedProjectKey(scope.key);
+  };
 
   return (
     <View className="flex-1 bg-screen">
       <UsageLimitsStrip />
-      {drilled && showBack ? (
+      {drilled && target && showBack ? (
         <Pressable
           accessibilityRole="button"
-          onPress={() => setSelectedProjectKey(null)}
+          onPress={() => {
+            setPicked(null);
+            setSelectedProjectKey(null);
+          }}
           className="flex-row items-center gap-2 px-4 py-3 active:opacity-70"
         >
           <Text className="text-sm text-foreground-muted">{gt`All projects`}</Text>
@@ -88,30 +131,34 @@ export function ThreadHomeProjects(props: { readonly fallback: ReactNode }) {
         </Pressable>
       ) : null}
       <View className="min-h-0 flex-1">
-        {drilled ? (
+        {drilled && target ? (
           <Dashboard
-            environmentId={drilled.representative.environmentId}
-            projectId={drilled.representative.id}
+            key={JSON.stringify([target.environmentId, target.id])}
+            environmentId={target.environmentId}
+            projectId={target.id}
             title={drilled.title}
             embedded
           />
         ) : (
-          <ProjectPickerDirectory
-            rows={pickable.map((scope) => ({
-              project: scope.representative,
-              title: scope.title,
-              environmentLabel: labelFor(scope.representative.environmentId),
-            }))}
-            disabled={false}
-            onSelect={(project) => {
-              const scope = pickable.find(
-                (candidate) =>
-                  candidate.representative.environmentId === project.environmentId &&
-                  candidate.representative.id === project.id,
-              );
-              if (scope) setSelectedProjectKey(scope.key);
-            }}
-          />
+          <>
+            <View className="flex-row px-4 pt-2">
+              <SearchField
+                autoFocus={false}
+                inputRef={searchRef}
+                value={query}
+                onChangeText={setQuery}
+                placeholder={labels.projectSearch}
+                accessibilityLabel={labels.projectSearch}
+                clearAccessibilityLabel={gt`Clear search`}
+              />
+            </View>
+            <ProjectDirectoryList
+              projects={projects}
+              query={query}
+              sort="recent"
+              onSelect={select}
+            />
+          </>
         )}
       </View>
     </View>

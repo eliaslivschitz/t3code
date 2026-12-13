@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off globalDate:off - imperative WebSocket callbacks own their pacing clock and response deadlines.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/global-date -- imperative WebSocket callbacks own their pacing clock and response deadlines.
 import { msg } from "gt-i18n";
 import { translatableError } from "../errors/translatable.ts";
 import {

@@ -144,13 +144,10 @@ export function HexVoiceSettings(props: { readonly prepared: PreparedConnection 
   const refreshStatus = useStableCallback(async (prepared: PreparedConnection, _key?: string) => {
     const epoch = ++probeEpoch.current;
     setLoading(true);
-    try {
-      const next = await runEnvironmentSpeech(getEnvironmentHexStatus(prepared));
-      if (epoch === probeEpoch.current) setHexStatus(next);
-    } catch {
-      if (epoch === probeEpoch.current) setHexStatus(null);
-    } finally {
-      if (epoch === probeEpoch.current) setLoading(false);
+    const next = await runEnvironmentSpeech(getEnvironmentHexStatus(prepared)).catch(() => null);
+    if (epoch === probeEpoch.current) {
+      setHexStatus(next);
+      setLoading(false);
     }
   });
 

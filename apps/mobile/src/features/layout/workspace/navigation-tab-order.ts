@@ -26,9 +26,23 @@ export function isSharedSlotTab(value: unknown): value is SharedSlotTab {
  * Pull requests and issues share one slot in the tab bar. The open one holds it, or else the one
  * opened last; this returns the other, which the bar leaves out.
  */
-export function sharedSlotAbsentee(selected: NavigationTab, last: unknown): SharedSlotTab {
-  const holder = isSharedSlotTab(selected) ? selected : last === "issues" ? last : "pullRequests";
+export function sharedSlotAbsentee(
+  selected: NavigationTab,
+  last: unknown,
+  hidden: readonly unknown[] = [],
+): SharedSlotTab {
+  let holder = isSharedSlotTab(selected) ? selected : last === "issues" ? last : "pullRequests";
+  if (hidden.includes(holder)) holder = holder === "issues" ? "pullRequests" : "issues";
   return holder === "issues" ? "pullRequests" : "issues";
+}
+
+export function effectiveHiddenNavigationTabs(
+  saved: readonly unknown[] | undefined,
+  selected: NavigationTab,
+  last: unknown,
+) {
+  const hidden = resolveHiddenNavigationTabs(saved);
+  return [...hidden, sharedSlotAbsentee(selected, last, hidden)];
 }
 
 export function navigationCustomizationAvailable(
@@ -86,6 +100,11 @@ export function toggleNavigationTabVisibility(
 export function enabledNavigationTabs(saved?: readonly unknown[], hidden?: readonly unknown[]) {
   const excluded = resolveHiddenNavigationTabs(hidden);
   return resolveNavigationTabOrder(saved).filter((tab) => !excluded.includes(tab));
+}
+
+/** The dock's cells: the visible tabs plus Settings. */
+export function navigationDockTabCount(enabledTabCount: number) {
+  return Math.min(enabledTabCount, NAVIGATION_DOCK_CAPACITY) + 1;
 }
 
 export function visibleNavigationTabs(

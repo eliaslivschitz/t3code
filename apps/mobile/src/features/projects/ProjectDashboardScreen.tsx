@@ -45,6 +45,7 @@ import {
   formatRelativeActivity,
   threadsSinceVisit,
 } from "@t3tools/shared/projectVisit";
+import type { ProjectDirectorySort } from "@t3tools/project-dashboard-dom";
 import { useGT, useLocale, useMessages } from "gt-react-native";
 import { useRef, useState, type ReactNode } from "react";
 import { ActionSheetIOS, Alert, Pressable, View, type TextInputInstance } from "react-native";
@@ -229,25 +230,30 @@ export function ProjectPickerDirectory({
   );
 }
 
-export function ProjectDirectoryScreen() {
+export function ProjectDirectoryList({
+  projects,
+  query,
+  sort,
+  onSelect,
+}: {
+  readonly projects: ReadonlyArray<EnvironmentProject>;
+  readonly query: string;
+  readonly sort: ProjectDirectorySort;
+  readonly onSelect: (project: EnvironmentProject) => void;
+}) {
   const gt = useGT();
   const m = useMessages();
   const locale = useLocale();
-  const navigation = useNavigation();
-  const projects = useProjects();
   const { environments, isReady } = useEnvironments();
   const shells = useQuietThreadShells();
   const now = useNowMinuteMs(useIsFocused());
-  const [searchOpen, setSearchOpen] = useState(false);
-  const inputRef = useRef<TextInputInstance>(null);
   const labels = projectDashboardLabels(m);
-  const { query, sort, menus, search } = useProjectDirectoryToolbar(labels);
   const counts = projectCountLabels(m);
   const activity = projectDirectoryActivity(shells);
   const relative = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
   const needle = query.trim().toLocaleLowerCase(locale);
-  const groups = new Map<EnvironmentId, (typeof projects)[number][]>();
-  const activityAt = (p: (typeof projects)[number]) =>
+  const groups = new Map<EnvironmentId, EnvironmentProject[]>();
+  const activityAt = (p: EnvironmentProject) =>
     activity.get(scopedProjectKey(scopeProjectRef(p.environmentId, p.id)))?.lastActiveAt ??
     p.createdAt;
   for (const project of projects) {
@@ -273,6 +279,75 @@ export function ProjectDirectoryScreen() {
         a.title.localeCompare(b.title, locale),
     );
   }
+  return (
+    <Content>
+      {projects.length === 0 ? (
+        <Notice>{isReady ? gt`No projects yet.` : gt`Loading…`}</Notice>
+      ) : null}
+      {projects.length > 0 && !groups.size && <Notice>{labels.noProjectsMatch}</Notice>}
+      {Array.from(groups, ([environmentId, members]) => (
+        <ListSection
+          key={environmentId}
+          title={
+            groups.size > 1
+              ? (environments.find((env) => env.environmentId === environmentId)?.label ??
+                environmentId)
+              : undefined
+          }
+        >
+          {members.map((project) => {
+            const signals = directorySignals(
+              project.createdAt,
+              activity.get(scopedProjectKey(scopeProjectRef(environmentId, project.id))),
+              now,
+              relative,
+            );
+            const threadCount = counts.threads(signals.count);
+            const waiting = signals.waiting > 0 ? counts.needsYou(signals.waiting) : null;
+            const active = signals.active > 0 ? counts.activeNow(signals.active) : null;
+            return (
+              <ProjectDirectoryRow
+                key={project.id}
+                project={project}
+                title={project.title}
+                description={signals.relative ?? undefined}
+                accessibilityLabel={[
+                  isolateText(project.title),
+                  signals.relative,
+                  threadCount,
+                  waiting,
+                  active,
+                ]
+                  .filter(Boolean)
+                  .join(", ")}
+                meta={
+                  <View className="flex-row flex-wrap gap-x-3 gap-y-1">
+                    <AppText textRole="caption" className="text-foreground-muted">
+                      {threadCount}
+                    </AppText>
+                    {waiting ? <AppText textRole="caption">{waiting}</AppText> : null}
+                    {active ? <AppText textRole="caption">{active}</AppText> : null}
+                  </View>
+                }
+                onPress={() => onSelect(project)}
+              />
+            );
+          })}
+        </ListSection>
+      ))}
+    </Content>
+  );
+}
+
+export function ProjectDirectoryScreen() {
+  const gt = useGT();
+  const m = useMessages();
+  const navigation = useNavigation();
+  const projects = useProjects();
+  const [searchOpen, setSearchOpen] = useState(false);
+  const inputRef = useRef<TextInputInstance>(null);
+  const labels = projectDashboardLabels(m);
+  const { query, sort, menus, search } = useProjectDirectoryToolbar(labels);
   return (
     <SettingsScreen
       title={gt`Projects`}
@@ -303,67 +378,17 @@ export function ProjectDirectoryScreen() {
           />
         </View>
       )}
-      <Content>
-        {projects.length === 0 ? (
-          <Notice>{isReady ? gt`No projects yet.` : gt`Loading…`}</Notice>
-        ) : null}
-        {projects.length > 0 && !groups.size && <Notice>{labels.noProjectsMatch}</Notice>}
-        {Array.from(groups, ([environmentId, members]) => (
-          <ListSection
-            key={environmentId}
-            title={
-              groups.size > 1
-                ? (environments.find((env) => env.environmentId === environmentId)?.label ??
-                  environmentId)
-                : undefined
-            }
-          >
-            {members.map((project) => {
-              const signals = directorySignals(
-                project.createdAt,
-                activity.get(scopedProjectKey(scopeProjectRef(environmentId, project.id))),
-                now,
-                relative,
-              );
-              const threadCount = counts.threads(signals.count);
-              const waiting = signals.waiting > 0 ? counts.needsYou(signals.waiting) : null;
-              const active = signals.active > 0 ? counts.activeNow(signals.active) : null;
-              return (
-                <ProjectDirectoryRow
-                  key={project.id}
-                  project={project}
-                  title={project.title}
-                  description={signals.relative ?? undefined}
-                  accessibilityLabel={[
-                    isolateText(project.title),
-                    signals.relative,
-                    threadCount,
-                    waiting,
-                    active,
-                  ]
-                    .filter(Boolean)
-                    .join(", ")}
-                  meta={
-                    <View className="flex-row flex-wrap gap-x-3 gap-y-1">
-                      <AppText textRole="caption" className="text-foreground-muted">
-                        {threadCount}
-                      </AppText>
-                      {waiting ? <AppText textRole="caption">{waiting}</AppText> : null}
-                      {active ? <AppText textRole="caption">{active}</AppText> : null}
-                    </View>
-                  }
-                  onPress={() =>
-                    navigation.navigate("ProjectDashboard", {
-                      environmentId,
-                      projectId: project.id,
-                    })
-                  }
-                />
-              );
-            })}
-          </ListSection>
-        ))}
-      </Content>
+      <ProjectDirectoryList
+        projects={projects}
+        query={query}
+        sort={sort}
+        onSelect={(project) =>
+          navigation.navigate("ProjectDashboard", {
+            environmentId: project.environmentId,
+            projectId: project.id,
+          })
+        }
+      />
     </SettingsScreen>
   );
 }

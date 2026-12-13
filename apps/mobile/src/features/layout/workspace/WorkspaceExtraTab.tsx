@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useNavigation } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { SettingsRow } from "../../settings/components/SettingsRow";
@@ -12,7 +13,10 @@ import { BeadsScreen } from "../../beads/BeadsScreen";
 
 import { WhatsAppScreen } from "../../whatsapp/WhatsAppScreen";
 
-export function WorkspaceExtraTab(props: { tab: WorkspacePageTab }) {
+export function WorkspaceExtraTab(props: {
+  readonly tab: WorkspacePageTab;
+  readonly headerTrailing?: ReactNode;
+}) {
   return (
     <>
       <NativeStackScreenOptions options={{ headerSearchBarOptions: undefined }} />
@@ -25,7 +29,7 @@ export function WorkspaceExtraTab(props: { tab: WorkspacePageTab }) {
       ) : props.tab === "beads" ? (
         <BeadsScreen workspace />
       ) : (
-        <UsageRouteScreen workspace />
+        <UsageRouteScreen workspace headerTrailing={props.headerTrailing} />
       )}
     </>
   );

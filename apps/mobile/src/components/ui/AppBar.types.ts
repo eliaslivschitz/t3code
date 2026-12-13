@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
-import type { ColorValue } from "react-native";
+import type { ReactNode, RefObject } from "react";
+import type { ColorValue, TextInputInstance } from "react-native";
 import type { AppSymbolName } from "./AppSymbol";
 
 export interface AppBarAction {
@@ -47,6 +47,8 @@ export interface AppBarMenu {
   readonly icon: AppSymbolName;
   readonly status?: string;
   readonly separateBackground?: boolean;
+  /** Android: a wider popup, for a menu whose rows are sentences. */
+  readonly wide?: boolean;
   readonly items: ReadonlyArray<AppBarMenuItem>;
 }
 
@@ -58,8 +60,11 @@ export interface AppBarConfirm {
 }
 
 export interface AppBarSearch {
+  readonly inputRef?: RefObject<TextInputInstance | null>;
   readonly value: string;
   readonly onChangeText: (value: string) => void;
+  readonly onSubmit?: () => void;
+  readonly onClear?: () => void;
   readonly placeholder: string;
   /** Defaults to the placeholder. */
   readonly accessibilityLabel?: string;
@@ -79,6 +84,8 @@ export interface AppBarProps {
   /** Android: replaces the title text, such as the brand title. iOS ignores it. */
   readonly titleContent?: ReactNode;
   readonly subtitle?: string | null;
+  /** Draws the subtitle in the accent color. */
+  readonly subtitleAccent?: boolean;
   readonly actions?: ReadonlyArray<AppBarAction>;
   /**
    * Pull-to-refresh is the gesture on both platforms. Android also lists this in the overflow
@@ -86,6 +93,11 @@ export interface AppBarProps {
    */
   readonly refresh?: Pick<AppBarAction, "accessibilityLabel" | "disabled" | "onPress">;
   readonly menus?: ReadonlyArray<AppBarMenu>;
+  /** Android workspace bar: a Projects button in the filter's trailing slot. iOS ignores it. */
+  readonly projects?: {
+    readonly accessibilityLabel: string;
+    readonly onPress: () => void;
+  };
   readonly search?: AppBarSearch;
   readonly onBack?: () => void;
   /** Back runs `onBack` and swipe-back is off, so a `usePreventRemove` guard sees it first. */
@@ -95,11 +107,6 @@ export interface AppBarProps {
    * beside the page; shown even when the page opened with nothing beneath it.
    */
   readonly onBackToList?: () => void;
-  /**
-   * iOS: a labelled compose button beside the sidebar button in split view. The Duo's column bar
-   * and Android's sidebar compose on their own, so they ignore it.
-   */
-  readonly onCompose?: () => void;
   /**
    * The bar of a sheet or modal: a close button leads the bar in place of Back and the sidebar
    * button, on both platforms.

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off - HexService unit tests with mocked child processes.
+// oxlint-disable effecttsgo/node-builtin-import -- HexService unit tests with mocked child processes.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeEvents from "node:events";
 import * as NodeStream from "node:stream";

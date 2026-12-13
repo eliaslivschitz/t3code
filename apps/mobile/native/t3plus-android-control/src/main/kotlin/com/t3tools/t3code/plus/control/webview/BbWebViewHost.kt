@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
+import android.view.MotionEvent
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
@@ -23,6 +24,7 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.t3tools.t3code.plus.control.AndroidBridge
 import com.t3tools.t3code.plus.control.BbLog
+import com.t3tools.t3code.plus.control.ControlConsent
 import com.t3tools.t3code.plus.control.EntryPages
 import com.t3tools.t3code.plus.control.LocalPages
 import com.t3tools.t3code.plus.control.NavigationPolicy
@@ -170,6 +172,10 @@ object BbWebViewHost {
         val externalLoader = LocalPages.externalAssetLoader()
 
         val initialProfile = profileProvider()
+        webView.setOnTouchListener { _, event ->
+            if (event.actionMasked == MotionEvent.ACTION_UP) ControlConsent.ownerTouched()
+            false
+        }
         synchronized(liveViews) { liveViews[webView] = profileProvider }
         applySettings(webView, initialProfile, transparent)
         applyTrust(

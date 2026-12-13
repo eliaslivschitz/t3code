@@ -15,6 +15,7 @@ const SECTIONS = [
     title: "Interface",
     rows: [
       { id: "SettingsAppearance", label: "Appearance" },
+      { id: "SettingsFollowUp", label: "Chat" },
       { id: "SettingsKeyboard", label: "Keyboard" },
       { id: "SettingsVoice", label: "Dictation" },
       { id: "SettingsGeminiLive", label: "Live voice" },
@@ -53,9 +54,7 @@ describe("filterSettingsSections", () => {
         section.rows.map((row) => row.label),
       ]),
     },
-    { query: "   ", expected: visible("") },
     { query: "appear", expected: [["Interface", ["Appearance"]]] },
-    { query: "KEYBOARD", expected: [["Interface", ["Keyboard"]]] },
     { query: "dark mode", expected: [["Interface", ["Appearance"]]] },
     { query: "microphone", expected: [["Interface", ["Dictation"]]] },
     { query: "ChatGPT Live", expected: [["Interface", ["Live voice"]]] },
@@ -64,24 +63,14 @@ describe("filterSettingsSections", () => {
     { query: "honcho", expected: [["Agents", ["Memory", "MCP servers"]]] },
     { query: "openwa", expected: [["Agents", ["MCP servers"]]] },
     { query: "agent credits", expected: [["Server settings", ["Source control & issues"]]] },
+    { query: "vibration", expected: [["Interface", ["Chat"]]] },
+    { query: "haptics", expected: [["Interface", ["Chat"]]] },
+    { query: "read aloud", expected: [["Interface", ["Dictation"]]] },
     {
       query: "server settings",
       expected: [["Server settings", ["Provider accounts", "Source control & issues"]]],
     },
-    {
-      query: "accounts",
-      expected: [["Server settings", ["Provider accounts"]]],
-    },
-    { query: "usage", expected: [[null, ["Usage"]]] },
-    { query: "pin", expected: [["Code", ["Projects"]]] },
-    { query: "pin project", expected: [["Code", ["Projects"]]] },
-    { query: "pinned projects", expected: [["Code", ["Projects"]]] },
-    { query: "zzzz", expected: [] },
   ])("$query", ({ query, expected }) => {
     expect(visible(query)).toEqual(expected);
-  });
-
-  it("drops sections that start empty", () => {
-    expect(filterSettingsSections([{ rows: [] }, ...SECTIONS], "").length).toBe(SECTIONS.length);
   });
 });

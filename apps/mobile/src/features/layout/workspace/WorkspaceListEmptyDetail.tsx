@@ -2,10 +2,12 @@ import { useGT } from "gt-react-native";
 import { Platform } from "react-native";
 
 import { AppBar } from "../../../components/ui/AppBar";
+import type { AppBarMenuItem } from "../../../components/ui/AppBar.types";
 import { Toolbar } from "../../../components/ui/Toolbar";
 import { NativeStackScreenOptions } from "../../../native/StackHeader";
 import { useWorkspacePaneState } from "../adaptive-workspace-context";
 import { WorkspaceEmptyDetail } from "../WorkspaceEmptyDetail";
+import { workspaceListFilterIcon } from "./WorkspaceListHeader.types";
 
 /**
  * The thread list's route in split view, where the list is the sidebar beside it: an empty
@@ -13,6 +15,11 @@ import { WorkspaceEmptyDetail } from "../WorkspaceEmptyDetail";
  */
 export function WorkspaceListEmptyDetail(props: {
   readonly hasConnections: boolean;
+  /** Android: the thread list's filter, shown at this header's end beside the projects it scopes. */
+  readonly filter?: {
+    readonly customized: boolean;
+    readonly items: ReadonlyArray<AppBarMenuItem>;
+  };
   readonly onAddConnection: () => void;
   readonly onStartNewTask: () => void;
 }) {
@@ -37,7 +44,21 @@ export function WorkspaceListEmptyDetail(props: {
           onPress={props.onStartNewTask}
         />
       </Toolbar>
-      <AppBar embedded title={gt({ context: "screen title, list of chat threads" })`Threads`} />
+      <AppBar
+        embedded
+        title={gt({ context: "screen title, list of chat threads" })`Threads`}
+        menus={
+          props.filter && props.hasConnections
+            ? [
+                {
+                  title: gt`Filter threads`,
+                  icon: workspaceListFilterIcon(props.filter.customized),
+                  items: props.filter.items,
+                },
+              ]
+            : undefined
+        }
+      />
       <WorkspaceEmptyDetail
         onAddConnection={
           Platform.OS === "android" && !props.hasConnections ? props.onAddConnection : undefined

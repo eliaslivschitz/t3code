@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- fork code outside an Effect service boundary.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -10,7 +10,9 @@ import { describe, expect, it } from "@effect/vitest";
 import { ProjectId, type CameraTakeCreateUploadUrlInput } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
 
 import * as AssetSigner from "../assets/AssetSigner.ts";
@@ -21,6 +23,52 @@ import * as CameraTakes from "./CameraTakes.ts";
 const mediaRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-camera-takes-"));
 
 const layerTest = CameraTakes.layer.pipe(
+  Layer.provideMerge(AssetSigner.layer),
+  Layer.provideMerge(ServerSecretStore.layer),
+  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-camera-takes-cfg-" })),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCryptoLayer.layer)),
+  Layer.provide(
+    Layer.succeed(HostProcess.Environment, { T3_CAMERA_MEDIA_DIR: mediaRoot } as NodeJS.ProcessEnv),
+  ),
+);
+
+// Antivirus and the search indexer hold a file for a moment after it closes, so the next open is EBUSY.
+const lockingFileSystem = Layer.effect(
+  FileSystem.FileSystem,
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    let locked = false;
+    return FileSystem.FileSystem.of({
+      ...fileSystem,
+      writeFile: (path, data, options) =>
+        Effect.suspend(() => {
+          if (!path.endsWith(".part")) return fileSystem.writeFile(path, data, options);
+          if (locked) {
+            locked = false;
+            return Effect.fail(
+              PlatformError.systemError({
+                _tag: "Busy",
+                module: "FileSystem",
+                method: "writeFile",
+                syscall: "open",
+                pathOrDescriptor: path,
+              }),
+            );
+          }
+          return fileSystem.writeFile(path, data, options).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                locked = true;
+              }),
+            ),
+          );
+        }),
+    });
+  }),
+);
+
+const lockingLayerTest = CameraTakes.layer.pipe(
+  Layer.provide(lockingFileSystem),
   Layer.provideMerge(AssetSigner.layer),
   Layer.provideMerge(ServerSecretStore.layer),
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-camera-takes-cfg-" })),
@@ -130,6 +178,25 @@ describe("CameraTakes", () => {
       );
       expect(tooBig).toMatchObject({ ok: false, status: 400 });
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.live("stores a chunk while Windows briefly locks the part file after each write", () =>
+    Effect.gen(function* () {
+      const cameraTakes = yield* CameraTakes.CameraTakes;
+      const minted = yield* cameraTakes.createUploadUrl(input({ takeId: "take-0006-abcd" }));
+      const claims = yield* cameraTakes.validateToken(tokenOf(minted.relativeUrl));
+      // An HTTP body arrives in many small pieces.
+      const first = yield* cameraTakes.appendChunk(
+        claims!,
+        0,
+        Stream.make(bytes.slice(0, 200), bytes.slice(200, 400)),
+      );
+      expect(first).toEqual({ ok: true, state: { receivedBytes: 400, complete: false } });
+      const last = yield* cameraTakes.appendChunk(claims!, 400, Stream.make(bytes.slice(400)));
+      expect(last.ok).toBe(true);
+      const path = last.ok ? last.state.path! : "";
+      expect(new Uint8Array(NodeFS.readFileSync(path))).toEqual(bytes);
+    }).pipe(Effect.provide(lockingLayerTest)),
   );
 
   it.effect("keeps every take inside the media folder whatever the phone sends", () =>

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off -- one Gemini call for the hook and the caption.
+// oxlint-disable effecttsgo/global-fetch -- one Gemini call for the hook and the caption.
 import { parseSrt } from "./srt.ts";
 
 const HOOK_SYSTEM =

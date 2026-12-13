@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off - BeadsService tests with a fake `bd` child and fetch.
+// oxlint-disable effecttsgo/node-builtin-import -- BeadsService tests with a fake `bd` child and fetch.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeEvents from "node:events";
 import * as NodeStream from "node:stream";

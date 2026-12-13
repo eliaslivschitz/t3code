@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the streaming SHA-256 of a finished take is a crypto boundary missing from Effect's API.
+// oxlint-disable effecttsgo/node-builtin-import -- the streaming SHA-256 of a finished take is a crypto boundary missing from Effect's API.
 import * as NodeCrypto from "node:crypto";
 import {
   CAMERA_TAKE_UPLOAD_MAX_CHUNK_BYTES,
@@ -23,6 +23,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -34,6 +36,9 @@ import { editedDownloadName, isInsideDirectory, parseEditSidecar } from "./editS
 type TakeId = typeof CameraTakeId.Type;
 
 const isCameraTakeEditError = Schema.is(CameraTakeEditError);
+
+const isBusy = (cause: unknown) =>
+  cause instanceof PlatformError.PlatformError && cause.reason._tag === "Busy";
 
 const MEDIA_ROOT_ENV = "T3_CAMERA_MEDIA_DIR";
 const JOURNAL_FILE = "journal.jsonl";
@@ -332,9 +337,21 @@ const make = Effect.gen(function* () {
             } satisfies CameraTakeAppendResult;
           }
           yield* fileSystem.makeDirectory(incomingDir, { recursive: true });
+          const whole = new Uint8Array(received);
+          let at = 0;
           for (const chunk of chunks) {
-            yield* fileSystem.writeFile(partPath(claims.takeId), chunk, { flag: "a" });
+            whole.set(chunk, at);
+            at += chunk.byteLength;
           }
+          // One open per chunk: Windows antivirus and indexing hold a just-closed file, so a
+          // reopen can fail with EBUSY for a moment. The open fails before any byte is written.
+          yield* fileSystem.writeFile(partPath(claims.takeId), whole, { flag: "a" }).pipe(
+            Effect.retry({
+              times: 6,
+              while: isBusy,
+              schedule: Schedule.exponential("50 millis"),
+            }),
+          );
           const receivedBytes = offset + received;
           if (receivedBytes < claims.sizeBytes) {
             return {
@@ -354,7 +371,9 @@ const make = Effect.gen(function* () {
             Effect.as({
               ok: false,
               status: 500,
-              detail: "Failed to store the chunk.",
+              detail: isBusy(cause)
+                ? "Another program on the computer is holding the file. Send again in a moment."
+                : "The computer could not save the video.",
             } satisfies CameraTakeAppendResult),
           ),
         ),

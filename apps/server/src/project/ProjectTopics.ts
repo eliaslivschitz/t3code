@@ -557,6 +557,7 @@ const make = Effect.gen(function* () {
 
   const validName = (name: string) =>
     Effect.fromOption(decodeTopic(cleanThreadTopic(name))).pipe(
+      Effect.tapError((cause) => Effect.logWarning("ProjectTopics: replaced a failure", cause)),
       Effect.mapError(() => new ProjectTopicsInvalidNameError()),
     );
 

@@ -1,11 +1,22 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { OrchestratorMcpFailure, type ThreadId } from "@t3tools/contracts";
+import { THREAD_PAGE_READ_TOOL_NAME, THREAD_PAGE_TOOL_NAME } from "@t3tools/shared/threadPage";
 import * as Effect from "effect/Effect";
 
 import * as HtmlRender from "../../../htmlRender/HtmlRender.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { loadCaller } from "../../threadAccess.ts";
-import { HtmlPreviewToolkit, HtmlRenderToolkit, type HtmlToolkit } from "./tools.ts";
+import {
+  assertTargetWithinLimits,
+  loadCaller,
+  readCaller,
+  unavailable,
+} from "../../threadAccess.ts";
+import {
+  HtmlPreviewToolkit,
+  HtmlRenderToolkit,
+  ThreadPageToolkit,
+  type HtmlToolkit,
+} from "./tools.ts";
 
 const INVALID_PAGE_ERRORS = new Set([
   "HtmlRenderFileError",
@@ -14,22 +25,31 @@ const INVALID_PAGE_ERRORS = new Set([
   "HtmlRenderImageTooLargeError",
   "HtmlRenderPageTooLargeError",
   "HtmlRenderViewportHeightError",
+  "ThreadPageEditError",
 ]);
 
 const toFailure = (error: { readonly _tag: string; readonly message: string }) =>
   new OrchestratorMcpFailure({
-    code: INVALID_PAGE_ERRORS.has(error._tag) ? "invalid_request" : "orchestration_error",
+    code:
+      error._tag === "HtmlRenderLocalImagesDeniedError"
+        ? "capability_denied"
+        : INVALID_PAGE_ERRORS.has(error._tag)
+          ? "invalid_request"
+          : "orchestration_error",
     message: error.message,
   });
 
-// The server reads the file for the caller, so only a thread that reads files without asking may
-// pass a path; a supervised thread passes the HTML its provider already let it read.
+// The server reads the file, and each local image the page names, for the caller, so only a thread
+// that reads files without asking may pass a path or name a local image; a supervised thread
+// passes the HTML and image data its provider already let it read.
 const pageSource = Effect.fn("HtmlToolkit.pageSource")(function* (input: {
   readonly html?: string | undefined;
   readonly path?: string | undefined;
 }) {
+  const { limits } = yield* loadCaller();
+  const localImages = limits.runtimeMode === "full-access";
   if (input.html !== undefined && input.path === undefined) {
-    return { html: input.html } satisfies HtmlRender.HtmlRenderSource;
+    return { html: input.html, localImages };
   }
   if (input.path === undefined || input.html !== undefined) {
     return yield* new OrchestratorMcpFailure({
@@ -37,14 +57,44 @@ const pageSource = Effect.fn("HtmlToolkit.pageSource")(function* (input: {
       message: "Pass exactly one of html or path.",
     });
   }
-  const { limits } = yield* loadCaller();
-  if (limits.runtimeMode !== "full-access") {
+  if (!localImages) {
     return yield* new OrchestratorMcpFailure({
       code: "capability_denied",
       message: "Pass html instead of path: only full-access threads may pass a path.",
     });
   }
-  return { path: input.path } satisfies HtmlRender.HtmlRenderSource;
+  return { path: input.path, localImages };
+});
+
+const threadPageTarget = Effect.fn("HtmlToolkit.threadPageTarget")(function* (
+  threadId: ThreadId | undefined,
+  toolName: string,
+) {
+  const scope = yield* McpInvocationContext.McpInvocationContext;
+  if (threadId === undefined || threadId === scope.thread?.threadId) {
+    const { thread } = yield* McpInvocationContext.requireThreadScope(scope, toolName);
+    return thread.threadId;
+  }
+  const context = yield* readCaller();
+  const target = yield* context.threads.getThreadShell(threadId).pipe(Effect.mapError(unavailable));
+  if (target === null || target.deletedAt !== null) {
+    return yield* new OrchestratorMcpFailure({
+      code: "thread_not_found",
+      message: "The thread was not found.",
+    });
+  }
+  // Only the caller's own thread family: a subagent writes its parent's page, not a stranger's.
+  if (
+    context.caller === undefined ||
+    target.lineage.rootThreadId !== context.caller.lineage.rootThreadId
+  ) {
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: "You can only reach the page of a thread in your own thread family.",
+    });
+  }
+  yield* assertTargetWithinLimits(context.limits, target);
+  return target.id;
 });
 
 const handlers = {
@@ -89,7 +139,48 @@ const handlers = {
       };
     }),
   ),
+  thread_page_update: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const threadId = yield* threadPageTarget(input.threadId, THREAD_PAGE_TOOL_NAME);
+      const htmlRender = yield* HtmlRender.HtmlRender;
+      const source =
+        input.edits !== undefined && input.html === undefined && input.path === undefined
+          ? {
+              edits: input.edits,
+              localImages: (yield* loadCaller()).limits.runtimeMode === "full-access",
+            }
+          : input.edits !== undefined
+            ? yield* new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: "Pass exactly one of html, path or edits.",
+              })
+            : yield* pageSource(input);
+      const { attachmentId } = yield* htmlRender
+        .publishThreadPage({ ...source, threadId })
+        .pipe(Effect.mapError(toFailure));
+      return {
+        attachmentId,
+        message:
+          "The thread page is updated. Give the conclusion in chat; point to the page for the detail instead of repeating it.",
+      };
+    }),
+  ),
+  thread_page_read: McpToolAccess.readsAsCaller((input) =>
+    Effect.gen(function* () {
+      const threadId = yield* threadPageTarget(input.threadId, THREAD_PAGE_READ_TOOL_NAME);
+      const htmlRender = yield* HtmlRender.HtmlRender;
+      const html = yield* htmlRender.readThreadPage(threadId).pipe(Effect.mapError(toFailure));
+      return html === undefined
+        ? { message: "This thread has no page source yet. Write the page with html." }
+        : { html };
+    }),
+  ),
 } satisfies McpToolAccess.Handlers<typeof HtmlToolkit.tools>;
+
+export const layerThreadPage = McpToolAccess.toLayer(ThreadPageToolkit, {
+  thread_page_update: handlers.thread_page_update,
+  thread_page_read: handlers.thread_page_read,
+});
 
 export const layerPreview = McpToolAccess.toLayer(HtmlPreviewToolkit, {
   html_preview: handlers.html_preview,

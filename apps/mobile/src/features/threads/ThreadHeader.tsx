@@ -1,7 +1,10 @@
-import { useGT, useMessages } from "gt-react-native";
+import { useGT } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
+import { useNavigation } from "@react-navigation/native";
 import {
   AuthOrchestrationOperateScope,
+  AuthTerminalOperateScope,
+  AuthTerminalReadScope,
   EnvironmentId,
   ThreadId,
   type ProjectId,
@@ -16,26 +19,24 @@ import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 import { AppBar } from "../../components/ui/AppBar";
-import type { AppBarAction, AppBarMenu } from "../../components/ui/AppBar.types";
 import {
   useAdaptiveWorkspaceLayout,
   useWorkspacePaneState,
 } from "../layout/adaptive-workspace-context";
-import { useThreadBeadsMenu } from "../beads/useThreadBeadsMenu";
+import { useThreadBeads } from "../beads/useThreadBeads";
+import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import type { ThreadInspectorMode } from "./thread-inspector-navigation";
 import {
   useWorkspaceBackAffordance,
   useWorkspaceBackNavigation,
 } from "../layout/workspace/useAndroidWorkspaceNavigation";
-import {
-  threadTerminalMenu,
-  useThreadGitMenuDefinition,
-  type ThreadGitControlsProps,
-} from "./ThreadGitControls";
+import { useThreadGitMenuDefinition, type ThreadGitControlsProps } from "./ThreadGitControls";
+import { buildThreadHeaderItems } from "./threadHeaderItems";
 
 export function ThreadHeader(props: {
   readonly title: string;
   readonly subtitle: string;
+  readonly subtitleAccent?: boolean;
   readonly gitControls: ThreadGitControlsProps;
   readonly projectId: ProjectId | null;
   readonly onReturnToThread?: () => void;
@@ -44,68 +45,136 @@ export function ThreadHeader(props: {
   readonly cwd: string | null;
   readonly inspectorMode: ThreadInspectorMode | null;
   readonly onOpenFilesInspector: () => void;
+  readonly hasSubagents?: boolean;
+  readonly onOpenAgentsInspector?: () => void;
+  readonly onOpenBeadsInspector?: () => void;
+  /** A fork with a finished run can merge it back; the title is its source thread's. */
+  readonly mergeBack?: {
+    readonly targetTitle: string | null;
+    readonly onPress: () => void;
+  };
 }) {
   const gt = useGT();
-  const m = useMessages();
+  const navigation = useNavigation();
   const goBack = useWorkspaceBackNavigation();
   const showBack = useWorkspaceBackAffordance();
-  const { toggleAuxiliaryPane, startNewTask } = useAdaptiveWorkspaceLayout();
+  const { toggleAuxiliaryPane } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
-  const terminalMenu = threadTerminalMenu(props.gitControls, m);
   const environmentId = EnvironmentId.make(String(props.gitControls.environmentId));
+  const threadId = ThreadId.make(String(props.gitControls.threadId));
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const beadsMenu = useThreadBeadsMenu({
+  const canReadTerminal = useEnvironmentScope(environmentId, AuthTerminalReadScope);
+  const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
+  const beads = useThreadBeads({
     environmentId,
     projectId: props.projectId,
-    threadId: ThreadId.make(String(props.gitControls.threadId)),
-    gitMenu,
+    threadId,
     onOpenTask: props.onReturnToThread,
   });
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
-  const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
-  const actions: AppBarAction[] = props.hasThreadCwd
-    ? [
-        {
-          accessibilityLabel: filesVisible ? gt`Close files` : gt`Open files`,
-          icon: "folder",
+  const paneVisible = panes.auxiliaryPaneVisible;
+  const filesVisible =
+    (props.inspectorMode === "files" || props.inspectorMode === "route") && paneVisible;
+  const agentsVisible = props.inspectorMode === "agents" && paneVisible;
+  const beadsVisible = props.inspectorMode === "beads" && paneVisible;
+  const openAgents = props.onOpenAgentsInspector;
+  const openBeads = props.onOpenBeadsInspector;
+  const openTerminal =
+    props.hasThreadCwd &&
+    props.gitControls.hasThread !== false &&
+    (canReadTerminal || canOperateTerminal)
+      ? () =>
+          void navigation.navigate("ThreadTerminal", {
+            environmentId: String(environmentId),
+            threadId: String(threadId),
+          })
+      : undefined;
+  const beadsOpenCount =
+    beads?.status.state === "running"
+      ? beads.status.thread.filter((issue) => issue.status !== "closed").length
+      : 0;
+  const { actions, menu } = buildThreadHeaderItems({
+    labels: {
+      files: filesVisible ? gt`Close files` : gt`Open files`,
+      threadPage: gt`Thread page`,
+      menu: gt`Thread actions`,
+    },
+    files: props.hasThreadCwd
+      ? {
           selected: filesVisible,
           disabled: !props.gitControls.canOpenFiles,
-          separateBackground: false,
           onPress: filesVisible ? toggleAuxiliaryPane : props.onOpenFilesInspector,
-        },
-      ]
-    : [];
-  if (props.cwd && serverConfig?.availableEditors.includes("devin")) {
-    actions.push({
-      accessibilityLabel: gt`Open in ${{ editor: "Devin" }}`,
-      icon: "desktopcomputer",
-      subtitle: serverConfig.environment.label,
-      overflowOnly: true,
-      disabled: !canOperate,
-      onPress: async () => {
-        if (!props.cwd || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
-          return;
-        const result = await openInEditor({
-          environmentId,
-          input: { cwd: props.cwd, editor: "devin" },
-        });
-        if (AsyncResult.isFailure(result)) {
-          Dialog.alert(gt`Open in ${{ editor: "Devin" }}`, String(Cause.squash(result.cause)));
         }
-      },
-    });
-  }
-  const primaryMenu = beadsMenu ?? gitMenu;
-  const menus = [primaryMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);
+      : null,
+    threadPage: props.gitControls.onOpenThreadPage,
+    agents:
+      props.hasSubagents && openAgents
+        ? {
+            title: gt`Agents`,
+            icon: "person.2",
+            selected: agentsVisible,
+            onPress: agentsVisible ? toggleAuxiliaryPane : openAgents,
+          }
+        : null,
+    beads:
+      beads !== null && openBeads
+        ? {
+            title: gt`Beads`,
+            icon:
+              beads.status.state === "running" ? "circle.inset.filled" : "exclamationmark.triangle",
+            ...(beadsOpenCount > 0 ? { subtitle: gt`${{ count: beadsOpenCount }} open` } : {}),
+            selected: beadsVisible,
+            onPress: beadsVisible ? toggleAuxiliaryPane : openBeads,
+          }
+        : null,
+    gitMenu,
+    terminal: openTerminal
+      ? { title: gt`Open terminal`, icon: "terminal", onPress: openTerminal }
+      : null,
+    editor:
+      props.cwd && serverConfig?.availableEditors.includes("devin")
+        ? {
+            title: gt`Open in ${{ editor: "Devin" }}`,
+            icon: "desktopcomputer",
+            subtitle: serverConfig.environment.label,
+            disabled: !canOperate,
+            onPress: async () => {
+              if (!props.cwd || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
+                return;
+              const result = await openInEditor({
+                environmentId,
+                input: { cwd: props.cwd, editor: "devin" },
+              });
+              if (AsyncResult.isFailure(result)) {
+                Dialog.alert(
+                  gt`Open in ${{ editor: "Devin" }}`,
+                  String(Cause.squash(result.cause)),
+                );
+              }
+            },
+          }
+        : null,
+    mergeBack: props.mergeBack
+      ? {
+          title: props.mergeBack.targetTitle
+            ? gt`Merge back to ${{ title: props.mergeBack.targetTitle }}`
+            : gt`Merge back to source`,
+          icon: PullRequestGlyph.merged,
+          subtitle: gt`Bring this thread's latest turn into its source`,
+          disabled: !canOperate,
+          onPress: props.mergeBack.onPress,
+        }
+      : null,
+  });
 
   return (
     <AppBar
       title={props.title}
       subtitle={props.subtitle}
+      subtitleAccent={props.subtitleAccent}
       onBackToList={showBack ? goBack : undefined}
-      onCompose={props.draft ? undefined : startNewTask}
       backInSplitView={
         props.onReturnToThread
           ? {
@@ -116,7 +185,7 @@ export function ThreadHeader(props: {
           : undefined
       }
       actions={actions}
-      menus={menus}
+      menus={menu === null ? [] : [menu]}
       hideBottomBorder
     />
   );

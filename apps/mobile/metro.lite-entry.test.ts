@@ -1,10 +1,10 @@
-import { fileURLToPath } from "node:url";
-import { createRequire } from "node:module";
-import path from "node:path";
+import * as NodeModule from "node:module";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import { expect, it } from "vite-plus/test";
 
-const require = createRequire(import.meta.url);
-const mobileDir = path.dirname(fileURLToPath(import.meta.url));
+const require = NodeModule.createRequire(import.meta.url);
+const mobileDir = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const { withLiteEntry } = require("./metro.lite-entry.cjs") as {
   withLiteEntry: (config: {
     resolver?: { resolveRequest?: (context: object, name: string, platform: string) => unknown };
@@ -32,22 +32,24 @@ it("resolves the mobile entry to the thread app for the lite variant", () => {
   const previous = process.env.APP_VARIANT;
   process.env.APP_VARIANT = "lite";
   const fallback = () => ({ type: "fallback" });
-  const resolved = withLiteEntry({ resolver: { resolveRequest: fallback } }).resolver.resolveRequest(
-    { originModulePath: path.join(mobileDir, "index.ts"), resolveRequest: fallback },
+  const resolved = withLiteEntry({
+    resolver: { resolveRequest: fallback },
+  }).resolver.resolveRequest(
+    { originModulePath: NodePath.join(mobileDir, "index.ts"), resolveRequest: fallback },
     "./src/App",
     "android",
   );
-  expect(resolved.filePath?.endsWith(`${path.sep}LiteApp.tsx`)).toBe(true);
+  expect(resolved.filePath?.endsWith(`${NodePath.sep}LiteApp.tsx`)).toBe(true);
   const otherIndex = withLiteEntry({
     resolver: { resolveRequest: fallback },
   }).resolver.resolveRequest(
-    { originModulePath: path.join(mobileDir, "src", "index.ts"), resolveRequest: fallback },
+    { originModulePath: NodePath.join(mobileDir, "src", "index.ts"), resolveRequest: fallback },
     "./src/App",
     "android",
   );
   expect(otherIndex).toEqual({ type: "fallback" });
   const passed = withLiteEntry({ resolver: { resolveRequest: fallback } }).resolver.resolveRequest(
-    { originModulePath: path.join(mobileDir, "index.ts"), resolveRequest: fallback },
+    { originModulePath: NodePath.join(mobileDir, "index.ts"), resolveRequest: fallback },
     "react-native",
     "android",
   );

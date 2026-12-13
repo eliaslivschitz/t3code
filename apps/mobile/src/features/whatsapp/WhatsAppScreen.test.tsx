@@ -21,6 +21,7 @@ const updateMocks = vi.hoisted(() => ({
 }));
 
 vi.mock("expo-updates", () => ({
+  UpdateInfoType: { NEW: "new", ROLLBACK: "rollback" },
   isEnabled: true,
   channel: "plus",
   useUpdates: () => ({

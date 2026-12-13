@@ -10,6 +10,13 @@ import {
   DATABASE_MIGRATIONS_STARTED_MESSAGE,
 } from "@t3tools/shared/databaseMigrationLog";
 import { reconcileV2PreviewMigration } from "./reconcileV2PreviewMigration.ts";
+import {
+  FORK_MIGRATION_NAMES,
+  FORK_MIGRATION_TABLE,
+  forkMigrationsPending,
+  latestForkMigrationId,
+  reconcileForkMigrations,
+} from "./forkMigrationLedger.ts";
 
 import Migration0001 from "./Migrations/001_OrchestrationEvents.ts";
 import Migration0002 from "./Migrations/002_OrchestrationCommandReceipts.ts";
@@ -136,12 +143,22 @@ import Migration0122 from "./Migrations/122_WorkflowOpenedRunReceipts.ts";
 import Migration0123 from "./Migrations/123_WorkflowRunTagIndex.ts";
 import Migration0124 from "./Migrations/124_PullRequestThreadIndex.ts";
 import Migration0125 from "./Migrations/125_WorkflowRunReferenceLookup.ts";
-import Migration0126 from "./Migrations/126_ProjectHistoryImport.ts";
-import Migration0127 from "./Migrations/127_ContinuityMemory.ts";
-import Migration0128 from "./Migrations/128_AndroidUpdateMailbox.ts";
-import Migration0129 from "./Migrations/129_WorkItems.ts";
-import Migration0130 from "./Migrations/130_WorkItemVerifications.ts";
-import Migration0131 from "./Migrations/131_DropWorkItems.ts";
+import Migration0126 from "./Migrations/126_ScheduledTaskPendingOutcome.ts";
+import Migration0127 from "./Migrations/127_ScheduledRunPromptIndex.ts";
+import Migration0128 from "./Migrations/128_RunRestartContinuationIndex.ts";
+import Migration0129 from "./Migrations/129_PendingSettleScripts.ts";
+import Migration0130 from "./Migrations/130_CleanMessageSearchIndex.ts";
+import Migration0131 from "./Migrations/131_WorkflowRunResultPreviews.ts";
+import Migration0132 from "./Migrations/132_DropCommandReceiptSequenceIndex.ts";
+import Migration0133 from "./Migrations/133_StripStoredToolOutputImageBytes.ts";
+import Migration0134 from "./Migrations/134_RefreshLinkLabelSearchText.ts";
+import Migration0135 from "./Migrations/135_ScheduledTaskGateScript.ts";
+import ForkMigration0126 from "./Migrations/126_ProjectHistoryImport.ts";
+import ForkMigration0127 from "./Migrations/127_ContinuityMemory.ts";
+import ForkMigration0128 from "./Migrations/128_AndroidUpdateMailbox.ts";
+import ForkMigration0129 from "./Migrations/129_WorkItems.ts";
+import ForkMigration0130 from "./Migrations/130_WorkItemVerifications.ts";
+import ForkMigration0131 from "./Migrations/131_DropWorkItems.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -270,15 +287,42 @@ const migrationEntries = [
   [123, "WorkflowRunTagIndex", Migration0123],
   [124, "PullRequestThreadIndex", Migration0124],
   [125, "WorkflowRunReferenceLookup", Migration0125],
-  [126, "ProjectHistoryImport", Migration0126],
-  [127, "ContinuityMemory", Migration0127],
-  [128, "AndroidUpdateMailbox", Migration0128],
-  [129, "WorkItems", Migration0129],
-  [130, "WorkItemVerifications", Migration0130],
-  [131, "DropWorkItems", Migration0131],
+  [126, "ScheduledTaskPendingOutcome", Migration0126],
+  [127, "ScheduledRunPromptIndex", Migration0127],
+  [128, "RunRestartContinuationIndex", Migration0128],
+  [129, "PendingSettleScripts", Migration0129],
+  [130, "CleanMessageSearchIndex", Migration0130],
+  [131, "WorkflowRunResultPreviews", Migration0131],
+  [132, "DropCommandReceiptSequenceIndex", Migration0132],
+  [133, "StripStoredToolOutputImageBytes", Migration0133],
+  [134, "RefreshLinkLabelSearchText", Migration0134],
+  [135, "ScheduledTaskGateScript", Migration0135],
 ] as const;
 
+const forkMigrationEffects = {
+  126: ForkMigration0126,
+  127: ForkMigration0127,
+  128: ForkMigration0128,
+  129: ForkMigration0129,
+  130: ForkMigration0130,
+  131: ForkMigration0131,
+};
+
+// Fork-only migrations live in their own ledger table; see forkMigrationLedger.ts.
+export const forkMigrationEntries = FORK_MIGRATION_NAMES.map(
+  ([id, name]) => [id, name, forkMigrationEffects[id]] as const,
+);
+
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
+
+const makeForkMigrationLoader = (throughId: number) =>
+  Migrator.fromRecord(
+    Object.fromEntries(
+      forkMigrationEntries
+        .filter(([id]) => id <= throughId)
+        .map(([id, name, migration]) => [`${id}_${name}`, migration]),
+    ),
+  );
 
 const makeMigrationLoader = (throughId?: number) =>
   Migrator.fromRecord(
@@ -310,6 +354,7 @@ export function skippedV2Migrations(
 }
 
 // Migrators skip ids up to the highest recorded; reject collisions that would skip V2 schema.
+// Fork rows have already moved to their own ledger (reconcileForkMigrations) by the time this reads.
 const assertV2MigrationsCanRun = Effect.fn("assertV2MigrationsCanRun")(function* (
   throughId?: number,
 ) {
@@ -343,6 +388,7 @@ export const hasPendingMigrations = Effect.fn("hasPendingMigrations")(function* 
     SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
   `;
   if (tables.length === 0) return true;
+  if (yield* forkMigrationsPending()) return true;
   const rows = yield* sql<{ readonly latestId: number | null; readonly previewRows: number }>`
     SELECT
       MAX(migration_id) AS latestId,
@@ -369,6 +415,12 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   const includesV2 =
     toMigrationInclusive === undefined || toMigrationInclusive >= FIRST_V2_MIGRATION_ID;
   // The reconcile takes the write lock; CLI startup must not contend with the server for a no-op.
+  const forkRowsMoved = includesV2 && hasPending ? yield* reconcileForkMigrations() : [];
+  if (forkRowsMoved.length > 0) {
+    yield* Effect.log("Moved fork migration rows to their own ledger").pipe(
+      Effect.annotateLogs({ migrations: forkRowsMoved.map(([id, name]) => `${id}_${name}`) }),
+    );
+  }
   const previewMigrations = includesV2 && hasPending ? yield* reconcileV2PreviewMigration() : [];
   if (includesV2) {
     yield* assertV2MigrationsCanRun(toMigrationInclusive);
@@ -388,25 +440,50 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
     ([id]) =>
       id > latestRecordedId && (toMigrationInclusive === undefined || id <= toMigrationInclusive),
   );
+  const latestForkId = yield* latestForkMigrationId();
+  const pendingFork = forkMigrationEntries.filter(
+    ([id]) =>
+      id > latestForkId && (toMigrationInclusive === undefined || id <= toMigrationInclusive),
+  );
+  const totalPending = pending.length + pendingFork.length;
   // One transaction per migration: an index build on a large database can take minutes, and a
   // restart then resumes after the last finished migration instead of rolling all of them back.
   const executedMigrations: Array<readonly [id: number, name: string]> = [...previewMigrations];
   yield* Effect.gen(function* () {
     for (const [index, [id, name]] of pending.entries()) {
       if (Option.isSome(progress)) {
-        yield* Ref.set(progress.value.current, { current: index + 1, total: pending.length });
+        yield* Ref.set(progress.value.current, { current: index + 1, total: totalPending });
       }
       if (latestRecordedId > 0) {
         yield* Effect.log(
-          `${DATABASE_MIGRATION_PROGRESS_MESSAGE} (${index + 1} of ${pending.length})`,
+          `${DATABASE_MIGRATION_PROGRESS_MESSAGE} (${index + 1} of ${totalPending})`,
         ).pipe(
           Effect.annotateLogs({
             migration: `${id}_${name}`,
-            progress: `${index + 1} of ${pending.length}`,
+            progress: `${index + 1} of ${totalPending}`,
           }),
         );
       }
       executedMigrations.push(...(yield* run({ loader: makeMigrationLoader(id) })));
+    }
+    for (const [forkIndex, [id, name]] of pendingFork.entries()) {
+      const index = pending.length + forkIndex;
+      if (Option.isSome(progress)) {
+        yield* Ref.set(progress.value.current, { current: index + 1, total: totalPending });
+      }
+      if (latestRecordedId > 0) {
+        yield* Effect.log(
+          `${DATABASE_MIGRATION_PROGRESS_MESSAGE} (${index + 1} of ${totalPending})`,
+        ).pipe(
+          Effect.annotateLogs({
+            migration: `${id}_${name}`,
+            progress: `${index + 1} of ${totalPending}`,
+          }),
+        );
+      }
+      executedMigrations.push(
+        ...(yield* run({ loader: makeForkMigrationLoader(id), table: FORK_MIGRATION_TABLE })),
+      );
     }
   }).pipe(
     Effect.ensuring(Option.isSome(progress) ? Ref.set(progress.value.current, null) : Effect.void),

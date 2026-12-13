@@ -1,12 +1,14 @@
 #!/usr/bin/env node
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 artifact hashing requires node:crypto.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/node-builtin-import, effecttsgo/run-effect-inside-effect -- build and release tooling is a plain Node script that runs outside an Effect service.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- SHA-256 artifact hashing requires node:crypto.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Stage commands wait on process exit. A stdout pipe stays open when a grandchild inherits it.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Stage commands wait on process exit. A stdout pipe stays open when a grandchild inherits it.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Clock from "effect/Clock";
@@ -19,6 +21,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
+import { acquireServiceSelectionLock } from "@t3tools/shared/serviceSelectionLock";
 
 import {
   measureCandidateProof,
@@ -26,16 +29,118 @@ import {
 } from "./lib/android-candidate-proof.ts";
 import {
   callAcpMcpTool,
-  drainDeliveryQueue,
   enqueueDeliveryItem,
+  drainDeliveryQueue,
   makeMcpAndroidBridgeClient,
 } from "./lib/android-delivery-queue.ts";
 import {
   allocateAndroidVersionCode,
   defaultAndroidReleaseStateDir,
+  isProcessAlive,
+  lockStampPredatesBoot,
+  processStartedAfter,
   withFileLock,
 } from "./lib/android-version-allocator.ts";
-import { killProcessTree, writeBuildOutcome } from "./lib/android-release-watcher.ts";
+import {
+  CANCEL_WAIT_MS,
+  clearBuildOutcome,
+  killProcessTree,
+  waitForBoolean,
+  writeBuildOutcome,
+  writeSkippedBuildOutcome,
+} from "./lib/android-release-watcher.ts";
+
+const observation = Schema.Struct({
+  variant: Schema.Literals(["plus", "lite"]),
+  package: Schema.NonEmptyString,
+  sourceSha: Schema.String.check(Schema.isPattern(/^[a-f0-9]{40}$/)),
+  runtime: Schema.NonEmptyString,
+  updateCertificate: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+  artifactSha256: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+  versionCode: Schema.optional(Schema.Int),
+  updateId: Schema.optional(Schema.String),
+  installed: Schema.Literal(true),
+  privateRouteVerified: Schema.Literal(true),
+});
+const decodeAlertConsumer = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Struct({ at: Schema.Number, targets: Schema.Array(Schema.String) })),
+);
+const decodeAcknowledgedAlerts = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Array(Schema.String)),
+);
+const decodeObservations = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Record(Schema.String, observation)),
+);
+const decodeInstalledReceipts = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Unknown))),
+);
+export const mergeReleaseObservations = Effect.fn("mergeReleaseObservations")(function* (
+  receiptsPath: string,
+  observationsPath: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const entries = yield* decodeObservations(yield* fs.readFileString(observationsPath));
+  const existing = (yield* fs.exists(receiptsPath))
+    ? yield* decodeInstalledReceipts(yield* fs.readFileString(receiptsPath))
+    : {};
+  const merged = { ...existing };
+  for (const variant of ["plus", "lite"] as const) {
+    const proof = entries[variant],
+      previous = existing[variant];
+    if (
+      !proof ||
+      proof.updateId ||
+      proof.variant !== variant ||
+      proof.package !== (variant === "plus" ? "com.t3tools.t3code" : "local.t3.lite") ||
+      previous?.artifactSha256 === proof.artifactSha256
+    )
+      continue;
+    if (
+      typeof previous?.versionCode === "number" &&
+      (!proof.versionCode || previous.versionCode > proof.versionCode)
+    )
+      continue;
+    if (!proof.updateId && (!proof.versionCode || proof.versionCode <= 0)) continue;
+    merged[variant] = proof;
+  }
+  if (merged.plus === existing.plus && merged.lite === existing.lite) return;
+  const tmp = receiptsPath + "." + NodeCrypto.randomUUID() + ".tmp";
+  yield* fs.writeFileString(tmp, (yield* encodeJson(merged)) + "\n");
+  yield* fs
+    .rename(tmp, receiptsPath)
+    .pipe(Effect.onError(() => fs.remove(tmp).pipe(Effect.ignore)));
+});
+
+export const syncReleaseObservations = Effect.fn("syncReleaseObservations")(function* (
+  stateDir: string,
+  receiptsPath: string,
+  observationsPath: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  {
+    const ackPath = path.join(path.dirname(observationsPath), "acknowledged-alerts.json");
+    yield* Effect.gen(function* () {
+      if (!(yield* fs.exists(ackPath))) return;
+      const names = yield* decodeAcknowledgedAlerts(yield* fs.readFileString(ackPath));
+      for (const name of names) {
+        if (/^[a-f0-9]{12}-[0-9]+-(terminal|advisory)-[a-f0-9]{8}\.json$/.test(name))
+          yield* fs.remove(path.join(stateDir, "alerts", name), { force: true });
+      }
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Could not prune acknowledged release alerts", { error }),
+      ),
+    );
+  }
+  if (yield* fs.exists(observationsPath)) {
+    yield* mergeReleaseObservations(receiptsPath, observationsPath).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Could not merge Android installation observations", { error }),
+      ),
+    );
+  }
+});
 
 export const DEFAULT_ESCALATION_THREAD_ID =
   "mcp:launch:ce0609857a22ed79f3ba196fdbaa9068879802d8da941cacb59cca69d89738ba";
@@ -122,6 +227,11 @@ function unlinkReparsePoints(dir: string): void {
 const RELEASE_WORKTREE_MARKER = ".t3-release-worktree";
 const RELEASE_WORKTREE_OWNED = ".t3-release-owned";
 const RELEASE_WORKTREE_NAME = /^[0-9a-f]{10}$/;
+const RELEASE_TRASH_NAME = /^\.trash-(\d+)-(\d+)(?:-[0-9a-f]+)?$/;
+const GIT_WORKTREE_ADD_TIMEOUT_MS = 300_000;
+const GIT_WORKTREE_REMOVE_TIMEOUT_MS = 300_000;
+const GIT_WORKTREE_QUERY_TIMEOUT_MS = 60_000;
+const RUNNER_STARTED_AT = DateTime.formatIso(DateTime.nowUnsafe());
 const CMAKE_RELATIVE_PATHS = [
   "CMakeLists.txt",
   "android/CMakeLists.txt",
@@ -135,18 +245,194 @@ const INSTALL_ENV = {
   COREPACK_ENABLE_DOWNLOAD_PROMPT: "0",
 } as const;
 
+function node24Version(name: string): readonly [number, number, number] {
+  const match = /(\d+)\.(\d+)\.(\d+)/.exec(name);
+  if (!match) return [0, 0, 0];
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+function compareNode24Desc(left: string, right: string): number {
+  const a = node24Version(left);
+  const b = node24Version(right);
+  return b[0] - a[0] || b[1] - a[1] || b[2] - a[2];
+}
+
+function node24CorepackCandidates(nodePath: string, includeEnvironment: boolean): string[] {
+  const dir = NodePath.dirname(nodePath);
+  const candidates = [
+    NodePath.join(dir, "node_modules", "corepack", "dist", "corepack.js"),
+    NodePath.join(dir, "..", "node_modules", "corepack", "dist", "corepack.js"),
+  ];
+  const homes = new Set<string>([NodePath.dirname(dir)]);
+  if (includeEnvironment) {
+    if (process.env.NVM_HOME) homes.add(process.env.NVM_HOME);
+    if (process.env.APPDATA) homes.add(NodePath.join(process.env.APPDATA, "nvm"));
+  }
+  for (const home of homes) {
+    let names: string[] = [];
+    try {
+      names = NodeFS.readdirSync(home);
+    } catch {
+      continue;
+    }
+    const installs = names.filter((name) => /^v?24\.\d+\.\d+/.test(name)).sort(compareNode24Desc);
+    for (const name of installs) {
+      candidates.push(NodePath.join(home, name, "node_modules", "corepack", "dist", "corepack.js"));
+    }
+  }
+  return candidates;
+}
+
+export function resolveCorepackEntry(nodePath: string, includeEnvironment = true): string {
+  for (const candidate of node24CorepackCandidates(nodePath, includeEnvironment)) {
+    if (NodeFS.existsSync(candidate)) return candidate;
+  }
+  throw new Error(`Could not find corepack.js next to ${nodePath}`);
+}
+
+export interface ReleaseSpawn {
+  readonly command: string;
+  readonly args: ReadonlyArray<string>;
+  readonly shell: boolean;
+}
+
 export function corepackCommand(
   platform: string,
   args: ReadonlyArray<string>,
-): { readonly command: string; readonly args: ReadonlyArray<string> } {
-  if (platform === "win32") {
-    return {
-      command: "cmd.exe",
-      args: ["/d", "/s", "/c", ["corepack", ...args].join(" ")],
-    };
-  }
-  return { command: "corepack", args: [...args] };
+  entryPath?: string,
+): ReleaseSpawn {
+  if (platform !== "win32") return { command: "corepack", args: [...args], shell: false };
+  if (entryPath) return { command: process.execPath, args: [entryPath, ...args], shell: false };
+  return {
+    command: process.execPath,
+    args: [resolveCorepackEntry(process.execPath), ...args],
+    shell: false,
+  };
 }
+
+export function pnpmPinFromPackageJson(packageJson: string): string | undefined {
+  try {
+    const parsed = JSON.parse(packageJson) as { packageManager?: unknown };
+    if (typeof parsed.packageManager !== "string") return undefined;
+    return /^pnpm@(\d+\.\d+\.\d+)/.exec(parsed.packageManager)?.[1];
+  } catch {
+    return undefined;
+  }
+}
+
+function readPnpmPin(worktreeDir: string): string | undefined {
+  try {
+    return pnpmPinFromPackageJson(
+      NodeFS.readFileSync(NodePath.join(worktreeDir, "package.json"), "utf8"),
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+function runnerAttemptId(): string | undefined {
+  const value = process.env.T3_ANDROID_ATTEMPT_ID?.trim();
+  return value && value.length > 0 ? value : undefined;
+}
+
+function errorText(error: unknown): string {
+  if (typeof error === "object" && error !== null && "message" in error) {
+    const message = error.message;
+    if (typeof message === "string" && message.length > 0) return message;
+  }
+  return String(error);
+}
+
+function corepackEntryOrUndefined(
+  nodePath: string,
+  includeEnvironment: boolean,
+): string | undefined {
+  try {
+    return resolveCorepackEntry(nodePath, includeEnvironment);
+  } catch {
+    // Node 26 does not ship corepack.js. A Windows .cmd on PATH still can.
+    return undefined;
+  }
+}
+
+function commandEnv(env: NodeJS.ProcessEnv | undefined): Record<string, string> {
+  const source = env ?? INSTALL_ENV;
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (typeof value === "string") out[key] = value;
+  }
+  return out;
+}
+
+export function releaseSkipReason(
+  dryRun: boolean,
+  stage: string,
+): "dry-run" | "lock-busy" | undefined {
+  if (stage === "lock-busy") return "lock-busy";
+  if (dryRun) return "dry-run";
+  return undefined;
+}
+
+export const resolveInstallSpawn = Effect.fn("resolveInstallSpawn")(function* (input: {
+  readonly args: ReadonlyArray<string>;
+  readonly worktreeDir: string;
+  readonly nodePath?: string;
+  readonly env?: NodeJS.ProcessEnv;
+}) {
+  const nodePath = input.nodePath ?? process.execPath;
+  const entry = corepackEntryOrUndefined(nodePath, nodePath === process.execPath);
+  if (entry !== undefined) {
+    return {
+      command: process.execPath,
+      args: [entry, ...input.args],
+      shell: false,
+    } satisfies ReleaseSpawn;
+  }
+  const spawnOptions = input.env ? { env: input.env, extendEnv: false as const } : {};
+  const corepack = yield* resolveSpawnCommand("corepack", input.args, spawnOptions);
+  if (corepack.shell) return corepack;
+  const pin = readPnpmPin(input.worktreeDir);
+  if (pin === undefined) {
+    return yield* new PipelineError({
+      stage: "install",
+      message: `Could not read the pnpm packageManager pin in ${input.worktreeDir}`,
+    });
+  }
+  const versionSpawn = yield* resolveSpawnCommand("pnpm", ["--version"], spawnOptions);
+  if (!versionSpawn.shell && versionSpawn.command === "pnpm") {
+    return yield* new PipelineError({
+      stage: "install",
+      message: `Could not find corepack.js next to ${nodePath}, or corepack.cmd/pnpm.cmd on PATH`,
+    });
+  }
+  const versionLog = NodePath.join(input.worktreeDir, "logs", "pnpm-version.log");
+  const version = yield* Effect.promise(() =>
+    runLoggedCommand({
+      command: versionSpawn.command,
+      args: [...versionSpawn.args],
+      cwd: input.worktreeDir,
+      shell: versionSpawn.shell,
+      logPath: versionLog,
+      timeoutMs: 30_000,
+      env: commandEnv(input.env),
+    }),
+  );
+  if (!version.exited || version.timedOut || version.code !== 0) {
+    return yield* new PipelineError({
+      stage: "install",
+      message: `pnpm --version in ${input.worktreeDir} exited ${version.code ?? "without a code"}`,
+    });
+  }
+  const actual = version.stdout.trim();
+  if (actual !== pin) {
+    return yield* new PipelineError({
+      stage: "install",
+      message: `pnpm ${actual} does not match the packageManager pin pnpm@${pin}`,
+    });
+  }
+  const rest = input.args[0] === "pnpm" ? input.args.slice(1) : input.args;
+  return yield* resolveSpawnCommand("pnpm", rest, spawnOptions);
+});
 
 function pathInside(root: string, target: string): boolean {
   const relative = NodePath.relative(NodePath.resolve(root), NodePath.resolve(target));
@@ -218,7 +504,12 @@ export function assertWorktreeNativeDeps(worktreeDir: string): void {
     const sourceDirs: string[] = [];
     collectSourceDirs(JSON.parse(NodeFS.readFileSync(autolinking, "utf8")) as unknown, sourceDirs);
     for (const sourceDir of sourceDirs) {
-      const resolved = NodePath.resolve(root, sourceDir);
+      let resolved = NodePath.resolve(root, sourceDir);
+      try {
+        resolved = NodeFS.realpathSync(resolved);
+      } catch {
+        // A missing directory is still outside when its path leaves the worktree.
+      }
       if (!pathInside(root, resolved)) outside.push(resolved);
     }
   }
@@ -229,53 +520,346 @@ export function assertWorktreeNativeDeps(worktreeDir: string): void {
   }
 }
 
-export function removeReleaseWorktree(repoRoot: string, worktreeDir: string): void {
+function releaseOwnedPath(worktreeDir: string): string {
+  return `${worktreeDir}.owned`;
+}
+
+type GitWorktreeHold = "add" | "remove" | "prune";
+
+function rmReleaseTree(dir: string): void {
+  NodeFS.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}
+
+function gitWorktreeLog(logDir: string, name: string): string {
+  return NodePath.join(logDir, `t3-android-git-${name}-${process.pid}.log`);
+}
+
+async function runGitWorktree(
+  repoRoot: string,
+  args: ReadonlyArray<string>,
+  name: string,
+  logDir: string,
+  timeoutMs: number,
+  onStillRunning?: (message: string) => void,
+): Promise<{
+  readonly code: number | null;
+  readonly timedOut: boolean;
+  readonly stdout: string;
+  readonly exited: boolean;
+}> {
+  const hold: GitWorktreeHold | undefined =
+    name === "add" || name === "remove" || name === "prune" ? name : undefined;
+  return runLoggedCommand({
+    command: "git",
+    args,
+    cwd: repoRoot,
+    logPath: gitWorktreeLog(logDir, name),
+    timeoutMs,
+    ...(hold !== undefined
+      ? {
+          waitForExit: true,
+          stillRunningLabel: hold,
+          ...(onStillRunning ? { onStillRunning } : {}),
+        }
+      : {}),
+  });
+}
+
+export function worktreeCleanupDecision(input: {
+  readonly renamed: boolean;
+  readonly gitExited: boolean;
+  readonly reusable: boolean;
+}): "renamed" | "removed" | "pending" {
+  if (!input.gitExited) return "pending";
+  if (input.renamed && input.reusable) return "renamed";
+  if (input.reusable) return "removed";
+  return "pending";
+}
+
+function detachMarkerAndJunctions(worktreeDir: string): void {
   try {
     NodeFS.rmSync(NodePath.join(worktreeDir, RELEASE_WORKTREE_MARKER), { force: true });
   } catch {
-    // The marker goes first. A later EPERM must not leave a gutted tree looking ready.
+    // The ready marker goes first. Ownership lives in the sibling .owned file.
   }
   try {
     unlinkReparsePoints(worktreeDir);
   } catch {
     // A junction that is still open is removed again after git reports the failure.
   }
-  try {
-    NodeChildProcess.spawnSync("git", ["worktree", "remove", "--force", "--force", worktreeDir], {
-      cwd: repoRoot,
-      windowsHide: true,
-      stdio: "ignore",
-    });
-  } catch {
-    // git worktree remove stops on a junction. The directory remove below finishes it.
+}
+
+function releaseLogDir(worktreeDir: string, logDir?: string): string {
+  return logDir ?? NodePath.join(NodePath.dirname(worktreeDir), "logs");
+}
+
+export type WorktreePendingReason =
+  | "present"
+  | "registered"
+  | "list-timeout"
+  | "list-failed"
+  | "prune-timeout"
+  | "remove-timeout";
+
+export function worktreePendingMessage(
+  worktreeDir: string,
+  reason: WorktreePendingReason | undefined,
+): string {
+  if (reason === "registered") {
+    return `Release worktree ${worktreeDir} is still registered with git`;
   }
-  try {
-    unlinkReparsePoints(worktreeDir);
-  } catch {
-    // The second pass covers links git recreated while it was failing.
+  if (reason === "list-failed") {
+    return `Release worktree ${worktreeDir} could not be reused because git worktree list failed`;
   }
-  try {
-    NodeFS.rmSync(worktreeDir, { recursive: true, force: true });
-  } catch {
-    // EPERM or EBUSY must not fail a release that already finished.
+  if (reason === "list-timeout" || reason === "prune-timeout" || reason === "remove-timeout") {
+    const command =
+      reason === "list-timeout" ? "list" : reason === "prune-timeout" ? "prune" : "remove";
+    return `Release worktree ${worktreeDir} could not be reused because git worktree ${command} timed out`;
   }
+  return `Release worktree ${worktreeDir} is still in use`;
+}
+
+/** Only a uniquely renamed `.trash-*` directory may be removed after `run.lock` is released. */
+export function pathsDeletedAfterLockRelease(
+  cleanup: ReleaseWorktreeCleanup,
+): ReadonlyArray<string> {
+  if (cleanup.trashDir === undefined) return [];
+  if (!NodePath.basename(cleanup.trashDir).startsWith(".trash-")) return [];
+  return [cleanup.trashDir];
+}
+
+export async function worktreePathIsReusable(
+  repoRoot: string,
+  worktreeDir: string,
+  logDir?: string,
+): Promise<boolean> {
+  const reuse = await describeWorktreeReuse(
+    repoRoot,
+    worktreeDir,
+    releaseLogDir(worktreeDir, logDir),
+  );
+  return reuse.reusable;
+}
+
+async function describeWorktreeReuse(
+  repoRoot: string,
+  worktreeDir: string,
+  logDir: string,
+): Promise<
+  { readonly reusable: true } | { readonly reusable: false; readonly reason: WorktreePendingReason }
+> {
+  if (NodeFS.existsSync(worktreeDir)) return { reusable: false, reason: "present" };
+  const listed = await runGitWorktree(
+    repoRoot,
+    ["worktree", "list", "--porcelain"],
+    "list",
+    logDir,
+    GIT_WORKTREE_QUERY_TIMEOUT_MS,
+  );
+  if (!listed.exited || listed.timedOut) return { reusable: false, reason: "list-timeout" };
+  if (listed.code !== 0) return { reusable: false, reason: "list-failed" };
+  const resolved = NodePath.resolve(worktreeDir).toLowerCase();
+  const registered = listed.stdout.split(/\r?\n/).some((line) => {
+    if (!line.startsWith("worktree ")) return false;
+    return NodePath.resolve(line.slice("worktree ".length)).toLowerCase() === resolved;
+  });
+  if (registered) return { reusable: false, reason: "registered" };
+  return { reusable: true };
+}
+
+function forgetOwnedFile(worktreeDir: string): void {
+  if (NodeFS.existsSync(worktreeDir)) return;
   try {
-    NodeChildProcess.spawnSync("git", ["worktree", "prune"], {
-      cwd: repoRoot,
-      windowsHide: true,
-      stdio: "ignore",
-    });
+    NodeFS.rmSync(releaseOwnedPath(worktreeDir), { force: true });
   } catch {
-    // prune is bookkeeping. The pipeline result does not depend on it.
+    // The next prune removes a sibling proof that outlived its directory.
   }
 }
 
-export function pruneOtherReleaseWorktrees(
+export type ReleaseWorktreeCleanup = {
+  readonly status: "renamed" | "ready" | "pending";
+  readonly trashDir?: string;
+  readonly fallbackDir?: string;
+  readonly pendingReason?: WorktreePendingReason;
+};
+
+function cleanupResult(
+  status: ReleaseWorktreeCleanup["status"],
+  extra?: {
+    readonly trashDir?: string;
+    readonly fallbackDir?: string;
+    readonly pendingReason?: WorktreePendingReason;
+  },
+): ReleaseWorktreeCleanup {
+  return {
+    status,
+    ...(extra?.trashDir !== undefined ? { trashDir: extra.trashDir } : {}),
+    ...(extra?.fallbackDir !== undefined ? { fallbackDir: extra.fallbackDir } : {}),
+    ...(extra?.pendingReason !== undefined ? { pendingReason: extra.pendingReason } : {}),
+  };
+}
+
+async function reusableAfterGit(
+  repoRoot: string,
+  worktreeDir: string,
+  logs: string,
+  gitExited: boolean,
+  renamed: boolean,
+  gitCommand: "prune" | "remove",
+  trashDir?: string,
+  fallbackDir?: string,
+): Promise<ReleaseWorktreeCleanup> {
+  if (!gitExited) {
+    const pendingReason: WorktreePendingReason = NodeFS.existsSync(worktreeDir)
+      ? "present"
+      : gitCommand === "prune"
+        ? "prune-timeout"
+        : "remove-timeout";
+    return cleanupResult("pending", {
+      ...(trashDir !== undefined ? { trashDir } : {}),
+      pendingReason,
+    });
+  }
+  const reuse = await describeWorktreeReuse(repoRoot, worktreeDir, logs);
+  const decision = worktreeCleanupDecision({
+    renamed,
+    gitExited: true,
+    reusable: reuse.reusable,
+  });
+  if (decision === "renamed" && trashDir !== undefined) {
+    return cleanupResult("renamed", { trashDir });
+  }
+  if (decision === "removed") {
+    forgetOwnedFile(worktreeDir);
+    return cleanupResult("ready", trashDir !== undefined ? { trashDir } : undefined);
+  }
+  return cleanupResult("pending", {
+    ...(trashDir !== undefined ? { trashDir } : {}),
+    ...(fallbackDir !== undefined && NodeFS.existsSync(fallbackDir) ? { fallbackDir } : {}),
+    pendingReason: reuse.reusable ? "present" : reuse.reason,
+  });
+}
+
+export async function quarantineReleaseWorktree(
+  repoRoot: string,
+  worktreeDir: string,
+  logDir?: string,
+  onStillRunning?: (message: string) => void,
+): Promise<ReleaseWorktreeCleanup> {
+  const logs = releaseLogDir(worktreeDir, logDir);
+  if (!NodeFS.existsSync(worktreeDir)) {
+    const pruned = await runGitWorktree(
+      repoRoot,
+      ["worktree", "prune"],
+      "prune",
+      logs,
+      GIT_WORKTREE_REMOVE_TIMEOUT_MS,
+      onStillRunning,
+    );
+    return reusableAfterGit(
+      repoRoot,
+      worktreeDir,
+      logs,
+      pruned.exited && !pruned.timedOut,
+      false,
+      "prune",
+    );
+  }
+  detachMarkerAndJunctions(worktreeDir);
+  const trashDir = NodePath.join(
+    NodePath.dirname(worktreeDir),
+    `.trash-${process.pid}-${DateTime.toEpochMillis(DateTime.nowUnsafe())}-${NodeCrypto.randomBytes(4).toString("hex")}`,
+  );
+  try {
+    NodeFS.renameSync(worktreeDir, trashDir);
+  } catch {
+    const removed = await runGitWorktree(
+      repoRoot,
+      ["worktree", "remove", "--force", "--force", worktreeDir],
+      "remove",
+      logs,
+      GIT_WORKTREE_REMOVE_TIMEOUT_MS,
+      onStillRunning,
+    );
+    return reusableAfterGit(
+      repoRoot,
+      worktreeDir,
+      logs,
+      removed.exited && !removed.timedOut,
+      false,
+      "remove",
+      undefined,
+      worktreeDir,
+    );
+  }
+  forgetOwnedFile(worktreeDir);
+  const pruned = await runGitWorktree(
+    repoRoot,
+    ["worktree", "prune"],
+    "prune",
+    logs,
+    GIT_WORKTREE_REMOVE_TIMEOUT_MS,
+    onStillRunning,
+  );
+  return reusableAfterGit(
+    repoRoot,
+    worktreeDir,
+    logs,
+    pruned.exited && !pruned.timedOut,
+    true,
+    "prune",
+    trashDir,
+  );
+}
+
+export async function deleteQuarantinedReleaseWorktree(
+  trashDir: string,
+  _worktreeDir: string,
+): Promise<void> {
+  try {
+    rmReleaseTree(trashDir);
+  } catch {
+    // EPERM while deleting the trash dir must not turn a finished release into exit 1.
+  }
+}
+
+export async function removeReleaseWorktree(repoRoot: string, worktreeDir: string): Promise<void> {
+  const cleanup = await quarantineReleaseWorktree(repoRoot, worktreeDir);
+  if (cleanup.trashDir !== undefined) {
+    await deleteQuarantinedReleaseWorktree(cleanup.trashDir, worktreeDir);
+  }
+  if (cleanup.fallbackDir !== undefined) {
+    try {
+      rmReleaseTree(cleanup.fallbackDir);
+    } catch {
+      // The caller reports the path when it is still there.
+    }
+  }
+  if (NodeFS.existsSync(worktreeDir)) {
+    throw new Error(worktreePendingMessage(worktreeDir, cleanup.pendingReason ?? "present"));
+  }
+}
+
+function trashHolderIsLive(name: string): boolean {
+  const match = RELEASE_TRASH_NAME.exec(name);
+  const pid = Number(match?.[1]);
+  const createdMs = Number(match?.[2]);
+  if (!Number.isSafeInteger(pid) || pid <= 0 || !Number.isSafeInteger(createdMs)) return false;
+  if (!isProcessAlive(pid)) return false;
+  const createdIso = DateTime.formatIso(DateTime.makeUnsafe(createdMs));
+  if (lockStampPredatesBoot(createdIso)) return false;
+  return !processStartedAfter(pid, createdIso);
+}
+
+export async function pruneOtherReleaseWorktrees(
   repoRoot: string,
   worktreeRoot: string,
   keepDir: string,
   logPath: string,
-): void {
+  pendingTrash: string[] = [],
+  deferredDeletes?: string[],
+  onStillRunning?: (message: string) => void,
+): Promise<void> {
   let names: string[];
   try {
     names = NodeFS.readdirSync(worktreeRoot);
@@ -285,16 +869,55 @@ export function pruneOtherReleaseWorktrees(
   const keep = NodePath.resolve(keepDir);
   const removed: string[] = [];
   for (const name of names) {
-    if (!RELEASE_WORKTREE_NAME.test(name)) continue;
     const full = NodePath.join(worktreeRoot, name);
+    if (RELEASE_TRASH_NAME.test(name)) {
+      if (trashHolderIsLive(name)) continue;
+      if (deferredDeletes) {
+        deferredDeletes.push(full);
+        continue;
+      }
+      try {
+        rmReleaseTree(full);
+      } catch {
+        // A trash dir still open is removed on the next prune.
+      }
+      if (!NodeFS.existsSync(full)) removed.push(full);
+      continue;
+    }
+    if (/^[0-9a-f]{10}\.owned$/.test(name)) {
+      const shaDir = NodePath.join(worktreeRoot, name.slice(0, -".owned".length));
+      if (!NodeFS.existsSync(shaDir)) {
+        try {
+          NodeFS.rmSync(full, { force: true });
+        } catch {
+          // The proof file is retried with the next prune.
+        }
+      }
+      continue;
+    }
+    if (!RELEASE_WORKTREE_NAME.test(name)) continue;
     if (NodePath.resolve(full) === keep) continue;
     const owned =
       NodeFS.existsSync(NodePath.join(full, ".git")) ||
       NodeFS.existsSync(NodePath.join(full, RELEASE_WORKTREE_MARKER)) ||
-      NodeFS.existsSync(NodePath.join(full, RELEASE_WORKTREE_OWNED));
+      NodeFS.existsSync(NodePath.join(full, RELEASE_WORKTREE_OWNED)) ||
+      NodeFS.existsSync(releaseOwnedPath(full));
     if (!owned) continue;
-    removed.push(full);
-    removeReleaseWorktree(repoRoot, full);
+    const cleanup = await quarantineReleaseWorktree(
+      repoRoot,
+      full,
+      NodePath.dirname(logPath),
+      onStillRunning,
+    );
+    for (const dir of pathsDeletedAfterLockRelease(cleanup)) pendingTrash.push(dir);
+    if (cleanup.fallbackDir !== undefined) {
+      try {
+        rmReleaseTree(cleanup.fallbackDir);
+      } catch {
+        // A canonical path is removed only while the release lock is held.
+      }
+    }
+    if (!NodeFS.existsSync(full)) removed.push(full);
   }
   if (removed.length === 0) return;
   const line = `pruned ${removed.length} release worktrees:\n${removed.join("\n")}\n`;
@@ -313,7 +936,7 @@ function pruneOldFiles(dir: string): void {
   } catch {
     return;
   }
-  const cutoff = Date.now() - 14 * 24 * 60 * 60 * 1000;
+  const cutoff = DateTime.toEpochMillis(DateTime.nowUnsafe()) - 14 * 24 * 60 * 60 * 1000;
   for (const name of names) {
     const full = NodePath.join(dir, name);
     try {
@@ -341,7 +964,13 @@ export interface EscalationPayload {
   readonly logTail?: string;
 }
 
-const SILENT_RETRY_STAGES = new Set(["worktree", "resolve-main", "unexpected", "install"]);
+const SILENT_RETRY_STAGES = new Set([
+  "worktree",
+  "resolve-main",
+  "unexpected",
+  "install",
+  "native-deps",
+]);
 
 function isSilentRetryStage(stage: string): boolean {
   return (
@@ -381,14 +1010,39 @@ export function readCommittedAndroidVersionFloor(
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
 }
 
+export function redactOwnerAlertText(
+  text: string,
+  profile = process.env.USERPROFILE ?? "",
+): string {
+  const escaped = profile.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const withoutProfile = escaped ? text.replace(new RegExp(escaped, "gi"), "~") : text;
+  return withoutProfile
+    .replace(
+      /(?:~[\\/]|[A-Za-z]:[\\/]|\/)(?:[^\\/\s"'<>|:]+[\\/])*[^\\/\s"'<>|:]+/g,
+      (match) => (match.startsWith("~") ? "~/" : "") + match.split(/[\\/]/).pop(),
+    )
+    .slice(0, 300);
+}
+
 function ownerAlertText(payload: EscalationPayload, recordPath: string): string {
+  const packageName = payload.stage.endsWith(":lite")
+    ? "local.t3.lite"
+    : payload.stage.endsWith(":plus")
+      ? "com.t3tools.t3code"
+      : "unknown";
   return [
     "בניית האנדרואיד נכשלה.",
-    `SHA: ${payload.sourceSha}`,
+    `SHA: ${payload.sourceSha.slice(0, 10)}`,
+    `Package: ${packageName} (build stage: ${payload.stage})`,
+    "versionCode: unknown; artifact: not available",
+    "Outcome: the Android release build did not complete.",
+    "Action: inspect the failure record and resolve the build error.",
     `שלב: ${payload.stage}`,
-    `שגיאה: ${payload.message}`,
-    `רשומה: ${recordPath}`,
-    ...(payload.logTail ? ["", "זנב הלוג:", "```", payload.logTail, "```"] : []),
+    `שגיאה: ${redactOwnerAlertText(payload.message)}`,
+    `רשומה: ${NodePath.basename(recordPath)}`,
+    ...(payload.logTail
+      ? ["", "זנב הלוג:", "```", redactOwnerAlertText(payload.logTail), "```"]
+      : []),
   ].join("\n");
 }
 
@@ -411,6 +1065,162 @@ function repairRequestText(
   ].join("\n");
 }
 
+const decodeQueuedAlert = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      id: Schema.String,
+      target: Schema.String,
+      text: Schema.String,
+      ownerText: Schema.optional(Schema.String),
+      createdAt: Schema.Number,
+    }),
+  ),
+);
+const postAlertWebhook = Effect.fn("postAlertWebhook")(function* (
+  url: string,
+  episodeId: string,
+  body: string,
+  doFetch: typeof fetch,
+) {
+  const response = yield* Effect.tryPromise({
+    try: () =>
+      doFetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json", "Idempotency-Key": episodeId },
+        body,
+        signal: AbortSignal.timeout(15_000),
+      }),
+    catch: (error) => new PipelineError({ stage: "escalation", message: String(error) }),
+  }).pipe(Effect.option);
+  return Option.isSome(response) && response.value.ok;
+});
+
+export const retryUnacknowledgedAlerts = Effect.fn("retryUnacknowledgedAlerts")(
+  function* (options: {
+    stateDir: string;
+    observations: string;
+    owner: string;
+    repair?: string | undefined;
+    webhook?: string | undefined;
+    mcpCallCommand?: string;
+    fetchImpl?: typeof fetch;
+  }) {
+    const fs = yield* FileSystem.FileSystem,
+      path = yield* Path.Path;
+    const folder = path.join(options.stateDir, "alerts");
+    if (!(yield* fs.exists(folder))) return;
+    const ack = yield* fs
+      .readFileString(path.join(path.dirname(options.observations), "acknowledged-alerts.json"))
+      .pipe(
+        Effect.flatMap(decodeAcknowledgedAlerts),
+        Effect.orElseSucceed(() => [] as string[]),
+      );
+    const now = yield* Clock.currentTimeMillis;
+    for (const name of yield* fs.readDirectory(folder)) {
+      if (
+        !/^[a-f0-9]{12}-[0-9]+-(terminal|advisory)-[a-f0-9]{8}\.json$/.test(name) ||
+        ack.includes(name)
+      )
+        continue;
+      const file = path.join(folder, name);
+      const e = yield* fs
+        .readFileString(file)
+        .pipe(Effect.flatMap(decodeQueuedAlert), Effect.option);
+      if (Option.isNone(e)) continue;
+      let envelope = e.value;
+      if (
+        now - envelope.createdAt < 120_000 ||
+        (envelope.target !== options.owner && envelope.target !== options.repair) ||
+        !envelope.id.endsWith(":" + name)
+      )
+        continue;
+      const sent = yield* callAcpMcpTool(
+        "t3_thread_send",
+        {
+          threadId: envelope.target,
+          message: envelope.text,
+          mode: "queue",
+          clientRequestId: envelope.id,
+        },
+        options.mcpCallCommand,
+      ).pipe(Effect.result);
+      let accepted = sent._tag === "Success";
+      if (
+        sent._tag === "Failure" &&
+        envelope.target === options.repair &&
+        options.owner &&
+        /thread.*(not found|missing|archived)|(?:not found|missing|archived).*thread/i.test(
+          String(sent.failure),
+        )
+      ) {
+        const ownerText =
+          envelope.ownerText ??
+          "Android release: repair thread is missing or archived, so the repair request could not be delivered.\nPackage: unknown; versionCode: unknown; artifact: unknown.\nOutcome: automatic repair could not be requested.\nAction: inspect the failure details below and repair the release.\n" +
+            envelope.text
+              .split("\n")
+              .slice(2)
+              .map((line) =>
+                line.startsWith("Failure record: ")
+                  ? "Failure record: " + path.basename(line.slice(16))
+                  : line.slice(0, 300),
+              )
+              .join("\n")
+              .slice(0, 600);
+        envelope = { ...envelope, target: options.owner, text: ownerText };
+        yield* Effect.acquireUseRelease(
+          Effect.tryPromise({
+            try: () =>
+              acquireServiceSelectionLock(
+                path.join(path.dirname(options.observations), "alert-locks", name),
+              ),
+            catch: (error) => new PipelineError({ stage: "escalation", message: String(error) }),
+          }),
+          () =>
+            Effect.gen(function* () {
+              yield* fs.writeFileString(file + ".tmp", yield* encodeJson(envelope));
+              yield* fs.rename(file + ".tmp", file);
+            }),
+          (release) =>
+            Effect.sync(release).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Android release alert lock cleanup failed", { cause }),
+              ),
+            ),
+        );
+        accepted = Option.isSome(
+          yield* callAcpMcpTool(
+            "t3_thread_send",
+            {
+              threadId: options.owner,
+              message: ownerText,
+              mode: "queue",
+              clientRequestId: envelope.id,
+            },
+            options.mcpCallCommand,
+          ).pipe(Effect.option),
+        );
+      }
+      if (
+        accepted ||
+        (options.webhook &&
+          (yield* postAlertWebhook(
+            options.webhook,
+            envelope.id,
+            yield* encodeJson({
+              event: "android_release_failed",
+              episodeId: envelope.id,
+              target: envelope.target,
+              messageText: envelope.text,
+              recordPath: path.join(options.stateDir, "failures", name),
+            }),
+            options.fetchImpl ?? fetch,
+          )))
+      )
+        yield* fs.remove(file, { force: true });
+    }
+  },
+);
+
 export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(function* (options: {
   readonly stateDir: string;
   readonly payload: EscalationPayload;
@@ -418,6 +1228,8 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
   readonly threadId?: string;
   readonly repairThreadId?: string;
   readonly notify?: "owner" | "repair";
+  readonly terminal?: boolean;
+  readonly attemptId?: string;
   readonly mcpCallCommand?: string;
   readonly fetchImpl?: typeof fetch;
 }) {
@@ -427,17 +1239,92 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
   const stamp = yield* Clock.currentTimeMillis;
   const failuresDir = path.join(options.stateDir, "failures");
   yield* fs.makeDirectory(failuresDir, { recursive: true });
+  const kind = options.terminal === false ? "advisory" : "terminal";
   const recordPath = path.join(
     failuresDir,
-    `${options.payload.sourceSha.slice(0, 12)}-${stamp}.json`,
+    `${options.payload.sourceSha.slice(0, 12)}-${stamp}-${kind}-${NodeCrypto.randomBytes(4).toString("hex")}.json`,
   );
-  const record = { ...options.payload, recordedAt: now };
-  yield* fs.writeFileString(recordPath, `${yield* encodeJson(record)}\n`);
+  const suppliedAttemptId = options.attemptId?.trim();
+  const attemptId =
+    suppliedAttemptId && suppliedAttemptId.length > 0 ? suppliedAttemptId : runnerAttemptId();
+  const record = {
+    ...options.payload,
+    recordedAt: now,
+    ...(attemptId ? { attemptId } : {}),
+    ...(options.terminal === false ? { terminal: false } : {}),
+  };
+  const body = `${yield* encodeJson(record)}\n`;
+  const tempPath = `${recordPath}.tmp`;
+  yield* fs.writeFileString(tempPath, body);
+  yield* fs.rename(tempPath, recordPath);
 
   const alertText = ownerAlertText(options.payload, recordPath);
   const notify = options.notify ?? "owner";
   const repairThreadId = options.repairThreadId?.trim();
 
+  const observationFile = yield* Config.option(
+    Config.String("T3_ANDROID_RELEASE_OBSERVATIONS"),
+  ).pipe(
+    Effect.mapError(
+      (error) => new PipelineError({ stage: "configuration", message: String(error) }),
+    ),
+  );
+  const target = notify === "repair" && repairThreadId ? repairThreadId : options.threadId;
+  const episode = path.basename(recordPath);
+  const episodeId =
+    "server:android-release-alert:build:" +
+    options.payload.sourceSha +
+    ":" +
+    options.payload.stage +
+    ":" +
+    episode;
+  const queueAlert = Effect.gen(function* () {
+    if (!target) return { escalated: false, channel: "local-only" as const, recordPath };
+    const folder = path.join(options.stateDir, "alerts");
+    yield* fs.makeDirectory(folder, { recursive: true });
+
+    const envelope = {
+      id: episodeId,
+      createdAt: stamp,
+      target,
+      ownerText: alertText,
+      text:
+        notify === "repair" && repairThreadId
+          ? repairRequestText(options.payload, recordPath, options.threadId)
+          : alertText,
+    };
+    const file = path.join(folder, episode);
+    yield* fs.writeFileString(file + ".tmp", yield* encodeJson(envelope));
+    yield* fs.rename(file + ".tmp", file);
+    yield* Console.error("Android release alert queued for server delivery", {
+      target,
+      recordPath,
+    });
+    return { escalated: true, channel: "outbox" as const, recordPath };
+  });
+  const queued = Option.isSome(observationFile) ? yield* queueAlert : undefined;
+  const markAccepted =
+    queued && target
+      ? fs
+          .remove(path.join(options.stateDir, "alerts", episode), { force: true })
+          .pipe(Effect.ignore)
+      : Effect.void;
+  if (Option.isSome(observationFile)) {
+    const status = yield* fs
+      .readFileString(path.join(path.dirname(observationFile.value), "alert-consumer.json"))
+      .pipe(Effect.flatMap(decodeAlertConsumer), Effect.option);
+    if (
+      target &&
+      Option.isSome(status) &&
+      status.value.targets.includes(target) &&
+      stamp - status.value.at < 120_000
+    )
+      return queued!;
+    yield* Console.error(
+      "Android release alert consumer unavailable for target; trying configured fallback",
+      { target, recordPath },
+    );
+  }
   if (notify === "repair" && repairThreadId) {
     const sent = yield* callAcpMcpTool(
       "t3_thread_send",
@@ -445,11 +1332,14 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
         threadId: repairThreadId,
         message: repairRequestText(options.payload, recordPath, options.threadId),
         mode: "queue",
-        clientRequestId: `android-release-repair:${options.payload.sourceSha}:${options.payload.stage}`,
+        clientRequestId: Option.isSome(observationFile)
+          ? episodeId
+          : `android-release-repair:${options.payload.sourceSha}:${options.payload.stage}`,
       },
       options.mcpCallCommand,
     ).pipe(Effect.option);
     if (Option.isSome(sent)) {
+      yield* markAccepted;
       return { escalated: true, channel: "repair-thread" as const, recordPath };
     }
   }
@@ -461,11 +1351,14 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
         threadId: options.threadId,
         message: alertText,
         mode: "queue",
-        clientRequestId: `android-release-failure:${options.payload.sourceSha}:${options.payload.stage}`,
+        clientRequestId: Option.isSome(observationFile)
+          ? episodeId
+          : `android-release-failure:${options.payload.sourceSha}:${options.payload.stage}`,
       },
       options.mcpCallCommand,
     ).pipe(Effect.option);
     if (Option.isSome(sent)) {
+      yield* markAccepted;
       return { escalated: true, channel: "t3_thread_send" as const, recordPath };
     }
   }
@@ -474,24 +1367,16 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
     const doFetch = options.fetchImpl ?? fetch;
     const webhookBody = yield* encodeJson({
       event: "android_release_failed",
+      episodeId,
+      target,
       ...record,
-      messageText: alertText,
+      messageText:
+        notify === "repair" && repairThreadId
+          ? repairRequestText(options.payload, recordPath, options.threadId)
+          : alertText,
     });
-    const response = yield* Effect.tryPromise({
-      try: () =>
-        doFetch(options.webhookUrl!, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: webhookBody,
-          signal: AbortSignal.timeout(15_000),
-        }),
-      catch: (error) =>
-        new PipelineError({
-          stage: "escalation",
-          message: `Webhook POST failed: ${error instanceof Error ? error.message : String(error)}`,
-        }),
-    }).pipe(Effect.option);
-    if (Option.isSome(response) && response.value.ok) {
+    if (yield* postAlertWebhook(options.webhookUrl, episodeId, webhookBody, doFetch)) {
+      yield* markAccepted;
       return { escalated: true, channel: "webhook" as const, recordPath };
     }
   }
@@ -503,15 +1388,19 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
         threadId: options.threadId,
         message: alertText,
         mode: "queue",
-        clientRequestId: `android-release-failure:${options.payload.sourceSha}:${options.payload.stage}`,
+        clientRequestId: Option.isSome(observationFile)
+          ? episodeId
+          : `android-release-failure:${options.payload.sourceSha}:${options.payload.stage}`,
       },
       options.mcpCallCommand,
     ).pipe(Effect.option);
     if (Option.isSome(sent)) {
+      yield* markAccepted;
       return { escalated: true, channel: "t3_thread_send" as const, recordPath };
     }
   }
 
+  if (queued) return queued;
   return { escalated: false, channel: "local-record-only" as const, recordPath };
 });
 
@@ -545,12 +1434,20 @@ export function runLoggedCommand(input: {
   readonly env?: Record<string, string>;
   readonly logPath: string;
   readonly timeoutMs: number;
+  readonly shell?: boolean;
+  readonly waitForExit?: boolean;
+  readonly stillRunningLabel?: GitWorktreeHold;
+  readonly onStillRunning?: (message: string) => void;
+  readonly stopProcess?: (pid: number) => Promise<boolean>;
+  readonly timeoutGraceMs?: number;
 }): Promise<{
   readonly code: number | null;
   readonly signal: NodeJS.Signals | null;
   readonly stdout: string;
   readonly logTail: string;
   readonly timedOut: boolean;
+  readonly pid: number | undefined;
+  readonly exited: boolean;
 }> {
   NodeFS.mkdirSync(NodePath.dirname(input.logPath), { recursive: true });
   return new Promise((resolve) => {
@@ -561,9 +1458,10 @@ export function runLoggedCommand(input: {
         env: { ...process.env, ...input.env },
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
+        shell: input.shell === true,
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = errorText(error);
       try {
         NodeFS.appendFileSync(input.logPath, message);
       } catch {
@@ -575,6 +1473,8 @@ export function runLoggedCommand(input: {
         stdout: "",
         logTail: message.slice(-MAX_LOG_TAIL_CHARS),
         timedOut: false,
+        pid: undefined,
+        exited: true,
       });
       return;
     }
@@ -603,8 +1503,8 @@ export function runLoggedCommand(input: {
     const releasePipes = () => {
       child.stdout?.destroy();
       child.stderr?.destroy();
-      child.stdout?.unref();
-      child.stderr?.unref();
+      (child.stdout as unknown as { unref(): void } | null)?.unref();
+      (child.stderr as unknown as { unref(): void } | null)?.unref();
     };
     const finish = (code: number | null, signal: NodeJS.Signals | null) => {
       if (settled) return;
@@ -614,6 +1514,7 @@ export function runLoggedCommand(input: {
       if (graceTimer !== undefined) clearTimeout(graceTimer);
       takeStdout(Buffer.alloc(0), true);
       releasePipes();
+      const pid = child.pid;
       setImmediate(() => {
         resolve({
           code,
@@ -621,16 +1522,39 @@ export function runLoggedCommand(input: {
           stdout,
           logTail: readLogTail(input.logPath, stdout),
           timedOut,
+          pid,
+          exited: pid === undefined || !isProcessAlive(pid),
         });
       });
     };
     timer = setTimeout(() => {
+      if (settled) return;
+      if (input.waitForExit === true) {
+        const seconds = Math.round(input.timeoutMs / 1000);
+        const pidText = child.pid === undefined ? "unknown" : String(child.pid);
+        const op = input.stillRunningLabel ?? "command";
+        const line = `git worktree ${op} still running after ${seconds}s, pid ${pidText}; holding run.lock`;
+        try {
+          NodeFS.appendFileSync(input.logPath, `${line}\n`);
+        } catch {
+          // The callback still reports the live child.
+        }
+        input.onStillRunning?.(line);
+        return;
+      }
       timedOut = true;
-      if (child.pid !== undefined) void killProcessTree(child.pid);
-      killTimer = setTimeout(() => finish(null, null), 15_000);
+      const graceMs = input.timeoutGraceMs ?? 15_000;
+      if (child.pid === undefined) {
+        finish(null, null);
+        return;
+      }
+      // oxlint-disable-next-line effecttsgo/global-timers -- The finish timer starts with the timeout, not after stop resolves.
+      killTimer = setTimeout(() => finish(null, null), graceMs);
+      const stop = input.stopProcess ?? killProcessTree;
+      void waitForBoolean(stop(child.pid), CANCEL_WAIT_MS);
     }, input.timeoutMs);
     child.on("error", (error) => {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = errorText(error);
       try {
         NodeFS.appendFileSync(input.logPath, message);
       } catch {
@@ -660,6 +1584,9 @@ const runCommandCapture = Effect.fn("runCommandCapture")(function* (
     readonly env?: Record<string, string>;
     readonly logPath?: string;
     readonly timeoutMs?: number;
+    readonly shell?: boolean;
+    readonly holdUntilExit?: GitWorktreeHold;
+    readonly onStillRunning?: (message: string) => void;
   },
 ) {
   const logPath = options?.logPath ?? NodePath.join(NodeOS.tmpdir(), `t3-android-${stage}.log`);
@@ -671,6 +1598,14 @@ const runCommandCapture = Effect.fn("runCommandCapture")(function* (
         args,
         ...(options?.cwd ? { cwd: options.cwd } : {}),
         ...(options?.env ? { env: options.env } : {}),
+        ...(options?.shell ? { shell: true } : {}),
+        ...(options?.holdUntilExit
+          ? {
+              waitForExit: true,
+              stillRunningLabel: options.holdUntilExit,
+              ...(options.onStillRunning ? { onStillRunning: options.onStillRunning } : {}),
+            }
+          : {}),
         logPath,
         timeoutMs,
       }),
@@ -678,9 +1613,7 @@ const runCommandCapture = Effect.fn("runCommandCapture")(function* (
       new PipelineError({
         stage,
         message: `${command} failed to start`,
-        logTail: (error instanceof Error ? error.message : String(error)).slice(
-          -MAX_LOG_TAIL_CHARS,
-        ),
+        logTail: errorText(error).slice(-MAX_LOG_TAIL_CHARS),
       }),
   });
   if (result.timedOut || result.code !== 0) {
@@ -708,8 +1641,9 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
   readonly worktreeRoot: string;
   readonly dryRun: boolean;
   readonly skipDelivery: boolean;
-  readonly keepWorktree: boolean;
   readonly preferredClientId?: string;
+  readonly keepWorktree: boolean;
+  readonly onStillRunning?: (message: string) => void;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -719,32 +1653,39 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
   const artifactsDir = path.join(options.stateDir, "artifacts");
   const releasesDir = path.join(options.stateDir, "releases");
 
-  if (!(yield* fs.exists(receiptsPath))) {
-    return yield* new PipelineError({
-      stage: "preflight",
-      message: `Missing installed receipts file at ${receiptsPath}. Seed it before running the release pipeline.`,
-    });
-  }
-
   const shortSha = options.sourceSha.slice(0, 10);
   const worktreeDir = path.join(options.worktreeRoot, shortSha);
   const stageLog = (stage: string) =>
     path.join(options.stateDir, "logs", `${shortSha}-${stage.replace(/[^a-z0-9]+/gi, "_")}.log`);
   yield* fs.makeDirectory(options.worktreeRoot, { recursive: true });
   let createdWorktree = false;
+  const pendingTrash: string[] = [];
+  const deferredDeletes: string[] = [];
   return yield* withFileLock(
     path.join(options.stateDir, "run.lock"),
     Effect.gen(function* () {
-      yield* Effect.sync(() => {
+      const observations = yield* Config.option(
+        Config.String("T3_ANDROID_RELEASE_OBSERVATIONS"),
+      ).pipe(
+        Effect.mapError(
+          (error) => new PipelineError({ stage: "configuration", message: String(error) }),
+        ),
+      );
+      if (!options.dryRun && Option.isSome(observations))
+        yield* syncReleaseObservations(options.stateDir, receiptsPath, observations.value);
+      yield* Effect.promise(async () => {
         try {
           pruneOldFiles(path.join(options.stateDir, "logs"));
           pruneOldFiles(path.join(options.stateDir, "builds"));
           if (!options.dryRun) {
-            pruneOtherReleaseWorktrees(
+            await pruneOtherReleaseWorktrees(
               options.repoRoot,
               options.worktreeRoot,
               worktreeDir,
               stageLog("prune"),
+              pendingTrash,
+              deferredDeletes,
+              options.onStillRunning,
             );
           }
         } catch {
@@ -752,30 +1693,46 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
         }
       });
 
-      yield* Effect.sync(() => {
-        removeReleaseWorktree(options.repoRoot, worktreeDir);
+      yield* Effect.tryPromise({
+        try: async () => {
+          const stale = await quarantineReleaseWorktree(
+            options.repoRoot,
+            worktreeDir,
+            path.join(options.stateDir, "logs"),
+            options.onStillRunning,
+          );
+          for (const dir of pathsDeletedAfterLockRelease(stale)) pendingTrash.push(dir);
+          if (stale.status === "pending") {
+            throw new Error(worktreePendingMessage(worktreeDir, stale.pendingReason));
+          }
+        },
+        catch: (error) =>
+          new PipelineError({
+            stage: "worktree",
+            message: errorText(error),
+          }),
+      });
+      createdWorktree = true;
+      yield* Effect.try({
+        try: () => NodeFS.writeFileSync(releaseOwnedPath(worktreeDir), `${options.sourceSha}\n`),
+        catch: (error) =>
+          new PipelineError({
+            stage: "worktree",
+            message: `Could not mark the build worktree owned: ${errorText(error)}`,
+          }),
       });
       yield* runCommandCapture(
         "worktree",
         "git",
         ["worktree", "add", "--force", "--force", "--detach", worktreeDir, options.sourceSha],
-        { cwd: options.repoRoot, logPath: stageLog("worktree") },
+        {
+          cwd: options.repoRoot,
+          logPath: stageLog("worktree"),
+          timeoutMs: GIT_WORKTREE_ADD_TIMEOUT_MS,
+          holdUntilExit: "add",
+          ...(options.onStillRunning ? { onStillRunning: options.onStillRunning } : {}),
+        },
       );
-      createdWorktree = true;
-      yield* Effect.try({
-        try: () =>
-          NodeFS.writeFileSync(
-            NodePath.join(worktreeDir, RELEASE_WORKTREE_OWNED),
-            `${options.sourceSha}\n`,
-          ),
-        catch: (error) =>
-          new PipelineError({
-            stage: "worktree",
-            message: `Could not mark the build worktree owned: ${
-              error instanceof Error ? error.message : String(error)
-            }`,
-          }),
-      });
       const installArgs = [
         "pnpm",
         "install",
@@ -786,7 +1743,6 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
         "@t3tools/scripts...",
       ] as const;
       const installLog = stageLog("install");
-      const platform = yield* HostProcess.Platform;
       const noteInstall = (flags: string) => {
         try {
           NodeFS.mkdirSync(NodePath.dirname(installLog), { recursive: true });
@@ -798,14 +1754,18 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
           // The install output is still captured by the stage log.
         }
       };
-      const runInstall = (flags: ReadonlyArray<string>) => {
-        const spawn = corepackCommand(platform, [...installArgs, ...flags]);
-        return runCommandCapture("install", spawn.command, spawn.args, {
+      const runInstall = Effect.fn("runInstall")(function* (flags: ReadonlyArray<string>) {
+        const spawn = yield* resolveInstallSpawn({
+          args: [...installArgs, ...flags],
+          worktreeDir,
+        });
+        return yield* runCommandCapture("install", spawn.command, spawn.args, {
           cwd: worktreeDir,
           logPath: installLog,
           env: INSTALL_ENV,
+          shell: spawn.shell,
         });
-      };
+      });
       noteInstall("--offline");
       const installedOffline = yield* runInstall(["--offline"]).pipe(Effect.option);
       if (installedOffline._tag === "None") {
@@ -816,8 +1776,8 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
         try: () => assertWorktreeNativeDeps(worktreeDir),
         catch: (error) =>
           new PipelineError({
-            stage: "install",
-            message: error instanceof Error ? error.message : String(error),
+            stage: "native-deps",
+            message: errorText(error),
           }),
       });
       yield* Effect.try({
@@ -829,9 +1789,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
         catch: (error) =>
           new PipelineError({
             stage: "worktree",
-            message: `Could not mark the build worktree ready: ${
-              error instanceof Error ? error.message : String(error)
-            }`,
+            message: `Could not mark the build worktree ready: ${errorText(error)}`,
           }),
       });
 
@@ -867,7 +1825,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
             (error) =>
               new PipelineError({
                 stage: "planner",
-                message: `Invalid planner JSON output: ${error instanceof Error ? error.message : String(error)}`,
+                message: `Invalid planner JSON output: ${errorText(error)}`,
                 logTail: plannerStdout.slice(-MAX_LOG_TAIL_CHARS),
               }),
           ),
@@ -881,8 +1839,18 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
           };
         }
 
+        const plan = Option.isSome(observations)
+          ? {
+              ...parsedPlan.plan,
+              jobs: parsedPlan.plan.jobs.map((job) =>
+                job.action === "ota"
+                  ? { ...job, action: "apk" as const, reason: "APK-only server delivery" }
+                  : job,
+              ),
+            }
+          : parsedPlan.plan;
         if (options.dryRun) {
-          return { status: "dry-run" as const, plan: parsedPlan.plan };
+          return { status: "dry-run" as const, plan };
         }
 
         yield* fs.makeDirectory(artifactsDir, { recursive: true });
@@ -894,7 +1862,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
           : "";
         const builtJobs: Array<Record<string, unknown>> = [];
 
-        for (const job of parsedPlan.plan.jobs) {
+        for (const job of plan.jobs) {
           if (job.action === "skip") {
             builtJobs.push({
               jobId: job.jobId,
@@ -928,7 +1896,7 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
                 (error) =>
                   new PipelineError({
                     stage: `pack-ota:${job.variant}`,
-                    message: `Invalid pack-plus-update JSON: ${error instanceof Error ? error.message : String(error)}`,
+                    message: `Invalid pack-plus-update JSON: ${errorText(error)}`,
                     logTail: packStdout.slice(-MAX_LOG_TAIL_CHARS),
                   }),
               ),
@@ -1058,23 +2026,24 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
           builtJobs.push(releaseRecord);
         }
 
-        const delivery = options.skipDelivery
-          ? { skipped: true }
-          : yield* Effect.gen(function* () {
-              const bridge = yield* makeMcpAndroidBridgeClient();
-              return yield* drainDeliveryQueue({
-                stateDir: options.stateDir,
-                bridge,
-                ...(options.preferredClientId
-                  ? { preferredClientId: options.preferredClientId }
-                  : {}),
-              });
-            }).pipe(
-              Effect.catch((error) =>
-                Effect.succeed({ deviceConnected: false, error: error.message }),
-              ),
-            );
-
+        const delivery = Option.isSome(observations)
+          ? { queued: true }
+          : options.skipDelivery
+            ? { skipped: true }
+            : yield* Effect.gen(function* () {
+                const bridge = yield* makeMcpAndroidBridgeClient();
+                return yield* drainDeliveryQueue({
+                  stateDir: options.stateDir,
+                  bridge,
+                  ...(options.preferredClientId
+                    ? { preferredClientId: options.preferredClientId }
+                    : {}),
+                });
+              }).pipe(
+                Effect.catch((error) =>
+                  Effect.succeed({ deviceConnected: false, error: error.message }),
+                ),
+              );
         return {
           status: "completed" as const,
           sourceSha: options.sourceSha,
@@ -1086,11 +2055,54 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
       return yield* executeInWorktree.pipe(
         Effect.tap(() =>
           Effect.sync(() => {
-            writeBuildOutcome(options.stateDir, options.sourceSha, process.pid, 0);
+            const attemptId = runnerAttemptId();
+            if (options.dryRun) {
+              writeSkippedBuildOutcome(
+                options.stateDir,
+                options.sourceSha,
+                process.pid,
+                "dry-run",
+                RUNNER_STARTED_AT,
+                attemptId,
+              );
+              return;
+            }
+            writeBuildOutcome(
+              options.stateDir,
+              options.sourceSha,
+              process.pid,
+              0,
+              RUNNER_STARTED_AT,
+              attemptId,
+            );
           }),
         ),
       );
-    }),
+    }).pipe(
+      Effect.ensuring(
+        Effect.promise(async () => {
+          if (!createdWorktree || options.keepWorktree) return;
+          try {
+            const trashed = await quarantineReleaseWorktree(
+              options.repoRoot,
+              worktreeDir,
+              path.join(options.stateDir, "logs"),
+              options.onStillRunning,
+            );
+            for (const dir of pathsDeletedAfterLockRelease(trashed)) pendingTrash.push(dir);
+            if (trashed.fallbackDir !== undefined) {
+              try {
+                rmReleaseTree(trashed.fallbackDir);
+              } catch {
+                // The release lock is still held, so a later checkout cannot reuse this path yet.
+              }
+            }
+          } catch {
+            // A stuck registration is retried on the next run. It must not replace the build error.
+          }
+        }),
+      ),
+    ),
     { timeoutMs: 60_000 },
   ).pipe(
     Effect.catchTags({
@@ -1098,15 +2110,20 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
         Effect.fail(new PipelineError({ stage: "lock-busy", message: error.message })),
     }),
     Effect.ensuring(
-      Effect.sync(() => {
-        try {
-          if (createdWorktree && !options.keepWorktree) {
-            removeReleaseWorktree(options.repoRoot, worktreeDir);
-          }
-        } catch {
-          // EPERM while deleting the worktree must not turn a finished release into exit 1.
+      Effect.promise(async () => {
+        for (const trashed of pendingTrash) {
+          if (!NodePath.basename(trashed).startsWith(".trash-")) continue;
+          await deleteQuarantinedReleaseWorktree(trashed, worktreeDir);
         }
-      }).pipe(Effect.ignore),
+        for (const dir of deferredDeletes) {
+          if (!NodePath.basename(dir).startsWith(".trash-")) continue;
+          try {
+            rmReleaseTree(dir);
+          } catch {
+            // An open handle keeps the trash directory until a later run.
+          }
+        }
+      }),
     ),
   );
 });
@@ -1119,8 +2136,8 @@ const command = Command.make(
     worktreeRoot: Flag.String("worktree-root").pipe(Flag.withDefault(defaultWorktreeRoot())),
     dryRun: Flag.Boolean("dry-run").pipe(Flag.withDefault(false)),
     skipDelivery: Flag.Boolean("skip-delivery").pipe(Flag.withDefault(false)),
-    keepWorktree: Flag.Boolean("keep-worktree").pipe(Flag.withDefault(false)),
     clientId: Flag.String("client-id").pipe(Flag.optional),
+    keepWorktree: Flag.Boolean("keep-worktree").pipe(Flag.withDefault(false)),
     escalateWebhook: Flag.String("escalate-webhook").pipe(Flag.optional),
     escalateThread: Flag.String("escalate-thread").pipe(
       Flag.withDefault(process.env.T3_ANDROID_ESCALATION_THREAD_ID ?? DEFAULT_ESCALATION_THREAD_ID),
@@ -1134,8 +2151,8 @@ const command = Command.make(
     worktreeRoot,
     dryRun,
     skipDelivery,
-    keepWorktree,
     clientId,
+    keepWorktree,
     escalateWebhook,
     escalateThread,
     repairThread,
@@ -1148,6 +2165,7 @@ const command = Command.make(
         : (yield* runCommandCapture("resolve-main", "git", ["rev-parse", "refs/heads/main"], {
             cwd: repoRoot,
           })).trim();
+      clearBuildOutcome(stateDir, sourceSha, process.pid);
 
       const envWebhook = yield* Config.option(
         Config.String("T3_ANDROID_ESCALATION_WEBHOOK_URL"),
@@ -1168,15 +2186,42 @@ const command = Command.make(
         worktreeRoot,
         dryRun,
         skipDelivery,
-        keepWorktree,
         ...(Option.isSome(clientId) ? { preferredClientId: clientId.value } : {}),
+        keepWorktree,
+        ...(noEscalate
+          ? {}
+          : {
+              onStillRunning: (message: string) => {
+                void Effect.runPromise(
+                  escalateReleaseFailure({
+                    stateDir,
+                    terminal: false,
+                    payload: { sourceSha, stage: "worktree", message },
+                    threadId: escalateThread,
+                    ...(webhookUrl ? { webhookUrl } : {}),
+                    notify: "owner",
+                  }).pipe(Effect.provide(NodeServices.layer), Effect.ignore),
+                );
+              },
+            }),
       };
 
       let attempt = 0;
       while (true) {
         const outcome = yield* Effect.result(runPipeline(pipelineOptions));
         if (outcome._tag === "Success") {
-          writeBuildOutcome(stateDir, sourceSha, process.pid, 0);
+          const attemptId = runnerAttemptId();
+          if (dryRun) {
+            writeSkippedBuildOutcome(
+              stateDir,
+              sourceSha,
+              process.pid,
+              "dry-run",
+              RUNNER_STARTED_AT,
+              attemptId,
+            );
+          } else
+            writeBuildOutcome(stateDir, sourceSha, process.pid, 0, RUNNER_STARTED_AT, attemptId);
           yield* Console.log(yield* encodeJson(outcome.success));
           return;
         }
@@ -1193,9 +2238,31 @@ const command = Command.make(
           : {
               sourceSha,
               stage: "unexpected",
-              message: error instanceof Error ? error.message : String(error),
+              message: errorText(error),
             };
-        if (dryRun || payload.stage === "lock-busy") {
+        if (payload.stage === "worktree" && payload.message.includes("is still in use")) {
+          writeSkippedBuildOutcome(
+            stateDir,
+            sourceSha,
+            process.pid,
+            "worktree-busy",
+            RUNNER_STARTED_AT,
+            runnerAttemptId(),
+            payload.message,
+          );
+          yield* Console.error(yield* encodeJson({ status: "not-escalated", attempt, ...payload }));
+          return yield* error;
+        }
+        const skipReason = releaseSkipReason(dryRun, payload.stage);
+        if (skipReason !== undefined) {
+          writeSkippedBuildOutcome(
+            stateDir,
+            sourceSha,
+            process.pid,
+            skipReason,
+            RUNNER_STARTED_AT,
+            runnerAttemptId(),
+          );
           yield* Console.error(yield* encodeJson({ status: "not-escalated", attempt, ...payload }));
           return yield* error;
         }
@@ -1208,7 +2275,14 @@ const command = Command.make(
           yield* Console.error(yield* encodeJson({ status: "retrying", attempt, ...payload }));
           continue;
         }
-        writeBuildOutcome(stateDir, sourceSha, process.pid, 1);
+        writeBuildOutcome(
+          stateDir,
+          sourceSha,
+          process.pid,
+          1,
+          RUNNER_STARTED_AT,
+          runnerAttemptId(),
+        );
 
         const escalation = noEscalate
           ? { escalated: false, channel: "disabled" as const }

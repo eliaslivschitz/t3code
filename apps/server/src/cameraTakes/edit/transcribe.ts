@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalRandom:off globalFetch:off -- local Whisper is a CLI beside ffmpeg, not an Effect service.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-random, effecttsgo/global-fetch -- local Whisper is a CLI beside ffmpeg, not an Effect service.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

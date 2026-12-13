@@ -1,4 +1,3 @@
-// @effect-diagnostics globalDate:off -- Visit records use the device clock, like the stamps they compare.
 import {
   beginProjectVisit,
   newestSeenUpdatedAt,

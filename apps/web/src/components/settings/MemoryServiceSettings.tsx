@@ -59,6 +59,15 @@ import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings"
 const MEMORY_SERVICES = { lobu: "Lobu", honcho: "Honcho" } as const;
 type MemoryServiceId = keyof typeof MEMORY_SERVICES;
 
+async function whileSaving(setSaving: (saving: boolean) => void, save: () => Promise<unknown>) {
+  setSaving(true);
+  try {
+    await save();
+  } finally {
+    setSaving(false);
+  }
+}
+
 function ServiceAvailabilitySelect({
   service,
   entry,
@@ -587,17 +596,14 @@ export function EnvironmentMemorySettings({
     entry: McpServerConfig,
     availability: McpServerAvailabilityMode,
   ) => {
-    setSaving(true);
-    try {
-      await update({
+    await whileSaving(setSaving, () =>
+      update({
         environmentId: environment.environmentId,
         input: {
           patch: buildEnvironmentMcpServerAvailabilityPatch(service, entry, availability),
         },
-      });
-    } finally {
-      setSaving(false);
-    }
+      }),
+    );
   };
 
   return (
@@ -614,15 +620,12 @@ export function EnvironmentMemorySettings({
               checked={continuityEnabled}
               disabled={!allowed || continuityLocked || saving}
               onCheckedChange={async (enableContinuityMemory) => {
-                setSaving(true);
-                try {
-                  await update({
+                await whileSaving(setSaving, () =>
+                  update({
                     environmentId: environment.environmentId,
                     input: { patch: { enableContinuityMemory } },
-                  });
-                } finally {
-                  setSaving(false);
-                }
+                  }),
+                );
               }}
             />
           }

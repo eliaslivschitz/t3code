@@ -49,6 +49,7 @@ export function CameraSettingsSheet(props: {
   readonly onControls: (update: CameraControlUpdate) => void;
   readonly onAudio: (uid: string) => void;
   readonly onRefreshInputs: () => void;
+  readonly onPinToHomeScreen: () => void;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -197,6 +198,20 @@ export function CameraSettingsSheet(props: {
           />
         </SheetSection>
       ) : null}
+
+      <SheetSection title={gt`Home screen`}>
+        <Pressable
+          accessibilityRole="button"
+          onPress={props.onPinToHomeScreen}
+          className="min-h-11 flex-row items-center gap-3 rounded-xl px-3 active:bg-white/10"
+        >
+          <AppSymbol name="square.grid.2x2" size={18} tintColor="white" />
+          <View className="flex-1">
+            <AppText className="text-white">{gt`Add Camera to home screen`}</AppText>
+            <AppText className="text-white/60">{gt`Opens straight into the camera`}</AppText>
+          </View>
+        </Pressable>
+      </SheetSection>
     </CameraSheet>
   );
 }
