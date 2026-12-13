@@ -111,6 +111,7 @@ import {
 } from "./threadListV2";
 import { QueuedMessageIcon } from "./queued-message-icon";
 import { shouldFadeThreadRow } from "./thread-row-emphasis";
+import { threadRowFillsTwoLines, threadRowTwoLineMinHeight } from "./thread-row-two-lines";
 import { ThreadSearchMatchExcerpt } from "./thread-search-match";
 import {
   ThreadHostPressureIcon,
@@ -2942,9 +2943,12 @@ export function ThreadRowLines(props: {
     content.agents
       ? content.agents
       : null;
+  // Two lines at least, the title tight to the top edge and the metadata to the bottom one, even
+  // when a thread has little to show.
+  const twoLineMinHeight = threadRowTwoLineMinHeight(metrics);
   if (providerLeading) {
     return (
-      <View className="flex-row items-start gap-2">
+      <View className="flex-row items-stretch gap-2">
         <ProviderInstanceIcon
           iconUrl={providerLeading.iconUrl}
           provider={providerLeading.instance.driverKind}
@@ -2954,29 +2958,29 @@ export function ThreadRowLines(props: {
           showBadge={providerLeading.instance.showBadge}
           surfaceColor={content.tone.providerSurfaceColor}
         />
-        <View className="min-w-0 flex-1">{body}</View>
+        <View className="min-w-0 flex-1 justify-between" style={{ minHeight: twoLineMinHeight }}>
+          {body}
+        </View>
       </View>
     );
   }
-  if (!leadingToken) return body;
-  // Two lines at least, the title tight to the top edge and the metadata to the bottom one, even
-  // when a thread has little to show.
-  const leadingIconSize = metrics.leadingIconSize;
+  if (!leadingToken) {
+    if (threadRowFillsTwoLines(layout.top[0]?.id)) {
+      return (
+        <View className="min-w-0 justify-between" style={{ minHeight: twoLineMinHeight }}>
+          {body}
+        </View>
+      );
+    }
+    return body;
+  }
   return (
     <View className="flex-row items-stretch gap-2">
       {threadRowItemNode(leadingToken, content, {
         leading: true,
         providerBadge: !agentsVisible,
       })}
-      <View
-        className="min-w-0 flex-1 justify-between"
-        style={{
-          minHeight: Math.max(
-            leadingIconSize,
-            metrics.titleLineHeight + metrics.metadataLineHeight + 2,
-          ),
-        }}
-      >
+      <View className="min-w-0 flex-1 justify-between" style={{ minHeight: twoLineMinHeight }}>
         {body}
       </View>
     </View>
