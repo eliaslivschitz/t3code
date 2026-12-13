@@ -7,6 +7,7 @@ import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.TypedValue
 import android.view.Gravity
@@ -58,22 +59,32 @@ object ControlConsent {
         if (service.getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
             return "The phone is locked; the person must unlock it before an agent can control it"
         }
+        if (!service.getSystemService(PowerManager::class.java).isInteractive) {
+            return "The phone screen is off; the person must wake and unlock it before an agent can control it"
+        }
+        // A second request must not ride on an approval the person gave for what the card showed.
+        if (pending != null) return "The phone is already asking the person about another action; try again after they answer"
         if (SystemClock.elapsedRealtime() < quietUntil) {
             return "The person just refused control of the phone; ask in chat before trying again"
         }
-        val answer = pending ?: CompletableDeferred<Boolean>().also {
-            if (!showPrompt(service, what, it)) return "Could not show the approval popup on the phone"
-            pending = it
+        val answer = CompletableDeferred<Boolean>()
+        if (!showPrompt(service, what, answer)) return "Could not show the approval popup on the phone"
+        pending = answer
+        val approved = try {
+            withTimeoutOrNull(ANSWER_TIMEOUT_MS) { answer.await() } ?: false
+        } finally {
+            answer.complete(false)
+            if (pending === answer) {
+                pending = null
+                dismissPrompt(service)
+            }
         }
-        val approved = withTimeoutOrNull(ANSWER_TIMEOUT_MS) { answer.await() } ?: false
-        answer.complete(approved)
-        if (pending === answer) {
-            pending = null
-            dismissPrompt(service)
-            if (!approved) quietUntil = SystemClock.elapsedRealtime() + REFUSAL_COOLDOWN_MS
+        if (!approved) {
+            quietUntil = SystemClock.elapsedRealtime() + REFUSAL_COOLDOWN_MS
+            return "The person did not allow controlling the phone"
         }
-        if (!approved) return "The person did not allow controlling the phone"
-        if (pill?.isAttachedToWindow != true && !showPill(service)) return "Could not show the control indicator on the phone"
+        val live = BbAccessibilityService.instance ?: return "T3Code+ accessibility stopped before control could start"
+        if (pill?.isAttachedToWindow != true && !showPill(live)) return "Could not show the control indicator on the phone"
         extend()
         return null
     }
@@ -136,7 +147,8 @@ object ControlConsent {
             setBackgroundColor(Color.argb(150, 0, 0, 0))
             setPadding(dp(context, 24), 0, dp(context, 24), 0)
             setOnClickListener { answer.complete(false) }
-            addView(card, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            val maxWidth = minOf(context.resources.displayMetrics.widthPixels - dp(context, 48), dp(context, 440))
+            addView(card, LinearLayout.LayoutParams(maxWidth, LinearLayout.LayoutParams.WRAP_CONTENT))
         }
         val added = runCatching {
             windows(context).addView(scrim, overlayParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT, Gravity.CENTER))
@@ -161,11 +173,13 @@ object ControlConsent {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = rounded(Color.rgb(255, 159, 10), dp(context, 24))
-            setPadding(dp(context, 14), dp(context, 4), dp(context, 4), dp(context, 4))
+            setPaddingRelative(dp(context, 14), dp(context, 4), dp(context, 4), dp(context, 4))
             addView(text(context, context.getString(R.string.control_consent_active), 13f, Color.BLACK))
             addView(button(context, R.string.control_consent_stop, Color.BLACK) { stop() }.apply {
                 minimumHeight = dp(context, 48)
                 minHeight = dp(context, 48)
+                minWidth = 0
+                minimumWidth = 0
                 setPadding(dp(context, 16), 0, dp(context, 16), 0)
             }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(context, 48)).apply {
                 marginStart = dp(context, 10)

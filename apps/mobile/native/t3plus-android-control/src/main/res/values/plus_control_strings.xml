@@ -102,4 +102,5 @@
     <string name="control_what_t3_screen">open a T3Code+ screen</string>
     <string name="control_what_intent">open another app</string>
     <string name="control_what_call">call %1$s</string>
+    <string name="control_what_clock">open the Clock app</string>
 </resources>

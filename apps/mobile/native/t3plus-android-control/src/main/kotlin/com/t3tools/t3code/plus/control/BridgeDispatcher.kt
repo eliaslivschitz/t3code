@@ -44,7 +44,8 @@ object BridgeDispatcher {
             val answer = try {
                 val ownerGesture = !fromAgent && ownerMayOpen(request) && ControlConsent.ownerJustTouched()
                 val refusal = if (ownerGesture) null else controlDescription(appCtx, request)?.let { ControlConsent.require(it) }
-                refusal?.let { AndroidBridge.error(request.id, it) } ?: route(context, appCtx, request)
+                val live = (context as? android.app.Activity)?.takeIf { it.isFinishing || it.isDestroyed }?.let { appCtx } ?: context
+                refusal?.let { AndroidBridge.error(request.id, it) } ?: route(live, appCtx, request)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -75,7 +76,11 @@ object BridgeDispatcher {
         is AndroidBridge.StartIntent -> r.params.optString("package").ifEmpty { null }
             ?.let { appCtx.getString(R.string.control_what_launch, appLabel(appCtx, it)) }
             ?: appCtx.getString(R.string.control_what_intent)
-        is AndroidBridge.DeviceAction -> if (r.action == "call") appCtx.getString(R.string.control_what_call, r.params.optString("number")) else null
+        is AndroidBridge.DeviceAction -> when {
+            r.action == "call" -> appCtx.getString(R.string.control_what_call, r.params.optString("number"))
+            r.action in setOf("set_alarm", "set_timer") && !r.params.optBoolean("skipUi", true) -> appCtx.getString(R.string.control_what_clock)
+            else -> null
+        }
         is AndroidBridge.ScreenAction -> if (r.action == "ui_tree") null else appCtx.getString(R.string.control_what_screen)
         else -> null
     }

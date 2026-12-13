@@ -104,4 +104,5 @@
     <string name="control_what_t3_screen">לפתוח מסך של T3Code+</string>
     <string name="control_what_intent">לפתוח אפליקציה אחרת</string>
     <string name="control_what_call">להתקשר אל %1$s</string>
+    <string name="control_what_clock">לפתוח את אפליקציית השעון</string>
 </resources>
