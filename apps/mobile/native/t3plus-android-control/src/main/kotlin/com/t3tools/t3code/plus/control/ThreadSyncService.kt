@@ -34,6 +34,14 @@ class ThreadSyncService : Service() {
     private val pulse = object : Runnable {
         override fun run() {
             val context = currentReactContext()
+            val id = taskId
+            // A reload swaps the React context and a finished task is gone for good. Either
+            // leaves a stale id that would stop the task from ever starting again.
+            if (id != null && context != null &&
+                (taskContext !== context || !HeadlessJsTaskContext.getInstance(context).isTaskRunning(id))
+            ) {
+                finishHeadless()
+            }
             if (context != null && ThreadSyncTimers.pulse(context)) {
                 ThreadSyncService.lastPulseAtMs = System.currentTimeMillis()
             } else if (taskId == null && context != null) {
