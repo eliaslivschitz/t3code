@@ -2117,8 +2117,10 @@ export const make = Effect.gen(function* () {
 
       for (const file of filesByDir[index] ?? []) {
         const cached = activeCachedFiles.get(file);
+        // Project dashboards read every record through onContribution; rollups skip it.
         const canUseRollup =
           isDaily &&
+          onContribution === undefined &&
           cached !== undefined &&
           isIsolatedCachedFile(cached) &&
           !duplicateCachedFiles.has(cached) &&

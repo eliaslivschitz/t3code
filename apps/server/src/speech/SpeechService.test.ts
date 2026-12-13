@@ -778,3 +778,20 @@ it.effect.each([true])(
       expect(cpu.dispose).toHaveBeenCalledOnce();
     }).pipe(Effect.provide(layer)),
 );
+
+it.effect.each([
+  { name: "float32", wire: undefined, bytes: new Float32Array([0.5, -1, 0.25]) },
+  {
+    name: "PCM16",
+    wire: { audioEncoding: "pcm16", partialText: true } as const,
+    bytes: new Int16Array([16384, -32768, 8192]),
+  },
+])("decodes a $name stream to the same samples", ({ wire, bytes }) =>
+  Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    expect(yield* speech.status).toMatchObject({ supportsStreamPcm16: true });
+    const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, wire);
+    yield* stream.feed(new Uint8Array(bytes.buffer));
+    expect([...native.feed.mock.lastCall![0]]).toEqual([0.5, -1, 0.25]);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);

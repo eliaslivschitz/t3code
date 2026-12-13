@@ -322,11 +322,13 @@ it.effect("registers every migration file", () =>
     const dir = path.join(import.meta.dirname, "Migrations");
     const files = (yield* fs.readDirectory(dir)).flatMap((name) => {
       const match = /^(\d+)_(\w+)\.ts$/.exec(name);
-      return match ? [[Number(match[1]), match[2]] as const] : [];
+      return match ? [[Number(match[1]), match[2] ?? ""] as const] : [];
     });
     assert.deepStrictEqual(
-      files.toSorted(([a], [b]) => a - b),
-      [...migrationManifest, ...FORK_MIGRATION_NAMES].toSorted(([a], [b]) => a - b),
+      files.toSorted(([a, x], [b, y]) => a - b || x.localeCompare(y)),
+      [...migrationManifest, ...FORK_MIGRATION_NAMES].toSorted(
+        ([a, x], [b, y]) => a - b || x.localeCompare(y),
+      ),
     );
   }).pipe(Effect.provide(NodeServices.layer)),
 );

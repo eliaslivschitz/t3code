@@ -627,6 +627,8 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       assert.isTrue(whileOff.some((tool) => tool.name === "t3_thread_organize"));
       assert.deepEqual(
         whileOff
+          // The project topics tool describes a dashboard section; it is not a thread group.
+          .filter((tool) => tool.name !== "t3_project_topics")
           .filter((tool) =>
             /group/i.test(JSON.stringify([tool.name, tool.description, tool.inputSchema])),
           )

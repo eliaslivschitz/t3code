@@ -107,6 +107,7 @@ function makeService(input: {
           get: () => Effect.succeed({} as never),
         }),
         Layer.mock(ProjectService.ProjectService)({
+          topologyRevision: Effect.succeed(0),
           listShells: () =>
             Effect.sync(() => {
               input.onProjectRead?.();
@@ -255,7 +256,7 @@ it.effect("lists one open Top Git entry and no GitHub rows", () =>
       ];
       for (const next of cases) {
         publish(fixture, next.update);
-        const again = yield* service.list({ state: "open" });
+        const again = yield* service.list({ state: "open", host: TOP_GIT_HOST });
         assert.strictEqual(again.entries.length, 1);
         assert.strictEqual(again.entries[0]?.checksState, next.checksState);
       }
@@ -536,7 +537,7 @@ it.effect("refuses a blocked merge and writes one approval when checks pass", ()
         .pipe(Effect.flip);
       assert.strictEqual(refused._tag, "PullRequestOperationError");
       assert.strictEqual(
-        (yield* service.list({ state: "open" })).entries[0]?.checksState,
+        (yield* service.list({ state: "open", host: TOP_GIT_HOST })).entries[0]?.checksState,
         "failing",
       );
 

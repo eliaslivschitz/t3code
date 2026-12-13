@@ -81,6 +81,7 @@
   "apps/mobile/src/features/keyboard/keyboardControllerState.test.tsx",
   "apps/mobile/src/features/layout/workspace/AndroidWorkspaceNavigation.android.test.tsx",
   "apps/mobile/src/features/layout/workspace/workspace-selection-store.test.ts",
+  "apps/mobile/src/features/layout/workspace/workspace-tabs-state.fork.test.ts",
   "apps/mobile/src/features/layout/workspace/workspace-tabs-state.test.ts",
   "apps/mobile/src/features/observability/tracing.test.ts",
   "apps/mobile/src/features/projects/AddProjectScreen.test.ts",
