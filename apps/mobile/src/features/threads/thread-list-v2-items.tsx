@@ -603,6 +603,8 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
   readonly pendingTask: PendingNewTask;
   readonly selected?: boolean;
   readonly project: EnvironmentProject | null;
+  /** A project filter is active, so every row would repeat the same icon. */
+  readonly hideProjectIcon?: boolean;
   readonly environmentLabel: string | null;
   readonly environmentMachine?: EnvironmentMachineKind;
   readonly pane?: "screen" | "sidebar";
@@ -685,11 +687,12 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
     [onDeletePendingTask, pendingTask],
   );
 
-  const titleTextInset = props.project ? projectIconSize + 8 : 0;
+  const projectIconShown = props.project !== null && !props.hideProjectIcon;
+  const titleTextInset = projectIconShown ? projectIconSize + 8 : 0;
   const rowContent = (
     <>
       <View className="flex-row items-start gap-2">
-        {props.project ? (
+        {props.project && projectIconShown ? (
           <View className="justify-center" style={{ height: titleLineHeight }}>
             <ProjectFavicon
               environmentId={pendingTask.environmentId}
@@ -899,6 +902,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly snoozePresetMinute: string | undefined;
   readonly resolvedSnoozePresets: ReadonlyArray<SnoozePreset> | undefined;
   readonly project: EnvironmentProject | null;
+  /** A project filter is active, so every row would repeat the same icon. */
+  readonly hideProjectIcon?: boolean;
   readonly providers: ReadonlyArray<ThreadListProvider> | undefined;
   readonly providerInstance: ThreadRowProviderInstance | null;
   readonly environmentLabel: string | null;
@@ -1573,6 +1578,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       isRegeneratingTitle && "opacity-55",
     ),
     project: props.project,
+    hideProjectIcon: props.hideProjectIcon,
     branch: thread.branch,
     issues: thread.issues,
     pr,
@@ -1762,7 +1768,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             sidebarPane && "px-3",
           )}
         >
-          {props.project ? (
+          {props.project && !props.hideProjectIcon ? (
             <View className="opacity-40">
               <ProjectFavicon
                 environmentId={thread.environmentId}
@@ -1924,6 +1930,8 @@ export interface ThreadRowItemContent {
         readonly title: string;
       })
     | null;
+  /** Hides the project icon token; the project name token and `project` itself stay. */
+  readonly hideProjectIcon?: boolean;
   readonly branch: string | null;
   readonly issues: ReadonlyArray<{ readonly displayKey: string }> | undefined;
   readonly pr: ThreadPrPresentation | null;
@@ -1974,7 +1982,7 @@ export function threadRowItemNode(
         </Text>
       );
     case "projectIcon": {
-      if (!project) return null;
+      if (!project || content.hideProjectIcon) return null;
       const size = options?.leading ? metrics.leadingIconSize : metrics.projectIconSize;
       const icon = (
         <ProjectFavicon
@@ -2240,7 +2248,9 @@ export function ThreadRowLines(props: {
   const trailing = slotTime ? itemNode(slotTime) : timeShown ? null : status;
   // An icon that starts the top line is a column beside every line, so the lines need no inset.
   const leadingToken =
-    layout.top[0]?.id === "projectIcon" && content.project ? layout.top[0] : undefined;
+    layout.top[0]?.id === "projectIcon" && content.project && !content.hideProjectIcon
+      ? layout.top[0]
+      : undefined;
   const agentsVisible = (["top", "middle", "bottom"] as const).some((line) =>
     layout[line].some((token) => token.id === "agents"),
   );
@@ -2251,7 +2261,9 @@ export function ThreadRowLines(props: {
             0,
             layout[titleLine].findIndex((token) => token.id === "title"),
           )
-          .some((token) => token.id === "projectIcon" && content.project)
+          .some(
+            (token) => token.id === "projectIcon" && content.project && !content.hideProjectIcon,
+          )
       ? metrics.projectIconSize + 8
       : 0;
   const renderItems = (tokens: ReadonlyArray<SidebarRowToken>) =>
@@ -2340,6 +2352,31 @@ export function ThreadRowLines(props: {
       })}
     </>
   );
+  // Hiding the project icon must not hide the agent it carried when no row item shows it.
+  const providerLeading =
+    content.hideProjectIcon &&
+    content.project &&
+    layout.top[0]?.id === "projectIcon" &&
+    !agentsVisible &&
+    content.agents
+      ? content.agents
+      : null;
+  if (providerLeading) {
+    return (
+      <View className="flex-row items-start gap-2">
+        <ProviderInstanceIcon
+          iconUrl={providerLeading.iconUrl}
+          provider={providerLeading.instance.driverKind}
+          size={metrics.leadingIconSize}
+          displayName={providerLeading.instance.displayName}
+          accentColor={providerLeading.instance.accentColor}
+          showBadge={providerLeading.instance.showBadge}
+          surfaceColor={content.tone.providerSurfaceColor}
+        />
+        <View className="min-w-0 flex-1">{body}</View>
+      </View>
+    );
+  }
   if (!leadingToken) return body;
   return (
     <View className="flex-row items-start gap-2">
