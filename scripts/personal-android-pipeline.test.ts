@@ -20,6 +20,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { expect, it } from "@effect/vitest";
+import { beforeAll, afterAll, vi } from "vitest";
+
+beforeAll(() => vi.stubEnv("T3_ANDROID_RELEASE_OBSERVATIONS", undefined));
+afterAll(() => vi.unstubAllEnvs());
 
 import {
   certificateFingerprint,

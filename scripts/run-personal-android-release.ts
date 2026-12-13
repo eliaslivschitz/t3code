@@ -1023,9 +1023,9 @@ function ownerAlertText(payload: EscalationPayload, recordPath: string): string 
     "Outcome: the Android release build did not complete.",
     "Action: inspect the failure record and resolve the build error.",
     `שלב: ${payload.stage}`,
-    `שגיאה: ${payload.message}`,
-    `רשומה: ${recordPath}`,
-    ...(payload.logTail ? ["", "זנב הלוג:", "```", payload.logTail, "```"] : []),
+    `שגיאה: ${payload.message.slice(0, 300)}`,
+    `רשומה: ${NodePath.basename(recordPath)}`,
+    ...(payload.logTail ? ["", "זנב הלוג:", "```", payload.logTail.slice(0, 300), "```"] : []),
   ].join("\n");
 }
 
@@ -1138,8 +1138,17 @@ export const retryUnacknowledgedAlerts = Effect.fn("retryUnacknowledgedAlerts")(
       ) {
         const ownerText =
           envelope.ownerText ??
-          "Android release: repair thread unavailable.\nPackage: unknown; versionCode: unknown; artifact: unknown.\nOutcome: automatic repair could not be requested.\nAction: inspect the failure details below and repair the release.\n" +
-            envelope.text.split("\n").slice(2).join("\n");
+          "Android release: repair thread is missing or archived, so the repair request could not be delivered.\nPackage: unknown; versionCode: unknown; artifact: unknown.\nOutcome: automatic repair could not be requested.\nAction: inspect the failure details below and repair the release.\n" +
+            envelope.text
+              .split("\n")
+              .slice(2)
+              .map((line) =>
+                line.startsWith("Failure record: ")
+                  ? "Failure record: " + path.basename(line.slice(16))
+                  : line.slice(0, 300),
+              )
+              .join("\n")
+              .slice(0, 600);
         envelope = { ...envelope, target: options.owner, text: ownerText };
         yield* Effect.acquireUseRelease(
           Effect.tryPromise({

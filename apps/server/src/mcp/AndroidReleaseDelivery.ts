@@ -152,6 +152,73 @@ export function invalidReleaseAlertText(
   );
 }
 
+export function delayedReleaseAlertText(
+  item: InboxItem | undefined,
+  version: number | undefined,
+  reason: string,
+  hours: number,
+  packageName: string,
+  reported = false,
+) {
+  const staged =
+    /^(staged|staged_notified|notifications_disabled|imported|awaiting installation confirmation)$/i.test(
+      reason,
+    );
+  const notificationsDisabled = reason === "notifications_disabled";
+  const name = item
+    ? `T3 ${item.variant === "lite" ? "Lite" : "Plus"}${version === undefined ? "" : ` vc${version}`}`
+    : packageName;
+  const transport =
+    /tool|java|apksigner|enrollment|connection|bridge|base url|offline|reachable/i.test(reason);
+  const plainReason = notificationsDisabled
+    ? `${name} was staged on the Fold while notifications were disabled.`
+    : staged
+      ? `${name} is on the Fold waiting for your install tap.`
+      : reason === "offered" || reason === "queued"
+        ? "The APK has been offered and is waiting for the phone to download it."
+        : reason === "pending"
+          ? "The APK is waiting to be offered to the phone."
+          : reason === "offer expired"
+            ? "The previous offer expired before delivery completed."
+            : reason.replace(/^AndroidReleaseDeliveryError:\s*/, "").slice(0, 300);
+  return releaseAlertText(
+    item,
+    version,
+    plainReason,
+    `Delivery has been waiting for ${hours} hours.`,
+    notificationsDisabled
+      ? "Open T3 Plus on the Fold and check the update or enable notifications."
+      : staged
+        ? "Open the install notification on the phone."
+        : transport
+          ? "Check the connection or required Android verification tools."
+          : "Check the delivery status and the reason above.",
+    packageName,
+    reported,
+  );
+}
+
+export function heldReleaseAlertText(
+  item: InboxItem,
+  version: number | undefined,
+  reason: string | null,
+  otherJobId?: string,
+) {
+  const explanation =
+    reason === "Mailbox digest changed"
+      ? "The mailbox job's digest changed, so it was revoked."
+      : otherJobId
+        ? `The offer was revoked; another mailbox job exists (job ${otherJobId}).`
+        : "The offer was revoked outside release delivery; no other active mailbox job was found.";
+  return releaseAlertText(
+    item,
+    version,
+    explanation,
+    "Delivery is on hold.",
+    "Check the mailbox job before retrying.",
+  );
+}
+
 export function selectWinner(rows: readonly InboxItem[], versions: ReadonlyMap<string, number>) {
   let winner: InboxItem | undefined;
   let highest = 0;
@@ -249,8 +316,17 @@ export const layerWithConfig = (config: typeof settings.Type) =>
             }>`SELECT body FROM android_release_alert_owner WHERE id=${id}`;
             message =
               owner?.body ??
-              "Android release: repair thread unavailable.\nPackage: unknown; versionCode: unknown; artifact: unknown.\nOutcome: automatic repair could not be requested.\nAction: inspect the failure details below and repair the release.\n" +
-                message.split("\n").slice(2).join("\n");
+              "Android release: repair thread is missing or archived, so the repair request could not be delivered.\nPackage: unknown; versionCode: unknown; artifact: unknown.\nOutcome: automatic repair could not be requested.\nAction: inspect the failure details below and repair the release.\n" +
+                message
+                  .split("\n")
+                  .slice(2)
+                  .map((line) =>
+                    line.startsWith("Failure record: ")
+                      ? "Failure record: " + NodePath.basename(line.slice(16))
+                      : line.slice(0, 300),
+                  )
+                  .join("\n")
+                  .slice(0, 600);
             yield* sql`UPDATE android_release_alert_payload SET target=${destination},body=${message} WHERE id=${id}`;
             shell = yield* threads.getThreadShell(ThreadId.make(destination));
           }
@@ -352,7 +428,9 @@ export const layerWithConfig = (config: typeof settings.Type) =>
             : Option.none();
           const item = queuedItem ?? Option.getOrUndefined(savedItem);
           const version =
-            knownVersion ?? winner?.version ?? (item ? yield* reportedVersion(item) : undefined);
+            knownVersion ??
+            (queuedItem ? undefined : winner?.version) ??
+            (item ? yield* reportedVersion(item) : undefined);
           const packageName =
             item?.package ??
             (target === "plus" || target === "lite" ? releases[target].package : "Unknown package");
@@ -360,14 +438,15 @@ export const layerWithConfig = (config: typeof settings.Type) =>
           yield* alert(
             "server:android-release-alert:delay:" + target + ":" + row.since,
             config.ownerThread,
-            releaseAlertText(
+            delayedReleaseAlertText(
               item,
               version ?? undefined,
               reason,
-              `Delivery has been waiting for ${hours} hours.`,
-              "Check the delivery reason and restore the required connection or tooling.",
+              hours,
               packageName,
-              knownVersion == null && winner?.version == null && version !== undefined,
+              knownVersion == null &&
+                (queuedItem !== undefined || winner?.version == null) &&
+                version !== undefined,
             ),
           );
         }
@@ -978,15 +1057,22 @@ export const layerWithConfig = (config: typeof settings.Type) =>
               }
               if (winner.state === "held") {
                 yield* clearDelay;
+                const [other] = yield* sql<{
+                  job_id: string;
+                }>`SELECT j.job_id FROM android_update_mailbox_jobs j
+                  JOIN android_update_mailbox_enrollments e ON e.enrollment_id=j.enrollment_id
+                  WHERE e.client_id=${config.clientId} AND e.connect_proof_key_thumbprint=${config.connectProofKeyThumbprint}
+                  AND j.update_target=${variant} AND j.artifact_kind='apk' AND j.job_id!=${winner.job ?? ""}
+                  AND j.revoked_at IS NULL AND j.terminal_at IS NULL AND j.expires_at > ${DateTime.formatIso(yield* DateTime.now)}
+                  ORDER BY j.created_at DESC LIMIT 1`;
                 yield* alert(
                   "server:android-release-alert:held:" + item.package + ":" + digest,
                   config.ownerThread,
-                  releaseAlertText(
+                  heldReleaseAlertText(
                     item,
                     winner.version ?? undefined,
-                    winner.reason ?? "The release offer was revoked or superseded externally.",
-                    "Delivery is on hold.",
-                    "Check the other device delivery job before retrying.",
+                    winner.reason,
+                    other?.job_id,
                   ),
                 );
                 return;

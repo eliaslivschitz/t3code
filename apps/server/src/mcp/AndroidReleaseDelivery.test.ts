@@ -10,6 +10,8 @@ import {
   checkPublication,
   selectWinner,
   invalidReleaseAlertText,
+  delayedReleaseAlertText,
+  heldReleaseAlertText,
 } from "./AndroidReleaseDelivery.ts";
 import {
   classifySignerFailure,
@@ -158,4 +160,27 @@ it("explains why a Lite APK with a mismatched signer was skipped", () => {
   expect(body).toContain("does not match the T3 Lite release key");
   expect(body).toContain("This APK was skipped");
   expect(body).toContain("If this was a test build, no action is needed");
+});
+
+it("explains a staged APK is waiting for installation", () => {
+  const body = delayedReleaseAlertText(
+    row("lite", "lite42.apk"),
+    42,
+    "staged_notified",
+    4,
+    releases.lite.package,
+  );
+  expect(body).toContain("T3 Lite vc42 is on the Fold waiting for your install tap.");
+  expect(body).toContain("Open the install notification on the phone.");
+  expect(body).not.toContain("tooling");
+});
+
+it("explains which other job is present when an offer is held", () => {
+  const item = row("plus", "plus.apk");
+  expect(heldReleaseAlertText(item, 69, "offer revoked externally", "manual-job-1")).toContain(
+    "job manual-job-1",
+  );
+  expect(heldReleaseAlertText(item, 69, "offer revoked externally")).toContain(
+    "no other active mailbox job was found",
+  );
 });
