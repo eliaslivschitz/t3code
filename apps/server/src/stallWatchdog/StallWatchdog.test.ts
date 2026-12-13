@@ -74,12 +74,12 @@ const harness = (options: HarnessOptions) => {
   const layer = StallWatchdog.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
-        Layer.mock(Orchestrator.OrchestratorV2)({
-          dispatch: ((command: OrchestrationV2Command) => {
+        Layer.succeed(Orchestrator.OrchestratorV2, {
+          dispatch: (command: OrchestrationV2Command) => {
             dispatched.push(command);
             return Effect.void;
-          }) as unknown as Orchestrator.OrchestratorV2["Service"]["dispatch"],
-        }),
+          },
+        } as unknown as Orchestrator.OrchestratorV2["Service"]),
         Layer.succeed(ProjectionStore.ProjectionStoreV2, {
           listActiveThreads: () =>
             Effect.succeed([
