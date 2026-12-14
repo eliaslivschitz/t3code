@@ -21,6 +21,67 @@ import {
   lockStampPredatesBoot,
   processStartedAfter,
 } from "./android-version-allocator.ts";
+import { classifyAndroidReleasePath } from "../personal-android-release.ts";
+
+export const SUPERSEDE_RELEVANT_COMMIT_THRESHOLD = 3;
+
+export type SkippedBuildReason = "dry-run" | "lock-busy" | "worktree-busy" | "irrelevant";
+
+export function countRelevantCommitsFromGitLog(output: string): number {
+  let relevant = 0;
+  let inCommit = false;
+  let commitHasRelevant = false;
+  for (const rawLine of output.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (line.length === 0) continue;
+    if (line.startsWith("COMMIT:")) {
+      if (inCommit && commitHasRelevant) relevant += 1;
+      inCommit = true;
+      commitHasRelevant = false;
+      continue;
+    }
+    if (inCommit && !commitHasRelevant && classifyAndroidReleasePath(line) !== "irrelevant") {
+      commitHasRelevant = true;
+    }
+  }
+  if (inCommit && commitHasRelevant) relevant += 1;
+  return relevant;
+}
+
+export async function countRelevantCommitsSince(
+  repoRoot: string,
+  fromSha: string,
+  toSha: string,
+): Promise<number | undefined> {
+  if (fromSha === toSha) return 0;
+  const execGit = (args: ReadonlyArray<string>) =>
+    new Promise<{ readonly ok: boolean; readonly stdout: string }>((resolve) => {
+      NodeChildProcess.execFile(
+        "git",
+        args,
+        { cwd: repoRoot, maxBuffer: 16 * 1024 * 1024, windowsHide: true },
+        (error, stdout) => {
+          resolve({ ok: error === null, stdout: error === null ? stdout : "" });
+        },
+      );
+    });
+  const ancestor = await execGit(["merge-base", "--is-ancestor", fromSha, toSha]);
+  if (!ancestor.ok) return undefined;
+  const log = await execGit([
+    "-c",
+    "core.quotepath=false",
+    "log",
+    "--first-parent",
+    "-m",
+    "--no-renames",
+    "--diff-filter=ACDMRTUXB",
+    "--format=COMMIT:%H",
+    "--name-only",
+    `${fromSha}..${toSha}`,
+  ]);
+  if (!log.ok) return undefined;
+  return countRelevantCommitsFromGitLog(log.stdout);
+}
 
 function isoNow(): string {
   return DateTime.formatIso(DateTime.nowUnsafe());
@@ -75,7 +136,9 @@ export interface WatcherRunner {
     sha: string,
     pid: number,
     attempt?: AttemptMatch,
-  ) => "dry-run" | "lock-busy" | "worktree-busy" | undefined;
+  ) => SkippedBuildReason | undefined;
+  readonly countRelevantCommits?: (fromSha: string, toSha: string) => Promise<number | undefined>;
+  readonly recordSkippedOutcome?: (sha: string, reason: "irrelevant") => void;
   readonly failureRecordSince?: (sha: string, sinceMs: number, attempt?: AttemptMatch) => boolean;
   readonly recordBuildOutcome?: (
     sha: string,
@@ -97,6 +160,7 @@ export type WatcherEvent =
       readonly exitCode: number | null;
       readonly superseded: boolean;
     }
+  | { readonly type: "build_skipped"; readonly sha: string; readonly reason: "irrelevant" }
   | { readonly type: "retries_exhausted"; readonly sha: string; readonly attemptId?: string }
   | { readonly type: "lock_busy_repeated"; readonly sha: string; readonly attemptId?: string }
   | {
@@ -338,9 +402,16 @@ export function readSkippedBuildReason(
   sha: string,
   pid: number,
   attempt?: AttemptMatch,
-): "dry-run" | "lock-busy" | "worktree-busy" | undefined {
+): SkippedBuildReason | undefined {
   const reason = readAttemptOutcome(stateDir, sha, pid, attempt)?.reason;
-  if (reason === "dry-run" || reason === "lock-busy" || reason === "worktree-busy") return reason;
+  if (
+    reason === "dry-run" ||
+    reason === "lock-busy" ||
+    reason === "worktree-busy" ||
+    reason === "irrelevant"
+  ) {
+    return reason;
+  }
   return undefined;
 }
 
@@ -356,7 +427,7 @@ export function writeSkippedBuildOutcome(
   stateDir: string,
   sha: string,
   pid: number,
-  reason: "dry-run" | "lock-busy" | "worktree-busy",
+  reason: SkippedBuildReason,
   startedAt?: string,
   attemptId?: string,
   message?: string,
@@ -628,6 +699,7 @@ export interface WatchControllerOptions {
   readonly initialRetriesExhausted?: boolean;
   readonly buildOnStart?: boolean;
   readonly dryRun?: boolean;
+  readonly supersedeRelevantCommits?: number;
 }
 
 export function adoptedBuildFromState(
@@ -695,6 +767,7 @@ export class MainReleaseWatchController {
   private worktreeBusyCount = 0;
   private worktreeBusyAlerted = false;
   private worktreeBusyUntil = 0;
+  private readonly relevantCommitCache = new Map<string, number>();
 
   constructor(runner: WatcherRunner, options: WatchControllerOptions) {
     this.runner = runner;
@@ -907,6 +980,37 @@ export class MainReleaseWatchController {
     });
   }
 
+  private async countRelevantCommitsCached(
+    fromSha: string,
+    toSha: string,
+  ): Promise<number | undefined> {
+    if (fromSha === toSha) return 0;
+    if (!this.runner.countRelevantCommits) return undefined;
+    const key = `${fromSha}..${toSha}`;
+    const cached = this.relevantCommitCache.get(key);
+    if (cached !== undefined) return cached;
+    let count: number | undefined;
+    try {
+      count = await this.runner.countRelevantCommits(fromSha, toSha);
+    } catch {
+      return undefined;
+    }
+    if (typeof count === "number" && Number.isFinite(count) && count >= 0) {
+      if (this.relevantCommitCache.size >= 128) this.relevantCommitCache.clear();
+      this.relevantCommitCache.set(key, count);
+      return count;
+    }
+    return undefined;
+  }
+
+  private async shouldSupersede(buildingSha: string, mainSha: string): Promise<boolean> {
+    if (mainSha === buildingSha) return false;
+    if (!this.runner.countRelevantCommits) return true;
+    const threshold = this.options.supersedeRelevantCommits ?? SUPERSEDE_RELEVANT_COMMIT_THRESHOLD;
+    const relevant = await this.countRelevantCommitsCached(buildingSha, mainSha);
+    return relevant !== undefined && relevant >= threshold;
+  }
+
   private noteSkipped(
     sha: string,
     reason: string | undefined,
@@ -920,6 +1024,16 @@ export class MainReleaseWatchController {
     }
     if (reason === "dry-run") {
       this.resetLockSkips();
+      return;
+    }
+    if (reason === "irrelevant") {
+      if (this.options.dryRun === true) {
+        this.lastDryRunSha = sha;
+        this.resetLockSkips();
+        this.resetWorktreeBusy();
+      } else {
+        this.noteSuccess(sha);
+      }
       return;
     }
     if (reason === "worktree-busy") {
@@ -1010,7 +1124,13 @@ export class MainReleaseWatchController {
 
   async tick(nowMs: number): Promise<{
     readonly mainSha: string;
-    readonly action: "idle" | "debouncing" | "started" | "cancelled_and_queued" | "running";
+    readonly action:
+      | "idle"
+      | "debouncing"
+      | "started"
+      | "cancelled_and_queued"
+      | "running"
+      | "skipped";
   }> {
     this.lastTickMs = nowMs;
     const mainSha = (await this.runner.resolveMainSha()).trim();
@@ -1059,7 +1179,9 @@ export class MainReleaseWatchController {
               : (this.runner.externalBuildMatch?.(held.pid, held.sha) ?? "unknown");
             if (match === "ours" && !reused) {
               this.externalConfirmed = true;
-              if (mainSha === held.sha) return { mainSha, action: "running" };
+              if (mainSha === held.sha || !(await this.shouldSupersede(held.sha, mainSha))) {
+                return { mainSha, action: "running" };
+              }
               const published = await this.publishedBeforeCancel(held.sha, held.pid, heldAttempt);
               if (published) {
                 this.externalBuild = null;
@@ -1105,7 +1227,10 @@ export class MainReleaseWatchController {
     }
 
     if (this.active) {
-      if (mainSha !== this.active.handle.sha) {
+      if (
+        mainSha !== this.active.handle.sha &&
+        (await this.shouldSupersede(this.active.handle.sha, mainSha))
+      ) {
         const current = this.active;
         const pid = current.handle.pid;
         const startedAt = this.buildStartedAt;
@@ -1169,6 +1294,19 @@ export class MainReleaseWatchController {
     }
     if (this.worktreeBusySha === mainSha && nowMs < this.worktreeBusyUntil) {
       return { mainSha, action: "debouncing" };
+    }
+
+    if (this.lastCompletedSha !== undefined && this.runner.countRelevantCommits !== undefined) {
+      const relevant = await this.countRelevantCommitsCached(this.lastCompletedSha, mainSha);
+      if (relevant === 0) {
+        this.pendingSha = undefined;
+        this.externalBuild = null;
+        this.externalUnknownLogged = false;
+        this.noteSkipped(mainSha, "irrelevant");
+        this.runner.recordSkippedOutcome?.(mainSha, "irrelevant");
+        this.runner.onEvent?.({ type: "build_skipped", sha: mainSha, reason: "irrelevant" });
+        return { mainSha, action: "skipped" };
+      }
     }
 
     this.pendingSha = undefined;

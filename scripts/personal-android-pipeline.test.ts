@@ -20,8 +20,7 @@ import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { expect, it } from "@effect/vitest";
-import { beforeAll, afterAll, vi } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "@effect/vitest";
 
 beforeAll(() => vi.stubEnv("T3_ANDROID_RELEASE_OBSERVATIONS", undefined));
 afterAll(() => vi.unstubAllEnvs());
@@ -45,11 +44,13 @@ import {
 import {
   classifyBuildExit,
   clearBuildOutcome,
+  countRelevantCommitsSince,
   hasFailureRecordSince,
   initialAttemptedShaForRestart,
   isSkippedBuildOutcome,
   MAX_CONSECUTIVE_LOCK_SKIPS,
   MAX_EXTERNAL_BUILD_MS,
+  SUPERSEDE_RELEVANT_COMMIT_THRESHOLD,
   WORKTREE_BUSY_BACKOFF_MS,
   confirmProcessStop,
   killProcessTree,
@@ -3613,4 +3614,163 @@ it("redacts absolute paths before truncating owner alerts", () => {
   expect(text).toContain("output.apk");
   expect(text).not.toContain("private");
   expect(text).not.toContain("D:");
+});
+
+it("counts only APK-relevant commits in git history and returns undefined for non-ancestors", async () => {
+  const repo = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-rel-count-"));
+  const git = (args: readonly string[]) => {
+    const res = NodeChildProcess.spawnSync("git", args, {
+      cwd: repo,
+      encoding: "utf8",
+      windowsHide: true,
+    });
+    if (res.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${res.stderr}`);
+    return res.stdout.trim();
+  };
+  const commit = (files: Readonly<Record<string, string | null>>, message: string) => {
+    for (const [rel, content] of Object.entries(files)) {
+      const full = NodePath.join(repo, rel);
+      if (content === null) {
+        NodeFS.rmSync(full, { force: true });
+      } else {
+        NodeFS.mkdirSync(NodePath.dirname(full), { recursive: true });
+        NodeFS.writeFileSync(full, content);
+      }
+    }
+    git(["add", "-A"]);
+    git(["commit", "-m", message]);
+    return git(["rev-parse", "HEAD"]);
+  };
+  try {
+    git(["init"]);
+    git(["config", "user.email", "test@example.invalid"]);
+    git(["config", "user.name", "Test"]);
+    const base = commit({ "apps/mobile/src/App.tsx": "v0\n" }, "base");
+    const c1 = commit(
+      {
+        "docs/readme.md": "doc\n",
+        "oxlint-plugin-t3code/rule.ts": "lint\n",
+        "packages/source-control-github/src/server/driver.ts": "srv\n",
+      },
+      "irrelevant",
+    );
+    expect(await countRelevantCommitsSince(repo, base, c1)).toBe(0);
+
+    const c2 = commit({ "apps/mobile/src/App.tsx": "v1\n" }, "mobile bundle");
+    const c3 = commit({ "pnpm-lock.yaml": "lock\n" }, "unclassified counts as relevant");
+    const c4 = commit(
+      { "apps/mobile/src/App.tsx": null, "apps/web/src/App.tsx": "v1\n" },
+      "moved out of mobile still counts as relevant",
+    );
+    expect(await countRelevantCommitsSince(repo, base, c2)).toBe(1);
+    expect(await countRelevantCommitsSince(repo, base, c3)).toBe(2);
+    expect(await countRelevantCommitsSince(repo, base, c4)).toBe(3);
+    expect(await countRelevantCommitsSince(repo, c4, base)).toBeUndefined();
+  } finally {
+    NodeFS.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+it("supersedes an in-flight build only after 3 relevant commits and skips irrelevant main moves", async () => {
+  expect(SUPERSEDE_RELEVANT_COMMIT_THRESHOLD).toBe(3);
+  const SHA_3 = "3".repeat(40);
+  const SHA_4 = "4".repeat(40);
+  const SHA_5 = "5".repeat(40);
+  const SHA_6 = "6".repeat(40);
+  const SHA_7 = "7".repeat(40);
+  const SHA_8 = "8".repeat(40);
+  const counts = new Map<string, number>([
+    [`${SHA_1}..${SHA_2}`, 0],
+    [`${SHA_2}..${SHA_3}`, 1],
+    [`${SHA_3}..${SHA_4}`, 0],
+    [`${SHA_3}..${SHA_5}`, 1],
+    [`${SHA_3}..${SHA_6}`, 2],
+    [`${SHA_3}..${SHA_7}`, 3],
+    [`${SHA_2}..${SHA_7}`, 4],
+    [`${SHA_7}..${SHA_8}`, 0],
+  ]);
+  let currentSha: string = SHA_1;
+  const startedShas: string[] = [];
+  const skippedRecorded: Array<{ sha: string; reason: string }> = [];
+  const events: WatcherEvent[] = [];
+  const handles: Array<{
+    sha: string;
+    cancelled: boolean;
+    resolveDone: (result: { code: number | null; signal: NodeJS.Signals | null }) => void;
+  }> = [];
+
+  const controller = new MainReleaseWatchController(
+    {
+      resolveMainSha: async () => currentSha,
+      countRelevantCommits: async (from, to) => counts.get(`${from}..${to}`),
+      recordSkippedOutcome: (sha, reason) => skippedRecorded.push({ sha, reason }),
+      onEvent: (event) => events.push(event),
+      startBuild: (sha) => {
+        startedShas.push(sha);
+        let resolveDone!: (result: { code: number | null; signal: NodeJS.Signals | null }) => void;
+        const done = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((r) => {
+          resolveDone = r;
+        });
+        const entry = { sha, cancelled: false, resolveDone };
+        handles.push(entry);
+        return {
+          sha,
+          pid: 2000 + handles.length,
+          done,
+          cancel: async () => {
+            entry.cancelled = true;
+            resolveDone({ code: null, signal: "SIGTERM" });
+            return true;
+          },
+        };
+      },
+    },
+    { debounceMs: 0 },
+  );
+
+  await controller.initialize(0);
+  // Irrelevant commit skips without starting a build or creating a worktree.
+  currentSha = SHA_2;
+  expect((await controller.tick(1_000)).action).toBe("skipped");
+  expect(startedShas).toEqual([]);
+  expect(skippedRecorded).toEqual([{ sha: SHA_2, reason: "irrelevant" }]);
+  expect(controller.getLastCompletedSha()).toBe(SHA_2);
+  expect((await controller.tick(2_000)).action).toBe("idle");
+
+  // Relevant commit starts a build.
+  currentSha = SHA_3;
+  expect((await controller.tick(3_000)).action).toBe("started");
+  expect(startedShas).toEqual([SHA_3]);
+
+  // 0, 1, and 2 relevant commits since SHA_3 do NOT supersede the active build.
+  for (const sha of [SHA_4, SHA_5, SHA_6]) {
+    currentSha = sha;
+    expect((await controller.tick(4_000)).action).toBe("running");
+    expect(handles[0]!.cancelled).toBe(false);
+  }
+
+  // 3rd relevant commit supersedes the active build and queues SHA_7.
+  currentSha = SHA_7;
+  expect((await controller.tick(5_000)).action).toBe("cancelled_and_queued");
+  expect(handles[0]!.cancelled).toBe(true);
+  expect((await controller.tick(6_000)).action).toBe("started");
+  expect(startedShas).toEqual([SHA_3, SHA_7]);
+
+  // While SHA_7 builds, an irrelevant commit SHA_8 lands: does not cancel, and is skipped after SHA_7 completes.
+  currentSha = SHA_8;
+  expect((await controller.tick(7_000)).action).toBe("running");
+  handles[1]!.resolveDone({ code: 0, signal: null });
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(controller.getLastCompletedSha()).toBe(SHA_7);
+  expect((await controller.tick(8_000)).action).toBe("skipped");
+  expect(startedShas).toEqual([SHA_3, SHA_7]);
+  expect(skippedRecorded).toEqual([
+    { sha: SHA_2, reason: "irrelevant" },
+    { sha: SHA_8, reason: "irrelevant" },
+  ]);
+  expect(events.filter((e) => e.type === "build_skipped")).toEqual([
+    { type: "build_skipped", sha: SHA_2, reason: "irrelevant" },
+    { type: "build_skipped", sha: SHA_8, reason: "irrelevant" },
+  ]);
 });
