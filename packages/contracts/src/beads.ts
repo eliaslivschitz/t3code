@@ -150,12 +150,18 @@ const BeadsBranchTarget = {
   branch: GitRefName.check(Schema.isMaxLength(255)),
 };
 
+/** The longest reason the owner may give for abandoning a branch. */
+export const BEADS_ABANDON_REASON_MAX_LENGTH = 200;
+
 /** The owner abandons a linked branch, which then counts as settled, or takes that back. */
 export const BeadsBranchActionInput = Schema.Union([
   Schema.Struct({
     ...BeadsBranchTarget,
     action: Schema.Literal("abandon"),
-    reason: TrimmedNonEmptyString.check(Schema.isMaxLength(200), Schema.isPattern(/^[^\p{Cc}]+$/u)),
+    reason: TrimmedNonEmptyString.check(
+      Schema.isMaxLength(BEADS_ABANDON_REASON_MAX_LENGTH),
+      Schema.isPattern(/^[^\p{Cc}]+$/u),
+    ),
   }),
   Schema.Struct({ ...BeadsBranchTarget, action: Schema.Literal("restore") }),
 ]);
@@ -172,10 +178,9 @@ export const BeadsTasksInput = Schema.Struct({ projectId: ProjectId });
 export type BeadsTasksInput = typeof BeadsTasksInput.Type;
 
 /**
- * A project's beads and the branches they were claimed from, for its tasks view: every bead not
- * closed, then the closed beads with a linked branch (every one still waiting on a branch, and
- * the latest settled few). Reading it asks Git about every linked branch, so a client reads it
- * when the view opens or the owner refreshes, never on a timer.
+ * A project's open beads by priority, then the closed ones a branch holds or abandoned and the most
+ * recently closed few, with their branch links. Reading it asks Git about every linked branch, so
+ * a client reads it when the tasks view opens or the owner refreshes, never on a timer.
  */
 export const BeadsProjectTasks = Schema.Struct({
   projectId: ProjectId,
@@ -183,12 +188,17 @@ export const BeadsProjectTasks = Schema.Struct({
   error: Schema.NullOr(Schema.String),
   /** Empty unless running. */
   tasks: Schema.Array(BeadsTask),
-  /** More beads are open than were listed. */
+  /** More beads are open than were listed; the lowest priority ones are left out. */
   truncated: Schema.Boolean,
-  /** The listed beads' branch links, and every other link to those branches. */
+  /**
+   * The listed beads' branch links, and every other link to those branches, except links of beads
+   * Beads no longer has.
+   */
   branches: Schema.Array(BeadsBranchLink),
   /** Why the branches could not be read; the beads still show. */
   branchesError: Schema.NullOr(Schema.String),
+  /** Why some closed beads could not be read; the others still show. */
+  closedError: Schema.NullOr(Schema.String),
 });
 export type BeadsProjectTasks = typeof BeadsProjectTasks.Type;
 

@@ -26,7 +26,6 @@ import {
   beadsChildEnv,
   IDLE_STOP_MS,
   IDLE_SWEEP_INTERVAL,
-  linkedTasksToRead,
   makeBeadsService,
   ownerOnlyTarget,
   toThreadIssues,
@@ -107,6 +106,14 @@ function fakeBeads(
     readonly labels?: Record<string, ReadonlyArray<string>>;
     /** Text the nth `bd serve` (from 0) exits with instead of answering. */
     readonly serveFails?: (nth: number) => string | undefined;
+    /** The beads `GET /issues` by status and `GET /issues:query` answer from. */
+    readonly stored?: ReadonlyArray<{
+      readonly id: string;
+      readonly status: string;
+      readonly closed_at?: string;
+    }>;
+    /** Requests answered with HTTP 500. */
+    readonly fails?: (path: string, url: URL) => boolean;
   } = {},
 ) {
   const modes = new Map<string, BeadsMode>(Object.entries(options.modes ?? {}));
@@ -197,6 +204,28 @@ function fakeBeads(
         url,
         body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
       });
+      if (options.fails?.(path, url)) {
+        return json({ status: 500, title: "Internal Server Error", detail: "read failed" }, 500);
+      }
+      const { stored } = options;
+      if (stored && method === "GET" && (path === "/issues" || path === "/issues:query")) {
+        const limit = Number(url.searchParams.get("limit"));
+        const statuses = url.searchParams.getAll("status");
+        // Like bd 1.3.4: `id="..."` terms pick beads by id; `status=closed` alone, sorted by
+        // `closed`, is the most recently closed.
+        const ids = [...(url.searchParams.get("q") ?? "").matchAll(/id="([^"]+)"/g)].map(
+          (match) => match[1],
+        );
+        const rows =
+          path === "/issues"
+            ? stored.filter((issue) => statuses.includes(issue.status))
+            : ids.length > 0
+              ? stored.filter((issue) => ids.includes(issue.id))
+              : stored
+                  .filter((issue) => issue.status === "closed")
+                  .sort((a, b) => (b.closed_at ?? "").localeCompare(a.closed_at ?? ""));
+        return json({ has_more: rows.length > limit, items: rows.slice(0, limit) });
+      }
       if (path === "/issues" && url.searchParams.has("metadata_field")) {
         return json({ has_more: false, items: options.threadIssues ?? [] });
       }
@@ -914,65 +943,124 @@ const branchLink = (
   linkedByThreadId: null,
 });
 
+const closedOn = (day: number) => `2026-11-${String(day).padStart(2, "0")}T00:00:00.000Z`;
+
 it.effect(
-  "lists the open beads, adds the closed ones a branch holds, and outlives a failed branch read",
+  "lists open beads by priority, the recently closed, and every closed bead a branch holds or abandoned",
   () => {
     const fake = fakeBeads({
       modes: { [ALPHA_ROOT]: "server" },
-      labels: { "x-held": ["owner-closes"] },
+      stored: [
+        issueRow({ id: "a-open", title: "open work", status: "open", priority: 1 }),
+        issueRow({
+          id: "a-busy",
+          title: "busy work",
+          status: "in_progress",
+          priority: 3,
+          labels: ["owner-closes"],
+        }),
+        // More beads closed since the held ones than the recent window takes.
+        ...Array.from({ length: 21 }, (_, day) =>
+          issueRow({
+            id: `done-${day}`,
+            title: `done ${day}`,
+            status: "closed",
+            closed_at: closedOn(day + 5),
+          }),
+        ),
+        issueRow({ id: "held", title: "held", status: "closed", closed_at: closedOn(2) }),
+        issueRow({ id: "dropped", title: "dropped", status: "closed", closed_at: closedOn(1) }),
+      ],
     });
     return Effect.gen(function* () {
-      yield* create(alpha, "alpha work");
       const beads = yield* BeadsService;
       const tasks = yield* beads.projectTasks(
         alpha,
-        Effect.succeed([branchLink("alpha-1", "open"), branchLink("x-held", "open")]),
+        Effect.succeed([
+          { ...branchLink("held", "open"), branch: "feat/shared" },
+          // Linked, then deleted from Beads.
+          { ...branchLink("deleted", "open"), branch: "feat/shared" },
+          branchLink("dropped", "abandoned"),
+          branchLink("done-0", "merged"),
+        ]),
       );
-      expect(tasks.tasks.map((task) => [task.id, task.ownerCloses])).toEqual([
-        ["alpha-1", false],
-        ["x-held", true],
+      expect(tasks.tasks.map((task) => task.id)).toEqual([
+        "a-busy",
+        "a-open",
+        ...Array.from({ length: 20 }, (_, index) => `done-${20 - index}`),
+        "held",
+        "dropped",
       ]);
-      const list = fake
-        .requests()
-        .find((request) => request.path === "/issues" && request.method === "GET");
-      expect(list?.url.searchParams.getAll("status")).toEqual([
+      expect(tasks.tasks[0]?.ownerCloses).toBe(true);
+      expect(tasks).toMatchObject({ truncated: false, branchesError: null, closedError: null });
+      expect(tasks.branches.map((link) => [link.issueId, link.branch])).toEqual([
+        ["held", "feat/shared"],
+        ["dropped", "feat/dropped"],
+      ]);
+      const reads = fake.requests().filter((request) => request.method === "GET");
+      const open = reads.find((request) => request.path === "/issues");
+      expect(open?.url.searchParams.getAll("status")).toEqual([
         "open",
         "in_progress",
         "blocked",
         "deferred",
       ]);
-      // Only the linked bead the open list missed is read on its own.
+      expect(open?.url.searchParams.get("sort")).toBe("priority");
       expect(
-        fake
-          .requests()
-          .filter((request) => request.path.startsWith("/issues/"))
-          .map((request) => request.path),
-      ).toEqual(["/issues/x-held"]);
+        reads
+          .filter((request) => request.path === "/issues:query")
+          .map((request) => Object.fromEntries(request.url.searchParams)),
+      ).toEqual([
+        { q: "status=closed", sort: "closed", limit: "20" },
+        {
+          q: '(status=closed OR status!=closed) AND (id="held" OR id="deleted" OR id="dropped")',
+          limit: "3",
+        },
+      ]);
+      expect(reads.some((request) => request.path.startsWith("/issues/"))).toBe(false);
+
       const unread = yield* beads.projectTasks(
         alpha,
         Effect.fail(new BeadsError({ message: "git failed" })),
       );
       expect(unread).toMatchObject({ state: "running", branches: [], branchesError: "git failed" });
-      expect(unread.tasks.map((task) => task.id)).toEqual(["alpha-1"]);
+      expect(unread.tasks.map((task) => task.id).slice(0, 2)).toEqual(["a-busy", "a-open"]);
     }).pipe(Effect.provide(layerFor(fake.deps, { enabled: true })));
   },
 );
 
-it("reads every linked bead a branch still holds, and only the latest settled ten", () => {
-  const settled = Array.from({ length: 12 }, (_, day) =>
-    branchLink(`done-${day + 10}`, "merged", `2026-12-${day + 10}T00:00:00.000Z`),
-  );
-  expect(
-    linkedTasksToRead(new Set(["listed"]), [
-      branchLink("listed", "open"),
-      branchLink("held", "open", "2026-01-01T00:00:00.000Z"),
-      ...settled,
-    ]),
-  ).toEqual([
-    "held",
-    ...settled
-      .slice(2)
-      .map((link) => link.issueId)
-      .reverse(),
-  ]);
-});
+it.effect(
+  "reports a failed read instead of no tasks, and keeps the links it could not check",
+  () => {
+    let failing: "open" | "linked" = "open";
+    const fake = fakeBeads({
+      modes: { [ALPHA_ROOT]: "server" },
+      stored: [issueRow({ id: "a-open", title: "open work", status: "open" })],
+      fails: (path, url) =>
+        failing === "open"
+          ? path === "/issues"
+          : (url.searchParams.get("q") ?? "").includes('id="'),
+    });
+    const links = Effect.succeed([
+      { ...branchLink("a-open", "open"), branch: "feat/shared" },
+      { ...branchLink("held", "open"), branch: "feat/shared" },
+    ]);
+    return Effect.gen(function* () {
+      const beads = yield* BeadsService;
+      expect(yield* beads.projectTasks(alpha, links)).toMatchObject({
+        state: "running",
+        error: "Internal Server Error: read failed",
+        tasks: [],
+      });
+      failing = "linked";
+      const partial = yield* beads.projectTasks(alpha, links);
+      expect(partial).toMatchObject({
+        error: null,
+        closedError: "Internal Server Error: read failed",
+      });
+      expect(partial.tasks.map((task) => task.id)).toEqual(["a-open"]);
+      // Unread is not deleted: the shared branch still names the bead it holds.
+      expect(partial.branches.map((link) => link.issueId)).toEqual(["a-open", "held"]);
+    }).pipe(Effect.provide(layerFor(fake.deps, { enabled: true })));
+  },
+);

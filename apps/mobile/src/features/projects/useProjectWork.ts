@@ -55,6 +55,7 @@ export function useProjectWork(
       error: changeError ?? tasks.error,
       labels,
       canChange: canOperate && connected,
+      canRefresh: connected,
     },
   };
   const onAction = (action: ProjectPageAction): boolean => {
@@ -86,5 +87,9 @@ export function useProjectWork(
         return false;
     }
   };
-  return { view, page, onAction };
+  /** The page's own refresh, which reads the tasks again while they show. */
+  const refresh = () => {
+    if (view === "tasks" && connected) tasks.refresh();
+  };
+  return { view, page, onAction, refresh };
 }

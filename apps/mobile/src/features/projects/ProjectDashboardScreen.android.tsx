@@ -125,6 +125,7 @@ function ProjectPageBody({
   const [contentHeight, setContentHeight] = useState(1);
   const documentReady = useRef(false);
   const sentData = useRef<string | undefined>(undefined);
+  const sentTasks = useRef<string | undefined>(undefined);
   // Every hook but the callback below runs above this line, so the compiler can cache the
   // derivations; the dashboard JSON is rebuilt only when `data` changes.
   const theme = mobileHtmlRenderTheme({
@@ -136,19 +137,33 @@ function ProjectPageBody({
   });
   const data = page.kind === "dashboard" ? page.content.data : null;
   const dataJson = JSON.stringify(data);
+  const work = page.kind === "dashboard" ? page.work : undefined;
+  const tasksJson = JSON.stringify(work?.tasks.data ?? null);
   const metadata = JSON.stringify({
-    page: page.kind === "dashboard" ? { ...page, content: { ...page.content, data: null } } : page,
+    page:
+      page.kind === "dashboard"
+        ? {
+            ...page,
+            content: { ...page.content, data: null },
+            ...(work ? { work: { ...work, tasks: { ...work.tasks, data: null } } } : {}),
+          }
+        : page,
     locale,
     theme,
     fontSize: appearance.baseFontSize,
     bottomInset: fitContent ? 0 : insets.bottom + (deviceType === "pad" || compactTabs ? 80 : 0),
   } satisfies ProjectPageState);
-  // The dashboard is most of each update, so it crosses the bridge only when its content changed.
+  // The dashboard and the tasks are most of each update, so each crosses the bridge only when
+  // its content changed.
   const update = useCallback(() => {
-    const argument = dataJson === sentData.current ? "" : "," + dataJson;
-    ref.current?.injectJavaScript(`window.updateProjectPage?.(${metadata}${argument}); true;`);
+    const dataArgument = dataJson === sentData.current ? "undefined" : dataJson;
+    const tasksArgument = tasksJson === sentTasks.current ? "undefined" : tasksJson;
+    ref.current?.injectJavaScript(
+      `window.updateProjectPage?.(${metadata},${dataArgument},${tasksArgument}); true;`,
+    );
     sentData.current = dataJson;
-  }, [dataJson, metadata]);
+    sentTasks.current = tasksJson;
+  }, [dataJson, tasksJson, metadata]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronize the mounted local HTML document without reloading its navigation or disclosures
   useEffect(() => {
     if (documentReady.current) update();
@@ -182,10 +197,11 @@ function ProjectPageBody({
         if (!isProjectPageUrl(event.nativeEvent.url)) return;
         const action = parseProjectPageAction(event.nativeEvent.data);
         if (action?.kind === "height") {
-          setContentHeight(Math.max(1, action.height));
+          if (fitContent) setContentHeight(Math.max(1, action.height));
         } else if (action?.kind === "ready") {
           documentReady.current = true;
           sentData.current = undefined;
+          sentTasks.current = undefined;
           update();
         } else if (action && documentReady.current) onAction(action);
       }}
@@ -400,6 +416,7 @@ export function Dashboard({
   const navigation = useNavigation();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pulled, setPulled] = useState(false);
+  const [openTopics, setOpenTopics] = useState<ReadonlySet<string>>(() => new Set());
   const [showUsage, toggleUsage] = useShowUsage();
   const insets = useSafeAreaInsets();
   const deviceType = useDeviceType();
@@ -484,6 +501,8 @@ export function Dashboard({
     <ProjectTopicThreadList
       environmentId={environmentId}
       groups={overview.groups}
+      openKeys={openTopics}
+      onOpenKeys={setOpenTopics}
       shells={shells}
       showUsage={showUsage}
       locale={locale}

@@ -13,7 +13,7 @@ import {
   type OverviewThread,
 } from "@t3tools/project-dashboard-dom/overview";
 import type { ProjectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
-import { useMemo, useRef, useState, type ReactElement } from "react";
+import { useMemo, useRef, type ReactElement } from "react";
 import { Pressable, View } from "react-native";
 import { GestureDetector, useNativeGesture } from "react-native-gesture-handler";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
@@ -149,6 +149,9 @@ function Legend(props: { readonly partial: boolean; readonly labels: ProjectDash
 export function ProjectTopicThreadList(props: {
   readonly environmentId: EnvironmentId;
   readonly groups: ReadonlyArray<OverviewGroup>;
+  /** The open topics, kept by the page so they outlive a switch to its tasks. */
+  readonly openKeys: ReadonlySet<string>;
+  readonly onOpenKeys: (keys: ReadonlySet<string>) => void;
   readonly shells: ReadonlyArray<EnvironmentThreadShell>;
   readonly showUsage: boolean;
   readonly locale: string;
@@ -159,8 +162,7 @@ export function ProjectTopicThreadList(props: {
   /** Unset offers no pull. */
   readonly onRefresh: (() => void) | undefined;
 }) {
-  const { environmentId, groups, labels, locale, showUsage } = props;
-  const [openKeys, setOpenKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const { environmentId, groups, labels, locale, showUsage, openKeys } = props;
   const listRowLayout = useThreadRowLayout();
   const rowLayout = useMemo(() => wrappedTitleLayout(listRowLayout), [listRowLayout]);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
@@ -260,7 +262,7 @@ export function ProjectTopicThreadList(props: {
           onToggle={() => {
             const next = new Set(openKeys);
             if (!next.delete(key)) next.add(key);
-            setOpenKeys(next);
+            props.onOpenKeys(next);
           }}
         />
       );

@@ -2,6 +2,7 @@ import {
   beadSettledState,
   type BeadsBranchLink,
   type BeadsBranchState,
+  type BeadsProjectTasks,
   type BeadsTask,
 } from "@t3tools/contracts";
 import type { ProjectTaskLabels } from "@t3tools/shared/projectTasksCopy";
@@ -20,7 +21,7 @@ export type BranchActionRequest =
     }
   | { readonly action: "restore"; readonly issueId: string; readonly branch: string };
 
-/** Not closed; closed with a linked branch still open; closed with every branch settled. */
+/** Not closed; closed with a linked branch still open; closed lately with every branch settled. */
 export type TaskLane = "open" | "waiting" | "done";
 
 export interface TaskBranch {
@@ -137,6 +138,24 @@ export const branchWord = (state: BeadsBranchState, labels: ProjectTaskLabels) =
 
 export const laneWord = (lane: TaskLane, labels: ProjectTaskLabels) =>
   lane === "open" ? labels.openLane : lane === "waiting" ? labels.waitingLane : labels.doneLane;
+
+/** Labels reach the app's page as plain strings, so the page picks the plural form itself. */
+export const branchesWord = (count: number, labels: ProjectTaskLabels, locale: string) =>
+  new Intl.PluralRules(locale).select(count) === "one" ? labels.branchOne : labels.branchOther;
+
+/** The read when it lists tasks: Beads running and the open beads read. */
+export const listedTasks = (data: BeadsProjectTasks | null) =>
+  data?.state === "running" && data.error === null ? data : null;
+
+/** Why a read lists no tasks: Beads off, not set up or down, or a read that failed. */
+export const tasksBlocked = (data: BeadsProjectTasks | null, labels: ProjectTaskLabels) =>
+  data === null || listedTasks(data)
+    ? null
+    : data.state === "off"
+      ? labels.beadsOff
+      : data.state === "not-initialized"
+        ? labels.beadsNotSetUp
+        : (data.error ?? labels.beadsUnavailable);
 
 /** A typed abandon reason as the server takes it: one line, trimmed. Empty means none. */
 export const abandonReason = (text: string) => text.replace(/\p{Cc}/gu, " ").trim();

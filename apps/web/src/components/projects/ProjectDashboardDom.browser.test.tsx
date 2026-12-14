@@ -1,16 +1,24 @@
-import { ThreadId, type ProjectDashboard } from "@t3tools/contracts";
+import {
+  ProjectId,
+  ThreadId,
+  type BeadsProjectTasks,
+  type ProjectDashboard,
+} from "@t3tools/contracts";
 import {
   ProjectDashboardDom,
   ProjectDirectoryDom,
+  ProjectTasksDom,
   type ProjectDirectorySort,
+  type ProjectWorkView,
 } from "@t3tools/project-dashboard-dom";
 import "@t3tools/project-dashboard-dom/style.css";
 import { projectCountLabels, projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
+import { projectTaskLabels } from "@t3tools/shared/projectTasksCopy";
 import { mFallback } from "gt-react";
 import { expect, it, vi } from "vite-plus/test";
 import { useState, type ComponentProps } from "react";
 import { ProjectDirectoryActions } from "./ProjectDirectoryActions";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 
 const quietHours = { dailySpanMs: 0, threadUnionMs: 0, sessionMs: 0, messageCount: 0 };
@@ -363,4 +371,134 @@ it("matches project names the way the reader's language folds case", async () =>
   );
   await expect.element(screen.getByRole("link", { name: /İzmir ofisi/ })).toBeVisible();
   await expect.element(screen.getByRole("link", { name: /Ankara/ })).not.toBeInTheDocument();
+});
+
+const taskLabels = projectTaskLabels(mFallback);
+
+function projectTasks(fields: Partial<BeadsProjectTasks> = {}): BeadsProjectTasks {
+  const task = (id: string, title: string, status: string) => ({
+    id,
+    title,
+    status,
+    priority: 1,
+    issueType: "task",
+    assignee: null,
+    ownerCloses: true,
+  });
+  const link = (issueId: string, branch: string, state: "open" | "abandoned") => ({
+    issueId,
+    branch,
+    state,
+    abandonReason: state === "abandoned" ? "superseded" : null,
+    linkedAt: "2026-12-14T00:00:00.000Z",
+    linkedByThreadId: null,
+  });
+  return {
+    projectId: ProjectId.make("project"),
+    state: "running",
+    error: null,
+    truncated: false,
+    branchesError: null,
+    closedError: null,
+    tasks: [task("t-1", "תצוגת משימות", "in_progress"), task("t-2", "Old attempt", "closed")],
+    branches: [link("t-1", "feat/tasks", "open"), link("t-2", "feat/old", "abandoned")],
+    ...fields,
+  };
+}
+
+function TasksPage(props: {
+  readonly data: BeadsProjectTasks;
+  readonly canChange: boolean;
+  readonly onBranchAction: () => void;
+}) {
+  const [view, setView] = useState<ProjectWorkView>("topics");
+  return dashboard([dashboardThread("one", "Build installer", "Android")], {
+    work: {
+      view,
+      onView: setView,
+      labels: taskLabels,
+      tasks: (
+        <ProjectTasksDom
+          {...props}
+          pending={false}
+          error={null}
+          locale="en"
+          labels={taskLabels}
+          canRefresh
+          onRefresh={vi.fn()}
+        />
+      ),
+    },
+  });
+}
+
+it("switches to tasks, keeps done ones behind a toggle, and abandons only with a reason", async () => {
+  const onBranchAction = vi.fn();
+  await using screen = await render(
+    <TasksPage data={projectTasks()} canChange onBranchAction={onBranchAction} />,
+  );
+  await screen.getByRole("button", { name: "Tasks" }).click();
+  await expect.element(screen.getByRole("button", { name: /^Android/ })).not.toBeInTheDocument();
+  const row = screen.getByRole("button", { name: /תצוגת משימות/ });
+  await expect.element(row).toBeVisible();
+  expect(row.element().textContent).toMatch(/You close it · 1 branch · 0 merged · 1 open/);
+  await expect.element(screen.getByText("תצוגת משימות")).toHaveAttribute("dir", "auto");
+  await row.click();
+  await expect.element(screen.getByText("feat/tasks")).toHaveAttribute("dir", "ltr");
+
+  await screen.getByRole("button", { name: "Abandon" }).click();
+  const reason = screen.getByRole("textbox", { name: taskLabels.abandonReason });
+  const submit = screen.getByRole("button", { name: "Abandon" });
+  await expect.element(submit).toBeDisabled();
+  await reason.fill("   ");
+  await expect.element(submit).toBeDisabled();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(reason).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Abandon" }).click();
+  await screen.getByRole("textbox", { name: taskLabels.abandonReason }).fill(" superseded ");
+  await screen.getByRole("button", { name: "Abandon" }).click();
+  expect(onBranchAction).toHaveBeenCalledExactlyOnceWith({
+    action: "abandon",
+    issueId: "t-1",
+    branch: "feat/tasks",
+    reason: "superseded",
+  });
+
+  // A closed task no longer says the owner closes it, and Restore stays in reach.
+  await expect.element(screen.getByText("Old attempt")).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: /Show recently done/ }).click();
+  const done = screen.getByRole("button", { name: /Old attempt/ });
+  await expect.element(done).toBeVisible();
+  expect(done.element().textContent).not.toMatch(/You close it/);
+  await done.click();
+  await expect.element(screen.getByRole("button", { name: "Restore" })).toBeVisible();
+  await screen.getByRole("button", { name: /Hide recently done/ }).click();
+  await expect.element(screen.getByText("Old attempt")).not.toBeInTheDocument();
+
+  await screen.rerender(
+    <TasksPage data={projectTasks()} canChange={false} onBranchAction={onBranchAction} />,
+  );
+  await expect.element(screen.getByText("feat/tasks")).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Abandon" })).not.toBeInTheDocument();
+});
+
+it("says why a failed read lists nothing instead of claiming there are no tasks", async () => {
+  await using screen = await render(
+    <ProjectTasksDom
+      data={projectTasks({ error: "Beads answered HTTP 500.", tasks: [], branches: [] })}
+      pending={false}
+      error={null}
+      locale="en"
+      labels={taskLabels}
+      canChange
+      canRefresh={false}
+      onRefresh={vi.fn()}
+      onBranchAction={vi.fn()}
+    />,
+  );
+  await expect.element(screen.getByText("Beads answered HTTP 500.")).toBeVisible();
+  await expect.element(screen.getByText(taskLabels.noTasks)).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("button", { name: taskLabels.refreshTasks }))
+    .toBeDisabled();
 });

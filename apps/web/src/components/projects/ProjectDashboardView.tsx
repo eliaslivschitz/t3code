@@ -120,7 +120,10 @@ export function ProjectDashboardView({
         locale={locale}
         labels={labels}
         refreshDisabled={!connected || result.isPending}
-        onRefresh={result.refresh}
+        onRefresh={() => {
+          result.refresh();
+          if (workView === "tasks") tasks.refresh();
+        }}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenAutomationHome={openAutomationHome}
         showUsage={showUsage}
@@ -137,6 +140,7 @@ export function ProjectDashboardView({
               locale={locale}
               labels={taskLabels}
               canChange={canOperate && connected}
+              canRefresh={connected}
               onRefresh={() => {
                 setBranchError(null);
                 tasks.refresh();

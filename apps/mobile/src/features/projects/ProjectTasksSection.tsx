@@ -1,14 +1,19 @@
+import { BEADS_ABANDON_REASON_MAX_LENGTH } from "@t3tools/contracts";
 import {
   abandonReason,
   branchWord,
+  branchesWord,
   laneWord,
+  listedTasks,
   projectTaskBoard,
   taskStatusWord,
+  tasksBlocked,
   type TaskLane,
   type TaskRow,
 } from "@t3tools/project-dashboard-dom/tasks";
 import { isolateText } from "@t3tools/shared/projectDashboardCopy";
 import type { ProjectTaskLabels } from "@t3tools/shared/projectTasksCopy";
+import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { Alert, Pressable, View } from "react-native";
 
@@ -28,12 +33,17 @@ function Notice({ children }: { readonly children: string }) {
   );
 }
 
-function countsText(row: TaskRow, labels: ProjectTaskLabels, locale: string) {
+function countsText(
+  row: TaskRow,
+  labels: ProjectTaskLabels,
+  locale: string,
+  branchesKnown: boolean,
+) {
   const { counts } = row;
-  if (counts.linked === 0) return labels.noBranches;
+  if (counts.linked === 0) return branchesKnown && labels.noBranches;
   const n = (value: number, word: string) => `${value.toLocaleString(locale)} ${word}`;
   return [
-    n(counts.linked, labels.branchesWord),
+    n(counts.linked, branchesWord(counts.linked, labels, locale)),
     n(counts.merged, labels.mergedWord),
     n(counts.open, labels.unmergedWord),
     counts.gone > 0 && n(counts.gone, labels.goneWord),
@@ -49,6 +59,7 @@ function TaskRows({
   work,
   locale,
   titles,
+  branchesKnown,
   onAction,
 }: {
   readonly rows: ReadonlyArray<TaskRow>;
@@ -56,13 +67,16 @@ function TaskRows({
   readonly work: ProjectWorkPage["tasks"];
   readonly locale: string;
   readonly titles: ReadonlyMap<string, string>;
+  readonly branchesKnown: boolean;
   readonly onAction: (action: ProjectPageAction) => void;
 }) {
+  const gt = useGT();
   const { labels, canChange, pending } = work;
   const [openId, setOpenId] = useState<string | null>(null);
   if (rows.length === 0) return null;
-  const names = (ids: ReadonlyArray<string>) => ids.map((id) => titles.get(id) ?? id).join(", ");
-  const promptAbandon = (issueId: string, branch: string) =>
+  const names = (ids: ReadonlyArray<string>) =>
+    ids.map((id) => isolateText(titles.get(id) ?? id)).join(", ");
+  const promptAbandon = (issueId: string, branch: string, initial: string) =>
     Alert.prompt(
       labels.abandon,
       labels.abandonHint,
@@ -73,14 +87,20 @@ function TaskRows({
           style: "destructive",
           onPress: (value?: string) => {
             const reason = abandonReason(value ?? "");
-            if (reason !== "") {
+            if (reason === "") return;
+            if (reason.length <= BEADS_ABANDON_REASON_MAX_LENGTH) {
               onAction({ kind: "branch-action", action: "abandon", issueId, branch, reason });
+              return;
             }
+            // The prompt has already closed; OK reopens it with what the owner typed.
+            Alert.alert(labels.abandon, labels.abandonTooLong, [
+              { text: gt`OK`, onPress: () => promptAbandon(issueId, branch, value ?? "") },
+            ]);
           },
         },
       ],
       "plain-text",
-      "",
+      initial,
     );
   return (
     <ListSection title={`${laneWord(lane, labels)} ${rows.length.toLocaleString(locale)}`}>
@@ -89,8 +109,9 @@ function TaskRows({
         const expanded = openId === task.id;
         const description = [
           taskStatusWord(task.status, labels),
-          task.ownerCloses && labels.ownerCloses,
-          countsText(row, labels, locale),
+          task.ownerCloses && task.status !== "closed" && labels.ownerCloses,
+          row.branches.some((branch) => branch.sharedWith.length > 0) && labels.shared,
+          countsText(row, labels, locale, branchesKnown),
         ]
           .filter(Boolean)
           .join(" · ");
@@ -115,7 +136,9 @@ function TaskRows({
                 }
               />
             </Pressable>
-            {expanded && row.branches.length === 0 ? <Notice>{labels.noBranches}</Notice> : null}
+            {expanded && branchesKnown && row.branches.length === 0 ? (
+              <Notice>{labels.noBranches}</Notice>
+            ) : null}
             {expanded
               ? row.branches.map((branch) => {
                   const others = branch.sharedWith.filter((id) => !branch.alsoWaiting.includes(id));
@@ -144,7 +167,7 @@ function TaskRows({
                           tone="danger"
                           disabled={pending}
                           accessibilityLabel={`${labels.abandon} ${isolateText(branch.branch)}`}
-                          onPress={() => promptAbandon(task.id, branch.branch)}
+                          onPress={() => promptAbandon(task.id, branch.branch, "")}
                         />
                       ) : null}
                       {canChange && branch.state === "abandoned" ? (
@@ -186,20 +209,19 @@ export function ProjectTasksSection({
   readonly locale: string;
   readonly onAction: (action: ProjectPageAction) => void;
 }) {
-  const { data, pending, error, labels } = work;
+  const { data, pending, error, labels, canRefresh } = work;
   const [showDone, setShowDone] = useState(false);
-  const running = data?.state === "running" ? data : null;
+  const running = listedTasks(data);
   const board = running ? projectTaskBoard(running.tasks, running.branches) : null;
   const titles = new Map(running?.tasks.map((task) => [task.id, task.title]) ?? []);
-  const blocked =
-    data === null || running
-      ? null
-      : data.state === "off"
-        ? labels.beadsOff
-        : data.state === "not-initialized"
-          ? labels.beadsNotSetUp
-          : (data.error ?? labels.beadsUnavailable);
-  const lanes = { work, locale, titles, onAction };
+  const blocked = tasksBlocked(data, labels);
+  const lanes = {
+    work,
+    locale,
+    titles,
+    branchesKnown: running?.branchesError === null,
+    onAction,
+  };
   return (
     <>
       <ListSection title={labels.tasks}>
@@ -207,6 +229,7 @@ export function ProjectTasksSection({
           icon="arrow.clockwise"
           label={labels.refreshTasks}
           loading={pending}
+          disabled={!canRefresh}
           onPress={() => onAction({ kind: "tasks-refresh" })}
         />
         {error ? <Notice>{error}</Notice> : null}
@@ -214,6 +237,9 @@ export function ProjectTasksSection({
         {blocked ? <Notice>{blocked}</Notice> : null}
         {running?.branchesError ? (
           <Notice>{`${labels.branchesUnread} ${running.branchesError}`}</Notice>
+        ) : null}
+        {running?.closedError ? (
+          <Notice>{`${labels.closedUnread} ${running.closedError}`}</Notice>
         ) : null}
         {running && running.tasks.length === 0 ? <Notice>{labels.noTasks}</Notice> : null}
         {running?.truncated ? <Notice>{labels.truncated}</Notice> : null}

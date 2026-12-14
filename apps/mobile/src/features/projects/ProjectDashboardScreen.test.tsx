@@ -34,6 +34,8 @@ const {
   rename,
   editTask,
   scheduled,
+  stored,
+  tasks,
 } = vi.hoisted(() => ({
   dispatch: vi.fn(),
   readPreview: vi.fn(() => ({ data: { sessions: [] } })),
@@ -48,6 +50,58 @@ const {
   scheduled: {
     tasks: [] as Array<{ id: string; title: string; projectId: string; enabled: boolean }>,
   },
+  stored: new Map<string, string>(),
+  tasks: {
+    projectId: "project",
+    state: "running",
+    error: null,
+    truncated: false,
+    branchesError: null,
+    closedError: null,
+    tasks: [
+      {
+        id: "t3-a1",
+        title: "Branch links",
+        status: "closed",
+        priority: 1,
+        issueType: "task",
+        assignee: null,
+        ownerCloses: false,
+      },
+    ],
+    branches: [
+      { branch: "feat/open", state: "open", abandonReason: null },
+      { branch: "feat/old", state: "abandoned", abandonReason: "superseded" },
+    ].map((link) => ({
+      ...link,
+      issueId: "t3-a1",
+      linkedAt: "2026-12-14T00:00:00.000Z",
+      linkedByThreadId: null,
+    })),
+  },
+}));
+// The real store opens SQLite through Expo, which this jsdom file does not load.
+vi.mock("expo-sqlite/kv-store", () => ({
+  default: {
+    getItemSync: (key: string) => stored.get(key) ?? null,
+    setItemSync: (key: string, value: string) => {
+      stored.set(key, value);
+    },
+  },
+}));
+vi.mock("../../components/ui/SegmentedControl", () => ({
+  SegmentedControl: ({
+    options,
+    onSelect,
+  }: {
+    options: ReadonlyArray<{ value: string; label: string }>;
+    onSelect: (value: string) => void;
+  }) =>
+    options.map((option) => (
+      <button key={option.value} onClick={() => onSelect(option.value)}>
+        {option.label}
+      </button>
+    )),
 }));
 function body({ children }: { children?: ReactNode }) {
   return children;
@@ -185,12 +239,21 @@ vi.mock("../../components/ui/ListRowLayout", () => ({
   ),
 }));
 vi.mock("../../components/ui/ListSection", () => ({
-  ListSection: ({ title, children }: { title?: string; children?: ReactNode }) => (
-    <>
-      {title}
-      {children}
-    </>
-  ),
+  ListSection: ({
+    title,
+    children,
+    hidden,
+  }: {
+    title?: string;
+    children?: ReactNode;
+    hidden?: boolean;
+  }) =>
+    hidden ? null : (
+      <>
+        {title}
+        {children}
+      </>
+    ),
 }));
 vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: body }));
 let fieldChange: (value: string) => void;
@@ -295,6 +358,8 @@ vi.mock("../../state/server", () => ({
       };
     },
     scheduledTasksLive: () => ({ data: scheduled }),
+    beadsTasks: () => ({ data: tasks, error: null, isPending: false, refresh: () => undefined }),
+    beadsBranchAction: { label: "branch" },
   },
 }));
 
@@ -549,6 +614,45 @@ it("opens a project's scheduled task in the task editor", async () => {
     expect(dispatch).toHaveBeenLastCalledWith({ name: "SettingsScheduledTaskEdit" });
   } finally {
     scheduled.tasks = [];
+    await act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("offers Abandon and Restore in the tasks view only to a client that may operate", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const labels = () => [...container.querySelectorAll("button")].map((node) => node.textContent);
+  async function press(label: string) {
+    const button = [...container.querySelectorAll("button")].find((node) =>
+      node.textContent?.startsWith(label),
+    );
+    expect(button).toBeDefined();
+    await act(() => button!.click());
+  }
+  try {
+    for (const operate of [false, true]) {
+      scopes.operate = operate;
+      await act(() =>
+        root.render(
+          <ProjectDashboardScreen
+            key={String(operate)}
+            route={{ params: { environmentId: "remote", projectId: "project" } }}
+          />,
+        ),
+      );
+      await press("Tasks");
+      expect(container.textContent).not.toContain("Selected thread");
+      await press("Branch links");
+      expect(container.textContent).toContain("feat/open");
+      expect(container.textContent).toContain("superseded");
+      expect(labels().includes("Abandon")).toBe(operate);
+      expect(labels().includes("Restore")).toBe(operate);
+    }
+  } finally {
+    scopes.operate = false;
+    stored.clear();
     await act(() => root.unmount());
     vi.unstubAllGlobals();
   }

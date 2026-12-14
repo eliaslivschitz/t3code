@@ -51,3 +51,30 @@ it("drops the actions the single-column dashboard no longer has", () => {
     expect(parseProjectPageAction(JSON.stringify({ kind, threadId: "t", taskId: "k" }))).toBe(null);
   }
 });
+
+it("takes the tasks view's actions only whole, with a one-line reason the server accepts", () => {
+  const parse = (action: object) => parseProjectPageAction(JSON.stringify(action));
+  const target = { issueId: "t3-a1", branch: "feat/tasks" };
+  expect(parse({ kind: "work-view", view: "tasks" })).toEqual({ kind: "work-view", view: "tasks" });
+  expect(parse({ kind: "tasks-refresh" })).toEqual({ kind: "tasks-refresh" });
+  expect(parse({ kind: "branch-action", action: "restore", ...target })).toEqual({
+    kind: "branch-action",
+    action: "restore",
+    ...target,
+  });
+  expect(
+    parse({ kind: "branch-action", action: "abandon", reason: "superseded", ...target }),
+  ).toEqual({ kind: "branch-action", action: "abandon", reason: "superseded", ...target });
+  for (const action of [
+    { kind: "work-view", view: "board" },
+    { kind: "work-view" },
+    { kind: "branch-action", action: "abandon", ...target },
+    { kind: "branch-action", action: "abandon", reason: "   ", ...target },
+    { kind: "branch-action", action: "abandon", reason: "x".repeat(201), ...target },
+    { kind: "branch-action", action: "delete", ...target },
+    { kind: "branch-action", action: "restore", issueId: "", branch: "feat/tasks" },
+    { kind: "branch-action", action: "restore", issueId: "t3-a1" },
+  ]) {
+    expect(parse(action)).toBe(null);
+  }
+});

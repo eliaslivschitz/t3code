@@ -1,4 +1,4 @@
-import type { BeadsProjectTasks } from "@t3tools/contracts";
+import { BEADS_ABANDON_REASON_MAX_LENGTH, type BeadsProjectTasks } from "@t3tools/contracts";
 import type { ProjectTaskLabels } from "@t3tools/shared/projectTasksCopy";
 import { Fragment, useId, useMemo, useState, type ReactNode } from "react";
 
@@ -6,9 +6,12 @@ import {
   PROJECT_WORK_VIEWS,
   abandonReason,
   branchWord,
+  branchesWord,
   laneWord,
+  listedTasks,
   projectTaskBoard,
   taskStatusWord,
+  tasksBlocked,
   type BranchActionRequest,
   type ProjectWorkView,
   type TaskBranch,
@@ -67,6 +70,8 @@ interface TaskViewContext {
   /** Null when the owner cannot change links here. */
   readonly onBranchAction: ((request: BranchActionRequest) => void) | null;
   readonly pending: boolean;
+  /** False when the branches could not be read, so no task may claim it has none. */
+  readonly branchesKnown: boolean;
 }
 
 function OtherTasks({
@@ -104,6 +109,8 @@ function BranchItem({
   const { labels, titles, onBranchAction, pending } = context;
   const [draft, setDraft] = useState<string | null>(null);
   const reason = draft === null ? "" : abandonReason(draft);
+  // A refresh may settle the branch while the form is open; the form goes with the Abandon button.
+  const editing = onBranchAction !== null && draft !== null && branch.state === "open";
   const settledFor = branch.sharedWith.filter((id) => !branch.alsoWaiting.includes(id));
   return (
     <li className="pd-task-branch">
@@ -147,7 +154,7 @@ function BranchItem({
       )}
       <OtherTasks label={labels.alsoWaiting} ids={branch.alsoWaiting} titles={titles} />
       <OtherTasks label={labels.sharedWith} ids={settledFor} titles={titles} />
-      {onBranchAction && draft !== null && (
+      {editing && (
         <form
           className="pd-task-abandon"
           onSubmit={(event) => {
@@ -161,7 +168,7 @@ function BranchItem({
             className="pd-task-input"
             autoFocus
             dir="auto"
-            maxLength={200}
+            maxLength={BEADS_ABANDON_REASON_MAX_LENGTH}
             value={draft}
             placeholder={labels.abandonReason}
             aria-label={labels.abandonReason}
@@ -191,7 +198,7 @@ function BranchItem({
 }
 
 function TaskItem({ row, context }: { readonly row: TaskRow; readonly context: TaskViewContext }) {
-  const { labels, locale } = context;
+  const { labels, locale, branchesKnown } = context;
   const listId = useId();
   const [open, setOpen] = useState(false);
   const { task, counts } = row;
@@ -202,9 +209,9 @@ function TaskItem({ row, context }: { readonly row: TaskRow; readonly context: T
   );
   const branchCounts: ReadonlyArray<readonly [string, ReactNode]> =
     counts.linked === 0
-      ? [["none", labels.noBranches]]
+      ? [["none", branchesKnown && labels.noBranches]]
       : [
-          ["linked", number(counts.linked, labels.branchesWord)],
+          ["linked", number(counts.linked, branchesWord(counts.linked, labels, locale))],
           ["merged", number(counts.merged, labels.mergedWord)],
           ["open", number(counts.open, labels.unmergedWord)],
           ["gone", counts.gone > 0 && number(counts.gone, labels.goneWord)],
@@ -239,23 +246,33 @@ function TaskItem({ row, context }: { readonly row: TaskRow; readonly context: T
               ],
               [
                 "owner",
-                task.ownerCloses && <span className="pd-task-owner">{labels.ownerCloses}</span>,
+                task.ownerCloses && task.status !== "closed" && (
+                  <span className="pd-task-owner">{labels.ownerCloses}</span>
+                ),
               ],
               ["shared", shared && labels.shared],
-              ["branches", <Dotted key="branches" parts={branchCounts} />],
+              [
+                "branches",
+                (counts.linked > 0 || branchesKnown) && (
+                  <Dotted key="branches" parts={branchCounts} />
+                ),
+              ],
             ]}
           />
         </span>
       </button>
       {open && (
         <ul className="pd-task-branches" id={listId}>
-          {row.branches.length === 0 ? (
-            <li className="pd-task-branch pd-muted">{labels.noBranches}</li>
-          ) : (
-            row.branches.map((branch) => (
-              <BranchItem key={branch.branch} issueId={task.id} branch={branch} context={context} />
-            ))
-          )}
+          {row.branches.length === 0
+            ? branchesKnown && <li className="pd-task-branch pd-muted">{labels.noBranches}</li>
+            : row.branches.map((branch) => (
+                <BranchItem
+                  key={branch.branch}
+                  issueId={task.id}
+                  branch={branch}
+                  context={context}
+                />
+              ))}
         </ul>
       )}
     </li>
@@ -298,12 +315,14 @@ export interface ProjectTasksDomProps {
   readonly labels: ProjectTaskLabels;
   /** The owner may abandon and restore branch links here. */
   readonly canChange: boolean;
+  /** False while disconnected, with nothing to read from. */
+  readonly canRefresh: boolean;
   readonly onRefresh: () => void;
   readonly onBranchAction: (request: BranchActionRequest) => void;
 }
 
 /**
- * The project's Beads tasks by lane: open, closed but waiting on a branch, and done. Each task
+ * The project's Beads tasks by lane: open, closed but waiting on a branch, and recently done. Each task
  * opens to its branches, where the owner abandons a link (with a reason) or restores it.
  */
 export function ProjectTasksDom({
@@ -313,11 +332,12 @@ export function ProjectTasksDom({
   locale,
   labels,
   canChange,
+  canRefresh,
   onRefresh,
   onBranchAction,
 }: ProjectTasksDomProps) {
   const [showDone, setShowDone] = useState(false);
-  const running = data?.state === "running" ? data : null;
+  const running = listedTasks(data);
   const board = useMemo(
     () => running && projectTaskBoard(running.tasks, running.branches),
     [running],
@@ -332,6 +352,7 @@ export function ProjectTasksDom({
     titles,
     onBranchAction: canChange ? onBranchAction : null,
     pending,
+    branchesKnown: running?.branchesError === null,
   };
   const number = (value: number, word: string) =>
     value > 0 && (
@@ -339,14 +360,7 @@ export function ProjectTasksDom({
         <b>{value.toLocaleString(locale)}</b> {word}
       </>
     );
-  const blocked =
-    data === null || running
-      ? null
-      : data.state === "off"
-        ? labels.beadsOff
-        : data.state === "not-initialized"
-          ? labels.beadsNotSetUp
-          : (data.error ?? labels.beadsUnavailable);
+  const blocked = tasksBlocked(data, labels);
   return (
     <section className="pd-tasks" aria-busy={pending}>
       <div className="pd-tasks-head">
@@ -364,7 +378,7 @@ export function ProjectTasksDom({
         <button
           className="pd-refresh"
           type="button"
-          disabled={pending}
+          disabled={pending || !canRefresh}
           aria-label={labels.refreshTasks}
           onClick={onRefresh}
         >
@@ -398,6 +412,11 @@ export function ProjectTasksDom({
       {running?.branchesError && (
         <p className="pd-muted">
           {labels.branchesUnread} {running.branchesError}
+        </p>
+      )}
+      {running?.closedError && (
+        <p className="pd-muted">
+          {labels.closedUnread} {running.closedError}
         </p>
       )}
       {board && running && (

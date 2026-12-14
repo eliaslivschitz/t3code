@@ -1,4 +1,4 @@
-import type { BeadsProjectTasks } from "@t3tools/contracts";
+import { BEADS_ABANDON_REASON_MAX_LENGTH, type BeadsProjectTasks } from "@t3tools/contracts";
 import type { BranchActionRequest, ProjectWorkView } from "@t3tools/project-dashboard-dom/tasks";
 import type { ProjectTaskLabels } from "@t3tools/shared/projectTasksCopy";
 
@@ -11,6 +11,7 @@ export type ProjectWorkPage = {
     readonly error: string | null;
     readonly labels: ProjectTaskLabels;
     readonly canChange: boolean;
+    readonly canRefresh: boolean;
   };
 };
 
@@ -40,7 +41,10 @@ export function parseProjectTasksAction(
       );
       if (!isText(issueId) || !isText(branch)) return null;
       if (action === "restore") return { kind: "branch-action", action, issueId, branch };
-      return action === "abandon" && isText(reason)
+      return action === "abandon" &&
+        isText(reason) &&
+        reason.trim() !== "" &&
+        reason.length <= BEADS_ABANDON_REASON_MAX_LENGTH
         ? { kind: "branch-action", action, issueId, branch, reason }
         : null;
     }

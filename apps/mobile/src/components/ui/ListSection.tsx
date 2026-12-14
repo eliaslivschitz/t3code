@@ -10,7 +10,10 @@ export function ListSection(props: {
   readonly trailing?: ReactNode;
   readonly children: ReactNode;
   readonly footer?: string;
+  /** Renders nothing, so a screen can swap a long section out without re-nesting it. */
+  readonly hidden?: boolean;
 }) {
+  if (props.hidden) return null;
   return (
     <View className="gap-2">
       {props.title ? (

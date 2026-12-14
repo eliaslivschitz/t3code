@@ -8,13 +8,17 @@ import {
 } from "@t3tools/project-dashboard-dom";
 import type { ComponentProps } from "react";
 import "@t3tools/project-dashboard-dom/style.css";
-import type { ProjectDashboard } from "@t3tools/contracts";
+import type { BeadsProjectTasks, ProjectDashboard } from "@t3tools/contracts";
 import type { ProjectPageAction, ProjectPageState } from "./project-page-bridge";
 import { projectWorkProps } from "./project-work-dom";
 
 declare global {
   interface Window {
-    updateProjectPage: (value: ProjectPageState, data?: ProjectDashboard | null) => void;
+    updateProjectPage: (
+      value: ProjectPageState,
+      data?: ProjectDashboard | null,
+      tasks?: BeadsProjectTasks | null,
+    ) => void;
   }
 }
 
@@ -51,8 +55,10 @@ new ResizeObserver(() => {
   send({ kind: "height", height });
 }).observe(container);
 let snapshot: ProjectDashboard | null = null;
-window.updateProjectPage = ({ page, theme, fontSize, locale, bottomInset }, data) => {
+let tasksSnapshot: BeadsProjectTasks | null = null;
+window.updateProjectPage = ({ page, theme, fontSize, locale, bottomInset }, data, tasks) => {
   if (data !== undefined) snapshot = data;
+  if (tasks !== undefined) tasksSnapshot = tasks;
   const element = document.documentElement;
   element.lang = locale;
   element.style.colorScheme = theme.appearance;
@@ -89,7 +95,11 @@ window.updateProjectPage = ({ page, theme, fontSize, locale, bottomInset }, data
       quiet
       data={snapshot}
       renderLink={link}
-      {...projectWorkProps(page.work, locale, send)}
+      {...projectWorkProps(
+        page.work && { ...page.work, tasks: { ...page.work.tasks, data: tasksSnapshot } },
+        locale,
+        send,
+      )}
       onOpenSettings={() => send({ kind: "settings" })}
     />,
   );
