@@ -242,6 +242,15 @@
   ],
   "packageOverrides": [
     {
+      "name": "@redis/client",
+      "version": "5.12.5",
+      "sourceUrl": "https://github.com/redis/node-redis",
+      "generatedNotice": {
+        "licenseId": "MIT",
+        "copyrights": ["Copyright (c) 2016-present Node Redis contributors."]
+      }
+    },
+    {
       "name": "entities",
       "version": "8.1.0",
       "license": "BSD-2-Clause",
