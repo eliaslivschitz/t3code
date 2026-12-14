@@ -45,11 +45,15 @@ import { scopedProjectKey } from "../../lib/scopedEntities";
 import { useAtomValue } from "@effect/atom-react";
 import {
   createMagicLiveFillController,
+  magicModelRecommendations,
   routeTasksToApply,
   type MagicLiveFillController,
   type MagicLiveFillExplicitChoices,
 } from "@t3tools/client-runtime/state/magic-composer";
-import type { MagicComposerAssessResult } from "@t3tools/contracts";
+import type {
+  MagicComposerAssessResult,
+  MagicComposerModelRecommendation,
+} from "@t3tools/contracts";
 import { appAtomRegistry } from "../../state/atom-registry";
 import type { MagicDraftRoute } from "./MagicRouteCard";
 import { magicComposerEnvironment } from "../../state/magicComposer";
@@ -135,6 +139,8 @@ import { useConnectionsReady, useWorkspaceEnvironments } from "../../state/works
 
 type WorkspaceMode = "local" | "worktree";
 
+const NO_MAGIC_RECOMMENDATIONS: ReadonlyArray<MagicComposerModelRecommendation> = [];
+
 export function branchBadgeLabel(
   input: {
     readonly branch: VcsRef;
@@ -192,6 +198,8 @@ type NewTaskFlowContextValue = {
   readonly currentCheckoutBranchName: string | null;
   readonly runtimeMode: RuntimeMode;
   readonly takeMagicRoute: (text: string) => MagicDraftRoute | null;
+  /** The live fill's model ranking for the draft's current text, best first. */
+  readonly magicRecommendations: ReadonlyArray<MagicComposerModelRecommendation>;
   readonly expandedProvider: string | null;
   readonly environments: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
@@ -545,6 +553,19 @@ export function NewTaskFlowProvider(
     readonly text: string;
     readonly result: MagicComposerAssessResult;
   } | null>(null);
+  const [magicRanking, setMagicRanking] = useState<{
+    readonly environmentId: EnvironmentId;
+    readonly text: string;
+    readonly recommendations: ReadonlyArray<MagicComposerModelRecommendation>;
+  } | null>(null);
+  const magicRecommendations =
+    magicRanking !== null &&
+    magicRanking.environmentId === selectedEnvironmentId &&
+    magicRanking.text === prompt &&
+    selectedEnvironmentServerConfig?.settings.magicComposer.newThreadEnabled === true &&
+    canMagicAssess
+      ? magicRanking.recommendations
+      : NO_MAGIC_RECOMMENDATIONS;
   /** A draft reuses the plan its last pause produced; a send never waits on the engine. */
   const takeMagicRoute = (text: string): MagicDraftRoute | null => {
     const answer = lastMagicAnswerRef.current;
@@ -635,6 +656,11 @@ export function NewTaskFlowProvider(
       assess: runMagicAssess,
       onResult: (text, result) => {
         lastMagicAnswerRef.current = { text, result };
+        setMagicRanking({
+          environmentId: targetEnvironmentId,
+          text,
+          recommendations: magicModelRecommendations(result),
+        });
       },
       onApply: (fill) => {
         let nextDraftKey = targetDraftKey;
@@ -1104,6 +1130,7 @@ export function NewTaskFlowProvider(
     currentCheckoutBranchName,
     runtimeMode,
     takeMagicRoute,
+    magicRecommendations,
     expandedProvider,
     environments,
     selectedProject,

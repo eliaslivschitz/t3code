@@ -1,4 +1,5 @@
 import {
+  MAGIC_COMPOSER_MODEL_RANKING_LIMIT,
   MessageId,
   ThreadId,
   WS_METHODS,
@@ -6,7 +7,9 @@ import {
   type MagicComposerAssessInput,
   type MagicComposerAssessResult,
   type MagicComposerDraftFill,
+  type MagicComposerModelRecommendation,
   type MagicComposerRouteTask,
+  type MagicComposerSettings,
   type ModelSelection,
   type ProjectId,
   type ProviderInteractionMode,
@@ -48,6 +51,69 @@ export function mergeDraftFillWithExplicitChoices(
     ...(modelSelection !== undefined ? { modelSelection } : {}),
     ...(effort !== undefined ? { effort } : {}),
   };
+}
+
+export { MAGIC_COMPOSER_MODEL_RANKING_LIMIT, type MagicComposerModelRecommendation };
+
+/**
+ * Models Magic Composer recommends for the assessed prompt, best first. Servers without
+ * `modelRanking` yield the one model the plan or draft fill picked.
+ */
+export function magicModelRecommendations(
+  result: MagicComposerAssessResult | null | undefined,
+): ReadonlyArray<MagicComposerModelRecommendation> {
+  if (!result) return [];
+  const task = result.tasks?.[0];
+  const picked =
+    task?.modelSelection !== undefined
+      ? { modelSelection: task.modelSelection, probability: task.confidence }
+      : result.fill?.modelSelection !== undefined
+        ? { modelSelection: result.fill.modelSelection, probability: result.confidence ?? 1 }
+        : undefined;
+  const ranking = result.modelRanking ?? (picked !== undefined ? [picked] : []);
+  const seen = new Set<string>();
+  const out: MagicComposerModelRecommendation[] = [];
+  for (const entry of [...ranking].sort((a, b) => b.probability - a.probability)) {
+    const key = `${entry.modelSelection.instanceId}\0${entry.modelSelection.model}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(entry);
+    if (out.length === MAGIC_COMPOSER_MODEL_RANKING_LIMIT) break;
+  }
+  return out;
+}
+
+/**
+ * True only when the Decision Engine answered. Disabled, short-text, timeout and
+ * not-configured results carry no ranking, so caching them would hide a real one.
+ */
+export function isMagicAssessAnswer(result: MagicComposerAssessResult): boolean {
+  return result.engine !== undefined;
+}
+
+/** Changes whenever settings that shape the model ranking change, for assess-cache keys. */
+export function magicRotationCacheKey(
+  settings: { readonly magicComposer?: MagicComposerSettings | undefined } | null | undefined,
+): string {
+  const mc = settings?.magicComposer;
+  if (!mc) return "";
+  return JSON.stringify([
+    mc.modelRotation.map((entry) => [entry.instanceId, entry.model, entry.note, entry.effort]),
+    mc.allowedEfforts,
+    mc.modelInstructions,
+  ]);
+}
+
+/** The user's "when to use this model" note from the Magic Composer rotation, if any. */
+export function magicRotationNote(
+  settings: { readonly magicComposer?: MagicComposerSettings | undefined } | null | undefined,
+  instanceId: string,
+  model: string,
+): string | null {
+  const note = settings?.magicComposer?.modelRotation
+    .find((entry) => entry.instanceId === instanceId && entry.model === model)
+    ?.note.trim();
+  return note ? note : null;
 }
 
 function randomUuidV4(): string {

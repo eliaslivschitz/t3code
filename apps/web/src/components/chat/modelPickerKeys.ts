@@ -1,6 +1,7 @@
 import type { ProviderInstanceId } from "@t3tools/contracts";
 
 const MODEL_KEY_PREFIX = "model:";
+const MAGIC_KEY_PREFIX = "magic:";
 const LEGACY_SECTION_KEY_PREFIX = "legacy-models:";
 const SUB_PROVIDER_SECTION_KEY_PREFIX = "sub-provider:";
 
@@ -8,13 +9,20 @@ export function modelPickerModelKey(instanceId: ProviderInstanceId, slug: string
   return `${MODEL_KEY_PREFIX}${instanceId.length}:${instanceId}${slug}`;
 }
 
+/** A model's row in the Magic Composer section, apart from its row in Favorites below it. */
+export function modelPickerMagicKey(instanceId: ProviderInstanceId, slug: string): string {
+  return `${MAGIC_KEY_PREFIX}${modelPickerModelKey(instanceId, slug)}`;
+}
+
+/** Reads a model row's key, including a Magic Composer row's. */
 export function parseModelPickerModelKey(
   key: string,
 ): { instanceId: ProviderInstanceId; slug: string } | null {
-  if (!key.startsWith(MODEL_KEY_PREFIX)) {
+  const modelKey = key.startsWith(MAGIC_KEY_PREFIX) ? key.slice(MAGIC_KEY_PREFIX.length) : key;
+  if (!modelKey.startsWith(MODEL_KEY_PREFIX)) {
     return null;
   }
-  const encoded = key.slice(MODEL_KEY_PREFIX.length);
+  const encoded = modelKey.slice(MODEL_KEY_PREFIX.length);
   const separatorIndex = encoded.indexOf(":");
   if (separatorIndex === -1) {
     return null;

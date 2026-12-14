@@ -43,6 +43,7 @@ import {
   buildExecOptions,
   buildRoutePlan,
   previewOf,
+  rankExecModels,
   readRouteAnswers,
   type RouteContext,
   type RouteProject,
@@ -60,7 +61,9 @@ function sendResult(
   startedAt: number,
   nowMs: number,
   reason: string,
-  extra?: Partial<Pick<MagicComposerAssessResult, "confidence" | "engine" | "tasks">>,
+  extra?: Partial<
+    Pick<MagicComposerAssessResult, "confidence" | "engine" | "tasks" | "modelRanking">
+  >,
 ): MagicComposerAssessResult {
   return {
     outcome: "send",
@@ -70,6 +73,7 @@ function sendResult(
     ...(extra?.confidence !== undefined ? { confidence: extra.confidence } : {}),
     ...(extra?.engine !== undefined ? { engine: extra.engine } : {}),
     ...(extra?.tasks !== undefined ? { tasks: extra.tasks } : {}),
+    ...(extra?.modelRanking !== undefined ? { modelRanking: extra.modelRanking } : {}),
   };
 }
 
@@ -282,20 +286,34 @@ const make = Effect.fn("MagicComposer.make")(function* () {
     });
     const plan = buildRoutePlan(input.text, tasks, context);
     if (Object.keys(plan.request.questions).length === 0) {
-      return sendResult(startedAt, yield* Clock.currentTimeMillis, "single_option");
+      const [only] = context.execOptions;
+      return sendResult(
+        startedAt,
+        yield* Clock.currentTimeMillis,
+        "single_option",
+        only === undefined
+          ? undefined
+          : { modelRanking: [{ modelSelection: only.selection, probability: 1 }] },
+      );
     }
     const outcome = yield* decideWithTimeout(plan.request);
     const nowMs = yield* Clock.currentTimeMillis;
     if (!outcome.ok) return sendResult(startedAt, nowMs, outcome.reason);
 
+    const ranking = rankExecModels(tasks, context.execOptions, outcome.decision);
+    const modelRanking = ranking.length > 0 ? { modelRanking: ranking } : {};
     const routed = readRouteAnswers(plan, tasks, context, outcome.decision);
     if (routed === null) {
-      return sendResult(startedAt, nowMs, "invalid_answer", { engine: outcome.decision.engine });
+      return sendResult(startedAt, nowMs, "invalid_answer", {
+        engine: outcome.decision.engine,
+        ...modelRanking,
+      });
     }
     const extra = {
       confidence: routed.confidence,
       engine: outcome.decision.engine,
       tasks: routed.tasks,
+      ...modelRanking,
     };
     const staysHere =
       target.kind === "existing" && routed.tasks.every((task) => task.destination._tag === "here");

@@ -27,6 +27,7 @@ import { serverEnvironment } from "../../state/server";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+import { readMagicAssessResult, rememberMagicAssessResult } from "./magicModelRanking";
 
 export interface MagicComposerRouteProposal {
   /** The prompt the plan was made for; an edit since then drops the plan. */
@@ -181,6 +182,22 @@ export function useMagicComposerGate(input: {
     }
     if (busyWithEarlierSend()) return true;
 
+    const proposeFrom = (result: MagicComposerAssessResult | null): boolean => {
+      const tasks = result?.outcome === "propose" ? routeTasksToApply(result.tasks, null) : null;
+      if (result === null || tasks === null) return false;
+      propose({ text: promptText, tasks, auto: result.autoApply === true, proceedSend });
+      return true;
+    };
+    const settings = serverConfig?.settings;
+    // The model picker may have assessed this exact prompt already.
+    const remembered = readMagicAssessResult(
+      input.environmentId,
+      input.draftTarget,
+      promptText,
+      settings,
+    );
+    if (remembered !== undefined) return proposeFrom(remembered);
+
     const seq = (assessSeqRef.current += 1);
     pendingProceedRef.current = proceedSend;
     setAssessing(true);
@@ -192,16 +209,19 @@ export function useMagicComposerGate(input: {
         target: { kind: "existing", threadId: input.threadId },
       },
     }).then((outcome) => {
+      if (outcome._tag === "Success") {
+        rememberMagicAssessResult(
+          input.environmentId,
+          input.draftTarget,
+          promptText,
+          settings,
+          outcome.value,
+        );
+      }
       if (assessSeqRef.current !== seq) return;
       setAssessing(false);
       pendingProceedRef.current = null;
-      const result = outcome._tag === "Success" ? outcome.value : null;
-      const tasks = result?.outcome === "propose" ? routeTasksToApply(result.tasks, null) : null;
-      if (result !== null && tasks !== null) {
-        propose({ text: promptText, tasks, auto: result.autoApply === true, proceedSend });
-        return;
-      }
-      proceedSend();
+      if (!proposeFrom(outcome._tag === "Success" ? outcome.value : null)) proceedSend();
     });
 
     return true;
@@ -263,6 +283,13 @@ export function useMagicComposerGate(input: {
       onApply: input.applyDraftFill,
       onResult: (text, result) => {
         lastDraftAnswerRef.current = { text, result };
+        rememberMagicAssessResult(
+          input.environmentId,
+          input.draftTarget,
+          text,
+          serverConfig?.settings,
+          result,
+        );
       },
     });
   };

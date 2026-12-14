@@ -13,8 +13,10 @@ import {
   resolveModelFavoriteSlug,
   resolveModelPreferences,
 } from "@t3tools/shared/serverSettings";
+import { magicRotationNote } from "@t3tools/client-runtime/state/magic-composer";
 import type {
   EnvironmentId,
+  MagicComposerModelRecommendation,
   ModelSelection,
   ProjectId,
   ProviderOptionDescriptor,
@@ -111,6 +113,19 @@ import {
 import { useSearchToolbarInset } from "../../components/ui/useBarInset";
 import type { AppBarSearch } from "../../components/ui/AppBar";
 import { ModelRow, ChoiceRow } from "./ThreadSettingsRows";
+import type { ModelRowAnchor } from "./ThreadSettingsRows.shared";
+import { ModelInfoPopover } from "./ModelInfoPopover";
+import {
+  modelPickerUsage,
+  UsageMeter,
+  UsageStrip,
+  UsageWindowLine,
+  usageStripEntries,
+  useUsageAccessibilityText,
+  type PickerProviderUsage,
+  type PickerUsageStripEntry,
+} from "./ModelPickerUsage";
+import { useExistingThreadMagicRanking } from "./use-magic-model-ranking";
 import {
   compatibleRuntimeModeForChoices,
   runtimeModeChoicesForBoth,
@@ -123,6 +138,7 @@ import {
 import {
   canCommitPendingModel,
   favoriteCatalogModels,
+  magicRankedModels,
   modelFavoriteKey,
   pendingModelAfterPress,
   providerSectionIsCollapsed,
@@ -150,6 +166,9 @@ const EMPTY_MODEL_FAVORITES: ReadonlyArray<{
   readonly model: string;
 }> = [];
 const FAVORITES_SECTION_KEY = "section:favorites";
+const MAGIC_SECTION_KEY = "section:magic";
+const NO_MAGIC_RECOMMENDATIONS: ReadonlyArray<MagicComposerModelRecommendation> = [];
+const NO_PROVIDER_USAGE: ReadonlyMap<string, PickerProviderUsage> = new Map();
 // Servers that predate `migrateModelPreferences` drop it and keep reporting null favorites.
 const attemptedMigrationGenerations = new Map<EnvironmentId, number>();
 function ProviderHeader(props: {
@@ -165,38 +184,85 @@ function ProviderHeader(props: {
   readonly collapsed: boolean;
   readonly modelCount: number;
   readonly onToggle: () => void;
+  /** The provider's own limits: its most constrained window shares the heading's line. */
+  readonly usage?: PickerProviderUsage | undefined;
+  /** Limits of each provider in a section that mixes providers. */
+  readonly strip?: ReadonlyArray<PickerUsageStripEntry>;
+  /** Keeps strip meters in line with collapsible provider headings below. */
+  readonly stripTrailingInset?: boolean;
 }) {
   const gt = useGT();
+  const usageAccessibilityText = useUsageAccessibilityText();
+  const usage = props.usage;
+  const [firstWindow, ...moreWindows] = usage?.windows ?? [];
+  const label =
+    firstWindow?.label && moreWindows.length > 0 ? (
+      <Text
+        className="min-w-0 flex-1 text-sm font-t3-medium text-foreground-muted"
+        numberOfLines={1}
+      >
+        {props.label}
+        <Text className="text-xs font-t3-regular text-foreground-muted">
+          {` · ${firstWindow.label}`}
+        </Text>
+      </Text>
+    ) : (
+      <Text
+        className="min-w-0 flex-1 text-sm font-t3-medium text-foreground-muted"
+        numberOfLines={firstWindow ? 1 : undefined}
+      >
+        {props.label}
+      </Text>
+    );
   const content = (
     <>
-      {props.nested ? null : props.icon !== undefined ? (
-        props.icon
-      ) : (
-        <ProviderIcon iconUrl={props.iconUrl} provider={props.driver} size={15} />
-      )}
-      {props.detail ? (
-        <View className="min-w-0 flex-1 py-1">
-          <Text className="text-sm font-t3-medium text-foreground-muted">{props.label}</Text>
-          <Text className="text-xs text-foreground-muted">{props.detail}</Text>
+      <View className="flex-row items-center gap-2">
+        {props.nested ? null : props.icon !== undefined ? (
+          props.icon
+        ) : (
+          <ProviderIcon iconUrl={props.iconUrl} provider={props.driver} size={15} />
+        )}
+        {props.detail ? (
+          <View className="min-w-0 flex-1 py-1">
+            <Text className="text-sm font-t3-medium text-foreground-muted">{props.label}</Text>
+            <Text className="text-xs text-foreground-muted">{props.detail}</Text>
+          </View>
+        ) : (
+          label
+        )}
+        {usage && firstWindow ? (
+          <UsageMeter window={firstWindow} driver={usage.driver} accentColor={usage.accentColor} />
+        ) : null}
+        {props.collapsible ? (
+          <View className="min-w-9 flex-row items-center justify-end gap-1.5">
+            {props.collapsed ? (
+              <Text className="text-2xs font-t3-medium text-foreground-muted">
+                {props.modelCount}
+              </Text>
+            ) : null}
+            <SymbolView
+              name={props.collapsed ? "chevron.down" : "chevron.up"}
+              size={12}
+              tintColorClassName="accent-icon-subtle"
+              type="monochrome"
+            />
+          </View>
+        ) : null}
+      </View>
+      {usage
+        ? moreWindows.map((window) => (
+            <UsageWindowLine
+              key={window.key}
+              window={window}
+              usage={usage}
+              trailingInset={props.collapsible}
+            />
+          ))
+        : null}
+      {props.strip?.length ? (
+        <View className="pb-1 pt-0.5">
+          <UsageStrip entries={props.strip} trailingInset={props.stripTrailingInset === true} />
         </View>
-      ) : (
-        <Text className="text-sm font-t3-medium text-foreground-muted">{props.label}</Text>
-      )}
-      {props.collapsible ? (
-        <>
-          <View className="flex-1" />
-          {props.collapsed ? (
-            <Text className="text-2xs font-t3-medium text-foreground-muted">
-              {props.modelCount}
-            </Text>
-          ) : null}
-          <SymbolView
-            name={props.collapsed ? "chevron.down" : "chevron.up"}
-            size={12}
-            tintColorClassName="accent-icon-subtle"
-            type="monochrome"
-          />
-        </>
       ) : null}
     </>
   );
@@ -204,16 +270,24 @@ function ProviderHeader(props: {
   if (props.collapsible) {
     return (
       <Pressable
-        accessibilityLabel={gt`${{ provider: props.label }}, ${plural(
-          { count: props.modelCount },
-          {
-            one: part`${{ count: props.modelCount }} model`,
-            other: part`${{ count: props.modelCount }} models`,
-          },
-        )}`}
+        accessibilityLabel={[
+          gt`${{ provider: props.label }}, ${plural(
+            { count: props.modelCount },
+            {
+              one: part`${{ count: props.modelCount }} model`,
+              other: part`${{ count: props.modelCount }} models`,
+            },
+          )}`,
+          usageAccessibilityText(usage),
+          ...(props.strip ?? []).map((entry) =>
+            [entry.label, usageAccessibilityText(entry.usage)].join(", "),
+          ),
+        ]
+          .filter(Boolean)
+          .join(", ")}
         accessibilityRole="button"
         accessibilityState={{ expanded: !props.collapsed }}
-        className="mx-4 mt-1 flex-row items-center gap-2 rounded-xl px-1 pt-2 active:opacity-60"
+        className="mx-4 mt-1 justify-center rounded-xl px-1 pt-2 active:opacity-60"
         style={{ minHeight: ROW_MIN_HEIGHT.control }}
         onPress={props.onToggle}
       >
@@ -225,7 +299,7 @@ function ProviderHeader(props: {
   return (
     <View
       accessibilityRole="header"
-      className={cn("mx-4 min-h-9 flex-row items-center gap-2 px-1 pt-1", props.nested && "mt-1")}
+      className={cn("mx-4 min-h-9 justify-center px-1 pt-1", props.nested && "mt-1")}
     >
       {content}
     </View>
@@ -309,6 +383,8 @@ type ThreadSettingsSessionProps = {
   readonly onUpdateOptionSelections: (selections: ReadonlyArray<ProviderOptionSelection>) => void;
   readonly runtimeMode: RuntimeMode;
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
+  /** Magic Composer's ranking for the draft, best first; empty hides its section. */
+  readonly magicRecommendations?: ReadonlyArray<MagicComposerModelRecommendation>;
 };
 
 /** The composer draft the sheet edits: the thread's own, or a queued message being edited. */
@@ -355,9 +431,17 @@ type ThreadSettingsSessionValue = {
   readonly toggleProvider: (providerKey: string) => void;
   /** The provider whose catalog for this folder the picker keeps fresh. */
   readonly workspaceScan: { readonly instanceId: ProviderInstanceId; readonly cwd: string } | null;
+  /** Limits by provider instance, read once when the picker opens. */
+  readonly providerUsage: ReadonlyMap<string, PickerProviderUsage>;
+  readonly magicModels: ReadonlyArray<ModelOption>;
+  readonly rotationNote: (option: ModelOption) => string | null;
 };
 
 const ThreadSettingsSessionContext = createContext<ThreadSettingsSessionValue | null>(null);
+/** Kept out of the session so opening the popover does not re-render every row. */
+const ModelInfoContext = createContext<
+  ((option: ModelOption, anchor: ModelRowAnchor) => void) | null
+>(null);
 
 function ThreadSettingsSessionProvider(
   props: ThreadSettingsSessionProps & { readonly children: ReactNode },
@@ -669,6 +753,18 @@ function ThreadSettingsSessionProvider(
     );
   };
 
+  const [openedAt] = useState(() => Date.now());
+  const providerUsage =
+    config && props.environmentId
+      ? modelPickerUsage(config, props.environmentId, openedAt, messages)
+      : NO_PROVIDER_USAGE;
+  const magicModels = magicRankedModels(
+    props.magicRecommendations ?? NO_MAGIC_RECOMMENDATIONS,
+    providerGroups,
+  );
+  const rotationNote = (option: ModelOption) =>
+    magicRotationNote(settings, option.selection.instanceId, option.slug);
+
   const environmentId = props.environmentId;
   // Like the web picker's open tab: scanning every provider would spawn a probe per provider.
   const scannedInstanceId =
@@ -712,6 +808,9 @@ function ThreadSettingsSessionProvider(
     toggleProvider,
     toggleFavorite,
     workspaceScan,
+    providerUsage,
+    magicModels,
+    rotationNote,
   } satisfies ThreadSettingsSessionValue;
 
   return (
@@ -756,15 +855,22 @@ type ThreadSettingsProviderCatalog = {
   readonly collapsed: boolean;
   readonly modelCount: number;
   readonly models: ReadonlyArray<ModelOption>;
+  readonly usage: PickerProviderUsage | undefined;
 };
 
 type ThreadSettingsCatalogItem =
+  | {
+      readonly kind: "magic";
+      readonly key: typeof MAGIC_SECTION_KEY;
+      readonly strip: ReadonlyArray<PickerUsageStripEntry>;
+    }
   | {
       readonly kind: "favorites";
       readonly key: typeof FAVORITES_SECTION_KEY;
       readonly collapsible: boolean;
       readonly collapsed: boolean;
       readonly modelCount: number;
+      readonly strip: ReadonlyArray<PickerUsageStripEntry>;
     }
   | {
       readonly kind: "provider";
@@ -809,6 +915,7 @@ function ThreadSettingsModelListRow(props: {
   readonly isLast: boolean;
 }) {
   const session = useThreadSettingsSession();
+  const showModelInfo = use(ModelInfoContext);
   const onPress = () => session.pressModel(props.option);
 
   return (
@@ -819,6 +926,9 @@ function ThreadSettingsModelListRow(props: {
       isFavorite={session.favoriteKeys.has(props.option.key)}
       favoritesLoaded={session.favoritesLoaded}
       onToggleFavorite={() => session.toggleFavorite(props.option)}
+      {...(showModelInfo
+        ? { onShowInfo: (anchor: ModelRowAnchor) => showModelInfo(props.option, anchor) }
+        : {})}
       onToggleHidden={
         session.manageHidden && props.option.canHide
           ? () => session.toggleHidden(props.option)
@@ -849,6 +959,33 @@ function ThreadSettingsFavoritesListHeader(props: {
       label={gt({ context: "section heading for favorite models" })`Favorites`}
       modelCount={props.item.modelCount}
       onToggle={onToggle}
+      strip={props.item.strip}
+      stripTrailingInset
+    />
+  );
+}
+
+function ThreadSettingsMagicListHeader(props: {
+  readonly item: Extract<ThreadSettingsCatalogItem, { kind: "magic" }>;
+}) {
+  const gt = useGT();
+  return (
+    <ProviderHeader
+      collapsible={false}
+      collapsed={false}
+      icon={
+        <SymbolView
+          name="wand.and.stars"
+          size={15}
+          tintColorClassName="accent-icon"
+          type="monochrome"
+        />
+      }
+      label={gt`Magic Composer`}
+      modelCount={0}
+      onToggle={() => {}}
+      strip={props.item.strip}
+      stripTrailingInset
     />
   );
 }
@@ -868,6 +1005,7 @@ function ThreadSettingsProviderListHeader(props: {
       label={props.provider.label}
       modelCount={props.provider.modelCount}
       onToggle={onToggle}
+      usage={props.provider.usage}
     />
   );
 }
@@ -965,6 +1103,7 @@ function buildThreadSettingsCatalogItems(
   session: ThreadSettingsSessionValue,
   resolve: MessageResolver,
   locale: string,
+  showMagic: boolean,
 ): ReadonlyArray<ThreadSettingsCatalogItem> {
   const isUnfiltered =
     !session.favoritesOnly &&
@@ -988,13 +1127,27 @@ function buildThreadSettingsCatalogItems(
             collapsible: true,
             collapsed: favoritesCollapsed,
             modelCount: favoriteModels.length,
+            strip: usageStripEntries(favoriteModels, session.providerUsage),
           },
           ...(favoritesCollapsed
             ? []
             : modelItems(favoriteModels, { keyPrefix: "favorite-model", showProvider: true })),
         ];
+  const magicModels = isUnfiltered && showMagic ? session.magicModels : [];
+  const magicItems: ReadonlyArray<ThreadSettingsCatalogItem> =
+    magicModels.length === 0
+      ? []
+      : [
+          {
+            kind: "magic" as const,
+            key: MAGIC_SECTION_KEY,
+            strip: usageStripEntries(magicModels, session.providerUsage),
+          },
+          ...modelItems(magicModels, { keyPrefix: "magic-model", showProvider: true }),
+        ];
 
   return [
+    ...magicItems,
     ...favoritesItems,
     ...session.providerGroups.flatMap((group) => {
       if (session.providerFilter !== null && group.providerKey !== session.providerFilter) {
@@ -1043,6 +1196,7 @@ function buildThreadSettingsCatalogItems(
         collapsed,
         modelCount: visibleModels.length,
         models: collapsed ? [] : visibleModels,
+        usage: session.providerUsage.get(driver),
       };
       return [
         {
@@ -1219,7 +1373,17 @@ function ThreadSettingsMainContent(props: {
   const reducedMotion = useReducedMotion();
   const reduceMotionEnabled = useReduceMotionEnabled();
   const animationsReady = listLoaded && !reducedMotion && !reduceMotionEnabled;
-  const catalogItems = buildThreadSettingsCatalogItems(session, m, locale);
+  // A ranking that lands after the first touch would push every row down under the finger.
+  const [magicReadyAtTouch, setMagicReadyAtTouch] = useState<boolean | null>(null);
+  const catalogItems = buildThreadSettingsCatalogItems(
+    session,
+    m,
+    locale,
+    magicReadyAtTouch ?? true,
+  );
+  const holdMagicSection = () => {
+    if (magicReadyAtTouch === null) setMagicReadyAtTouch(session.magicModels.length > 0);
+  };
   const hasActiveCatalogFilter =
     session.favoritesOnly ||
     session.providerFilter !== null ||
@@ -1232,6 +1396,9 @@ function ThreadSettingsMainContent(props: {
   // showed it half transparent. The list's item layout animation still moves rows on filter changes.
   const renderCatalogItem = (itemProps: LegendListRenderItemProps<ThreadSettingsCatalogItem>) => {
     const item = itemProps.item;
+    if (item.kind === "magic") {
+      return <ThreadSettingsMagicListHeader item={item} />;
+    }
     if (item.kind === "favorites") {
       return <ThreadSettingsFavoritesListHeader item={item} />;
     }
@@ -1305,6 +1472,7 @@ function ThreadSettingsMainContent(props: {
         ) : undefined
       }
       onLoad={() => setListLoaded(true)}
+      onTouchStart={holdMagicSection}
       renderItem={renderCatalogItem}
       showsVerticalScrollIndicator={false}
     />
@@ -1456,6 +1624,12 @@ function ThreadSettingsModelsScreen() {
     compactToolbar: true,
   };
   const searchToolbarInset = useSearchToolbarInset(search);
+  const [modelInfo, setModelInfo] = useState<{
+    readonly option: ModelOption;
+    readonly anchor: ModelRowAnchor;
+  } | null>(null);
+  const showModelInfo = (option: ModelOption, anchor: ModelRowAnchor) =>
+    setModelInfo({ option, anchor });
   const providerFilters = [
     { id: "all-providers", title: gt`All providers`, value: null },
     ...session.providerGroups.map((group) => ({
@@ -1524,18 +1698,28 @@ function ThreadSettingsModelsScreen() {
         hideBottomBorder
       />
       <ScreenContent>
-        <ThreadSettingsMainContent
-          bottomInset={searchToolbarInset}
-          onOpenSubmenu={(submenu) => {
-            const title =
-              submenu.kind === "runtime"
-                ? gt({ context: "agent permission mode setting" })`Runtime`
-                : (session.displayedDescriptors.find(
-                    (descriptor) => descriptor.type === "select" && descriptor.id === submenu.id,
-                  )?.label ?? gt`Option`);
-            navigation.navigate("ThreadSettingsChoice", { ...submenu, title });
-          }}
-        />
+        <ModelInfoContext value={showModelInfo}>
+          <ThreadSettingsMainContent
+            bottomInset={searchToolbarInset}
+            onOpenSubmenu={(submenu) => {
+              const title =
+                submenu.kind === "runtime"
+                  ? gt({ context: "agent permission mode setting" })`Runtime`
+                  : (session.displayedDescriptors.find(
+                      (descriptor) => descriptor.type === "select" && descriptor.id === submenu.id,
+                    )?.label ?? gt`Option`);
+              navigation.navigate("ThreadSettingsChoice", { ...submenu, title });
+            }}
+          />
+        </ModelInfoContext>
+        {modelInfo ? (
+          <ModelInfoPopover
+            option={modelInfo.option}
+            anchor={modelInfo.anchor}
+            note={session.rotationNote(modelInfo.option)}
+            onClose={() => setModelInfo(null)}
+          />
+        ) : null}
       </ScreenContent>
     </>
   );
@@ -1614,6 +1798,12 @@ export function ExistingThreadSettingsRouteScreen({
   const draftSettings = useComposerDraftSettings(draftKey);
   const threadDraftSettings = useComposerDraftSettings(threadKey);
   const prompt = useComposerDraft(draftKey).text;
+  const magicRecommendations = useExistingThreadMagicRanking({
+    environmentId: route.params.environmentId,
+    threadId: route.params.threadId,
+    text: prompt,
+    settings: selectedEnvironmentRuntime?.serverConfig?.settings,
+  });
 
   if (!selectedThread) {
     return <View className="flex-1 bg-sheet" />;
@@ -1678,6 +1868,7 @@ export function ExistingThreadSettingsRouteScreen({
       }}
       runtimeMode={threadDraftSettings.runtimeMode ?? selectedThread.runtimeMode}
       onUpdateRuntimeMode={(runtimeMode) => updateComposerDraftSettings(threadKey, { runtimeMode })}
+      magicRecommendations={magicRecommendations}
       onClose={() => navigation.goBack()}
     />
   );
@@ -1708,6 +1899,7 @@ export function NewTaskThreadSettingsRouteScreen() {
       onUpdateOptionSelections={flow.setSelectedModelOptions}
       runtimeMode={flow.runtimeMode}
       onUpdateRuntimeMode={flow.setRuntimeMode}
+      magicRecommendations={flow.magicRecommendations}
       onClose={() => navigation.goBack()}
     />
   );

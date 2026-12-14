@@ -18,6 +18,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as MagicComposer from "./MagicComposer.ts";
+import { rankExecModels, type ExecOption } from "./routing.ts";
 import { extractCandidateSegments } from "./segments.ts";
 
 const CLINIC = ProjectId.make("proj-clinic");
@@ -216,6 +217,66 @@ describe("segments", () => {
   });
 });
 
+describe("rankExecModels", () => {
+  const TASK = [{ id: "task-1", title: "t", text: "t" }];
+  const exec = (model: string): ExecOption => ({
+    label: model,
+    note: "",
+    selection: { instanceId: ProviderInstanceId.make("codex"), model },
+  });
+  const modelAnswer = (
+    choice: string,
+    probabilities: Record<string, number>,
+  ): DecisionEngineDecideResult => ({
+    engine: "gemini",
+    model: "gemini-test",
+    ms: 5,
+    answers: { model_0: { type: "choice", choice, probabilities, confidence: 0.7 } },
+  });
+  const models = (ranking: ReturnType<typeof rankExecModels>) =>
+    ranking.map((entry) => [entry.modelSelection.model, entry.probability]);
+
+  it("leads with the engine's pick, then the best rated models up to the limit", () => {
+    const four = ["a", "b", "c", "d"].map(exec);
+    assert.deepStrictEqual(
+      models(rankExecModels(TASK, four, modelAnswer("m1", { m0: 0.1, m1: 0.4, m2: 0.2, m3: 0.3 }))),
+      [
+        ["b", 0.4],
+        ["d", 0.3],
+        ["c", 0.2],
+      ],
+    );
+    assert.deepStrictEqual(
+      models(rankExecModels(TASK, four, modelAnswer("m1", { m0: 0, m1: 0.9 }))),
+      [["b", 0.9]],
+    );
+    assert.deepStrictEqual(models(rankExecModels(TASK, four, modelAnswer("m2", { m2: 0 }))), [
+      ["c", 0.7],
+    ]);
+    // The pick the plan applies leads even when another model's efforts sum higher.
+    const efforts = [exec("x"), exec("x"), exec("y")];
+    assert.deepStrictEqual(
+      models(rankExecModels(TASK, efforts, modelAnswer("m2", { m0: 0.3, m1: 0.3, m2: 0.4 }))),
+      [
+        ["y", 0.4],
+        ["x", 0.6],
+      ],
+    );
+    assert.deepStrictEqual(
+      models(rankExecModels(TASK, four, modelAnswer("m3", { m0: 0.6, m1: 0.4 }))),
+      [
+        ["d", 0.7],
+        ["a", 0.6],
+        ["b", 0.4],
+      ],
+    );
+    // One rotation option asks no model question.
+    const unasked = { ...modelAnswer("m0", {}), answers: {} };
+    assert.deepStrictEqual(models(rankExecModels(TASK, [exec("solo")], unasked)), [["solo", 1]]);
+    assert.deepStrictEqual(rankExecModels(TASK, four, unasked), []);
+  });
+});
+
 describe("MagicComposer.assess", () => {
   it.effect("fast-paths control replies without calling the Decision Engine", () => {
     const requests: DecisionEngineDecideInput[] = [];
@@ -248,14 +309,57 @@ describe("MagicComposer.assess", () => {
     );
   });
 
-  it.effect("sends as-is when every task stays in the current thread", () =>
+  it.effect("sends as-is when every task stays in the current thread, still ranking models", () =>
     Effect.gen(function* () {
       const composer = yield* MagicComposer.MagicComposer;
       const result = yield* composer.assess(existing(BUG_PROMPT));
       assert.strictEqual(result.outcome, "send");
       assert.strictEqual(result.reason, "stays_here");
       assert.strictEqual(result.tasks?.[0]?.destination._tag, "here");
-    }).pipe(Effect.provide(makeTestLayer({ answer: choose({ destination_0: "here" }, 0.95) }))),
+      // m0/m1 are Opus low/high, m2/m3 Haiku low/high: Haiku wins on its summed efforts.
+      assert.deepStrictEqual(result.modelRanking, [
+        {
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+            model: "claude-haiku-5-5",
+            options: [{ id: "effort", value: "low" }],
+          },
+          probability: 0.6,
+        },
+        {
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+            model: "claude-opus-5-5",
+            options: [{ id: "effort", value: "high" }],
+          },
+          probability: 0.4,
+        },
+      ]);
+    }).pipe(
+      Effect.provide(
+        makeTestLayer({
+          answer: () => ({
+            engine: "jev",
+            model: "jev-test",
+            ms: 5,
+            answers: {
+              destination_0: {
+                type: "choice",
+                choice: "here",
+                probabilities: { here: 0.95 },
+                confidence: 0.95,
+              },
+              model_0: {
+                type: "choice",
+                choice: "m2",
+                probabilities: { m0: 0.1, m1: 0.3, m2: 0.5, m3: 0.1 },
+                confidence: 0.5,
+              },
+            },
+          }),
+        }),
+      ),
+    ),
   );
 
   it.effect(

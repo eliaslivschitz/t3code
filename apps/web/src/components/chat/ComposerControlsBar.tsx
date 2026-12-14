@@ -31,6 +31,7 @@ import {
 } from "./ComposerModelEffort";
 import type { useComposerProviderModel } from "./useComposerProviderModel";
 import { resolveComposerControlsOwnership } from "./composerControlsOwnership";
+import type { MagicRankingSource } from "./magicModelRanking";
 
 /**
  * The composer footer controls: the model picker (which also holds effort, speed and
@@ -167,6 +168,12 @@ export function ComposerControlsBar(props: {
     onPromptEdit,
   });
   const effort = describeComposerEffort(traitsInput, props.effortDisplay, controlSize, m);
+  const magicRanking: MagicRankingSource | undefined =
+    routeKind === "server"
+      ? { environmentId, composerTarget: routeThreadRef, threadId: routeThreadRef.threadId }
+      : draftId
+        ? { environmentId, composerTarget: draftId, threadId: null }
+        : undefined;
   const restingBlockDefs = showModeBlock
     ? [
         {
@@ -249,6 +256,7 @@ export function ComposerControlsBar(props: {
       getModelDisabledReason={getModelDisabledReason}
       onOpenProviderSetup={onOpenProviderSetup}
       {...(onAddProvider ? { onAddProvider } : {})}
+      {...(magicRanking ? { magicRanking } : {})}
     />
   );
   return showProviderUnavailable ? (
