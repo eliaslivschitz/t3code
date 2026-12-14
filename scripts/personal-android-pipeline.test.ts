@@ -20,8 +20,7 @@ import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { expect, it } from "@effect/vitest";
-import { beforeAll, afterAll, vi } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "@effect/vitest";
 
 beforeAll(() => vi.stubEnv("T3_ANDROID_RELEASE_OBSERVATIONS", undefined));
 afterAll(() => vi.unstubAllEnvs());
@@ -45,11 +44,13 @@ import {
 import {
   classifyBuildExit,
   clearBuildOutcome,
+  countRelevantCommitsSince,
   hasFailureRecordSince,
   initialAttemptedShaForRestart,
   isSkippedBuildOutcome,
   MAX_CONSECUTIVE_LOCK_SKIPS,
   MAX_EXTERNAL_BUILD_MS,
+  SUPERSEDE_RELEVANT_COMMIT_THRESHOLD,
   WORKTREE_BUSY_BACKOFF_MS,
   confirmProcessStop,
   killProcessTree,
@@ -69,6 +70,7 @@ import {
   allocateAndroidVersionCode,
   DEFAULT_VERSION_FLOORS,
   isProcessAlive,
+  renameReplacing,
   withFileLock,
 } from "./lib/android-version-allocator.ts";
 import { ignoreBrokenPipe, stateDirFromArgs } from "./watch-personal-android-release.ts";
@@ -77,6 +79,7 @@ import {
   corepackCommand,
   deleteQuarantinedReleaseWorktree,
   escalateReleaseFailure,
+  executePairedReleaseJobs,
   PipelineError,
   pathsDeletedAfterLockRelease,
   pruneOtherReleaseWorktrees,
@@ -289,6 +292,46 @@ it.live(
         floorVersionCode: second.versionCode + 10,
       });
       expect(floored.versionCode).toBe(second.versionCode + 11);
+
+      // Flooring against installed.json per variant survives losing version-codes.json
+      // and never reuses a stale code at or below what is installed.
+      const path = yield* Path.Path;
+      const installedStateDir = yield* fs.makeTempDirectoryScoped();
+      yield* fs.writeFileString(
+        path.join(installedStateDir, "installed.json"),
+        JSON.stringify({
+          plus: { package: "com.t3tools.t3code", versionCode: 84, installed: true },
+          lite: { package: "local.t3.lite", versionCode: 47, installed: true },
+        }),
+      );
+      const plusFromInstalled = yield* allocateAndroidVersionCode({
+        stateDir: installedStateDir,
+        packageName: "com.t3tools.t3code",
+        sourceSha: SHA_1,
+      });
+      const liteFromInstalled = yield* allocateAndroidVersionCode({
+        stateDir: installedStateDir,
+        packageName: "local.t3.lite",
+        sourceSha: SHA_1,
+      });
+      expect(plusFromInstalled.versionCode).toBe(85);
+      expect(liteFromInstalled.versionCode).toBe(48);
+
+      // If installed.json advances above an existing allocation in version-codes.json, bump past it.
+      yield* fs.writeFileString(
+        path.join(installedStateDir, "installed.json"),
+        JSON.stringify({
+          plus: { package: "com.t3tools.t3code", versionCode: 90, installed: true },
+          lite: { package: "local.t3.lite", versionCode: 47, installed: true },
+        }),
+      );
+      const plusPastInstalled = yield* allocateAndroidVersionCode({
+        stateDir: installedStateDir,
+        packageName: "com.t3tools.t3code",
+        sourceSha: SHA_1,
+      });
+      expect(plusPastInstalled.versionCode).toBe(91);
+      expect(plusPastInstalled.reused).toBe(false);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
@@ -948,6 +991,13 @@ it("treats a start-only attempt with no exit code as interrupted", () => {
       lastCompletedSha: SHA_1,
       lastAttemptedSha: SHA_2,
       lastExitCode: 4294967295,
+    }),
+  ).toBeUndefined();
+  expect(
+    initialAttemptedShaForRestart({
+      lastCompletedSha: SHA_1,
+      lastAttemptedSha: SHA_2,
+      lastExitCode: 0xc000013a,
     }),
   ).toBeUndefined();
 });
@@ -3613,4 +3663,632 @@ it("redacts absolute paths before truncating owner alerts", () => {
   expect(text).toContain("output.apk");
   expect(text).not.toContain("private");
   expect(text).not.toContain("D:");
+});
+
+it("counts only APK-relevant commits in git history and returns undefined for non-ancestors", async () => {
+  const repo = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-rel-count-"));
+  const git = (args: readonly string[]) => {
+    const res = NodeChildProcess.spawnSync("git", args, {
+      cwd: repo,
+      encoding: "utf8",
+      windowsHide: true,
+    });
+    if (res.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${res.stderr}`);
+    return res.stdout.trim();
+  };
+  const commit = (files: Readonly<Record<string, string | null>>, message: string) => {
+    for (const [rel, content] of Object.entries(files)) {
+      const full = NodePath.join(repo, rel);
+      if (content === null) {
+        NodeFS.rmSync(full, { force: true });
+      } else {
+        NodeFS.mkdirSync(NodePath.dirname(full), { recursive: true });
+        NodeFS.writeFileSync(full, content);
+      }
+    }
+    git(["add", "-A"]);
+    git(["commit", "-m", message]);
+    return git(["rev-parse", "HEAD"]);
+  };
+  try {
+    git(["init"]);
+    git(["config", "user.email", "test@example.invalid"]);
+    git(["config", "user.name", "Test"]);
+    const base = commit({ "apps/mobile/src/App.tsx": "v0\n" }, "base");
+    const c1 = commit(
+      {
+        "docs/readme.md": "doc\n",
+        "oxlint-plugin-t3code/rule.ts": "lint\n",
+        "packages/source-control-github/src/server/driver.ts": "srv\n",
+      },
+      "irrelevant",
+    );
+    expect(await countRelevantCommitsSince(repo, base, c1)).toBe(0);
+
+    const c2 = commit({ "apps/mobile/src/App.tsx": "v1\n" }, "mobile bundle");
+    const c3 = commit({ "pnpm-lock.yaml": "lock\n" }, "unclassified counts as relevant");
+    const c4 = commit(
+      { "apps/mobile/src/App.tsx": null, "apps/web/src/App.tsx": "v1\n" },
+      "moved out of mobile still counts as relevant",
+    );
+    expect(await countRelevantCommitsSince(repo, base, c2)).toBe(1);
+    expect(await countRelevantCommitsSince(repo, base, c3)).toBe(2);
+    expect(await countRelevantCommitsSince(repo, base, c4)).toBe(3);
+    expect(await countRelevantCommitsSince(repo, c4, base)).toBeUndefined();
+  } finally {
+    NodeFS.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+it("supersedes an in-flight build only after 3 relevant commits and skips irrelevant main moves", async () => {
+  expect(SUPERSEDE_RELEVANT_COMMIT_THRESHOLD).toBe(3);
+  const SHA_3 = "3".repeat(40);
+  const SHA_4 = "4".repeat(40);
+  const SHA_5 = "5".repeat(40);
+  const SHA_6 = "6".repeat(40);
+  const SHA_7 = "7".repeat(40);
+  const SHA_8 = "8".repeat(40);
+  const counts = new Map<string, number>([
+    [`${SHA_1}..${SHA_2}`, 0],
+    [`${SHA_2}..${SHA_3}`, 1],
+    [`${SHA_3}..${SHA_4}`, 0],
+    [`${SHA_3}..${SHA_5}`, 1],
+    [`${SHA_3}..${SHA_6}`, 2],
+    [`${SHA_3}..${SHA_7}`, 3],
+    [`${SHA_2}..${SHA_7}`, 4],
+    [`${SHA_7}..${SHA_8}`, 0],
+  ]);
+  let currentSha: string = SHA_1;
+  const startedShas: string[] = [];
+  const skippedRecorded: Array<{ sha: string; reason: string }> = [];
+  const events: WatcherEvent[] = [];
+  const handles: Array<{
+    sha: string;
+    cancelled: boolean;
+    resolveDone: (result: { code: number | null; signal: NodeJS.Signals | null }) => void;
+  }> = [];
+
+  const controller = new MainReleaseWatchController(
+    {
+      resolveMainSha: async () => currentSha,
+      countRelevantCommits: async (from, to) => counts.get(`${from}..${to}`),
+      recordSkippedOutcome: (sha, reason) => skippedRecorded.push({ sha, reason }),
+      onEvent: (event) => events.push(event),
+      startBuild: (sha) => {
+        startedShas.push(sha);
+        let resolveDone!: (result: { code: number | null; signal: NodeJS.Signals | null }) => void;
+        const done = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((r) => {
+          resolveDone = r;
+        });
+        const entry = { sha, cancelled: false, resolveDone };
+        handles.push(entry);
+        return {
+          sha,
+          pid: 2000 + handles.length,
+          done,
+          cancel: async () => {
+            entry.cancelled = true;
+            resolveDone({ code: null, signal: "SIGTERM" });
+            return true;
+          },
+        };
+      },
+    },
+    { debounceMs: 0 },
+  );
+
+  await controller.initialize(0);
+  // Irrelevant commit skips without starting a build or creating a worktree.
+  currentSha = SHA_2;
+  expect((await controller.tick(1_000)).action).toBe("skipped");
+  expect(startedShas).toEqual([]);
+  expect(skippedRecorded).toEqual([{ sha: SHA_2, reason: "irrelevant" }]);
+  expect(controller.getLastCompletedSha()).toBe(SHA_2);
+  expect((await controller.tick(2_000)).action).toBe("idle");
+
+  // Relevant commit starts a build.
+  currentSha = SHA_3;
+  expect((await controller.tick(3_000)).action).toBe("started");
+  expect(startedShas).toEqual([SHA_3]);
+
+  // 0, 1, and 2 relevant commits since SHA_3 do NOT supersede the active build.
+  for (const sha of [SHA_4, SHA_5, SHA_6]) {
+    currentSha = sha;
+    expect((await controller.tick(4_000)).action).toBe("running");
+    expect(handles[0]!.cancelled).toBe(false);
+  }
+
+  // 3rd relevant commit supersedes the active build and queues SHA_7.
+  currentSha = SHA_7;
+  expect((await controller.tick(5_000)).action).toBe("cancelled_and_queued");
+  expect(handles[0]!.cancelled).toBe(true);
+  expect((await controller.tick(6_000)).action).toBe("started");
+  expect(startedShas).toEqual([SHA_3, SHA_7]);
+
+  // While SHA_7 builds, an irrelevant commit SHA_8 lands: does not cancel, and is skipped after SHA_7 completes.
+  currentSha = SHA_8;
+  expect((await controller.tick(7_000)).action).toBe("running");
+  handles[1]!.resolveDone({ code: 0, signal: null });
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(controller.getLastCompletedSha()).toBe(SHA_7);
+  expect((await controller.tick(8_000)).action).toBe("skipped");
+  expect(startedShas).toEqual([SHA_3, SHA_7]);
+  expect(skippedRecorded).toEqual([
+    { sha: SHA_2, reason: "irrelevant" },
+    { sha: SHA_8, reason: "irrelevant" },
+  ]);
+  expect(events.filter((e) => e.type === "build_skipped")).toEqual([
+    { type: "build_skipped", sha: SHA_2, reason: "irrelevant" },
+    { type: "build_skipped", sha: SHA_8, reason: "irrelevant" },
+  ]);
+});
+
+it.live(
+  "enqueues paired variants atomically after all variants verify and keeps silent retry clean",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const stateDir = yield* fs.makeTempDirectoryScoped();
+      const ledgerDir = path.join(stateDir, "ledger");
+      const releasesDir = path.join(stateDir, "releases");
+      const artifactsDir = path.join(stateDir, "artifacts");
+      yield* fs.makeDirectory(artifactsDir, { recursive: true });
+
+      const jobs = [
+        {
+          jobId: `${SHA_1}:plus`,
+          sourceSha: SHA_1,
+          variant: "plus" as const,
+          package: "com.t3tools.t3code",
+          action: "apk" as const,
+          reason: "native-change",
+        },
+        {
+          jobId: `${SHA_1}:lite`,
+          sourceSha: SHA_1,
+          variant: "lite" as const,
+          package: "local.t3.lite",
+          action: "apk" as const,
+          reason: "native-change",
+        },
+      ];
+
+      let failLite = true;
+      let sawQueueDuringLite = true;
+      let sawPlusReleaseDuringLite = true;
+      let sawLedgerDuringLite = true;
+      const allocatedCodes: Array<{ variant: string; versionCode: number; reused: boolean }> = [];
+
+      const runAttempt = (ledgerPlan: unknown) =>
+        executePairedReleaseJobs({
+          stateDir,
+          ledgerDir,
+          releasesDir,
+          sourceSha: SHA_1,
+          ledgerPlan,
+          jobs,
+          buildJob: (job) =>
+            Effect.gen(function* () {
+              const alloc = yield* allocateAndroidVersionCode({
+                stateDir,
+                packageName: job.package,
+                sourceSha: job.sourceSha,
+              }).pipe(
+                Effect.mapError(
+                  (error) =>
+                    new PipelineError({
+                      stage: `version-alloc:${job.variant}`,
+                      message: String(error),
+                    }),
+                ),
+              );
+              allocatedCodes.push({
+                variant: job.variant,
+                versionCode: alloc.versionCode,
+                reused: alloc.reused,
+              });
+              if (job.variant === "lite") {
+                sawQueueDuringLite = yield* fs
+                  .exists(path.join(stateDir, "delivery-queue.json"))
+                  .pipe(Effect.orElseSucceed(() => false));
+                sawPlusReleaseDuringLite = yield* fs
+                  .exists(path.join(releasesDir, `${SHA_1}-plus.json`))
+                  .pipe(Effect.orElseSucceed(() => false));
+                sawLedgerDuringLite = yield* fs
+                  .exists(path.join(ledgerDir, `${SHA_1}.json`))
+                  .pipe(Effect.orElseSucceed(() => false));
+                if (failLite) {
+                  return yield* new PipelineError({
+                    stage: "build-apk:lite",
+                    message: "simulated lite gradle failure",
+                  });
+                }
+              }
+              const outApk = path.join(
+                artifactsDir,
+                `${SHA_1.slice(0, 10)}-${job.variant}-vc${alloc.versionCode}.apk`,
+              );
+              const artifactSha256 = job.variant === "plus" ? "1".repeat(64) : "2".repeat(64);
+              yield* fs.writeFileString(outApk, `${job.variant}-${alloc.versionCode}`).pipe(
+                Effect.mapError(
+                  (error) =>
+                    new PipelineError({
+                      stage: `build-apk:${job.variant}`,
+                      message: String(error),
+                    }),
+                ),
+              );
+              return {
+                variant: job.variant,
+                releaseRecord: {
+                  sourceSha: job.sourceSha,
+                  variant: job.variant,
+                  package: job.package,
+                  action: "apk",
+                  versionCode: alloc.versionCode,
+                  runtimeVersion: "rt-1",
+                  updateCertificate: CERT_FP,
+                  artifactPath: outApk,
+                  artifactSha256,
+                },
+                deliveryItem: {
+                  jobId: job.jobId,
+                  sourceSha: job.sourceSha,
+                  variant: job.variant,
+                  package: job.package,
+                  kind: "apk" as const,
+                  artifactPath: outApk,
+                  artifactSha256,
+                  runtimeVersion: "rt-1",
+                  updateCertificate: CERT_FP,
+                  versionCode: alloc.versionCode,
+                },
+              };
+            }),
+        });
+
+      // Attempt 1: Plus builds, Lite fails -> nothing enqueued, recorded, or locked in ledger.
+      const firstError = yield* runAttempt({
+        approvalId: "attempt-1",
+        sourceSha: SHA_1,
+        jobs,
+      }).pipe(Effect.flip);
+      expect(firstError.stage).toBe("build-apk:lite");
+      expect(releaseFailureDisposition({ attempt: 1, stage: firstError.stage })).toBe(
+        "retry-silently",
+      );
+      expect(sawQueueDuringLite).toBe(false);
+      expect(sawPlusReleaseDuringLite).toBe(false);
+      expect(sawLedgerDuringLite).toBe(false);
+      expect(yield* fs.exists(path.join(stateDir, "delivery-queue.json"))).toBe(false);
+      expect(yield* fs.exists(path.join(releasesDir, `${SHA_1}-plus.json`))).toBe(false);
+      expect(yield* fs.exists(path.join(ledgerDir, `${SHA_1}.json`))).toBe(false);
+
+      // Attempt 2 (silent retry): even if the replanned ledger differs, it succeeds without
+      // hitting "A different personal Android plan already exists" and enqueues both together.
+      failLite = false;
+      const attempt2Plan = { approvalId: "attempt-2", sourceSha: SHA_1, jobs };
+      const built = yield* runAttempt(attempt2Plan);
+      expect(built).toHaveLength(2);
+      expect(allocatedCodes.slice(2)).toEqual([
+        {
+          variant: "plus",
+          versionCode: DEFAULT_VERSION_FLOORS["com.t3tools.t3code"] + 1,
+          reused: true,
+        },
+        { variant: "lite", versionCode: DEFAULT_VERSION_FLOORS["local.t3.lite"] + 1, reused: true },
+      ]);
+      expect(yield* fs.exists(path.join(releasesDir, `${SHA_1}-plus.json`))).toBe(true);
+      expect(yield* fs.exists(path.join(releasesDir, `${SHA_1}-lite.json`))).toBe(true);
+      expect(yield* fs.exists(path.join(ledgerDir, `${SHA_1}.json`))).toBe(true);
+      const queue = yield* getDeliveryQueueStatus(stateDir);
+      expect(queue.items.map((item) => item.jobId)).toEqual([`${SHA_1}:plus`, `${SHA_1}:lite`]);
+
+      // Once committed, a different plan for the same SHA fails fast before building anything.
+      let builtOnConflict = false;
+      const conflict = yield* executePairedReleaseJobs({
+        stateDir,
+        ledgerDir,
+        releasesDir,
+        sourceSha: SHA_1,
+        ledgerPlan: { approvalId: "conflict", sourceSha: SHA_1, jobs },
+        jobs,
+        buildJob: () => {
+          builtOnConflict = true;
+          return Effect.fail(new PipelineError({ stage: "build-apk:plus", message: "unexpected" }));
+        },
+      }).pipe(Effect.flip);
+      expect(conflict.stage).toBe("planner");
+      expect(conflict.message).toContain("A different personal Android plan already exists");
+      expect(builtOnConflict).toBe(false);
+
+      // Plus alone ships cleanly when Lite's plan is skip.
+      const plusOnlyDir = yield* fs.makeTempDirectoryScoped();
+      const plusOnlyJobs = [
+        {
+          jobId: `${SHA_2}:plus`,
+          sourceSha: SHA_2,
+          variant: "plus" as const,
+          package: "com.t3tools.t3code",
+          action: "apk" as const,
+          reason: "native-change",
+        },
+        {
+          jobId: `${SHA_2}:lite`,
+          sourceSha: SHA_2,
+          variant: "lite" as const,
+          package: "local.t3.lite",
+          action: "skip" as const,
+          reason: "No Lite files changed since the installed receipt.",
+        },
+      ];
+      yield* executePairedReleaseJobs({
+        stateDir: plusOnlyDir,
+        ledgerDir: path.join(plusOnlyDir, "ledger"),
+        releasesDir: path.join(plusOnlyDir, "releases"),
+        sourceSha: SHA_2,
+        ledgerPlan: { approvalId: "plus-only", sourceSha: SHA_2, jobs: plusOnlyJobs },
+        jobs: plusOnlyJobs,
+        buildJob: (job) =>
+          Effect.succeed({
+            variant: job.variant,
+            releaseRecord: { sourceSha: SHA_2, variant: "plus", action: "apk" },
+            deliveryItem: {
+              jobId: job.jobId,
+              sourceSha: SHA_2,
+              variant: "plus" as const,
+              package: job.package,
+              kind: "apk" as const,
+              artifactPath: path.join(plusOnlyDir, "plus.apk"),
+              artifactSha256: ARTIFACT_SHA,
+              runtimeVersion: "rt-1",
+              updateCertificate: CERT_FP,
+              versionCode: 55,
+            },
+          }),
+      });
+      expect(yield* fs.exists(path.join(plusOnlyDir, "releases", `${SHA_2}-plus.json`))).toBe(true);
+      expect(yield* fs.exists(path.join(plusOnlyDir, "releases", `${SHA_2}-lite.json`))).toBe(
+        false,
+      );
+      expect((yield* getDeliveryQueueStatus(plusOnlyDir)).items.map((item) => item.jobId)).toEqual([
+        `${SHA_2}:plus`,
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it("logs build_finished with superseded:false and settles when a build exits on its own during cancel", async () => {
+  let currentSha: string = SHA_1;
+  const events: Array<WatcherEvent> = [];
+  const controller = new MainReleaseWatchController(
+    {
+      resolveMainSha: async () => currentSha,
+      startBuild: (sha) => {
+        let resolveDone!: (result: { code: number | null; signal: NodeJS.Signals | null }) => void;
+        const done = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((r) => {
+          resolveDone = r;
+        });
+        return {
+          sha,
+          pid: 4242,
+          done,
+          cancel: async () => {
+            resolveDone({ code: 0, signal: null });
+            return undefined;
+          },
+        };
+      },
+      onEvent: (event) => events.push(event),
+    },
+    { debounceMs: 0 },
+  );
+  await controller.initialize(0);
+  currentSha = SHA_2;
+  expect((await controller.tick(1_000)).action).toBe("started");
+  currentSha = "3".repeat(40);
+  expect((await controller.tick(2_000)).action).toBe("cancelled_and_queued");
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(events.some((event) => event.type === "build_cancelled")).toBe(false);
+  expect(events.filter((event) => event.type === "build_finished")).toEqual([
+    { type: "build_finished", sha: SHA_2, exitCode: 0, superseded: false },
+  ]);
+  expect(controller.getLastCompletedSha()).toBe(SHA_2);
+});
+
+it("does not re-attach an already-exited build when cancel times out and returns false", async () => {
+  const SHA_3 = "3".repeat(40);
+  let currentSha: string = SHA_1;
+  const startedShas: string[] = [];
+  const events: Array<WatcherEvent> = [];
+  const controller = new MainReleaseWatchController(
+    {
+      resolveMainSha: async () => currentSha,
+      startBuild: (sha) => {
+        startedShas.push(sha);
+        let resolveDone!: (result: { code: number | null; signal: NodeJS.Signals | null }) => void;
+        const done = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((r) => {
+          resolveDone = r;
+        });
+        return {
+          sha,
+          pid: 5000 + startedShas.length,
+          done,
+          cancel: async () => {
+            resolveDone({ code: 0, signal: null });
+            await Promise.resolve();
+            return false;
+          },
+        };
+      },
+      onEvent: (event) => events.push(event),
+    },
+    { debounceMs: 0 },
+  );
+  await controller.initialize(0);
+  currentSha = SHA_2;
+  expect((await controller.tick(1_000)).action).toBe("started");
+  currentSha = SHA_3;
+  expect((await controller.tick(2_000)).action).toBe("cancelled_and_queued");
+  expect(controller.getActiveSha()).toBeUndefined();
+  expect(controller.getLastCompletedSha()).toBe(SHA_2);
+  expect(events.filter((event) => event.type === "build_finished")).toEqual([
+    { type: "build_finished", sha: SHA_2, exitCode: 0, superseded: false },
+  ]);
+  expect((await controller.tick(3_000)).action).toBe("started");
+  expect(startedShas).toEqual([SHA_2, SHA_3]);
+});
+
+it("preserves heldOutcome.detail and emits build_finished when adopted external builds settle", async () => {
+  const detail = "Release worktree C:\\t3rel\\2222222222 is still in use (pid 999)";
+  const events: Array<WatcherEvent> = [];
+  let starts = 0;
+  const controller = new MainReleaseWatchController(
+    {
+      resolveMainSha: async () => SHA_2,
+      startBuild: () => {
+        starts += 1;
+        return {
+          sha: SHA_2,
+          pid: 6000 + starts,
+          attemptId: `attempt-${starts}`,
+          done: Promise.resolve({ code: 1, signal: null }),
+          cancel: async () => undefined,
+        };
+      },
+      readAttemptOutcome: (_sha, _pid, attempt) => ({
+        skipped: true,
+        reason: "worktree-busy",
+        exitCode: undefined,
+        ...(attempt.attemptId === "attempt-adopted" ? { detail } : {}),
+      }),
+      onEvent: (event) => events.push(event),
+    },
+    {
+      debounceMs: 0,
+      initialCompletedSha: SHA_1,
+      initialExternalBuild: { sha: SHA_2, pid: 2147483646, attemptId: "attempt-adopted" },
+    },
+  );
+  await controller.initialize(0);
+  let now = 1_000;
+  // Tick 1 settles the adopted build's worktree-busy skip (count = 1) and enters backoff.
+  expect((await controller.tick(now)).action).toBe("debouncing");
+  expect(events.filter((event) => event.type === "build_finished")).toEqual([
+    { type: "build_finished", sha: SHA_2, exitCode: null, superseded: false },
+  ]);
+  // Two more retries hit count = 3 and emit worktree_busy_repeated with the preserved detail.
+  now += WORKTREE_BUSY_BACKOFF_MS[0];
+  expect((await controller.tick(now)).action).toBe("started");
+  await Promise.resolve();
+  await Promise.resolve();
+  now += WORKTREE_BUSY_BACKOFF_MS[1];
+  expect((await controller.tick(now)).action).toBe("started");
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(events.filter((event) => event.type === "worktree_busy_repeated")).toEqual([
+    { type: "worktree_busy_repeated", sha: SHA_2, message: detail, attemptId: "attempt-2" },
+  ]);
+
+  // Also verify adopted build settling with success logs build_finished(0, superseded: false).
+  const okEvents: Array<WatcherEvent> = [];
+  const okController = new MainReleaseWatchController(
+    {
+      resolveMainSha: async () => SHA_2,
+      startBuild: () => {
+        throw new Error("should not start");
+      },
+      readBuildOutcome: () => 0,
+      onEvent: (event) => okEvents.push(event),
+    },
+    {
+      debounceMs: 0,
+      initialCompletedSha: SHA_1,
+      initialExternalBuild: { sha: SHA_2, pid: 2147483646 },
+    },
+  );
+  await okController.initialize(0);
+  expect((await okController.tick(1_000)).action).toBe("idle");
+  expect(okEvents.filter((event) => event.type === "build_finished")).toEqual([
+    { type: "build_finished", sha: SHA_2, exitCode: 0, superseded: false },
+  ]);
+});
+
+it.live(
+  "does not self-block or leak a lock when post-create readFile hits transient or repeated EBUSY",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const transientLock = path.join(dir, "transient.lock");
+      let transientReads = 0;
+      const transientResult = yield* withFileLock(transientLock, Effect.succeed("acquired"), {
+        timeoutMs: 1_000,
+        pollMs: 25,
+        readLockFile: async (filePath, encoding) => {
+          transientReads += 1;
+          if (transientReads === 1) {
+            throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+          }
+          return NodeFS.readFileSync(filePath, encoding);
+        },
+      });
+      expect(transientResult).toBe("acquired");
+      expect(transientReads).toBe(2);
+      expect(yield* fs.exists(transientLock)).toBe(false);
+
+      // Even if all post-create readFile retries fail with EBUSY right after wx creation,
+      // the creator still treats the lock as owned so ensuring() releases it cleanly.
+      const repeatedLock = path.join(dir, "repeated.lock");
+      const repeatedResult = yield* withFileLock(repeatedLock, Effect.succeed("owned"), {
+        timeoutMs: 1_000,
+        pollMs: 25,
+        readLockFile: async () => {
+          throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+        },
+      });
+      expect(repeatedResult).toBe("owned");
+      expect(yield* fs.exists(repeatedLock)).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it("retries renameReplacing on Windows EBUSY/EPERM and cleans temp file on failure", async () => {
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-rename-"));
+  try {
+    const src = NodePath.join(dir, "a.tmp");
+    const dst = NodePath.join(dir, "target.json");
+    NodeFS.writeFileSync(src, "next");
+    let attempts = 0;
+    await renameReplacing(src, dst, {
+      removeSourceOnError: true,
+      renameImpl: async (from, to) => {
+        attempts += 1;
+        if (attempts < 3) {
+          throw Object.assign(new Error("locked"), { code: attempts === 1 ? "EBUSY" : "EPERM" });
+        }
+        NodeFS.renameSync(from, to);
+      },
+    });
+    expect(attempts).toBe(3);
+    expect(NodeFS.readFileSync(dst, "utf8")).toBe("next");
+    expect(NodeFS.existsSync(src)).toBe(false);
+
+    // Non-transient failure cleans up the temp file when removeSourceOnError is true.
+    const badSrc = NodePath.join(dir, "bad.tmp");
+    NodeFS.writeFileSync(badSrc, "stale");
+    await expect(
+      renameReplacing(badSrc, dst, {
+        removeSourceOnError: true,
+        renameImpl: async () => {
+          throw Object.assign(new Error("missing"), { code: "ENOENT" });
+        },
+      }),
+    ).rejects.toThrow("missing");
+    expect(NodeFS.existsSync(badSrc)).toBe(false);
+  } finally {
+    NodeFS.rmSync(dir, { recursive: true, force: true });
+  }
 });

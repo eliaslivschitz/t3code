@@ -81,6 +81,7 @@ import { threadJumpIndex } from "./threadKeyboardShortcuts";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { openSettings } from "../settings/settings-navigation";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
+import { useProjectsPaneBesideList } from "../layout/adaptive-workspace-context";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useProjectsInSidebarOrder } from "../home/projects-in-sidebar-order";
 
@@ -241,6 +242,7 @@ export function CommandPalette(props: {
   const navigation = useNavigation();
   const gt = useGT();
   const selectTab = useSelectWorkspaceTab();
+  const projectsBesideList = useProjectsPaneBesideList();
   const { themeVariables } = useAppearancePreferences();
   const selectDetail = useSelectWorkspaceDetail();
   const runCommand = props.onCommand;
@@ -329,13 +331,17 @@ export function CommandPalette(props: {
         searchTerms: ["new task", "chat", "create", "project"],
         run: () => runCommand("newTask"),
       },
-      {
-        key: "projects",
-        kind: "action",
-        title: gt`Projects`,
-        searchTerms: ["dashboard", "threads", "cost", "time"],
-        run: () => navigation.navigate("ProjectDirectory"),
-      },
+      ...(projectsBesideList
+        ? []
+        : [
+            {
+              key: "projects",
+              kind: "action" as const,
+              title: gt`Projects`,
+              searchTerms: ["dashboard", "threads", "cost", "time"],
+              run: () => navigation.navigate("ProjectDirectory"),
+            },
+          ]),
       {
         key: "addProject",
         kind: "action",
@@ -567,6 +573,7 @@ export function CommandPalette(props: {
     return [...actions, ...projectItems, ...threadItems];
   }, [
     selectTab,
+    projectsBesideList,
     activeThread,
     activeThreadRef,
     environments.length,

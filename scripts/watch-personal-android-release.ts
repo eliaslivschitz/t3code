@@ -20,6 +20,7 @@ import { Command, Flag } from "effect/cli";
 
 import {
   attemptOutcomeIsFinalizing,
+  countRelevantCommitsSince,
   hasFailureRecordSince,
   confirmProcessStop,
   MainReleaseWatchController,
@@ -31,6 +32,7 @@ import {
   spawnReleaseBuildProcess,
   watchRestartOptions,
   writeBuildOutcome,
+  writeSkippedBuildOutcome,
   type ExternalBuildMatch,
   type WatcherEvent,
 } from "./lib/android-release-watcher.ts";
@@ -276,6 +278,10 @@ const command = Command.make(
                 hasFailureRecordSince(stateDir, sha, since, attempt),
               recordBuildOutcome: (sha, pid, code, attempt) =>
                 writeBuildOutcome(stateDir, sha, pid, code, attempt?.startedAt, attempt?.attemptId),
+              countRelevantCommits: (fromSha, toSha) =>
+                countRelevantCommitsSince(resolvedRepo, fromSha, toSha),
+              recordSkippedOutcome: (sha, reason) =>
+                writeSkippedBuildOutcome(stateDir, sha, process.pid, reason),
               externalBuildMatch,
               cancelExternal: (pid, sha) => {
                 if (externalBuildMatch(pid, sha) !== "ours") return Promise.resolve(false);

@@ -1,11 +1,18 @@
 import { useGT } from "gt-react-native";
-import type { ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { useRef, type ReactNode } from "react";
+import { Pressable, View, type ViewInstance } from "react-native";
 import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { cn } from "../../lib/cn";
 import type { ModelOption } from "../../lib/modelOptions";
+
+export type ModelRowAnchor = {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+};
 
 export type ModelRowProps = {
   readonly option: ModelOption;
@@ -14,6 +21,7 @@ export type ModelRowProps = {
   readonly isFavorite: boolean;
   readonly favoritesLoaded: boolean;
   readonly onToggleFavorite: () => void;
+  readonly onShowInfo?: (anchor: ModelRowAnchor) => void;
   readonly onToggleHidden?: () => void;
   readonly hiddenUpdatePending?: boolean;
   readonly showProvider?: boolean;
@@ -43,6 +51,8 @@ export function ModelRowContent(
     },
 ) {
   const gt = useGT();
+  const infoRef = useRef<ViewInstance>(null);
+  const onShowInfo = props.onShowInfo;
   const badge = props.option.providerBadge;
   const providerNameLabel = props.showProvider && badge?.showBadge ? badge.displayName : null;
   const subtitle = [providerNameLabel, props.option.subtitle].filter(Boolean).join(" · ");
@@ -155,6 +165,26 @@ export function ModelRowContent(
             name={props.option.isHidden ? "eye.slash" : "eye"}
             size={18}
             tintColorClassName={props.option.isHidden ? "accent-icon-subtle" : "accent-icon"}
+            type="monochrome"
+          />
+        </Pressable>
+      ) : null}
+      {onShowInfo ? (
+        <Pressable
+          ref={infoRef}
+          accessibilityLabel={gt`Magic Composer note: ${{ provider: props.option.providerLabel }}, ${{ model: props.option.label }}`}
+          accessibilityRole="button"
+          className="min-h-[44px] min-w-[44px] items-center justify-center android:min-h-[48px] android:min-w-[48px]"
+          onPress={() =>
+            infoRef.current?.measureInWindow((x, y, width, height) =>
+              onShowInfo({ x, y, width, height }),
+            )
+          }
+        >
+          <SymbolView
+            name="info.circle"
+            size={18}
+            tintColorClassName="accent-icon-subtle"
             type="monochrome"
           />
         </Pressable>

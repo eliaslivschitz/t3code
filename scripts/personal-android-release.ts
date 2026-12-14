@@ -169,7 +169,12 @@ export function classifyAndroidReleasePath(file: string): AndroidReleaseSurface 
     fileUnder(path, "apps/marketing/") ||
     fileUnder(path, "apps/mobile/ios/") ||
     fileUnder(path, ".github/") ||
-    fileUnder(path, "scripts/")
+    fileUnder(path, "scripts/") ||
+    fileUnder(path, "oxlint-plugin-t3code/") ||
+    fileUnder(path, "packages/source-control-testing/") ||
+    fileUnder(path, "packages/source-control-github/schema/") ||
+    fileUnder(path, "packages/source-control-github/scripts/") ||
+    /^packages\/source-control-[^/]+\/src\/server\//.test(path)
   ) {
     return "irrelevant";
   }

@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { expect, it } from "@effect/vitest";
 import {
+  classifyAndroidReleasePath,
   collectPersonalAndroidRelease,
   planPersonalAndroidRelease,
   recordPersonalAndroidRelease,
@@ -289,3 +290,24 @@ it.effect("records concurrent retries once and rejects a different plan for the 
     ).toMatchObject({ _tag: "ReleasePlanError" });
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it("marks non-bundled lint and server source-control paths irrelevant while keeping bundled paths relevant", () => {
+  for (const file of [
+    "oxlint-plugin-t3code/rules/example.ts",
+    "packages/source-control-github/src/server/driver.ts",
+    "packages/source-control-core/src/server/SourceControlHost.ts",
+    "packages/source-control-testing/src/TestSourceControlHost.ts",
+    "packages/source-control-github/schema/github.graphql",
+    "packages/source-control-github/scripts/measure-pr-preview.ts",
+  ]) {
+    expect(classifyAndroidReleasePath(file)).toBe("irrelevant");
+  }
+  for (const file of [
+    "third-party-licenses.config.json",
+    "packages/source-control-definitions/src/registry.ts",
+    "packages/source-control-github/src/shared/definition.ts",
+    "packages/source-control-core/src/shared/definition.ts",
+  ]) {
+    expect(classifyAndroidReleasePath(file)).not.toBe("irrelevant");
+  }
+});

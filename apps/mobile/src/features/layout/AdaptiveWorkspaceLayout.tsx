@@ -214,6 +214,7 @@ function AdaptiveWorkspaceLayoutContent(
   const selectedTabUsesColumns = useWorkspaceTabsSelector((state) =>
     workspaceUsesColumns(state.selectedTab),
   );
+  const threadsTabSelected = useWorkspaceTabsSelector((state) => state.selectedTab === "threads");
   // Settings and Usage occupy the workspace rather than a list/detail pair.
   const androidSettingsOpen = useAndroidWorkspaceRoot()?.settingsOpen ?? false;
   const whatsAppConversation = useWorkspaceTabsSelector(
@@ -273,7 +274,21 @@ function AdaptiveWorkspaceLayoutContent(
     nativeWorkspace,
     usesSplitView: baseLayout.usesSplitView,
   });
-  const showPrimarySidebar = !workspacePage && (primarySidebarPinned || preferredSidebarVisible);
+  // A hide beside a thread stays there: Home's list carries the tabs and New thread.
+  const [sidebarPathname, setSidebarPathname] = useState(pathname);
+  if (sidebarPathname !== pathname) {
+    setSidebarPathname(pathname);
+    if (Platform.OS === "android" && pathname === "/") setPrimarySidebarPreferredVisible(true);
+  }
+  // The projects pane beside the thread list can take the whole width, as a thread can.
+  const sidebarHideable =
+    !primarySidebarPinned ||
+    (Platform.OS === "android" &&
+      baseLayout.usesSplitView &&
+      pathname === "/" &&
+      threadsTabSelected === true &&
+      !androidSettingsOpen);
+  const showPrimarySidebar = !workspacePage && (!sidebarHideable || preferredSidebarVisible);
   // Medium windows float the sidebar over a page; beside a list it keeps its room.
   const sidebarFloats =
     baseLayout.variant === "medium" &&
@@ -478,7 +493,7 @@ function AdaptiveWorkspaceLayoutContent(
     }
   };
   const togglePrimarySidebar = () => {
-    if (primarySidebarPinned) {
+    if (!sidebarHideable) {
       return;
     }
     if (!panes.primarySidebarVisible && panes.primarySidebarSuppressedByAuxiliary) {
@@ -498,7 +513,7 @@ function AdaptiveWorkspaceLayoutContent(
     togglePrimarySidebar();
     return true;
   };
-  const sidebarCommands = primarySidebarPinned ? [] : (["toggleSidebar"] as const);
+  const sidebarCommands = sidebarHideable ? (["toggleSidebar"] as const) : [];
   useHardwareKeyboardCommand(sidebarCommands, handleToggleSidebarCommand);
   // Resizing into a column closes the sheet without this, so the inspector moves into the column.
   const dismissInspectorSheet = () => {
@@ -967,7 +982,7 @@ function AdaptiveWorkspaceLayoutContent(
     () => ({ ...actions, layout, nativeInspectorWidth, workspacePageWidth }),
     [actions, layout, nativeInspectorWidth, workspacePageWidth],
   );
-  const sidebarToggleable = layout.usesSplitView && !primarySidebarPinned && !workspacePage;
+  const sidebarToggleable = layout.usesSplitView && sidebarHideable && !workspacePage;
   const paneState = useMemo(
     () => ({
       panes,

@@ -81,7 +81,6 @@ import { serverEnvironment } from "../../state/server";
 import { browserTabTitle, latestBrowserTab } from "../browser/browserTabs";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
-import { UsageLimitsStrip } from "../usage/UsageLimitsStrip";
 import { startScheduledTaskEditor } from "../settings/scheduled-task-editor-state";
 import { editDraft } from "../settings/scheduledTaskDraft";
 import { ProjectSettingsSheet } from "./ProjectOpenWaMcpSection";
@@ -370,7 +369,6 @@ export function ProjectDirectoryScreen() {
           : undefined
       }
     >
-      <UsageLimitsStrip />
       {searchOpen && (
         <View className="px-4 pt-2">
           <SearchField

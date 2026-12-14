@@ -3,6 +3,7 @@ import { useGT } from "gt-react-native";
 import { Pressable, ScrollView } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Chip } from "../../components/ui/Chip";
+import { useProjectsPaneBesideList } from "../layout/adaptive-workspace-context";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -25,6 +26,7 @@ export function ThreadListFilters(props: {
 }) {
   const gt = useGT();
   const navigation = useNavigation();
+  const browsesProjects = !useProjectsPaneBesideList();
   const { themeAppearance } = useAppearancePreferences();
   const selectedEnvironment = props.environments.find(
     (environment) => environment.environmentId === props.selectedEnvironmentId,
@@ -80,7 +82,7 @@ export function ThreadListFilters(props: {
             title: gt`All projects`,
             state: props.selectedProjectKey === null ? "on" : "off",
           },
-          { id: "browse-projects", title: gt`Browse projects` },
+          ...(browsesProjects ? [{ id: "browse-projects", title: gt`Browse projects` }] : []),
           ...props.projects.map((project) => ({
             id: JSON.stringify(project.key),
             title: project.label,

@@ -265,6 +265,25 @@ export function ProjectDirectoryBoard<Project extends DirectoryProject>({
   );
 }
 
+function SettingsGlyph({ size }: { readonly size: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+    </svg>
+  );
+}
+
 function MessagesPerDay({
   days,
   locale,
@@ -486,8 +505,30 @@ function TopicGroup({
   );
 }
 
-export interface ProjectDashboardDomProps {
-  readonly title: string;
+export type ProjectDashboardDomProps = ProjectDashboardDomBaseProps &
+  (
+    | {
+        /**
+         * The host names the project and carries its actions itself (the app bar), so the page
+         * opens with one quiet line (machine, connection status, project settings) and then the
+         * activity chart.
+         */
+        readonly quiet: true;
+        readonly title?: string;
+        readonly refreshDisabled?: boolean;
+        readonly onRefresh?: () => void;
+        readonly onToggleUsage?: () => void;
+      }
+    | {
+        readonly quiet?: false;
+        readonly title: string;
+        readonly refreshDisabled: boolean;
+        readonly onRefresh: () => void;
+        readonly onToggleUsage: () => void;
+      }
+  );
+
+interface ProjectDashboardDomBaseProps {
   readonly environmentLabel: string;
   readonly data: ProjectDashboard | null;
   readonly marks?: Readonly<Record<string, ProjectThreadMark>>;
@@ -497,14 +538,11 @@ export interface ProjectDashboardDomProps {
   readonly error: string | null;
   readonly locale: string;
   readonly labels: ProjectDashboardLabels;
-  readonly refreshDisabled: boolean;
-  readonly onRefresh: () => void;
   readonly onOpenSettings?: () => void;
   readonly renderLink: ThreadLink;
   readonly icon?: ReactNode;
   readonly onOpenAutomationHome?: (() => void) | undefined;
   readonly showUsage: boolean;
-  readonly onToggleUsage: () => void;
   /** The host lists the topics and their threads itself, under this page. */
   readonly hideThreads?: boolean;
   /** The Topics and Tasks switch; while Tasks is chosen, `tasks` shows in the topics' place. */
@@ -517,7 +555,7 @@ export interface ProjectDashboardDomProps {
 }
 
 export function ProjectDashboardDom({
-  title,
+  title = "",
   environmentLabel,
   data,
   marks,
@@ -526,7 +564,7 @@ export function ProjectDashboardDom({
   error,
   locale,
   labels,
-  refreshDisabled,
+  refreshDisabled = false,
   onRefresh,
   onOpenSettings,
   renderLink,
@@ -536,6 +574,7 @@ export function ProjectDashboardDom({
   onToggleUsage,
   hideThreads = false,
   work,
+  quiet = false,
 }: ProjectDashboardDomProps) {
   const [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(() => new Set());
   const threads = data?.threads;
@@ -549,56 +588,54 @@ export function ProjectDashboardDom({
       if (!next.delete(key)) next.add(key);
       return next;
     });
+  const totals = showUsage && overview && overview.tokens > 0 && (
+    <p className="pd-totals">
+      <b>{compactNumber(overview.tokens, locale)}</b> {labels.tokensWord}
+      {overview.estimatedUsd !== null && (
+        <>
+          {" · "}
+          <b>{usd(overview.estimatedUsd, locale)}</b> {labels.estimatedWord}
+          {overview.unpriced && ` (${labels.partialWord})`}
+        </>
+      )}
+      {detailPending && ` · ${labels.loadedOnly}`}
+    </p>
+  );
   return (
     <div className="t3-projects pd-dashboard">
-      <div className="pd-heading">
-        <span className="pd-heading-icon">{icon ?? <ProjectInitial title={title} />}</span>
-        <div className="pd-title">
-          <small dir="auto">{environmentLabel}</small>
-          <h1 dir="auto">{title}</h1>
-          {showUsage && overview && overview.tokens > 0 && (
-            <p className="pd-totals">
-              <b>{compactNumber(overview.tokens, locale)}</b> {labels.tokensWord}
-              {overview.estimatedUsd !== null && (
-                <>
-                  {" · "}
-                  <b>{usd(overview.estimatedUsd, locale)}</b> {labels.estimatedWord}
-                  {overview.unpriced && ` (${labels.partialWord})`}
-                </>
-              )}
-              {detailPending && ` · ${labels.loadedOnly}`}
-            </p>
-          )}
+      {quiet ? (
+        <div className="pd-quiet">
+          <div className="pd-quiet-line">
+            <small dir="auto">{environmentLabel}</small>
+            {status && (
+              <span role="status" className="pd-chip">
+                {status}
+              </span>
+            )}
+            {onOpenSettings && (
+              <button type="button" className="pd-quiet-action" onClick={onOpenSettings}>
+                <SettingsGlyph size={14} />
+                {labels.projectSettings}
+              </button>
+            )}
+          </div>
+          {totals}
         </div>
-        <div className="pd-heading-actions">
-          <button
-            className="pd-refresh"
-            type="button"
-            aria-label={labels.showUsage}
-            aria-pressed={showUsage}
-            onClick={onToggleUsage}
-          >
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden
-            >
-              <ellipse cx="12" cy="6" rx="7" ry="3" />
-              <path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6" />
-            </svg>
-          </button>
-          {onOpenSettings && (
+      ) : (
+        <div className="pd-heading">
+          <span className="pd-heading-icon">{icon ?? <ProjectInitial title={title} />}</span>
+          <div className="pd-title">
+            <small dir="auto">{environmentLabel}</small>
+            <h1 dir="auto">{title}</h1>
+            {totals}
+          </div>
+          <div className="pd-heading-actions">
             <button
               className="pd-refresh"
               type="button"
-              aria-label={labels.projectSettings}
-              onClick={onOpenSettings}
+              aria-label={labels.showUsage}
+              aria-pressed={showUsage}
+              onClick={onToggleUsage}
             >
               <svg
                 width="16"
@@ -611,55 +648,74 @@ export function ProjectDashboardDom({
                 strokeLinejoin="round"
                 aria-hidden
               >
-                <circle cx="12" cy="12" r="3" />
-                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                <ellipse cx="12" cy="6" rx="7" ry="3" />
+                <path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6" />
               </svg>
             </button>
-          )}
-          <button
-            className="pd-refresh"
-            type="button"
-            disabled={refreshDisabled}
-            aria-label={labels.refresh}
-            onClick={onRefresh}
-          >
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden
+            {onOpenSettings && (
+              <button
+                className="pd-refresh"
+                type="button"
+                aria-label={labels.projectSettings}
+                onClick={onOpenSettings}
+              >
+                <SettingsGlyph size={16} />
+              </button>
+            )}
+            <button
+              className="pd-refresh"
+              type="button"
+              disabled={refreshDisabled}
+              aria-label={labels.refresh}
+              onClick={onRefresh}
             >
-              <path d="M20 7v5h-5M4 17v-5h5" />
-              <path d="M4.9 8a8 8 0 0 1 13-3L20 8M4 16l2.1 3a8 8 0 0 0 13-3" />
-            </svg>
-          </button>
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden
+              >
+                <path d="M20 7v5h-5M4 17v-5h5" />
+                <path d="M4.9 8a8 8 0 0 1 13-3L20 8M4 16l2.1 3a8 8 0 0 0 13-3" />
+              </svg>
+            </button>
+          </div>
         </div>
-      </div>
+      )}
       {error && (
         <p role="alert" className="pd-error">
           {error}
         </p>
       )}
-      {status && (
+      {status && !quiet && (
         <p role="status" className="pd-muted">
           {status}
         </p>
       )}
       {data && overview && (
         <>
-          <div className="pd-band">
-            <div className="pd-health">
-              <small>{labels.health}</small>
-              <svg width="52" height="52" viewBox="0 0 52 52" aria-hidden>
-                <circle cx="26" cy="26" r="20" fill="none" strokeWidth="5" strokeDasharray="3 4" />
-              </svg>
-              <span>{labels.notChecked}</span>
-            </div>
+          <div className={quiet ? "pd-band pd-band-solo" : "pd-band"}>
+            {quiet ? null : (
+              <div className="pd-health">
+                <small>{labels.health}</small>
+                <svg width="52" height="52" viewBox="0 0 52 52" aria-hidden>
+                  <circle
+                    cx="26"
+                    cy="26"
+                    r="20"
+                    fill="none"
+                    strokeWidth="5"
+                    strokeDasharray="3 4"
+                  />
+                </svg>
+                <span>{labels.notChecked}</span>
+              </div>
+            )}
             {data.days && <MessagesPerDay days={data.days} locale={locale} labels={labels} />}
           </div>
           {work && <ProjectWorkSwitch view={work.view} onView={work.onView} labels={work.labels} />}

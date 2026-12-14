@@ -873,6 +873,62 @@
   align-items: start;
   gap: 1rem;
 }
+.pd-band-solo {
+  grid-template-columns: minmax(0, 1fr);
+}
+/* The quiet opening line of a page whose host already shows the project's name. */
+.pd-quiet {
+  display: grid;
+  gap: 0.25rem;
+}
+.pd-quiet-line {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2rem;
+}
+.pd-quiet-line > small {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pd-chip {
+  flex: none;
+  padding: 0.05rem 0.55rem;
+  border-radius: 999px;
+  background: var(--pd-hover);
+  color: var(--pd-muted);
+  font-size: 0.6875rem;
+}
+.t3-projects .pd-quiet-action {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.35rem;
+  margin-inline-start: auto;
+  padding: 0.35rem 0.6rem;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--pd-muted);
+  font: inherit;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .t3-projects .pd-quiet-action:hover {
+    background: var(--pd-hover);
+  }
+}
+.t3-projects .pd-quiet-action:active {
+  background: var(--pd-hover);
+}
+@media (pointer: coarse) {
+  .t3-projects .pd-quiet-action {
+    min-height: 2.75rem;
+  }
+}
 .pd-health {
   display: grid;
   justify-items: center;

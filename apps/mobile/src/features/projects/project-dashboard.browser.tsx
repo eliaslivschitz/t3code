@@ -86,21 +86,11 @@ window.updateProjectPage = ({ page, theme, fontSize, locale, bottomInset }, data
   root.render(
     <ProjectDashboardDom
       {...page.content}
-      icon={
-        page.iconDataUrl ? (
-          <img className="pd-project-image" src={page.iconDataUrl} width={40} height={40} alt="" />
-        ) : page.iconText ? (
-          <span className="pd-project-initial" aria-hidden>
-            {page.iconText}
-          </span>
-        ) : undefined
-      }
+      quiet
       data={snapshot}
       renderLink={link}
       {...projectWorkProps(page.work, locale, send)}
       onOpenSettings={() => send({ kind: "settings" })}
-      onToggleUsage={() => send({ kind: "usage" })}
-      onRefresh={() => send({ kind: "refresh" })}
     />,
   );
 };

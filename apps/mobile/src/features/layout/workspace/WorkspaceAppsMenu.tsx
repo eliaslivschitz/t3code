@@ -8,6 +8,7 @@ import { GlassSurface } from "../../../components/ui/GlassSurface";
 import { OverlayPortal } from "../../../components/ui/OverlayPortal";
 import { deriveMenuVerticalPlacement } from "../../../lib/menu-placement";
 import { WindowHingeContext } from "../../../native/window-hinge-context";
+import { useProjectsPaneBesideList } from "../adaptive-workspace-context";
 import {
   buildWorkspaceAppEntries,
   deriveWorkspaceAppsMenuHorizontalPlacement,
@@ -41,6 +42,7 @@ function WorkspaceAppsMenuPortal(
 ) {
   const gt = useGT();
   const windowHinge = use(WindowHingeContext);
+  const projectsBesideList = useProjectsPaneBesideList();
   const overlayRef = useRef<ViewInstance>(null);
   const [overlay, setOverlay] = useState<OverlayFrame | null>(null);
 
@@ -51,7 +53,11 @@ function WorkspaceAppsMenuPortal(
   };
 
   const entries = buildWorkspaceAppEntries({
-    labels: { projects: gt`Projects`, beads: gt`Beads`, usage: gt`Usage limits` },
+    labels: {
+      projects: projectsBesideList ? undefined : gt`Projects`,
+      beads: gt`Beads`,
+      usage: gt`Usage limits`,
+    },
     selectedTab: props.selectedTab,
     settingsOpen: props.settingsOpen,
   });

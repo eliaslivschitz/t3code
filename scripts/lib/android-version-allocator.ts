@@ -21,6 +21,11 @@ export const DEFAULT_VERSION_FLOORS = {
   "local.t3.lite": 32,
 } as const;
 
+const PACKAGE_VARIANT_SLOTS: Readonly<Record<string, string>> = {
+  "com.t3tools.t3code": "plus",
+  "local.t3.lite": "lite",
+};
+
 export class VersionAllocationError extends Schema.TaggedError<VersionAllocationError>()(
   "VersionAllocationError",
   {
@@ -47,7 +52,42 @@ const VersionStore = Schema.Struct({
 
 type VersionStore = typeof VersionStore.Type;
 const decodeVersionStore = Schema.decodeEffect(Schema.fromJsonString(VersionStore));
+const decodeRecordJson = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+);
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+const readInstalledVersionFloor = Effect.fn("readInstalledVersionFloor")(function* (
+  stateDir: string,
+  packageName: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const receiptsPath = path.join(stateDir, "installed.json");
+  if (!(yield* fs.exists(receiptsPath).pipe(Effect.orElseSucceed(() => false)))) return 0;
+  const parsed = yield* fs.readFileString(receiptsPath).pipe(
+    Effect.flatMap(decodeRecordJson),
+    Effect.orElseSucceed(() => ({}) as Record<string, unknown>),
+  );
+  const expectedSlot = PACKAGE_VARIANT_SLOTS[packageName];
+  let floor = 0;
+  for (const [slot, value] of Object.entries(parsed)) {
+    if (typeof value !== "object" || value === null) continue;
+    const entry = value as { package?: unknown; versionCode?: unknown };
+    const slotMatches =
+      entry.package === packageName ||
+      (entry.package === undefined && expectedSlot !== undefined && slot === expectedSlot);
+    if (!slotMatches) continue;
+    if (
+      typeof entry.versionCode === "number" &&
+      Number.isSafeInteger(entry.versionCode) &&
+      entry.versionCode > floor
+    ) {
+      floor = entry.versionCode;
+    }
+  }
+  return floor;
+});
 
 export function isProcessAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -110,9 +150,11 @@ function processStartMs(pid: number): number | null {
 }
 
 export function processStartedAfter(pid: number, acquiredAtIso: string | undefined): boolean {
-  if (!acquiredAtIso) return false;
+  if (!acquiredAtIso || pid === process.pid) return false;
   const stamp = Date.parse(acquiredAtIso);
   if (Number.isNaN(stamp)) return false;
+  // A live process started at or before now, so start > stamp + 1_000 is impossible within 1s.
+  if (Date.now() <= stamp + 1_000) return false;
   const start = processStartMs(pid);
   if (start === null) return false;
   // The holder is already running when it writes the lock. A pid whose process
@@ -120,16 +162,54 @@ export function processStartedAfter(pid: number, acquiredAtIso: string | undefin
   return start > stamp + 1_000;
 }
 
-async function renameReplacing(from: string, to: string): Promise<void> {
+const WINDOWS_TRANSIENT_FS_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
+
+export async function renameReplacing(
+  from: string,
+  to: string,
+  options?: {
+    readonly removeSourceOnError?: boolean;
+    readonly renameImpl?: (src: string, dst: string) => Promise<void>;
+  },
+): Promise<void> {
+  const doRename = options?.renameImpl ?? ((src: string, dst: string) => NodeFSP.rename(src, dst));
   let last: unknown;
   for (let attempt = 0; attempt < 6; attempt += 1) {
     try {
-      await NodeFSP.rename(from, to);
+      await doRename(from, to);
       return;
     } catch (error) {
       last = error;
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES") throw error;
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (code === undefined || !WINDOWS_TRANSIENT_FS_CODES.has(code)) {
+        if (options?.removeSourceOnError) {
+          await NodeFSP.rm(from, { force: true }).catch(() => undefined);
+        }
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
+  if (options?.removeSourceOnError) {
+    await NodeFSP.rm(from, { force: true }).catch(() => undefined);
+  }
+  throw last;
+}
+
+async function readFileRetrying(
+  filePath: string,
+  readFile?: (path: string, encoding: "utf8") => Promise<string>,
+): Promise<string | undefined> {
+  const doRead = readFile ?? ((p: string, enc: "utf8") => NodeFSP.readFile(p, enc));
+  let last: unknown;
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    try {
+      return await doRead(filePath, "utf8");
+    } catch (error) {
+      last = error;
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (code === "ENOENT") return undefined;
+      if (code === undefined || !WINDOWS_TRANSIENT_FS_CODES.has(code)) throw error;
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
   }
@@ -271,8 +351,8 @@ async function reclaimDeadLock(lockPath: string): Promise<boolean> {
 
 async function releaseOwnLock(lockPath: string, token: string): Promise<void> {
   try {
-    const parsed = JSON.parse(await NodeFSP.readFile(lockPath, "utf8")) as { token?: unknown };
-    if (parsed.token !== token) return;
+    const raw = await readFileRetrying(lockPath);
+    if (raw === undefined || parsedLock(raw)?.token !== token) return;
     const claimed = `${lockPath}.release.${token}`;
     await renameReplacing(lockPath, claimed);
     await NodeFSP.rm(claimed, { force: true });
@@ -299,10 +379,60 @@ export function runWithFileLock<A>(
   );
 }
 
+async function tryCreateAndVerifyLock(
+  lockPath: string,
+  lockBody: string,
+  token: string,
+  readLockFile?: (path: string, encoding: "utf8") => Promise<string>,
+): Promise<boolean> {
+  const openedAt = Date.now();
+  let handle: NodeFSP.FileHandle | undefined;
+  let created = false;
+  try {
+    handle = await NodeFSP.open(lockPath, "wx");
+    created = true;
+    await handle.writeFile(lockBody, "utf8");
+  } catch (error) {
+    if (!created && (error as NodeJS.ErrnoException | undefined)?.code === "EEXIST") {
+      return false;
+    }
+    await handle?.close().catch(() => undefined);
+    handle = undefined;
+    if (created) {
+      await NodeFSP.rm(lockPath, { force: true }).catch(() => undefined);
+    }
+    throw error;
+  } finally {
+    await handle?.close();
+  }
+  try {
+    const current = await readFileRetrying(lockPath, readLockFile);
+    if (current === undefined) return false;
+    return parsedLock(current)?.token === token;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    // We created lockPath exclusively with "wx" and wrote our token inside the 5s
+    // empty-lock reclaim grace window; never abandon our own PID's lock to self-block.
+    if (
+      code !== undefined &&
+      WINDOWS_TRANSIENT_FS_CODES.has(code) &&
+      Date.now() - openedAt < 4_000
+    ) {
+      return true;
+    }
+    await releaseOwnLock(lockPath, token);
+    throw error;
+  }
+}
+
 export const withFileLock = <A, E, R>(
   lockPath: string,
   effect: Effect.Effect<A, E, R>,
-  options?: { readonly timeoutMs?: number; readonly pollMs?: number },
+  options?: {
+    readonly timeoutMs?: number;
+    readonly pollMs?: number;
+    readonly readLockFile?: (path: string, encoding: "utf8") => Promise<string>;
+  },
 ): Effect.Effect<A, E | VersionAllocationError, R> => {
   const timeoutMs = options?.timeoutMs ?? 30_000;
   const pollMs = options?.pollMs ?? 50;
@@ -323,22 +453,7 @@ export const withFileLock = <A, E, R>(
           ),
         );
         const acquired = yield* Effect.tryPromise({
-          try: async () => {
-            let handle: NodeFSP.FileHandle | undefined;
-            try {
-              handle = await NodeFSP.open(lockPath, "wx");
-              await handle.writeFile(lockBody, "utf8");
-            } catch (error) {
-              if ((error as NodeJS.ErrnoException | undefined)?.code === "EEXIST") {
-                return false;
-              }
-              throw error;
-            } finally {
-              await handle?.close();
-            }
-            const current = await NodeFSP.readFile(lockPath, "utf8").catch(() => "");
-            return current.includes(token);
-          },
+          try: () => tryCreateAndVerifyLock(lockPath, lockBody, token, options?.readLockFile),
           catch: (error) =>
             new VersionAllocationError({
               message: `Failed to acquire lock ${lockPath}: ${error instanceof Error ? error.message : String(error)}`,
@@ -386,11 +501,13 @@ export const allocateAndroidVersionCode = Effect.fn("allocateAndroidVersionCode"
       input.packageName in DEFAULT_VERSION_FLOORS
         ? DEFAULT_VERSION_FLOORS[input.packageName as keyof typeof DEFAULT_VERSION_FLOORS]
         : 1;
-    const floor = Math.max(defaultFloor, input.floorVersionCode ?? 0);
+    const baseFloor = Math.max(defaultFloor, input.floorVersionCode ?? 0);
 
     return yield* withFileLock(
       lockPath,
       Effect.gen(function* () {
+        const installedFloor = yield* readInstalledVersionFloor(input.stateDir, input.packageName);
+        const floor = Math.max(baseFloor, installedFloor);
         const store: VersionStore = (yield* fs.exists(storePath))
           ? yield* decodeVersionStore(yield* fs.readFileString(storePath)).pipe(
               Effect.mapError(
@@ -407,7 +524,7 @@ export const allocateAndroidVersionCode = Effect.fn("allocateAndroidVersionCode"
           allocations: {},
         };
         const existingByContent = existingPkg.allocations[contentKey];
-        if (existingByContent) {
+        if (existingByContent && existingByContent.versionCode > installedFloor) {
           return {
             packageName: input.packageName,
             sourceSha: existingByContent.sourceSha,
@@ -438,12 +555,16 @@ export const allocateAndroidVersionCode = Effect.fn("allocateAndroidVersionCode"
           },
         };
         const stamp = yield* Clock.currentTimeMillis;
-        const tempPath = `${storePath}.${process.pid}.${stamp}.tmp`;
+        const tempPath = `${storePath}.${process.pid}.${stamp}.${NodeCrypto.randomBytes(4).toString("hex")}.tmp`;
         const encoded = yield* encodeJson(nextStore);
         yield* fs.writeFileString(tempPath, `${encoded}\n`);
-        yield* fs
-          .rename(tempPath, storePath)
-          .pipe(Effect.tapError(() => fs.remove(tempPath).pipe(Effect.ignore)));
+        yield* Effect.tryPromise({
+          try: () => renameReplacing(tempPath, storePath, { removeSourceOnError: true }),
+          catch: (error) =>
+            new VersionAllocationError({
+              message: `Failed to replace version store ${storePath}: ${error instanceof Error ? error.message : String(error)}`,
+            }),
+        });
         return {
           packageName: input.packageName,
           sourceSha: input.sourceSha,

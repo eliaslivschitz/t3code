@@ -33,18 +33,14 @@ export type ProjectPage =
     }
   | {
       readonly kind: "dashboard";
-      readonly iconDataUrl: string | null;
-      readonly iconText: string | null;
       readonly content: Pick<
         Dashboard,
-        | "title"
         | "environmentLabel"
         | "data"
         | "status"
         | "error"
         | "locale"
         | "labels"
-        | "refreshDisabled"
         | "detailPending"
         | "marks"
         | "showUsage"
@@ -64,7 +60,7 @@ export type ProjectPageState = {
 export type ProjectPageAction =
   | ProjectTasksAction
   | ProjectDashboardTarget
-  | { readonly kind: "ready" | "refresh" | "settings" | "usage" }
+  | { readonly kind: "ready" | "settings" }
   | { readonly kind: "height"; readonly height: number };
 
 export function parseProjectPageAction(raw: string): ProjectPageAction | null {
@@ -77,9 +73,7 @@ export function parseProjectPageAction(raw: string): ProjectPageAction | null {
   if (typeof message !== "object" || message === null || !("kind" in message)) return null;
   switch (message.kind) {
     case "ready":
-    case "refresh":
     case "settings":
-    case "usage":
       return { kind: message.kind };
     case "height":
       return "height" in message &&

@@ -27,13 +27,17 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { ChevronRightIcon } from "lucide-react";
+import { ChevronRightIcon, WandIcon } from "lucide-react";
+import { ModelPickerInfoContext } from "./ModelInfoPopover";
 import { ModelListRow } from "./ModelListRow";
 import { ModelPickerSidebar } from "./ModelPickerSidebar";
+import { ModelPickerUsageLimits } from "./ModelPickerUsageLimits";
+import { useMagicModelRecommendations, type MagicRankingSource } from "./magicModelRanking";
 import { useProviderWorkspaceSnapshotRefresh } from "./useProviderWorkspaceSnapshotRefresh";
 import { getProviderStatusMessage, hasProviderSetup } from "./ProviderStatusBanner";
 import {
   modelPickerLegacySectionKey,
+  modelPickerMagicKey,
   modelPickerModelKey,
   modelPickerSubProviderSectionKey,
   parseModelPickerLegacySectionKey,
@@ -178,10 +182,23 @@ const MODEL_LIST_ESTIMATED_ITEM_SIZE = 32;
 // Rendered heights in `--spacing` units. Chrome is the search box and list padding, plus a 1px border.
 const ROW_UNITS = 8;
 const ROW_SEPARATOR_UNITS = 0.5;
+const HEADING_UNITS = 6;
 const LIST_CHROME_UNITS = 15.5;
 
 function ModelListSeparator() {
   return <div className="h-0.5" />;
+}
+
+/** Leads a section of rows; their own names carry it for screen readers. */
+function ModelPickerSectionHeading(props: { children: ReactNode }) {
+  return (
+    <div
+      aria-hidden="true"
+      className="flex h-6 items-center gap-1.5 px-2 font-medium text-muted-foreground text-xs"
+    >
+      {props.children}
+    </div>
+  );
 }
 
 function modelJumpLabelsByKey(
@@ -373,6 +390,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   /** Closes the list column, inside the popup's fixed height. */
   listFooter?: ReactNode;
   onAddProvider?: () => void;
+  /** The composer's prompt, for Magic Composer's ranked models above Favorites. */
+  magicRanking?: MagicRankingSource;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -396,6 +415,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   useLayoutEffect(() => registerModelPickerContent(view.document), [view]);
   const highlightedModelKeyRef = useRef<string | null>(null);
   const { favorites } = useEnvironmentModelPreferences(props.environmentId);
+  const magicRecommendations = useMagicModelRecommendations(props.magicRanking);
   const activeEntry = props.instanceEntries.find(
     (entry) => entry.instanceId === props.activeInstanceId,
   );
@@ -439,34 +459,74 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       activeEntry,
       modelOptionsByInstance.get(props.activeInstanceId) ?? [],
     );
-  const [selectedInstanceId, setSelectedInstanceId] = useState<ProviderInstanceId | "favorites">(
-    () => {
-      if (
-        props.lockedProvider !== null ||
-        activeInstanceHasSelectableUnavailableModel ||
-        activeInstanceNeedsSetup
-      ) {
-        return props.activeInstanceId;
-      }
-      const hasPickableFavorite = favorites.some((favorite) => {
-        const entry = instanceEntries.find((entry) => entry.instanceId === favorite.provider);
-        return (
-          entry !== undefined &&
-          (modelOptionsByInstance.get(favorite.provider) ?? []).some(
-            (option) =>
-              option.slug === favorite.model &&
-              shouldIncludeModelPickerOption({
-                entry,
-                option,
-                activeInstanceId: props.activeInstanceId,
-                activeModel: activeModelSlug,
-              }),
-          )
+  const lockedProvider = props.lockedProvider;
+  const lockedContinuationGroupKey = props.lockedContinuationGroupKey;
+  const matchesLockedProvider = (
+    entry: Pick<ProviderInstanceEntry, "driverKind" | "continuationGroupKey">,
+  ): boolean => {
+    if (lockedProvider === null) return true;
+    if (entry.driverKind !== lockedProvider) return false;
+    if (!lockedContinuationGroupKey) return true;
+    return entry.continuationGroupKey === lockedContinuationGroupKey;
+  };
+  // Recommendations this picker can list; the rest name models it does not offer here.
+  const magicModelKeys = [
+    ...new Set(
+      magicRecommendations.flatMap(({ modelSelection }) => {
+        const entry = instanceEntries.find(
+          (candidate) => candidate.instanceId === modelSelection.instanceId,
         );
-      });
-      return hasPickableFavorite ? "favorites" : props.activeInstanceId;
-    },
-  );
+        if (!entry || !matchesLockedProvider(entry)) return [];
+        const option = resolveModelPickerSelectedModel({
+          driverKind: entry.driverKind,
+          model: modelSelection.model,
+          options: modelOptionsByInstance.get(entry.instanceId) ?? [],
+        });
+        return option &&
+          shouldIncludeModelPickerOption({
+            entry,
+            option,
+            activeInstanceId: props.activeInstanceId,
+            activeModel: activeModelSlug,
+          })
+          ? [modelPickerModelKey(entry.instanceId, option.slug)]
+          : [];
+      }),
+    ),
+  ];
+  const [initialTab] = useState<ProviderInstanceId | "favorites">(() => {
+    if (
+      props.lockedProvider !== null ||
+      activeInstanceHasSelectableUnavailableModel ||
+      activeInstanceNeedsSetup
+    ) {
+      return props.activeInstanceId;
+    }
+    if (magicModelKeys.length > 0) return "favorites";
+    const hasPickableFavorite = favorites.some((favorite) => {
+      const entry = instanceEntries.find((entry) => entry.instanceId === favorite.provider);
+      return (
+        entry !== undefined &&
+        (modelOptionsByInstance.get(favorite.provider) ?? []).some(
+          (option) =>
+            option.slug === favorite.model &&
+            shouldIncludeModelPickerOption({
+              entry,
+              option,
+              activeInstanceId: props.activeInstanceId,
+              activeModel: activeModelSlug,
+            }),
+        )
+      );
+    });
+    return hasPickableFavorite ? "favorites" : props.activeInstanceId;
+  });
+  const [pickedTab, setPickedTab] = useState<ProviderInstanceId | "favorites" | null>(null);
+  const selectedInstanceId = pickedTab ?? initialTab;
+  // A ranking that lands after the user starts pointing or picking waits for the next Favorites
+  // visit, so rows never shift under the cursor.
+  const [settledMagicKeys, setSettledMagicKeys] = useState<ReadonlyArray<string> | null>(null);
+  const shownMagicKeys = settledMagicKeys ?? magicModelKeys;
   const { scanning: workspaceModelsScanning } = useProviderWorkspaceSnapshotRefresh({
     environmentId: props.environmentId,
     gitCwd: props.workspaceCwd ?? null,
@@ -501,7 +561,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   };
 
   const handleSelectInstance = (instanceId: ProviderInstanceId | "favorites") => {
-    setSelectedInstanceId(instanceId);
+    setPickedTab(instanceId);
+    setSettledMagicKeys(magicModelKeys);
     // Focusing the search on touch raises the on-screen keyboard on every provider tap.
     if (view.matchMedia("(pointer: coarse)").matches) return;
     view.requestAnimationFrame(() => {
@@ -560,19 +621,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     terminalOpen: props.terminalOpen,
     modelPickerOpen: true,
   } as const;
-  const lockedProvider = props.lockedProvider;
-  const lockedContinuationGroupKey = props.lockedContinuationGroupKey;
   const canOpenProviderSetup = onOpenProviderSetup !== undefined;
 
   const entryByInstanceId = new Map(instanceEntries.map((entry) => [entry.instanceId, entry]));
-  const matchesLockedProvider = (
-    entry: Pick<ProviderInstanceEntry, "driverKind" | "continuationGroupKey">,
-  ): boolean => {
-    if (lockedProvider === null) return true;
-    if (entry.driverKind !== lockedProvider) return false;
-    if (!lockedContinuationGroupKey) return true;
-    return entry.continuationGroupKey === lockedContinuationGroupKey;
-  };
 
   const selectableUnavailableInstanceIds = (() => {
     const instanceIds = new Set<ProviderInstanceId>();
@@ -635,6 +686,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     }
     return out;
   })();
+  const flatModelByKey = new Map(
+    flatModels.map((model) => [modelPickerModelKey(model.instanceId, model.slug), model] as const),
+  );
 
   const subProvidersByInstance = new Map(
     instanceEntries.flatMap((entry) =>
@@ -645,6 +699,17 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   );
   const isLocked = lockedProvider !== null;
   const isSearching = searchQuery.trim().length > 0;
+  // Magic Composer's picks lead the Favorites view; a model may also be listed as a favorite below.
+  const magicModels =
+    isSearching || selectedInstanceId !== "favorites"
+      ? []
+      : shownMagicKeys.flatMap((key) => {
+          const model = flatModelByKey.get(key);
+          return model ? [model] : [];
+        });
+  const magicItemKeys = magicModels.map((model) =>
+    modelPickerMagicKey(model.instanceId, model.slug),
+  );
   // Fit the tallest tab so switching tabs never resizes the popup and moves the rail under the cursor.
   const tallestTabUnits = (() => {
     const unitsByTab = new Map<ProviderInstanceId | "favorites", number>();
@@ -669,6 +734,12 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     for (const instanceId of tabsWithLegacyRow) addRow(instanceId);
     for (const [instanceId, subProviders] of subProvidersByInstance) {
       for (const _subProvider of subProviders) addRow(instanceId);
+    }
+    // Its rows, its heading, and the Favorites heading when favorites follow.
+    if (shownMagicKeys.length > 0) {
+      const headings = unitsByTab.has("favorites") ? 2 : 1;
+      for (const _key of shownMagicKeys) addRow("favorites");
+      unitsByTab.set("favorites", unitsByTab.get("favorites")! + headings * HEADING_UNITS);
     }
     return Math.max(0, ...unitsByTab.values());
   })();
@@ -846,11 +917,19 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       : [];
   });
 
-  const modelJumpModelKeys = visibleModels
-    .filter((model) => !getModelDisabledReason?.(model.instanceId, model.slug))
+  const listedModels = [
+    ...magicModels.map((model, index) => ({ model, key: magicItemKeys[index]! })),
+    ...visibleModels.map((model) => ({
+      model,
+      key: modelPickerModelKey(model.instanceId, model.slug),
+    })),
+  ];
+  const modelJumpModelKeys = listedModels
+    .filter(({ model }) => !getModelDisabledReason?.(model.instanceId, model.slug))
     .slice(0, MODEL_PICKER_JUMP_KEYBINDING_COMMANDS.length)
-    .map((model) => modelPickerModelKey(model.instanceId, model.slug));
+    .map(({ key }) => key);
   const allItemKeys = ((): string[] => [
+    ...magicItemKeys,
     ...flatModels.map((model) => modelPickerModelKey(model.instanceId, model.slug)),
     ...new Set(
       flatModels
@@ -874,16 +953,12 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
         ]),
       ];
     }
-    const modelKeys = visibleModels.map(keyOf);
+    const modelKeys = [...magicItemKeys, ...visibleModels.map(keyOf)];
     // The toggle trails the list, so expanding it reveals older models above it.
     return legacySection ? [...modelKeys, legacySection.key] : modelKeys;
   })();
   const filteredModelByKey = ((): ReadonlyMap<string, ModelPickerItem> =>
-    new Map(
-      visibleModels.map(
-        (model) => [modelPickerModelKey(model.instanceId, model.slug), model] as const,
-      ),
-    ))();
+    new Map(listedModels.map(({ model, key }) => [key, model] as const)))();
 
   const modelJumpLabelByKey = modelJumpLabelsByKey(
     modelJumpModelKeys,
@@ -901,7 +976,13 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     modelJumpLabelByKey,
     activeModelKey,
     selectedModelKeySet,
+    magicItemKeys,
   };
+  const infoContext = { environmentId: props.environmentId, onRequestClose };
+  const limitDrivers =
+    selectedEntry && !isSearching
+      ? [selectedEntry.driverKind]
+      : [...new Set([...magicModels, ...filteredModels].map((model) => model.driverKind))];
 
   const onWindowKeyDown = (event: globalThis.KeyboardEvent) => {
     if (
@@ -1012,6 +1093,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
           value={onToggleModel ? [...selectedModelKeySet] : activeModelKey}
           onItemHighlighted={(modelKey, eventDetails) => {
             highlightedModelKeyRef.current = typeof modelKey === "string" ? modelKey : null;
+            if (eventDetails.reason !== "none" && settledMagicKeys === null) {
+              setSettledMagicKeys(magicModelKeys);
+            }
             if (eventDetails.reason === "keyboard" && eventDetails.index >= 0) {
               void modelListRef.current?.scrollIndexIntoView?.({
                 index: eventDetails.index,
@@ -1112,7 +1196,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     : null;
                   const pickedNew =
                     highlighted !== null &&
-                    highlightedModelKeyRef.current !== activeModelKey &&
+                    modelPickerModelKey(highlighted.instanceId, highlighted.slug) !==
+                      activeModelKey &&
                     handleModelSelect(highlighted.slug, highlighted.instanceId) !== null;
                   if (!pickedNew) props.onFocusEffort();
                   return;
@@ -1143,6 +1228,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               onMouseDown={(e) => e.stopPropagation()}
               onTouchStart={(e) => e.stopPropagation()}
             />
+            <ModelPickerUsageLimits environmentId={props.environmentId} drivers={limitDrivers} />
 
             <ModelPickerList
               listRef={modelListRef}
@@ -1217,33 +1303,49 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                 }
                 const disabledReason =
                   getModelDisabledReason?.(model.instanceId, model.slug) ?? null;
+                const plainKey = modelPickerModelKey(model.instanceId, model.slug);
+                const isMagicRow = index < magicItemKeys.length;
                 return (
-                  <ModelListRow
-                    key={modelKey}
-                    index={index}
-                    slug={model.slug}
-                    name={model.name}
-                    subProvider={model.subProvider}
-                    instanceId={model.instanceId}
-                    driverKind={model.driverKind}
-                    providerDisplayName={model.instanceDisplayName}
-                    providerAccentColor={model.instanceAccentColor}
-                    acpRegistryAgentId={model.acpRegistryAgentId}
-                    acpRegistryIconUrl={model.acpRegistryIconUrl}
-                    isFavorite={favoritesSet.has(providerModelKey(model.instanceId, model.slug))}
-                    isSelected={
-                      selectedModelKeys !== undefined
-                        ? selectedModelKeySet.has(modelKey)
-                        : modelKey === activeModelKey
-                    }
-                    favoriteStarOnHover={selectedInstanceId === "favorites" && !isSearching}
-                    showInstanceBadge={badgedInstanceIds.has(model.instanceId)}
-                    showNewBadge={model.badge === "new"}
-                    unavailable={model.isUnavailable === true}
-                    jumpLabel={modelJumpLabelByKey.get(modelKey) ?? null}
-                    disabledReason={disabledReason}
-                    onToggleFavorite={toggleFavorite}
-                  />
+                  <ModelPickerInfoContext key={modelKey} value={infoContext}>
+                    {magicItemKeys.length > 0 && index === 0 ? (
+                      <ModelPickerSectionHeading>
+                        <WandIcon aria-hidden="true" className="size-3.5" />
+                        <T>Magic Composer</T>
+                      </ModelPickerSectionHeading>
+                    ) : magicItemKeys.length > 0 && index === magicItemKeys.length ? (
+                      <ModelPickerSectionHeading>
+                        <T>Favorites</T>
+                      </ModelPickerSectionHeading>
+                    ) : null}
+                    <ModelListRow
+                      index={index}
+                      {...(isMagicRow
+                        ? { itemValue: modelKey, srDetail: gt`Recommended by Magic Composer` }
+                        : {})}
+                      slug={model.slug}
+                      name={model.name}
+                      subProvider={model.subProvider}
+                      instanceId={model.instanceId}
+                      driverKind={model.driverKind}
+                      providerDisplayName={model.instanceDisplayName}
+                      providerAccentColor={model.instanceAccentColor}
+                      acpRegistryAgentId={model.acpRegistryAgentId}
+                      acpRegistryIconUrl={model.acpRegistryIconUrl}
+                      isFavorite={favoritesSet.has(providerModelKey(model.instanceId, model.slug))}
+                      isSelected={
+                        selectedModelKeys !== undefined
+                          ? selectedModelKeySet.has(plainKey)
+                          : plainKey === activeModelKey
+                      }
+                      favoriteStarOnHover={selectedInstanceId === "favorites" && !isSearching}
+                      showInstanceBadge={badgedInstanceIds.has(model.instanceId)}
+                      showNewBadge={model.badge === "new"}
+                      unavailable={model.isUnavailable === true}
+                      jumpLabel={modelJumpLabelByKey.get(modelKey) ?? null}
+                      disabledReason={disabledReason}
+                      onToggleFavorite={toggleFavorite}
+                    />
+                  </ModelPickerInfoContext>
                 );
               }}
             />

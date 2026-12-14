@@ -1,16 +1,19 @@
-import type {
-  DecisionChoiceQuestion,
-  DecisionEngineDecideInput,
-  DecisionEngineDecideResult,
-  MagicComposerDestination,
-  MagicComposerRotationEntry,
-  MagicComposerRouteTask,
-  MagicComposerSegment,
-  ModelSelection,
-  ProjectId,
-  ProviderOptionDescriptor,
-  ServerProvider,
-  ThreadId,
+import {
+  MAGIC_COMPOSER_MODEL_RANKING_LIMIT,
+  type DecisionChoiceAnswer,
+  type DecisionChoiceQuestion,
+  type DecisionEngineDecideInput,
+  type DecisionEngineDecideResult,
+  type MagicComposerDestination,
+  type MagicComposerModelRecommendation,
+  type MagicComposerRotationEntry,
+  type MagicComposerRouteTask,
+  type MagicComposerSegment,
+  type ModelSelection,
+  type ProjectId,
+  type ProviderOptionDescriptor,
+  type ServerProvider,
+  type ThreadId,
 } from "@t3tools/contracts";
 
 const MAX_CHOICE_OPTIONS = 100;
@@ -292,7 +295,7 @@ export function readRouteAnswers(
     const execAnswer = decision.answers[`model_${index}`];
     const exec =
       execAnswer?.type === "choice"
-        ? ctx.execOptions[Number(execAnswer.choice.slice(1))]
+        ? execOptionFor(ctx.execOptions, execAnswer.choice)
         : ctx.execOptions.length === 1
           ? ctx.execOptions[0]
           : undefined;
@@ -304,6 +307,66 @@ export function readRouteAnswers(
     });
   }
   return { tasks: routed, confidence };
+}
+
+function execOptionFor(
+  execOptions: ReadonlyArray<ExecOption>,
+  choice: string,
+): ExecOption | undefined {
+  const match = /^m(\d+)$/.exec(choice);
+  return match === null ? undefined : execOptions[Number(match[1])];
+}
+
+const modelKey = (selection: ModelSelection) => `${selection.instanceId}\0${selection.model}`;
+
+/**
+ * Rotation models ranked by the first task's model answer. The engine's pick leads, since the
+ * plan applies it; the rest follow by the summed probability of their effort variants, each
+ * offered at the variant the engine rated highest.
+ */
+export function rankExecModels(
+  tasks: ReadonlyArray<MagicComposerSegment>,
+  execOptions: ReadonlyArray<ExecOption>,
+  decision: DecisionEngineDecideResult,
+): ReadonlyArray<MagicComposerModelRecommendation> {
+  const answer = tasks
+    .map((_, index) => decision.answers[`model_${index}`])
+    .find((candidate): candidate is DecisionChoiceAnswer => candidate?.type === "choice");
+  if (answer === undefined) {
+    const [only] = execOptions;
+    return execOptions.length === 1 && only !== undefined
+      ? [{ modelSelection: only.selection, probability: 1 }]
+      : [];
+  }
+  const models = new Map<string, { selection: ModelSelection; best: number; total: number }>();
+  execOptions.forEach((option, index) => {
+    const probability = answer.probabilities[`m${index}`];
+    if (probability === undefined || !Number.isFinite(probability) || probability <= 0) return;
+    const key = modelKey(option.selection);
+    const model = models.get(key);
+    if (model === undefined) {
+      models.set(key, { selection: option.selection, best: probability, total: probability });
+      return;
+    }
+    model.total += probability;
+    if (probability > model.best) {
+      model.best = probability;
+      model.selection = option.selection;
+    }
+  });
+  const ranked = [...models.values()]
+    .toSorted((a, b) => b.total - a.total)
+    .map((model) => ({ modelSelection: model.selection, probability: model.total }));
+  const chosen = execOptionFor(execOptions, answer.choice);
+  if (chosen === undefined) return ranked.slice(0, MAGIC_COMPOSER_MODEL_RANKING_LIMIT);
+  const chosenKey = modelKey(chosen.selection);
+  return [
+    {
+      modelSelection: chosen.selection,
+      probability: models.get(chosenKey)?.total ?? answer.confidence,
+    },
+    ...ranked.filter((entry) => modelKey(entry.modelSelection) !== chosenKey),
+  ].slice(0, MAGIC_COMPOSER_MODEL_RANKING_LIMIT);
 }
 
 export function previewOf(text: string | null | undefined): string {

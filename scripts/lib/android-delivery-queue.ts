@@ -12,7 +12,7 @@ import * as Schema from "effect/Schema";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import type { PersonalAndroidVariant } from "./android-candidate-proof.ts";
-import { withFileLock } from "./android-version-allocator.ts";
+import { renameReplacing, withFileLock } from "./android-version-allocator.ts";
 
 export class DeliveryQueueError extends Schema.TaggedError<DeliveryQueueError>()(
   "DeliveryQueueError",
@@ -242,6 +242,8 @@ const readQueueFile = Effect.fn("readQueueFile")(function* (queuePath: string) {
   return { version: 1 as const, items: [...parsed.items] };
 });
 
+let writeSerial = 0;
+
 const writeQueueFile = Effect.fn("writeQueueFile")(function* (
   queuePath: string,
   queue: DeliveryQueueFile,
@@ -249,11 +251,16 @@ const writeQueueFile = Effect.fn("writeQueueFile")(function* (
   const fs = yield* FileSystem.FileSystem;
   const encoded = yield* encodeJson(queue);
   const stamp = yield* Clock.currentTimeMillis;
-  const tempPath = `${queuePath}.${process.pid}.${stamp}.tmp`;
+  writeSerial += 1;
+  const tempPath = `${queuePath}.${process.pid}.${stamp}.${writeSerial}.tmp`;
   yield* fs.writeFileString(tempPath, `${encoded}\n`);
-  yield* fs
-    .rename(tempPath, queuePath)
-    .pipe(Effect.tapError(() => fs.remove(tempPath).pipe(Effect.ignore)));
+  yield* Effect.tryPromise({
+    try: () => renameReplacing(tempPath, queuePath, { removeSourceOnError: true }),
+    catch: (error) =>
+      new DeliveryQueueError({
+        message: `Failed to replace delivery queue ${queuePath}: ${error instanceof Error ? error.message : String(error)}`,
+      }),
+  });
 });
 
 let enqueueSerial = 0;
@@ -283,9 +290,9 @@ export function reconcileQueuedUpdate(
   return next;
 }
 
-export const enqueueDeliveryItem = Effect.fn("enqueueDeliveryItem")(function* (
+export const enqueueDeliveryItems = Effect.fn("enqueueDeliveryItems")(function* (
   stateDir: string,
-  item: Omit<DeliveryItem, "state" | "attempts" | "queuedAt">,
+  itemsToEnqueue: ReadonlyArray<Omit<DeliveryItem, "state" | "attempts" | "queuedAt">>,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -297,24 +304,42 @@ export const enqueueDeliveryItem = Effect.fn("enqueueDeliveryItem")(function* (
     lockPath,
     Effect.gen(function* () {
       const queue = yield* readQueueFile(queuePath);
-      const existing = queue.items.find((entry) => entry.jobId === item.jobId);
-      if (existing && existing.artifactSha256 === item.artifactSha256) {
-        return { enqueued: false, item: existing };
+      let items = [...queue.items];
+      let dirty = false;
+      const results: Array<{ readonly enqueued: boolean; readonly item: DeliveryItem }> = [];
+      for (const item of itemsToEnqueue) {
+        const existing = items.find((entry) => entry.jobId === item.jobId);
+        if (existing && existing.artifactSha256 === item.artifactSha256) {
+          results.push({ enqueued: false, item: existing });
+          continue;
+        }
+        const nowMs = yield* Clock.currentTimeMillis;
+        const now = DateTime.formatIso(yield* DateTime.now);
+        const nextItem: DeliveryItem = {
+          ...item,
+          state: "queued",
+          attempts: 0,
+          queuedAt: now,
+          enqueueId: nextEnqueueId(nowMs),
+        };
+        items = [...items.filter((entry) => entry.jobId !== item.jobId), nextItem];
+        dirty = true;
+        results.push({ enqueued: true, item: nextItem });
       }
-      const nowMs = yield* Clock.currentTimeMillis;
-      const now = DateTime.formatIso(yield* DateTime.now);
-      const nextItem: DeliveryItem = {
-        ...item,
-        state: "queued",
-        attempts: 0,
-        queuedAt: now,
-        enqueueId: nextEnqueueId(nowMs),
-      };
-      const items = [...queue.items.filter((entry) => entry.jobId !== item.jobId), nextItem];
-      yield* writeQueueFile(queuePath, { version: 1, items });
-      return { enqueued: true, item: nextItem };
+      if (dirty) {
+        yield* writeQueueFile(queuePath, { version: 1, items });
+      }
+      return results;
     }),
   );
+});
+
+export const enqueueDeliveryItem = Effect.fn("enqueueDeliveryItem")(function* (
+  stateDir: string,
+  item: Omit<DeliveryItem, "state" | "attempts" | "queuedAt">,
+) {
+  const [result] = yield* enqueueDeliveryItems(stateDir, [item]);
+  return result!;
 });
 
 function selectTargetDevice(
@@ -645,11 +670,16 @@ export const confirmDeliveryState = Effect.fn("confirmDeliveryState")(function* 
         };
         const encodedReceipts = yield* encodeJson(nextReceipts);
         const stamp = yield* Clock.currentTimeMillis;
-        const tempReceipts = `${receiptsPath}.${process.pid}.${stamp}.tmp`;
+        writeSerial += 1;
+        const tempReceipts = `${receiptsPath}.${process.pid}.${stamp}.${writeSerial}.tmp`;
         yield* fs.writeFileString(tempReceipts, `${encodedReceipts}\n`);
-        yield* fs
-          .rename(tempReceipts, receiptsPath)
-          .pipe(Effect.tapError(() => fs.remove(tempReceipts).pipe(Effect.ignore)));
+        yield* Effect.tryPromise({
+          try: () => renameReplacing(tempReceipts, receiptsPath, { removeSourceOnError: true }),
+          catch: (error) =>
+            new DeliveryQueueError({
+              message: `Failed to replace receipts ${receiptsPath}: ${error instanceof Error ? error.message : String(error)}`,
+            }),
+        });
 
         return { item: updated, receiptsPath };
       }),

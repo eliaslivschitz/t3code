@@ -16,11 +16,6 @@ export interface WorkspaceListHeaderProps {
     readonly customized: boolean;
     readonly items: ReadonlyArray<AppBarMenuItem>;
   };
-  /**
-   * Android split view: shows a Projects button where the filter sat, since the filter moved to
-   * the detail pane's header. Without it the header keeps the filter.
-   */
-  readonly onOpenProjects?: () => void;
   /** iOS: a settings button. Android reaches Settings from the workspace navigation. */
   readonly onOpenSettings?: () => void;
   /**

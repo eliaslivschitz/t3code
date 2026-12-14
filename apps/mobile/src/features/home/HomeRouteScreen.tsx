@@ -30,6 +30,7 @@ import {
   useAdaptiveWorkspaceLayout,
   useWorkspacePaneState,
 } from "../layout/AdaptiveWorkspaceLayout";
+import { useProjectsPaneBesideList } from "../layout/adaptive-workspace-context";
 import { HomeScreen } from "./HomeScreen";
 import { useHomeListOptions } from "./home-list-options";
 import {
@@ -60,6 +61,7 @@ export function HomeRouteScreen() {
   const m = useMessages();
   const nativePrimaryColumn = use(NativePrimaryColumnContext);
   const { layout, setPrimarySidebarSearchQuery, startNewTask } = useAdaptiveWorkspaceLayout();
+  const projectsBesideList = useProjectsPaneBesideList();
   const { primarySidebarSearchQuery } = useWorkspacePaneState();
   const selectDetail = useSelectWorkspaceDetail();
   const projects = useProjects();
@@ -190,7 +192,7 @@ export function HomeRouteScreen() {
     setSelection(effectiveSelection);
   }
 
-  const buildFilter = (onSelectThreads?: () => void) => ({
+  const filter = {
     customized: selectedEnvironmentId !== null || selectedProjectKey !== null,
     items: buildHomeListFilterMenuItems(
       {
@@ -199,25 +201,22 @@ export function HomeRouteScreen() {
         selectedEnvironmentId,
         selectedProjectKey,
         onEnvironmentChange: setSelectedEnvironmentId,
-        onOpenProjects: () => navigation.navigate("ProjectDirectory"),
+        ...(projectsBesideList
+          ? {}
+          : { onOpenProjects: () => navigation.navigate("ProjectDirectory") }),
         onProjectChange: setSelectedProjectKey,
-        ...(onSelectThreads ? { onSelectThreads } : {}),
+        ...(hasSelectableThreads && !effectiveSelection.active
+          ? { onSelectThreads: () => setSelection(enterThreadSelection()) }
+          : {}),
       },
       m,
     ),
-  });
-  const filter = buildFilter(
-    hasSelectableThreads && !effectiveSelection.active
-      ? () => setSelection(enterThreadSelection())
-      : undefined,
-  );
+  };
 
   if (layout.usesSplitView && !nativePrimaryColumn) {
     return (
       <WorkspaceListEmptyDetail
         hasConnections={catalogState.hasConnections}
-        // The list is not rendered beside the empty detail, so there is nothing to select.
-        {...(Platform.OS === "android" ? { filter: buildFilter() } : {})}
         onAddConnection={() => openSettings(navigation, "SettingsEnvironmentNew")}
         onStartNewTask={startNewTask}
       />

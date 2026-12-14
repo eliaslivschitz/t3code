@@ -58,6 +58,32 @@ const decodeSettings = Schema.decodeEffect(Schema.fromJsonString(settings));
 
 const decodeReceiptDetail = Schema.decodeEffect(Schema.fromJsonString(receiptDetail));
 const io = <A>(f: () => Promise<A>) => Effect.tryPromise({ try: f, catch: deliveryError });
+const writeFileAtomically = Effect.fn("AndroidReleaseDelivery.writeFileAtomically")(function* (
+  path: string,
+  body: string,
+) {
+  const tempPath = `${path}.${SecureRandom.uuidV4Unsafe()}.tmp`;
+  const cleanup = io(() => NodeFSP.unlink(tempPath)).pipe(Effect.ignore);
+  yield* Effect.gen(function* () {
+    yield* io(() => NodeFSP.writeFile(tempPath, body, { mode: 0o600 }));
+    for (let attempt = 0; ; attempt++) {
+      const retry = yield* io(async () => {
+        try {
+          await NodeFSP.rename(tempPath, path);
+          return false;
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          if ((code === "EPERM" || code === "EBUSY" || code === "EACCES") && attempt < 5) {
+            return true;
+          }
+          throw error;
+        }
+      });
+      if (!retry) return;
+      yield* Effect.sleep(`${25 * (attempt + 1)} millis`);
+    }
+  }).pipe(Effect.onError(() => cleanup));
+});
 const removeSnapshot = (path: string) =>
   io(() => NodeFSP.unlink(path)).pipe(
     Effect.catchCause((cause) => Effect.logWarning("Release snapshot cleanup failed", { cause })),
@@ -504,8 +530,7 @@ export const layerWithConfig = (config: typeof settings.Type) =>
         const ackPath = NodePath.join(dir, "acknowledged-alerts.json");
         const body = yield* encode([...acknowledgedFiles].sort());
         if ((yield* readText(ackPath).pipe(Effect.orElseSucceed(() => "[]"))) !== body) {
-          yield* io(() => NodeFSP.writeFile(ackPath + ".tmp", body, { mode: 0o600 }));
-          yield* io(() => NodeFSP.rename(ackPath + ".tmp", ackPath));
+          yield* writeFileAtomically(ackPath, body);
         }
       });
       const verify = Effect.fn("AndroidReleaseDelivery.verify")(function* (item: InboxItem) {
@@ -808,8 +833,7 @@ export const layerWithConfig = (config: typeof settings.Type) =>
             at: yield* Clock.currentTimeMillis,
             targets,
           });
-          yield* io(() => NodeFSP.writeFile(heartbeat + ".tmp", consumer, { mode: 0o600 }));
-          yield* io(() => NodeFSP.rename(heartbeat + ".tmp", heartbeat));
+          yield* writeFileAtomically(heartbeat, consumer);
           yield* alerts();
           const path = NodePath.join(config.releaseDir, "delivery-queue.json");
           const outstanding = yield* sql<{
@@ -889,22 +913,7 @@ export const layerWithConfig = (config: typeof settings.Type) =>
               let verificationIssue: { item: InboxItem; reason: string; since: number } | undefined;
               for (const item of rows) {
                 const prior = byDigest.get(item.artifactSha256);
-                if (prior?.state === "invalid-signer") {
-                  yield* alert(
-                    "server:android-release-alert:invalid:" +
-                      item.package +
-                      ":" +
-                      item.artifactSha256,
-                    config.ownerThread,
-                    invalidReleaseAlertText(
-                      item,
-                      prior.version ?? (yield* reportedVersion(item)),
-                      prior.reason ?? "Invalid APK",
-                      prior.version == null,
-                    ),
-                  );
-                  continue;
-                }
+                if (prior?.state === "invalid-signer") continue;
                 if (prior?.version != null) {
                   if (prior.item !== (yield* encode(item))) {
                     yield* alert(
@@ -940,17 +949,32 @@ export const layerWithConfig = (config: typeof settings.Type) =>
                     isDeliveryError(result.failure) && result.failure.invalid === true;
 
                   const state = invalid ? "invalid-signer" : "pending";
-                  yield* sql`INSERT INTO android_release_intent(digest,target,state,since,item,reason) VALUES(${item.artifactSha256},${variant},${state},${now},${yield* encode(item)},${reason}) ON CONFLICT(digest) DO UPDATE SET state=excluded.state,reason=excluded.reason`;
-                  if (invalid)
-                    yield* alert(
+                  const encodedItem = yield* encode(item);
+                  if (invalid) {
+                    const alertId =
                       "server:android-release-alert:invalid:" +
-                        item.package +
-                        ":" +
-                        item.artifactSha256,
-                      config.ownerThread,
-                      invalidReleaseAlertText(item, yield* reportedVersion(item), reason, true),
+                      item.package +
+                      ":" +
+                      item.artifactSha256;
+                    const alertText = invalidReleaseAlertText(
+                      item,
+                      yield* reportedVersion(item),
+                      reason,
+                      true,
                     );
-                  else verificationIssue = { item, reason, since: prior?.since ?? now };
+                    // Persist intent and pending alert payload atomically so unacked alerts still retry while settled invalid-signer digests are skipped without SQLite or disk reads.
+                    yield* sql.withTransaction(
+                      Effect.gen(function* () {
+                        yield* sql`INSERT INTO android_release_intent(digest,target,state,since,item,reason) VALUES(${item.artifactSha256},${variant},${state},${now},${encodedItem},${reason}) ON CONFLICT(digest) DO UPDATE SET state=excluded.state,reason=excluded.reason`;
+                        yield* sql`INSERT OR IGNORE INTO android_release_alert(id) VALUES(${alertId})`;
+                        yield* sql`INSERT OR IGNORE INTO android_release_alert_payload(id,target,body) SELECT ${alertId},${config.ownerThread},${alertText} WHERE NOT EXISTS(SELECT 1 FROM android_release_alert WHERE id=${alertId} AND acked=1)`;
+                      }),
+                    );
+                    yield* alert(alertId, config.ownerThread, alertText);
+                  } else {
+                    yield* sql`INSERT INTO android_release_intent(digest,target,state,since,item,reason) VALUES(${item.artifactSha256},${variant},${state},${now},${encodedItem},${reason}) ON CONFLICT(digest) DO UPDATE SET state=excluded.state,reason=excluded.reason`;
+                    verificationIssue = { item, reason, since: prior?.since ?? now };
+                  }
                   continue;
                 }
                 const version = result.success.version;
@@ -1116,8 +1140,7 @@ export const layerWithConfig = (config: typeof settings.Type) =>
             for (const row of observations) contents[row.target] = yield* decodeRecord(row.proof);
             const body = yield* encode(contents);
             if ((yield* readText(path).pipe(Effect.orElseSucceed(() => ""))) !== body) {
-              yield* io(() => NodeFSP.writeFile(path + ".tmp", body, { mode: 0o600 }));
-              yield* io(() => NodeFSP.rename(path + ".tmp", path));
+              yield* writeFileAtomically(path, body);
             }
           }
           if (allVariantsCompleted)

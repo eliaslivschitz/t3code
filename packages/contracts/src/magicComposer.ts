@@ -197,12 +197,24 @@ export const MagicComposerDraftFill = Schema.Struct({
 });
 export type MagicComposerDraftFill = typeof MagicComposerDraftFill.Type;
 
+export const MAGIC_COMPOSER_MODEL_RANKING_LIMIT = 3;
+
+export const MagicComposerModelRecommendation = Schema.Struct({
+  /** Model plus the effort that scored best for it. */
+  modelSelection: ModelSelection,
+  /** Share of the Decision Engine's probability mass on this model, 0..1. */
+  probability: Schema.Number,
+});
+export type MagicComposerModelRecommendation = typeof MagicComposerModelRecommendation.Type;
+
 export const MagicComposerAssessResult = Schema.Struct({
   outcome: Schema.Literals(["send", "propose"]),
   segments: Schema.Array(MagicComposerSegment),
   fill: Schema.optionalKey(MagicComposerDraftFill),
   /** The routing plan, one entry per task. Absent from servers before routing. */
   tasks: Schema.optionalKey(Schema.Array(MagicComposerRouteTask)),
+  /** Rotation models for this prompt, best first, at most `MAGIC_COMPOSER_MODEL_RANKING_LIMIT`. */
+  modelRanking: Schema.optionalKey(Schema.Array(MagicComposerModelRecommendation)),
   /** At or above `autoConfidence`: run behind an undo chip instead of asking first. */
   autoApply: Schema.optionalKey(Schema.Boolean),
   confidence: Schema.optionalKey(Schema.Number),

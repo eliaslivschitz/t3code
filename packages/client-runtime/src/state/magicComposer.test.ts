@@ -1,11 +1,13 @@
 import { assert, describe, it, vi } from "@effect/vitest";
 import {
+  DEFAULT_MAGIC_COMPOSER_SETTINGS,
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
   type MagicComposerAssessInput,
   type MagicComposerDraftFill,
+  type MagicComposerSettings,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
@@ -13,10 +15,84 @@ import { AsyncResult } from "effect/reactivity";
 import {
   applyMagicRoutePlan,
   createMagicLiveFillController,
+  isMagicAssessAnswer,
+  magicModelRecommendations,
+  magicRotationCacheKey,
   mergeDraftFillWithExplicitChoices,
 } from "./magicComposer.ts";
 
 describe("magicComposer client helpers", () => {
+  it("lists recommended models best first, falling back to the plan's pick on older servers", () => {
+    const pick = (model: string, effort?: string) => ({
+      instanceId: ProviderInstanceId.make("codex"),
+      model,
+      ...(effort !== undefined ? { options: [{ id: "effort", value: effort }] } : {}),
+    });
+    const base = { outcome: "send" as const, segments: [], latencyMs: 1 };
+    const ranked = magicModelRecommendations({
+      ...base,
+      modelRanking: [
+        { modelSelection: pick("b", "low"), probability: 0.2 },
+        { modelSelection: pick("a"), probability: 0.5 },
+        { modelSelection: pick("b", "high"), probability: 0.25 },
+        { modelSelection: pick("c"), probability: 0.15 },
+        { modelSelection: pick("d"), probability: 0.1 },
+      ],
+    });
+    assert.deepStrictEqual(
+      ranked.map((entry) => [entry.modelSelection.model, entry.probability]),
+      [
+        ["a", 0.5],
+        ["b", 0.25],
+        ["c", 0.15],
+      ],
+    );
+    assert.deepStrictEqual(
+      magicModelRecommendations({
+        ...base,
+        tasks: [
+          {
+            id: "1",
+            title: "t",
+            text: "t",
+            destination: { _tag: "new", projectId: ProjectId.make("p") },
+            modelSelection: pick("a"),
+            confidence: 0.8,
+          },
+        ],
+      }),
+      [{ modelSelection: pick("a"), probability: 0.8 }],
+    );
+    assert.deepStrictEqual(magicModelRecommendations(null), []);
+    assert.isFalse(isMagicAssessAnswer({ ...base, reason: "timeout_or_error" }));
+    assert.isTrue(isMagicAssessAnswer({ ...base, engine: "gemini", reason: "stays_here" }));
+  });
+
+  it("keys the assess cache on the rotation, efforts and model instructions", () => {
+    const entry = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5",
+      note: "Big refactors.",
+      effort: null,
+    };
+    const settings = (overrides: Partial<MagicComposerSettings> = {}) => ({
+      magicComposer: { ...DEFAULT_MAGIC_COMPOSER_SETTINGS, modelRotation: [entry], ...overrides },
+    });
+    const key = magicRotationCacheKey(settings());
+    assert.strictEqual(magicRotationCacheKey(settings()), key);
+    assert.strictEqual(magicRotationCacheKey(settings({ instructions: "Route bugs to T3." })), key);
+    assert.notStrictEqual(
+      magicRotationCacheKey(settings({ modelRotation: [{ ...entry, note: "Small fixes." }] })),
+      key,
+    );
+    assert.notStrictEqual(magicRotationCacheKey(settings({ allowedEfforts: ["high"] })), key);
+    assert.notStrictEqual(
+      magicRotationCacheKey(settings({ modelInstructions: "Prefer Codex." })),
+      key,
+    );
+    assert.strictEqual(magicRotationCacheKey(null), "");
+  });
+
   it("preserves explicit user selections when merging draft fill", () => {
     const fill = {
       projectId: ProjectId.make("proj-api"),

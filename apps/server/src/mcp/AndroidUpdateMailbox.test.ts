@@ -1274,6 +1274,124 @@ describe("AndroidUpdateMailbox", () => {
                   expect(
                     yield* sql`SELECT * FROM android_release_delay WHERE target='plus'`,
                   ).toHaveLength(0);
+
+                  // Invalid-signer items alert once (retried while unacked) and are not re-checked or re-alerted on subsequent drains.
+                  const fakeJava = NodePath.join(stateDir, "missing-java");
+                  const fakeJar = NodePath.join(stateDir, "missing-jar");
+                  NodeFS.writeFileSync(fakeJava, "");
+                  NodeFS.writeFileSync(fakeJar, "");
+                  const invalidItem = {
+                    ...staged,
+                    sourceSha: "f".repeat(40),
+                    artifactSha256: "e".repeat(64),
+                  };
+                  const invalidReportPath = NodePath.join(
+                    reports,
+                    `${invalidItem.sourceSha}-plus.json`,
+                  );
+                  NodeFS.writeFileSync(
+                    invalidReportPath,
+                    JSON.stringify({
+                      sourceSha: invalidItem.sourceSha,
+                      variant: "plus",
+                      package: invalidItem.package,
+                      action: "apk",
+                      artifactSha256: "0".repeat(64),
+                      artifactPath: invalidItem.artifactPath,
+                      runtimeVersion: invalidItem.runtimeVersion,
+                      updateCertificate: invalidItem.updateCertificate,
+                      versionCode: 77,
+                    }),
+                  );
+                  yield* sql`DELETE FROM android_release_alert_payload`;
+                  NodeFS.writeFileSync(
+                    queueFile,
+                    JSON.stringify({ version: 1, items: [invalidItem] }),
+                  );
+                  const invalidAlertId = `server:android-release-alert:invalid:${invalidItem.package}:${invalidItem.artifactSha256}`;
+                  acceptAlert = false;
+                  yield* worker.drain();
+                  expect(
+                    (yield* sql<{
+                      state: string;
+                    }>`SELECT state FROM android_release_intent WHERE digest=${invalidItem.artifactSha256}`)[0]
+                      ?.state,
+                  ).toBe("invalid-signer");
+                  expect(
+                    yield* sql`SELECT id FROM android_release_alert_payload WHERE id=${invalidAlertId}`,
+                  ).toHaveLength(1);
+                  const sentBeforeInvalidAck = sentIds.length;
+                  acceptAlert = true;
+                  yield* worker.drain();
+                  expect(sentIds).toHaveLength(sentBeforeInvalidAck + 1);
+                  expect(
+                    (yield* sql<{
+                      acked: number;
+                    }>`SELECT acked FROM android_release_alert WHERE id=${invalidAlertId}`)[0]
+                      ?.acked,
+                  ).toBe(1);
+                  expect(
+                    yield* sql`SELECT id FROM android_release_alert_payload WHERE id=${invalidAlertId}`,
+                  ).toHaveLength(0);
+                  // Remove the alert row and report file to prove subsequent drains skip already-recorded invalid-signer digests without touching SQLite or disk.
+                  yield* sql`DELETE FROM android_release_alert WHERE id=${invalidAlertId}`;
+                  NodeFS.unlinkSync(invalidReportPath);
+                  yield* worker.drain();
+                  expect(sentIds).toHaveLength(sentBeforeInvalidAck + 1);
+                  expect(
+                    yield* sql`SELECT id FROM android_release_alert WHERE id=${invalidAlertId}`,
+                  ).toHaveLength(0);
+
+                  // Atomic writes use unique temp paths rather than colliding on static .tmp filenames.
+                  const deliveryStateDir = NodePath.join(serverState, "android-release-delivery");
+                  const staticSentinels = [
+                    [NodePath.join(deliveryStateDir, "alert-consumer.json.tmp"), "sentinel-hb"],
+                    [
+                      NodePath.join(deliveryStateDir, "acknowledged-alerts.json.tmp"),
+                      "sentinel-ack",
+                    ],
+                    [NodePath.join(deliveryStateDir, "observations.json.tmp"), "sentinel-obs"],
+                  ] as const;
+                  for (const [sentinelPath, sentinelValue] of staticSentinels) {
+                    NodeFS.writeFileSync(sentinelPath, sentinelValue);
+                  }
+                  const uniqueTmpEnvelope = "bbbbbbbbbbbb-1-terminal-deadbeef.json";
+                  NodeFS.writeFileSync(
+                    NodePath.join(alertsDir, uniqueTmpEnvelope),
+                    JSON.stringify({
+                      id: `server:android-release-alert:build:${uniqueTmpEnvelope}`,
+                      target: "intake",
+                      text: "Unique temp check",
+                    }),
+                  );
+                  NodeFS.unlinkSync(NodePath.join(deliveryStateDir, "observations.json"));
+                  yield* worker.drain();
+                  expect(
+                    JSON.parse(
+                      NodeFS.readFileSync(
+                        NodePath.join(deliveryStateDir, "acknowledged-alerts.json"),
+                        "utf8",
+                      ),
+                    ),
+                  ).toContain(uniqueTmpEnvelope);
+                  expect(
+                    JSON.parse(
+                      NodeFS.readFileSync(
+                        NodePath.join(deliveryStateDir, "observations.json"),
+                        "utf8",
+                      ),
+                    ).plus,
+                  ).toMatchObject({ artifactSha256: apk.job.sha256, versionCode: 64 });
+                  for (const [sentinelPath, sentinelValue] of staticSentinels) {
+                    expect(NodeFS.readFileSync(sentinelPath, "utf8")).toBe(sentinelValue);
+                    NodeFS.unlinkSync(sentinelPath);
+                  }
+                  expect(
+                    NodeFS.readdirSync(deliveryStateDir).filter((name) => name.endsWith(".tmp")),
+                  ).toEqual([]);
+                  NodeFS.unlinkSync(NodePath.join(alertsDir, uniqueTmpEnvelope));
+                  NodeFS.unlinkSync(fakeJava);
+                  NodeFS.unlinkSync(fakeJar);
                 }).pipe(Effect.provide(workerLayer));
                 const f1 = NodePath.join(stateDir, "v1.apk");
                 const f2 = NodePath.join(stateDir, "v2.apk");

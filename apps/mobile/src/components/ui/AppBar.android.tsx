@@ -147,7 +147,6 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
               }
             : undefined
         }
-        projects={props.projects}
       />
     );
   }

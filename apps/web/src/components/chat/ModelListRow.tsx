@@ -8,12 +8,15 @@ import { Button } from "../ui/button";
 import { Badge } from "../ui/badge";
 import { Kbd } from "../ui/kbd";
 import { cn } from "~/lib/utils";
+import { ModelInfoButton } from "./ModelInfoPopover";
 import { modelPickerModelKey } from "./modelPickerKeys";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export const ModelListRow = memo(function ModelListRow(props: {
   index: number;
+  /** The row's list value when one model has two rows, as in the Magic Composer section. */
+  itemValue?: string;
   slug: string;
   name: string;
   subProvider?: string | undefined;
@@ -32,6 +35,8 @@ export const ModelListRow = memo(function ModelListRow(props: {
   showNewBadge?: boolean;
   unavailable?: boolean;
   jumpLabel?: string | null;
+  /** Read after the name, for a section heading screen readers skip. */
+  srDetail?: string;
   disabledReason?: string | null;
   onToggleFavorite: (instanceId: ProviderInstanceId, slug: string) => void;
 }) {
@@ -47,7 +52,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
       hideIndicator
       selectedFill={false}
       index={props.index}
-      value={modelPickerModelKey(props.instanceId, props.slug)}
+      value={props.itemValue ?? modelPickerModelKey(props.instanceId, props.slug)}
       disabled={Boolean(props.disabledReason)}
       className={cn(
         "group relative w-full !min-w-0 max-w-full cursor-pointer",
@@ -79,7 +84,10 @@ export const ModelListRow = memo(function ModelListRow(props: {
         >
           {getDisplayModelName(model)}
           {/* The logo is decorative, so name the provider for screen readers. */}
-          <span className="sr-only">, {props.providerDisplayName}</span>
+          <span className="sr-only">
+            , {props.providerDisplayName}
+            {props.srDetail ? `, ${props.srDetail}` : null}
+          </span>
         </div>
         {props.isSelected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
         {props.subProvider ? (
@@ -103,6 +111,11 @@ export const ModelListRow = memo(function ModelListRow(props: {
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5">
+        <ModelInfoButton
+          instanceId={props.instanceId}
+          slug={props.slug}
+          modelName={getDisplayModelName(model)}
+        />
         <SharedTooltipTrigger
           render={
             <Button

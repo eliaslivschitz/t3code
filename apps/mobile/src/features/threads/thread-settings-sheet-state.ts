@@ -1,5 +1,9 @@
 import type { ModelOption, ProviderGroup } from "../../lib/modelOptions";
-import type { ModelSelection, ProviderInstanceId } from "@t3tools/contracts";
+import type {
+  MagicComposerModelRecommendation,
+  ModelSelection,
+  ProviderInstanceId,
+} from "@t3tools/contracts";
 
 export function modelFavoriteKey(provider: ProviderInstanceId, model: string): string {
   return `${provider}:${model}`;
@@ -52,6 +56,29 @@ export function favoriteCatalogModels(
         ),
     ),
   );
+}
+
+/** Magic Composer's ranked models as picker rows, best first, skipping models the picker does not offer. */
+export function magicRankedModels(
+  recommendations: ReadonlyArray<MagicComposerModelRecommendation>,
+  providerGroups: ReadonlyArray<ProviderGroup>,
+): ReadonlyArray<ModelOption> {
+  if (recommendations.length === 0) {
+    return [];
+  }
+  const ranked = new Map<string, ModelOption>();
+  for (const { modelSelection } of recommendations) {
+    const option = providerGroups
+      .find((group) => group.providerKey === modelSelection.instanceId)
+      ?.models.find(
+        (model) =>
+          model.slug === modelSelection.model || model.selection.model === modelSelection.model,
+      );
+    if (option && !option.isHidden && !option.isUnavailable && !ranked.has(option.key)) {
+      ranked.set(option.key, option);
+    }
+  }
+  return [...ranked.values()];
 }
 
 export function visibleCatalogModels(input: {
