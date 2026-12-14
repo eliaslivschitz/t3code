@@ -1,6 +1,6 @@
 import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import type { CameraTakeEdit } from "@t3tools/contracts";
-import type { LocalCameraTake } from "@t3tools/client-runtime/state/camera-takes";
+import { isUnkeptClip, type LocalCameraTake } from "@t3tools/client-runtime/state/camera-takes";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { Image } from "expo-image";
 import { useVideoPlayer, VideoView } from "expo-video";
@@ -157,7 +157,7 @@ export function CameraTakesScreen() {
   const tileWidth = (window.width - 24 - GAP * (columns - 1)) / columns;
   const items = gridItems(takes, columns);
   const waiting = takes.filter(
-    (take) => take.upload.state !== "verified" && take.state !== "recording",
+    (take) => take.upload.state !== "verified" && take.state !== "recording" && !isUnkeptClip(take),
   ).length;
   const failures = lastSync?.filter((outcome) => outcome.status !== "verified") ?? [];
   const viewed = takes.find((take) => take.takeId === viewing);
@@ -530,7 +530,7 @@ function TakeViewer(props: {
               style={{ width: stage.width, height: stage.height }}
               className="items-center justify-center"
             >
-              {item.takeId === take.takeId && item.uri ? (
+              {item.takeId === take.takeId && item.uri && !item.videoRemoved ? (
                 <TakePlayer uri={item.uri} width={stage.width} height={stage.height} />
               ) : (
                 <PosterFrame take={item} />
@@ -611,7 +611,7 @@ function TakeViewer(props: {
               <AppText className="font-semibold text-black">{gt`Share`}</AppText>
             </Pressable>
           ) : null}
-          {take.upload.state !== "verified" && take.state !== "recording" ? (
+          {take.upload.state !== "verified" && take.state !== "recording" && !isUnkeptClip(take) ? (
             <Pressable
               accessibilityRole="button"
               onPress={props.onSend}
@@ -734,10 +734,17 @@ function uploadStatus(take: LocalCameraTake, progress: number | undefined, gt: G
       icon: "exclamationmark.triangle",
     };
   const recovered = take.state === "recovered" ? gt`Recovered after an interruption. ` : "";
+  if (isUnkeptClip(take))
+    return {
+      text: `${recovered}${gt`A clip not kept yet. Keep or retake it in the camera.`}`,
+      short: null,
+      color: CAMERA_COLORS.warn,
+      icon: "iphone",
+    };
   switch (take.upload.state) {
     case "verified":
       return {
-        text: `${recovered}${gt`On the computer, checksum verified`}`,
+        text: `${recovered}${take.videoRemoved ? gt`On the computer, removed from the phone` : gt`On the computer, checksum verified`}`,
         short: null,
         color: CAMERA_COLORS.ok,
         icon: "checkmark",

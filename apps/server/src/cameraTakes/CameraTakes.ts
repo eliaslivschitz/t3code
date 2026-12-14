@@ -1,12 +1,16 @@
 // oxlint-disable effecttsgo/node-builtin-import -- the streaming SHA-256 of a finished take is a crypto boundary missing from Effect's API.
 import * as NodeCrypto from "node:crypto";
+import { FileStore } from "@tus/file-store";
+import { Server as TusServer } from "@tus/server";
 import {
+  CAMERA_TAKE_TUS_ROUTE_PREFIX,
   CAMERA_TAKE_UPLOAD_MAX_CHUNK_BYTES,
   CAMERA_TAKE_UPLOAD_ROUTE_PREFIX,
   CAMERA_TAKE_UPLOAD_URL_TTL_MS,
   CameraTakeCapture,
   CameraTakeEdit,
   CameraTakeEditError,
+  CameraTakeGroupFields,
   CameraTakeId,
   CameraTakeRecord,
   CameraTakeStorageError,
@@ -40,6 +44,36 @@ const isCameraTakeEditError = Schema.is(CameraTakeEditError);
 const isBusy = (cause: unknown) =>
   cause instanceof PlatformError.PlatformError && cause.reason._tag === "Busy";
 
+// Windows antivirus and indexing hold a just-closed file, so a reopen can fail with EBUSY for a
+// moment. The open fails before any byte is written.
+const retryWhileBusy = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(
+    Effect.retry({ times: 6, while: isBusy, schedule: Schedule.exponential("50 millis") }),
+  );
+
+const TUS_RESUMABLE = "1.0.0";
+
+class CameraTakeUploadTransferError extends Schema.TaggedError<CameraTakeUploadTransferError>()(
+  "CameraTakeUploadTransferError",
+  { cause: Schema.Defect() },
+) {}
+
+type WriteAt = (id: string, offset: number, body: AsyncIterable<Uint8Array>) => Promise<number>;
+
+/** tus opens the take again for every PATCH; this store routes that open through the retry. */
+class IncomingFileStore extends FileStore {
+  readonly writeAt: WriteAt;
+
+  constructor(directory: string, writeAt: WriteAt) {
+    super({ directory });
+    this.writeAt = writeAt;
+  }
+
+  override write(body: AsyncIterable<Uint8Array>, id: string, offset: number) {
+    return this.writeAt(id, offset, body);
+  }
+}
+
 const MEDIA_ROOT_ENV = "T3_CAMERA_MEDIA_DIR";
 const JOURNAL_FILE = "journal.jsonl";
 const INCOMING_DIR = ".incoming";
@@ -55,6 +89,7 @@ const CameraTakeUploadClaims = Schema.Struct({
   sha256: Schema.String,
   capturedAt: Schema.Number,
   capture: CameraTakeCapture,
+  ...CameraTakeGroupFields,
   expiresAt: Schema.Number,
 });
 export type CameraTakeUploadClaims = typeof CameraTakeUploadClaims.Type;
@@ -121,6 +156,8 @@ export class CameraTakes extends Context.Service<
       offset: number,
       body: Stream.Stream<Uint8Array, E>,
     ) => Effect.Effect<CameraTakeAppendResult>;
+    /** A tus 1.0 request to `CAMERA_TAKE_TUS_ROUTE_PREFIX/<token>`; the token names the take. */
+    readonly handleTusRequest: (request: Request) => Effect.Effect<Response>;
     readonly readEdit: (takeId: TakeId) => Effect.Effect<CameraTakeEdit, CameraTakeStorageError>;
     readonly editedFile: (
       takeId: TakeId,
@@ -144,6 +181,8 @@ const make = Effect.gen(function* () {
   const lock = yield* Semaphore.make(1);
 
   const partPath = (takeId: string) => path.join(incomingDir, `${takeId}.part`);
+  // @tus/file-store keeps the bytes at `<id>` and the upload info at `<id>.json`.
+  const tusPath = (takeId: string) => path.join(incomingDir, takeId);
 
   const readJournal = Effect.gen(function* () {
     const records: CameraTakeRecord[] = [];
@@ -160,7 +199,12 @@ const make = Effect.gen(function* () {
   const currentState = Effect.fnUntraced(function* (claims: CameraTakeUploadClaims) {
     const done = (yield* readJournal).find((record) => record.takeId === claims.takeId);
     if (done) {
-      return { receivedBytes: done.sizeBytes, complete: true, path: done.path };
+      return {
+        receivedBytes: done.sizeBytes,
+        complete: true,
+        path: done.path,
+        sha256: done.sha256,
+      };
     }
     const part = partPath(claims.takeId);
     const receivedBytes = (yield* fileSystem.exists(part))
@@ -191,8 +235,7 @@ const make = Effect.gen(function* () {
     return path.join(directory, `${stem}-${yield* Clock.currentTimeMillis}${extension}`);
   });
 
-  const publish = Effect.fnUntraced(function* (claims: CameraTakeUploadClaims) {
-    const part = partPath(claims.takeId);
+  const publish = Effect.fnUntraced(function* (claims: CameraTakeUploadClaims, part: string) {
     const digest = yield* sha256Of(part);
     if (digest !== claims.sha256) {
       yield* fileSystem.remove(part, { force: true });
@@ -229,13 +272,21 @@ const make = Effect.gen(function* () {
       capturedAt: claims.capturedAt,
       receivedAt: yield* Clock.currentTimeMillis,
       capture: claims.capture,
+      groupId: claims.groupId,
+      clipIndex: claims.clipIndex,
+      clipCount: claims.clipCount,
     };
     const line = encodeRecordJson(record);
     yield* fileSystem.writeFileString(`${finalPath}.t3take.json`, `${line}\n`);
     yield* fileSystem.writeFileString(journalPath, `${line}\n`, { flag: "a" });
     return {
       ok: true,
-      state: { receivedBytes: claims.sizeBytes, complete: true, path: finalPath },
+      state: {
+        receivedBytes: claims.sizeBytes,
+        complete: true,
+        path: finalPath,
+        sha256: claims.sha256,
+      },
     } satisfies CameraTakeAppendResult;
   });
 
@@ -255,6 +306,9 @@ const make = Effect.gen(function* () {
       sha256: input.sha256,
       capturedAt: input.capturedAt,
       capture: input.capture,
+      groupId: input.groupId,
+      clipIndex: input.clipIndex,
+      clipCount: input.clipCount,
       expiresAt,
     };
     const encodedPayload = base64UrlEncode(encodeClaimsJson(claims));
@@ -343,14 +397,9 @@ const make = Effect.gen(function* () {
             whole.set(chunk, at);
             at += chunk.byteLength;
           }
-          // One open per chunk: Windows antivirus and indexing hold a just-closed file, so a
-          // reopen can fail with EBUSY for a moment. The open fails before any byte is written.
-          yield* fileSystem.writeFile(partPath(claims.takeId), whole, { flag: "a" }).pipe(
-            Effect.retry({
-              times: 6,
-              while: isBusy,
-              schedule: Schedule.exponential("50 millis"),
-            }),
+          // One open per chunk, so a busy file is retried once instead of between small writes.
+          yield* retryWhileBusy(
+            fileSystem.writeFile(partPath(claims.takeId), whole, { flag: "a" }),
           );
           const receivedBytes = offset + received;
           if (receivedBytes < claims.sizeBytes) {
@@ -359,7 +408,7 @@ const make = Effect.gen(function* () {
               state: { receivedBytes, complete: false },
             } satisfies CameraTakeAppendResult;
           }
-          return yield* publish(claims);
+          return yield* publish(claims, partPath(claims.takeId));
         }),
       )
       .pipe(
@@ -379,6 +428,142 @@ const make = Effect.gen(function* () {
         ),
       );
   });
+
+  const run = Effect.runPromiseWith(yield* Effect.context<never>());
+
+  const writeIncoming = Effect.fnUntraced(
+    function* (takeId: string, offset: number, body: AsyncIterable<Uint8Array>) {
+      const file = yield* retryWhileBusy(fileSystem.open(tusPath(takeId), { flag: "r+" }));
+      yield* file.seek(BigInt(offset), "start");
+      let written = 0;
+      yield* Stream.runForEach(
+        Stream.fromAsyncIterable(body, (cause) => new CameraTakeUploadTransferError({ cause })),
+        (chunk) => {
+          written += chunk.byteLength;
+          return file.writeAll(chunk);
+        },
+      );
+      return offset + written;
+    },
+    Effect.scoped,
+    Effect.tapError((cause) =>
+      cause instanceof PlatformError.PlatformError
+        ? Effect.logError("Failed to store a camera take upload.", { cause })
+        : Effect.void,
+    ),
+  );
+
+  // tus reads the upload id from here, so only a verified token can name a take.
+  const verifiedTakeIds = new WeakMap<Request, string>();
+  let tusServer: TusServer | undefined;
+  const tusServerReady = Effect.gen(function* () {
+    // FileStore creates its directory in a callback that throws, which would crash the server.
+    yield* fileSystem.makeDirectory(incomingDir, { recursive: true });
+    tusServer ??= new TusServer({
+      path: CAMERA_TAKE_TUS_ROUTE_PREFIX,
+      datastore: new IncomingFileStore(incomingDir, (takeId, offset, body) =>
+        run(writeIncoming(takeId, offset, body)),
+      ),
+      namingFunction: (request) =>
+        verifiedTakeIds.get(request) ?? Promise.reject(new Error("Unverified camera take upload.")),
+      getFileIdFromRequest: (request) => verifiedTakeIds.get(request),
+      // The token is the upload URL, so the upload lives at the URL that created it.
+      generateUrl: (request) => new URL(request.url).pathname,
+    });
+    return tusServer;
+  });
+
+  /** Publishes a take whose bytes all arrived, including after a crash or a lost final reply. */
+  const settleTusUpload = Effect.fnUntraced(function* (claims: CameraTakeUploadClaims) {
+    const state = yield* currentState(claims);
+    if (state.complete) return { ok: true, state } satisfies CameraTakeAppendResult;
+    const file = tusPath(claims.takeId);
+    if (!(yield* fileSystem.exists(file))) return undefined;
+    if (Number((yield* fileSystem.stat(file)).size) !== claims.sizeBytes) return undefined;
+    const result = yield* publish(claims, file);
+    yield* fileSystem.remove(`${file}.json`, { force: true });
+    return result;
+  }, lock.withPermits(1));
+
+  const settledTusResponse = (request: Request, result: CameraTakeAppendResult) => {
+    const headers: Record<string, string> = {
+      "tus-resumable": TUS_RESUMABLE,
+      "cache-control": "no-store",
+    };
+    if (!result.ok) {
+      return request.method === "HEAD"
+        ? new Response(null, { status: result.status, headers })
+        : Response.json(
+            { error: result.detail, ...result.state },
+            { status: result.status, headers },
+          );
+    }
+    headers["upload-offset"] = String(result.state.receivedBytes);
+    headers["upload-length"] = String(result.state.receivedBytes);
+    if (request.method === "HEAD") return new Response(null, { status: 200, headers });
+    if (request.method === "POST") headers.location = new URL(request.url).pathname;
+    return Response.json(result.state, { status: request.method === "POST" ? 201 : 200, headers });
+  };
+
+  const handleTusRequest = Effect.fn("CameraTakes.handleTusRequest")(
+    function* (request: Request) {
+      const { pathname } = new URL(request.url);
+      const claims = yield* validateToken(
+        pathname.startsWith(`${CAMERA_TAKE_TUS_ROUTE_PREFIX}/`)
+          ? pathname.slice(CAMERA_TAKE_TUS_ROUTE_PREFIX.length + 1)
+          : "",
+      );
+      if (!claims) {
+        return new Response("Not Found\n", {
+          status: 404,
+          headers: { "cache-control": "no-store" },
+        });
+      }
+      const { method } = request;
+      const writes = method === "POST" || method === "PATCH";
+      // A finished take answers complete to every client retry, without touching tus.
+      if (writes || method === "HEAD") {
+        const settled = yield* settleTusUpload(claims);
+        if (settled) return settledTusResponse(request, settled);
+      }
+      if (method === "POST" && request.headers.get("upload-length") !== String(claims.sizeBytes)) {
+        return new Response("Upload-Length must equal the take size.\n", {
+          status: 400,
+          headers: { "tus-resumable": TUS_RESUMABLE, "cache-control": "no-store" },
+        });
+      }
+      const server = yield* tusServerReady;
+      verifiedTakeIds.set(request, claims.takeId);
+      const response = yield* Effect.tryPromise({
+        try: () => server.handleWeb(request),
+        catch: (cause) => new CameraTakeUploadTransferError({ cause }),
+      });
+      if (
+        writes &&
+        response.ok &&
+        response.headers.get("upload-offset") === String(claims.sizeBytes)
+      ) {
+        const settled = yield* settleTusUpload(claims);
+        if (settled) return settledTusResponse(request, settled);
+      }
+      return response;
+    },
+    Effect.catch((cause) =>
+      Effect.logError("Failed to handle a camera take upload.", { cause }).pipe(
+        Effect.as(
+          new Response(
+            isBusy(cause)
+              ? "Another program on the computer is holding the file. Send again in a moment.\n"
+              : "The computer could not save the video.\n",
+            {
+              status: 500,
+              headers: { "tus-resumable": TUS_RESUMABLE, "cache-control": "no-store" },
+            },
+          ),
+        ),
+      ),
+    ),
+  );
 
   const loggedStorageError = <A, E>(effect: Effect.Effect<A, E>) =>
     effect.pipe(
@@ -484,6 +669,7 @@ const make = Effect.gen(function* () {
     validateToken,
     status,
     appendChunk,
+    handleTusRequest,
     readEdit,
     editedFile,
   });

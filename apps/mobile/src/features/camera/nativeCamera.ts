@@ -97,7 +97,10 @@ export interface UploadState {
   readonly receivedBytes: number;
   readonly complete: boolean;
   readonly path?: string;
+  readonly sha256?: string;
   readonly error?: string;
+  /** The computer no longer knows the token, or hashed different bytes: mint a new one. */
+  readonly remint?: boolean;
 }
 
 interface T3CameraModule {
@@ -111,19 +114,32 @@ interface T3CameraModule {
   setControls(update: CameraControlUpdate): void;
   resetFocus(): void;
   setAudioInput(uid: string): void;
+  /** A `groupId` records a clip of that take group at `clipIndex`; null records a single take. */
   startRecording(
     projectId: string,
     projectTitle: string,
     takeId: string,
     hevc: boolean,
+    groupId: string | null,
+    clipIndex: number | null,
   ): Promise<LocalCameraTake>;
   stopRecording(): Promise<LocalCameraTake | null>;
   listTakes(): Promise<LocalCameraTake[]>;
   deleteTake(takeId: string): Promise<void>;
+  /** Commits a group's clips in this order; only then do they upload. */
+  keepGroup(groupId: string, clipIds: ReadonlyArray<string>): Promise<void>;
   /** A cached poster frame as a file URI; null while the take is still recording. */
   takeThumbnail(takeId: string): Promise<string | null>;
   hashTake(takeId: string): Promise<string>;
-  uploadTake(takeId: string, url: string, offset: number): Promise<UploadState>;
+  /** tus to `tusUrl`; a computer from before tus gets the chunked PUT at `putUrl`. */
+  uploadTake(
+    takeId: string,
+    tusUrl: string,
+    putUrl: string,
+    sizeBytes: number,
+  ): Promise<UploadState>;
+  /** Deletes the video but keeps the card, only when the computer's proof matches; true once gone. */
+  removeTakeVideo(takeId: string): Promise<boolean>;
   /** Opens Android's share sheet for an edited take already in Download/T3 Camera. */
   shareEditedTake(phonePath: string): void;
   /** Asks the launcher to pin a home screen icon that opens `url` (this app's `camera` link). */

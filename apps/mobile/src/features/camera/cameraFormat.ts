@@ -78,6 +78,11 @@ export function newTakeId(): string {
   return `take-${Date.now().toString(36)}-${random}`;
 }
 
+export function newGroupId(): string {
+  const random = Math.random().toString(36).slice(2, 10);
+  return `group-${Date.now().toString(36)}-${random}`;
+}
+
 /** Resolutions the lens records, sharpest first, each with the frame rates it offers. */
 export function formatOptions(
   lens: CameraLens,

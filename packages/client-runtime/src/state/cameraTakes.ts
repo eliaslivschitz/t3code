@@ -49,21 +49,109 @@ export interface LocalCameraTake {
     readonly receivedBytes: number;
     readonly path?: string;
     readonly error?: string;
+    /** The computer's final reply, as it sent it; `sha256` is absent from older computers. */
+    readonly proof?: {
+      readonly complete: boolean;
+      readonly receivedBytes: number;
+      readonly sha256?: string;
+    };
+  };
+  /** The video left the phone after the computer proved it holds the same bytes; the card stays. */
+  readonly videoRemoved?: boolean;
+  /**
+   * Set on a clip of a take group. Until the group is kept, `index` is the shooting order;
+   * once kept, `index` and `count` are the clip's place in the kept sequence.
+   */
+  readonly group?: {
+    readonly id: string;
+    readonly index: number;
+    readonly kept?: boolean;
+    readonly count?: number;
   };
 }
 
-/** Finished takes that still need to reach the computer, oldest first so the journal fills in order. */
+export interface CameraTakeGroup {
+  readonly groupId: string;
+  readonly clips: ReadonlyArray<LocalCameraTake>;
+}
+
+const isFinished = (take: LocalCameraTake) => take.state === "ready" || take.state === "recovered";
+
+/** A clip whose group has not been kept yet; it stays on the phone until Keep or Retake. */
+export const isUnkeptClip = (take: LocalCameraTake) =>
+  take.group !== undefined && take.group.kept !== true;
+
+/** A group's finished clips in shooting order; the last one is what undo removes. */
+function groupClips(
+  takes: ReadonlyArray<LocalCameraTake>,
+  groupId: string,
+): ReadonlyArray<LocalCameraTake> {
+  return takes
+    .filter((take) => take.group?.id === groupId && isFinished(take))
+    .sort(
+      (left, right) => left.group!.index - right.group!.index || left.capturedAt - right.capturedAt,
+    );
+}
+
+/** The group being shot or waiting for Keep or Retake: the one with the newest unkept clip. */
+export function openTakeGroup(takes: ReadonlyArray<LocalCameraTake>): CameraTakeGroup | null {
+  let newest: LocalCameraTake | undefined;
+  for (const take of takes) {
+    if (!isUnkeptClip(take) || !isFinished(take)) continue;
+    if (!newest || take.capturedAt > newest.capturedAt) newest = take;
+  }
+  if (!newest?.group) return null;
+  return { groupId: newest.group.id, clips: groupClips(takes, newest.group.id) };
+}
+
+/** The index the next clip records under, past every clip already in the group. */
+export function nextClipIndex(clips: ReadonlyArray<LocalCameraTake>): number {
+  return clips.reduce((next, clip) => Math.max(next, (clip.group?.index ?? -1) + 1), 0);
+}
+
+/**
+ * Finished takes that still need to reach the computer, oldest first so the journal fills in order.
+ * Clips wait until their group is kept: a retake must never have left the phone.
+ */
 export function takesAwaitingUpload(
   takes: ReadonlyArray<LocalCameraTake>,
 ): ReadonlyArray<LocalCameraTake> {
   return takes
     .filter(
       (take) =>
-        (take.state === "ready" || take.state === "recovered") &&
+        isFinished(take) &&
         take.sizeBytes > 0 &&
-        take.upload.state !== "verified",
+        take.upload.state !== "verified" &&
+        !isUnkeptClip(take),
     )
     .sort((left, right) => left.capturedAt - right.capturedAt);
+}
+
+/** The computer's final reply names the phone's own SHA-256 and size: it holds these exact bytes. */
+function computerHoldsExactCopy(take: LocalCameraTake): boolean {
+  const proof = take.upload.proof;
+  return (
+    proof?.complete === true &&
+    take.sha256 !== undefined &&
+    /^[0-9a-f]{64}$/u.test(take.sha256) &&
+    proof.sha256 === take.sha256 &&
+    take.sizeBytes > 0 &&
+    proof.receivedBytes === take.sizeBytes
+  );
+}
+
+/**
+ * Takes whose video the phone deletes after upload, keeping the card and poster. Only an exact
+ * copy on the computer frees a video, and never a clip of a group that was not kept.
+ */
+export function videosToRemoveFromPhone(
+  takes: ReadonlyArray<LocalCameraTake>,
+  deleteAfterUpload: boolean,
+): ReadonlyArray<LocalCameraTake> {
+  if (!deleteAfterUpload) return [];
+  return takes.filter(
+    (take) => take.videoRemoved !== true && !isUnkeptClip(take) && computerHoldsExactCopy(take),
+  );
 }
 
 const count = (value: number | undefined) => Math.max(0, Math.round(value ?? 0));
@@ -73,7 +161,11 @@ export function cameraTakeUploadInput(
   sha256: string,
 ): CameraTakeCreateUploadUrlInput {
   const capture = take.capture;
+  const group = take.group;
   return {
+    ...(group?.kept && group.count
+      ? { groupId: group.id, clipIndex: count(group.index), clipCount: count(group.count) }
+      : {}),
     takeId: take.takeId,
     projectId: take.projectId as ProjectId,
     projectTitle: take.projectTitle,

@@ -21,19 +21,28 @@ const EASE_OUT = cubicBezier(0.23, 1, 0.32, 1);
 export function ShutterButton(props: {
   readonly recording: boolean;
   readonly disabled: boolean;
+  /** Dims the button without disabling it, so a hold that is starting still sees its release. */
+  readonly busy?: boolean;
   readonly label: string;
+  readonly hint?: string;
   readonly onPress: () => void;
+  readonly onLongPress?: () => void;
+  readonly onPressOut?: () => void;
 }) {
   const reducedMotion = useReducedMotion();
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={props.label}
+      accessibilityHint={props.hint}
       onPress={props.onPress}
+      onLongPress={props.onLongPress}
+      onPressOut={props.onPressOut}
+      delayLongPress={250}
       disabled={props.disabled}
       hitSlop={8}
       className="h-[84px] w-[84px] items-center justify-center rounded-full border-[5px] border-white"
-      style={{ opacity: props.disabled ? 0.4 : 1 }}
+      style={{ opacity: props.disabled || props.busy ? 0.4 : 1 }}
     >
       {({ pressed }) => (
         <Animated.View

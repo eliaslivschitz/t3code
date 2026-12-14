@@ -24,11 +24,16 @@ import androidx.annotation.RequiresApi
  * Takes are written straight into the shared Movies folder so the gallery and file managers see
  * them, organized as Movies/T3 Camera/<project>/<date>/. The journal is one JSON file per take
  * in app storage; it records what the file is, where it is, and how far the upload got.
+ *
+ * A clip is a take whose journal names its group and shooting index. Keeping a group writes one
+ * group record with the ordered clip ids; that single write is what releases the clips to upload.
  */
 @RequiresApi(Build.VERSION_CODES.BAKLAVA)
 class TakeStore(private val context: Context) {
   private val journalDir = File(context.filesDir, "t3camera/takes").apply { mkdirs() }
-  private val thumbnailDir = File(context.cacheDir, "t3camera/thumbnails")
+  private val groupDir = File(context.filesDir, "t3camera/groups").apply { mkdirs() }
+  // Not the cache: a take whose video left the phone keeps only this poster.
+  private val thumbnailDir = File(context.filesDir, "t3camera/thumbnails")
   private val resolver get() = context.contentResolver
 
   class OpenTake(val json: JSONObject, val descriptor: ParcelFileDescriptor) {
@@ -41,7 +46,10 @@ class TakeStore(private val context: Context) {
     projectTitle: String,
     capturedAt: Long,
     capture: JSONObject,
+    groupId: String?,
+    clipIndex: Int,
   ): OpenTake {
+    if (groupId != null) requireGroupId(groupId)
     val day = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(capturedAt))
     val time = SimpleDateFormat("HHmmss", Locale.US).format(Date(capturedAt))
     val lens = capture.optString("lens", "camera")
@@ -79,6 +87,7 @@ class TakeStore(private val context: Context) {
       .put("sizeBytes", 0)
       .put("capture", capture)
       .put("upload", JSONObject().put("state", "pending").put("receivedBytes", 0))
+    groupId?.let { json.put("group", JSONObject().put("id", it).put("index", clipIndex)) }
     save(json)
     return OpenTake(json, descriptor)
   }
@@ -159,6 +168,48 @@ class TakeStore(private val context: Context) {
       .mapNotNull { runCatching { JSONObject(it.readText()) }.getOrNull() }
       .sortedByDescending { it.optLong("capturedAt") }
 
+  /** Marks each clip of a kept group with its place in the kept sequence; for listing, not saving. */
+  fun withGroups(takes: List<JSONObject>): List<JSONObject> {
+    val kept = mutableMapOf<String, Pair<Int, Int>>()
+    for (file in groupDir.listFiles { file -> file.extension == "json" }.orEmpty()) {
+      val clips = runCatching { JSONObject(file.readText()).getJSONArray("clips") }.getOrNull() ?: continue
+      for (index in 0 until clips.length()) kept[clips.getString(index)] = index to clips.length()
+    }
+    return takes.onEach { json ->
+      val group = json.optJSONObject("group") ?: return@onEach
+      val (index, count) = kept[json.getString("takeId")] ?: return@onEach
+      group.put("kept", true).put("index", index).put("count", count)
+    }
+  }
+
+  /**
+   * Keeps a group in the order given. A clip already in an earlier record of the same group keeps
+   * its place, so a late keep cannot reorder clips the computer may already hold.
+   */
+  @Synchronized
+  fun keepGroup(groupId: String, clipIds: List<String>) {
+    requireGroupId(groupId)
+    for (clipId in clipIds) {
+      val clip = get(clipId) ?: error("A clip of this take is gone from the phone.")
+      check(clip.optJSONObject("group")?.optString("id") == groupId) { "A clip belongs to another take." }
+      check(clip.optString("state") != "recording") { "A clip is still recording." }
+    }
+    val file = File(groupDir, "$groupId.json")
+    val earlier = runCatching { JSONObject(file.readText()).getJSONArray("clips") }.getOrNull()
+      ?.let { array -> (0 until array.length()).map { array.getString(it) } }
+      .orEmpty()
+    val clips = earlier + clipIds.filter { it !in earlier }
+    check(clips.isNotEmpty()) { "There are no clips to keep." }
+    writeAtomically(
+      file,
+      JSONObject()
+        .put("groupId", groupId)
+        .put("clips", org.json.JSONArray(clips))
+        .put("keptAt", System.currentTimeMillis())
+        .toString(),
+    )
+  }
+
   fun get(takeId: String): JSONObject? =
     File(journalDir, "$takeId.json").takeIf { it.exists() }
       ?.let { runCatching { JSONObject(it.readText()) }.getOrNull() }
@@ -166,10 +217,13 @@ class TakeStore(private val context: Context) {
   /** Written to a temp file, synced, then renamed, so a crash leaves the old entry or the new one. */
   @Synchronized
   fun save(json: JSONObject) {
-    val target = File(journalDir, "${json.getString("takeId")}.json")
-    val temp = File(journalDir, "${json.getString("takeId")}.json.tmp")
+    writeAtomically(File(journalDir, "${json.getString("takeId")}.json"), json.toString())
+  }
+
+  private fun writeAtomically(target: File, text: String) {
+    val temp = File(target.parentFile, "${target.name}.tmp")
     FileOutputStream(temp).use { stream ->
-      stream.write(json.toString().toByteArray())
+      stream.write(text.toByteArray())
       stream.fd.sync()
     }
     if (!temp.renameTo(target)) {
@@ -194,6 +248,11 @@ class TakeStore(private val context: Context) {
     runCatching { resolver.delete(Uri.parse(json.getString("uri")), null, null) }
     File(journalDir, "$takeId.json").delete()
     File(thumbnailDir, "$takeId.jpg").delete()
+    // A kept record outlives single clip deletes; it goes once none of its clips are left.
+    val groupId = json.optJSONObject("group")?.optString("id")?.takeIf { GROUP_ID.matches(it) } ?: return
+    val record = File(groupDir, "$groupId.json")
+    val clips = runCatching { JSONObject(record.readText()).getJSONArray("clips") }.getOrNull() ?: return
+    if ((0 until clips.length()).none { File(journalDir, "${clips.getString(it)}.json").exists() }) record.delete()
   }
 
   /** A cached poster frame for the gallery; null while the take is still being written. */
@@ -238,18 +297,64 @@ class TakeStore(private val context: Context) {
   }
 
   /**
-   * Sends the take in chunks, resuming from whatever the server already has. Returns the
-   * server's final state; a 409 means the server is ahead or behind and we continue from its offset.
+   * Sends the take with tus to [tusUrl]; a computer from before tus gets the older chunked PUT at
+   * [putUrl]. [size] is the size the token was minted for. A result with `remint` asks for a new
+   * token: the computer no longer knows this one, or it hashed different bytes than the phone.
    */
-  fun upload(takeId: String, url: String, startOffset: Long, onProgress: (Long, Long) -> Unit): JSONObject {
+  fun upload(
+    takeId: String,
+    tusUrl: String,
+    putUrl: String,
+    size: Long,
+    onProgress: (Long, Long) -> Unit,
+  ): JSONObject {
     val json = get(takeId) ?: error("Unknown take")
+    check(size == json.getLong("sizeBytes")) { "The video changed on the phone. Send it again." }
+    var sent = json.optJSONObject("upload")?.optLong("receivedBytes") ?: 0L
+    setUpload(json, "uploading", sent, null, null)
+    val outcome = try {
+      open(json).use { input ->
+        TusTakeUpload.send(URL(tusUrl), size, input) { offset ->
+          sent = offset
+          setUpload(json, "uploading", offset, null, null)
+          onProgress(offset, size)
+        }
+      }
+    } catch (error: java.io.IOException) {
+      setUpload(json, "pending", sent, null, error.message)
+      throw error
+    }
+    return when (outcome) {
+      is TusOutcome.Settled -> settle(json, outcome.state)
+      TusOutcome.Unsettled -> waiting(json, sent, null)
+      TusOutcome.NotTus ->
+        serverState(putUrl)?.let { uploadByPut(json, putUrl, it, onProgress) }
+          ?: remint(json, sent, "The computer did not accept the upload link.")
+      is TusOutcome.Refused -> when (outcome.status) {
+        404 -> remint(json, sent, outcome.reason)
+        422 -> checksumMismatch(json)
+        409, in 200..299 -> waiting(json, sent, outcome.reason)
+        else -> {
+          setUpload(json, "failed", sent, null, outcome.reason)
+          error("Upload failed: ${outcome.reason}")
+        }
+      }
+    }
+  }
+
+  /** The chunked PUT that computers from before tus accept, resuming from [initial]. */
+  private fun uploadByPut(
+    json: JSONObject,
+    url: String,
+    initial: JSONObject,
+    onProgress: (Long, Long) -> Unit,
+  ): JSONObject {
     val total = json.getLong("sizeBytes")
-    var state = serverState(url) ?: JSONObject().put("receivedBytes", startOffset).put("complete", false)
-    var offset = state.optLong("receivedBytes", startOffset)
-    setUpload(json, "uploading", offset, null, null)
+    var state = initial
+    var offset = state.optLong("receivedBytes")
     val buffer = ByteArray(CHUNK_BYTES)
     var stalls = 0
-    while (offset < total) {
+    while (offset < total && !state.optBoolean("complete")) {
       val length = open(json).use { input ->
         skipFully(input, offset)
         readUpTo(input, buffer)
@@ -268,25 +373,17 @@ class TakeStore(private val context: Context) {
       try {
         connection.outputStream.use { it.write(buffer, 0, length) }
         val status = connection.responseCode
-        val body = (if (status < 400) connection.inputStream else connection.errorStream)
-          ?.bufferedReader()?.use { it.readText() }.orEmpty()
+        val body = TusTakeUpload.bodyOf(connection, status)
         val reply = runCatching { JSONObject(body) }.getOrNull()
-        when {
-          status in 200..299 && reply != null -> state = reply
-          status == 409 && reply != null -> state = reply
-          status == 422 -> {
-            // The computer received different bytes than the phone hashed; recompute next time.
-            json.remove("sha256")
-            setUpload(json, "failed", 0, null, "Checksum mismatch")
-            error("The computer received a different file; it will be sent again from the start.")
-          }
-          else -> {
-            val reason = reply?.optString("error")?.takeIf { it.isNotBlank() }
-              ?: body.trim().take(200).ifBlank { null }
-            val message = if (reason != null) "$reason (HTTP $status)" else "HTTP $status"
-            setUpload(json, "failed", offset, null, message)
-            error("Upload failed: $message")
-          }
+        // A 409 carries the computer's offset; the next chunk continues from there.
+        if ((status in 200..299 || status == 409) && reply != null) {
+          state = reply
+        } else if (status == 422) {
+          return checksumMismatch(json)
+        } else {
+          val reason = TusTakeUpload.reasonOf(status, body)
+          setUpload(json, "failed", offset, null, reason)
+          error("Upload failed: $reason")
         }
       } catch (error: java.io.IOException) {
         setUpload(json, "pending", offset, null, error.message)
@@ -305,14 +402,63 @@ class TakeStore(private val context: Context) {
       }
       setUpload(json, "uploading", offset, null, null)
       onProgress(offset, total)
-      if (state.optBoolean("complete")) break
     }
-    if (state.optBoolean("complete")) {
-      setUpload(json, "verified", total, state.optString("path").ifBlank { null }, null)
-    } else {
-      setUpload(json, "pending", offset, null, null)
+    return settle(json, state)
+  }
+
+  /** Keeps the computer's final word; once complete, its SHA-256 and byte count are the proof. */
+  private fun settle(json: JSONObject, state: JSONObject): JSONObject {
+    val received = state.optLong("receivedBytes")
+    if (!state.optBoolean("complete")) {
+      setUpload(json, "pending", received, null, null)
+      return state
     }
+    val proof = JSONObject().put("complete", true).put("receivedBytes", received)
+    state.optString("sha256").takeIf { it.isNotEmpty() }?.let { proof.put("sha256", it) }
+    setUpload(json, "verified", received, state.optString("path").ifBlank { null }, null, proof)
     return state
+  }
+
+  private fun waiting(json: JSONObject, received: Long, reason: String?): JSONObject {
+    setUpload(json, "pending", received, null, reason)
+    return JSONObject().put("receivedBytes", received).put("complete", false).put("error", reason)
+  }
+
+  private fun remint(json: JSONObject, received: Long, reason: String): JSONObject =
+    waiting(json, received, reason).put("remint", true)
+
+  /** The computer received different bytes than the phone hashed; hash again and start over. */
+  private fun checksumMismatch(json: JSONObject): JSONObject {
+    json.remove("sha256")
+    setUpload(json, "failed", 0, null, "Checksum mismatch")
+    return JSONObject()
+      .put("receivedBytes", 0)
+      .put("complete", false)
+      .put("remint", true)
+      .put("error", "The computer received a different file; it is sent again from the start.")
+  }
+
+  /**
+   * Deletes a take's video once the computer's proof names the phone's own SHA-256 and size.
+   * The journal entry and poster stay, so the take keeps its card. Returns whether the video is gone.
+   */
+  fun removeVideo(takeId: String): Boolean {
+    // The poster must exist before the video it is drawn from goes.
+    thumbnail(takeId)
+    synchronized(this) {
+      val json = get(takeId) ?: return false
+      if (json.optBoolean("videoRemoved")) return true
+      val proof = json.optJSONObject("upload")?.optJSONObject("proof") ?: return false
+      val sha256 = json.optString("sha256")
+      val size = json.optLong("sizeBytes")
+      val proven = proof.optBoolean("complete") && sha256.length == 64 &&
+        proof.optString("sha256") == sha256 && size > 0 && proof.optLong("receivedBytes", -1) == size
+      if (!proven) return false
+      resolver.delete(Uri.parse(json.getString("uri")), null, null)
+      json.put("videoRemoved", true)
+      save(json)
+      return true
+    }
   }
 
   private fun serverState(url: String): JSONObject? = runCatching {
@@ -328,10 +474,18 @@ class TakeStore(private val context: Context) {
     }
   }.getOrNull()
 
-  private fun setUpload(json: JSONObject, state: String, received: Long, path: String?, error: String?) {
+  private fun setUpload(
+    json: JSONObject,
+    state: String,
+    received: Long,
+    path: String?,
+    error: String?,
+    proof: JSONObject? = null,
+  ) {
     val upload = json.optJSONObject("upload") ?: JSONObject()
     upload.put("state", state).put("receivedBytes", received)
     path?.let { upload.put("path", it) }
+    proof?.let { upload.put("proof", it) }
     if (error != null) upload.put("error", error) else upload.remove("error")
     json.put("upload", upload)
     update(json)
@@ -368,6 +522,9 @@ class TakeStore(private val context: Context) {
 
   companion object {
     const val CHUNK_BYTES = 8 * 1024 * 1024
+    private val GROUP_ID = Regex("[A-Za-z0-9-]{8,64}")
+
+    private fun requireGroupId(groupId: String) = require(GROUP_ID.matches(groupId)) { "Invalid take group id" }
 
     fun safeSegment(value: String): String =
       value.replace(Regex("[<>:\"/\\\\|?*\\u0000-\\u001f]"), "_").trim().trimEnd('.', ' ').take(80).ifBlank { "Camera" }

@@ -50,6 +50,10 @@ export function CameraSettingsSheet(props: {
   readonly onAudio: (uid: string) => void;
   readonly onRefreshInputs: () => void;
   readonly onPinToHomeScreen: () => void;
+  readonly clipTapMode: boolean;
+  readonly onClipTapMode: (next: boolean) => void;
+  readonly deleteAfterUpload: boolean;
+  readonly onDeleteAfterUpload: (next: boolean) => void;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -140,6 +144,33 @@ export function CameraSettingsSheet(props: {
             const mode = modeFor(props.lens, shortSide, fps);
             if (mode) props.onMode(mode);
           }}
+        />
+      </SheetSection>
+
+      <SheetSection title={gt`Clips`}>
+        <SheetToggle
+          label={gt`Tap to record clips`}
+          detail={
+            props.clipTapMode
+              ? gt`Each tap starts or stops a clip`
+              : gt`Hold the shutter to record a clip; a tap records a single take`
+          }
+          value={props.clipTapMode}
+          disabled={recording}
+          onChange={props.onClipTapMode}
+        />
+      </SheetSection>
+
+      <SheetSection title={gt`Phone storage`}>
+        <SheetToggle
+          label={gt`Delete from phone after it reaches the computer`}
+          detail={
+            props.deleteAfterUpload
+              ? gt`Only once the computer confirms an identical copy. The take stays in Takes.`
+              : gt`Takes stay on the phone until you delete them`
+          }
+          value={props.deleteAfterUpload}
+          onChange={props.onDeleteAfterUpload}
         />
       </SheetSection>
 
