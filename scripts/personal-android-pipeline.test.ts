@@ -78,6 +78,7 @@ import {
   corepackCommand,
   deleteQuarantinedReleaseWorktree,
   escalateReleaseFailure,
+  executePairedReleaseJobs,
   PipelineError,
   pathsDeletedAfterLockRelease,
   pruneOtherReleaseWorktrees,
@@ -3774,3 +3775,238 @@ it("supersedes an in-flight build only after 3 relevant commits and skips irrele
     { type: "build_skipped", sha: SHA_8, reason: "irrelevant" },
   ]);
 });
+
+it.live(
+  "enqueues paired variants atomically after all variants verify and keeps silent retry clean",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const stateDir = yield* fs.makeTempDirectoryScoped();
+      const ledgerDir = path.join(stateDir, "ledger");
+      const releasesDir = path.join(stateDir, "releases");
+      const artifactsDir = path.join(stateDir, "artifacts");
+      yield* fs.makeDirectory(artifactsDir, { recursive: true });
+
+      const jobs = [
+        {
+          jobId: `${SHA_1}:plus`,
+          sourceSha: SHA_1,
+          variant: "plus" as const,
+          package: "com.t3tools.t3code",
+          action: "apk" as const,
+          reason: "native-change",
+        },
+        {
+          jobId: `${SHA_1}:lite`,
+          sourceSha: SHA_1,
+          variant: "lite" as const,
+          package: "local.t3.lite",
+          action: "apk" as const,
+          reason: "native-change",
+        },
+      ];
+
+      let failLite = true;
+      let sawQueueDuringLite = true;
+      let sawPlusReleaseDuringLite = true;
+      let sawLedgerDuringLite = true;
+      const allocatedCodes: Array<{ variant: string; versionCode: number; reused: boolean }> = [];
+
+      const runAttempt = (ledgerPlan: unknown) =>
+        executePairedReleaseJobs({
+          stateDir,
+          ledgerDir,
+          releasesDir,
+          sourceSha: SHA_1,
+          ledgerPlan,
+          jobs,
+          buildJob: (job) =>
+            Effect.gen(function* () {
+              const alloc = yield* allocateAndroidVersionCode({
+                stateDir,
+                packageName: job.package,
+                sourceSha: job.sourceSha,
+              }).pipe(
+                Effect.mapError(
+                  (error) =>
+                    new PipelineError({
+                      stage: `version-alloc:${job.variant}`,
+                      message: String(error),
+                    }),
+                ),
+              );
+              allocatedCodes.push({
+                variant: job.variant,
+                versionCode: alloc.versionCode,
+                reused: alloc.reused,
+              });
+              if (job.variant === "lite") {
+                sawQueueDuringLite = yield* fs
+                  .exists(path.join(stateDir, "delivery-queue.json"))
+                  .pipe(Effect.orElseSucceed(() => false));
+                sawPlusReleaseDuringLite = yield* fs
+                  .exists(path.join(releasesDir, `${SHA_1}-plus.json`))
+                  .pipe(Effect.orElseSucceed(() => false));
+                sawLedgerDuringLite = yield* fs
+                  .exists(path.join(ledgerDir, `${SHA_1}.json`))
+                  .pipe(Effect.orElseSucceed(() => false));
+                if (failLite) {
+                  return yield* new PipelineError({
+                    stage: "build-apk:lite",
+                    message: "simulated lite gradle failure",
+                  });
+                }
+              }
+              const outApk = path.join(
+                artifactsDir,
+                `${SHA_1.slice(0, 10)}-${job.variant}-vc${alloc.versionCode}.apk`,
+              );
+              const artifactSha256 = job.variant === "plus" ? "1".repeat(64) : "2".repeat(64);
+              yield* fs.writeFileString(outApk, `${job.variant}-${alloc.versionCode}`).pipe(
+                Effect.mapError(
+                  (error) =>
+                    new PipelineError({
+                      stage: `build-apk:${job.variant}`,
+                      message: String(error),
+                    }),
+                ),
+              );
+              return {
+                variant: job.variant,
+                releaseRecord: {
+                  sourceSha: job.sourceSha,
+                  variant: job.variant,
+                  package: job.package,
+                  action: "apk",
+                  versionCode: alloc.versionCode,
+                  runtimeVersion: "rt-1",
+                  updateCertificate: CERT_FP,
+                  artifactPath: outApk,
+                  artifactSha256,
+                },
+                deliveryItem: {
+                  jobId: job.jobId,
+                  sourceSha: job.sourceSha,
+                  variant: job.variant,
+                  package: job.package,
+                  kind: "apk" as const,
+                  artifactPath: outApk,
+                  artifactSha256,
+                  runtimeVersion: "rt-1",
+                  updateCertificate: CERT_FP,
+                  versionCode: alloc.versionCode,
+                },
+              };
+            }),
+        });
+
+      // Attempt 1: Plus builds, Lite fails -> nothing enqueued, recorded, or locked in ledger.
+      const firstError = yield* runAttempt({
+        approvalId: "attempt-1",
+        sourceSha: SHA_1,
+        jobs,
+      }).pipe(Effect.flip);
+      expect(firstError.stage).toBe("build-apk:lite");
+      expect(releaseFailureDisposition({ attempt: 1, stage: firstError.stage })).toBe(
+        "retry-silently",
+      );
+      expect(sawQueueDuringLite).toBe(false);
+      expect(sawPlusReleaseDuringLite).toBe(false);
+      expect(sawLedgerDuringLite).toBe(false);
+      expect(yield* fs.exists(path.join(stateDir, "delivery-queue.json"))).toBe(false);
+      expect(yield* fs.exists(path.join(releasesDir, `${SHA_1}-plus.json`))).toBe(false);
+      expect(yield* fs.exists(path.join(ledgerDir, `${SHA_1}.json`))).toBe(false);
+
+      // Attempt 2 (silent retry): even if the replanned ledger differs, it succeeds without
+      // hitting "A different personal Android plan already exists" and enqueues both together.
+      failLite = false;
+      const attempt2Plan = { approvalId: "attempt-2", sourceSha: SHA_1, jobs };
+      const built = yield* runAttempt(attempt2Plan);
+      expect(built).toHaveLength(2);
+      expect(allocatedCodes.slice(2)).toEqual([
+        {
+          variant: "plus",
+          versionCode: DEFAULT_VERSION_FLOORS["com.t3tools.t3code"] + 1,
+          reused: true,
+        },
+        { variant: "lite", versionCode: DEFAULT_VERSION_FLOORS["local.t3.lite"] + 1, reused: true },
+      ]);
+      expect(yield* fs.exists(path.join(releasesDir, `${SHA_1}-plus.json`))).toBe(true);
+      expect(yield* fs.exists(path.join(releasesDir, `${SHA_1}-lite.json`))).toBe(true);
+      expect(yield* fs.exists(path.join(ledgerDir, `${SHA_1}.json`))).toBe(true);
+      const queue = yield* getDeliveryQueueStatus(stateDir);
+      expect(queue.items.map((item) => item.jobId)).toEqual([`${SHA_1}:plus`, `${SHA_1}:lite`]);
+
+      // Once committed, a different plan for the same SHA fails fast before building anything.
+      let builtOnConflict = false;
+      const conflict = yield* executePairedReleaseJobs({
+        stateDir,
+        ledgerDir,
+        releasesDir,
+        sourceSha: SHA_1,
+        ledgerPlan: { approvalId: "conflict", sourceSha: SHA_1, jobs },
+        jobs,
+        buildJob: () => {
+          builtOnConflict = true;
+          return Effect.fail(new PipelineError({ stage: "build-apk:plus", message: "unexpected" }));
+        },
+      }).pipe(Effect.flip);
+      expect(conflict.stage).toBe("planner");
+      expect(conflict.message).toContain("A different personal Android plan already exists");
+      expect(builtOnConflict).toBe(false);
+
+      // Plus alone ships cleanly when Lite's plan is skip.
+      const plusOnlyDir = yield* fs.makeTempDirectoryScoped();
+      const plusOnlyJobs = [
+        {
+          jobId: `${SHA_2}:plus`,
+          sourceSha: SHA_2,
+          variant: "plus" as const,
+          package: "com.t3tools.t3code",
+          action: "apk" as const,
+          reason: "native-change",
+        },
+        {
+          jobId: `${SHA_2}:lite`,
+          sourceSha: SHA_2,
+          variant: "lite" as const,
+          package: "local.t3.lite",
+          action: "skip" as const,
+          reason: "No Lite files changed since the installed receipt.",
+        },
+      ];
+      yield* executePairedReleaseJobs({
+        stateDir: plusOnlyDir,
+        ledgerDir: path.join(plusOnlyDir, "ledger"),
+        releasesDir: path.join(plusOnlyDir, "releases"),
+        sourceSha: SHA_2,
+        ledgerPlan: { approvalId: "plus-only", sourceSha: SHA_2, jobs: plusOnlyJobs },
+        jobs: plusOnlyJobs,
+        buildJob: (job) =>
+          Effect.succeed({
+            variant: job.variant,
+            releaseRecord: { sourceSha: SHA_2, variant: "plus", action: "apk" },
+            deliveryItem: {
+              jobId: job.jobId,
+              sourceSha: SHA_2,
+              variant: "plus" as const,
+              package: job.package,
+              kind: "apk" as const,
+              artifactPath: path.join(plusOnlyDir, "plus.apk"),
+              artifactSha256: ARTIFACT_SHA,
+              runtimeVersion: "rt-1",
+              updateCertificate: CERT_FP,
+              versionCode: 55,
+            },
+          }),
+      });
+      expect(yield* fs.exists(path.join(plusOnlyDir, "releases", `${SHA_2}-plus.json`))).toBe(true);
+      expect(yield* fs.exists(path.join(plusOnlyDir, "releases", `${SHA_2}-lite.json`))).toBe(
+        false,
+      );
+      expect((yield* getDeliveryQueueStatus(plusOnlyDir)).items.map((item) => item.jobId)).toEqual([
+        `${SHA_2}:plus`,
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

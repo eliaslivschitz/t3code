@@ -283,9 +283,9 @@ export function reconcileQueuedUpdate(
   return next;
 }
 
-export const enqueueDeliveryItem = Effect.fn("enqueueDeliveryItem")(function* (
+export const enqueueDeliveryItems = Effect.fn("enqueueDeliveryItems")(function* (
   stateDir: string,
-  item: Omit<DeliveryItem, "state" | "attempts" | "queuedAt">,
+  itemsToEnqueue: ReadonlyArray<Omit<DeliveryItem, "state" | "attempts" | "queuedAt">>,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -297,24 +297,42 @@ export const enqueueDeliveryItem = Effect.fn("enqueueDeliveryItem")(function* (
     lockPath,
     Effect.gen(function* () {
       const queue = yield* readQueueFile(queuePath);
-      const existing = queue.items.find((entry) => entry.jobId === item.jobId);
-      if (existing && existing.artifactSha256 === item.artifactSha256) {
-        return { enqueued: false, item: existing };
+      let items = [...queue.items];
+      let dirty = false;
+      const results: Array<{ readonly enqueued: boolean; readonly item: DeliveryItem }> = [];
+      for (const item of itemsToEnqueue) {
+        const existing = items.find((entry) => entry.jobId === item.jobId);
+        if (existing && existing.artifactSha256 === item.artifactSha256) {
+          results.push({ enqueued: false, item: existing });
+          continue;
+        }
+        const nowMs = yield* Clock.currentTimeMillis;
+        const now = DateTime.formatIso(yield* DateTime.now);
+        const nextItem: DeliveryItem = {
+          ...item,
+          state: "queued",
+          attempts: 0,
+          queuedAt: now,
+          enqueueId: nextEnqueueId(nowMs),
+        };
+        items = [...items.filter((entry) => entry.jobId !== item.jobId), nextItem];
+        dirty = true;
+        results.push({ enqueued: true, item: nextItem });
       }
-      const nowMs = yield* Clock.currentTimeMillis;
-      const now = DateTime.formatIso(yield* DateTime.now);
-      const nextItem: DeliveryItem = {
-        ...item,
-        state: "queued",
-        attempts: 0,
-        queuedAt: now,
-        enqueueId: nextEnqueueId(nowMs),
-      };
-      const items = [...queue.items.filter((entry) => entry.jobId !== item.jobId), nextItem];
-      yield* writeQueueFile(queuePath, { version: 1, items });
-      return { enqueued: true, item: nextItem };
+      if (dirty) {
+        yield* writeQueueFile(queuePath, { version: 1, items });
+      }
+      return results;
     }),
   );
+});
+
+export const enqueueDeliveryItem = Effect.fn("enqueueDeliveryItem")(function* (
+  stateDir: string,
+  item: Omit<DeliveryItem, "state" | "attempts" | "queuedAt">,
+) {
+  const [result] = yield* enqueueDeliveryItems(stateDir, [item]);
+  return result!;
 });
 
 function selectTargetDevice(
