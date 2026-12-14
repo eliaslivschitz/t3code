@@ -322,6 +322,8 @@ const layerBase: Layer.Layer<
       Effect.fnUntraced(function* (events: ReadonlyArray<OrchestrationV2StoredEvent>) {
         yield* PubSub.publishAll(liveEvents, events);
         for (const { types, pubsub } of liveEventsByType.values()) {
+          // Runs on every commit; most commits hold none of a filtered subscriber's types.
+          if (!events.some((stored) => types.has(stored.event.type))) continue;
           yield* PubSub.publishAll(
             pubsub,
             events.filter((stored) => types.has(stored.event.type)),

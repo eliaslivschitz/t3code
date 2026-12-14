@@ -1323,7 +1323,7 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
           },
         });
       }
-      return call(target, {
+      const result = await call(target, {
         method: "POST",
         path: `${path}:${action}`,
         body: {
@@ -1331,6 +1331,21 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
           reason: action === "close" ? "Closed by the owner" : "Reopened by the owner",
         },
       });
+      if (action === "close") {
+        // The owner answered; a later reopen must not show it as waiting again.
+        const labels = asRecord(await call(target, { method: "GET", path }))?.labels;
+        const waiting = Array.isArray(labels)
+          ? labels.filter((label) => hasWaitingOwner({ labels: [label] }))
+          : [];
+        if (waiting.length > 0) {
+          await call(target, {
+            method: "PATCH",
+            path,
+            body: { actor: OWNER_ACTOR, patch: { remove_labels: waiting } },
+          });
+        }
+      }
+      return result;
     });
   });
 

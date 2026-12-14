@@ -679,6 +679,8 @@ export interface OrchestratorV2Shape {
    */
   readonly streamStoredEventsOfTypes: (input: {
     readonly afterSequence: number;
+    /** Ends here instead of following live events. */
+    readonly throughSequence?: number;
     readonly eventTypes: ReadonlyArray<OrchestrationV2DomainEvent["type"]>;
   }) => Stream.Stream<OrchestrationV2StoredEvent, OrchestratorV2Error>;
   /** Unbounded like `streamDomainEvents`, replaying from `afterSequence` first. */

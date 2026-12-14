@@ -35,6 +35,8 @@ interface Bead {
   labels: Array<string>;
   readonly thread: ThreadId;
   readonly comments: Array<string>;
+  /** The turn judge closes it right after the sync reads it. */
+  judgedAfterRead?: boolean;
 }
 
 const bead = (
@@ -56,12 +58,16 @@ const fakeBeads = (beads: ReadonlyArray<Bead>) => {
         const items = [...byId.values()]
           .filter((entry) => field === `t3_thread=${entry.thread}`)
           .filter((entry) => statuses.includes(entry.status))
-          .map((entry) => ({
-            id: entry.id,
-            status: entry.status,
-            labels: [...entry.labels],
-            metadata: { t3_thread: entry.thread },
-          }));
+          .map((entry) => {
+            const item = {
+              id: entry.id,
+              status: entry.status,
+              labels: [...entry.labels],
+              metadata: { t3_thread: entry.thread },
+            };
+            if (entry.judgedAfterRead === true) entry.status = "closed";
+            return item;
+          });
         return Effect.succeed({ items });
       }
       const [, id = "", action = ""] = /^\/issues\/([^/:]+)(.*)$/.exec(request.path) ?? [];
@@ -76,6 +82,7 @@ const fakeBeads = (beads: ReadonlyArray<Bead>) => {
           if (target.labels.includes("owner-closes")) {
             return Effect.fail(new BeadsError({ message: "only the owner closes it" }));
           }
+          if (target.status === "closed") return Effect.succeed({ already_closed: true });
           target.status = "closed";
           break;
         case ":reopen":
@@ -137,7 +144,12 @@ const harness = (beads: ReadonlyArray<Bead>) => {
     readFrom: [] as Array<number>,
   };
   const push = (
-    type: "thread.settled" | "thread.unsettled" | "thread.pinned" | "thread.archived",
+    type:
+      | "thread.settled"
+      | "thread.unsettled"
+      | "thread.pinned"
+      | "thread.archived"
+      | "thread.unarchived",
     commandId: CommandId | null,
     payload = appThread(threadId),
   ) => {
@@ -162,6 +174,7 @@ const harness = (beads: ReadonlyArray<Bead>) => {
           latestEventSequence: Effect.sync(() => state.latest),
           streamStoredEventsOfTypes: ({
             afterSequence,
+            throughSequence,
             eventTypes,
           }: Parameters<
             Orchestrator.OrchestratorV2["Service"]["streamStoredEventsOfTypes"]
@@ -170,7 +183,9 @@ const harness = (beads: ReadonlyArray<Bead>) => {
             return Stream.fromIterable(
               state.events.filter(
                 (stored) =>
-                  stored.sequence > afterSequence && eventTypes.includes(stored.event.type),
+                  stored.sequence > afterSequence &&
+                  (throughSequence === undefined || stored.sequence <= throughSequence) &&
+                  eventTypes.includes(stored.event.type),
               ),
             );
           },
@@ -275,6 +290,31 @@ it.effect("only the owner taking the thread back reopens, and only what the sync
     yield* h.run;
     expect(h.bd.byId.get("b-open")?.status).toBe("open");
     expect(h.bd.writes.filter((write) => write === "b-open:reopen")).toHaveLength(2);
+
+    // An agent pinning a settled thread is not the owner taking it back.
+    h.push("thread.settled", AGENT);
+    h.push("thread.pinned", CommandId.make(`mcp:${OWNER}`), appThread(threadId, NOW));
+    yield* h.run;
+    expect(h.bd.byId.get("b-open")?.status).toBe("closed");
+
+    // Unarchiving a thread that is still settled keeps its beads waiting for the owner.
+    h.push("thread.unarchived", OWNER, {
+      ...appThread(threadId),
+      settledAt: DateTime.makeUnsafe(NOW),
+    });
+    yield* h.run;
+    expect(h.bd.byId.get("b-owner")?.labels).toContain("waiting-owner");
+  }).pipe(Effect.provide(h.layer));
+});
+
+it.effect("a bead the turn judge closed first is not the sync's to reopen", () => {
+  const h = harness([{ ...bead("b-judged"), judgedAfterRead: true }]);
+  return Effect.gen(function* () {
+    h.push("thread.settled", OWNER);
+    yield* h.run;
+    h.push("thread.unsettled", OWNER);
+    yield* h.run;
+    expect(h.bd.byId.get("b-judged")?.status).toBe("closed");
   }).pipe(Effect.provide(h.layer));
 });
 
@@ -298,5 +338,11 @@ it.effect("starts from now on its first run, then resumes from its saved place",
     h.state.prunedThrough = 40;
     yield* h.run;
     expect(h.state.readFrom).toEqual([10, 10, settled, 40]);
+
+    // A long stretch with no thread changes is caught up once, then not read again.
+    h.state.latest = 60;
+    yield* h.run;
+    yield* h.run;
+    expect(h.state.readFrom).toEqual([10, 10, settled, 40, 40, 60, 60]);
   }).pipe(Effect.provide(h.layer));
 });
