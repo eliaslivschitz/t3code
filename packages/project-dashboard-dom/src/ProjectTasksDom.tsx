@@ -217,13 +217,14 @@ function TaskItem({ row, context }: { readonly row: TaskRow; readonly context: T
           ["abandoned", counts.abandoned > 0 && number(counts.abandoned, labels.abandonedWord)],
         ];
   const shared = row.branches.some((branch) => branch.sharedWith.length > 0);
+  const hasList = row.branches.length > 0 || branchesKnown;
   return (
     <li className="pd-task" data-lane={row.lane}>
       <button
         type="button"
         className="pd-task-row"
         aria-expanded={open}
-        aria-controls={open ? listId : undefined}
+        aria-controls={open && hasList ? listId : undefined}
         onClick={() => setOpen(!open)}
       >
         <span className="pd-row-line">
@@ -260,20 +261,22 @@ function TaskItem({ row, context }: { readonly row: TaskRow; readonly context: T
           />
         </span>
       </button>
-      {open && (
+      {open && hasList && (
         <ul className="pd-task-branches" id={listId}>
-          {row.branches.length === 0
-            ? branchesKnown && <li className="pd-task-branch pd-muted">{labels.noBranches}</li>
-            : row.branches.map((branch) => (
-                <BranchItem
-                  // A new state starts a new row, so a reason typed before a refresh settled or
-                  // restored the branch never comes back.
-                  key={`${branch.state} ${branch.branch}`}
-                  issueId={task.id}
-                  branch={branch}
-                  context={context}
-                />
-              ))}
+          {row.branches.length === 0 ? (
+            <li className="pd-task-branch pd-muted">{labels.noBranches}</li>
+          ) : (
+            row.branches.map((branch) => (
+              <BranchItem
+                // A new state starts a new row, so a reason typed before a refresh settled or
+                // restored the branch never comes back.
+                key={`${branch.state} ${branch.branch}`}
+                issueId={task.id}
+                branch={branch}
+                context={context}
+              />
+            ))
+          )}
         </ul>
       )}
     </li>

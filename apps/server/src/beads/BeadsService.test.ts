@@ -1132,7 +1132,7 @@ it.effect("never takes an answer it cannot trust for a deleted bead", () => {
       expect(holders(partial)).toEqual(["a-open", "held", "odd id"]);
     }
 
-    for (const body of [null, {}, { id: "other" }]) {
+    for (const body of [null, {}, { id: "other" }, { id: "odd id", status: "closed" }]) {
       phase = (path) => (path === "/issues/odd%20id" ? json(body) : undefined);
       const odd = yield* beads.projectTasks(alpha, links);
       expect(odd.closedError).toBe("Beads answered the lookup of odd id without it.");
@@ -1200,5 +1200,43 @@ it.effect("lists a bead closed mid-read once, and names no deleted bead on a sho
         .filter((request) => request.url.searchParams.get("q")?.includes('id="'))
         .map((request) => request.url.searchParams.get("q")),
     ).toEqual(['(status=closed OR status!=closed) AND (id="deleted" OR id="old")']);
+  }).pipe(Effect.provide(layerFor(fake.deps, { enabled: true })));
+});
+
+it.effect("takes no lookup answer that names beads it did not ask for", () => {
+  const ids = Array.from({ length: 51 }, (_, index) => `w-${index}`);
+  const last = issueRow({ id: "w-50", title: "w-50", status: "closed", closed_at: closedOn(1) });
+  const fake = fakeBeads({
+    modes: { [ALPHA_ROOT]: "server" },
+    stored: [issueRow({ id: "a-open", title: "open work", status: "open" })],
+    // The first lookup answers with the second one's bead; the second answers whole and empty.
+    answer: (_path, url) => {
+      const q = url.searchParams.get("q") ?? "";
+      if (q === "status=closed") return json({ has_more: false, items: [] });
+      if (q.includes('id="w-0"')) return json({ has_more: false, items: [last] });
+      if (q.includes('id="w-50"')) return json({ has_more: false, items: [] });
+      return undefined;
+    },
+  });
+  return Effect.gen(function* () {
+    const beads = yield* BeadsService;
+    const tasks = yield* beads.projectTasks(
+      alpha,
+      Effect.succeed(
+        ["a-open", ...ids].map((issueId) => ({
+          ...branchLink(issueId, "open"),
+          branch: "feat/shared",
+        })),
+      ),
+    );
+    expect(tasks.closedError).toBe("Beads answered a lookup with rows that do not match it.");
+    // w-50 is not taken from the wrong answer, so it lands in no lane; the right one deletes it.
+    expect(tasks.tasks.map((task) => task.id)).toEqual(["a-open"]);
+    // The wrong answer deletes none of the beads it was asked for.
+    expect(tasks.branches.map((link) => link.issueId)).toEqual(["a-open", ...ids.slice(0, 50)]);
+    const lookups = fake
+      .requests()
+      .filter((request) => request.url.searchParams.get("q")?.includes('id="'));
+    expect(lookups.map((request) => request.url.searchParams.get("limit"))).toEqual(["50", "1"]);
   }).pipe(Effect.provide(layerFor(fake.deps, { enabled: true })));
 });

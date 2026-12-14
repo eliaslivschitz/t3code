@@ -344,6 +344,18 @@ const toBrief = (item: unknown): BeadsIssueBrief | null => {
   };
 };
 
+type BeadRow = Record<string, unknown> & {
+  readonly id: string;
+  readonly title: string;
+  readonly status: string;
+};
+
+/** A row the tasks read takes as a bead: an id, a title and a status. */
+const isBeadRow = (record: Record<string, unknown> | null): record is BeadRow =>
+  typeof record?.id === "string" &&
+  typeof record.title === "string" &&
+  typeof record.status === "string";
+
 const itemsOf = (page: unknown): ReadonlyArray<unknown> => {
   const items = asRecord(page)?.items;
   return Array.isArray(items) ? items : [];
@@ -1034,11 +1046,7 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
     const closed = new Map<string, Record<string, unknown>>();
     // The open and closed reads run together, so a bead closed between them is in both: open wins.
     const keepClosed = (record: Record<string, unknown> | null) => {
-      if (
-        record?.status === "closed" &&
-        typeof record.id === "string" &&
-        !listedIds.has(record.id)
-      ) {
+      if (isBeadRow(record) && record.status === "closed" && !listedIds.has(record.id)) {
         closed.set(record.id, record);
       }
     };
@@ -1096,11 +1104,14 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
         closedError ??= result.error;
         return;
       }
-      const records = result.items.map(asRecord);
-      for (const record of records) {
-        const id = record?.id;
-        if (typeof id === "string" && held.has(id)) keepClosed(record);
+      const asked = new Set(plan.chunks[index]);
+      const rows = result.items.map(asRecord);
+      // A row this lookup did not ask for, or one that is no bead, says nothing about its beads.
+      if (!rows.every((row): row is BeadRow => isBeadRow(row) && asked.has(row.id))) {
+        closedError ??= "Beads answered a lookup with rows that do not match it.";
+        return;
       }
+      for (const row of rows) if (held.has(row.id)) keepClosed(row);
       // Only an answer that says it is whole shows which of the rest were deleted.
       if (!result.whole) {
         closedError ??= result.more
@@ -1108,15 +1119,16 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
           : "Beads did not say whether it answered all of a lookup.";
         return;
       }
-      const answered = new Set(records.map((record) => record?.id));
-      for (const id of plan.chunks[index] ?? []) if (!answered.has(id)) gone.add(id);
+      const answered = new Set(rows.map((row) => row.id));
+      for (const id of asked) if (!answered.has(id)) gone.add(id);
     });
     for (const { id, item, error } of single) {
       const record = asRecord(item);
       if (error !== null) closedError ??= error;
       else if (item === missing) gone.add(id);
-      else if (record?.id !== id) closedError ??= `Beads answered the lookup of ${id} without it.`;
-      else if (held.has(id)) keepClosed(record);
+      else if (!isBeadRow(record) || record.id !== id) {
+        closedError ??= `Beads answered the lookup of ${id} without it.`;
+      } else if (held.has(id)) keepClosed(record);
     }
     const tasks = [
       ...listed,

@@ -81,7 +81,9 @@ export function useProjectWork(
         changeInFlight.current = true;
         setChangeError(null);
         setChanging(true);
-        void branchAction({ environmentId, input: { projectId, ...request } })
+        // Started inside a promise, so even a throw before it returns resets the flags below.
+        void Promise.resolve()
+          .then(() => branchAction({ environmentId, input: { projectId, ...request } }))
           .then((outcome) => {
             if (outcome._tag === "Failure" && isAtomCommandInterrupted(outcome)) return;
             if (outcome._tag === "Failure") {
