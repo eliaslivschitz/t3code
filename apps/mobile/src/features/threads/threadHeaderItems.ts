@@ -1,3 +1,4 @@
+import type { AppSymbolName } from "../../components/ui/AppSymbol";
 import type { AppBarAction, AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
 
 interface MenuRow {
@@ -23,7 +24,8 @@ export interface ThreadHeaderItemsInput {
   } | null;
   readonly threadPage: (() => void) | undefined;
   readonly agents: MenuRow | null;
-  readonly beads: MenuRow | null;
+  /** Beads is the bar's first button. */
+  readonly beads: (Omit<MenuRow, "icon"> & { readonly icon: AppSymbolName }) | null;
   /** The thread's git menu, whose rows lead the menu's workspace section as they are. */
   readonly gitMenu: AppBarMenu | null;
   readonly terminal: MenuRow | null;
@@ -34,7 +36,8 @@ export interface ThreadHeaderItemsInput {
 const row = (id: string, item: MenuRow): AppBarMenuItem => ({ id, ...item });
 
 /**
- * The saved thread's bar: Files and the thread page as buttons, everything else in one menu.
+ * The saved thread's bar: Beads and the thread page as buttons, everything else (Files included)
+ * in one menu.
  * Two buttons at most and none overflow-only, so Android's header never adds an automatic
  * overflow next to the menu, at any width.
  */
@@ -43,14 +46,16 @@ export function buildThreadHeaderItems(input: ThreadHeaderItemsInput): {
   readonly menu: AppBarMenu | null;
 } {
   const actions: AppBarAction[] = [];
-  if (input.files !== null) {
+  if (input.beads) {
     actions.push({
-      accessibilityLabel: input.labels.files,
-      icon: "folder",
-      selected: input.files.selected,
-      disabled: input.files.disabled,
+      accessibilityLabel: input.beads.subtitle
+        ? `${input.beads.title}, ${input.beads.subtitle}`
+        : input.beads.title,
+      icon: input.beads.icon,
+      selected: input.beads.selected,
+      disabled: input.beads.disabled,
       separateBackground: false,
-      onPress: input.files.onPress,
+      onPress: input.beads.onPress,
     });
   }
   if (input.threadPage) {
@@ -63,8 +68,16 @@ export function buildThreadHeaderItems(input: ThreadHeaderItemsInput): {
   }
 
   const panes = [
+    input.files
+      ? row("thread-files", {
+          title: input.labels.files,
+          icon: "folder",
+          selected: input.files.selected,
+          disabled: input.files.disabled,
+          onPress: input.files.onPress,
+        })
+      : null,
     input.agents ? row("thread-agents", input.agents) : null,
-    input.beads ? row("thread-beads", input.beads) : null,
   ].filter((item) => item !== null);
   const tools = [
     input.terminal ? row("thread-terminal", input.terminal) : null,

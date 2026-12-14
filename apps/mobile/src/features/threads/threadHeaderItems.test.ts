@@ -20,7 +20,7 @@ it("never gives the bar a third action or an overflow-only one", () => {
     files: { selected: false, disabled: false, onPress: noop },
     threadPage: noop,
     agents: row("Agents"),
-    beads: row("Beads"),
+    beads: { title: "Beads", icon: "circle.inset.filled", onPress: noop },
     gitMenu,
     terminal: row("Open terminal"),
     editor: row("Open in Devin"),
