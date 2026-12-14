@@ -16,7 +16,7 @@ import {
 import { projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import { projectTaskLabels } from "@t3tools/shared/projectTasksCopy";
 import { useGT, useLocale, useMessages } from "gt-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import * as Schema from "effect/Schema";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useEnvironment } from "../../state/environments";
@@ -52,6 +52,8 @@ export function ProjectDashboardView({
   );
   const [branchChanging, setBranchChanging] = useState(false);
   const [branchError, setBranchError] = useState<string | null>(null);
+  // A second abandon or restore waits until the first one answers.
+  const branchInFlight = useRef(false);
   const shells = useQuietThreadShells();
   const resolve = useMessages();
   const locale = useLocale();
@@ -93,13 +95,18 @@ export function ProjectDashboardView({
   const labels = projectDashboardLabels(resolve);
   const taskLabels = projectTaskLabels(resolve);
   const status = connected ? null : gt`Disconnected`;
+  const tasksBusy = workView === "tasks" && (tasks.isPending || branchChanging);
   const changeBranch = (request: BranchActionRequest) => {
+    if (branchInFlight.current) return;
+    branchInFlight.current = true;
     setBranchError(null);
     setBranchChanging(true);
     void branchAction({ environmentId, input: { projectId: project.id, ...request } }).then(
       (outcome) => {
+        branchInFlight.current = false;
         setBranchChanging(false);
-        if (outcome._tag === "Failure" && !isAtomCommandInterrupted(outcome)) {
+        if (outcome._tag === "Failure" && isAtomCommandInterrupted(outcome)) return;
+        if (outcome._tag === "Failure") {
           const error = squashAtomCommandFailure(outcome);
           setBranchError(error instanceof Error ? error.message : gt`An error occurred.`);
         }
@@ -119,8 +126,9 @@ export function ProjectDashboardView({
         error={result.error}
         locale={locale}
         labels={labels}
-        refreshDisabled={!connected || result.isPending}
+        refreshDisabled={!connected || result.isPending || tasksBusy}
         onRefresh={() => {
+          setBranchError(null);
           result.refresh();
           if (workView === "tasks") tasks.refresh();
         }}

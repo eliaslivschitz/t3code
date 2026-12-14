@@ -633,7 +633,9 @@ export function Dashboard({
   };
   // A topic change rewrites thread tags; read the dashboard again so no row keeps its old topic.
   const refreshAfter = (pending: Promise<unknown>) => void pending.then(dashboard.refresh);
+  const refreshing = dashboard.isPending || work.refreshing;
   const refreshPage = () => {
+    if (!connected || refreshing) return;
     dashboard.refresh();
     work.refresh();
   };
@@ -711,10 +713,12 @@ export function Dashboard({
         settingsLabel={labels.projectSettings}
         onSettings={() => setSettingsOpen(true)}
         refreshLabel={gt`Refresh`}
-        refreshDisabled={dashboard.isPending}
+        refreshDisabled={!connected || refreshing}
         onRefresh={refreshPage}
       >
-        <Content refresh={{ pending: dashboard.isPending, run: refreshPage }}>
+        <Content
+          {...(connected ? { refresh: { pending: dashboard.isPending, run: refreshPage } } : {})}
+        >
           {dashboard.error ? (
             <ListActionRow
               label={gt`Retry`}

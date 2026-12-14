@@ -71,6 +71,8 @@ it("takes the tasks view's actions only whole, with a one-line reason the server
     { kind: "branch-action", action: "abandon", ...target },
     { kind: "branch-action", action: "abandon", reason: "   ", ...target },
     { kind: "branch-action", action: "abandon", reason: "x".repeat(201), ...target },
+    { kind: "branch-action", action: "abandon", reason: "two\nlines", ...target },
+    { kind: "branch-action", action: "abandon", reason: "bell\u0007", ...target },
     { kind: "branch-action", action: "delete", ...target },
     { kind: "branch-action", action: "restore", issueId: "", branch: "feat/tasks" },
     { kind: "branch-action", action: "restore", issueId: "t3-a1" },

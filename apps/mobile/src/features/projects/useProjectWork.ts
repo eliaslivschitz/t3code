@@ -11,7 +11,7 @@ import type { ProjectWorkView } from "@t3tools/project-dashboard-dom/tasks";
 import { projectTaskLabels } from "@t3tools/shared/projectTasksCopy";
 import Storage from "expo-sqlite/kv-store";
 import { useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -38,6 +38,8 @@ export function useProjectWork(
   );
   const [changing, setChanging] = useState(false);
   const [changeError, setChangeError] = useState<string | null>(null);
+  // A second abandon or restore waits until the first one answers.
+  const changeInFlight = useRef(false);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   // Each read asks Git about every linked branch, so it runs only while Tasks shows.
   const tasks = useEnvironmentQuery(
@@ -58,6 +60,11 @@ export function useProjectWork(
       canRefresh: connected,
     },
   };
+  /** Reads the tasks again while they show, and drops the last change's error. */
+  const refresh = () => {
+    setChangeError(null);
+    if (view === "tasks" && connected) tasks.refresh();
+  };
   const onAction = (action: ProjectPageAction): boolean => {
     switch (action.kind) {
       case "work-view":
@@ -65,17 +72,19 @@ export function useProjectWork(
         setView(action.view);
         return true;
       case "tasks-refresh":
-        setChangeError(null);
-        if (connected) tasks.refresh();
+        refresh();
         return true;
       case "branch-action": {
-        if (!canOperate || !connected) return true;
+        if (!canOperate || !connected || changeInFlight.current) return true;
         const { kind: _kind, ...request } = action;
+        changeInFlight.current = true;
         setChangeError(null);
         setChanging(true);
         void branchAction({ environmentId, input: { projectId, ...request } }).then((outcome) => {
+          changeInFlight.current = false;
           setChanging(false);
-          if (outcome._tag === "Failure" && !isAtomCommandInterrupted(outcome)) {
+          if (outcome._tag === "Failure" && isAtomCommandInterrupted(outcome)) return;
+          if (outcome._tag === "Failure") {
             const error = squashAtomCommandFailure(outcome);
             setChangeError(error instanceof Error ? error.message : gt`An error occurred.`);
           }
@@ -87,9 +96,7 @@ export function useProjectWork(
         return false;
     }
   };
-  /** The page's own refresh, which reads the tasks again while they show. */
-  const refresh = () => {
-    if (view === "tasks" && connected) tasks.refresh();
-  };
-  return { view, page, onAction, refresh };
+  /** The tasks are being read or changed, so the page's own refresh waits. */
+  const refreshing = view === "tasks" && page.tasks.pending;
+  return { view, page, onAction, refresh, refreshing };
 }

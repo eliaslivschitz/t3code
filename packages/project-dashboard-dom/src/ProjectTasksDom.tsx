@@ -109,7 +109,6 @@ function BranchItem({
   const { labels, titles, onBranchAction, pending } = context;
   const [draft, setDraft] = useState<string | null>(null);
   const reason = draft === null ? "" : abandonReason(draft);
-  // A refresh may settle the branch while the form is open; the form goes with the Abandon button.
   const editing = onBranchAction !== null && draft !== null && branch.state === "open";
   const settledFor = branch.sharedWith.filter((id) => !branch.alsoWaiting.includes(id));
   return (
@@ -211,7 +210,7 @@ function TaskItem({ row, context }: { readonly row: TaskRow; readonly context: T
     counts.linked === 0
       ? [["none", branchesKnown && labels.noBranches]]
       : [
-          ["linked", number(counts.linked, branchesWord(counts.linked, labels, locale))],
+          ["linked", number(counts.linked, branchesWord(counts.linked, labels))],
           ["merged", number(counts.merged, labels.mergedWord)],
           ["open", number(counts.open, labels.unmergedWord)],
           ["gone", counts.gone > 0 && number(counts.gone, labels.goneWord)],
@@ -267,7 +266,9 @@ function TaskItem({ row, context }: { readonly row: TaskRow; readonly context: T
             ? branchesKnown && <li className="pd-task-branch pd-muted">{labels.noBranches}</li>
             : row.branches.map((branch) => (
                 <BranchItem
-                  key={branch.branch}
+                  // A new state starts a new row, so a reason typed before a refresh settled or
+                  // restored the branch never comes back.
+                  key={`${branch.state} ${branch.branch}`}
                   issueId={task.id}
                   branch={branch}
                   context={context}
@@ -421,7 +422,9 @@ export function ProjectTasksDom({
       )}
       {board && running && (
         <>
-          {running.tasks.length === 0 && <p className="pd-empty">{labels.noTasks}</p>}
+          {running.tasks.length === 0 && !running.closedError && (
+            <p className="pd-empty">{labels.noTasks}</p>
+          )}
           <Lane lane="open" rows={board.open} context={context} />
           {running.truncated && <p className="pd-muted">{labels.truncated}</p>}
           <Lane lane="waiting" rows={board.waiting} context={context} />

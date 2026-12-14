@@ -7,6 +7,7 @@ import { expect, it } from "@effect/vitest";
 import {
   BeadsError,
   type BeadsBranchLink,
+  type BeadsProjectTasks,
   MessageId,
   ProjectId,
   ThreadId,
@@ -112,8 +113,8 @@ function fakeBeads(
       readonly status: string;
       readonly closed_at?: string;
     }>;
-    /** Requests answered with HTTP 500. */
-    readonly fails?: (path: string, url: URL) => boolean;
+    /** An answer of its own for a request, instead of the fake's. */
+    readonly answer?: (path: string, url: URL) => Response | undefined;
   } = {},
 ) {
   const modes = new Map<string, BeadsMode>(Object.entries(options.modes ?? {}));
@@ -204,10 +205,16 @@ function fakeBeads(
         url,
         body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
       });
-      if (options.fails?.(path, url)) {
-        return json({ status: 500, title: "Internal Server Error", detail: "read failed" }, 500);
-      }
+      const answered = options.answer?.(path, url);
+      if (answered !== undefined) return answered;
       const { stored } = options;
+      const single = /^\/issues\/([^/:]+)$/.exec(path)?.[1];
+      if (stored && method === "GET" && single !== undefined) {
+        const issue = stored.find((entry) => entry.id === decodeURIComponent(single));
+        return issue
+          ? json(issue)
+          : json({ status: 404, title: "Not Found", detail: "no issue or wisp with that id" }, 404);
+      }
       if (stored && method === "GET" && (path === "/issues" || path === "/issues:query")) {
         const limit = Number(url.searchParams.get("limit"));
         const statuses = url.searchParams.getAll("status");
@@ -943,6 +950,9 @@ const branchLink = (
   linkedByThreadId: null,
 });
 
+const readFailed = () =>
+  json({ status: 500, title: "Internal Server Error", detail: "read failed" }, 500);
+
 const closedOn = (day: number) => `2026-11-${String(day).padStart(2, "0")}T00:00:00.000Z`;
 
 it.effect(
@@ -1036,10 +1046,14 @@ it.effect(
     const fake = fakeBeads({
       modes: { [ALPHA_ROOT]: "server" },
       stored: [issueRow({ id: "a-open", title: "open work", status: "open" })],
-      fails: (path, url) =>
-        failing === "open"
-          ? path === "/issues"
-          : (url.searchParams.get("q") ?? "").includes('id="'),
+      answer: (path, url) =>
+        (
+          failing === "open"
+            ? path === "/issues"
+            : (url.searchParams.get("q") ?? "").includes('id="')
+        )
+          ? readFailed()
+          : undefined,
     });
     const links = Effect.succeed([
       { ...branchLink("a-open", "open"), branch: "feat/shared" },
@@ -1064,3 +1078,62 @@ it.effect(
     }).pipe(Effect.provide(layerFor(fake.deps, { enabled: true })));
   },
 );
+
+it.effect("never takes an answer it cannot trust for a deleted bead", () => {
+  let phase: (path: string, url: URL) => Response | undefined = () => undefined;
+  const fake = fakeBeads({
+    modes: { [ALPHA_ROOT]: "server" },
+    stored: [
+      issueRow({ id: "a-open", title: "open work", status: "open" }),
+      issueRow({ id: "held", title: "held", status: "closed", closed_at: closedOn(2) }),
+      issueRow({ id: "odd id", title: "odd", status: "closed", closed_at: closedOn(1) }),
+    ],
+    // No recent window, so every closed bead here comes from a lookup by id.
+    answer: (path, url) =>
+      phase(path, url) ??
+      (url.searchParams.get("q") === "status=closed"
+        ? json({ has_more: false, items: [] })
+        : undefined),
+  });
+  const links = Effect.succeed(
+    ["a-open", "held", "odd id", "gone id"].map((issueId) => ({
+      ...branchLink(issueId, "open"),
+      branch: "feat/shared",
+    })),
+  );
+  const holders = (tasks: BeadsProjectTasks) => tasks.branches.map((link) => link.issueId);
+  return Effect.gen(function* () {
+    const beads = yield* BeadsService;
+    // An id a query term cannot carry is read on its own: found, or deleted on a 404.
+    const whole = yield* beads.projectTasks(alpha, links);
+    expect(whole.tasks.map((task) => task.id)).toEqual(["a-open", "held", "odd id"]);
+    expect(holders(whole)).toEqual(["a-open", "held", "odd id"]);
+    expect(whole.closedError).toBeNull();
+    expect(
+      fake
+        .requests()
+        .filter((request) => request.path.startsWith("/issues/"))
+        .map((request) => decodeURIComponent(request.path))
+        .sort(),
+    ).toEqual(["/issues/gone id", "/issues/odd id"]);
+
+    phase = (_path, url) =>
+      (url.searchParams.get("q") ?? "").includes('id="')
+        ? json({ has_more: true, items: [] })
+        : undefined;
+    const partial = yield* beads.projectTasks(alpha, links);
+    expect(partial.closedError).toBe("Beads answered only part of a lookup.");
+    expect(holders(partial)).toEqual(["a-open", "held", "odd id"]);
+
+    phase = (path) => (path === "/issues/odd%20id" ? readFailed() : undefined);
+    const unread = yield* beads.projectTasks(alpha, links);
+    expect(unread.closedError).toBe("Internal Server Error: read failed");
+    expect(holders(unread)).toEqual(["a-open", "held", "odd id"]);
+
+    phase = (path) => (path === "/issues" ? json({ has_more: false }) : undefined);
+    expect(yield* beads.projectTasks(alpha, links)).toMatchObject({
+      error: "Beads answered without a list of issues.",
+      tasks: [],
+    });
+  }).pipe(Effect.provide(layerFor(fake.deps, { enabled: true })));
+});

@@ -139,9 +139,9 @@ export const branchWord = (state: BeadsBranchState, labels: ProjectTaskLabels) =
 export const laneWord = (lane: TaskLane, labels: ProjectTaskLabels) =>
   lane === "open" ? labels.openLane : lane === "waiting" ? labels.waitingLane : labels.doneLane;
 
-/** Labels reach the app's page as plain strings, so the page picks the plural form itself. */
-export const branchesWord = (count: number, labels: ProjectTaskLabels, locale: string) =>
-  new Intl.PluralRules(locale).select(count) === "one" ? labels.branchOne : labels.branchOther;
+/** The copy is English in every locale, and reaches the app's page as plain strings. */
+export const branchesWord = (count: number, labels: ProjectTaskLabels) =>
+  count === 1 ? labels.branchOne : labels.branchOther;
 
 /** The read when it lists tasks: Beads running and the open beads read. */
 export const listedTasks = (data: BeadsProjectTasks | null) =>
@@ -155,7 +155,7 @@ export const tasksBlocked = (data: BeadsProjectTasks | null, labels: ProjectTask
       ? labels.beadsOff
       : data.state === "not-initialized"
         ? labels.beadsNotSetUp
-        : (data.error ?? labels.beadsUnavailable);
+        : data.error || labels.beadsUnavailable;
 
 /** A typed abandon reason as the server takes it: one line, trimmed. Empty means none. */
 export const abandonReason = (text: string) => text.replace(/\p{Cc}/gu, " ").trim();

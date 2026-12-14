@@ -65,9 +65,10 @@ const TASK_OPEN_STATUSES = ["open", "in_progress", "blocked", "deferred"];
 const TASK_OPEN_LIMIT = 200;
 /** The most recently closed beads the tasks view shows, linked to a branch or not. */
 const TASK_RECENT_CLOSED = 20;
-/** Linked beads per `issues:query` read. */
+/** Linked beads per `issues:query` read, and the longest query string one read sends. */
 const TASK_QUERY_CHUNK = 50;
-/** Every bead id `bd` makes; anything else would not survive a query expression unquoted. */
+const TASK_QUERY_MAX_LENGTH = 2048;
+/** Ids safe inside a quoted `issues:query` term; any other id is read on its own. */
 const PLAIN_BEAD_ID = /^[\w.-]+$/;
 
 export type BeadsQueryValue = string | number | boolean | ReadonlyArray<string> | undefined;
@@ -449,10 +450,20 @@ const toTask = (item: unknown): BeadsTask | null => {
 const beadsByIdQuery = (ids: ReadonlyArray<string>) =>
   `(status=closed OR status!=closed) AND (${ids.map((id) => `id="${id}"`).join(" OR ")})`;
 
-const chunksOf = <A>(items: ReadonlyArray<A>, size: number): ReadonlyArray<ReadonlyArray<A>> =>
-  Array.from({ length: Math.ceil(items.length / size) }, (_, index) =>
-    items.slice(index * size, (index + 1) * size),
-  );
+/** Ids in groups one `issues:query` read carries: a few dozen, in a short query string. */
+const idChunks = (ids: ReadonlyArray<string>): ReadonlyArray<ReadonlyArray<string>> => {
+  const chunks: Array<Array<string>> = [];
+  for (const id of ids) {
+    const last = chunks.at(-1);
+    const fits =
+      last !== undefined &&
+      last.length < TASK_QUERY_CHUNK &&
+      encodeURIComponent(beadsByIdQuery([...last, id])).length <= TASK_QUERY_MAX_LENGTH;
+    if (fits) last.push(id);
+    else chunks.push([id]);
+  }
+  return chunks;
+};
 
 const isBeadsError = Schema.is(BeadsError);
 
@@ -778,7 +789,12 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
     return start(binary, project.root);
   };
 
-  const call = async (target: Serve, request: BeadsHttpRequest): Promise<unknown> => {
+  /** With `missing`, a 404 answers `missing` instead of failing. */
+  const call = async (
+    target: Serve,
+    request: BeadsHttpRequest,
+    missing?: symbol,
+  ): Promise<unknown> => {
     await target.up;
     // `up` stays resolved after the child dies; its state says whether it still answers.
     if (target.state !== "running" || target.url === null) {
@@ -798,6 +814,7 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
     } catch {
       // Not JSON; keep the text.
     }
+    if (response.status === 404 && missing !== undefined) return missing;
     if (!response.ok) throw new BeadsError({ message: problemMessage(response.status, body) });
     return body;
   };
@@ -951,11 +968,12 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
     const read = (path: string, query: NonNullable<BeadsHttpRequest["query"]>) =>
       Effect.promise(() =>
         call(target, { method: "GET", path, query }).then(
-          (page) => ({
-            items: itemsOf(page),
-            more: asRecord(page)?.has_more === true,
-            error: null,
-          }),
+          (page) => {
+            const items = asRecord(page)?.items;
+            return Array.isArray(items)
+              ? { items, more: asRecord(page)?.has_more === true, error: null }
+              : { items: null, more: false, error: "Beads answered without a list of issues." };
+          },
           (error: unknown) => ({ items: null, more: false, error: errorMessage(error) }),
         ),
       );
@@ -1001,15 +1019,33 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
         branches
           .filter((link) => link.state === "open" || link.state === "abandoned")
           .map((link) => link.issueId)
-          .filter((id) => !known.has(id) && PLAIN_BEAD_ID.test(id)),
+          .filter((id) => !known.has(id)),
       ),
     ];
-    const chunks = chunksOf(toRead, TASK_QUERY_CHUNK);
-    const linked = yield* Effect.forEach(
-      chunks,
-      (ids) => read("/issues:query", { q: beadsByIdQuery(ids), limit: ids.length }),
-      { concurrency: 4 },
-    );
+    const chunks = idChunks(toRead.filter((id) => PLAIN_BEAD_ID.test(id)));
+    const missing = Symbol("missing");
+    const [linked, single] = yield* Effect.all([
+      Effect.forEach(
+        chunks,
+        (ids) => read("/issues:query", { q: beadsByIdQuery(ids), limit: ids.length }),
+        { concurrency: 4 },
+      ),
+      Effect.forEach(
+        toRead.filter((id) => !PLAIN_BEAD_ID.test(id)),
+        (id) =>
+          Effect.promise(() =>
+            call(
+              target,
+              { method: "GET", path: `/issues/${encodeURIComponent(id)}` },
+              missing,
+            ).then(
+              (item) => ({ id, item, error: null }),
+              (error: unknown) => ({ id, item: null, error: errorMessage(error) }),
+            ),
+          ),
+        { concurrency: 4 },
+      ),
+    ]);
     const gone = new Set<string>();
     let closedError = recent.error;
     linked.forEach((result, index) => {
@@ -1018,9 +1054,19 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
         return;
       }
       keepClosed(result.items);
+      // An answer that left beads out cannot say which of the rest were deleted.
+      if (result.more) {
+        closedError ??= "Beads answered only part of a lookup.";
+        return;
+      }
       const answered = new Set(result.items.map((item) => asRecord(item)?.id));
       for (const id of chunks[index] ?? []) if (!answered.has(id)) gone.add(id);
     });
+    for (const { id, item, error } of single) {
+      if (error !== null) closedError ??= error;
+      else if (item === missing) gone.add(id);
+      else keepClosed([item]);
+    }
     const tasks = [
       ...listed,
       ...[...closed.values()]

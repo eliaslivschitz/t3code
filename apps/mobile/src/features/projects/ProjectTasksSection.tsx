@@ -43,7 +43,7 @@ function countsText(
   if (counts.linked === 0) return branchesKnown && labels.noBranches;
   const n = (value: number, word: string) => `${value.toLocaleString(locale)} ${word}`;
   return [
-    n(counts.linked, branchesWord(counts.linked, labels, locale)),
+    n(counts.linked, branchesWord(counts.linked, labels)),
     n(counts.merged, labels.mergedWord),
     n(counts.open, labels.unmergedWord),
     counts.gone > 0 && n(counts.gone, labels.goneWord),
@@ -241,7 +241,9 @@ export function ProjectTasksSection({
         {running?.closedError ? (
           <Notice>{`${labels.closedUnread} ${running.closedError}`}</Notice>
         ) : null}
-        {running && running.tasks.length === 0 ? <Notice>{labels.noTasks}</Notice> : null}
+        {running && running.tasks.length === 0 && !running.closedError ? (
+          <Notice>{labels.noTasks}</Notice>
+        ) : null}
         {running?.truncated ? <Notice>{labels.truncated}</Notice> : null}
       </ListSection>
       {board ? (

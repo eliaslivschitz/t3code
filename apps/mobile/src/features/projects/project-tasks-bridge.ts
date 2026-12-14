@@ -44,7 +44,8 @@ export function parseProjectTasksAction(
       return action === "abandon" &&
         isText(reason) &&
         reason.trim() !== "" &&
-        reason.length <= BEADS_ABANDON_REASON_MAX_LENGTH
+        reason.length <= BEADS_ABANDON_REASON_MAX_LENGTH &&
+        !/\p{Cc}/u.test(reason)
         ? { kind: "branch-action", action, issueId, branch, reason }
         : null;
     }
