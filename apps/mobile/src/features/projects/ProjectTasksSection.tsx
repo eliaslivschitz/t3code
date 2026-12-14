@@ -107,8 +107,10 @@ function TaskRows({
       {rows.map((row) => {
         const { task } = row;
         const expanded = openId === task.id;
+        const waiting = task.waitingOwner && task.status !== "closed";
         const description = [
           taskStatusWord(task.status, labels),
+          waiting && labels.waitingForYou,
           task.ownerCloses && task.status !== "closed" && labels.ownerCloses,
           row.branches.some((branch) => branch.sharedWith.length > 0) && labels.shared,
           countsText(row, labels, locale, branchesKnown),
@@ -136,6 +138,14 @@ function TaskRows({
                 }
               />
             </Pressable>
+            {waiting && canChange ? (
+              <ListActionRow
+                label={labels.closeTask}
+                disabled={pending}
+                accessibilityLabel={`${labels.closeTask} ${isolateText(task.title)}`}
+                onPress={() => onAction({ kind: "task-close", issueId: task.id })}
+              />
+            ) : null}
             {expanded && branchesKnown && row.branches.length === 0 ? (
               <Notice>{labels.noBranches}</Notice>
             ) : null}

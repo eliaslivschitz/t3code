@@ -1,4 +1,5 @@
 import {
+  type AtomCommandResult,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
@@ -49,6 +50,7 @@ export function useProjectWork(
     serverEnvironment.beadsBranchAction,
     "change a bead's branch link",
   );
+  const ownerAction = useAtomCommand(serverEnvironment.beadsOwnerAction, "close a bead");
   const page: ProjectWorkPage = {
     view,
     tasks: {
@@ -66,6 +68,29 @@ export function useProjectWork(
     setChangeError(null);
     if (view === "tasks" && connected) tasks.refresh();
   };
+  /** One branch change or close at a time; the tasks are read again after it answers. */
+  const change = (send: () => Promise<AtomCommandResult<unknown, unknown>>) => {
+    if (!canOperate || !connected || changeInFlight.current) return;
+    changeInFlight.current = true;
+    setChangeError(null);
+    setChanging(true);
+    // Started inside a promise, so even a throw before it returns resets the flags below.
+    void Promise.resolve()
+      .then(send)
+      .then((outcome) => {
+        if (outcome._tag === "Failure" && isAtomCommandInterrupted(outcome)) return;
+        if (outcome._tag === "Failure") {
+          const error = squashAtomCommandFailure(outcome);
+          setChangeError(error instanceof Error ? error.message : gt`An error occurred.`);
+        }
+        tasks.refresh();
+      })
+      .catch(() => setChangeError(gt`An error occurred.`))
+      .finally(() => {
+        changeInFlight.current = false;
+        setChanging(false);
+      });
+  };
   const onAction = (action: ProjectPageAction): boolean => {
     switch (action.kind) {
       case "work-view":
@@ -76,29 +101,18 @@ export function useProjectWork(
         refresh();
         return true;
       case "branch-action": {
-        if (!canOperate || !connected || changeInFlight.current) return true;
         const { kind: _kind, ...request } = action;
-        changeInFlight.current = true;
-        setChangeError(null);
-        setChanging(true);
-        // Started inside a promise, so even a throw before it returns resets the flags below.
-        void Promise.resolve()
-          .then(() => branchAction({ environmentId, input: { projectId, ...request } }))
-          .then((outcome) => {
-            if (outcome._tag === "Failure" && isAtomCommandInterrupted(outcome)) return;
-            if (outcome._tag === "Failure") {
-              const error = squashAtomCommandFailure(outcome);
-              setChangeError(error instanceof Error ? error.message : gt`An error occurred.`);
-            }
-            tasks.refresh();
-          })
-          .catch(() => setChangeError(gt`An error occurred.`))
-          .finally(() => {
-            changeInFlight.current = false;
-            setChanging(false);
-          });
+        change(() => branchAction({ environmentId, input: { projectId, ...request } }));
         return true;
       }
+      case "task-close":
+        change(() =>
+          ownerAction({
+            environmentId,
+            input: { projectId, issueId: action.issueId, action: "close" },
+          }),
+        );
+        return true;
       default:
         return false;
     }

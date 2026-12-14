@@ -14,14 +14,21 @@ export const BeadsSettings = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Empty finds `bd` on PATH. */
   binaryPath: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  /** Settling, archiving or deleting a thread moves the beads it made along with it. */
+  syncWithThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
 });
 export type BeadsSettings = typeof BeadsSettings.Type;
 
-export const DEFAULT_BEADS_SETTINGS: BeadsSettings = { enabled: false, binaryPath: "" };
+export const DEFAULT_BEADS_SETTINGS: BeadsSettings = {
+  enabled: false,
+  binaryPath: "",
+  syncWithThreads: true,
+};
 
 export const BeadsSettingsPatch = Schema.Struct({
   enabled: Schema.optionalKey(Schema.Boolean),
   binaryPath: Schema.optionalKey(Schema.String),
+  syncWithThreads: Schema.optionalKey(Schema.Boolean),
 });
 export type BeadsSettingsPatch = typeof BeadsSettingsPatch.Type;
 
@@ -61,6 +68,8 @@ export const BeadsThreadIssue = Schema.Struct({
   sourceMessageId: Schema.NullOr(MessageId),
   /** Labeled `owner-closes`: only the owner closes it, from a client. */
   ownerCloses: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Labeled `waiting-owner`: its thread settled or went away, and the owner decides. */
+  waitingOwner: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
 });
 export type BeadsThreadIssue = typeof BeadsThreadIssue.Type;
 
@@ -171,6 +180,8 @@ export const BeadsTask = Schema.Struct({
   ...BeadsIssueBrief.fields,
   /** Labeled `owner-closes`: only the owner closes it, from a client. */
   ownerCloses: Schema.Boolean,
+  /** Labeled `waiting-owner`: its thread settled or went away, and the owner decides. */
+  waitingOwner: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
 });
 export type BeadsTask = typeof BeadsTask.Type;
 
@@ -216,6 +227,9 @@ export const beadSettledState = (
 
 /** A bead with this label is closed only by the owner; agents and the turn judge cannot. */
 export const BEADS_OWNER_CLOSES_LABEL = "owner-closes";
+
+/** Its thread settled, was archived or deleted while it stayed open; the owner decides. */
+export const BEADS_WAITING_OWNER_LABEL = "waiting-owner";
 
 /** Issue metadata key that records the thread that created a bead. */
 export const BEADS_THREAD_KEY = "t3_thread";

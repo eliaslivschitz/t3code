@@ -84,6 +84,7 @@ Enable **Settings → Labs → Boring sidebar (group by project)** on web, deskt
 - **Per-thread override**: Click the thread's title above the chat → **Auto-settle behavior → Never** to exempt a single thread.
 - **Drag-to-settle** (web/desktop): Press and drag down/up from a thread's **Settle**, **Un-settle**, or **Wake** button to act on a contiguous range (`Esc` cancels).
 - **Offline settle/snooze**: Queues locally (**Pending** / **Waiting to sync**) and syncs on reconnect; remote changes take precedence if the thread changed in the meantime.
+- **Beads tasks follow the thread**: In a project with Beads, settling a thread closes the open tasks that thread made. Tasks labeled `owner-closes` stay open and show **Waiting for you**, with a **Close** button in the project's Tasks view. When you reopen or pin the thread, the tasks settling closed reopen; a thread that wakes up on its own (a new run, an agent's message) leaves them closed and adds a note. Archiving or deleting a thread marks its open tasks **Waiting for you**; unarchiving clears that. Turn it off with **Settings → Beads → Sync tasks with threads**.
 - **Worktree cleanup on settle**: Enable **Run in the thread's worktree when the thread settles** on a project action (or `"runOnSettle": true` in `t3.json`), e.g. `cargo clean`, to reclaim disk space automatically in worktree threads.
 
 ![Dragging down from one thread's Settle button selects the threads below it; releasing settles all of them and the Settled count goes up](./images/drag-to-settle.webp)

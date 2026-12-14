@@ -106,6 +106,25 @@ function BeadsSettingsBody(props: { readonly environmentId: EnvironmentId }) {
           }
         />
         <SettingsRow
+          title={gt`Sync tasks with threads`}
+          description={gt`Settling a thread closes the open tasks it made. Tasks only you close wait for you instead. When you reopen or pin the thread, the tasks settling closed reopen. Archiving or deleting a thread leaves its open tasks waiting for you.`}
+          control={
+            <Switch
+              aria-label={gt`Sync tasks with threads`}
+              checked={settings.syncWithThreads}
+              disabled={!canWrite || busy !== null}
+              onCheckedChange={(syncWithThreads) =>
+                void run("settings", () =>
+                  updateSettings({
+                    environmentId,
+                    input: { patch: { beads: { syncWithThreads } } },
+                  }),
+                )
+              }
+            />
+          }
+        />
+        <SettingsRow
           title={gt`bd path`}
           description={gt`Leave empty to find bd on PATH. bd serve needs Dolt, so dolt must be on PATH or next to bd.`}
           control={

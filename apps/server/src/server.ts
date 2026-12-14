@@ -65,6 +65,7 @@ import * as SpeechModelStore from "./speech/SpeechModelStore.ts";
 import * as HexService from "./speech/hex/HexService.ts";
 import * as BeadBranchStatus from "./beads/BeadBranchStatus.ts";
 import * as BeadsService from "./beads/BeadsService.ts";
+import * as BeadsThreadSync from "./beads/BeadsThreadSync.ts";
 import * as BeadsTurnJudge from "./beads/BeadsTurnJudge.ts";
 import * as LocalSpeechSynthesis from "./speech/LocalSpeechSynthesis.ts";
 import * as MathSpeech from "./speech/MathSpeech.ts";
@@ -853,6 +854,11 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provide(BeadsService.layer),
     Layer.provide(ProjectionStoreV2.layer),
   ),
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      yield* (yield* BeadsThreadSync.BeadsThreadSync).start();
+    }),
+  ).pipe(Layer.provide(BeadsThreadSync.layer), Layer.provide(BeadsService.layer)),
   Layer.effectDiscard(
     Effect.gen(function* () {
       yield* (yield* StallWatchdog.StallWatchdog).start();

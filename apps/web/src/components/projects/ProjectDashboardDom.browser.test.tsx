@@ -384,6 +384,7 @@ function projectTasks(fields: Partial<BeadsProjectTasks> = {}): BeadsProjectTask
     issueType: "task",
     assignee: null,
     ownerCloses: true,
+    waitingOwner: false,
   });
   const link = (issueId: string, branch: string, state: "open" | "abandoned") => ({
     issueId,
@@ -426,6 +427,7 @@ function TasksPage(props: {
           labels={taskLabels}
           canRefresh
           onRefresh={vi.fn()}
+          onCloseTask={vi.fn()}
         />
       ),
     },
@@ -494,6 +496,7 @@ it("says why a failed read lists nothing instead of claiming there are no tasks"
       canRefresh={false}
       onRefresh={vi.fn()}
       onBranchAction={vi.fn()}
+      onCloseTask={vi.fn()}
     />,
   );
   await expect.element(screen.getByText("Beads answered HTTP 500.")).toBeVisible();

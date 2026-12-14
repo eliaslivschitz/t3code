@@ -68,6 +68,7 @@ const {
         issueType: "task",
         assignee: null,
         ownerCloses: false,
+        waitingOwner: false,
       },
     ],
     branches: [
@@ -368,6 +369,7 @@ vi.mock("../../state/server", () => ({
     scheduledTasksLive: () => ({ data: scheduled }),
     beadsTasks: () => ({ data: tasks, error: null, isPending: false, refresh: () => undefined }),
     beadsBranchAction: { label: "branch" },
+    beadsOwnerAction: { label: "owner" },
   },
 }));
 

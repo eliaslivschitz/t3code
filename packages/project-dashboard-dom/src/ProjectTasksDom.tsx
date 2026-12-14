@@ -69,6 +69,8 @@ interface TaskViewContext {
   readonly titles: ReadonlyMap<string, string>;
   /** Null when the owner cannot change links here. */
   readonly onBranchAction: ((request: BranchActionRequest) => void) | null;
+  /** Null when the owner cannot close tasks here. */
+  readonly onCloseTask: ((issueId: string) => void) | null;
   readonly pending: boolean;
   /** False when the branches could not be read, so no task may claim it has none. */
   readonly branchesKnown: boolean;
@@ -197,7 +199,7 @@ function BranchItem({
 }
 
 function TaskItem({ row, context }: { readonly row: TaskRow; readonly context: TaskViewContext }) {
-  const { labels, locale, branchesKnown } = context;
+  const { labels, locale, branchesKnown, onCloseTask, pending } = context;
   const listId = useId();
   const [open, setOpen] = useState(false);
   const { task, counts } = row;
@@ -218,49 +220,73 @@ function TaskItem({ row, context }: { readonly row: TaskRow; readonly context: T
         ];
   const shared = row.branches.some((branch) => branch.sharedWith.length > 0);
   const hasList = row.branches.length > 0 || branchesKnown;
+  const waiting = task.waitingOwner && task.status !== "closed";
+  const rowButton = (
+    <button
+      type="button"
+      className="pd-task-row"
+      aria-expanded={open}
+      aria-controls={open && hasList ? listId : undefined}
+      onClick={() => setOpen(!open)}
+    >
+      <span className="pd-row-line">
+        <span className="pd-row-title" dir="auto">
+          {task.title}
+        </span>
+        {waiting && (
+          <span className="pd-task-chip" data-state="waiting-owner">
+            {labels.waitingForYou}
+          </span>
+        )}
+        <span className="pd-task-status" data-status={task.status}>
+          {taskStatusWord(task.status, labels)}
+        </span>
+      </span>
+      <span className="pd-group-cap">
+        <Dotted
+          parts={[
+            [
+              "id",
+              <span key="id" className="pd-mono">
+                {task.id}
+              </span>,
+            ],
+            [
+              "owner",
+              task.ownerCloses && task.status !== "closed" && (
+                <span className="pd-task-owner">{labels.ownerCloses}</span>
+              ),
+            ],
+            ["shared", shared && labels.shared],
+            [
+              "branches",
+              (counts.linked > 0 || branchesKnown) && (
+                <Dotted key="branches" parts={branchCounts} />
+              ),
+            ],
+          ]}
+        />
+      </span>
+    </button>
+  );
   return (
     <li className="pd-task" data-lane={row.lane}>
-      <button
-        type="button"
-        className="pd-task-row"
-        aria-expanded={open}
-        aria-controls={open && hasList ? listId : undefined}
-        onClick={() => setOpen(!open)}
-      >
-        <span className="pd-row-line">
-          <span className="pd-row-title" dir="auto">
-            {task.title}
-          </span>
-          <span className="pd-task-status" data-status={task.status}>
-            {taskStatusWord(task.status, labels)}
-          </span>
-        </span>
-        <span className="pd-group-cap">
-          <Dotted
-            parts={[
-              [
-                "id",
-                <span key="id" className="pd-mono">
-                  {task.id}
-                </span>,
-              ],
-              [
-                "owner",
-                task.ownerCloses && task.status !== "closed" && (
-                  <span className="pd-task-owner">{labels.ownerCloses}</span>
-                ),
-              ],
-              ["shared", shared && labels.shared],
-              [
-                "branches",
-                (counts.linked > 0 || branchesKnown) && (
-                  <Dotted key="branches" parts={branchCounts} />
-                ),
-              ],
-            ]}
-          />
-        </span>
-      </button>
+      {waiting && onCloseTask ? (
+        <div className="pd-task-head">
+          {rowButton}
+          <button
+            type="button"
+            className="pd-task-action"
+            disabled={pending}
+            aria-label={`${labels.closeTask} ${task.title}`}
+            onClick={() => onCloseTask(task.id)}
+          >
+            {labels.closeTask}
+          </button>
+        </div>
+      ) : (
+        rowButton
+      )}
       {open && hasList && (
         <ul className="pd-task-branches" id={listId}>
           {row.branches.length === 0 ? (
@@ -323,6 +349,8 @@ export interface ProjectTasksDomProps {
   readonly canRefresh: boolean;
   readonly onRefresh: () => void;
   readonly onBranchAction: (request: BranchActionRequest) => void;
+  /** The owner closes a task waiting for them; `canChange` gates it like a branch change. */
+  readonly onCloseTask: (issueId: string) => void;
 }
 
 /**
@@ -339,6 +367,7 @@ export function ProjectTasksDom({
   canRefresh,
   onRefresh,
   onBranchAction,
+  onCloseTask,
 }: ProjectTasksDomProps) {
   const [showDone, setShowDone] = useState(false);
   const running = listedTasks(data);
@@ -356,6 +385,7 @@ export function ProjectTasksDom({
     locale,
     titles,
     onBranchAction: canChange ? onBranchAction : null,
+    onCloseTask: canChange ? onCloseTask : null,
     pending,
     branchesKnown: running?.branchesError === null,
   };
