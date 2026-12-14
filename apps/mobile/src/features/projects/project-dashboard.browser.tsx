@@ -10,6 +10,7 @@ import type { ComponentProps } from "react";
 import "@t3tools/project-dashboard-dom/style.css";
 import type { ProjectDashboard } from "@t3tools/contracts";
 import type { ProjectPageAction, ProjectPageState } from "./project-page-bridge";
+import { projectWorkProps } from "./project-work-dom";
 
 declare global {
   interface Window {
@@ -96,6 +97,7 @@ window.updateProjectPage = ({ page, theme, fontSize, locale, bottomInset }, data
       }
       data={snapshot}
       renderLink={link}
+      {...projectWorkProps(page.work, locale, send)}
       onOpenSettings={() => send({ kind: "settings" })}
       onToggleUsage={() => send({ kind: "usage" })}
       onRefresh={() => send({ kind: "refresh" })}

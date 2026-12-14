@@ -13,6 +13,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 import type { AppBarProps } from "../../components/ui/AppBar.types";
 import { useProjectDirectoryToolbar } from "./useProjectDirectoryToolbar";
+import { useProjectWork } from "./useProjectWork";
 import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
@@ -414,6 +415,7 @@ export function Dashboard({
   const environment = environments.find((e) => e.environmentId === environmentId);
   const environmentLabel = environment?.environmentLabel ?? environmentId;
   const connected = environment?.connectionState === "connected";
+  const work = useProjectWork(environmentId, projectId, connected);
   const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
   const { data: session, hasError: sessionError } = useEnvironmentSessionState(environmentId);
   const dashboard = useEnvironmentQuery(
@@ -472,6 +474,7 @@ export function Dashboard({
       showUsage,
       hideThreads: true,
     },
+    work: work.page,
   };
   const onAction = (action: ProjectPageAction) => {
     switch (action.kind) {
@@ -494,6 +497,8 @@ export function Dashboard({
           );
         break;
       }
+      default:
+        work.onAction(action);
     }
   };
   const list = (
@@ -508,11 +513,18 @@ export function Dashboard({
       header={<ProjectPageBody page={page} title={title} onAction={onAction} fitContent />}
     />
   );
+  // Tasks scroll inside the page itself, which keeps the reason field clear of the keyboard.
+  const content =
+    work.view === "tasks" ? (
+      <ProjectPageBody page={page} title={title} onAction={onAction} />
+    ) : (
+      list
+    );
   const pageView = embedded ? (
-    <View className="min-h-0 flex-1">{list}</View>
+    <View className="min-h-0 flex-1">{content}</View>
   ) : (
     <SettingsScreen title={title}>
-      <View className="flex-1">{list}</View>
+      <View className="flex-1">{content}</View>
     </SettingsScreen>
   );
   return (

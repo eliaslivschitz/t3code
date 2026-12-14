@@ -326,6 +326,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.beadsOwnerAction]: "beads",
   [WS_METHODS.beadsBranches]: "beads",
   [WS_METHODS.beadsBranchAction]: "beads",
+  [WS_METHODS.beadsTasks]: "beads",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";

@@ -1,0 +1,214 @@
+/* The Topics and Tasks switch on a project page, and its Beads tasks view. */
+.pd-work-switch {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--pd-border);
+  border-radius: 999px;
+}
+.t3-projects .pd-work-switch > button {
+  padding: 0.3rem 0.9rem;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--pd-muted);
+  font: inherit;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+.t3-projects .pd-work-switch > button[aria-pressed="true"] {
+  background: var(--pd-hover);
+  color: var(--foreground, CanvasText);
+  font-weight: 600;
+}
+.pd-tasks {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+.pd-tasks-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 2rem;
+}
+.pd-task-lane {
+  display: grid;
+  gap: 0.25rem;
+}
+.t3-projects .pd-task-lane-title {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.pd-task-lane-title > i {
+  width: 0.625rem;
+  height: 0.625rem;
+  border-radius: 2px;
+  background: var(--chart-4, #a37537);
+}
+.pd-task-lane[data-lane="waiting"] .pd-task-lane-title > i {
+  background: var(--chart-1, #5973ab);
+}
+.pd-task-lane[data-lane="done"] .pd-task-lane-title > i {
+  background: var(--chart-2, #3e877e);
+}
+.t3-projects .pd-task-list,
+.t3-projects .pd-task-branches {
+  padding: 0;
+  list-style: none;
+}
+.pd-task-row {
+  display: grid;
+  gap: 0.15rem;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.55rem 0;
+  border: 0;
+  border-bottom: 1px solid var(--pd-border);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .pd-task-row:hover {
+    background: var(--pd-hover);
+  }
+}
+.pd-task-row:active {
+  background: var(--pd-hover);
+}
+.pd-task-status {
+  flex: none;
+  color: var(--pd-muted);
+  font-size: 0.8125rem;
+}
+.pd-task-status[data-status="in_progress"] {
+  color: var(--chart-1, #5973ab);
+  font-weight: 600;
+}
+.pd-task-owner {
+  color: var(--chart-4, #a37537);
+  font-weight: 600;
+}
+.t3-projects .pd-task-branches {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.5rem 0 0.75rem;
+  border-bottom: 1px solid var(--pd-border);
+}
+.pd-task-branch {
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+}
+.pd-task-branch-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.5rem;
+  min-width: 0;
+}
+.pd-task-branch-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 0.8125rem;
+}
+.pd-task-chip {
+  flex: none;
+  padding: 0.05rem 0.5rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--pd-state, var(--pd-muted)) 16%, transparent);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+.pd-task-chip[data-state="open"] {
+  --pd-state: var(--chart-4, #a37537);
+}
+.pd-task-chip[data-state="merged"] {
+  --pd-state: var(--chart-2, #3e877e);
+}
+.pd-task-chip[data-state="gone"],
+.pd-task-chip[data-state="abandoned"] {
+  color: var(--pd-muted);
+}
+.pd-task-chip[data-state="shared"] {
+  --pd-state: var(--chart-1, #5973ab);
+}
+.pd-task-reason,
+.pd-task-others {
+  overflow-wrap: anywhere;
+}
+.t3-projects .pd-task-action {
+  margin-inline-start: auto;
+  padding: 0.25rem 0.7rem;
+  border: 1px solid var(--pd-border);
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+.t3-projects .pd-task-action[data-tone="danger"] {
+  border-color: color-mix(in srgb, var(--destructive, #bb3333) 55%, var(--pd-border));
+  color: var(--destructive, #bb3333);
+}
+.t3-projects .pd-task-action:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+@media (hover: hover) {
+  .t3-projects .pd-task-action:not(:disabled):hover {
+    background: var(--pd-hover);
+  }
+}
+.pd-task-abandon {
+  display: grid;
+  gap: 0.4rem;
+  margin-top: 0.25rem;
+}
+.pd-task-abandon-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+.pd-task-abandon-actions > .pd-task-action {
+  margin-inline-start: 0;
+}
+.t3-projects .pd-task-input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--pd-border);
+  border-radius: 0.4rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.t3-projects .pd-task-input:focus-visible {
+  outline: 2px solid var(--ring, Highlight);
+  outline-offset: 1px;
+}
+.t3-projects .pd-task-more {
+  justify-self: start;
+  padding: 0.35rem 0;
+  border: 0;
+  background: transparent;
+  color: var(--pd-muted);
+  font: inherit;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+@media (pointer: coarse) {
+  .t3-projects :is(.pd-task-row, .pd-task-more, .pd-work-switch > button, .pd-task-action) {
+    min-height: 2.75rem;
+  }
+}

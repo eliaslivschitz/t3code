@@ -1,3 +1,5 @@
+@import "./tasks.css";
+
 .t3-projects {
   --pd-muted: var(--muted-foreground, GrayText);
   --pd-border: var(--border, color-mix(in srgb, currentColor 16%, transparent));

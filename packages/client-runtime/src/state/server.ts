@@ -2076,6 +2076,11 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:beads:branches",
       tag: WS_METHODS.beadsBranches,
     }),
+    /** Asks Git about every linked branch: read while a tasks view shows, never polled. */
+    beadsTasks: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:beads:tasks",
+      tag: WS_METHODS.beadsTasks,
+    }),
     beadsBranchAction: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:beads:branch-action",
       tag: WS_METHODS.beadsBranchAction,

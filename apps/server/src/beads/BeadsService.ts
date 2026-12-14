@@ -6,14 +6,17 @@ import {
   BEADS_MESSAGE_KEY,
   BEADS_OWNER_CLOSES_LABEL,
   BEADS_THREAD_KEY,
+  type BeadsBranchLink,
   BeadsError,
   type BeadsIssueBrief,
   type BeadsOwnerActionInput,
   type BeadsProjectStatus,
   type BeadsProjectSummary,
+  type BeadsProjectTasks,
   type BeadsSettings,
   type BeadsState,
   type BeadsStatus,
+  type BeadsTask,
   type BeadsThreadIssue,
   MessageId,
   type ProjectId,
@@ -26,6 +29,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -57,6 +61,12 @@ const IN_PROGRESS_COUNT_LIMIT = 100;
 const THREAD_ISSUE_LIMIT = 30;
 const THREAD_CLOSED_SHOWN = 5;
 const THREAD_STATUSES = ["open", "in_progress", "blocked", "deferred", "closed"];
+const TASK_OPEN_STATUSES = ["open", "in_progress", "blocked", "deferred"];
+const TASK_OPEN_LIMIT = 200;
+/** Closed beads whose branches all settled, shown as done. */
+const TASK_DONE_SHOWN = 10;
+/** Linked beads missing from the open list are read one call each. */
+const TASK_LINKED_READ_LIMIT = 50;
 
 export type BeadsQueryValue = string | number | boolean | ReadonlyArray<string> | undefined;
 
@@ -425,6 +435,38 @@ export const toThreadIssues = (items: ReadonlyArray<unknown>): ReadonlyArray<Bea
   ];
 };
 
+const toTask = (item: unknown): BeadsTask | null => {
+  const brief = toBrief(item);
+  return brief === null ? null : { ...brief, ownerCloses: hasOwnerCloses(asRecord(item)) };
+};
+
+/**
+ * The linked beads the open list missed, to read one by one: every one still waiting on a branch,
+ * then the latest few whose branches all settled, newest link first.
+ */
+export const linkedTasksToRead = (
+  listed: ReadonlySet<string>,
+  links: ReadonlyArray<BeadsBranchLink>,
+): ReadonlyArray<string> => {
+  const byIssue = new Map<string, { waiting: boolean; latest: string }>();
+  for (const link of links) {
+    if (listed.has(link.issueId)) continue;
+    const seen = byIssue.get(link.issueId);
+    byIssue.set(link.issueId, {
+      waiting: (seen?.waiting ?? false) || link.state === "open",
+      latest: seen === undefined || link.linkedAt > seen.latest ? link.linkedAt : seen.latest,
+    });
+  }
+  const newestFirst = [...byIssue].sort(([, a], [, b]) => b.latest.localeCompare(a.latest));
+  return [
+    ...newestFirst.filter(([, issue]) => issue.waiting).map(([id]) => id),
+    ...newestFirst
+      .filter(([, issue]) => !issue.waiting)
+      .slice(0, TASK_DONE_SHOWN)
+      .map(([id]) => id),
+  ].slice(0, TASK_LINKED_READ_LIMIT);
+};
+
 const isBeadsError = Schema.is(BeadsError);
 
 interface Project {
@@ -458,6 +500,14 @@ export class BeadsService extends Context.Service<
     /** Runs `bd init --server` in the project's root when it has no `.beads`, then starts it. */
     readonly initialize: (projectId: ProjectId) => Effect.Effect<BeadsProjectStatus, BeadsError>;
     readonly restart: (projectId: ProjectId) => Effect.Effect<BeadsProjectStatus>;
+    /**
+     * The project's beads for its tasks view, with `branches` (the project's branch links, read
+     * alongside) deciding which closed beads to add. Starts its `bd serve` when it has one.
+     */
+    readonly projectTasks: (
+      projectId: ProjectId,
+      branches: Effect.Effect<ReadonlyArray<BeadsBranchLink>, BeadsError>,
+    ) => Effect.Effect<BeadsProjectTasks>;
     /** The owner closes, reopens, or releases a bead from `owner-closes`. */
     readonly ownerAction: (
       projectId: ProjectId,
@@ -889,6 +939,78 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
     });
   });
 
+  const projectTasks = Effect.fn("BeadsService.projectTasks")(function* (
+    projectId: ProjectId,
+    branchesRead: Effect.Effect<ReadonlyArray<BeadsBranchLink>, BeadsError>,
+  ) {
+    const empty = { projectId, tasks: [], truncated: false, branches: [], branchesError: null };
+    const found = yield* findProject(projectId);
+    if (Option.isNone(found)) {
+      const { state, error } = unknownProject(projectId);
+      return { ...empty, state, error } satisfies BeadsProjectTasks;
+    }
+    const resolved = resolve(yield* readSettings, found.value);
+    if (resolved.kind === "blocked") {
+      return { ...empty, state: resolved.state, error: resolved.error } satisfies BeadsProjectTasks;
+    }
+    const target = ensure(resolved.binary, found.value);
+    const readOpen = Effect.promise(async () => {
+      try {
+        const page = await call(target, {
+          method: "GET",
+          path: "/issues",
+          query: { status: TASK_OPEN_STATUSES, limit: TASK_OPEN_LIMIT },
+        });
+        return { page, error: null };
+      } catch (error) {
+        return { page: null, error: target.error ?? errorMessage(error) };
+      }
+    });
+    const [links, open] = yield* Effect.all([Effect.result(branchesRead), readOpen], {
+      concurrency: "unbounded",
+    });
+    if (open.page === null) {
+      return { ...empty, state: target.state, error: open.error } satisfies BeadsProjectTasks;
+    }
+    const branches = Result.isSuccess(links) ? links.success : [];
+    const listed = itemsOf(open.page)
+      .flatMap((item) => {
+        const task = toTask(item);
+        return task === null ? [] : [task];
+      })
+      .sort(
+        (a, b) =>
+          (OPEN_RANK[a.status] ?? 0) - (OPEN_RANK[b.status] ?? 0) || a.priority - b.priority,
+      );
+    const toRead = linkedTasksToRead(new Set(listed.map((task) => task.id)), branches);
+    // A bead deleted since it was linked reads as missing and is left out.
+    const linked = yield* Effect.forEach(
+      toRead,
+      (id) =>
+        Effect.promise(() =>
+          call(target, { method: "GET", path: `/issues/${encodeURIComponent(id)}` }).then(
+            toTask,
+            () => null,
+          ),
+        ),
+      { concurrency: 8 },
+    );
+    const tasks = [...listed, ...linked.filter((task) => task !== null)];
+    const shown = new Set(tasks.map((task) => task.id));
+    const shownBranches = new Set(
+      branches.filter((link) => shown.has(link.issueId)).map((link) => link.branch),
+    );
+    return {
+      projectId,
+      state: "running",
+      error: null,
+      tasks,
+      truncated: asRecord(open.page)?.has_more === true,
+      branches: branches.filter((link) => shownBranches.has(link.branch)),
+      branchesError: Result.isFailure(links) ? links.failure.message : null,
+    } satisfies BeadsProjectTasks;
+  });
+
   const restart = Effect.fn("BeadsService.restart")(function* (projectId: ProjectId) {
     const found = yield* findProject(projectId);
     if (Option.isSome(found)) {
@@ -1074,6 +1196,7 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
     projectStatus,
     initialize,
     restart,
+    projectTasks,
     ownerAction,
     request,
   });

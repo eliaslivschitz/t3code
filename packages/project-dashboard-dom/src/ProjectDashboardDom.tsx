@@ -19,6 +19,11 @@ import {
 
 import { AutomationsBlock } from "./AutomationsBlock.tsx";
 import {
+  ProjectWorkSwitch,
+  type ProjectTaskLabels,
+  type ProjectWorkView,
+} from "./ProjectTasksDom.tsx";
+import {
   compactNumber,
   messageDays,
   projectOverview,
@@ -29,6 +34,7 @@ import {
 
 export type { ProjectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 export { AutomationsBlock };
+export * from "./ProjectTasksDom.tsx";
 
 /** The clock for relative labels: epoch ms floored to the minute, shared with the rest of the app. */
 export function useCoarseNow() {
@@ -501,6 +507,13 @@ export interface ProjectDashboardDomProps {
   readonly onToggleUsage: () => void;
   /** The host lists the topics and their threads itself, under this page. */
   readonly hideThreads?: boolean;
+  /** The Topics and Tasks switch; while Tasks is chosen, `tasks` shows in the topics' place. */
+  readonly work?: {
+    readonly view: ProjectWorkView;
+    readonly onView: (view: ProjectWorkView) => void;
+    readonly labels: ProjectTaskLabels;
+    readonly tasks: ReactNode;
+  };
 }
 
 export function ProjectDashboardDom({
@@ -522,6 +535,7 @@ export function ProjectDashboardDom({
   showUsage,
   onToggleUsage,
   hideThreads = false,
+  work,
 }: ProjectDashboardDomProps) {
   const [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(() => new Set());
   const threads = data?.threads;
@@ -648,7 +662,10 @@ export function ProjectDashboardDom({
             </div>
             {data.days && <MessagesPerDay days={data.days} locale={locale} labels={labels} />}
           </div>
-          {hideThreads ? null : data.threads.length === 0 ? (
+          {work && <ProjectWorkSwitch view={work.view} onView={work.onView} labels={work.labels} />}
+          {work?.view === "tasks" ? (
+            work.tasks
+          ) : hideThreads ? null : data.threads.length === 0 ? (
             <p className="pd-empty">{labels.noThreads}</p>
           ) : (
             <>

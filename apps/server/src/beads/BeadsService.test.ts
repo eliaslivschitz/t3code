@@ -4,7 +4,13 @@ import * as NodeEvents from "node:events";
 import * as NodeStream from "node:stream";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { MessageId, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  BeadsError,
+  type BeadsBranchLink,
+  MessageId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -20,6 +26,7 @@ import {
   beadsChildEnv,
   IDLE_STOP_MS,
   IDLE_SWEEP_INTERVAL,
+  linkedTasksToRead,
   makeBeadsService,
   ownerOnlyTarget,
   toThreadIssues,
@@ -891,5 +898,81 @@ it("marks a thread's owner-closes beads", () => {
   expect(issues.map((issue) => [issue.id, issue.ownerCloses])).toEqual([
     ["a", true],
     ["b", false],
+  ]);
+});
+
+const branchLink = (
+  issueId: string,
+  state: BeadsBranchLink["state"],
+  linkedAt = "2026-12-14T00:00:00.000Z",
+): BeadsBranchLink => ({
+  issueId,
+  branch: `feat/${issueId}`,
+  state,
+  abandonReason: null,
+  linkedAt,
+  linkedByThreadId: null,
+});
+
+it.effect(
+  "lists the open beads, adds the closed ones a branch holds, and outlives a failed branch read",
+  () => {
+    const fake = fakeBeads({
+      modes: { [ALPHA_ROOT]: "server" },
+      labels: { "x-held": ["owner-closes"] },
+    });
+    return Effect.gen(function* () {
+      yield* create(alpha, "alpha work");
+      const beads = yield* BeadsService;
+      const tasks = yield* beads.projectTasks(
+        alpha,
+        Effect.succeed([branchLink("alpha-1", "open"), branchLink("x-held", "open")]),
+      );
+      expect(tasks.tasks.map((task) => [task.id, task.ownerCloses])).toEqual([
+        ["alpha-1", false],
+        ["x-held", true],
+      ]);
+      const list = fake
+        .requests()
+        .find((request) => request.path === "/issues" && request.method === "GET");
+      expect(list?.url.searchParams.getAll("status")).toEqual([
+        "open",
+        "in_progress",
+        "blocked",
+        "deferred",
+      ]);
+      // Only the linked bead the open list missed is read on its own.
+      expect(
+        fake
+          .requests()
+          .filter((request) => request.path.startsWith("/issues/"))
+          .map((request) => request.path),
+      ).toEqual(["/issues/x-held"]);
+      const unread = yield* beads.projectTasks(
+        alpha,
+        Effect.fail(new BeadsError({ message: "git failed" })),
+      );
+      expect(unread).toMatchObject({ state: "running", branches: [], branchesError: "git failed" });
+      expect(unread.tasks.map((task) => task.id)).toEqual(["alpha-1"]);
+    }).pipe(Effect.provide(layerFor(fake.deps, { enabled: true })));
+  },
+);
+
+it("reads every linked bead a branch still holds, and only the latest settled ten", () => {
+  const settled = Array.from({ length: 12 }, (_, day) =>
+    branchLink(`done-${day + 10}`, "merged", `2026-12-${day + 10}T00:00:00.000Z`),
+  );
+  expect(
+    linkedTasksToRead(new Set(["listed"]), [
+      branchLink("listed", "open"),
+      branchLink("held", "open", "2026-01-01T00:00:00.000Z"),
+      ...settled,
+    ]),
+  ).toEqual([
+    "held",
+    ...settled
+      .slice(2)
+      .map((link) => link.issueId)
+      .reverse(),
   ]);
 });

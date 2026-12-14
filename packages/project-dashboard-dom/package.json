@@ -5,6 +5,7 @@
   "exports": {
     ".": "./src/ProjectDashboardDom.tsx",
     "./overview": "./src/overview.ts",
+    "./tasks": "./src/tasks.ts",
     "./style.css": "./src/style.css"
   },
   "scripts": {

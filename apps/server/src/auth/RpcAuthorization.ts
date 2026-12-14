@@ -295,6 +295,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.beadsStatus]: AuthOrchestrationReadScope,
   [WS_METHODS.beadsProjectStatus]: AuthOrchestrationReadScope,
   [WS_METHODS.beadsBranches]: AuthOrchestrationReadScope,
+  [WS_METHODS.beadsTasks]: AuthOrchestrationReadScope,
   // Both run the configured `bd` on this host.
   [WS_METHODS.beadsInitialize]: AuthOrchestrationOperateScope,
   [WS_METHODS.beadsRestart]: AuthOrchestrationOperateScope,

@@ -161,6 +161,37 @@ export const BeadsBranchActionInput = Schema.Union([
 ]);
 export type BeadsBranchActionInput = typeof BeadsBranchActionInput.Type;
 
+export const BeadsTask = Schema.Struct({
+  ...BeadsIssueBrief.fields,
+  /** Labeled `owner-closes`: only the owner closes it, from a client. */
+  ownerCloses: Schema.Boolean,
+});
+export type BeadsTask = typeof BeadsTask.Type;
+
+export const BeadsTasksInput = Schema.Struct({ projectId: ProjectId });
+export type BeadsTasksInput = typeof BeadsTasksInput.Type;
+
+/**
+ * A project's beads and the branches they were claimed from, for its tasks view: every bead not
+ * closed, then the closed beads with a linked branch (every one still waiting on a branch, and
+ * the latest settled few). Reading it asks Git about every linked branch, so a client reads it
+ * when the view opens or the owner refreshes, never on a timer.
+ */
+export const BeadsProjectTasks = Schema.Struct({
+  projectId: ProjectId,
+  state: BeadsState,
+  error: Schema.NullOr(Schema.String),
+  /** Empty unless running. */
+  tasks: Schema.Array(BeadsTask),
+  /** More beads are open than were listed. */
+  truncated: Schema.Boolean,
+  /** The listed beads' branch links, and every other link to those branches. */
+  branches: Schema.Array(BeadsBranchLink),
+  /** Why the branches could not be read; the beads still show. */
+  branchesError: Schema.NullOr(Schema.String),
+});
+export type BeadsProjectTasks = typeof BeadsProjectTasks.Type;
+
 /**
  * Settled once every branch the bead was claimed from is merged, abandoned or gone (a bead with
  * no branch is settled). Done is closed in Beads and settled.

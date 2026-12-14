@@ -6,6 +6,11 @@ import type {
   ProjectDashboardTarget,
 } from "@t3tools/project-dashboard-dom";
 import type { HtmlRenderTheme } from "@t3tools/shared/htmlRender";
+import {
+  parseProjectTasksAction,
+  type ProjectTasksAction,
+  type ProjectWorkPage,
+} from "./project-tasks-bridge";
 
 type Directory = ComponentProps<typeof ProjectDirectoryDom>;
 type Dashboard = ComponentProps<typeof ProjectDashboardDom>;
@@ -45,6 +50,7 @@ export type ProjectPage =
         | "showUsage"
         | "hideThreads"
       >;
+      readonly work?: ProjectWorkPage;
     };
 
 export type ProjectPageState = {
@@ -56,6 +62,7 @@ export type ProjectPageState = {
 };
 
 export type ProjectPageAction =
+  | ProjectTasksAction
   | ProjectDashboardTarget
   | { readonly kind: "ready" | "refresh" | "settings" | "usage" }
   | { readonly kind: "height"; readonly height: number };
@@ -92,6 +99,6 @@ export function parseProjectPageAction(raw: string): ProjectPageAction | null {
         ? { kind: "thread", threadId: message.threadId }
         : null;
     default:
-      return null;
+      return parseProjectTasksAction(message);
   }
 }

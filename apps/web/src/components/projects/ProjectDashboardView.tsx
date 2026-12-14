@@ -1,21 +1,35 @@
 import { presentedProjectDashboard } from "@t3tools/client-runtime/state/project-board";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { useQuietThreadShells } from "../../state/entities";
 import { Link } from "@tanstack/react-router";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { ProjectDashboardDom } from "@t3tools/project-dashboard-dom";
+import {
+  PROJECT_WORK_VIEWS,
+  ProjectDashboardDom,
+  ProjectTasksDom,
+  type BranchActionRequest,
+} from "@t3tools/project-dashboard-dom";
 import { projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
+import { projectTaskLabels } from "@t3tools/shared/projectTasksCopy";
 import { useGT, useLocale, useMessages } from "gt-react";
 import { useState } from "react";
 import * as Schema from "effect/Schema";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useEnvironment } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
-import { useEnvironmentSessionState } from "../../state/session";
+import { useEnvironmentScope, useEnvironmentSessionState } from "../../state/session";
 import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { ProjectOpenWaMcpSection } from "./ProjectOpenWaMcpSection";
 import { useOpenAutomationHome } from "./useOpenAutomationHome";
+
+const WorkViewSchema = Schema.Literals(PROJECT_WORK_VIEWS);
 
 export function ProjectDashboardView({
   project,
@@ -31,6 +45,13 @@ export function ProjectDashboardView({
     false,
     Schema.Boolean,
   );
+  const [workView, setWorkView] = useLocalStorage(
+    "t3code:project-work-view",
+    "topics",
+    WorkViewSchema,
+  );
+  const [branchChanging, setBranchChanging] = useState(false);
+  const [branchError, setBranchError] = useState<string | null>(null);
   const shells = useQuietThreadShells();
   const resolve = useMessages();
   const locale = useLocale();
@@ -51,6 +72,17 @@ export function ProjectDashboardView({
       : null,
     resolve,
   );
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  // Each read asks Git about every linked branch, so it runs only while Tasks shows.
+  const tasks = useEnvironmentQuery(
+    workView === "tasks"
+      ? serverEnvironment.beadsTasks({ environmentId, input: { projectId: project.id } })
+      : null,
+    resolve,
+  );
+  const branchAction = useAtomCommand(serverEnvironment.beadsBranchAction, {
+    label: "change a bead's branch link",
+  });
   const openAutomationHome = useOpenAutomationHome(
     environmentId,
     result.data?.androidRelease?.home ?? null,
@@ -59,7 +91,22 @@ export function ProjectDashboardView({
   // call separates it from its later uses (docs/internals/10_web-ui.md).
   const presented = presentedProjectDashboard(shells, environmentId, project.id, result.data);
   const labels = projectDashboardLabels(resolve);
+  const taskLabels = projectTaskLabels(resolve);
   const status = connected ? null : gt`Disconnected`;
+  const changeBranch = (request: BranchActionRequest) => {
+    setBranchError(null);
+    setBranchChanging(true);
+    void branchAction({ environmentId, input: { projectId: project.id, ...request } }).then(
+      (outcome) => {
+        setBranchChanging(false);
+        if (outcome._tag === "Failure" && !isAtomCommandInterrupted(outcome)) {
+          const error = squashAtomCommandFailure(outcome);
+          setBranchError(error instanceof Error ? error.message : gt`An error occurred.`);
+        }
+        tasks.refresh();
+      },
+    );
+  };
   return (
     <>
       <ProjectDashboardDom
@@ -78,6 +125,26 @@ export function ProjectDashboardView({
         onOpenAutomationHome={openAutomationHome}
         showUsage={showUsage}
         onToggleUsage={() => setShowUsage(!showUsage)}
+        work={{
+          view: workView,
+          onView: setWorkView,
+          labels: taskLabels,
+          tasks: (
+            <ProjectTasksDom
+              data={tasks.data}
+              pending={tasks.isPending || branchChanging}
+              error={branchError ?? tasks.error}
+              locale={locale}
+              labels={taskLabels}
+              canChange={canOperate && connected}
+              onRefresh={() => {
+                setBranchError(null);
+                tasks.refresh();
+              }}
+              onBranchAction={changeBranch}
+            />
+          ),
+        }}
         icon={<ProjectFavicon project={project} className="mt-1 size-8" />}
         renderLink={(target, children, className) => (
           <Link

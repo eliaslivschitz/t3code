@@ -237,8 +237,10 @@ import {
   BeadsError,
   BeadsProjectInput,
   BeadsProjectStatus,
+  BeadsProjectTasks,
   BeadsOwnerActionInput,
   BeadsStatus,
+  BeadsTasksInput,
 } from "./beads.ts";
 import { OrchestrationSearchThreadsError } from "./threadSearch.ts";
 import {
@@ -916,6 +918,7 @@ export const WS_METHODS = {
   beadsOwnerAction: "beads.ownerAction",
   beadsBranches: "beads.branches",
   beadsBranchAction: "beads.branchAction",
+  beadsTasks: "beads.tasks",
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -2645,6 +2648,12 @@ const WsBeadsBranchActionRpc = Rpc.make(WS_METHODS.beadsBranchAction, {
   error: Schema.Union([BeadsError, EnvironmentAuthorizationError]),
 });
 
+const WsBeadsTasksRpc = Rpc.make(WS_METHODS.beadsTasks, {
+  payload: BeadsTasksInput,
+  success: BeadsProjectTasks,
+  error: Schema.Union([BeadsError, EnvironmentAuthorizationError]),
+});
+
 const WsDeviceTestHostRpc = Rpc.make(WS_METHODS.deviceTestHost, {
   payload: SshDeviceHostConfig,
   success: DeviceHostSummary,
@@ -3404,6 +3413,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsBeadsOwnerActionRpc,
   WsBeadsBranchesRpc,
   WsBeadsBranchActionRpc,
+  WsBeadsTasksRpc,
   WsDeviceConfigureRpc,
   WsDeviceListRpc,
   WsDeviceTestHostRpc,

@@ -63,6 +63,7 @@ import { ListSection } from "../../components/ui/ListSection";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { SearchField } from "../../components/ui/SearchField";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import {
   projectDirectoryActivity,
@@ -84,6 +85,8 @@ import { UsageLimitsStrip } from "../usage/UsageLimitsStrip";
 import { startScheduledTaskEditor } from "../settings/scheduled-task-editor-state";
 import { editDraft } from "../settings/scheduledTaskDraft";
 import { ProjectSettingsSheet } from "./ProjectOpenWaMcpSection";
+import { ProjectTasksSection } from "./ProjectTasksSection";
+import { useProjectWork } from "./useProjectWork";
 
 import { MobileProjectVisitRecorder, useMobileProjectVisitBaseline } from "./projectVisitStore";
 import { useProjectDirectoryToolbar } from "./useProjectDirectoryToolbar";
@@ -542,6 +545,7 @@ export function Dashboard({
   const connected =
     environments.find((environment) => environment.environmentId === environmentId)
       ?.connectionState === "connected";
+  const work = useProjectWork(environmentId, projectId, connected);
   const { data: session, hasError: sessionError } = useEnvironmentSessionState(environmentId);
   const canReadWhatsApp = useEnvironmentScope(environmentId, AuthWhatsAppReadScope);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
@@ -824,198 +828,222 @@ export function Dashboard({
               })}
             </ListSection>
           ) : null}
-          <ListSection title={labels.threads}>
-            {canEditTopics && presented.data.threads.length > 0 ? (
-              <ListActionRow
-                label={organizingTopics ? labels.organizingTopics : labels.organizeTopics}
-                loading={organizingTopics}
-                onPress={() =>
-                  refreshAfter(organizeTopics({ environmentId, input: { projectId } }))
-                }
-              />
-            ) : null}
-            {sections.length > 1 ? (
-              <>
+          <View className="px-4 pt-3">
+            <SegmentedControl
+              options={[
+                { value: "topics", label: work.page.tasks.labels.topics },
+                { value: "tasks", label: work.page.tasks.labels.tasks },
+              ]}
+              selected={work.view}
+              onSelect={(view) => work.onAction({ kind: "work-view", view })}
+              size="compact"
+            />
+          </View>
+          {work.view === "tasks" ? (
+            <ProjectTasksSection work={work.page.tasks} locale={locale} onAction={work.onAction} />
+          ) : (
+            <ListSection title={labels.threads}>
+              {canEditTopics && presented.data.threads.length > 0 ? (
                 <ListActionRow
-                  label={labels.expandAllTopics}
-                  disabled={sections.every((section) => section.open)}
-                  onPress={() => setToggles(toggleAllTopicSections(sections, true))}
+                  label={organizingTopics ? labels.organizingTopics : labels.organizeTopics}
+                  loading={organizingTopics}
+                  onPress={() =>
+                    refreshAfter(organizeTopics({ environmentId, input: { projectId } }))
+                  }
                 />
-                <ListActionRow
-                  label={labels.collapseAllTopics}
-                  disabled={sections.every((section) => !section.open)}
-                  onPress={() => setToggles(toggleAllTopicSections(sections, false))}
-                />
-              </>
-            ) : null}
-            {presented.data.threads.length === 0 ? (
-              <Notice>{labels.noThreads}</Notice>
-            ) : (
-              sections.map((section) => {
-                const { topic, threads, open, limit, hidden, key } = section;
-                const name = topic ?? labels.other;
-                const toggle = () => setToggles(toggleTopicSection(toggles, key, !open));
-                const laneCounts = topicLaneCounts(threads, presented.marks);
-                const legend = (
-                  [
-                    ["needsYou", labels.needsYou],
-                    ["working", labels.working],
-                    ["open", labels.openLane],
-                    ["done", labels.done],
-                  ] as const
-                ).filter(([id]) => laneCounts[id] > 0);
-                return (
-                  <View key={key}>
-                    {/* Not an accessibility element: the header and both buttons are, in order. */}
-                    <Pressable
-                      accessible={false}
-                      onPress={toggle}
-                      className="min-h-11 flex-row items-center gap-2 ps-4 pe-1"
-                    >
-                      <AppText
-                        accessibilityRole="header"
-                        textRole="headline"
-                        className="min-w-0 flex-1 py-2"
-                        style={{ writingDirection: "auto" }}
+              ) : null}
+              {sections.length > 1 ? (
+                <>
+                  <ListActionRow
+                    label={labels.expandAllTopics}
+                    disabled={sections.every((section) => section.open)}
+                    onPress={() => setToggles(toggleAllTopicSections(sections, true))}
+                  />
+                  <ListActionRow
+                    label={labels.collapseAllTopics}
+                    disabled={sections.every((section) => !section.open)}
+                    onPress={() => setToggles(toggleAllTopicSections(sections, false))}
+                  />
+                </>
+              ) : null}
+              {presented.data.threads.length === 0 ? (
+                <Notice>{labels.noThreads}</Notice>
+              ) : (
+                sections.map((section) => {
+                  const { topic, threads, open, limit, hidden, key } = section;
+                  const name = topic ?? labels.other;
+                  const toggle = () => setToggles(toggleTopicSection(toggles, key, !open));
+                  const laneCounts = topicLaneCounts(threads, presented.marks);
+                  const legend = (
+                    [
+                      ["needsYou", labels.needsYou],
+                      ["working", labels.working],
+                      ["open", labels.openLane],
+                      ["done", labels.done],
+                    ] as const
+                  ).filter(([id]) => laneCounts[id] > 0);
+                  return (
+                    <View key={key}>
+                      {/* Not an accessibility element: the header and both buttons are, in order. */}
+                      <Pressable
+                        accessible={false}
+                        onPress={toggle}
+                        className="min-h-11 flex-row items-center gap-2 ps-4 pe-1"
                       >
-                        {name}
-                      </AppText>
-                      <AppText textRole="footnote" className="text-foreground-muted">
-                        {threads.length.toLocaleString(locale)}
-                      </AppText>
-                      {canEditTopics && topic !== null ? (
+                        <AppText
+                          accessibilityRole="header"
+                          textRole="headline"
+                          className="min-w-0 flex-1 py-2"
+                          style={{ writingDirection: "auto" }}
+                        >
+                          {name}
+                        </AppText>
+                        <AppText textRole="footnote" className="text-foreground-muted">
+                          {threads.length.toLocaleString(locale)}
+                        </AppText>
+                        {canEditTopics && topic !== null ? (
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={fillLabel(
+                              labels.renameTopicLabel,
+                              "{topic}",
+                              topic,
+                            )}
+                            onPress={() => renameSection(topic)}
+                            className="min-h-11 justify-center px-2 active:opacity-70"
+                          >
+                            <AppText textRole="footnote" className="text-primary">
+                              {labels.rename}
+                            </AppText>
+                          </Pressable>
+                        ) : null}
                         <Pressable
                           accessibilityRole="button"
-                          accessibilityLabel={fillLabel(labels.renameTopicLabel, "{topic}", topic)}
-                          onPress={() => renameSection(topic)}
-                          className="min-h-11 justify-center px-2 active:opacity-70"
+                          accessibilityLabel={name}
+                          accessibilityState={{ expanded: open }}
+                          onPress={toggle}
+                          className="size-11 items-center justify-center active:opacity-70"
                         >
-                          <AppText textRole="footnote" className="text-primary">
-                            {labels.rename}
-                          </AppText>
+                          <SymbolView
+                            name={open ? "chevron.up" : "chevron.down"}
+                            size={15}
+                            tintColorClassName="accent-icon-muted"
+                          />
                         </Pressable>
-                      ) : null}
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={name}
-                        accessibilityState={{ expanded: open }}
-                        onPress={toggle}
-                        className="size-11 items-center justify-center active:opacity-70"
-                      >
-                        <SymbolView
-                          name={open ? "chevron.up" : "chevron.down"}
-                          size={15}
-                          tintColorClassName="accent-icon-muted"
-                        />
                       </Pressable>
-                    </Pressable>
-                    {legend.length > 1 ? (
-                      <View className="gap-1 px-4 pb-2">
-                        <View className="h-1 flex-row gap-px overflow-hidden rounded-full">
-                          {legend.map(([id]) => (
-                            <View
-                              key={id}
-                              className={LANE_BAR[id]}
-                              style={{ flexGrow: laneCounts[id] }}
-                            />
-                          ))}
+                      {legend.length > 1 ? (
+                        <View className="gap-1 px-4 pb-2">
+                          <View className="h-1 flex-row gap-px overflow-hidden rounded-full">
+                            {legend.map(([id]) => (
+                              <View
+                                key={id}
+                                className={LANE_BAR[id]}
+                                style={{ flexGrow: laneCounts[id] }}
+                              />
+                            ))}
+                          </View>
+                          <View className="flex-row flex-wrap gap-x-3 gap-y-1">
+                            {legend.map(([id, word]) => (
+                              <View key={id} className="flex-row items-center gap-1">
+                                <View className={cn("size-1.5 rounded-full", LANE_BAR[id])} />
+                                <AppText textRole="caption" className="text-foreground-muted">
+                                  {laneCounts[id].toLocaleString(locale)} {word}
+                                </AppText>
+                              </View>
+                            ))}
+                          </View>
                         </View>
-                        <View className="flex-row flex-wrap gap-x-3 gap-y-1">
-                          {legend.map(([id, word]) => (
-                            <View key={id} className="flex-row items-center gap-1">
-                              <View className={cn("size-1.5 rounded-full", LANE_BAR[id])} />
-                              <AppText textRole="caption" className="text-foreground-muted">
-                                {laneCounts[id].toLocaleString(locale)} {word}
-                              </AppText>
-                            </View>
-                          ))}
-                        </View>
-                      </View>
-                    ) : null}
-                    {open && limit > 0
-                      ? threads.slice(0, limit).map((thread) => {
-                          const mark = presented.marks[thread.threadId];
-                          const when = formatRelativeActivity(thread.updatedAt, now, relative);
-                          // Status sits under the title, as on the web, not across from a right-aligned Hebrew title.
-                          const description = [
-                            when,
-                            threadStatusWord(thread, mark, labels),
-                            noteWord(mark?.note ?? null, labels),
-                          ]
-                            .filter(Boolean)
-                            .join(" · ");
-                          const meta = changedSince(thread.updatedAt, visitedAt) ? (
-                            <AppText textRole="caption">{labels.updatedSinceVisit}</AppText>
-                          ) : undefined;
-                          const done = projectThreadLane(thread, mark) === "done";
-                          // A BB record has no thread to open, move or preview, so it does not expand.
-                          if (thread.source === "bb")
+                      ) : null}
+                      {open && limit > 0
+                        ? threads.slice(0, limit).map((thread) => {
+                            const mark = presented.marks[thread.threadId];
+                            const when = formatRelativeActivity(thread.updatedAt, now, relative);
+                            // Status sits under the title, as on the web, not across from a right-aligned Hebrew title.
+                            const description = [
+                              when,
+                              threadStatusWord(thread, mark, labels),
+                              noteWord(mark?.note ?? null, labels),
+                            ]
+                              .filter(Boolean)
+                              .join(" · ");
+                            const meta = changedSince(thread.updatedAt, visitedAt) ? (
+                              <AppText textRole="caption">{labels.updatedSinceVisit}</AppText>
+                            ) : undefined;
+                            const done = projectThreadLane(thread, mark) === "done";
+                            // A BB record has no thread to open, move or preview, so it does not expand.
+                            if (thread.source === "bb")
+                              return (
+                                <View
+                                  key={thread.threadId}
+                                  className="border-t border-border-subtle"
+                                >
+                                  <ListRowLayout
+                                    label={thread.title}
+                                    description={description}
+                                    tone={done ? "muted" : "default"}
+                                    {...(meta ? { meta } : {})}
+                                  />
+                                </View>
+                              );
                             return (
                               <View key={thread.threadId} className="border-t border-border-subtle">
-                                <ListRowLayout
+                                <Disclosure
                                   label={thread.title}
                                   description={description}
-                                  tone={done ? "muted" : "default"}
-                                  {...(meta ? { meta } : {})}
+                                  meta={meta}
+                                  muted={done}
+                                  expanded={selected === thread.threadId}
+                                  onPress={() =>
+                                    setSelected(
+                                      selected === thread.threadId ? null : thread.threadId,
+                                    )
+                                  }
                                 />
+                                {selected === thread.threadId ? (
+                                  <>
+                                    <ListActionRow
+                                      label={gt`Open thread`}
+                                      onPress={() => openThread(thread.threadId)}
+                                    />
+                                    {canEditTopics ? (
+                                      <ListActionRow
+                                        label={labels.moveToTopic}
+                                        onPress={(event) =>
+                                          chooseTopic(
+                                            thread.threadId,
+                                            topic,
+                                            event.nativeEvent.target,
+                                          )
+                                        }
+                                      />
+                                    ) : null}
+                                    {/* An archived thread runs no browser preview to open. */}
+                                    {thread.archivedAt ? null : (
+                                      <ThreadPreview
+                                        threadId={thread.threadId}
+                                        environmentId={environmentId}
+                                      />
+                                    )}
+                                  </>
+                                ) : null}
                               </View>
                             );
-                          return (
-                            <View key={thread.threadId} className="border-t border-border-subtle">
-                              <Disclosure
-                                label={thread.title}
-                                description={description}
-                                meta={meta}
-                                muted={done}
-                                expanded={selected === thread.threadId}
-                                onPress={() =>
-                                  setSelected(selected === thread.threadId ? null : thread.threadId)
-                                }
-                              />
-                              {selected === thread.threadId ? (
-                                <>
-                                  <ListActionRow
-                                    label={gt`Open thread`}
-                                    onPress={() => openThread(thread.threadId)}
-                                  />
-                                  {canEditTopics ? (
-                                    <ListActionRow
-                                      label={labels.moveToTopic}
-                                      onPress={(event) =>
-                                        chooseTopic(
-                                          thread.threadId,
-                                          topic,
-                                          event.nativeEvent.target,
-                                        )
-                                      }
-                                    />
-                                  ) : null}
-                                  {/* An archived thread runs no browser preview to open. */}
-                                  {thread.archivedAt ? null : (
-                                    <ThreadPreview
-                                      threadId={thread.threadId}
-                                      environmentId={environmentId}
-                                    />
-                                  )}
-                                </>
-                              ) : null}
-                            </View>
-                          );
-                        })
-                      : null}
-                    {open && hidden > 0 ? (
-                      <ListActionRow
-                        label={labels.more}
-                        detail={hidden.toLocaleString(locale)}
-                        accessibilityLabel={`${labels.more}, ${hidden.toLocaleString(locale)}, ${isolateText(name)}`}
-                        onPress={() => setExtraRows(showMoreTopicRows(extraRows, key))}
-                      />
-                    ) : null}
-                  </View>
-                );
-              })
-            )}
-          </ListSection>
+                          })
+                        : null}
+                      {open && hidden > 0 ? (
+                        <ListActionRow
+                          label={labels.more}
+                          detail={hidden.toLocaleString(locale)}
+                          accessibilityLabel={`${labels.more}, ${hidden.toLocaleString(locale)}, ${isolateText(name)}`}
+                          onPress={() => setExtraRows(showMoreTopicRows(extraRows, key))}
+                        />
+                      ) : null}
+                    </View>
+                  );
+                })
+              )}
+            </ListSection>
+          )}
           {taskList.error ? (
             <ListSection title={labels.scheduledTasks}>
               <ListActionRow

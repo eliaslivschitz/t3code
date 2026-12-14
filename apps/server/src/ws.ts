@@ -4628,6 +4628,8 @@ export const layerWsRpc = (
           beads.ownerAction(projectId, issueId, action),
         [WS_METHODS.beadsBranches]: ({ projectId }) => beadBranches.forProject(projectId),
         [WS_METHODS.beadsBranchAction]: (input) => beadBranches.branchAction(input),
+        [WS_METHODS.beadsTasks]: ({ projectId }) =>
+          beads.projectTasks(projectId, beadBranches.forProject(projectId)),
         [WS_METHODS.deviceTestHost]: (input) => deviceService.testHost(input),
         [WS_METHODS.deviceEasAccount]: (input) => deviceService.easAccount(input),
         [WS_METHODS.deviceSimlockIdentity]: (input) => deviceService.simlockIdentity(input),
