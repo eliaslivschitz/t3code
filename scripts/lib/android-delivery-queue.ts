@@ -12,7 +12,7 @@ import * as Schema from "effect/Schema";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import type { PersonalAndroidVariant } from "./android-candidate-proof.ts";
-import { withFileLock } from "./android-version-allocator.ts";
+import { renameReplacing, withFileLock } from "./android-version-allocator.ts";
 
 export class DeliveryQueueError extends Schema.TaggedError<DeliveryQueueError>()(
   "DeliveryQueueError",
@@ -242,6 +242,8 @@ const readQueueFile = Effect.fn("readQueueFile")(function* (queuePath: string) {
   return { version: 1 as const, items: [...parsed.items] };
 });
 
+let writeSerial = 0;
+
 const writeQueueFile = Effect.fn("writeQueueFile")(function* (
   queuePath: string,
   queue: DeliveryQueueFile,
@@ -249,11 +251,16 @@ const writeQueueFile = Effect.fn("writeQueueFile")(function* (
   const fs = yield* FileSystem.FileSystem;
   const encoded = yield* encodeJson(queue);
   const stamp = yield* Clock.currentTimeMillis;
-  const tempPath = `${queuePath}.${process.pid}.${stamp}.tmp`;
+  writeSerial += 1;
+  const tempPath = `${queuePath}.${process.pid}.${stamp}.${writeSerial}.tmp`;
   yield* fs.writeFileString(tempPath, `${encoded}\n`);
-  yield* fs
-    .rename(tempPath, queuePath)
-    .pipe(Effect.tapError(() => fs.remove(tempPath).pipe(Effect.ignore)));
+  yield* Effect.tryPromise({
+    try: () => renameReplacing(tempPath, queuePath, { removeSourceOnError: true }),
+    catch: (error) =>
+      new DeliveryQueueError({
+        message: `Failed to replace delivery queue ${queuePath}: ${error instanceof Error ? error.message : String(error)}`,
+      }),
+  });
 });
 
 let enqueueSerial = 0;
@@ -663,11 +670,16 @@ export const confirmDeliveryState = Effect.fn("confirmDeliveryState")(function* 
         };
         const encodedReceipts = yield* encodeJson(nextReceipts);
         const stamp = yield* Clock.currentTimeMillis;
-        const tempReceipts = `${receiptsPath}.${process.pid}.${stamp}.tmp`;
+        writeSerial += 1;
+        const tempReceipts = `${receiptsPath}.${process.pid}.${stamp}.${writeSerial}.tmp`;
         yield* fs.writeFileString(tempReceipts, `${encodedReceipts}\n`);
-        yield* fs
-          .rename(tempReceipts, receiptsPath)
-          .pipe(Effect.tapError(() => fs.remove(tempReceipts).pipe(Effect.ignore)));
+        yield* Effect.tryPromise({
+          try: () => renameReplacing(tempReceipts, receiptsPath, { removeSourceOnError: true }),
+          catch: (error) =>
+            new DeliveryQueueError({
+              message: `Failed to replace receipts ${receiptsPath}: ${error instanceof Error ? error.message : String(error)}`,
+            }),
+        });
 
         return { item: updated, receiptsPath };
       }),

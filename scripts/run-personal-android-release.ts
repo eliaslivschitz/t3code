@@ -41,6 +41,7 @@ import {
   isProcessAlive,
   lockStampPredatesBoot,
   processStartedAfter,
+  renameReplacing,
   withFileLock,
 } from "./lib/android-version-allocator.ts";
 import {
@@ -108,9 +109,10 @@ export const mergeReleaseObservations = Effect.fn("mergeReleaseObservations")(fu
   if (merged.plus === existing.plus && merged.lite === existing.lite) return;
   const tmp = receiptsPath + "." + NodeCrypto.randomUUID() + ".tmp";
   yield* fs.writeFileString(tmp, (yield* encodeJson(merged)) + "\n");
-  yield* fs
-    .rename(tmp, receiptsPath)
-    .pipe(Effect.onError(() => fs.remove(tmp).pipe(Effect.ignore)));
+  yield* Effect.tryPromise({
+    try: () => renameReplacing(tmp, receiptsPath, { removeSourceOnError: true }),
+    catch: (error) => new PipelineError({ stage: "observations", message: errorText(error) }),
+  });
 });
 
 export const syncReleaseObservations = Effect.fn("syncReleaseObservations")(function* (
@@ -822,10 +824,48 @@ export async function quarantineReleaseWorktree(
   );
 }
 
+const DETACHED_TRASH_CLEANER_SCRIPT = [
+  'const fs = require("node:fs");',
+  'const path = require("node:path");',
+  "for (let i = 0; i < process.argv.length - 1; i += 1) {",
+  "  const dir = process.argv[i + 1];",
+  '  if (!dir || !path.basename(dir).startsWith(".trash-")) continue;',
+  "  let target = dir;",
+  "  const owned = path.join(path.dirname(dir), `.trash-${process.pid}-${Date.now()}-${i.toString(16)}`);",
+  "  try { fs.renameSync(dir, owned); target = owned; } catch {}",
+  "  try { fs.rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {}",
+  "}",
+].join("\n");
+
 export async function deleteQuarantinedReleaseWorktree(
   trashDir: string,
   _worktreeDir: string,
+  options?: {
+    readonly detach?: boolean;
+    readonly extraTrashDirs?: ReadonlyArray<string>;
+  },
 ): Promise<void> {
+  if (options?.detach === true) {
+    const targets = [...new Set([trashDir, ...(options.extraTrashDirs ?? [])])].filter((dir) =>
+      RELEASE_TRASH_NAME.test(NodePath.basename(dir)),
+    );
+    if (targets.length === 0) return;
+    try {
+      const child = NodeChildProcess.spawn(
+        process.execPath,
+        ["-e", DETACHED_TRASH_CLEANER_SCRIPT, "--", ...targets],
+        {
+          detached: true,
+          stdio: "ignore",
+          windowsHide: true,
+        },
+      );
+      child.unref();
+    } catch {
+      // Leftover .trash-* directories are reclaimed on the next run.
+    }
+    return;
+  }
   try {
     rmReleaseTree(trashDir);
   } catch {
@@ -1187,8 +1227,13 @@ export const retryUnacknowledgedAlerts = Effect.fn("retryUnacknowledgedAlerts")(
           }),
           () =>
             Effect.gen(function* () {
-              yield* fs.writeFileString(file + ".tmp", yield* encodeJson(envelope));
-              yield* fs.rename(file + ".tmp", file);
+              const tempAlert = `${file}.${process.pid}.${NodeCrypto.randomBytes(4).toString("hex")}.tmp`;
+              yield* fs.writeFileString(tempAlert, yield* encodeJson(envelope));
+              yield* Effect.tryPromise({
+                try: () => renameReplacing(tempAlert, file, { removeSourceOnError: true }),
+                catch: (error) =>
+                  new PipelineError({ stage: "escalation", message: errorText(error) }),
+              });
             }),
           (release) =>
             Effect.sync(release).pipe(
@@ -1264,9 +1309,12 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
     ...(options.terminal === false ? { terminal: false } : {}),
   };
   const body = `${yield* encodeJson(record)}\n`;
-  const tempPath = `${recordPath}.tmp`;
+  const tempPath = `${recordPath}.${process.pid}.${NodeCrypto.randomBytes(4).toString("hex")}.tmp`;
   yield* fs.writeFileString(tempPath, body);
-  yield* fs.rename(tempPath, recordPath);
+  yield* Effect.tryPromise({
+    try: () => renameReplacing(tempPath, recordPath, { removeSourceOnError: true }),
+    catch: (error) => new PipelineError({ stage: "escalation", message: errorText(error) }),
+  });
 
   const alertText = ownerAlertText(options.payload, recordPath);
   const notify = options.notify ?? "owner";
@@ -1304,8 +1352,12 @@ export const escalateReleaseFailure = Effect.fn("escalateReleaseFailure")(functi
           : alertText,
     };
     const file = path.join(folder, episode);
-    yield* fs.writeFileString(file + ".tmp", yield* encodeJson(envelope));
-    yield* fs.rename(file + ".tmp", file);
+    const tempAlert = `${file}.${process.pid}.${NodeCrypto.randomBytes(4).toString("hex")}.tmp`;
+    yield* fs.writeFileString(tempAlert, yield* encodeJson(envelope));
+    yield* Effect.tryPromise({
+      try: () => renameReplacing(tempAlert, file, { removeSourceOnError: true }),
+      catch: (error) => new PipelineError({ stage: "escalation", message: errorText(error) }),
+    });
     yield* Console.error("Android release alert queued for server delivery", {
       target,
       recordPath,
@@ -1731,13 +1783,11 @@ export const executePairedReleaseJobs = Effect.fn("executePairedReleaseJobs")(fu
               new PipelineError({ stage: `enqueue:${entry.variant}`, message: errorText(error) }),
           ),
         );
-      yield* fs.rename(temp, target).pipe(
-        Effect.tapError(() => fs.remove(temp).pipe(Effect.ignore)),
-        Effect.mapError(
-          (error) =>
-            new PipelineError({ stage: `enqueue:${entry.variant}`, message: errorText(error) }),
-        ),
-      );
+      yield* Effect.tryPromise({
+        try: () => renameReplacing(temp, target, { removeSourceOnError: true }),
+        catch: (error) =>
+          new PipelineError({ stage: `enqueue:${entry.variant}`, message: errorText(error) }),
+      });
     }
     yield* enqueueDeliveryItems(
       input.stateDir,
@@ -2263,17 +2313,15 @@ const runPipeline = Effect.fn("runPersonalAndroidReleasePipeline")(function* (op
     }),
     Effect.ensuring(
       Effect.promise(async () => {
-        for (const trashed of pendingTrash) {
-          if (!NodePath.basename(trashed).startsWith(".trash-")) continue;
-          await deleteQuarantinedReleaseWorktree(trashed, worktreeDir);
-        }
-        for (const dir of deferredDeletes) {
-          if (!NodePath.basename(dir).startsWith(".trash-")) continue;
-          try {
-            rmReleaseTree(dir);
-          } catch {
-            // An open handle keeps the trash directory until a later run.
-          }
+        const trashDirs = [...pendingTrash, ...deferredDeletes].filter((dir) =>
+          RELEASE_TRASH_NAME.test(NodePath.basename(dir)),
+        );
+        const [firstTrash, ...restTrash] = trashDirs;
+        if (firstTrash !== undefined) {
+          await deleteQuarantinedReleaseWorktree(firstTrash, worktreeDir, {
+            detach: true,
+            extraTrashDirs: restTrash,
+          });
         }
       }),
     ),

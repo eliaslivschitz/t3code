@@ -70,6 +70,7 @@ import {
   allocateAndroidVersionCode,
   DEFAULT_VERSION_FLOORS,
   isProcessAlive,
+  renameReplacing,
   withFileLock,
 } from "./lib/android-version-allocator.ts";
 import { ignoreBrokenPipe, stateDirFromArgs } from "./watch-personal-android-release.ts";
@@ -4213,4 +4214,81 @@ it("preserves heldOutcome.detail and emits build_finished when adopted external 
   expect(okEvents.filter((event) => event.type === "build_finished")).toEqual([
     { type: "build_finished", sha: SHA_2, exitCode: 0, superseded: false },
   ]);
+});
+
+it.live(
+  "does not self-block or leak a lock when post-create readFile hits transient or repeated EBUSY",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const transientLock = path.join(dir, "transient.lock");
+      let transientReads = 0;
+      const transientResult = yield* withFileLock(transientLock, Effect.succeed("acquired"), {
+        timeoutMs: 1_000,
+        pollMs: 25,
+        readLockFile: async (filePath, encoding) => {
+          transientReads += 1;
+          if (transientReads === 1) {
+            throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+          }
+          return NodeFS.readFileSync(filePath, encoding);
+        },
+      });
+      expect(transientResult).toBe("acquired");
+      expect(transientReads).toBe(2);
+      expect(yield* fs.exists(transientLock)).toBe(false);
+
+      // Even if all post-create readFile retries fail with EBUSY right after wx creation,
+      // the creator still treats the lock as owned so ensuring() releases it cleanly.
+      const repeatedLock = path.join(dir, "repeated.lock");
+      const repeatedResult = yield* withFileLock(repeatedLock, Effect.succeed("owned"), {
+        timeoutMs: 1_000,
+        pollMs: 25,
+        readLockFile: async () => {
+          throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+        },
+      });
+      expect(repeatedResult).toBe("owned");
+      expect(yield* fs.exists(repeatedLock)).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it("retries renameReplacing on Windows EBUSY/EPERM and cleans temp file on failure", async () => {
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-rename-"));
+  try {
+    const src = NodePath.join(dir, "a.tmp");
+    const dst = NodePath.join(dir, "target.json");
+    NodeFS.writeFileSync(src, "next");
+    let attempts = 0;
+    await renameReplacing(src, dst, {
+      removeSourceOnError: true,
+      renameImpl: async (from, to) => {
+        attempts += 1;
+        if (attempts < 3) {
+          throw Object.assign(new Error("locked"), { code: attempts === 1 ? "EBUSY" : "EPERM" });
+        }
+        NodeFS.renameSync(from, to);
+      },
+    });
+    expect(attempts).toBe(3);
+    expect(NodeFS.readFileSync(dst, "utf8")).toBe("next");
+    expect(NodeFS.existsSync(src)).toBe(false);
+
+    // Non-transient failure cleans up the temp file when removeSourceOnError is true.
+    const badSrc = NodePath.join(dir, "bad.tmp");
+    NodeFS.writeFileSync(badSrc, "stale");
+    await expect(
+      renameReplacing(badSrc, dst, {
+        removeSourceOnError: true,
+        renameImpl: async () => {
+          throw Object.assign(new Error("missing"), { code: "ENOENT" });
+        },
+      }),
+    ).rejects.toThrow("missing");
+    expect(NodeFS.existsSync(badSrc)).toBe(false);
+  } finally {
+    NodeFS.rmSync(dir, { recursive: true, force: true });
+  }
 });
