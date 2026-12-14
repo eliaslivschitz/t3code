@@ -37,6 +37,11 @@ import {
 } from "./decisionEngine.ts";
 import { BeadsSettings, BeadsSettingsPatch, DEFAULT_BEADS_SETTINGS } from "./beads.ts";
 import {
+  DEFAULT_STALL_WATCHDOG_SETTINGS,
+  StallWatchdogSettings,
+  StallWatchdogSettingsPatch,
+} from "./stallWatchdog.ts";
+import {
   EnvironmentMachineKind,
   EnvironmentName,
   ThreadEnvMode,
@@ -1521,6 +1526,9 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_DECISION_ENGINE_SETTINGS)),
   ),
   beads: BeadsSettings.pipe(Schema.withDecodingDefault(Effect.succeed(DEFAULT_BEADS_SETTINGS))),
+  stallWatchdog: StallWatchdogSettings.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_STALL_WATCHDOG_SETTINGS)),
+  ),
   speechEngine: SpeechEngine.pipe(Schema.withDecodingDefault(Effect.succeed("builtin" as const))),
   hexLive: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   hexLanguage: HexLanguage.pipe(Schema.withDecodingDefault(Effect.succeed("auto" as const))),
@@ -2302,6 +2310,7 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   decisionEngine: Schema.optionalKey(DecisionEngineSettingsPatch),
   beads: Schema.optionalKey(BeadsSettingsPatch),
+  stallWatchdog: Schema.optionalKey(StallWatchdogSettingsPatch),
   speechEngine: Schema.optionalKey(SpeechEngine),
   hexLive: Schema.optionalKey(Schema.Boolean),
   hexLanguage: Schema.optionalKey(HexLanguage),

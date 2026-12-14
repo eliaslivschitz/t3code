@@ -17,6 +17,7 @@ export const FORK_MIGRATION_NAMES = [
   [130, "WorkItemVerifications"],
   [131, "DropWorkItems"],
   [132, "BeadBranches"],
+  [133, "StallWatchdogHistory"],
 ] as const;
 
 const FORK_MIGRATION_HEAD = Math.max(...FORK_MIGRATION_NAMES.map(([id]) => id));

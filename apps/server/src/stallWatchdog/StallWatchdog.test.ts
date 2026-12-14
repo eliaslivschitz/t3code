@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import {
+  DEFAULT_STALL_WATCHDOG_SETTINGS,
   type DecisionEngineDecideInput,
   type DecisionEngineDecideResult,
   MessageId,
@@ -7,12 +8,14 @@ import {
   type OrchestrationV2ThreadShell,
   ProjectId,
   RunId,
+  type StallWatchdogSettings,
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as BeadsService from "../beads/BeadsService.ts";
@@ -20,6 +23,8 @@ import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as StallWatchdogHistory from "../persistence/StallWatchdogHistory.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as StallWatchdog from "./StallWatchdog.ts";
 
@@ -46,6 +51,12 @@ interface HarnessOptions {
   readonly lastAssistantText?: string;
   readonly answer?: DecisionEngineDecideResult;
   readonly enabled?: boolean;
+  readonly watchdog?: Partial<StallWatchdogSettings>;
+  /** From this shell read on, the thread looks like this: it changed while the watchdog worked. */
+  readonly changesAtRead?: {
+    readonly read: number;
+    readonly shell: Partial<OrchestrationV2ThreadShell>;
+  };
 }
 
 const harness = (options: HarnessOptions) => {
@@ -63,6 +74,7 @@ const harness = (options: HarnessOptions) => {
     updatedAt: at(0),
     ...options.shell,
   };
+  let shellReads = 0;
   const message = (role: "user" | "assistant", text: string, minute: number) => ({
     id: MessageId.make(`message:${role}`),
     role,
@@ -72,13 +84,15 @@ const harness = (options: HarnessOptions) => {
   });
 
   const layer = StallWatchdog.layer.pipe(
-    Layer.provide(
+    Layer.provideMerge(
       Layer.mergeAll(
+        StallWatchdogHistory.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
         Layer.succeed(Orchestrator.OrchestratorV2, {
           dispatch: (command: OrchestrationV2Command) => {
             dispatched.push(command);
             return Effect.void;
           },
+          streamDomainEvents: Stream.never,
         } as unknown as Orchestrator.OrchestratorV2["Service"]),
         Layer.succeed(ProjectionStore.ProjectionStoreV2, {
           listActiveThreads: () =>
@@ -94,7 +108,13 @@ const harness = (options: HarnessOptions) => {
                 updatedAt: shell.updatedAt,
               },
             ]),
-          getThreadShell: () => Effect.succeed({ ...shell }),
+          getThreadShell: () => {
+            shellReads += 1;
+            if (options.changesAtRead && shellReads >= options.changesAtRead.read) {
+              Object.assign(shell, options.changesAtRead.shell);
+            }
+            return Effect.succeed({ ...shell });
+          },
           getThreadRecords: (_threadId: ThreadId, fields: ReadonlyArray<string>) =>
             Effect.succeed({
               thread: shell,
@@ -125,6 +145,7 @@ const harness = (options: HarnessOptions) => {
           beads: { enabled: true },
           decisionEngine: { jevKey: "judge-key" },
           nudgeStalledThreads: options.enabled ?? true,
+          ...(options.watchdog === undefined ? {} : { stallWatchdog: options.watchdog }),
         }),
       ),
     ),
@@ -258,13 +279,27 @@ it.effect("judges a settled turn immediately, without the quiet wait", () => {
   }).pipe(Effect.provide(h.layer));
 });
 
+it.effect("does not judge a settled turn that looks finished by default", () => {
+  const h = harness({
+    shell: { status: "completed" },
+    lastAssistantText: "Both builds are queued.",
+    answer: verdict(0.9, "nudge"),
+  });
+  return Effect.gen(function* () {
+    yield* (yield* StallWatchdog.StallWatchdog).onTurnSettled(threadId);
+    expect(h.decides).toEqual([]);
+    expect(h.dispatched).toEqual([]);
+  }).pipe(Effect.provide(h.layer));
+});
+
 it.effect(
-  "asks the judge when a settled turn looks finished, and leaves it when the judge says so",
+  "asks the judge when every turn is judged and a settled turn looks finished, and leaves it when the judge says so",
   () => {
     const h = harness({
       shell: { status: "completed" },
       lastAssistantText: "Both builds are queued.",
       answer: verdict(0.1, "nothing"),
+      watchdog: { judgeEveryTurn: true },
     });
     return Effect.gen(function* () {
       yield* (yield* StallWatchdog.StallWatchdog).onTurnSettled(threadId);
@@ -273,6 +308,20 @@ it.effect(
     }).pipe(Effect.provide(h.layer));
   },
 );
+
+it.effect("does not judge a turn the owner stopped, even when every turn is judged", () => {
+  const h = harness({
+    shell: { status: "interrupted", latestRunStopRequested: true },
+    lastAssistantText: "I'll check and then queue both.",
+    answer: verdict(0.9, "nudge"),
+    watchdog: { judgeEveryTurn: true },
+  });
+  return Effect.gen(function* () {
+    yield* (yield* StallWatchdog.StallWatchdog).onTurnSettled(threadId);
+    expect(h.decides).toEqual([]);
+    expect(h.dispatched).toEqual([]);
+  }).pipe(Effect.provide(h.layer));
+});
 
 it.effect("does not judge a settled turn that is waiting on the owner", () => {
   const h = harness({
@@ -292,5 +341,176 @@ it.effect("does nothing when the setting is off", () => {
   return Effect.gen(function* () {
     yield* h.twoPasses(30);
     expect(h.dispatched).toEqual([]);
+  }).pipe(Effect.provide(h.layer));
+});
+
+it.effect("leaves a thread alone when its trigger is turned off", () => {
+  const h = harness({
+    shell: cutByRestart,
+    watchdog: { triggers: { ...DEFAULT_STALL_WATCHDOG_SETTINGS.triggers, cut_by_restart: false } },
+  });
+  return Effect.gen(function* () {
+    yield* h.twoPasses(30);
+    const watchdog = yield* StallWatchdog.StallWatchdog;
+    expect(h.dispatched).toEqual([]);
+    expect((yield* watchdog.status).suspects).toEqual([]);
+    expect((yield* watchdog.history({})).entries).toEqual([]);
+  }).pipe(Effect.provide(h.layer));
+});
+
+it.effect("records the judge verdict and the nudge, newest first", () => {
+  const h = harness({
+    shell: { status: "completed" },
+    lastAssistantText: "The server should come up on .8. I'll check and then queue both.",
+    answer: verdict(0.8, "nudge"),
+  });
+  return Effect.gen(function* () {
+    yield* h.twoPasses(11);
+    const watchdog = yield* StallWatchdog.StallWatchdog;
+    const { entries, nextBefore } = yield* watchdog.history({});
+    expect(entries.map((entry) => [entry.kind, entry.outcome])).toEqual([
+      ["nudge", "nudged"],
+      ["judge", "stalled"],
+    ]);
+    expect(entries[1]).toMatchObject({
+      threadId,
+      threadTitle: "Queue the release",
+      trigger: "promised_next_step",
+      stalled: 0.8,
+      action: "nudge",
+    });
+    expect(nextBefore).toBeNull();
+    const page = yield* watchdog.history({ limit: 1 });
+    expect(page.entries.map((entry) => entry.kind)).toEqual(["nudge"]);
+    expect(
+      (yield* watchdog.history({ before: page.nextBefore! })).entries.map((entry) => entry.kind),
+    ).toEqual(["judge"]);
+    const status = yield* watchdog.status;
+    expect(status.counts).toMatchObject({ judgeCalls: 1, nudges: 1 });
+    expect(status.counts24h).toMatchObject({ judgeCalls: 1, nudges: 1 });
+    expect(status.nudged).toMatchObject([{ threadId, count: 1, givenUp: false }]);
+    yield* watchdog.clearHistory;
+    expect((yield* watchdog.history({})).entries).toEqual([]);
+  }).pipe(Effect.provide(h.layer));
+});
+
+it.effect("reports a stale watchdog when no pass finished within two ticks", () => {
+  const h = harness({ shell: { status: "completed" }, lastAssistantText: "Done." });
+  return Effect.gen(function* () {
+    const watchdog = yield* StallWatchdog.StallWatchdog;
+    yield* watchdog.runNow;
+    expect(yield* watchdog.status).toMatchObject({ health: "ok", passCount: 1 });
+    yield* TestClock.adjust(Duration.minutes(11));
+    expect((yield* watchdog.status).health).toBe("stale");
+    yield* watchdog.runNow;
+    expect(yield* watchdog.status).toMatchObject({ health: "ok", passCount: 2 });
+  }).pipe(Effect.provide(h.layer));
+});
+
+it.effect("applies a new tick length without a restart", () => {
+  const h = harness({ shell: { status: "completed" }, lastAssistantText: "Done." });
+  return Effect.gen(function* () {
+    const watchdog = yield* StallWatchdog.StallWatchdog;
+    yield* watchdog.start();
+    yield* TestClock.adjust(Duration.minutes(1));
+    expect((yield* watchdog.status).passCount).toBe(1);
+    yield* (yield* ServerSettings.ServerSettingsService).updateSettings({
+      stallWatchdog: { tickMinutes: 1 },
+    });
+    yield* TestClock.adjust(Duration.minutes(4));
+    expect((yield* watchdog.status).passCount).toBe(2);
+    yield* TestClock.adjust(Duration.minutes(1));
+    expect(yield* watchdog.status).toMatchObject({
+      passCount: 3,
+      nextPassAt: DateTime.formatIso(at(7)),
+    });
+  }).pipe(Effect.scoped, Effect.provide(h.layer));
+});
+
+const nudgedBefore = (minutes: ReadonlyArray<number>) =>
+  Effect.gen(function* () {
+    const history = yield* StallWatchdogHistory.StallWatchdogHistoryRepository;
+    for (const minute of minutes) {
+      yield* history.append(
+        {
+          at: DateTime.formatIso(at(minute)),
+          kind: "nudge",
+          threadId,
+          threadTitle: "Queue the release",
+          trigger: "cut_by_restart",
+          stalled: null,
+          action: null,
+          confidence: null,
+          outcome: "nudged",
+          detail: "",
+        },
+        500,
+      );
+    }
+    yield* TestClock.adjust(Duration.minutes(300));
+  });
+
+it.effect("keeps the nudge budget across a restart, from the history", () => {
+  const h = harness({ shell: cutByRestart });
+  return Effect.gen(function* () {
+    yield* nudgedBefore([100, 200, 210]);
+    yield* h.twoPasses(5);
+    expect(h.dispatched).toEqual([]);
+    expect(h.beadRequests).toHaveLength(1);
+  }).pipe(Effect.provide(h.layer));
+});
+
+it.effect("ignores history nudges older than the nudge window", () => {
+  const h = harness({ shell: cutByRestart });
+  return Effect.gen(function* () {
+    yield* nudgedBefore([100, 200]);
+    yield* h.twoPasses(5);
+    expect(h.dispatched).toHaveLength(1);
+    expect(h.beadRequests).toEqual([]);
+  }).pipe(Effect.provide(h.layer));
+});
+
+it.effect("does not nudge a thread that moved while the judge decided", () => {
+  const h = harness({
+    shell: { status: "completed" },
+    lastAssistantText: "I'll check and then queue both.",
+    answer: verdict(0.9, "nudge"),
+    changesAtRead: { read: 2, shell: { itemCount: 12 } },
+  });
+  return Effect.gen(function* () {
+    const watchdog = yield* StallWatchdog.StallWatchdog;
+    yield* watchdog.onTurnSettled(threadId);
+    expect(h.decides).toHaveLength(1);
+    expect(h.dispatched).toEqual([]);
+    expect((yield* watchdog.history({})).entries[0]).toMatchObject({
+      kind: "skip",
+      outcome: "moved_on",
+    });
+  }).pipe(Effect.provide(h.layer));
+});
+
+it.effect("judges a settled turn once when its run is reported settled again", () => {
+  const h = harness({
+    shell: { status: "completed" },
+    lastAssistantText: "I'll check and then queue both.",
+    answer: verdict(0.1, "nothing"),
+  });
+  return Effect.gen(function* () {
+    const watchdog = yield* StallWatchdog.StallWatchdog;
+    yield* watchdog.onTurnSettled(threadId);
+    yield* watchdog.onTurnSettled(threadId);
+    expect(h.decides).toHaveLength(1);
+  }).pipe(Effect.provide(h.layer));
+});
+
+it.effect("does not continue a restart-cut turn the owner resumed meanwhile", () => {
+  const h = harness({
+    shell: cutByRestart,
+    changesAtRead: { read: 3, shell: { status: "running", activeRunId: runId } },
+  });
+  return Effect.gen(function* () {
+    yield* h.twoPasses(5);
+    expect(h.dispatched).toEqual([]);
+    expect(h.beadRequests).toEqual([]);
   }).pipe(Effect.provide(h.layer));
 });

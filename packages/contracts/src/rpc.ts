@@ -242,6 +242,12 @@ import {
   BeadsStatus,
   BeadsTasksInput,
 } from "./beads.ts";
+import {
+  StallWatchdogError,
+  StallWatchdogHistoryInput,
+  StallWatchdogHistoryResult,
+  StallWatchdogStatus,
+} from "./stallWatchdog.ts";
 import { OrchestrationSearchThreadsError } from "./threadSearch.ts";
 import {
   ProviderMcpSignInCompleteInput,
@@ -919,6 +925,11 @@ export const WS_METHODS = {
   beadsBranches: "beads.branches",
   beadsBranchAction: "beads.branchAction",
   beadsTasks: "beads.tasks",
+
+  subscribeStallWatchdogStatus: "stallWatchdog.subscribeStatus",
+  stallWatchdogHistory: "stallWatchdog.history",
+  runStallWatchdogNow: "stallWatchdog.runNow",
+  clearStallWatchdogHistory: "stallWatchdog.clearHistory",
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -2654,6 +2665,33 @@ const WsBeadsTasksRpc = Rpc.make(WS_METHODS.beadsTasks, {
   error: Schema.Union([BeadsError, EnvironmentAuthorizationError]),
 });
 
+/** The current snapshot, then every change. */
+const WsSubscribeStallWatchdogStatusRpc = Rpc.make(WS_METHODS.subscribeStallWatchdogStatus, {
+  payload: Schema.Struct({}),
+  success: StallWatchdogStatus,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
+const WsStallWatchdogHistoryRpc = Rpc.make(WS_METHODS.stallWatchdogHistory, {
+  payload: StallWatchdogHistoryInput,
+  success: StallWatchdogHistoryResult,
+  error: Schema.Union([StallWatchdogError, EnvironmentAuthorizationError]),
+});
+
+/** Asks for a pass now; asking while one runs does not start a second. */
+const WsRunStallWatchdogNowRpc = Rpc.make(WS_METHODS.runStallWatchdogNow, {
+  payload: Schema.Struct({}),
+  success: Schema.Void,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsClearStallWatchdogHistoryRpc = Rpc.make(WS_METHODS.clearStallWatchdogHistory, {
+  payload: Schema.Struct({}),
+  success: Schema.Void,
+  error: Schema.Union([StallWatchdogError, EnvironmentAuthorizationError]),
+});
+
 const WsDeviceTestHostRpc = Rpc.make(WS_METHODS.deviceTestHost, {
   payload: SshDeviceHostConfig,
   success: DeviceHostSummary,
@@ -3414,6 +3452,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsBeadsBranchesRpc,
   WsBeadsBranchActionRpc,
   WsBeadsTasksRpc,
+  WsSubscribeStallWatchdogStatusRpc,
+  WsStallWatchdogHistoryRpc,
+  WsRunStallWatchdogNowRpc,
+  WsClearStallWatchdogHistoryRpc,
   WsDeviceConfigureRpc,
   WsDeviceListRpc,
   WsDeviceTestHostRpc,

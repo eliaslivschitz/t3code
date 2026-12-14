@@ -258,6 +258,7 @@ import * as TopGitGraphService from "./topGit/topGitGraphService.ts";
 import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecrets.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
+import * as StallWatchdog from "./stallWatchdog/StallWatchdog.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { makePrepareTerminalLaunch } from "./workspace/restoreMissingWorktree.ts";
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
@@ -2201,6 +2202,7 @@ export const layerWsRpc = (
       const config = yield* ServerConfig.ServerConfig;
       const lifecycleEvents = yield* ServerLifecycleEvents.ServerLifecycleEvents;
       const storageCleanup = yield* StorageCleanup.StorageCleanup;
+      const stallWatchdog = yield* StallWatchdog.StallWatchdog;
       const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const hostEnvironment = yield* HostProcess.Environment;
@@ -4630,6 +4632,10 @@ export const layerWsRpc = (
         [WS_METHODS.beadsBranchAction]: (input) => beadBranches.branchAction(input),
         [WS_METHODS.beadsTasks]: ({ projectId }) =>
           beads.projectTasks(projectId, beadBranches.forProject(projectId)),
+        [WS_METHODS.subscribeStallWatchdogStatus]: () => stallWatchdog.statusChanges,
+        [WS_METHODS.stallWatchdogHistory]: (query) => stallWatchdog.history(query),
+        [WS_METHODS.runStallWatchdogNow]: () => stallWatchdog.runNow,
+        [WS_METHODS.clearStallWatchdogHistory]: () => stallWatchdog.clearHistory,
         [WS_METHODS.deviceTestHost]: (input) => deviceService.testHost(input),
         [WS_METHODS.deviceEasAccount]: (input) => deviceService.easAccount(input),
         [WS_METHODS.deviceSimlockIdentity]: (input) => deviceService.simlockIdentity(input),
