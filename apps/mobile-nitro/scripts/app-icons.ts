@@ -166,7 +166,6 @@ const ANDROID_EXTRA_SYMBOLS: ReadonlyArray<readonly [string, string]> = [
   ["smallcircle.filled.circle", "IconCircleDotFilled"],
   ["square.stack.3d.up", "IconStack2"],
   ["text.badge.plus", "IconMessagePlus"],
-  ["wand.and.stars", "IconWand"],
   ["waveform", "IconWaveSine"],
   ["xmark.circle", "IconCircleX"],
 ];

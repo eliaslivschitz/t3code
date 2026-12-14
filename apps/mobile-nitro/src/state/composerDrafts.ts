@@ -105,14 +105,6 @@ function update(key: string, transform: (draft: ComposerDraft) => ComposerDraft)
   scheduleSave();
 }
 
-/** The draft key of a thread's composer, the new-thread draft's included. */
-export function composerDraftKey(ref: {
-  readonly environmentId: string;
-  readonly threadId: string;
-}): string {
-  return `${ref.environmentId}:${ref.threadId}`;
-}
-
 export function readComposerDraft(key: string): ComposerDraft {
   return appAtomRegistry.get(state).drafts[key] ?? EMPTY_DRAFT;
 }

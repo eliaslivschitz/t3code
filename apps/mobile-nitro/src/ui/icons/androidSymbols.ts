@@ -143,7 +143,6 @@ import sym_ticket from "./android/ticket.svg";
 import sym_trash from "./android/trash.svg";
 import sym_download from "./android/download.svg";
 import sym_upload from "./android/upload.svg";
-import sym_wand from "./android/wand.svg";
 import sym_wave_sine from "./android/wave-sine.svg";
 import sym_wifi from "./android/wifi.svg";
 import sym_wifi_off from "./android/wifi-off.svg";
@@ -313,7 +312,6 @@ export const androidSymbolIcons: Record<string, ImageLoader> = {
   trash: sym_trash,
   "tray.and.arrow.down": sym_download,
   "tray.and.arrow.up": sym_upload,
-  "wand.and.stars": sym_wand,
   waveform: sym_wave_sine,
   wifi: sym_wifi,
   "wifi.slash": sym_wifi_off,
