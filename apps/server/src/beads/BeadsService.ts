@@ -450,19 +450,36 @@ const toTask = (item: unknown): BeadsTask | null => {
 const beadsByIdQuery = (ids: ReadonlyArray<string>) =>
   `(status=closed OR status!=closed) AND (${ids.map((id) => `id="${id}"`).join(" OR ")})`;
 
-/** Ids in groups one `issues:query` read carries: a few dozen, in a short query string. */
-const idChunks = (ids: ReadonlyArray<string>): ReadonlyArray<ReadonlyArray<string>> => {
+const lookupQuery = (ids: ReadonlyArray<string>) => ({
+  q: beadsByIdQuery(ids),
+  limit: ids.length,
+});
+
+/** The query string `buildUrl` sends for a lookup. */
+const lookupLength = (ids: ReadonlyArray<string>) =>
+  new URLSearchParams({ q: beadsByIdQuery(ids), limit: String(ids.length) }).toString().length;
+
+/**
+ * Ids in groups one `issues:query` read carries, a few dozen in a short query string, and the
+ * ids no such read can carry, which are read one at a time.
+ */
+const lookupPlan = (ids: ReadonlyArray<string>) => {
   const chunks: Array<Array<string>> = [];
+  const single: Array<string> = [];
   for (const id of ids) {
+    if (!PLAIN_BEAD_ID.test(id) || lookupLength([id]) > TASK_QUERY_MAX_LENGTH) {
+      single.push(id);
+      continue;
+    }
     const last = chunks.at(-1);
     const fits =
       last !== undefined &&
       last.length < TASK_QUERY_CHUNK &&
-      encodeURIComponent(beadsByIdQuery([...last, id])).length <= TASK_QUERY_MAX_LENGTH;
+      lookupLength([...last, id]) <= TASK_QUERY_MAX_LENGTH;
     if (fits) last.push(id);
     else chunks.push([id]);
   }
-  return chunks;
+  return { chunks, single };
 };
 
 const isBeadsError = Schema.is(BeadsError);
@@ -970,11 +987,22 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
         call(target, { method: "GET", path, query }).then(
           (page) => {
             const items = asRecord(page)?.items;
+            const more = asRecord(page)?.has_more;
             return Array.isArray(items)
-              ? { items, more: asRecord(page)?.has_more === true, error: null }
-              : { items: null, more: false, error: "Beads answered without a list of issues." };
+              ? { items, more: more === true, whole: more === false, error: null }
+              : {
+                  items: null,
+                  more: false,
+                  whole: false,
+                  error: "Beads answered without a list of issues.",
+                };
           },
-          (error: unknown) => ({ items: null, more: false, error: errorMessage(error) }),
+          (error: unknown) => ({
+            items: null,
+            more: false,
+            whole: false,
+            error: errorMessage(error),
+          }),
         ),
       );
     const [links, open, recent] = yield* Effect.all(
@@ -1002,36 +1030,51 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
         (a, b) =>
           (OPEN_RANK[a.status] ?? 0) - (OPEN_RANK[b.status] ?? 0) || a.priority - b.priority,
       );
+    const listedIds = new Set(listed.map((task) => task.id));
     const closed = new Map<string, Record<string, unknown>>();
-    const keepClosed = (items: ReadonlyArray<unknown>) => {
-      for (const record of items.map(asRecord)) {
-        if (record?.status === "closed" && typeof record.id === "string") {
-          closed.set(record.id, record);
-        }
+    // The open and closed reads run together, so a bead closed between them is in both: open wins.
+    const keepClosed = (record: Record<string, unknown> | null) => {
+      if (
+        record?.status === "closed" &&
+        typeof record.id === "string" &&
+        !listedIds.has(record.id)
+      ) {
+        closed.set(record.id, record);
       }
     };
-    keepClosed(recent.items ?? []);
+    for (const item of recent.items ?? []) keepClosed(asRecord(item));
+    const known = new Set([...listedIds, ...closed.keys()]);
     // A closed bead a branch still holds is waiting, and one with an abandoned branch is where
     // Restore lives, so both show however long ago they closed.
-    const known = new Set([...listed.map((task) => task.id), ...closed.keys()]);
+    const held = new Set(
+      branches
+        .filter((link) => link.state === "open" || link.state === "abandoned")
+        .map((link) => link.issueId)
+        .filter((id) => !known.has(id)),
+    );
+    // Other beads on a branch that will show are read only to learn whether they were deleted.
+    const near = new Set(
+      branches
+        .filter((link) => known.has(link.issueId) || held.has(link.issueId))
+        .map((link) => link.branch),
+    );
     const toRead = [
+      ...held,
       ...new Set(
         branches
-          .filter((link) => link.state === "open" || link.state === "abandoned")
+          .filter((link) => near.has(link.branch))
           .map((link) => link.issueId)
-          .filter((id) => !known.has(id)),
+          .filter((id) => !known.has(id) && !held.has(id)),
       ),
     ];
-    const chunks = idChunks(toRead.filter((id) => PLAIN_BEAD_ID.test(id)));
+    const plan = lookupPlan(toRead);
     const missing = Symbol("missing");
     const [linked, single] = yield* Effect.all([
+      Effect.forEach(plan.chunks, (ids) => read("/issues:query", lookupQuery(ids)), {
+        concurrency: 4,
+      }),
       Effect.forEach(
-        chunks,
-        (ids) => read("/issues:query", { q: beadsByIdQuery(ids), limit: ids.length }),
-        { concurrency: 4 },
-      ),
-      Effect.forEach(
-        toRead.filter((id) => !PLAIN_BEAD_ID.test(id)),
+        plan.single,
         (id) =>
           Effect.promise(() =>
             call(
@@ -1053,19 +1096,27 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
         closedError ??= result.error;
         return;
       }
-      keepClosed(result.items);
-      // An answer that left beads out cannot say which of the rest were deleted.
-      if (result.more) {
-        closedError ??= "Beads answered only part of a lookup.";
+      const records = result.items.map(asRecord);
+      for (const record of records) {
+        const id = record?.id;
+        if (typeof id === "string" && held.has(id)) keepClosed(record);
+      }
+      // Only an answer that says it is whole shows which of the rest were deleted.
+      if (!result.whole) {
+        closedError ??= result.more
+          ? "Beads answered only part of a lookup."
+          : "Beads did not say whether it answered all of a lookup.";
         return;
       }
-      const answered = new Set(result.items.map((item) => asRecord(item)?.id));
-      for (const id of chunks[index] ?? []) if (!answered.has(id)) gone.add(id);
+      const answered = new Set(records.map((record) => record?.id));
+      for (const id of plan.chunks[index] ?? []) if (!answered.has(id)) gone.add(id);
     });
     for (const { id, item, error } of single) {
+      const record = asRecord(item);
       if (error !== null) closedError ??= error;
       else if (item === missing) gone.add(id);
-      else keepClosed([item]);
+      else if (record?.id !== id) closedError ??= `Beads answered the lookup of ${id} without it.`;
+      else if (held.has(id)) keepClosed(record);
     }
     const tasks = [
       ...listed,

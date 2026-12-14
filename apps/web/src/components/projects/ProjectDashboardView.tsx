@@ -101,18 +101,20 @@ export function ProjectDashboardView({
     branchInFlight.current = true;
     setBranchError(null);
     setBranchChanging(true);
-    void branchAction({ environmentId, input: { projectId: project.id, ...request } }).then(
-      (outcome) => {
-        branchInFlight.current = false;
-        setBranchChanging(false);
+    void branchAction({ environmentId, input: { projectId: project.id, ...request } })
+      .then((outcome) => {
         if (outcome._tag === "Failure" && isAtomCommandInterrupted(outcome)) return;
         if (outcome._tag === "Failure") {
           const error = squashAtomCommandFailure(outcome);
           setBranchError(error instanceof Error ? error.message : gt`An error occurred.`);
         }
         tasks.refresh();
-      },
-    );
+      })
+      .catch(() => setBranchError(gt`An error occurred.`))
+      .finally(() => {
+        branchInFlight.current = false;
+        setBranchChanging(false);
+      });
   };
   return (
     <>

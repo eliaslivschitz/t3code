@@ -1095,8 +1095,9 @@ it.effect("never takes an answer it cannot trust for a deleted bead", () => {
         ? json({ has_more: false, items: [] })
         : undefined),
   });
+  const long = `long-${"x".repeat(2100)}`;
   const links = Effect.succeed(
-    ["a-open", "held", "odd id", "gone id"].map((issueId) => ({
+    ["a-open", "held", "odd id", "gone id", long].map((issueId) => ({
       ...branchLink(issueId, "open"),
       branch: "feat/shared",
     })),
@@ -1104,7 +1105,8 @@ it.effect("never takes an answer it cannot trust for a deleted bead", () => {
   const holders = (tasks: BeadsProjectTasks) => tasks.branches.map((link) => link.issueId);
   return Effect.gen(function* () {
     const beads = yield* BeadsService;
-    // An id a query term cannot carry is read on its own: found, or deleted on a 404.
+    // An id a query term cannot carry, or too long for one, is read on its own: found, or
+    // deleted on a 404.
     const whole = yield* beads.projectTasks(alpha, links);
     expect(whole.tasks.map((task) => task.id)).toEqual(["a-open", "held", "odd id"]);
     expect(holders(whole)).toEqual(["a-open", "held", "odd id"]);
@@ -1115,15 +1117,27 @@ it.effect("never takes an answer it cannot trust for a deleted bead", () => {
         .filter((request) => request.path.startsWith("/issues/"))
         .map((request) => decodeURIComponent(request.path))
         .sort(),
-    ).toEqual(["/issues/gone id", "/issues/odd id"]);
+    ).toEqual(["/issues/gone id", `/issues/${long}`, "/issues/odd id"]);
 
-    phase = (_path, url) =>
-      (url.searchParams.get("q") ?? "").includes('id="')
-        ? json({ has_more: true, items: [] })
-        : undefined;
-    const partial = yield* beads.projectTasks(alpha, links);
-    expect(partial.closedError).toBe("Beads answered only part of a lookup.");
-    expect(holders(partial)).toEqual(["a-open", "held", "odd id"]);
+    const lookup = (body: unknown) => (_path: string, url: URL) =>
+      (url.searchParams.get("q") ?? "").includes('id="') ? json(body) : undefined;
+    for (const [body, closedError] of [
+      [{ has_more: true, items: [] }, "Beads answered only part of a lookup."],
+      [{ items: [] }, "Beads did not say whether it answered all of a lookup."],
+      [{ has_more: null, items: [] }, "Beads did not say whether it answered all of a lookup."],
+    ] as const) {
+      phase = lookup(body);
+      const partial = yield* beads.projectTasks(alpha, links);
+      expect(partial.closedError).toBe(closedError);
+      expect(holders(partial)).toEqual(["a-open", "held", "odd id"]);
+    }
+
+    for (const body of [null, {}, { id: "other" }]) {
+      phase = (path) => (path === "/issues/odd%20id" ? json(body) : undefined);
+      const odd = yield* beads.projectTasks(alpha, links);
+      expect(odd.closedError).toBe("Beads answered the lookup of odd id without it.");
+      expect(holders(odd)).toEqual(["a-open", "held", "odd id"]);
+    }
 
     phase = (path) => (path === "/issues/odd%20id" ? readFailed() : undefined);
     const unread = yield* beads.projectTasks(alpha, links);
@@ -1135,5 +1149,56 @@ it.effect("never takes an answer it cannot trust for a deleted bead", () => {
       error: "Beads answered without a list of issues.",
       tasks: [],
     });
+  }).pipe(Effect.provide(layerFor(fake.deps, { enabled: true })));
+});
+
+it.effect("lists a bead closed mid-read once, and names no deleted bead on a shown branch", () => {
+  const fake = fakeBeads({
+    modes: { [ALPHA_ROOT]: "server" },
+    stored: [
+      issueRow({ id: "a-open", title: "open work", status: "open" }),
+      issueRow({ id: "old", title: "old", status: "closed", closed_at: closedOn(1) }),
+    ],
+    // The closed read ran after a-open closed; the open read, before.
+    answer: (_path, url) =>
+      url.searchParams.get("q") === "status=closed"
+        ? json({
+            has_more: false,
+            items: [
+              issueRow({
+                id: "a-open",
+                title: "open work",
+                status: "closed",
+                closed_at: closedOn(3),
+              }),
+            ],
+          })
+        : undefined,
+  });
+  const shared = (issueId: string, state: BeadsBranchLink["state"]) => ({
+    ...branchLink(issueId, state),
+    branch: "feat/shared",
+  });
+  return Effect.gen(function* () {
+    const beads = yield* BeadsService;
+    const tasks = yield* beads.projectTasks(
+      alpha,
+      Effect.succeed([
+        shared("a-open", "open"),
+        shared("deleted", "merged"),
+        shared("old", "merged"),
+        branchLink("far", "merged"),
+      ]),
+    );
+    expect(tasks.tasks.map((task) => [task.id, task.status])).toEqual([["a-open", "open"]]);
+    // A merged link is read only to learn the bead still exists, so old closed work stays out.
+    expect(tasks.branches.map((link) => link.issueId)).toEqual(["a-open", "old"]);
+    expect(tasks.closedError).toBeNull();
+    expect(
+      fake
+        .requests()
+        .filter((request) => request.url.searchParams.get("q")?.includes('id="'))
+        .map((request) => request.url.searchParams.get("q")),
+    ).toEqual(['(status=closed OR status!=closed) AND (id="deleted" OR id="old")']);
   }).pipe(Effect.provide(layerFor(fake.deps, { enabled: true })));
 });

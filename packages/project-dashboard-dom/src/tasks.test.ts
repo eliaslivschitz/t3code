@@ -41,6 +41,7 @@ describe("projectTaskBoard", () => {
         link("closed-settled", "feat/e", "gone"),
         link("closed-settled", "feat/f", "abandoned"),
       ],
+      true,
     );
     expect(ids(board.open)).toEqual(["working", "merged-not-closed"]);
     expect(ids(board.waiting)).toEqual(["closed-unmerged"]);
@@ -66,6 +67,7 @@ describe("projectTaskBoard", () => {
         link("unlisted", "feat/shared", "open"),
         link("b", "feat/own", "open"),
       ],
+      true,
     );
     const shared = board.waiting.find((row) => row.task.id === "a")?.branches[0];
     expect(shared?.sharedWith).toEqual(["b", "c", "unlisted"]);
@@ -74,5 +76,15 @@ describe("projectTaskBoard", () => {
     expect(ids(board.done)).toEqual(["c"]);
     const own = board.open[0]?.branches.find((branch) => branch.branch === "feat/own");
     expect(own?.sharedWith).toEqual([]);
+  });
+
+  it("keeps a closed task out of Recently done while its branches are unread", () => {
+    const board = projectTaskBoard(
+      [task("working", "in_progress"), task("held", "closed")],
+      [],
+      false,
+    );
+    expect(ids(board.open)).toEqual(["working"]);
+    expect([...ids(board.waiting), ...ids(board.done)]).toEqual([]);
   });
 });

@@ -716,9 +716,7 @@ export function Dashboard({
         refreshDisabled={!connected || refreshing}
         onRefresh={refreshPage}
       >
-        <Content
-          {...(connected ? { refresh: { pending: dashboard.isPending, run: refreshPage } } : {})}
-        >
+        <Content {...(connected ? { refresh: { pending: refreshing, run: refreshPage } } : {})}>
           {dashboard.error ? (
             <ListActionRow
               label={gt`Retry`}

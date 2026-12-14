@@ -515,6 +515,7 @@ export function Dashboard({
           ? () => {
               setPulled(true);
               dashboard.refresh();
+              work.refresh();
             }
           : undefined
       }

@@ -62,6 +62,7 @@ export function useProjectWork(
   };
   /** Reads the tasks again while they show, and drops the last change's error. */
   const refresh = () => {
+    if (page.tasks.pending) return;
     setChangeError(null);
     if (view === "tasks" && connected) tasks.refresh();
   };
@@ -80,16 +81,20 @@ export function useProjectWork(
         changeInFlight.current = true;
         setChangeError(null);
         setChanging(true);
-        void branchAction({ environmentId, input: { projectId, ...request } }).then((outcome) => {
-          changeInFlight.current = false;
-          setChanging(false);
-          if (outcome._tag === "Failure" && isAtomCommandInterrupted(outcome)) return;
-          if (outcome._tag === "Failure") {
-            const error = squashAtomCommandFailure(outcome);
-            setChangeError(error instanceof Error ? error.message : gt`An error occurred.`);
-          }
-          tasks.refresh();
-        });
+        void branchAction({ environmentId, input: { projectId, ...request } })
+          .then((outcome) => {
+            if (outcome._tag === "Failure" && isAtomCommandInterrupted(outcome)) return;
+            if (outcome._tag === "Failure") {
+              const error = squashAtomCommandFailure(outcome);
+              setChangeError(error instanceof Error ? error.message : gt`An error occurred.`);
+            }
+            tasks.refresh();
+          })
+          .catch(() => setChangeError(gt`An error occurred.`))
+          .finally(() => {
+            changeInFlight.current = false;
+            setChanging(false);
+          });
         return true;
       }
       default:

@@ -340,7 +340,8 @@ export function ProjectTasksDom({
   const [showDone, setShowDone] = useState(false);
   const running = listedTasks(data);
   const board = useMemo(
-    () => running && projectTaskBoard(running.tasks, running.branches),
+    () =>
+      running && projectTaskBoard(running.tasks, running.branches, running.branchesError === null),
     [running],
   );
   const titles = useMemo(

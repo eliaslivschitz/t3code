@@ -58,11 +58,13 @@ export interface TaskBoard {
 
 /**
  * The project's tasks by lane, in the order the server listed them. A branch linked to more than
- * one task is shared, counting links to tasks that were not listed.
+ * one task is shared, counting links to tasks that were not listed. A closed task's lane needs its
+ * branches, so while they are unread it has none.
  */
 export function projectTaskBoard(
   tasks: ReadonlyArray<BeadsTask>,
   links: ReadonlyArray<BeadsBranchLink>,
+  branchesKnown: boolean,
 ): TaskBoard {
   const byBranch = new Map<string, BeadsBranchLink[]>();
   const byTask = new Map<string, BeadsBranchLink[]>();
@@ -72,6 +74,7 @@ export function projectTaskBoard(
   }
   const board: Record<TaskLane, TaskRow[]> = { open: [], waiting: [], done: [] };
   for (const task of tasks) {
+    if (task.status === "closed" && !branchesKnown) continue;
     const own = byTask.get(task.id) ?? [];
     const branches = own.map((link): TaskBranch => {
       const others = (byBranch.get(link.branch) ?? []).filter((other) => other.issueId !== task.id);

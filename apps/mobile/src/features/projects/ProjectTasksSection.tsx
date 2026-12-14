@@ -212,7 +212,9 @@ export function ProjectTasksSection({
   const { data, pending, error, labels, canRefresh } = work;
   const [showDone, setShowDone] = useState(false);
   const running = listedTasks(data);
-  const board = running ? projectTaskBoard(running.tasks, running.branches) : null;
+  const board = running
+    ? projectTaskBoard(running.tasks, running.branches, running.branchesError === null)
+    : null;
   const titles = new Map(running?.tasks.map((task) => [task.id, task.title]) ?? []);
   const blocked = tasksBlocked(data, labels);
   const lanes = {

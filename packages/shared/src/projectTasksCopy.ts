@@ -14,7 +14,7 @@ export function projectTaskLabels(resolve: M) {
       msg("This project has no Beads database yet. Create it in Settings → Beads."),
     ),
     beadsUnavailable: resolve(msg("Beads is not running.")),
-    branchesUnread: resolve(msg("Branches could not be read:")),
+    branchesUnread: resolve(msg("Branches could not be read, so closed tasks are hidden:")),
     closedUnread: resolve(msg("Some closed tasks could not be read:")),
     truncated: resolve(msg("Only the 200 highest priority open tasks are shown.")),
     openLane: resolve(msg({ context: "tasks not closed yet" })`Open`),
