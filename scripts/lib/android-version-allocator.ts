@@ -21,6 +21,11 @@ export const DEFAULT_VERSION_FLOORS = {
   "local.t3.lite": 32,
 } as const;
 
+const PACKAGE_VARIANT_SLOTS: Readonly<Record<string, string>> = {
+  "com.t3tools.t3code": "plus",
+  "local.t3.lite": "lite",
+};
+
 export class VersionAllocationError extends Schema.TaggedError<VersionAllocationError>()(
   "VersionAllocationError",
   {
@@ -47,7 +52,42 @@ const VersionStore = Schema.Struct({
 
 type VersionStore = typeof VersionStore.Type;
 const decodeVersionStore = Schema.decodeEffect(Schema.fromJsonString(VersionStore));
+const decodeRecordJson = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+);
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+const readInstalledVersionFloor = Effect.fn("readInstalledVersionFloor")(function* (
+  stateDir: string,
+  packageName: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const receiptsPath = path.join(stateDir, "installed.json");
+  if (!(yield* fs.exists(receiptsPath).pipe(Effect.orElseSucceed(() => false)))) return 0;
+  const parsed = yield* fs.readFileString(receiptsPath).pipe(
+    Effect.flatMap(decodeRecordJson),
+    Effect.orElseSucceed(() => ({}) as Record<string, unknown>),
+  );
+  const expectedSlot = PACKAGE_VARIANT_SLOTS[packageName];
+  let floor = 0;
+  for (const [slot, value] of Object.entries(parsed)) {
+    if (typeof value !== "object" || value === null) continue;
+    const entry = value as { package?: unknown; versionCode?: unknown };
+    const slotMatches =
+      entry.package === packageName ||
+      (entry.package === undefined && expectedSlot !== undefined && slot === expectedSlot);
+    if (!slotMatches) continue;
+    if (
+      typeof entry.versionCode === "number" &&
+      Number.isSafeInteger(entry.versionCode) &&
+      entry.versionCode > floor
+    ) {
+      floor = entry.versionCode;
+    }
+  }
+  return floor;
+});
 
 export function isProcessAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -386,11 +426,13 @@ export const allocateAndroidVersionCode = Effect.fn("allocateAndroidVersionCode"
       input.packageName in DEFAULT_VERSION_FLOORS
         ? DEFAULT_VERSION_FLOORS[input.packageName as keyof typeof DEFAULT_VERSION_FLOORS]
         : 1;
-    const floor = Math.max(defaultFloor, input.floorVersionCode ?? 0);
+    const baseFloor = Math.max(defaultFloor, input.floorVersionCode ?? 0);
 
     return yield* withFileLock(
       lockPath,
       Effect.gen(function* () {
+        const installedFloor = yield* readInstalledVersionFloor(input.stateDir, input.packageName);
+        const floor = Math.max(baseFloor, installedFloor);
         const store: VersionStore = (yield* fs.exists(storePath))
           ? yield* decodeVersionStore(yield* fs.readFileString(storePath)).pipe(
               Effect.mapError(
@@ -407,7 +449,7 @@ export const allocateAndroidVersionCode = Effect.fn("allocateAndroidVersionCode"
           allocations: {},
         };
         const existingByContent = existingPkg.allocations[contentKey];
-        if (existingByContent) {
+        if (existingByContent && existingByContent.versionCode > installedFloor) {
           return {
             packageName: input.packageName,
             sourceSha: existingByContent.sourceSha,

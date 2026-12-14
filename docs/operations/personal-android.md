@@ -38,15 +38,11 @@ The launcher that actually runs is the Startup-folder `T3Code-Android-Release-Wa
 
 The delivery drain loop is a separate process. It can keep running across a watcher restart in legacy mode only. Stop it before enabling server delivery.
 
-Merge into local `main`. The version floors in `scripts/lib/android-version-allocator.ts` are an uncommitted local edit, so stash only that file around the merge and put it back:
+Merge into local `main`:
 
 ```powershell
-git stash push -m "android version floors" -- scripts/lib/android-version-allocator.ts
 git merge --no-edit <branch tip>
-git stash pop
 ```
-
-If the merge stops, run `git merge --abort` and then `git stash pop`.
 
 `-BuildOnStart` does not override a parked SHA. Clear the parked state first (`lastAttemptedSha`, and `lastCompletedSha` when it was parked there by mistake), then start.
 

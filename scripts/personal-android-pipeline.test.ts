@@ -291,6 +291,46 @@ it.live(
         floorVersionCode: second.versionCode + 10,
       });
       expect(floored.versionCode).toBe(second.versionCode + 11);
+
+      // Flooring against installed.json per variant survives losing version-codes.json
+      // and never reuses a stale code at or below what is installed.
+      const path = yield* Path.Path;
+      const installedStateDir = yield* fs.makeTempDirectoryScoped();
+      yield* fs.writeFileString(
+        path.join(installedStateDir, "installed.json"),
+        JSON.stringify({
+          plus: { package: "com.t3tools.t3code", versionCode: 84, installed: true },
+          lite: { package: "local.t3.lite", versionCode: 47, installed: true },
+        }),
+      );
+      const plusFromInstalled = yield* allocateAndroidVersionCode({
+        stateDir: installedStateDir,
+        packageName: "com.t3tools.t3code",
+        sourceSha: SHA_1,
+      });
+      const liteFromInstalled = yield* allocateAndroidVersionCode({
+        stateDir: installedStateDir,
+        packageName: "local.t3.lite",
+        sourceSha: SHA_1,
+      });
+      expect(plusFromInstalled.versionCode).toBe(85);
+      expect(liteFromInstalled.versionCode).toBe(48);
+
+      // If installed.json advances above an existing allocation in version-codes.json, bump past it.
+      yield* fs.writeFileString(
+        path.join(installedStateDir, "installed.json"),
+        JSON.stringify({
+          plus: { package: "com.t3tools.t3code", versionCode: 90, installed: true },
+          lite: { package: "local.t3.lite", versionCode: 47, installed: true },
+        }),
+      );
+      const plusPastInstalled = yield* allocateAndroidVersionCode({
+        stateDir: installedStateDir,
+        packageName: "com.t3tools.t3code",
+        sourceSha: SHA_1,
+      });
+      expect(plusPastInstalled.versionCode).toBe(91);
+      expect(plusPastInstalled.reused).toBe(false);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
