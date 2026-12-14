@@ -189,8 +189,10 @@ type WatcherState = typeof WatcherStateSchema.Type;
 const decodeWatcherState = Schema.decodeEffect(Schema.fromJsonString(WatcherStateSchema));
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-// Windows reports a killed process as 4294967295 (0xFFFFFFFF). That is not a finished build.
+// Stop-Process/TerminateProcess(-1) exits 0xFFFFFFFF and Ctrl-C/console close exits 0xC000013A.
+// taskkill /F exits 1, which classifyBuildExit already marks interrupted without a failure record.
 const KILLED_EXIT_CODE = 4294967295;
+const CTRL_C_EXIT_CODE = 0xc000013a;
 
 export interface WatcherRestartState {
   readonly lastCompletedSha?: string | undefined;
@@ -211,7 +213,13 @@ export function initialAttemptedShaForRestart(
   if (!state?.lastAttemptedSha) return undefined;
   if (state.retriesExhausted) return state.lastAttemptedSha;
   if (state.interruptedSha === state.lastAttemptedSha) return undefined;
-  if (state.lastExitCode === null || state.lastExitCode === KILLED_EXIT_CODE) return undefined;
+  if (
+    state.lastExitCode === null ||
+    state.lastExitCode === KILLED_EXIT_CODE ||
+    state.lastExitCode === CTRL_C_EXIT_CODE
+  ) {
+    return undefined;
+  }
   // An older watcher stored the SHA when the build started. A finished failure
   // records lastExitCode. No exit code means the process was killed mid-build.
   if (state.lastExitCode === undefined && state.lastAttemptedSha !== state.lastCompletedSha) {
@@ -755,6 +763,10 @@ export class MainReleaseWatchController {
   private active: {
     readonly handle: RunningBuildHandle;
     superseded: boolean;
+    cancelling: boolean;
+    settled: boolean;
+    finishedLogged: boolean;
+    exited: { readonly code: number | null; readonly signal: NodeJS.Signals | null } | undefined;
   } | null = null;
   private pendingSha: string | undefined;
   private pendingSinceMs = 0;
@@ -767,6 +779,7 @@ export class MainReleaseWatchController {
   private worktreeBusyCount = 0;
   private worktreeBusyAlerted = false;
   private worktreeBusyUntil = 0;
+  private worktreeBusyDetail: string | undefined;
   private readonly relevantCommitCache = new Map<string, number>();
 
   constructor(runner: WatcherRunner, options: WatchControllerOptions) {
@@ -826,6 +839,15 @@ export class MainReleaseWatchController {
     };
   }
 
+  private emitBuildFinished(sha: string, exitCode: number | null, superseded: boolean): void {
+    this.runner.onEvent?.({
+      type: "build_finished",
+      sha,
+      exitCode,
+      superseded,
+    });
+  }
+
   private resetLockSkips(): void {
     this.lockSkipCount = 0;
     this.lockSkipAlerted = false;
@@ -837,6 +859,7 @@ export class MainReleaseWatchController {
     this.worktreeBusyCount = 0;
     this.worktreeBusyAlerted = false;
     this.worktreeBusyUntil = 0;
+    this.worktreeBusyDetail = undefined;
   }
 
   private noteSuccess(sha: string): void {
@@ -955,6 +978,10 @@ export class MainReleaseWatchController {
       this.worktreeBusySha = sha;
       this.worktreeBusyCount = 0;
       this.worktreeBusyAlerted = false;
+      this.worktreeBusyDetail = undefined;
+    }
+    if (detail !== undefined && detail.length > 0) {
+      this.worktreeBusyDetail = detail;
     }
     this.worktreeBusyCount += 1;
     const step =
@@ -968,9 +995,11 @@ export class MainReleaseWatchController {
     }
     if (this.worktreeBusyCount < 3 || this.worktreeBusyAlerted) return;
     this.worktreeBusyAlerted = true;
+    const effectiveDetail =
+      detail !== undefined && detail.length > 0 ? detail : this.worktreeBusyDetail;
     const message =
-      detail !== undefined && detail.length > 0
-        ? detail
+      effectiveDetail !== undefined && effectiveDetail.length > 0
+        ? effectiveDetail
         : `Release worktree for ${sha} is still in use`;
     this.runner.onEvent?.({
       type: "worktree_busy_repeated",
@@ -1143,7 +1172,8 @@ export class MainReleaseWatchController {
         this.externalBuild = null;
         this.externalConfirmed = false;
         this.externalUnknownLogged = false;
-        this.noteSkipped(held.sha, heldOutcome.reason, heldAttempt);
+        this.noteSkipped(held.sha, heldOutcome.reason, heldAttempt, heldOutcome.detail);
+        this.emitBuildFinished(held.sha, heldOutcome.exitCode ?? null, false);
       } else {
         const outcome = heldOutcome?.exitCode;
         const failed =
@@ -1156,9 +1186,17 @@ export class MainReleaseWatchController {
           this.externalBuild = null;
           this.externalConfirmed = false;
           this.externalUnknownLogged = false;
-          if (outcome === 0) this.noteSuccess(held.sha);
-          else if (typeof outcome === "number" || failed) this.noteFailure(held.sha, outcome ?? 1);
-          else this.settleObservedExit(held.sha, held.pid, null, null, heldAttempt, held.startedAt);
+          if (outcome === 0) {
+            this.noteSuccess(held.sha);
+            this.emitBuildFinished(held.sha, 0, false);
+          } else if (typeof outcome === "number" || failed) {
+            const exitCode = outcome ?? 1;
+            this.noteFailure(held.sha, exitCode);
+            this.emitBuildFinished(held.sha, exitCode, false);
+          } else {
+            this.settleObservedExit(held.sha, held.pid, null, null, heldAttempt, held.startedAt);
+            this.emitBuildFinished(held.sha, null, false);
+          }
         };
         if (outcome === 0 || (typeof outcome === "number" && outcome !== 0) || failed) {
           settleHeld();
@@ -1186,7 +1224,9 @@ export class MainReleaseWatchController {
               if (published) {
                 this.externalBuild = null;
                 this.externalConfirmed = false;
+                this.externalUnknownLogged = false;
                 this.settleFromPublished(held.sha, published, heldAttempt);
+                this.emitBuildFinished(held.sha, published.exitCode ?? null, false);
               } else {
                 const killed = this.runner.cancelExternal
                   ? await this.runner.cancelExternal(held.pid, held.sha)
@@ -1194,15 +1234,28 @@ export class MainReleaseWatchController {
                 if (killed === false) return { mainSha, action: "running" };
                 this.externalBuild = null;
                 this.externalConfirmed = false;
+                this.externalUnknownLogged = false;
                 const after = this.readDecision(held.sha, held.pid, heldAttempt);
                 if (after && (after.skipped || typeof after.exitCode === "number")) {
                   this.settleFromPublished(held.sha, after, heldAttempt);
+                  this.emitBuildFinished(held.sha, after.exitCode ?? null, false);
                 } else if (killed === true) {
+                  this.emitBuildFinished(held.sha, null, true);
                   this.runner.onEvent?.({
                     type: "build_cancelled",
                     cancelledSha: held.sha,
                     nextSha: mainSha,
                   });
+                } else {
+                  this.settleObservedExit(
+                    held.sha,
+                    held.pid,
+                    null,
+                    null,
+                    heldAttempt,
+                    held.startedAt,
+                  );
+                  this.emitBuildFinished(held.sha, null, false);
                 }
               }
               this.pendingSha = mainSha;
@@ -1235,30 +1288,82 @@ export class MainReleaseWatchController {
         const pid = current.handle.pid;
         const startedAt = this.buildStartedAt;
         const attempt = this.attemptFor({ ...current.handle, startedAt });
-        current.superseded = true;
+        current.cancelling = true;
         this.active = null;
+        const finishIfExited = (superseded: boolean) => {
+          if (current.exited === undefined || current.finishedLogged) return;
+          current.finishedLogged = true;
+          this.emitBuildFinished(current.handle.sha, current.exited.code, superseded);
+        };
         const published =
           pid !== undefined
             ? await this.publishedBeforeCancel(current.handle.sha, pid, attempt)
             : undefined;
-        if (published) this.settleFromPublished(current.handle.sha, published, attempt);
-        else {
+        if (published) {
+          current.settled = true;
+          current.superseded = false;
+          current.cancelling = false;
+          this.settleFromPublished(current.handle.sha, published, attempt);
+          finishIfExited(false);
+        } else {
           const killed = await current.handle.cancel();
           if (killed === false) {
-            current.superseded = false;
+            current.cancelling = false;
+            if (current.exited !== undefined) {
+              if (!current.settled) {
+                current.settled = true;
+                this.settleObservedExit(
+                  current.handle.sha,
+                  pid,
+                  current.exited.code,
+                  current.exited.signal,
+                  attempt,
+                  startedAt,
+                );
+              }
+              finishIfExited(false);
+              this.pendingSha = mainSha;
+              this.pendingSinceMs = nowMs;
+              return { mainSha, action: "cancelled_and_queued" };
+            }
             this.active = current;
             return { mainSha, action: "running" };
           }
           const after =
             pid !== undefined ? this.readDecision(current.handle.sha, pid, attempt) : undefined;
           if (after && (after.skipped || typeof after.exitCode === "number")) {
+            current.settled = true;
+            current.superseded = false;
+            current.cancelling = false;
             this.settleFromPublished(current.handle.sha, after, attempt);
+            finishIfExited(false);
           } else if (killed === true) {
+            current.settled = true;
+            current.superseded = true;
+            current.cancelling = false;
+            finishIfExited(true);
             this.runner.onEvent?.({
               type: "build_cancelled",
               cancelledSha: current.handle.sha,
               nextSha: mainSha,
             });
+          } else {
+            current.superseded = false;
+            current.cancelling = false;
+            if (current.exited !== undefined && !current.settled) {
+              current.settled = true;
+              this.settleObservedExit(
+                current.handle.sha,
+                pid,
+                current.exited.code,
+                current.exited.signal,
+                attempt,
+                startedAt,
+              );
+              finishIfExited(false);
+            } else {
+              current.settled = true;
+            }
           }
         }
         this.pendingSha = mainSha;
@@ -1315,15 +1420,27 @@ export class MainReleaseWatchController {
     const handle = this.runner.startBuild(mainSha);
     this.buildStartedAt = DateTime.toEpochMillis(DateTime.nowUnsafe());
     const startedAt = this.buildStartedAt;
-    const activeEntry = { handle, superseded: false };
+    const activeEntry: NonNullable<MainReleaseWatchController["active"]> = {
+      handle,
+      superseded: false,
+      cancelling: false,
+      settled: false,
+      finishedLogged: false,
+      exited: undefined,
+    };
     this.active = activeEntry;
     this.runner.onEvent?.({ type: "build_started", sha: mainSha, pid: handle.pid });
 
     void handle.done.then(({ code, signal }) => {
+      activeEntry.exited = { code, signal };
       if (this.active === activeEntry) {
         this.active = null;
       }
-      if (!activeEntry.superseded) {
+      if (activeEntry.cancelling) {
+        return;
+      }
+      if (!activeEntry.settled && !activeEntry.superseded) {
+        activeEntry.settled = true;
         this.settleObservedExit(
           mainSha,
           handle.pid,
@@ -1333,12 +1450,10 @@ export class MainReleaseWatchController {
           startedAt,
         );
       }
-      this.runner.onEvent?.({
-        type: "build_finished",
-        sha: mainSha,
-        exitCode: code,
-        superseded: activeEntry.superseded,
-      });
+      if (!activeEntry.finishedLogged) {
+        activeEntry.finishedLogged = true;
+        this.emitBuildFinished(mainSha, code, activeEntry.superseded);
+      }
     });
 
     return { mainSha, action: "started" };
@@ -1349,27 +1464,80 @@ export class MainReleaseWatchController {
     if (!this.active) return;
     const current = this.active;
     const pid = current.handle.pid;
-    const attempt = this.attemptFor({ ...current.handle, startedAt: this.buildStartedAt });
-    current.superseded = true;
+    const startedAt = this.buildStartedAt;
+    const attempt = this.attemptFor({ ...current.handle, startedAt });
+    current.cancelling = true;
     this.active = null;
+    const finishIfExited = (superseded: boolean) => {
+      if (current.exited === undefined || current.finishedLogged) return;
+      current.finishedLogged = true;
+      this.emitBuildFinished(current.handle.sha, current.exited.code, superseded);
+    };
     const published =
       pid !== undefined
         ? await this.publishedBeforeCancel(current.handle.sha, pid, attempt)
         : undefined;
     if (published) {
+      current.settled = true;
+      current.superseded = false;
+      current.cancelling = false;
       this.settleFromPublished(current.handle.sha, published, attempt);
+      finishIfExited(false);
       return;
     }
     const killed = await current.handle.cancel();
     if (killed === false) {
-      current.superseded = false;
+      current.cancelling = false;
+      if (current.exited !== undefined) {
+        if (!current.settled) {
+          current.settled = true;
+          this.settleObservedExit(
+            current.handle.sha,
+            pid,
+            current.exited.code,
+            current.exited.signal,
+            attempt,
+            startedAt,
+          );
+        }
+        finishIfExited(false);
+        return;
+      }
       this.active = current;
       return;
     }
     const after =
       pid !== undefined ? this.readDecision(current.handle.sha, pid, attempt) : undefined;
     if (after && (after.skipped || typeof after.exitCode === "number")) {
+      current.settled = true;
+      current.superseded = false;
+      current.cancelling = false;
       this.settleFromPublished(current.handle.sha, after, attempt);
+      finishIfExited(false);
+      return;
+    }
+    if (killed === true) {
+      current.settled = true;
+      current.superseded = true;
+      current.cancelling = false;
+      finishIfExited(true);
+      return;
+    }
+    current.superseded = false;
+    current.cancelling = false;
+    if (current.exited !== undefined && !current.settled) {
+      current.settled = true;
+      this.settleObservedExit(
+        current.handle.sha,
+        pid,
+        current.exited.code,
+        current.exited.signal,
+        attempt,
+        startedAt,
+      );
+      finishIfExited(false);
+    } else {
+      current.settled = true;
     }
   }
 }

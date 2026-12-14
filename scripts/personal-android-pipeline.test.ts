@@ -992,6 +992,13 @@ it("treats a start-only attempt with no exit code as interrupted", () => {
       lastExitCode: 4294967295,
     }),
   ).toBeUndefined();
+  expect(
+    initialAttemptedShaForRestart({
+      lastCompletedSha: SHA_1,
+      lastAttemptedSha: SHA_2,
+      lastExitCode: 0xc000013a,
+    }),
+  ).toBeUndefined();
 });
 
 it("rebuilds a SHA whose build was killed instead of marking it attempted", async () => {
@@ -4050,3 +4057,160 @@ it.live(
       ]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it("logs build_finished with superseded:false and settles when a build exits on its own during cancel", async () => {
+  let currentSha: string = SHA_1;
+  const events: Array<WatcherEvent> = [];
+  const controller = new MainReleaseWatchController(
+    {
+      resolveMainSha: async () => currentSha,
+      startBuild: (sha) => {
+        let resolveDone!: (result: { code: number | null; signal: NodeJS.Signals | null }) => void;
+        const done = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((r) => {
+          resolveDone = r;
+        });
+        return {
+          sha,
+          pid: 4242,
+          done,
+          cancel: async () => {
+            resolveDone({ code: 0, signal: null });
+            return undefined;
+          },
+        };
+      },
+      onEvent: (event) => events.push(event),
+    },
+    { debounceMs: 0 },
+  );
+  await controller.initialize(0);
+  currentSha = SHA_2;
+  expect((await controller.tick(1_000)).action).toBe("started");
+  currentSha = "3".repeat(40);
+  expect((await controller.tick(2_000)).action).toBe("cancelled_and_queued");
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(events.some((event) => event.type === "build_cancelled")).toBe(false);
+  expect(events.filter((event) => event.type === "build_finished")).toEqual([
+    { type: "build_finished", sha: SHA_2, exitCode: 0, superseded: false },
+  ]);
+  expect(controller.getLastCompletedSha()).toBe(SHA_2);
+});
+
+it("does not re-attach an already-exited build when cancel times out and returns false", async () => {
+  const SHA_3 = "3".repeat(40);
+  let currentSha: string = SHA_1;
+  const startedShas: string[] = [];
+  const events: Array<WatcherEvent> = [];
+  const controller = new MainReleaseWatchController(
+    {
+      resolveMainSha: async () => currentSha,
+      startBuild: (sha) => {
+        startedShas.push(sha);
+        let resolveDone!: (result: { code: number | null; signal: NodeJS.Signals | null }) => void;
+        const done = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((r) => {
+          resolveDone = r;
+        });
+        return {
+          sha,
+          pid: 5000 + startedShas.length,
+          done,
+          cancel: async () => {
+            resolveDone({ code: 0, signal: null });
+            await Promise.resolve();
+            return false;
+          },
+        };
+      },
+      onEvent: (event) => events.push(event),
+    },
+    { debounceMs: 0 },
+  );
+  await controller.initialize(0);
+  currentSha = SHA_2;
+  expect((await controller.tick(1_000)).action).toBe("started");
+  currentSha = SHA_3;
+  expect((await controller.tick(2_000)).action).toBe("cancelled_and_queued");
+  expect(controller.getActiveSha()).toBeUndefined();
+  expect(controller.getLastCompletedSha()).toBe(SHA_2);
+  expect(events.filter((event) => event.type === "build_finished")).toEqual([
+    { type: "build_finished", sha: SHA_2, exitCode: 0, superseded: false },
+  ]);
+  expect((await controller.tick(3_000)).action).toBe("started");
+  expect(startedShas).toEqual([SHA_2, SHA_3]);
+});
+
+it("preserves heldOutcome.detail and emits build_finished when adopted external builds settle", async () => {
+  const detail = "Release worktree C:\\t3rel\\2222222222 is still in use (pid 999)";
+  const events: Array<WatcherEvent> = [];
+  let starts = 0;
+  const controller = new MainReleaseWatchController(
+    {
+      resolveMainSha: async () => SHA_2,
+      startBuild: () => {
+        starts += 1;
+        return {
+          sha: SHA_2,
+          pid: 6000 + starts,
+          attemptId: `attempt-${starts}`,
+          done: Promise.resolve({ code: 1, signal: null }),
+          cancel: async () => undefined,
+        };
+      },
+      readAttemptOutcome: (_sha, _pid, attempt) => ({
+        skipped: true,
+        reason: "worktree-busy",
+        exitCode: undefined,
+        ...(attempt.attemptId === "attempt-adopted" ? { detail } : {}),
+      }),
+      onEvent: (event) => events.push(event),
+    },
+    {
+      debounceMs: 0,
+      initialCompletedSha: SHA_1,
+      initialExternalBuild: { sha: SHA_2, pid: 2147483646, attemptId: "attempt-adopted" },
+    },
+  );
+  await controller.initialize(0);
+  let now = 1_000;
+  // Tick 1 settles the adopted build's worktree-busy skip (count = 1) and enters backoff.
+  expect((await controller.tick(now)).action).toBe("debouncing");
+  expect(events.filter((event) => event.type === "build_finished")).toEqual([
+    { type: "build_finished", sha: SHA_2, exitCode: null, superseded: false },
+  ]);
+  // Two more retries hit count = 3 and emit worktree_busy_repeated with the preserved detail.
+  now += WORKTREE_BUSY_BACKOFF_MS[0];
+  expect((await controller.tick(now)).action).toBe("started");
+  await Promise.resolve();
+  await Promise.resolve();
+  now += WORKTREE_BUSY_BACKOFF_MS[1];
+  expect((await controller.tick(now)).action).toBe("started");
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(events.filter((event) => event.type === "worktree_busy_repeated")).toEqual([
+    { type: "worktree_busy_repeated", sha: SHA_2, message: detail, attemptId: "attempt-2" },
+  ]);
+
+  // Also verify adopted build settling with success logs build_finished(0, superseded: false).
+  const okEvents: Array<WatcherEvent> = [];
+  const okController = new MainReleaseWatchController(
+    {
+      resolveMainSha: async () => SHA_2,
+      startBuild: () => {
+        throw new Error("should not start");
+      },
+      readBuildOutcome: () => 0,
+      onEvent: (event) => okEvents.push(event),
+    },
+    {
+      debounceMs: 0,
+      initialCompletedSha: SHA_1,
+      initialExternalBuild: { sha: SHA_2, pid: 2147483646 },
+    },
+  );
+  await okController.initialize(0);
+  expect((await okController.tick(1_000)).action).toBe("idle");
+  expect(okEvents.filter((event) => event.type === "build_finished")).toEqual([
+    { type: "build_finished", sha: SHA_2, exitCode: 0, superseded: false },
+  ]);
+});
