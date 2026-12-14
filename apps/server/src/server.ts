@@ -83,6 +83,7 @@ import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import * as IssueService from "./issue/IssueService.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as BeadBranches from "./persistence/BeadBranches.ts";
+import * as StallWatchdogHistory from "./persistence/StallWatchdogHistory.ts";
 import * as IssueTrackerBindings from "./persistence/IssueTrackerBindings.ts";
 import * as IssueTrackerRegistry from "./issue/IssueTrackerRegistry.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
@@ -855,7 +856,9 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       yield* (yield* StallWatchdog.StallWatchdog).start();
     }),
   ).pipe(
-    Layer.provide(StallWatchdog.layer),
+    // Merged so the WebSocket routes read the same watchdog that runs.
+    Layer.provideMerge(StallWatchdog.layer),
+    Layer.provide(StallWatchdogHistory.layer),
     Layer.provide(BeadsService.layer),
     Layer.provide(ProjectionStoreV2.layer),
   ),

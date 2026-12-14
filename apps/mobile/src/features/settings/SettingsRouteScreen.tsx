@@ -285,6 +285,9 @@ function useSettingsIndexSections(): SettingsListSection[] {
   const gt = useGT();
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
   const noServerTargets = selectedTargets.length === 0;
+  const hasStallWatchdog = selectedTargets.some(
+    (target) => target.serverConfig.environment.capabilities.stallWatchdog === true,
+  );
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
   const scopedProjectMembers =
     selectedProject?.members
@@ -328,6 +331,9 @@ function useSettingsIndexSections(): SettingsListSection[] {
         serverPage("SettingsProviderAccounts", "person.crop.circle", gt`Providers`),
         serverPage("SettingsMemory", "brain", gt`Memory`),
         serverPage("SettingsBeads", "circle.inset.filled", gt`Beads`),
+        ...(hasStallWatchdog
+          ? [serverPage("SettingsStallWatchdog", "stethoscope", gt`Stall watchdog`)]
+          : []),
         serverPage("SettingsMcpServers", "wrench.and.screwdriver", gt`MCP servers`),
         serverPage("SettingsMagicComposer", "bolt.circle", gt`Magic Composer`),
         serverPage("SettingsDecisionEngine", "slider.horizontal.3", gt`Decision Engine`),

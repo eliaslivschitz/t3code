@@ -202,6 +202,7 @@ import * as BuiltInDrivers from "../src/sourceControl/builtInDrivers.ts";
 import * as SourceControlDiscovery from "../src/sourceControl/SourceControlDiscovery.ts";
 import * as SourceControlRepositoryService from "../src/sourceControl/SourceControlRepositoryService.ts";
 import * as SourceControlSignIn from "../src/sourceControl/SourceControlSignIn.ts";
+import * as StallWatchdog from "../src/stallWatchdog/StallWatchdog.ts";
 import * as StorageCleanup from "../src/storageCleanup.ts";
 import * as AnalyticsService from "../src/telemetry/AnalyticsService.ts";
 import * as TerminalManager from "../src/terminal/Manager.ts";
@@ -1319,6 +1320,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(DocumentText.DocumentText)({}),
         Layer.mock(BeadsService.BeadsService)({}),
         Layer.mock(BeadBranchStatus.BeadBranchStatus)({}),
+        Layer.mock(StallWatchdog.StallWatchdog)({}),
         Layer.mock(CameraTakes.CameraTakes)({ mediaRoot: process.cwd() }),
         Layer.mock(DecisionEngine.DecisionEngine)({}),
         Layer.mock(OnDemandMcpServers)({}),

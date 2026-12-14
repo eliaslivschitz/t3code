@@ -9,6 +9,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import {
+  ActivityIcon,
   ArchiveIcon,
   BrainIcon,
   CircleDotIcon,
@@ -118,6 +119,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/providers": BotIcon,
   "/settings/memory": BrainIcon,
   "/settings/beads": CircleDotIcon,
+  "/settings/stall-watchdog": ActivityIcon,
   "/settings/mcp": PlugIcon,
   "/settings/tools": PlugIcon,
   "/settings/threads": MessagesSquareIcon,

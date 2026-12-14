@@ -569,21 +569,26 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                       onValueChange={(value) => write({ continueThreadsAfterServerUpdate: value })}
                     />
                   </View>
-                  <View className="border-t border-border-subtle">
-                    <SettingsSwitchRow
-                      icon="bell.badge"
-                      label={gt`Nudge stalled threads`}
-                      subtitle={managedSubtitle(
-                        "nudgeStalledThreads",
-                        projectSelected
-                          ? gt`Environment-wide setting. Select All projects to change it.`
-                          : gt`Ask threads that stopped with work still owed to continue.`,
-                      )}
-                      value={uniform("nudgeStalledThreads")}
-                      disabled={disabledFor("nudgeStalledThreads")}
-                      onValueChange={(value) => write({ nudgeStalledThreads: value })}
-                    />
-                  </View>
+                  {/* Servers with the watchdog page carry this switch there instead. */}
+                  {selectedTargets.some(
+                    (target) => target.serverConfig.environment.capabilities.stallWatchdog !== true,
+                  ) ? (
+                    <View className="border-t border-border-subtle">
+                      <SettingsSwitchRow
+                        icon="bell.badge"
+                        label={gt`Nudge stalled threads`}
+                        subtitle={managedSubtitle(
+                          "nudgeStalledThreads",
+                          projectSelected
+                            ? gt`Environment-wide setting. Select All projects to change it.`
+                            : gt`Ask threads that stopped with work still owed to continue.`,
+                        )}
+                        value={uniform("nudgeStalledThreads")}
+                        disabled={disabledFor("nudgeStalledThreads")}
+                        onValueChange={(value) => write({ nudgeStalledThreads: value })}
+                      />
+                    </View>
+                  ) : null}
                   <View className="border-t border-border-subtle">
                     <SettingsSwitchRow
                       icon="bolt.circle"

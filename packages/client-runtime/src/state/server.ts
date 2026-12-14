@@ -2019,6 +2019,25 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverGetStorageCleanupReport,
       idleTtlMs: 0,
     }),
+    stallWatchdogStatus: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:stall-watchdog-status",
+      tag: WS_METHODS.subscribeStallWatchdogStatus,
+      idleTtlMs: 0,
+    }),
+    stallWatchdogHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:stall-watchdog-history",
+      tag: WS_METHODS.stallWatchdogHistory,
+    }),
+    runStallWatchdogNow: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:run-stall-watchdog-now",
+      tag: WS_METHODS.runStallWatchdogNow,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    clearStallWatchdogHistory: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:clear-stall-watchdog-history",
+      tag: WS_METHODS.clearStallWatchdogHistory,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
     updateStateAtom,
     settingsValueAtom,
     hiddenThreadTagsAtom,

@@ -89,6 +89,20 @@ describe("serverSettings helpers", () => {
     expect([on.idleCompaction, on.compactIdleThreads]).toEqual(["beforeCacheExpires", true]);
   });
 
+  it("changes one stall watchdog setting without resetting the others", () => {
+    const tuned = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      stallWatchdog: { maxNudges: 4, triggers: { turn_ended: false } },
+    });
+    const next = applyServerSettingsPatch(tuned, { stallWatchdog: { tickMinutes: 10 } });
+    expect(next.stallWatchdog).toEqual({
+      ...DEFAULT_SERVER_SETTINGS.stallWatchdog,
+      tickMinutes: 10,
+      maxNudges: 4,
+      triggers: { ...DEFAULT_SERVER_SETTINGS.stallWatchdog.triggers, turn_ended: false },
+    });
+    expect(() => decodeServerSettingsPatch({ stallWatchdog: { tickMinutes: 0 } })).toThrow();
+  });
+
   it("changes a cleanup rule without replacing the machine's other rules", () => {
     const enabled = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
       storageCleanup: { worktreeAfterDays: 8, worktreeOnMerge: true, logsAfterDays: 30 },

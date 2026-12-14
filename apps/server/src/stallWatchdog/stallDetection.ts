@@ -1,6 +1,8 @@
-import type {
-  OrchestrationV2ProviderFailureClass,
-  OrchestrationV2ShellThreadStatus,
+import {
+  DEFAULT_STALL_WATCHDOG_SETTINGS,
+  type OrchestrationV2ProviderFailureClass,
+  type OrchestrationV2ShellThreadStatus,
+  type StallWatchdogSettings,
 } from "@t3tools/contracts";
 
 export type StallTrigger =
@@ -11,7 +13,7 @@ export type StallTrigger =
   | "cut_mid_sentence"
   | "silent_run"
   | "wait_cycle"
-  /** A settled turn the regex did not flag. Only the settle hook uses this, so every turn is judged. */
+  /** A settled turn the regex did not flag. Only the settle hook uses it, when every turn is judged. */
   | "turn_ended";
 
 /** What the server recorded about a thread. Nothing here is the agent's own account of its progress. */
@@ -35,24 +37,24 @@ const MINUTE_MS = 60_000;
 const RESTART_CUT_BEFORE_MS = 2 * MINUTE_MS;
 const RESTART_CUT_AFTER_MS = MINUTE_MS;
 
-/** How long a trigger must hold with no recorded progress before it is acted on. */
-const TRIGGER_QUIET_MS: Readonly<Record<StallTrigger, number>> = {
-  cut_by_restart: 2 * MINUTE_MS,
-  failed_run: 10 * MINUTE_MS,
-  unanswered_message: 10 * MINUTE_MS,
-  promised_next_step: 10 * MINUTE_MS,
-  cut_mid_sentence: 10 * MINUTE_MS,
-  silent_run: 20 * MINUTE_MS,
-  wait_cycle: 10 * MINUTE_MS,
-  turn_ended: 10 * MINUTE_MS,
-};
 /** A build or a subagent can run this long without the thread recording anything. */
 const SILENT_RUN_WITH_BACKGROUND_WORK_MS = 45 * MINUTE_MS;
 
-const quietMsFor = (trigger: StallTrigger, facts: Pick<ThreadFacts, "hasBackgroundWork">) =>
-  trigger === "silent_run" && facts.hasBackgroundWork
-    ? SILENT_RUN_WITH_BACKGROUND_WORK_MS
-    : TRIGGER_QUIET_MS[trigger];
+type StallTiming = Pick<StallWatchdogSettings, "quietMinutes" | "silentRunMinutes">;
+
+/** How long a trigger must hold with no recorded progress before it is acted on. */
+const quietMsFor = (
+  trigger: StallTrigger,
+  facts: Pick<ThreadFacts, "hasBackgroundWork">,
+  timing: StallTiming,
+) => {
+  if (trigger === "cut_by_restart") return 2 * MINUTE_MS;
+  if (trigger !== "silent_run") return timing.quietMinutes * MINUTE_MS;
+  const silentMs = timing.silentRunMinutes * MINUTE_MS;
+  return facts.hasBackgroundWork
+    ? Math.max(silentMs, SILENT_RUN_WITH_BACKGROUND_WORK_MS)
+    : silentMs;
+};
 
 const PROMISE_TAIL_CHARS = 400;
 const PROMISE =
@@ -68,8 +70,24 @@ const ACTIVE_STATUSES: ReadonlyArray<OrchestrationV2ShellThreadStatus> = [
   "waiting",
 ];
 
-/** The cheap gate: a reason to look closer, from recorded facts alone. Null when nothing looks owed. */
-export function detectTrigger(facts: ThreadFacts, serverStartedAtMs: number): StallTrigger | null {
+/**
+ * The cheap gate: a reason to look closer, from recorded facts alone. Null when nothing looks
+ * owed, or when the owner turned the trigger off.
+ */
+export function detectTrigger(
+  facts: ThreadFacts,
+  serverStartedAtMs: number,
+  enabled: Readonly<Record<StallTrigger, boolean>> = DEFAULT_STALL_WATCHDOG_SETTINGS.triggers,
+): StallTrigger | null {
+  const trigger = detectAnyTrigger(facts, serverStartedAtMs);
+  return trigger !== null && enabled[trigger] ? trigger : null;
+}
+
+/** The cheap gate before the owner's trigger switches are applied. */
+export function detectAnyTrigger(
+  facts: ThreadFacts,
+  serverStartedAtMs: number,
+): StallTrigger | null {
   if (facts.waitingOnOwner || facts.stopRequested || facts.lastErrorClass === "usage_limit") {
     return null;
   }
@@ -111,6 +129,7 @@ export function observe(
   facts: ThreadFacts,
   trigger: StallTrigger | null,
   nowMs: number,
+  timing: StallTiming = DEFAULT_STALL_WATCHDOG_SETTINGS,
 ): { readonly watch: Watch | undefined; readonly due: boolean } {
   if (trigger === null) return { watch: undefined, due: false };
   if (
@@ -121,21 +140,30 @@ export function observe(
     return { watch: { trigger, itemCount: facts.itemCount, stage: "suspect" }, due: false };
   }
   if (previous.stage === "cleared") return { watch: previous, due: false };
-  return { watch: previous, due: nowMs - facts.lastActivityMs >= quietMsFor(trigger, facts) };
+  return {
+    watch: previous,
+    due: nowMs - facts.lastActivityMs >= quietMsFor(trigger, facts, timing),
+  };
 }
 
-const NUDGE_COOLDOWN_MS = 30 * MINUTE_MS;
-export const NUDGE_WINDOW_MS = 3 * 60 * MINUTE_MS;
-const MAX_NUDGES_IN_WINDOW = 2;
+type NudgeLimits = Pick<
+  StallWatchdogSettings,
+  "maxNudges" | "nudgeCooldownMinutes" | "nudgeWindowHours"
+>;
+
+export const nudgeWindowMs = (limits: Pick<StallWatchdogSettings, "nudgeWindowHours">) =>
+  limits.nudgeWindowHours * 60 * MINUTE_MS;
 
 /** nudge again, wait out the cooldown, or give the thread to the owner. */
 export function nudgeBudget(
   nudgedAtMs: ReadonlyArray<number>,
   nowMs: number,
+  limits: NudgeLimits = DEFAULT_STALL_WATCHDOG_SETTINGS,
 ): "nudge" | "cooling_down" | "give_up" {
-  const recent = nudgedAtMs.filter((at) => nowMs - at < NUDGE_WINDOW_MS);
-  if (recent.length >= MAX_NUDGES_IN_WINDOW) return "give_up";
-  return recent.some((at) => nowMs - at < NUDGE_COOLDOWN_MS) ? "cooling_down" : "nudge";
+  const recent = nudgedAtMs.filter((at) => nowMs - at < nudgeWindowMs(limits));
+  if (recent.length >= limits.maxNudges) return "give_up";
+  const cooldownMs = limits.nudgeCooldownMinutes * MINUTE_MS;
+  return recent.some((at) => nowMs - at < cooldownMs) ? "cooling_down" : "nudge";
 }
 
 /** Threads on a cycle of waits: each waits for a thread that, directly or not, waits for it. */

@@ -1,6 +1,7 @@
 import {
   BEADS_THREAD_KEY,
   CommandId,
+  DEFAULT_STALL_WATCHDOG_SETTINGS,
   type DecisionEngineDecideInput,
   type DecisionEngineSettings,
   isListedThreadLineage,
@@ -9,31 +10,53 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2ShellThreadStatus,
   type OrchestrationV2ThreadShell,
+  STALL_WATCHDOG_HISTORY_DEFAULT_LIMIT,
+  STALL_WATCHDOG_STATUS_LIST_MAX,
+  type StallWatchdogCounts,
+  StallWatchdogError,
+  type StallWatchdogHistoryEntry,
+  type StallWatchdogHistoryInput,
+  type StallWatchdogHistoryKind,
+  type StallWatchdogHistoryResult,
+  type StallWatchdogSettings,
+  type StallWatchdogStatus,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { routineSpan } from "@t3tools/shared/observability";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
+import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Metric from "effect/Metric";
+import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
-import * as Schedule from "effect/Schedule";
+import * as PubSub from "effect/PubSub";
+import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as BeadsService from "../beads/BeadsService.ts";
 import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
+import * as Metrics from "../observability/Metrics.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as StallWatchdogHistory from "../persistence/StallWatchdogHistory.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { subscribeBeforeSnapshotWithoutMutex } from "../utils/subscribeBeforeSnapshot.ts";
 import {
+  detectAnyTrigger,
   detectTrigger,
   nudgeBudget,
+  nudgeWindowMs,
   observe,
-  NUDGE_WINDOW_MS,
   threadsInWaitCycles,
   TRIGGER_REASON,
   type StallTrigger,
@@ -41,16 +64,15 @@ import {
   type Watch,
 } from "./stallDetection.ts";
 
-const TICK = Duration.minutes(5);
-/** Older stalls are the owner's to reopen; the watchdog only minds recent work. */
-const RECENT_MS = 6 * 60 * 60_000;
 const JUDGE_TIMEOUT = Duration.seconds(30);
-const STALLED_THRESHOLD = 0.7;
-const ACTION_CONFIDENCE_THRESHOLD = 0.6;
 const MESSAGE_CHARS = 600;
 const EVIDENCE_LINES = 12;
 const WATCHDOG_ACTOR = "t3:watchdog";
 const STALLED_LABEL = "stall-watchdog";
+const MINUTE_MS = 60_000;
+const DAY_MS = 24 * 60 * MINUTE_MS;
+const STATUS_CHANGES_BUFFER = 8;
+const HISTORY_SEED_ROWS = 5000;
 
 const clipHead = (text: string, max: number) =>
   text.length <= max ? text : `${text.slice(0, max - 1)}…`;
@@ -59,6 +81,9 @@ const clipTail = (text: string, max: number) =>
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 const minutesBetween = (laterMs: number, earlierMs: number) =>
   Math.max(0, Math.round((laterMs - earlierMs) / 60_000));
+const isoAt = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
+const causeText = (cause: Cause.Cause<unknown>, max: number) =>
+  clipHead(oneLine(Cause.pretty(cause)), max);
 
 const hasDecisionKey = (decisionEngine: DecisionEngineSettings) => {
   const key = decisionEngine.engine === "jev" ? decisionEngine.jevKey : decisionEngine.geminiKey;
@@ -75,9 +100,9 @@ const nudgeText = (trigger: StallTrigger) =>
 
 /**
  * Every few minutes, finds threads that owe work nobody is doing and gets them moving once.
- * A settled run is judged as soon as the domain event arrives, from recorded facts, not from
- * what the agent remembers. The tick is only the backstop for a run that never settles.
- * A thread that does not move after two nudges goes to the owner as a bead.
+ * A settled run the cheap gate flags is judged as soon as the domain event arrives, from
+ * recorded facts, not from what the agent remembers. The tick is the backstop for a run that
+ * never settles. A thread that does not move after its nudges goes to the owner as a bead.
  */
 export class StallWatchdog extends Context.Service<
   StallWatchdog,
@@ -87,6 +112,15 @@ export class StallWatchdog extends Context.Service<
     readonly tick: Effect.Effect<void>;
     /** Judge one thread because its run just settled. Never fails. */
     readonly onTurnSettled: (threadId: ThreadId) => Effect.Effect<void>;
+    readonly status: Effect.Effect<StallWatchdogStatus>;
+    /** The current snapshot, then every change. */
+    readonly statusChanges: Stream.Stream<StallWatchdogStatus>;
+    readonly history: (
+      query: StallWatchdogHistoryInput,
+    ) => Effect.Effect<StallWatchdogHistoryResult, StallWatchdogError>;
+    readonly clearHistory: Effect.Effect<void, StallWatchdogError>;
+    /** A pass now; while one is already running, waits for it instead of starting another. */
+    readonly runNow: Effect.Effect<void>;
   }
 >()("t3/stallWatchdog/StallWatchdog") {}
 
@@ -114,19 +148,248 @@ const settledRun = (
   return DateTime.isGreaterThanOrEqualTo(run.completedAt, since) ? run : null;
 };
 
+const NO_COUNTS: StallWatchdogCounts = {
+  judgeCalls: 0,
+  nudges: 0,
+  beadsFiled: 0,
+  skipped: 0,
+  errors: 0,
+};
+
+const COUNT_FIELD = {
+  judge: "judgeCalls",
+  nudge: "nudges",
+  bead: "beadsFiled",
+  skip: "skipped",
+  error: "errors",
+} as const satisfies Record<StallWatchdogHistoryKind, keyof StallWatchdogCounts>;
+
+/** What one decision needs from the settings, read once per pass or settled turn. */
+interface ActConfig {
+  readonly tunables: StallWatchdogSettings;
+  readonly beadsEnabled: boolean;
+  readonly canJudge: boolean;
+}
+
+interface HistoryNote {
+  readonly kind: StallWatchdogHistoryKind;
+  readonly shell: Pick<OrchestrationV2ThreadShell, "id" | "title"> | null;
+  readonly trigger: StallTrigger | null;
+  readonly outcome: string;
+  readonly detail: string;
+  readonly stalled?: number | null;
+  readonly action?: string | null;
+  readonly confidence?: number | null;
+}
+
+interface RunState {
+  readonly passCount: number;
+  readonly lastPassAtMs: number | null;
+  readonly lastPassMs: number | null;
+  readonly lastPassFailed: boolean;
+  readonly lastError: string | null;
+  readonly nextPassAtMs: number | null;
+}
+
 const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const beads = yield* BeadsService.BeadsService;
   const decisionEngine = yield* DecisionEngine.DecisionEngine;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const historyRepository = yield* StallWatchdogHistory.StallWatchdogHistoryRepository;
   const serverStartedAt = yield* DateTime.now;
   const serverStartedAtMs = DateTime.toEpochMillis(serverStartedAt);
 
-  // In memory: a restart forgets them, and the first pass after it starts every thread over.
+  // Watches live in memory: a restart forgets them. Nudges and give-ups are seeded from history,
+  // so a restart keeps them only as far back as the retained history reaches.
   const watches = new Map<ThreadId, Watch>();
+  const watchedSince = new Map<ThreadId, { readonly title: string; readonly sinceMs: number }>();
   const nudgedAt = new Map<ThreadId, ReadonlyArray<number>>();
   const givenUpAt = new Map<ThreadId, number>();
+  const titles = new Map<ThreadId, string>();
+  const settledHandledAt = new Map<ThreadId, number>();
+
+  const counts = yield* Ref.make(NO_COUNTS);
+  const runState = yield* Ref.make<RunState>({
+    passCount: 0,
+    lastPassAtMs: null,
+    lastPassMs: null,
+    lastPassFailed: false,
+    lastError: null,
+    nextPassAtMs: null,
+  });
+  const statusChangesHub = yield* PubSub.sliding<StallWatchdogStatus>(STATUS_CHANGES_BUFFER);
+  const passLock = yield* Semaphore.make(1);
+
+  const tunablesNow = serverSettings.getSettings.pipe(
+    Effect.map((settings) => settings.stallWatchdog),
+    Effect.orElseSucceed(() => DEFAULT_STALL_WATCHDOG_SETTINGS),
+  );
+
+  let seeded = false;
+  const seedLock = yield* Semaphore.make(1);
+  const seedFromHistory = seedLock
+    .withPermits(1)(
+      Effect.gen(function* () {
+        if (seeded) return;
+        const tunables = yield* tunablesNow;
+        const nowMs = yield* Clock.currentTimeMillis;
+        const rowsOf = (kind: StallWatchdogHistoryKind) =>
+          historyRepository.list({ limit: HISTORY_SEED_ROWS, before: null, kind, threadId: null });
+        const nudgeRows = yield* rowsOf("nudge");
+        const gaveUpRows = [
+          ...(yield* rowsOf("bead")),
+          ...(yield* rowsOf("skip")).filter((entry) => entry.outcome === "give_up"),
+        ];
+        const windowMs = nudgeWindowMs(tunables);
+        const recentMs = tunables.recentHours * 60 * MINUTE_MS;
+        const seedNudges = new Map<ThreadId, Array<number>>();
+        const seedGiveUps = new Map<ThreadId, number>();
+        const seedTitles = new Map<ThreadId, string>();
+        for (const entry of nudgeRows) {
+          const atMs = DateTime.toEpochMillis(DateTime.makeUnsafe(entry.at));
+          if (entry.threadId === null || nowMs - atMs >= windowMs) continue;
+          seedNudges.set(entry.threadId, [...(seedNudges.get(entry.threadId) ?? []), atMs]);
+          seedTitles.set(entry.threadId, entry.threadTitle ?? "");
+        }
+        for (const entry of gaveUpRows) {
+          const atMs = DateTime.toEpochMillis(DateTime.makeUnsafe(entry.at));
+          if (entry.threadId === null || nowMs - atMs >= recentMs) continue;
+          seedGiveUps.set(entry.threadId, Math.max(seedGiveUps.get(entry.threadId) ?? 0, atMs));
+          seedTitles.set(entry.threadId, entry.threadTitle ?? "");
+        }
+        // One synchronous step, so an interruption cannot leave the maps half-seeded.
+        yield* Effect.sync(() => {
+          for (const [threadId, times] of seedNudges) {
+            nudgedAt.set(threadId, [...times, ...(nudgedAt.get(threadId) ?? [])]);
+          }
+          for (const [threadId, atMs] of seedGiveUps) {
+            givenUpAt.set(threadId, Math.max(givenUpAt.get(threadId) ?? 0, atMs));
+          }
+          for (const [threadId, title] of seedTitles) {
+            if (!titles.has(threadId)) titles.set(threadId, title);
+          }
+          seeded = true;
+        });
+      }),
+    )
+    .pipe(Effect.ignore({ log: true }), Effect.withSpan("StallWatchdog.seedFromHistory"));
+
+  const setWatch = (shell: OrchestrationV2ThreadShell, watch: Watch, nowMs: number) => {
+    const previous = watches.get(shell.id);
+    const restarted =
+      previous === undefined ||
+      previous.trigger !== watch.trigger ||
+      previous.itemCount !== watch.itemCount;
+    watches.set(shell.id, watch);
+    watchedSince.set(shell.id, {
+      title: shell.title,
+      sinceMs: restarted ? nowMs : (watchedSince.get(shell.id)?.sinceMs ?? nowMs),
+    });
+  };
+  const dropWatch = (threadId: ThreadId) => {
+    watches.delete(threadId);
+    watchedSince.delete(threadId);
+  };
+
+  const status: StallWatchdog["Service"]["status"] = Effect.gen(function* () {
+    const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
+    const tunables = settings?.stallWatchdog ?? DEFAULT_STALL_WATCHDOG_SETTINGS;
+    const nowMs = yield* Clock.currentTimeMillis;
+    const run = yield* Ref.get(runState);
+    const counts24h = yield* historyRepository
+      .countsSince(isoAt(nowMs - DAY_MS))
+      .pipe(Effect.orElseSucceed(() => NO_COUNTS));
+    const staleAfterMs = 2 * tunables.tickMinutes * MINUTE_MS;
+    const health =
+      settings?.nudgeStalledThreads !== true
+        ? "off"
+        : run.lastPassFailed
+          ? "error"
+          : nowMs - (run.lastPassAtMs ?? serverStartedAtMs) > staleAfterMs
+            ? "stale"
+            : "ok";
+    const suspects = [...watches]
+      .map(([threadId, watch]) => {
+        const seen = watchedSince.get(threadId);
+        return {
+          threadId,
+          title: clipHead(seen?.title ?? "", 160),
+          trigger: watch.trigger,
+          stage: watch.stage,
+          itemCount: watch.itemCount,
+          sinceMs: seen?.sinceMs ?? nowMs,
+        };
+      })
+      .toSorted((a, b) => b.sinceMs - a.sinceMs)
+      .slice(0, STALL_WATCHDOG_STATUS_LIST_MAX)
+      .map(({ sinceMs, ...suspect }) => ({ ...suspect, sinceAt: isoAt(sinceMs) }));
+    const windowMs = nudgeWindowMs(tunables);
+    const recentMs = tunables.recentHours * 60 * MINUTE_MS;
+    const nudged = [...new Set([...nudgedAt.keys(), ...givenUpAt.keys()])]
+      .flatMap((threadId) => {
+        const recentNudges = (nudgedAt.get(threadId) ?? []).filter((at) => nowMs - at < windowMs);
+        const gaveUp = givenUpAt.get(threadId);
+        const givenUp = gaveUp !== undefined && nowMs - gaveUp < recentMs;
+        if (recentNudges.length === 0 && !givenUp) return [];
+        const lastMs = Math.max(...recentNudges, givenUp ? gaveUp : 0);
+        return [
+          {
+            threadId,
+            title: clipHead(titles.get(threadId) ?? "", 160),
+            count: recentNudges.length,
+            lastMs,
+            givenUp,
+          },
+        ];
+      })
+      .toSorted((a, b) => b.lastMs - a.lastMs)
+      .slice(0, STALL_WATCHDOG_STATUS_LIST_MAX)
+      .map(({ lastMs, ...thread }) => ({ ...thread, lastAt: isoAt(lastMs) }));
+    return {
+      health,
+      startedAt: DateTime.formatIso(serverStartedAt),
+      lastPassAt: run.lastPassAtMs === null ? null : isoAt(run.lastPassAtMs),
+      lastPassMs: run.lastPassMs,
+      nextPassAt: run.nextPassAtMs === null ? null : isoAt(run.nextPassAtMs),
+      passCount: run.passCount,
+      lastError: run.lastError,
+      counts: yield* Ref.get(counts),
+      counts24h,
+      suspects,
+      nudged,
+    } satisfies StallWatchdogStatus;
+  });
+
+  const publishStatus = status.pipe(
+    Effect.flatMap((snapshot) => PubSub.publish(statusChangesHub, snapshot)),
+    Effect.asVoid,
+  );
+
+  /** Best-effort: a history row that cannot be written never stops a pass. */
+  const record = Effect.fn("StallWatchdog.record")(function* (note: HistoryNote) {
+    yield* Ref.update(counts, (current) => ({
+      ...current,
+      [COUNT_FIELD[note.kind]]: current[COUNT_FIELD[note.kind]] + 1,
+    }));
+    yield* Metrics.increment(Metrics.stallWatchdogActionsTotal, { outcome: note.kind });
+    const tunables = yield* tunablesNow;
+    const entry: Omit<StallWatchdogHistoryEntry, "id"> = {
+      at: isoAt(yield* Clock.currentTimeMillis),
+      kind: note.kind,
+      threadId: note.shell?.id ?? null,
+      threadTitle: note.shell === null ? null : clipHead(oneLine(note.shell.title), 160),
+      trigger: note.trigger,
+      stalled: note.stalled ?? null,
+      action: note.action ?? null,
+      confidence: note.confidence ?? null,
+      outcome: clipHead(note.outcome, 80),
+      detail: clipHead(note.detail, 400),
+    };
+    yield* historyRepository.append(entry, tunables.historyKept).pipe(Effect.ignore({ log: true }));
+    yield* publishStatus;
+  });
 
   const waitTargets = Effect.fn("StallWatchdog.waitTargets")(function* (
     shell: OrchestrationV2ThreadShell,
@@ -255,6 +518,7 @@ const make = Effect.gen(function* () {
     shell: OrchestrationV2ThreadShell,
     trigger: StallTrigger,
     nowMs: number,
+    tunables: StallWatchdogSettings,
   ) {
     const text = nudgeText(trigger);
     yield* orchestrator.dispatch({
@@ -275,11 +539,20 @@ const make = Effect.gen(function* () {
       creationSource: "server",
       dispatchMode: { type: "start_immediately" },
     });
+    const windowMs = nudgeWindowMs(tunables);
     nudgedAt.set(shell.id, [
-      ...(nudgedAt.get(shell.id) ?? []).filter((at) => nowMs - at < NUDGE_WINDOW_MS),
+      ...(nudgedAt.get(shell.id) ?? []).filter((at) => nowMs - at < windowMs),
       nowMs,
     ]);
+    titles.set(shell.id, shell.title);
     yield* Effect.logInfo("stall watchdog nudged a thread", { threadId: shell.id, trigger });
+    yield* record({
+      kind: "nudge",
+      shell,
+      trigger,
+      outcome: "nudged",
+      detail: TRIGGER_REASON[trigger],
+    });
   });
 
   /** A thread the watchdog cannot move becomes a bead on that thread, for the owner. */
@@ -288,17 +561,29 @@ const make = Effect.gen(function* () {
     trigger: StallTrigger,
     why: string,
     nowMs: number,
-    beadsEnabled: boolean,
+    config: ActConfig,
   ) {
     const earlier = givenUpAt.get(shell.id);
-    if (earlier !== undefined && nowMs - earlier < RECENT_MS) return;
+    if (earlier !== undefined && nowMs - earlier < config.tunables.recentHours * 60 * MINUTE_MS) {
+      return;
+    }
     givenUpAt.set(shell.id, nowMs);
+    titles.set(shell.id, shell.title);
     yield* Effect.logWarning("stall watchdog gave a thread to the owner", {
       threadId: shell.id,
       trigger,
       why,
     });
-    if (!beadsEnabled) return;
+    if (!config.beadsEnabled) {
+      yield* record({
+        kind: "skip",
+        shell,
+        trigger,
+        outcome: "give_up",
+        detail: `${why} Beads are off, so no bead was filed.`,
+      });
+      return;
+    }
     yield* beads
       .request(shell.projectId, {
         method: "POST",
@@ -314,19 +599,70 @@ const make = Effect.gen(function* () {
         },
       })
       .pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("stall watchdog could not file a bead", { threadId: shell.id, cause }),
-        ),
+        Effect.matchCauseEffect({
+          onSuccess: () => record({ kind: "bead", shell, trigger, outcome: "filed", detail: why }),
+          onFailure: (cause) =>
+            Effect.logWarning("stall watchdog could not file a bead", {
+              threadId: shell.id,
+              cause,
+            }).pipe(
+              Effect.andThen(
+                record({
+                  kind: "error",
+                  shell,
+                  trigger,
+                  outcome: "bead_failed",
+                  detail: causeText(cause, 400),
+                }),
+              ),
+            ),
+        }),
       );
   });
+
+  /** The pass and the judge take time; a thread that moved, settled or was turned off meanwhile is left alone. */
+  const recheck = Effect.fn("StallWatchdog.recheck")(function* (seen: OrchestrationV2ThreadShell) {
+    const settings = yield* serverSettings.getSettings.pipe(Effect.option);
+    if (Option.isNone(settings)) return "retry";
+    if (!settings.value.nudgeStalledThreads) return "off";
+    const shell = yield* projections.getThreadShell(seen.id).pipe(Effect.option);
+    if (Option.isNone(shell)) return "retry";
+    const current = shell.value;
+    const nowMs = yield* Clock.currentTimeMillis;
+    const owes =
+      current !== null &&
+      current.archivedAt === null &&
+      current.deletedAt === null &&
+      current.settledAt === null &&
+      current.settledOverride !== "settled" &&
+      (current.snoozedUntil == null || DateTime.toEpochMillis(current.snoozedUntil) <= nowMs) &&
+      !ACTIVE_RUN.includes(current.status) &&
+      current.itemCount === seen.itemCount;
+    return owes ? "owes" : "moved_on";
+  });
+
+  const coolingDown = (
+    shell: OrchestrationV2ThreadShell,
+    trigger: StallTrigger,
+    tunables: StallWatchdogSettings,
+  ) =>
+    record({
+      kind: "skip",
+      shell,
+      trigger,
+      outcome: "cooling_down",
+      detail: `Nudged less than ${tunables.nudgeCooldownMinutes} minutes ago.`,
+    }).pipe(Effect.as("retry" as const));
 
   const act = Effect.fn("StallWatchdog.act")(function* (
     shell: OrchestrationV2ThreadShell,
     trigger: StallTrigger,
     exchange: Effect.Success<ReturnType<typeof lastExchange>>,
     nowMs: number,
-    settings: { readonly beadsEnabled: boolean; readonly canJudge: boolean },
+    config: ActConfig,
   ) {
+    yield* Effect.annotateCurrentSpan({ threadId: shell.id, trigger });
+    const { tunables } = config;
     // A turn that is still running is never interrupted or steered; the owner decides.
     if (trigger === "silent_run" || trigger === "wait_cycle") {
       yield* giveToOwner(
@@ -334,57 +670,115 @@ const make = Effect.gen(function* () {
         trigger,
         "Its turn is still running, so the watchdog did not touch it.",
         nowMs,
-        settings.beadsEnabled,
+        config,
       );
       return "cleared";
     }
+    if (trigger !== "cut_by_restart" && !config.canJudge) return "cleared";
+    // Judging during the cooldown would only repeat a verdict the watchdog cannot act on yet.
+    if (nudgeBudget(nudgedAt.get(shell.id) ?? [], nowMs, tunables) === "cooling_down") {
+      return yield* coolingDown(shell, trigger, tunables);
+    }
     // The restart cut is a recorded fact; every other trigger is a guess the judge has to confirm.
     if (trigger !== "cut_by_restart") {
-      if (!settings.canJudge) return "cleared";
       const state = yield* evidenceFor(shell, trigger, exchange, nowMs);
       const result = yield* decisionEngine.decide(judgeInput(state)).pipe(
         Effect.timeout(JUDGE_TIMEOUT),
-        Effect.catchCause((cause) =>
-          Effect.logWarning("judging a stalled thread failed", { threadId: shell.id, cause }).pipe(
-            Effect.as(null),
-          ),
-        ),
+        Effect.matchCauseEffect({
+          onSuccess: (decided) =>
+            Metrics.increment(Metrics.stallWatchdogJudgeCallsTotal, { outcome: "success" }).pipe(
+              Effect.as(decided),
+            ),
+          onFailure: (cause) =>
+            Effect.logWarning("judging a stalled thread failed", {
+              threadId: shell.id,
+              cause,
+            }).pipe(
+              Effect.andThen(
+                Metrics.increment(Metrics.stallWatchdogJudgeCallsTotal, { outcome: "failure" }),
+              ),
+              Effect.andThen(
+                record({
+                  kind: "error",
+                  shell,
+                  trigger,
+                  outcome: "judge_failed",
+                  detail: causeText(cause, 400),
+                }),
+              ),
+              Effect.as(null),
+            ),
+        }),
       );
       if (result === null) return "retry";
       const stalled = result.answers["stalled"];
       const action = result.answers["action"];
-      if (
-        stalled?.type !== "noul" ||
-        action?.type !== "choice" ||
-        stalled.noul < STALLED_THRESHOLD ||
-        action.choice !== "nudge" ||
-        action.confidence < ACTION_CONFIDENCE_THRESHOLD
-      ) {
-        return "cleared";
-      }
+      const stalledScore = stalled?.type === "noul" ? stalled.noul : null;
+      const chosen = action?.type === "choice" ? action : null;
+      const shouldNudge =
+        stalledScore !== null &&
+        chosen !== null &&
+        stalledScore >= tunables.stalledThreshold &&
+        chosen.choice === "nudge" &&
+        chosen.confidence >= tunables.actionConfidence;
+      yield* record({
+        kind: "judge",
+        shell,
+        trigger,
+        stalled: stalledScore,
+        action: chosen?.choice ?? null,
+        confidence: chosen?.confidence ?? null,
+        outcome: shouldNudge ? "stalled" : "left_alone",
+        detail: TRIGGER_REASON[trigger],
+      });
+      if (!shouldNudge) return "cleared";
     }
-    const budget = nudgeBudget(nudgedAt.get(shell.id) ?? [], nowMs);
-    if (budget === "cooling_down") return "retry";
+    const now = yield* recheck(shell);
+    if (now === "retry") return "retry";
+    if (now === "off") return "cleared";
+    if (now === "moved_on") {
+      yield* record({
+        kind: "skip",
+        shell,
+        trigger,
+        outcome: "moved_on",
+        detail: "The thread changed before the watchdog could act.",
+      });
+      return "cleared";
+    }
+    // Given up only after the judge agrees, so a thread that finished meanwhile is not filed.
+    const budget = nudgeBudget(nudgedAt.get(shell.id) ?? [], nowMs, tunables);
+    if (budget === "cooling_down") return yield* coolingDown(shell, trigger, tunables);
     if (budget === "give_up") {
       yield* giveToOwner(
         shell,
         trigger,
-        "Two nudges did not get it moving.",
+        `${tunables.maxNudges} nudges did not get it moving.`,
         nowMs,
-        settings.beadsEnabled,
+        config,
       );
       return "cleared";
     }
-    yield* nudge(shell, trigger, nowMs);
+    yield* nudge(shell, trigger, nowMs, tunables);
     return "acted";
   });
 
-  const pass = Effect.fn("StallWatchdog.pass")(function* () {
+  const pass = Effect.fn("StallWatchdog.pass", { attributes: routineSpan })(function* () {
     const settings = yield* serverSettings.getSettings;
     if (!settings.nudgeStalledThreads) {
       watches.clear();
+      watchedSince.clear();
+      settledHandledAt.clear();
       return;
     }
+    yield* seedFromHistory;
+    const tunables = settings.stallWatchdog;
+    const config: ActConfig = {
+      tunables,
+      beadsEnabled: settings.beads.enabled,
+      canJudge: tunables.useJudge && hasDecisionKey(settings.decisionEngine),
+    };
+    const recentMs = tunables.recentHours * 60 * MINUTE_MS;
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     const recent = (yield* projections.listActiveThreads()).filter(
       (entry) =>
@@ -392,7 +786,7 @@ const make = Effect.gen(function* () {
         entry.settledAt === null &&
         entry.settledOverride !== "settled" &&
         (entry.snoozedUntil == null || DateTime.toEpochMillis(entry.snoozedUntil) <= nowMs) &&
-        nowMs - DateTime.toEpochMillis(entry.updatedAt) < RECENT_MS,
+        nowMs - DateTime.toEpochMillis(entry.updatedAt) < recentMs,
     );
     const shells: Array<OrchestrationV2ThreadShell> = [];
     for (const entry of recent) {
@@ -412,50 +806,109 @@ const make = Effect.gen(function* () {
       const exchange =
         shell.status === "completed" ? yield* lastExchange(shell) : { asked: null, last: null };
       const facts = factsOf(shell, exchange.last, cycles.has(shell.id));
-      const trigger = detectTrigger(facts, serverStartedAtMs);
-      const { watch, due } = observe(watches.get(shell.id), facts, trigger, nowMs);
+      const trigger = detectTrigger(facts, serverStartedAtMs, tunables.triggers);
+      const { watch, due } = observe(watches.get(shell.id), facts, trigger, nowMs, tunables);
       if (watch === undefined) {
-        watches.delete(shell.id);
+        dropWatch(shell.id);
         continue;
       }
-      watches.set(shell.id, watch);
+      setWatch(shell, watch, nowMs);
       if (!due || trigger === null) continue;
       const outcome = yield* act(
         shell,
         trigger,
         shell.status === "completed" ? exchange : yield* lastExchange(shell),
         nowMs,
-        {
-          beadsEnabled: settings.beads.enabled,
-          canJudge: hasDecisionKey(settings.decisionEngine),
-        },
+        config,
       ).pipe(
         // One thread that cannot be nudged must not stop the pass for the others.
         Effect.catchCause((cause) =>
           Effect.logWarning("stall watchdog could not act on a thread", {
             threadId: shell.id,
             cause,
-          }).pipe(Effect.as("cleared" as const)),
+          }).pipe(
+            Effect.andThen(
+              record({
+                kind: "error",
+                shell,
+                trigger,
+                outcome: "act_failed",
+                detail: causeText(cause, 400),
+              }),
+            ),
+            Effect.as("cleared" as const),
+          ),
         ),
       );
-      if (outcome !== "retry") watches.set(shell.id, { ...watch, stage: "cleared" });
+      if (outcome !== "retry") setWatch(shell, { ...watch, stage: "cleared" }, nowMs);
     }
     for (const threadId of watches.keys()) {
-      if (!seen.has(threadId)) watches.delete(threadId);
+      if (!seen.has(threadId)) dropWatch(threadId);
     }
   });
 
-  const tick: StallWatchdog["Service"]["tick"] = pass().pipe(
-    Effect.catchCause((cause) => Effect.logWarning("stall watchdog pass failed", { cause })),
-  );
+  /** Runs one pass, records how it went, and with `scheduled` sets when the loop runs the next. */
+  const passAndRecord = Effect.fn("StallWatchdog.passAndRecord")(function* (scheduled: boolean) {
+    const startedMs = yield* Clock.currentTimeMillis;
+    const exit = yield* Effect.exit(pass());
+    const endedMs = yield* Clock.currentTimeMillis;
+    const tickMinutes = (yield* tunablesNow).tickMinutes;
+    const error = Exit.isFailure(exit) ? causeText(exit.cause, 300) : null;
+    if (Exit.isFailure(exit)) {
+      yield* Effect.logWarning("stall watchdog pass failed", { cause: exit.cause });
+      yield* record({
+        kind: "error",
+        shell: null,
+        trigger: null,
+        outcome: "pass_failed",
+        detail: causeText(exit.cause, 400),
+      });
+    }
+    yield* Ref.update(runState, (current) => ({
+      passCount: current.passCount + 1,
+      lastPassAtMs: endedMs,
+      lastPassMs: Math.max(0, Math.round(endedMs - startedMs)),
+      lastPassFailed: error !== null,
+      lastError: error,
+      nextPassAtMs: scheduled ? endedMs + tickMinutes * MINUTE_MS : current.nextPassAtMs,
+    }));
+    yield* Metrics.increment(Metrics.stallWatchdogPassesTotal, {
+      outcome: error === null ? "success" : "failure",
+    });
+    yield* Metric.update(Metrics.stallWatchdogLastPass, endedMs / 1000);
+    yield* publishStatus;
+    return tickMinutes;
+  });
+
+  const runPass = (scheduled: boolean) => passLock.withPermits(1)(passAndRecord(scheduled));
+
+  const tick: StallWatchdog["Service"]["tick"] = runPass(false).pipe(Effect.asVoid);
+
+  const runNow: StallWatchdog["Service"]["runNow"] = passLock
+    .withPermitsIfAvailable(1)(passAndRecord(false))
+    .pipe(
+      Effect.flatMap((ran) =>
+        Option.isSome(ran) ? Effect.void : passLock.withPermits(1)(Effect.void),
+      ),
+      Effect.withSpan("StallWatchdog.runNow"),
+    );
 
   const settleTurn = Effect.fn("StallWatchdog.onTurnSettled")(function* (threadId: ThreadId) {
     const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
     if (settings === null || !settings.nudgeStalledThreads) return;
+    const tunables = settings.stallWatchdog;
     const shell = yield* projections
       .getThreadShell(threadId)
       .pipe(Effect.orElseSucceed(() => null));
     if (shell === null || shell.archivedAt !== null || shell.deletedAt !== null) return;
+    const known = watches.get(threadId);
+    if (
+      settledHandledAt.get(threadId) === shell.itemCount ||
+      (known?.stage === "cleared" && known.itemCount === shell.itemCount)
+    ) {
+      return;
+    }
+    yield* seedFromHistory;
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     const snoozed =
       shell.snoozedUntil != null && DateTime.toEpochMillis(shell.snoozedUntil) > nowMs;
@@ -464,7 +917,7 @@ const make = Effect.gen(function* () {
       shell.settledAt !== null ||
       shell.settledOverride === "settled" ||
       snoozed ||
-      nowMs - DateTime.toEpochMillis(shell.updatedAt) >= RECENT_MS ||
+      nowMs - DateTime.toEpochMillis(shell.updatedAt) >= tunables.recentHours * 60 * MINUTE_MS ||
       (shell.pendingBackgroundTasks ?? []).length > 0 ||
       ACTIVE_RUN.includes(shell.status)
     ) {
@@ -472,22 +925,59 @@ const make = Effect.gen(function* () {
     }
     const exchange = yield* lastExchange(shell);
     const facts = factsOf(shell, exchange.last, false);
-    if (facts.waitingOnOwner) return;
-    const trigger = detectTrigger(facts, serverStartedAtMs) ?? "turn_ended";
-    if (trigger === "silent_run" || trigger === "wait_cycle") return;
+    if (facts.stopRequested || facts.lastErrorClass === "usage_limit") return;
+    if (facts.waitingOnOwner) {
+      settledHandledAt.set(threadId, shell.itemCount);
+      yield* record({
+        kind: "skip",
+        shell,
+        trigger: null,
+        outcome: "owner_waiting",
+        detail: "A question, approval, plan or limit is waiting on the owner.",
+      });
+      return;
+    }
+    // A trigger the owner turned off is never checked; judgeEveryTurn only adds turns the gate
+    // found nothing in.
+    const found = detectAnyTrigger(facts, serverStartedAtMs);
+    const trigger =
+      found === null
+        ? tunables.judgeEveryTurn && tunables.triggers.turn_ended
+          ? "turn_ended"
+          : null
+        : tunables.triggers[found]
+          ? found
+          : null;
+    if (trigger === null || trigger === "silent_run" || trigger === "wait_cycle") {
+      settledHandledAt.set(threadId, shell.itemCount);
+      return;
+    }
     const outcome = yield* act(shell, trigger, exchange, nowMs, {
+      tunables,
       beadsEnabled: settings.beads.enabled,
-      canJudge: hasDecisionKey(settings.decisionEngine),
+      canJudge: tunables.useJudge && hasDecisionKey(settings.decisionEngine),
     }).pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("stall watchdog could not judge a settled turn", {
           threadId,
           cause,
-        }).pipe(Effect.as("cleared" as const)),
+        }).pipe(
+          Effect.andThen(
+            record({
+              kind: "error",
+              shell,
+              trigger,
+              outcome: "act_failed",
+              detail: causeText(cause, 400),
+            }),
+          ),
+          Effect.as("cleared" as const),
+        ),
       ),
     );
     if (outcome !== "retry") {
-      watches.set(shell.id, { trigger, itemCount: shell.itemCount, stage: "cleared" });
+      settledHandledAt.set(threadId, shell.itemCount);
+      setWatch(shell, { trigger, itemCount: shell.itemCount, stage: "cleared" }, nowMs);
     }
   });
 
@@ -511,10 +1001,71 @@ const make = Effect.gen(function* () {
         ),
       ),
     );
-    yield* forkParked(tick.pipe(Effect.repeat(Schedule.spaced(TICK))));
+    // The tick length is read after every pass, so a settings change applies from the next wait.
+    yield* forkParked(
+      Effect.forever(
+        runPass(true).pipe(Effect.flatMap((minutes) => Effect.sleep(Duration.minutes(minutes)))),
+      ),
+    );
   });
 
-  return StallWatchdog.of({ start, tick, onTurnSettled });
+  const history: StallWatchdog["Service"]["history"] = Effect.fn("StallWatchdog.history")(
+    function* (query) {
+      const limit = query.limit ?? STALL_WATCHDOG_HISTORY_DEFAULT_LIMIT;
+      const before = query.before === undefined ? null : Number(query.before);
+      if (before !== null && !Number.isSafeInteger(before)) {
+        return yield* new StallWatchdogError({ message: "The history cursor is not valid." });
+      }
+      const rows = yield* historyRepository
+        .list({
+          limit: limit + 1,
+          before,
+          kind: query.kind ?? null,
+          threadId: query.threadId ?? null,
+        })
+        .pipe(
+          Effect.tapError((cause) =>
+            Effect.logWarning("could not read the stall watchdog history", { cause }),
+          ),
+          Effect.mapError(
+            () => new StallWatchdogError({ message: "Could not read the stall watchdog history." }),
+          ),
+        );
+      const entries = rows.slice(0, limit);
+      return {
+        entries,
+        nextBefore: rows.length > limit ? (entries.at(-1)?.id ?? null) : null,
+      };
+    },
+  );
+
+  const clearHistory: StallWatchdog["Service"]["clearHistory"] = historyRepository.clear.pipe(
+    Effect.tapError((cause) =>
+      Effect.logWarning("could not clear the stall watchdog history", { cause }),
+    ),
+    Effect.mapError(
+      () => new StallWatchdogError({ message: "Could not clear the stall watchdog history." }),
+    ),
+    Effect.andThen(publishStatus),
+    Effect.withSpan("StallWatchdog.clearHistory"),
+  );
+
+  const statusChanges: StallWatchdog["Service"]["statusChanges"] = Stream.unwrap(
+    subscribeBeforeSnapshotWithoutMutex(statusChangesHub, status).pipe(
+      Effect.map(({ latest, changes }) => Stream.concat(Stream.make(latest), changes)),
+    ),
+  );
+
+  return StallWatchdog.of({
+    start,
+    tick,
+    onTurnSettled,
+    status,
+    statusChanges,
+    history,
+    clearHistory,
+    runNow,
+  });
 });
 
 export const layer = Layer.effect(StallWatchdog, make);

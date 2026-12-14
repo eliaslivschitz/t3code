@@ -159,6 +159,14 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`ready work`,
     msg({ context: "settings search keyword" })`project database`,
   ],
+  SettingsStallWatchdog: [
+    msg({ context: "settings search keyword" })`watchdog`,
+    msg({ context: "settings search keyword" })`nudge stalled threads`,
+    msg({ context: "settings search keyword" })`stalled`,
+    msg({ context: "settings search keyword" })`nudge`,
+    msg({ context: "settings search keyword" })`judge`,
+    msg({ context: "settings search keyword" })`history`,
+  ],
   SettingsMcpServers: [
     "mcp",
     msg({ context: "settings search keyword" })`tools`,

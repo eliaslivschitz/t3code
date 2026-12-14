@@ -143,6 +143,26 @@ export const secretRefsConsumedTotal = Metric.counter("t3_secret_refs_consumed_t
   incremental: true,
 });
 
+export const stallWatchdogPassesTotal = Metric.counter("t3_stall_watchdog_passes_total", {
+  description: "Stall watchdog passes over the recent threads, by outcome.",
+  incremental: true,
+});
+
+export const stallWatchdogActionsTotal = Metric.counter("t3_stall_watchdog_actions_total", {
+  description: "What the stall watchdog recorded: judge verdicts, nudges, beads, skips, errors.",
+  incremental: true,
+});
+
+export const stallWatchdogJudgeCallsTotal = Metric.counter("t3_stall_watchdog_judge_calls_total", {
+  description: "Decision Engine calls the stall watchdog made, by outcome.",
+  incremental: true,
+});
+
+export const stallWatchdogLastPass = Metric.gauge("t3_stall_watchdog_last_pass_timestamp", {
+  description: "When the last stall watchdog pass finished, in seconds since the epoch.",
+  attributes: { unit: "s" },
+});
+
 export const metricAttributes = (
   attributes: Readonly<Record<string, unknown>>,
 ): ReadonlyArray<[string, string]> => Object.entries(compactMetricAttributes(attributes));

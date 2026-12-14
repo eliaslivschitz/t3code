@@ -33,6 +33,7 @@ export type SettingsPath =
   | "/settings/providers"
   | "/settings/memory"
   | "/settings/beads"
+  | "/settings/stall-watchdog"
   | "/settings/mcp"
   | "/settings/tools"
   | "/settings/threads"
@@ -120,6 +121,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/providers": msg("Providers"),
   "/settings/memory": msg("Memory"),
   "/settings/beads": msg("Beads"),
+  "/settings/stall-watchdog": msg("Stall watchdog"),
   "/settings/mcp": msg("MCP servers"),
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
@@ -174,6 +176,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/providers",
       "/settings/memory",
       "/settings/beads",
+      "/settings/stall-watchdog",
       "/settings/mcp",
       "/settings/magic-composer",
       "/settings/decision-engine",
@@ -1145,13 +1148,6 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
-    id: "nudge-stalled-threads",
-    title: msg("Nudge stalled threads"),
-    to: "/settings/maintenance",
-    scope: "environment-defaults",
-    searchTerms: [msg("stall stuck watchdog idle unfinished continue resume decision engine")],
-  },
-  {
     id: "keep-awake-while-agents-work",
     title: msg("Keep awake while agents work"),
     to: "/settings/maintenance",
@@ -1905,6 +1901,42 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beads project database create init restart bd serve .beads folder")],
   },
   {
+    id: "nudge-stalled-threads",
+    title: msg("Nudge stalled threads"),
+    to: "/settings/stall-watchdog",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: [msg("stall stuck watchdog idle unfinished continue resume decision engine")],
+  },
+  {
+    id: "stall-watchdog-status",
+    title: msg("Stall watchdog status"),
+    to: "/settings/stall-watchdog",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: [msg("stall watchdog health last pass suspects nudged threads run now")],
+  },
+  {
+    id: "stall-watchdog-settings",
+    title: msg("Stall watchdog settings"),
+    to: "/settings/stall-watchdog",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: [
+      msg(
+        "stall watchdog interval quiet minutes judge threshold confidence nudges cooldown triggers",
+      ),
+    ],
+  },
+  {
+    id: "stall-watchdog-history",
+    title: msg("Stall watchdog history"),
+    to: "/settings/stall-watchdog",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: [msg("stall watchdog history log verdicts nudges beads skipped errors clear")],
+  },
+  {
     id: "memory-engines",
     title: msg("Memory engines"),
     to: "/settings/memory",
@@ -1972,6 +2004,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/providers": null,
   "/settings/memory": "environment",
   "/settings/beads": "environment",
+  "/settings/stall-watchdog": "environment",
   "/settings/mcp": null,
   "/settings/threads": null,
   "/settings/browser": null,
@@ -1999,6 +2032,7 @@ const SPLIT_SETTINGS_PATHS: ReadonlySet<string> = new Set([
   "/settings/appearance",
   "/settings/source-control",
   "/settings/connections",
+  "/settings/maintenance",
   ...RENAMED_SETTINGS_PATHS.keys(),
 ]);
 // Section anchors that moved but are not search results themselves.
