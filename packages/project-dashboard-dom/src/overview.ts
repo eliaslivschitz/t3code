@@ -111,3 +111,7 @@ export const compactNumber = (value: number, locale: string) =>
 
 export const usd = (value: number, locale: string) =>
   new Intl.NumberFormat(locale, { style: "currency", currency: "USD" }).format(value);
+
+/** Native hosts paint topics with these; they are style.css's chart fallbacks. */
+export const TOPIC_TONE_COLORS = ["#5973ab", "#3e877e", "#956296", "#a37537", "#8b6fa3"] as const;
+export const LANE_COLORS = { done: "#3e877e", open: "#a37537" } as const;

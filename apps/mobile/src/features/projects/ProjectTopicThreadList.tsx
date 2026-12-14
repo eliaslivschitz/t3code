@@ -5,6 +5,8 @@ import { partitionThreadList } from "@t3tools/client-runtime/state/thread-list";
 import type { EnvironmentId } from "@t3tools/contracts";
 import {
   compactNumber,
+  LANE_COLORS,
+  TOPIC_TONE_COLORS,
   usd,
   type OverviewGroup,
   type OverviewThread,
@@ -40,16 +42,9 @@ import { useOpenThreadPullRequests } from "../threads/use-open-thread-pull-reque
 import { useThreadListNow } from "../threads/use-thread-list-now";
 import { useThreadListV2SnoozePresets } from "../threads/useThreadListV2";
 
-/** The topic marks follow the dashboard's five chart tones. */
-const TOPIC_TONES = [
-  "bg-adaptive-blue-500",
-  "bg-adaptive-emerald-500",
-  "bg-adaptive-indigo-600",
-  "bg-adaptive-amber-500",
-  "bg-adaptive-rose-600",
-];
-
 type TopicListItem =
+  | { readonly type: "legend"; readonly key: string; readonly partial: boolean }
+  | { readonly type: "empty"; readonly key: string }
   | { readonly type: "topic"; readonly key: string; readonly group: OverviewGroup }
   | ThreadListV2ThreadListItem
   | { readonly type: "record"; readonly key: string; readonly thread: OverviewThread };
@@ -73,17 +68,16 @@ function TopicHeader(props: {
       group.estimatedUsd !== null &&
       `${usd(group.estimatedUsd, locale)} ${labels.estimatedWord}`,
   ].filter(Boolean);
+  const tone = TOPIC_TONE_COLORS[group.tone % TOPIC_TONE_COLORS.length];
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ expanded: props.open }}
       onPress={props.onToggle}
-      className="flex-row items-start gap-3 border-b border-border-subtle px-3 py-3 active:opacity-70"
+      className="flex-row items-start gap-2.5 border-b border-border-subtle px-5 py-2.5 active:opacity-70"
     >
-      <View
-        className={cn("size-7 rounded-lg opacity-25", TOPIC_TONES[group.tone % TOPIC_TONES.length])}
-      />
-      <View className="min-w-0 flex-1 gap-1.5">
+      <View className="size-7 rounded-lg" style={{ backgroundColor: `${tone}29` }} />
+      <View className="min-w-0 flex-1 gap-1">
         <View className="flex-row items-baseline gap-3">
           <Text
             className="min-w-0 flex-1 text-base font-t3-bold text-foreground"
@@ -95,23 +89,39 @@ function TopicHeader(props: {
             {group.total.toLocaleString(locale)}
           </Text>
         </View>
-        <View className="h-2 flex-row gap-0.5 overflow-hidden rounded-full">
+        <View className="h-1.5 flex-row gap-0.5 overflow-hidden rounded-full">
           {group.done > 0 ? (
-            <View
-              className="rounded-full bg-adaptive-emerald-500"
-              style={{ flexGrow: group.done }}
-            />
+            <View style={{ flexGrow: group.done, backgroundColor: LANE_COLORS.done }} />
           ) : null}
           {group.open > 0 ? (
-            <View
-              className="rounded-full bg-adaptive-indigo-600"
-              style={{ flexGrow: group.open }}
-            />
+            <View style={{ flexGrow: group.open, backgroundColor: LANE_COLORS.open }} />
           ) : null}
+          {group.partial ? <View className="w-6 bg-border" /> : null}
         </View>
         <Text className="text-xs text-foreground-muted">{caption.join(" · ")}</Text>
       </View>
     </Pressable>
+  );
+}
+
+function Legend(props: { readonly partial: boolean; readonly labels: ProjectDashboardLabels }) {
+  const entries = [
+    [LANE_COLORS.done, props.labels.settled],
+    [LANE_COLORS.open, props.labels.openLane],
+    ...(props.partial ? [[undefined, props.labels.notLoaded] as const] : []),
+  ] as const;
+  return (
+    <View className="flex-row flex-wrap gap-x-3.5 gap-y-2 px-5 pb-2 pt-1">
+      {entries.map(([color, label]) => (
+        <View key={label} className="flex-row items-center gap-1.5">
+          <View
+            className={cn("size-2.5 rounded-sm", color === undefined && "bg-border")}
+            style={color === undefined ? undefined : { backgroundColor: color }}
+          />
+          <Text className="text-xs text-foreground-muted">{label}</Text>
+        </View>
+      ))}
+    </View>
   );
 }
 
@@ -164,7 +174,10 @@ export function ProjectTopicThreadList(props: {
   const snoozed = new Set(partition.snoozedThreads);
   const settled = new Set(partition.settledThreads);
   const shellById = new Map(projectShells.map((shell) => [shell.id as string, shell]));
-  const items: TopicListItem[] = [];
+  const items: TopicListItem[] =
+    groups.length === 0
+      ? [{ type: "empty", key: "empty" }]
+      : [{ type: "legend", key: "legend", partial: groups.some((group) => group.partial) }];
   for (const group of groups) {
     items.push({ type: "topic", key: `topic:${group.key}`, group });
     if (!openKeys.has(group.key)) continue;
@@ -211,6 +224,10 @@ export function ProjectTopicThreadList(props: {
     });
   };
   const renderItem = ({ item }: { readonly item: TopicListItem }) => {
+    if (item.type === "legend") return <Legend partial={item.partial} labels={labels} />;
+    if (item.type === "empty") {
+      return <Text className="px-5 py-4 text-sm text-foreground-muted">{labels.noThreads}</Text>;
+    }
     if (item.type === "topic") {
       const { key } = item.group;
       return (
