@@ -96,6 +96,7 @@ export function projectDashboardLabels(resolve: M) {
     whatsApp: resolve(msg("WhatsApp")),
     whatsAppChats: resolve(msg("WhatsApp chats")),
     projectSettings: resolve(msg("Project settings")),
+    showUsage: resolve(msg("Show tokens and cost")),
     unread: resolve(msg("Unread")),
     planReady: resolve(msg("Plan ready")),
     guestWaiting: resolve(msg("Guest messages waiting")),

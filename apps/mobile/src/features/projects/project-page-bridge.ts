@@ -42,6 +42,8 @@ export type ProjectPage =
         | "refreshDisabled"
         | "detailPending"
         | "marks"
+        | "showUsage"
+        | "hideThreads"
       >;
     };
 
@@ -55,7 +57,8 @@ export type ProjectPageState = {
 
 export type ProjectPageAction =
   | ProjectDashboardTarget
-  | { readonly kind: "ready" | "refresh" | "settings" };
+  | { readonly kind: "ready" | "refresh" | "settings" | "usage" }
+  | { readonly kind: "height"; readonly height: number };
 
 export function parseProjectPageAction(raw: string): ProjectPageAction | null {
   let message: unknown;
@@ -69,7 +72,14 @@ export function parseProjectPageAction(raw: string): ProjectPageAction | null {
     case "ready":
     case "refresh":
     case "settings":
+    case "usage":
       return { kind: message.kind };
+    case "height":
+      return "height" in message &&
+        typeof message.height === "number" &&
+        Number.isFinite(message.height)
+        ? { kind: "height", height: message.height }
+        : null;
     case "project":
       return "environmentId" in message &&
         typeof message.environmentId === "string" &&

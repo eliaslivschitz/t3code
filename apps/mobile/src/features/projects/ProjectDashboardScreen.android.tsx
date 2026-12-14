@@ -4,6 +4,8 @@ import { presentedProjectDashboard } from "@t3tools/client-runtime/state/project
 import projectDashboardHtml from "@t3tools/mobile-project-dashboard";
 import { projectCountLabels, projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import type { ProjectDirectorySort } from "@t3tools/project-dashboard-dom";
+import { projectOverview } from "@t3tools/project-dashboard-dom/overview";
+import Storage from "expo-sqlite/kv-store";
 import { useGT, useLocale, useMessages } from "gt-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Platform, useWindowDimensions, View } from "react-native";
@@ -28,6 +30,7 @@ import { useWorkspaceState } from "../../state/workspace";
 import { useCompactWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
 import { useDeviceType } from "../../native/native-layout-metrics";
 import { ProjectSettingsSheet } from "./ProjectOpenWaMcpSection";
+import { ProjectTopicThreadList } from "./ProjectTopicThreadList";
 import { UsageLimitsStrip } from "../usage/UsageLimitsStrip";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
@@ -65,6 +68,18 @@ const projectDirectoryIcons = Atom.make((get) => {
 
 const source = { html: projectDashboardHtml, baseUrl: projectPageOrigin + "/" };
 
+const USAGE_KEY = "t3code:project-dashboard-usage";
+
+/** Tokens and cost stay hidden until the reader asks for them; the choice is kept on this device. */
+function useShowUsage() {
+  const [showUsage, setShowUsage] = useState(() => Storage.getItemSync(USAGE_KEY) === "1");
+  const toggle = () => {
+    Storage.setItemSync(USAGE_KEY, showUsage ? "0" : "1");
+    setShowUsage(!showUsage);
+  };
+  return [showUsage, toggle] as const;
+}
+
 function ProjectWebView({
   page,
   title,
@@ -92,10 +107,13 @@ function ProjectPageBody({
   page,
   title,
   onAction,
+  fitContent = false,
 }: {
   page: ProjectPage;
   title: string;
   onAction: (action: ProjectPageAction) => void;
+  /** Sized to its content, without its own scrolling, so a native list can follow it. */
+  fitContent?: boolean;
 }) {
   const locale = useLocale();
   const { themeId, themeAppearance, themeVariables, systemColorsActive, appearance } =
@@ -106,6 +124,7 @@ function ProjectPageBody({
   const { fontScale } = useWindowDimensions();
   const ref = useRef<WebView<object>>(null);
   const [generation, setGeneration] = useState(0);
+  const [contentHeight, setContentHeight] = useState(1);
   const documentReady = useRef(false);
   const sentData = useRef<string | undefined>(undefined);
   // Every hook but the callback below runs above this line, so the compiler can cache the
@@ -124,7 +143,7 @@ function ProjectPageBody({
     locale,
     theme,
     fontSize: appearance.baseFontSize,
-    bottomInset: insets.bottom + (deviceType === "pad" || compactTabs ? 80 : 0),
+    bottomInset: fitContent ? 0 : insets.bottom + (deviceType === "pad" || compactTabs ? 80 : 0),
   } satisfies ProjectPageState);
   // The dashboard is most of each update, so it crosses the bridge only when its content changed.
   const update = useCallback(() => {
@@ -143,7 +162,11 @@ function ProjectPageBody({
       source={source}
       accessibilityLabel={title}
       textZoom={Math.round(fontScale * 100)}
-      style={{ flex: 1, backgroundColor: theme.variables["--background"] }}
+      style={[
+        fitContent ? { height: contentHeight } : { flex: 1 },
+        { backgroundColor: theme.variables["--background"] },
+      ]}
+      scrollEnabled={!fitContent}
       originWhitelist={["*"]}
       allowFileAccess={false}
       mixedContentMode="never"
@@ -160,7 +183,9 @@ function ProjectPageBody({
       onMessage={(event) => {
         if (!isProjectPageUrl(event.nativeEvent.url)) return;
         const action = parseProjectPageAction(event.nativeEvent.data);
-        if (action?.kind === "ready") {
+        if (action?.kind === "height") {
+          setContentHeight(Math.max(1, action.height));
+        } else if (action?.kind === "ready") {
           documentReady.current = true;
           sentData.current = undefined;
           update();
@@ -377,6 +402,10 @@ export function Dashboard({
   const locale = useLocale();
   const navigation = useNavigation();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [showUsage, toggleUsage] = useShowUsage();
+  const insets = useSafeAreaInsets();
+  const deviceType = useDeviceType();
+  const compactTabs = useCompactWorkspaceTabs();
   const project = useProjects().find(
     (p) => p.id === projectId && p.environmentId === environmentId,
   );
@@ -410,6 +439,16 @@ export function Dashboard({
     () => presentedProjectDashboard(shells, environmentId, projectId, dashboard.data ?? null),
     [shells, environmentId, projectId, dashboard.data],
   );
+  const overview = useMemo(
+    () =>
+      projectOverview({
+        threads: presented.data.threads,
+        marks: presented.marks,
+        locale,
+        partial: presented.detailPending,
+      }),
+    [presented, locale],
+  );
   // Every hook runs above this line: React Compiler caches a derivation only when no hook
   // call separates it from its later uses (docs/internals/10_web-ui.md).
   const labels = projectDashboardLabels(m);
@@ -430,6 +469,8 @@ export function Dashboard({
       status: dashboard.error ? null : status,
       error: dashboard.error,
       refreshDisabled: !connected || dashboard.isPending,
+      showUsage,
+      hideThreads: true,
     },
   };
   const onAction = (action: ProjectPageAction) => {
@@ -439,6 +480,9 @@ export function Dashboard({
         break;
       case "settings":
         setSettingsOpen(true);
+        break;
+      case "usage":
+        toggleUsage();
         break;
       case "thread": {
         const thread = presented.data.threads.find(
@@ -452,12 +496,24 @@ export function Dashboard({
       }
     }
   };
+  const list = (
+    <ProjectTopicThreadList
+      environmentId={environmentId}
+      groups={overview.groups}
+      shells={shells}
+      showUsage={showUsage}
+      locale={locale}
+      labels={labels}
+      paddingBottom={insets.bottom + (deviceType === "pad" || compactTabs ? 80 : 0)}
+      header={<ProjectPageBody page={page} title={title} onAction={onAction} fitContent />}
+    />
+  );
   const pageView = embedded ? (
-    <View className="min-h-0 flex-1">
-      <ProjectPageBody page={page} title={title} onAction={onAction} />
-    </View>
+    <View className="min-h-0 flex-1">{list}</View>
   ) : (
-    <ProjectWebView title={title} page={page} onAction={onAction} />
+    <SettingsScreen title={title}>
+      <View className="flex-1">{list}</View>
+    </SettingsScreen>
   );
   return (
     <>

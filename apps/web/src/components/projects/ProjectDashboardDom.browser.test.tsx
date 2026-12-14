@@ -64,6 +64,8 @@ function dashboard(threads: ProjectDashboard["threads"], extras: Partial<Props> 
       labels={projectDashboardLabels(mFallback)}
       refreshDisabled={false}
       onRefresh={vi.fn()}
+      showUsage
+      onToggleUsage={vi.fn()}
       renderLink={(target, children, className) => (
         <a className={className} href={"#" + target.threadId}>
           {children}

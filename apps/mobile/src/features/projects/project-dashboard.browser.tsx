@@ -39,7 +39,16 @@ const link: DomLink = (target, children, className) => (
     {children}
   </button>
 );
-const root = createRoot(document.getElementById("root")!);
+const container = document.getElementById("root")!;
+const root = createRoot(container);
+// A dashboard whose topics the app lists natively sits above that list at its content height.
+let reportedHeight = 0;
+new ResizeObserver(() => {
+  const height = Math.ceil(container.getBoundingClientRect().height);
+  if (height === reportedHeight) return;
+  reportedHeight = height;
+  send({ kind: "height", height });
+}).observe(container);
 let snapshot: ProjectDashboard | null = null;
 window.updateProjectPage = ({ page, theme, fontSize, locale, bottomInset }, data) => {
   if (data !== undefined) snapshot = data;
@@ -88,6 +97,7 @@ window.updateProjectPage = ({ page, theme, fontSize, locale, bottomInset }, data
       data={snapshot}
       renderLink={link}
       onOpenSettings={() => send({ kind: "settings" })}
+      onToggleUsage={() => send({ kind: "usage" })}
       onRefresh={() => send({ kind: "refresh" })}
     />,
   );

@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     ".": "./src/ProjectDashboardDom.tsx",
+    "./overview": "./src/overview.ts",
     "./style.css": "./src/style.css"
   },
   "scripts": {

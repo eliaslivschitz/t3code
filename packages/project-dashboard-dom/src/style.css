@@ -201,6 +201,9 @@
   height: 2rem;
   place-items: center;
 }
+.t3-projects .pd-refresh[aria-pressed="true"] {
+  color: var(--primary, LinkText);
+}
 .t3-projects .pd-refresh:disabled {
   opacity: 0.5;
   cursor: default;
@@ -1036,14 +1039,14 @@
 }
 .t3-projects .pd-group-threads {
   padding: 0 0 0.25rem;
-  padding-inline-start: 38px;
   list-style: none;
 }
 .pd-thread-row {
-  display: block;
+  display: grid;
+  gap: 0.15rem;
   box-sizing: border-box;
   width: 100%;
-  padding: 0.5rem 0;
+  padding: 0.55rem 0;
   border: 0;
   border-bottom: 1px solid var(--pd-border);
   background: transparent;
@@ -1063,10 +1066,34 @@
 :is(a, button).pd-thread-row:active {
   background: var(--pd-hover);
 }
-.pd-row-when {
+.pd-row-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pd-row-when,
+.pd-row-done {
   flex: none;
   color: var(--pd-muted);
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
+}
+.pd-row-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  color: var(--success, var(--chart-2, #3e877e));
+  font-weight: 600;
+}
+.pd-row-done svg {
+  width: 0.875rem;
+  height: 0.875rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.pd-row-meta {
+  text-align: end;
 }
 .pd-automation-row {
   display: block;

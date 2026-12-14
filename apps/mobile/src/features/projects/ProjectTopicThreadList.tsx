@@ -1,0 +1,365 @@
+import { useAtomValue } from "@effect/atom-react";
+import { AnimatedLegendList } from "@legendapp/list/reanimated";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { partitionThreadList } from "@t3tools/client-runtime/state/thread-list";
+import type { EnvironmentId } from "@t3tools/contracts";
+import {
+  compactNumber,
+  usd,
+  type OverviewGroup,
+  type OverviewThread,
+} from "@t3tools/project-dashboard-dom/overview";
+import type { ProjectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
+import { useRef, useState, type ReactElement } from "react";
+import { Pressable, View } from "react-native";
+import { GestureDetector, useNativeGesture } from "react-native-gesture-handler";
+import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
+
+import { AppText as Text } from "../../components/ui/AppText";
+import { cn } from "../../lib/cn";
+import { uuidv4 } from "../../lib/uuid";
+import { threadListEnvironmentsAtom } from "../../state/presentation";
+import { DEFAULT_THREAD_ROW_PERMISSIONS } from "../../state/thread-row-permissions";
+import { threadRowPermissionsAtom } from "../../state/thread-row-permissions-atom";
+import { useQueuedThreadKeys } from "../../state/use-thread-outbox";
+import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "../home/thread-swipe-actions";
+import { useThreadListActions } from "../home/useThreadListActions";
+import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import { ThreadListV2Row } from "../threads/thread-list-v2-items";
+import { useThreadRowProviderInstanceResolver } from "../threads/thread-provider-instance";
+import { useThreadRowLayout } from "../threads/thread-row-layout";
+import {
+  buildThreadListV2ListItems,
+  resolveThreadListV2WokeAt,
+  threadListV2ListItemsAreEqual,
+  threadListV2RecycleType,
+  type ThreadListV2Item,
+  type ThreadListV2ThreadListItem,
+} from "../threads/threadListV2";
+import { useOpenThreadPullRequests } from "../threads/use-open-thread-pull-requests";
+import { useThreadListNow } from "../threads/use-thread-list-now";
+import { useThreadListV2SnoozePresets } from "../threads/useThreadListV2";
+
+/** The topic marks follow the dashboard's five chart tones. */
+const TOPIC_TONES = [
+  "bg-adaptive-blue-500",
+  "bg-adaptive-emerald-500",
+  "bg-adaptive-indigo-600",
+  "bg-adaptive-amber-500",
+  "bg-adaptive-rose-600",
+];
+
+type TopicListItem =
+  | { readonly type: "topic"; readonly key: string; readonly group: OverviewGroup }
+  | ThreadListV2ThreadListItem
+  | { readonly type: "record"; readonly key: string; readonly thread: OverviewThread };
+
+function TopicHeader(props: {
+  readonly group: OverviewGroup;
+  readonly open: boolean;
+  readonly showUsage: boolean;
+  readonly locale: string;
+  readonly labels: ProjectDashboardLabels;
+  readonly onToggle: () => void;
+}) {
+  const { group, locale, labels } = props;
+  const name = group.topic ?? labels.other;
+  const caption = [
+    group.open > 0 && `${group.open.toLocaleString(locale)} ${labels.openWord}`,
+    group.done > 0 && `${group.done.toLocaleString(locale)} ${labels.settledWord}`,
+    group.partial && labels.moreNotLoaded,
+    props.showUsage && group.tokens > 0 && compactNumber(group.tokens, locale),
+    props.showUsage &&
+      group.estimatedUsd !== null &&
+      `${usd(group.estimatedUsd, locale)} ${labels.estimatedWord}`,
+  ].filter(Boolean);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ expanded: props.open }}
+      onPress={props.onToggle}
+      className="flex-row items-start gap-3 border-b border-border-subtle px-3 py-3 active:opacity-70"
+    >
+      <View
+        className={cn("size-7 rounded-lg opacity-25", TOPIC_TONES[group.tone % TOPIC_TONES.length])}
+      />
+      <View className="min-w-0 flex-1 gap-1.5">
+        <View className="flex-row items-baseline gap-3">
+          <Text
+            className="min-w-0 flex-1 text-base font-t3-bold text-foreground"
+            style={{ writingDirection: "auto" }}
+          >
+            {name}
+          </Text>
+          <Text className="text-xs tabular-nums text-foreground-muted">
+            {group.total.toLocaleString(locale)}
+          </Text>
+        </View>
+        <View className="h-2 flex-row gap-0.5 overflow-hidden rounded-full">
+          {group.done > 0 ? (
+            <View
+              className="rounded-full bg-adaptive-emerald-500"
+              style={{ flexGrow: group.done }}
+            />
+          ) : null}
+          {group.open > 0 ? (
+            <View
+              className="rounded-full bg-adaptive-indigo-600"
+              style={{ flexGrow: group.open }}
+            />
+          ) : null}
+        </View>
+        <Text className="text-xs text-foreground-muted">{caption.join(" · ")}</Text>
+      </View>
+    </Pressable>
+  );
+}
+
+/**
+ * A project's topics with their threads drawn by the thread list's own row, so a thread looks and
+ * acts the same here as in the list beside it. Threads with no local shell (BB records, older
+ * settled threads) keep a plain row.
+ */
+export function ProjectTopicThreadList(props: {
+  readonly environmentId: EnvironmentId;
+  readonly groups: ReadonlyArray<OverviewGroup>;
+  readonly shells: ReadonlyArray<EnvironmentThreadShell>;
+  readonly showUsage: boolean;
+  readonly locale: string;
+  readonly labels: ProjectDashboardLabels;
+  readonly header: ReactElement;
+  readonly paddingBottom: number;
+}) {
+  const { environmentId, groups, labels, locale, showUsage } = props;
+  const [openKeys, setOpenKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const rowLayout = useThreadRowLayout();
+  const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
+  const rowPermissionsByEnvironmentId = useAtomValue(threadRowPermissionsAtom);
+  const queuedThreadKeys = useQueuedThreadKeys();
+  const actions = useThreadListActions();
+  const selectDetail = useSelectWorkspaceDetail();
+  const openThreadPullRequests = useOpenThreadPullRequests();
+  const scrollGesture = useNativeGesture();
+  const openSwipeableRef = useRef<SwipeableMethods | null>(null);
+  const projectShells = props.shells.filter((shell) => shell.environmentId === environmentId);
+  const now = useThreadListNow(projectShells);
+  const { presetsByEnvironment: resolvedSnoozePresets } = useThreadListV2SnoozePresets(
+    listEnvironments.snoozePresetsByEnvironmentId,
+    now,
+  );
+  const resolveProviderInstance = useThreadRowProviderInstanceResolver(
+    listEnvironments.providersByEnvironmentId,
+  );
+  const { swipeEnabled, scrollGateHandlers } = useSwipeableScrollGate({
+    onScrollBeginDrag: () => openSwipeableRef.current?.close(),
+  });
+
+  const partition = partitionThreadList({
+    threads: projectShells,
+    now,
+    snoozeEnvironmentIds: listEnvironments.snoozeEnvironmentIds,
+    settlementEnvironmentIds: listEnvironments.settlementEnvironmentIds,
+    queuedThreadKeys,
+  });
+  const snoozed = new Set(partition.snoozedThreads);
+  const settled = new Set(partition.settledThreads);
+  const shellById = new Map(projectShells.map((shell) => [shell.id as string, shell]));
+  const items: TopicListItem[] = [];
+  for (const group of groups) {
+    items.push({ type: "topic", key: `topic:${group.key}`, group });
+    if (!openKeys.has(group.key)) continue;
+    const rowItems: ThreadListV2Item[] = [];
+    for (const thread of group.rows) {
+      const shell = shellById.get(thread.threadId);
+      if (!shell) continue;
+      const slim = snoozed.has(shell) || settled.has(shell);
+      rowItems.push({
+        thread: shell,
+        variant: slim ? "slim" : "card",
+        snoozed: snoozed.has(shell),
+        pinned: !slim && shell.pinnedAt != null,
+        wokeAt: slim ? null : resolveThreadListV2WokeAt(shell, { now }),
+        isLast: false,
+      });
+    }
+    const built = new Map(
+      buildThreadListV2ListItems({
+        items: rowItems,
+        pendingTasks: [],
+        snoozeLabelNow: now,
+        snoozeEnvironmentIds: listEnvironments.snoozeEnvironmentIds,
+        queuedThreadKeys,
+      }).flatMap((item) =>
+        item.type === "v2-thread" ? [[item.item.thread.id as string, item]] : [],
+      ),
+    );
+    for (const thread of group.rows) {
+      const item = built.get(thread.threadId);
+      items.push(
+        item
+          ? { ...item, key: `${group.key}:${item.key}`, showTrailingDivider: true }
+          : { type: "record", key: `${group.key}:record:${thread.threadId}`, thread },
+      );
+    }
+  }
+
+  const selectThread = (thread: EnvironmentThreadShell) => {
+    openSwipeableRef.current?.close();
+    selectDetail({
+      name: "Thread",
+      params: { environmentId: String(thread.environmentId), threadId: String(thread.id) },
+    });
+  };
+  const renderItem = ({ item }: { readonly item: TopicListItem }) => {
+    if (item.type === "topic") {
+      const { key } = item.group;
+      return (
+        <TopicHeader
+          group={item.group}
+          open={openKeys.has(key)}
+          showUsage={showUsage}
+          locale={locale}
+          labels={labels}
+          onToggle={() => {
+            const next = new Set(openKeys);
+            if (!next.delete(key)) next.add(key);
+            setOpenKeys(next);
+          }}
+        />
+      );
+    }
+    if (item.type === "record") {
+      const { thread } = item;
+      const openable = thread.source !== "bb";
+      return (
+        <Pressable
+          disabled={!openable}
+          onPress={() =>
+            selectDetail({
+              name: "Thread",
+              params: { environmentId: String(environmentId), threadId: thread.threadId },
+            })
+          }
+          className="border-b border-border-subtle px-5 py-3 active:opacity-70"
+        >
+          <Text className="text-sm text-foreground-muted" style={{ writingDirection: "auto" }}>
+            {thread.title}
+          </Text>
+        </Pressable>
+      );
+    }
+    const thread = item.item.thread;
+    const permissions =
+      rowPermissionsByEnvironmentId.get(thread.environmentId) ?? DEFAULT_THREAD_ROW_PERMISSIONS;
+    return (
+      <ThreadListV2Row
+        rowLayout={rowLayout}
+        thread={thread}
+        variant={item.item.variant}
+        outline={item.item.outline}
+        hasQueuedMessages={item.hasQueuedMessages}
+        snoozed={item.item.snoozed}
+        pinned={item.item.pinned}
+        wokeAt={item.item.wokeAt}
+        snoozePresetMinute={item.snoozePresetMinute}
+        resolvedSnoozePresets={
+          item.snoozePresetMinute === undefined
+            ? undefined
+            : resolvedSnoozePresets.get(thread.environmentId)
+        }
+        snoozeWakeLabelText={item.snoozeWakeLabelText}
+        timeLabel={item.timeLabel}
+        showTrailingDivider={item.showTrailingDivider}
+        project={null}
+        projectIconFallbacks={undefined}
+        hideProjectIcon
+        providerInstance={resolveProviderInstance(thread)}
+        providers={listEnvironments.providersByEnvironmentId.get(thread.environmentId)}
+        environmentLabel={null}
+        environmentMachine={listEnvironments.machineByEnvironmentId.get(thread.environmentId)}
+        pane="screen"
+        onSelectThread={selectThread}
+        onOpenThreadPullRequests={openThreadPullRequests}
+        onNewThreadOnBranch={(shell) =>
+          selectDetail({
+            name: "Thread",
+            params: {
+              draft: {
+                requestId: uuidv4(),
+                environmentId: String(shell.environmentId),
+                projectId: String(shell.projectId),
+                branch: shell.branch,
+                worktreePath: shell.worktreePath,
+              },
+            },
+          })
+        }
+        onDeleteThread={actions.confirmDeleteThread}
+        onArchiveThread={actions.archiveThread}
+        onRenameThread={actions.renameThread}
+        onRegenerateThreadTitle={actions.regenerateThreadTitle}
+        titleRegenerationSupported={listEnvironments.titleRegenerationEnvironmentIds.has(
+          thread.environmentId,
+        )}
+        canOperateThread={permissions.canOperateThread}
+        triageOnly={permissions.triageOnly}
+        canShareWithGuest={permissions.canShareWithGuest}
+        canMoveThreads={permissions.canMoveThreads}
+        settlementSupported={listEnvironments.settlementEnvironmentIds.has(thread.environmentId)}
+        onSettleThread={actions.settleThread}
+        snoozeSupported={listEnvironments.snoozeEnvironmentIds.has(thread.environmentId)}
+        snoozePresets={listEnvironments.snoozePresetsByEnvironmentId.get(thread.environmentId)}
+        pinningSupported={listEnvironments.pinningEnvironmentIds.has(thread.environmentId)}
+        autoSettleOptOutSupported={listEnvironments.autoSettleOptOutEnvironmentIds.has(
+          thread.environmentId,
+        )}
+        onSnoozeThread={actions.snoozeThread}
+        onUnsnoozeThread={actions.unsnoozeThread}
+        onUnsettleThread={actions.unsettleThread}
+        onPinThread={actions.pinThread}
+        onUnpinThread={actions.unpinThread}
+        onSetThreadAutoSettle={actions.setThreadAutoSettle}
+        onSwipeableWillOpen={(methods) => {
+          if (openSwipeableRef.current !== methods) {
+            openSwipeableRef.current?.close();
+            openSwipeableRef.current = methods;
+          }
+        }}
+        onSwipeableClose={(methods) => {
+          if (openSwipeableRef.current === methods) openSwipeableRef.current = null;
+        }}
+        simultaneousSwipeGesture={scrollGesture}
+      />
+    );
+  };
+
+  return (
+    <SwipeableScrollGateProvider enabled={swipeEnabled}>
+      <GestureDetector gesture={scrollGesture}>
+        {/* oxlint-disable-next-line t3code/require-registered-list-scroll -- The Android project page has no native header to register with. */}
+        <AnimatedLegendList
+          data={items}
+          drawDistance={500}
+          estimatedItemSize={64}
+          extraData={{ openKeys, showUsage, rowLayout, rowPermissionsByEnvironmentId }}
+          getItemType={(item) =>
+            item.type === "v2-thread" ? threadListV2RecycleType(item.item.variant) : item.type
+          }
+          itemsAreEqual={(previous, item) =>
+            previous.type === "v2-thread" &&
+            item.type === "v2-thread" &&
+            threadListV2ListItemsAreEqual(previous, item)
+          }
+          keyExtractor={(item) => item.key}
+          renderItem={renderItem}
+          ListHeaderComponent={props.header}
+          contentContainerStyle={{ paddingBottom: props.paddingBottom }}
+          {...scrollGateHandlers}
+          recycleItems
+          scrollEventThrottle={16}
+          style={{ flex: 1 }}
+        />
+      </GestureDetector>
+    </SwipeableScrollGateProvider>
+  );
+}

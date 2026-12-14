@@ -311,6 +311,7 @@ const GroupThreads = memo(function GroupThreads({
   marks,
   locale,
   labels,
+  showUsage,
   renderLink,
 }: {
   readonly id: string;
@@ -318,43 +319,61 @@ const GroupThreads = memo(function GroupThreads({
   readonly marks: Readonly<Record<string, ProjectThreadMark>> | undefined;
   readonly locale: string;
   readonly labels: ProjectDashboardLabels;
+  readonly showUsage: boolean;
   readonly renderLink: ThreadLink;
 }) {
   const now = useCoarseNow();
   const relative = useMemo(
-    () => new Intl.RelativeTimeFormat(locale, { numeric: "auto" }),
+    () => new Intl.RelativeTimeFormat(locale, { numeric: "auto", style: "narrow" }),
     [locale],
   );
   return (
     <ul className="pd-group-threads" id={id}>
       {threads.map((thread) => {
         const mark = marks?.[thread.threadId];
-        const word =
-          stateWord(mark, labels) ??
-          (thread.archivedAt ? labels.archived : laneWord(projectThreadLane(thread, mark), labels));
+        const done = projectThreadLane(thread, mark) === "done";
+        const state = stateWord(mark, labels);
         const when = formatRelativeActivity(thread.updatedAt, now, relative);
         const { totalTokens, estimatedCostUsd } = thread.usage;
+        const parts: ReadonlyArray<readonly [string, ReactNode]> = [
+          ["state", !done && state],
+          ["tokens", showUsage && totalTokens > 0 && <b>{compactNumber(totalTokens, locale)}</b>],
+          [
+            "cost",
+            showUsage && estimatedCostUsd !== null && <b>{usd(estimatedCostUsd, locale)}</b>,
+          ],
+        ];
+        const meta = parts.filter(([, part]) => part);
         const content = (
           <>
             <span className="pd-row-line">
-              <strong>
-                <span dir="auto">{thread.title}</span>
-              </strong>{" "}
-              <span className="pd-row-when">
-                {word}
-                {when && (
-                  <>
-                    {" · "}
-                    <time dateTime={thread.updatedAt}>{when}</time>
-                  </>
-                )}
-              </span>
+              <span className="pd-row-title" dir="auto">
+                {thread.title}
+              </span>{" "}
+              {done ? (
+                <span className="pd-row-done">
+                  <svg viewBox="0 0 16 16" aria-hidden>
+                    <circle cx="8" cy="8" r="6.5" />
+                    <path d="m5.3 8.2 1.8 1.8 3.6-3.8" />
+                  </svg>
+                  {state ?? (thread.archivedAt ? labels.archived : laneWord("done", labels))}
+                </span>
+              ) : (
+                when && (
+                  <time className="pd-row-when" dateTime={thread.updatedAt}>
+                    {when}
+                  </time>
+                )
+              )}
             </span>{" "}
-            {(totalTokens > 0 || estimatedCostUsd !== null) && (
-              <span className="pd-group-cap">
-                {totalTokens > 0 && <b>{compactNumber(totalTokens, locale)}</b>}
-                {totalTokens > 0 && estimatedCostUsd !== null && " · "}
-                {estimatedCostUsd !== null && <b>{usd(estimatedCostUsd, locale)}</b>}
+            {meta.length > 0 && (
+              <span className="pd-group-cap pd-row-meta">
+                {meta.map(([key, part], index) => (
+                  <Fragment key={key}>
+                    {index > 0 && " · "}
+                    {part}
+                  </Fragment>
+                ))}
               </span>
             )}
           </>
@@ -380,6 +399,7 @@ function TopicGroup({
   marks,
   locale,
   labels,
+  showUsage,
   renderLink,
 }: {
   readonly group: OverviewGroup;
@@ -388,6 +408,7 @@ function TopicGroup({
   readonly marks: Readonly<Record<string, ProjectThreadMark>> | undefined;
   readonly locale: string;
   readonly labels: ProjectDashboardLabels;
+  readonly showUsage: boolean;
   readonly renderLink: ThreadLink;
 }) {
   const listId = useId();
@@ -400,10 +421,10 @@ function TopicGroup({
     ["open", group.open > 0 && count(group.open, labels.openWord)],
     ["settled", group.done > 0 && count(group.done, labels.settledWord)],
     ["unloaded", group.partial && labels.moreNotLoaded],
-    ["tokens", group.tokens > 0 && <b>{compactNumber(group.tokens, locale)}</b>],
+    ["tokens", showUsage && group.tokens > 0 && <b>{compactNumber(group.tokens, locale)}</b>],
     [
       "cost",
-      group.estimatedUsd !== null && (
+      showUsage && group.estimatedUsd !== null && (
         <>
           <b>{usd(group.estimatedUsd, locale)}</b> {labels.estimatedWord}
         </>
@@ -451,6 +472,7 @@ function TopicGroup({
           marks={marks}
           locale={locale}
           labels={labels}
+          showUsage={showUsage}
           renderLink={renderLink}
         />
       )}
@@ -475,6 +497,10 @@ export interface ProjectDashboardDomProps {
   readonly renderLink: ThreadLink;
   readonly icon?: ReactNode;
   readonly onOpenAutomationHome?: (() => void) | undefined;
+  readonly showUsage: boolean;
+  readonly onToggleUsage: () => void;
+  /** The host lists the topics and their threads itself, under this page. */
+  readonly hideThreads?: boolean;
 }
 
 export function ProjectDashboardDom({
@@ -493,6 +519,9 @@ export function ProjectDashboardDom({
   renderLink,
   icon,
   onOpenAutomationHome,
+  showUsage,
+  onToggleUsage,
+  hideThreads = false,
 }: ProjectDashboardDomProps) {
   const [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(() => new Set());
   const threads = data?.threads;
@@ -513,7 +542,7 @@ export function ProjectDashboardDom({
         <div className="pd-title">
           <small dir="auto">{environmentLabel}</small>
           <h1 dir="auto">{title}</h1>
-          {overview && overview.tokens > 0 && (
+          {showUsage && overview && overview.tokens > 0 && (
             <p className="pd-totals">
               <b>{compactNumber(overview.tokens, locale)}</b> {labels.tokensWord}
               {overview.estimatedUsd !== null && (
@@ -528,6 +557,28 @@ export function ProjectDashboardDom({
           )}
         </div>
         <div className="pd-heading-actions">
+          <button
+            className="pd-refresh"
+            type="button"
+            aria-label={labels.showUsage}
+            aria-pressed={showUsage}
+            onClick={onToggleUsage}
+          >
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden
+            >
+              <ellipse cx="12" cy="6" rx="7" ry="3" />
+              <path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6" />
+            </svg>
+          </button>
           {onOpenSettings && (
             <button
               className="pd-refresh"
@@ -597,7 +648,7 @@ export function ProjectDashboardDom({
             </div>
             {data.days && <MessagesPerDay days={data.days} locale={locale} labels={labels} />}
           </div>
-          {data.threads.length === 0 ? (
+          {hideThreads ? null : data.threads.length === 0 ? (
             <p className="pd-empty">{labels.noThreads}</p>
           ) : (
             <>
@@ -627,6 +678,7 @@ export function ProjectDashboardDom({
                     marks={marks}
                     locale={locale}
                     labels={labels}
+                    showUsage={showUsage}
                     renderLink={renderLink}
                   />
                 ))}

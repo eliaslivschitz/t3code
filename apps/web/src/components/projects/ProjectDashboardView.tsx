@@ -6,6 +6,8 @@ import { ProjectDashboardDom } from "@t3tools/project-dashboard-dom";
 import { projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import { useGT, useLocale, useMessages } from "gt-react";
 import { useState } from "react";
+import * as Schema from "effect/Schema";
+import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useEnvironment } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentSessionState } from "../../state/session";
@@ -24,6 +26,11 @@ export function ProjectDashboardView({
 }) {
   const gt = useGT();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [showUsage, setShowUsage] = useLocalStorage(
+    "t3code:project-dashboard-usage",
+    false,
+    Schema.Boolean,
+  );
   const shells = useQuietThreadShells();
   const resolve = useMessages();
   const locale = useLocale();
@@ -69,6 +76,8 @@ export function ProjectDashboardView({
         onRefresh={result.refresh}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenAutomationHome={openAutomationHome}
+        showUsage={showUsage}
+        onToggleUsage={() => setShowUsage(!showUsage)}
         icon={<ProjectFavicon project={project} className="mt-1 size-8" />}
         renderLink={(target, children, className) => (
           <Link
