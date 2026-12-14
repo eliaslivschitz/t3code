@@ -31,7 +31,6 @@ import { useCompactWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceT
 import { useDeviceType } from "../../native/native-layout-metrics";
 import { ProjectSettingsSheet } from "./ProjectOpenWaMcpSection";
 import { ProjectTopicThreadList } from "./ProjectTopicThreadList";
-import { UsageLimitsStrip } from "../usage/UsageLimitsStrip";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import {
@@ -42,8 +41,6 @@ import {
   type ProjectPageAction,
   type ProjectPageState,
 } from "./project-page-bridge";
-
-const noFavicon = Atom.make<string | null>(null);
 
 const projectDirectoryIcons = Atom.make((get) => {
   const icons = new Map<string, { iconDataUrl: string | null; iconText: string | null }>();
@@ -359,7 +356,6 @@ export function ProjectDirectoryScreen() {
     <ProjectWebView
       page={page}
       title={gt`Projects`}
-      header={<UsageLimitsStrip />}
       toolbar={projects.length ? { menus, search } : undefined}
       onAction={projectActionHandler(projects, (project) =>
         navigation.dispatch(
@@ -402,6 +398,7 @@ export function Dashboard({
   const locale = useLocale();
   const navigation = useNavigation();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [pulled, setPulled] = useState(false);
   const [showUsage, toggleUsage] = useShowUsage();
   const insets = useSafeAreaInsets();
   const deviceType = useDeviceType();
@@ -424,17 +421,9 @@ export function Dashboard({
         )
       : null,
   );
+  // A pull's spinner holds until its refetch settles, over data or a failed first read alike.
+  if (pulled && !dashboard.isPending) setPulled(false);
   const title = titleOverride ?? project?.title ?? gt`Project dashboard`;
-  const glyph = resolveProjectIconGlyph(project?.projectIcon, title);
-  const iconUrl = useAtomValue(
-    project && !glyph
-      ? projectFaviconUrlAtom({
-          environmentId,
-          cwd: project.workspaceRoot,
-          faviconPath: project.faviconPath,
-        })
-      : noFavicon,
-  );
   const presented = useMemo(
     () => presentedProjectDashboard(shells, environmentId, projectId, dashboard.data ?? null),
     [shells, environmentId, projectId, dashboard.data],
@@ -455,10 +444,7 @@ export function Dashboard({
   const status = connected ? null : gt`Disconnected`;
   const page: ProjectPage = {
     kind: "dashboard",
-    iconDataUrl: iconUrl?.startsWith("data:image/") ? iconUrl : null,
-    iconText: glyph?.kind === "emoji" ? glyph.emoji : (glyph?.text ?? null),
     content: {
-      title,
       environmentLabel,
       labels,
       data: presented.data,
@@ -468,21 +454,14 @@ export function Dashboard({
       locale,
       status: dashboard.error ? null : status,
       error: dashboard.error,
-      refreshDisabled: !connected || dashboard.isPending,
       showUsage,
       hideThreads: true,
     },
   };
   const onAction = (action: ProjectPageAction) => {
     switch (action.kind) {
-      case "refresh":
-        if (connected) dashboard.refresh();
-        break;
       case "settings":
         setSettingsOpen(true);
-        break;
-      case "usage":
-        toggleUsage();
         break;
       case "thread": {
         const thread = presented.data.threads.find(
@@ -505,6 +484,16 @@ export function Dashboard({
       locale={locale}
       labels={labels}
       paddingBottom={insets.bottom + (deviceType === "pad" || compactTabs ? 80 : 0)}
+      refreshing={pulled}
+      // Offline a pull could not refetch, so the list offers none.
+      onRefresh={
+        connected
+          ? () => {
+              setPulled(true);
+              dashboard.refresh();
+            }
+          : undefined
+      }
       header={<ProjectPageBody page={page} title={title} onAction={onAction} fitContent />}
     />
   );
@@ -523,6 +512,7 @@ export function Dashboard({
         projectId={projectId}
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
+        usage={{ enabled: showUsage, onToggle: toggleUsage }}
       />
     </>
   );

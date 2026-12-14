@@ -185,6 +185,22 @@ it("shows health as unchecked text and keeps the settings button", async () => {
   expect(onOpenSettings).toHaveBeenCalledOnce();
 });
 
+it("opens a quiet page with one machine line and no heading, health tile or header buttons", async () => {
+  const onOpenSettings = vi.fn();
+  await using screen = await render(
+    dashboard([], {
+      quiet: true,
+      status: "Disconnected",
+      onOpenSettings,
+    }),
+  );
+  expect(document.querySelector("h1, .pd-heading, .pd-health, .pd-refresh")).toBeNull();
+  await expect.element(screen.getByText("Local")).toBeVisible();
+  await expect.element(screen.getByText("Disconnected")).toBeVisible();
+  await screen.getByRole("button", { name: "Project settings" }).click();
+  expect(onOpenSettings).toHaveBeenCalledOnce();
+});
+
 it("shows an empty project without a legend or automations", async () => {
   await using screen = await render(dashboard([]));
   await expect.element(screen.getByText("No threads yet.")).toBeVisible();

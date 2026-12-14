@@ -25,6 +25,7 @@ import { ScrollView, View } from "react-native";
 import { AppText, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ListSection } from "../../components/ui/ListSection";
+import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { SecretTextInput } from "../../components/ui/SecretTextInput";
 import { Sheet } from "../../components/ui/Sheet";
 import { m } from "../../i18n/messages";
@@ -43,11 +44,14 @@ function useProjectOpenWa(environmentId: EnvironmentId, projectId: ProjectId) {
   const settings = {
     projectSettingsOverrides: serverConfig?.settings.projectSettingsOverrides ?? {},
   };
+  const phase = environment?.connection.phase;
   return {
     settings,
+    loaded: serverConfig !== null,
+    waiting: phase === "connected" || phase === "connecting" || phase === "reconnecting",
     connection: readProjectOpenWaConnection(settings, projectId),
     canEdit:
-      environment?.connection.phase === "connected" &&
+      phase === "connected" &&
       serverConfig !== null &&
       canWriteSettings &&
       canManageProviders &&
@@ -69,7 +73,10 @@ function ProjectOpenWaMcpForm({
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const { settings, connection, canEdit } = useProjectOpenWa(environmentId, projectId);
+  const { settings, loaded, waiting, connection, canEdit } = useProjectOpenWa(
+    environmentId,
+    projectId,
+  );
   const update = useAtomCommand(serverEnvironment.updateSettings, {
     reportFailure: false,
     reportDefect: false,
@@ -125,72 +132,96 @@ function ProjectOpenWaMcpForm({
 
   const editable = canEdit && !pending;
 
+  // Without the server's settings, empty fields would read as "nothing saved".
+  if (!loaded) {
+    return (
+      <ListSection title={gt`OpenWA`}>
+        <AppText className="px-4 py-3 text-sm text-foreground-muted">
+          {waiting
+            ? gt`Loading this project's settings…`
+            : gt`Connect to this environment to see this project's settings.`}
+        </AppText>
+      </ListSection>
+    );
+  }
+
   return (
-    <View className="gap-3 px-4 py-3">
-      <AppTextInput
-        accessibilityLabel={gt`MCP URL`}
-        placeholder={gt`MCP URL`}
-        autoCapitalize="none"
-        autoCorrect={false}
-        keyboardType="url"
-        editable={editable}
-        value={url}
-        onChangeText={setUrlDraft}
-      />
-      {issues.url !== undefined ? (
-        <AppText accessibilityRole="alert" className="text-xs text-danger-foreground">
-          {issues.url}
-        </AppText>
-      ) : null}
-      <SecretTextInput
-        accessibilityLabel={gt`Access key`}
-        placeholder={
-          connection?.keyStored ? gt`Stored secret (leave blank to keep)` : gt`Access key`
-        }
-        value={key}
-        onChangeText={setKey}
-        onSubmitEditing={save}
-        editable={editable}
-      />
-      {issues.key !== undefined ? (
-        <AppText accessibilityRole="alert" className="text-xs text-danger-foreground">
-          {issues.key}
-        </AppText>
-      ) : null}
-      {saveError !== null ? (
-        <AppText accessibilityRole="alert" className="text-xs text-danger-foreground">
-          {saveError}
-        </AppText>
-      ) : null}
-      {canEdit ? (
-        <View className="flex-row flex-wrap justify-end gap-2">
-          {connection ? (
+    <ListSection
+      title={gt`OpenWA`}
+      footer={
+        connection === null
+          ? gt`Not set up for this project.`
+          : connection.keyStored
+            ? gt`Access key stored.`
+            : gt`No access key stored.`
+      }
+    >
+      <View className="gap-3 px-4 py-3">
+        <AppTextInput
+          accessibilityLabel={gt`MCP URL`}
+          placeholder={gt`MCP URL`}
+          autoCapitalize="none"
+          autoCorrect={false}
+          keyboardType="url"
+          editable={editable}
+          value={url}
+          onChangeText={setUrlDraft}
+        />
+        {issues.url !== undefined ? (
+          <AppText accessibilityRole="alert" className="text-xs text-danger-foreground">
+            {issues.url}
+          </AppText>
+        ) : null}
+        <SecretTextInput
+          accessibilityLabel={gt`Access key`}
+          placeholder={
+            connection?.keyStored ? gt`Stored secret (leave blank to keep)` : gt`Access key`
+          }
+          value={key}
+          onChangeText={setKey}
+          onSubmitEditing={save}
+          editable={editable}
+        />
+        {issues.key !== undefined ? (
+          <AppText accessibilityRole="alert" className="text-xs text-danger-foreground">
+            {issues.key}
+          </AppText>
+        ) : null}
+        {saveError !== null ? (
+          <AppText accessibilityRole="alert" className="text-xs text-danger-foreground">
+            {saveError}
+          </AppText>
+        ) : null}
+        {canEdit ? (
+          <View className="flex-row flex-wrap justify-end gap-2">
+            {connection ? (
+              <Button
+                label={gt`Remove`}
+                tone="danger"
+                size="compact"
+                disabled={pending}
+                onPress={() =>
+                  void persist(
+                    buildProjectMcpServerRemovePatch(
+                      settings,
+                      projectId,
+                      PROJECT_OPENWA_MCP_SERVER_NAME,
+                    ),
+                  )
+                }
+              />
+            ) : null}
             <Button
-              label={gt`Remove`}
-              tone="danger"
+              label={gt`Save`}
+              tone="primary"
               size="compact"
-              disabled={pending}
-              onPress={() =>
-                void persist(
-                  buildProjectMcpServerRemovePatch(
-                    settings,
-                    projectId,
-                    PROJECT_OPENWA_MCP_SERVER_NAME,
-                  ),
-                )
-              }
+              loading={pending}
+              onPress={() => save(key)}
             />
-          ) : null}
-          <Button
-            label={gt`Save`}
-            tone="primary"
-            size="compact"
-            loading={pending}
-            onPress={() => save(key)}
-          />
-        </View>
-      ) : null}
-    </View>
+          </View>
+        ) : null}
+      </View>
+    </ListSection>
   );
 }
 
@@ -199,11 +230,13 @@ export function ProjectSettingsSheet({
   projectId,
   open,
   onClose,
+  usage,
 }: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly open: boolean;
   readonly onClose: () => void;
+  readonly usage?: { readonly enabled: boolean; readonly onToggle: () => void };
 }) {
   const gt = useGT();
   const [pending, setPending] = useState(false);
@@ -215,14 +248,22 @@ export function ProjectSettingsSheet({
         keyboardShouldPersistTaps="handled"
         contentContainerClassName="gap-4 px-4 pt-2 pb-8"
       >
-        <ListSection title={gt`OpenWA`}>
-          <ProjectOpenWaMcpForm
-            environmentId={environmentId}
-            projectId={projectId}
-            onPendingChange={setPending}
-            onDone={onClose}
-          />
-        </ListSection>
+        {usage ? (
+          <ListSection>
+            <ListToggleRow
+              label={gt`Show tokens and cost`}
+              description={gt`Hidden by default`}
+              value={usage.enabled}
+              onValueChange={() => usage.onToggle()}
+            />
+          </ListSection>
+        ) : null}
+        <ProjectOpenWaMcpForm
+          environmentId={environmentId}
+          projectId={projectId}
+          onPendingChange={setPending}
+          onDone={onClose}
+        />
       </ScrollView>
     </Sheet>
   );

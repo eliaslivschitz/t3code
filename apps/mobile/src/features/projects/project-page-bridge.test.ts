@@ -23,7 +23,7 @@ it("only accepts recognized project actions with appropriate identifiers", () =>
     kind: "thread",
     threadId: "t",
   });
-  expect(parseProjectPageAction('{"kind":"refresh"}')).toEqual({ kind: "refresh" });
+  expect(parseProjectPageAction('{"kind":"settings"}')).toEqual({ kind: "settings" });
   for (const value of [
     "null",
     "bad",
@@ -37,6 +37,8 @@ it("only accepts recognized project actions with appropriate identifiers", () =>
 
 it("drops the actions the single-column dashboard no longer has", () => {
   for (const kind of [
+    "refresh",
+    "usage",
     "expand",
     "preview",
     "organizeTopics",

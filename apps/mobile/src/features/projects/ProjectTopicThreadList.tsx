@@ -3,6 +3,7 @@ import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { partitionThreadList } from "@t3tools/client-runtime/state/thread-list";
 import type { EnvironmentId } from "@t3tools/contracts";
+import type { SidebarRowLayout, SidebarRowToken } from "@t3tools/client-runtime/thread-row-layout";
 import {
   compactNumber,
   LANE_COLORS,
@@ -12,7 +13,7 @@ import {
   type OverviewThread,
 } from "@t3tools/project-dashboard-dom/overview";
 import type { ProjectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
-import { useRef, useState, type ReactElement } from "react";
+import { useMemo, useRef, useState, type ReactElement } from "react";
 import { Pressable, View } from "react-native";
 import { GestureDetector, useNativeGesture } from "react-native-gesture-handler";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
@@ -49,6 +50,20 @@ type TopicListItem =
   | ThreadListV2ThreadListItem
   | { readonly type: "record"; readonly key: string; readonly thread: OverviewThread };
 
+const wrapTitle = (tokens: ReadonlyArray<SidebarRowToken>) =>
+  tokens.map((token) => (token.id === "title" ? { ...token, form: "wrap" as const } : token));
+
+/** The list beside this page keeps titles to one line; here a thread shows its whole name. */
+function wrappedTitleLayout(layout: SidebarRowLayout): SidebarRowLayout {
+  return {
+    ...layout,
+    top: wrapTitle(layout.top),
+    middle: wrapTitle(layout.middle),
+    bottom: wrapTitle(layout.bottom),
+    hidden: wrapTitle(layout.hidden),
+  };
+}
+
 function TopicHeader(props: {
   readonly group: OverviewGroup;
   readonly open: boolean;
@@ -74,9 +89,10 @@ function TopicHeader(props: {
       accessibilityRole="button"
       accessibilityState={{ expanded: props.open }}
       onPress={props.onToggle}
-      className="flex-row items-start gap-2.5 border-b border-border-subtle px-5 py-2.5 active:opacity-70"
+      className="flex-row items-start gap-2 border-b border-border-subtle px-5 py-2.5 active:opacity-70"
     >
-      <View className="size-7 rounded-lg" style={{ backgroundColor: `${tone}29` }} />
+      {/* Sits in the column the thread rows draw their status icon in, so a topic is not a parent of its threads. */}
+      <View className="mt-0.5 size-[17px] rounded-md" style={{ backgroundColor: `${tone}59` }} />
       <View className="min-w-0 flex-1 gap-1">
         <View className="flex-row items-baseline gap-3">
           <Text
@@ -139,10 +155,14 @@ export function ProjectTopicThreadList(props: {
   readonly labels: ProjectDashboardLabels;
   readonly header: ReactElement;
   readonly paddingBottom: number;
+  readonly refreshing: boolean;
+  /** Unset offers no pull. */
+  readonly onRefresh: (() => void) | undefined;
 }) {
   const { environmentId, groups, labels, locale, showUsage } = props;
   const [openKeys, setOpenKeys] = useState<ReadonlySet<string>>(() => new Set());
-  const rowLayout = useThreadRowLayout();
+  const listRowLayout = useThreadRowLayout();
+  const rowLayout = useMemo(() => wrappedTitleLayout(listRowLayout), [listRowLayout]);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const rowPermissionsByEnvironmentId = useAtomValue(threadRowPermissionsAtom);
   const queuedThreadKeys = useQueuedThreadKeys();
@@ -370,6 +390,8 @@ export function ProjectTopicThreadList(props: {
           keyExtractor={(item) => item.key}
           renderItem={renderItem}
           ListHeaderComponent={props.header}
+          refreshing={props.refreshing}
+          {...(props.onRefresh ? { onRefresh: props.onRefresh } : {})}
           contentContainerStyle={{ paddingBottom: props.paddingBottom }}
           {...scrollGateHandlers}
           recycleItems

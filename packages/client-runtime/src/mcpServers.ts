@@ -647,10 +647,9 @@ function storedProjectOpenWa(
   const header = transport.headers.find(
     (entry) => entry.name.toLowerCase() === AUTHORIZATION_HEADER.toLowerCase(),
   );
-  return {
-    url: transport.url,
-    storedKey: header?.sensitive === true && header.valueRedacted === true ? header : undefined,
-  };
+  // Agents can save the key as a plain, non-sensitive header; its visible value is stored too.
+  const stored = header?.valueRedacted === true || (header?.value.trim().length ?? 0) > 0;
+  return { url: transport.url, storedKey: stored ? header : undefined };
 }
 
 export function readProjectOpenWaConnection(
@@ -697,16 +696,20 @@ export function buildProjectOpenWaSavePatch(
   const token = key.replace(/^bearer(?:\s+|$)/i, "").trim();
   let header: McpServerVariable | null = null;
   if (key.length === 0 && storedKey !== undefined) {
-    header = {
-      name: AUTHORIZATION_HEADER,
-      value: "",
-      sensitive: true,
-      valueRedacted: true,
-      // The secret store keys a header by name; a renamed header must point at the old one.
-      ...(storedKey.name === AUTHORIZATION_HEADER
-        ? {}
-        : { storedAs: { server: PROJECT_OPENWA_MCP_SERVER_NAME, variable: storedKey.name } }),
-    };
+    header =
+      storedKey.valueRedacted === true
+        ? {
+            name: AUTHORIZATION_HEADER,
+            value: "",
+            sensitive: true,
+            valueRedacted: true,
+            // The secret store keys a header by name; a renamed header must point at the old one.
+            ...(storedKey.name === AUTHORIZATION_HEADER
+              ? {}
+              : { storedAs: { server: PROJECT_OPENWA_MCP_SERVER_NAME, variable: storedKey.name } }),
+          }
+        : // A key saved as a plain header moves into the secret store on this save.
+          { name: AUTHORIZATION_HEADER, value: storedKey.value, sensitive: true };
   } else if (token.length > 0) {
     header = { name: AUTHORIZATION_HEADER, value: `Bearer ${token}`, sensitive: true };
   }

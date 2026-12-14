@@ -40,7 +40,10 @@ import { deriveProjectGroupLabel } from "@t3tools/client-runtime/state/project-g
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
-import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
+import {
+  useAdaptiveWorkspaceLayout,
+  useProjectsPaneBesideList,
+} from "../layout/adaptive-workspace-context";
 import { useAndroidFloatingTabs } from "./appearance/AppearancePreferencesProvider";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import { SettingsRow } from "./components/SettingsRow";
@@ -189,6 +192,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const m = useMessages();
   const navigation = useNavigation();
   const selectTab = useSelectWorkspaceTab();
+  const projectsBesideList = useProjectsPaneBesideList();
   // UIKit's scroll-edge material takes the scroll view's own color; like the chat list, match
   // the sidebar's surface so the bar doesn't darken over content at rest.
   // Grouped cards only lift off the screen surface; the drawer is as dark as they are.
@@ -212,7 +216,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   );
   const appsMenuActions = buildWorkspaceAppMenuActions({
     labels: {
-      projects: gt`Projects`,
+      projects: projectsBesideList ? undefined : gt`Projects`,
       beads: gt`Beads`,
       usage: gt`Usage limits`,
       // desktop-only: the native camera module is Android-only; iOS has no T3Camera build yet.

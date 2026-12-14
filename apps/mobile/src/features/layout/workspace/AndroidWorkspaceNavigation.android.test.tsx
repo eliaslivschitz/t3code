@@ -136,6 +136,7 @@ vi.mock("../../keyboard/useSoftKeyboardShowing", () => ({
 }));
 vi.mock("../adaptive-workspace-context", () => ({
   useAdaptiveWorkspaceLayout: () => ({ layout: { usesSplitView: false } }),
+  useProjectsPaneBesideList: () => false,
 }));
 vi.mock("./AndroidWorkspaceTabsProvider", () => ({
   useAndroidWorkspaceRoot: () => ({ key: "root-key", settingsOpen: mocks.settingsOpen }),

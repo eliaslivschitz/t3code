@@ -90,7 +90,7 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
         onClear: () => searchHistory.remember(search.value),
       }}
       menus={
-        connectionState.hasConnections && !props.onOpenProjects
+        connectionState.hasConnections
           ? [
               {
                 title: gt`Filter threads`,
@@ -109,11 +109,6 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
                 ],
               },
             ]
-          : undefined
-      }
-      projects={
-        props.onOpenProjects
-          ? { accessibilityLabel: gt`Projects`, onPress: props.onOpenProjects }
           : undefined
       }
     />

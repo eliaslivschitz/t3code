@@ -93,11 +93,6 @@ export interface AppBarProps {
    */
   readonly refresh?: Pick<AppBarAction, "accessibilityLabel" | "disabled" | "onPress">;
   readonly menus?: ReadonlyArray<AppBarMenu>;
-  /** Android workspace bar: a Projects button in the filter's trailing slot. iOS ignores it. */
-  readonly projects?: {
-    readonly accessibilityLabel: string;
-    readonly onPress: () => void;
-  };
   readonly search?: AppBarSearch;
   readonly onBack?: () => void;
   /** Back runs `onBack` and swipe-back is off, so a `usePreventRemove` guard sees it first. */

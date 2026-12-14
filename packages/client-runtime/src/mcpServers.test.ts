@@ -440,7 +440,10 @@ describe("project OpenWA", () => {
     projectSettingsOverrides: {
       [projectId]: {
         defaultAutoPull: true,
-        mcpServers: { [docs]: docsServer, [PROJECT_OPENWA_MCP_SERVER_NAME]: openWa("https://a.example/mcp", false) },
+        mcpServers: {
+          [docs]: docsServer,
+          [PROJECT_OPENWA_MCP_SERVER_NAME]: openWa("https://a.example/mcp", false),
+        },
       },
       [otherId]: {
         mcpServers: { [PROJECT_OPENWA_MCP_SERVER_NAME]: openWa("https://b.example/mcp", true) },
@@ -460,6 +463,42 @@ describe("project OpenWA", () => {
     expect(readProjectOpenWaConnection(settings, ProjectId.make("proj-none"))).toBeNull();
   });
 
+  it("treats a key an agent saved as a plain header as stored, and moves it to the secret store", () => {
+    const plain = {
+      projectSettingsOverrides: {
+        [projectId]: {
+          mcpServers: {
+            [PROJECT_OPENWA_MCP_SERVER_NAME]: {
+              enabled: true,
+              transport: {
+                type: "http" as const,
+                url: "https://a.example/mcp",
+                headers: [{ name: "Authorization", value: "Bearer ow_plain", sensitive: false }],
+              },
+            },
+          },
+        },
+      },
+    };
+    expect(readProjectOpenWaConnection(plain, projectId)).toEqual({
+      url: "https://a.example/mcp",
+      keyStored: true,
+    });
+    const patch = buildProjectOpenWaSavePatch(plain, projectId, {
+      url: "https://a.example/mcp",
+      key: "",
+    });
+    expect(Result.isSuccess(patch)).toBe(true);
+    if (!Result.isSuccess(patch)) return;
+    expect(
+      patch.success.projectSettingsOverrides?.[projectId]?.mcpServers?.[
+        PROJECT_OPENWA_MCP_SERVER_NAME
+      ]?.transport,
+    ).toMatchObject({
+      headers: [{ name: "Authorization", value: "Bearer ow_plain", sensitive: true }],
+    });
+  });
+
   it("saves a Bearer key on this project and leaves the other project out of the patch", () => {
     const patch = buildProjectOpenWaSavePatch(settings, projectId, {
       url: " https://a.example/mcp ",
@@ -469,16 +508,18 @@ describe("project OpenWA", () => {
     if (!Result.isSuccess(patch)) return;
     expect(Object.keys(patch.success.projectSettingsOverrides ?? {})).toEqual([projectId]);
     expect(
-      patch.success.projectSettingsOverrides?.[projectId]?.mcpServers?.[PROJECT_OPENWA_MCP_SERVER_NAME],
+      patch.success.projectSettingsOverrides?.[projectId]?.mcpServers?.[
+        PROJECT_OPENWA_MCP_SERVER_NAME
+      ],
     ).toMatchObject({
       transport: {
         url: "https://a.example/mcp",
         headers: [{ name: "Authorization", value: "Bearer ow_secret", sensitive: true }],
       },
     });
-    expect(
-      patch.success.projectSettingsOverrides?.[projectId]?.mcpServers?.[docs],
-    ).toEqual(docsServer);
+    expect(patch.success.projectSettingsOverrides?.[projectId]?.mcpServers?.[docs]).toEqual(
+      docsServer,
+    );
   });
 
   it("refuses a new connection without a URL or a real key", () => {

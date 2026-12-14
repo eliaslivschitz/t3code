@@ -23,7 +23,6 @@ import { useToolbarLayout } from "./useToolbarLayout";
 const SEARCH_ICON = require("../../../assets/icons/search.xml");
 const FILTER_ICON = require("../../../assets/icons/filter.xml");
 const FILTER_FILLED_ICON = require("../../../assets/icons/filter-filled.xml");
-const PROJECTS_ICON = require("../../../assets/icons/folder.xml");
 // Material TopAppBar: 48dp icon buttons, the last one 4dp from the end.
 const ACTION_SIZE = 48;
 const ACTION_END_INSET = 4;
@@ -44,11 +43,6 @@ export interface WorkspaceAppBarProps {
     readonly customized: boolean;
     readonly actions: MenuAction[];
     readonly onSelect: (id: string) => void;
-  };
-  /** Takes the filter's trailing slot, for a list whose filter lives in the pane beside it. */
-  readonly projects?: {
-    readonly accessibilityLabel: string;
-    readonly onPress: () => void;
   };
 }
 
@@ -139,8 +133,7 @@ export function WorkspaceAppBar(props: WorkspaceAppBarProps) {
  */
 function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
   const gt = useGT();
-  const { search, filter: filterProp, projects } = props;
-  const filter = projects ? undefined : filterProp;
+  const { search, filter } = props;
   const searching = search?.active === true;
   const { colors } = useControlTheme();
   const tint = colors["--color-header-foreground"];
@@ -191,15 +184,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
             onPress={search.onClose}
           />
           {search.field}
-          {projects ? (
-            <AndroidHeaderIconButton
-              accessibilityLabel={projects.accessibilityLabel}
-              icon="folder"
-              onPress={projects.onPress}
-            />
-          ) : (
-            filterMenu
-          )}
+          {filterMenu}
         </View>
       ) : (
         <View>
@@ -235,25 +220,13 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
                 >
                   <Icon source={SEARCH_ICON} size={24} tint={search ? tint : "transparent"} />
                 </IconButton>
-                {projects ? (
-                  <IconButton
-                    onClick={projects.onPress}
-                    modifiers={[
-                      size(ACTION_SIZE, ACTION_SIZE),
-                      semantics({ contentDescription: projects.accessibilityLabel }),
-                    ]}
-                  >
-                    <Icon source={PROJECTS_ICON} size={24} tint={tint} />
-                  </IconButton>
-                ) : (
-                  <Box contentAlignment="center" modifiers={[size(ACTION_SIZE, ACTION_SIZE)]}>
-                    <Icon
-                      source={filter?.customized ? FILTER_FILLED_ICON : FILTER_ICON}
-                      size={24}
-                      tint={filter ? tint : "transparent"}
-                    />
-                  </Box>
-                )}
+                <Box contentAlignment="center" modifiers={[size(ACTION_SIZE, ACTION_SIZE)]}>
+                  <Icon
+                    source={filter?.customized ? FILTER_FILLED_ICON : FILTER_ICON}
+                    size={24}
+                    tint={filter ? tint : "transparent"}
+                  />
+                </Box>
               </>
             }
           />

@@ -1,5 +1,6 @@
 import type { WorkspaceTab } from "./workspace/workspace-tabs-state";
 import { createContext, use } from "react";
+import { Platform } from "react-native";
 import type { InspectorContent } from "./inspector-panes";
 import type { WorkspaceDetail, WorkspaceDetailSheet } from "./workspace/workspace-detail-selection";
 import {
@@ -100,6 +101,14 @@ export const WorkspacePaneStateContext = createContext<WorkspacePaneStateValue>(
 /** The window's layout and the workspace's actions. Toggling a pane doesn't re-render readers. */
 export function useAdaptiveWorkspaceLayout(): AdaptiveWorkspaceLayoutValue {
   return use(AdaptiveWorkspaceContext);
+}
+
+/**
+ * Android split view keeps the projects pane beside the thread list, one Back from any thread, so
+ * nothing else opens Projects there. iPad has no hardware Back to reach it, so it keeps them.
+ */
+export function useProjectsPaneBesideList(): boolean {
+  return Platform.OS === "android" && use(AdaptiveWorkspaceContext).layout.usesSplitView;
 }
 
 /** Which panes show, and the keyboard's hold on them. Re-renders on every pane toggle. */
