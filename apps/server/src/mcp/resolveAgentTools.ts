@@ -45,24 +45,34 @@ export function resolveAgentTools(
   const agentServersOff = settings.disabledAgentMcpServers.filter(
     (name) => !isT3McpServer(settings, name),
   );
-  return agentTools(servers, effective.disabledSkills, agentServersOff);
+  return agentTools(servers, effective.disabledSkills, agentServersOff, !settings.skillsEnabled);
 }
 
 export function agentTools(
   servers: ReadonlyArray<ResolvedMcpServer>,
   skills: ReadonlyArray<string>,
   agentServersOff: ReadonlyArray<string> = [],
+  allSkillsOff = false,
 ): McpProviderSessionTools {
   const disabledSkills = [...new Set(skills)].toSorted();
   const disabledAgentMcpServers = [...new Set(agentServersOff)].toSorted();
   const fingerprint =
-    servers.length === 0 && disabledSkills.length === 0 && disabledAgentMcpServers.length === 0
+    servers.length === 0 &&
+    disabledSkills.length === 0 &&
+    disabledAgentMcpServers.length === 0 &&
+    !allSkillsOff
       ? ""
-      : JSON.stringify({ servers, disabledSkills, disabledAgentMcpServers });
+      : JSON.stringify({
+          servers,
+          disabledSkills,
+          disabledAgentMcpServers,
+          ...(allSkillsOff ? { allSkillsOff } : {}),
+        });
   return {
     servers,
     disabledSkills,
     ...(disabledAgentMcpServers.length === 0 ? {} : { disabledAgentMcpServers }),
+    ...(allSkillsOff ? { allSkillsOff } : {}),
     fingerprint,
   };
 }
@@ -141,6 +151,7 @@ export function listAgentTools(input: {
     settingsAvailability: entry.settingsAvailability,
     availability: entry.availability,
   }));
+  if (!input.settings.skillsEnabled) return { mcpServers, skills: [] };
   const skills = new Map<
     string,
     { name: string; description?: string; providers: ProviderInstanceId[] }

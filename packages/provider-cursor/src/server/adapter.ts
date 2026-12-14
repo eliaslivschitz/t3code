@@ -2993,10 +2993,9 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           }
           const newText = t3OrchestrationPrompt({
             prompt: yield* providerMessageTextWithAttachmentPaths({
-              text: yield* resolveCursorSkillText(
-                rawText,
-                turnInput.runtimePolicy.cwd ?? undefined,
-              ),
+              text: (yield* mcpSessions.read(turnInput.threadId))?.tools?.allSkillsOff
+                ? rawText
+                : yield* resolveCursorSkillText(rawText, turnInput.runtimePolicy.cwd ?? undefined),
               attachments: turnInput.message.attachments,
               resolveAttachmentPath: host.resolveAttachmentPath,
               resolveExtractedTextPath: host.resolveExtractedTextPath,
@@ -3603,10 +3602,12 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               }
               // The live run already has the runtime instructions from startTurn.
               const text = yield* providerMessageTextWithAttachmentPaths({
-                text: yield* resolveCursorSkillText(
-                  turnInput.message.text,
-                  context.input.runtimePolicy.cwd ?? undefined,
-                ),
+                text: (yield* mcpSessions.read(context.input.threadId))?.tools?.allSkillsOff
+                  ? turnInput.message.text
+                  : yield* resolveCursorSkillText(
+                      turnInput.message.text,
+                      context.input.runtimePolicy.cwd ?? undefined,
+                    ),
                 attachments: turnInput.message.attachments,
                 resolveAttachmentPath: host.resolveAttachmentPath,
                 resolveExtractedTextPath: host.resolveExtractedTextPath,

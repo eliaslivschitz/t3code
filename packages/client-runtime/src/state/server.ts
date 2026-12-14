@@ -1151,6 +1151,33 @@ const snapshotBasis = (provider: ServerProviderEntry | undefined) =>
       : { workspaceRescannedAt: provider.workspaceRescannedAt }),
   };
 
+function withoutComposerSkills(provider: ServerProviderEntry): ServerProviderEntry {
+  const hide = (catalog: Pick<ServerProviderEntry, "skills" | "slashCommands">) => {
+    const names = new Set(catalog.skills.map((skill) => skill.name));
+    return {
+      skills: [],
+      slashCommands: catalog.slashCommands.filter((command) => !names.has(command.name)),
+    };
+  };
+  if (
+    !provider.skills.length &&
+    !provider.workspaceSnapshots?.some((snapshot) => snapshot.skills.length)
+  )
+    return provider;
+  return {
+    ...provider,
+    ...hide(provider),
+    ...(provider.workspaceSnapshots === undefined
+      ? {}
+      : {
+          workspaceSnapshots: provider.workspaceSnapshots.map((snapshot) => ({
+            ...snapshot,
+            ...hide(snapshot),
+          })),
+        }),
+  };
+}
+
 interface FetchedWorkspaceSnapshot {
   readonly instanceId: ProviderInstanceId;
   readonly snapshot: ServerProviderWorkspaceSnapshot;
@@ -1376,10 +1403,14 @@ export function createServerEnvironmentAtoms<R, E>(
         get(options.initialConfigValueAtom(environmentId)),
       );
       if (config === null) return null;
-      const merged = withFetchedWorkspaceSnapshots(
+      const fetched = withFetchedWorkspaceSnapshots(
         config,
         get(fetchedWorkspaceSnapshotsAtom(environmentId)),
       );
+      const merged =
+        fetched.settings.skillsEnabled === false
+          ? { ...fetched, providers: fetched.providers.map(withoutComposerSkills) }
+          : fetched;
       if (merged === config) return config;
       // Keep provider identities stable across config events; the projection already reuses the rest.
       previousProviders = reuseUnchanged(previousProviders, merged.providers);
@@ -1786,6 +1817,7 @@ export function createServerEnvironmentAtoms<R, E>(
       return {
         mcpServers: settings?.mcpServers ?? null,
         disabledSkills: settings?.disabledSkills ?? null,
+        skillsEnabled: settings?.skillsEnabled ?? null,
         projectToolOverrides:
           settings === null
             ? null
@@ -2049,6 +2081,22 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:tools-list",
       tag: WS_METHODS.toolsList,
       refreshTrigger: ({ environmentId }) => toolsListInputs(environmentId),
+    }),
+    /** Every provider's machine skills in full; the config stream leaves them out until a folder scan. */
+    skillList: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:skill-list",
+      tag: WS_METHODS.skillsList,
+      refreshTrigger: ({ environmentId }) => providersValueAtom(environmentId),
+    }),
+    /** One skill's `SKILL.md` or another of its files, for Settings → Skills. */
+    skillRead: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:skill-read",
+      tag: WS_METHODS.skillsRead,
+    }),
+    /** Moves a personal skill to trash or restores it disabled. */
+    skillDelete: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:skill-delete",
+      tag: WS_METHODS.skillsDelete,
     }),
     memoryOverview: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:mcp:memory-overview",

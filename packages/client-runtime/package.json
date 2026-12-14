@@ -9,6 +9,10 @@
       "types": "./src/navigationEntries.ts",
       "default": "./src/navigationEntries.ts"
     },
+    "./skill-library": {
+      "types": "./src/skillLibrary.ts",
+      "default": "./src/skillLibrary.ts"
+    },
     "./search-query-history": {
       "types": "./src/searchQueryHistory.ts",
       "default": "./src/searchQueryHistory.ts"

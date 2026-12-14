@@ -33,6 +33,7 @@ const settings = {
     },
   },
   disabledSkills: ["grill-me"],
+  skillsEnabled: true,
   projectSettingsOverrides: {
     [projectId]: {
       mcpServers: {
@@ -96,6 +97,21 @@ describe("listAgentTools", () => {
     expect(
       resolveAgentTools(settings, projectId, overrides).servers.map((server) => server.name),
     ).toEqual(["github", "tracker"]);
+  });
+
+  it("offers no skill while skills are switched off, whatever a thread says", () => {
+    const off = { ...settings, skillsEnabled: false };
+    const overrides = { skills: { "grill-me": true } };
+    const listed = listAgentTools({
+      settings: off,
+      projectId,
+      overrides,
+      providers: [provider(claude, [skill("grill-me"), skill("Review")])],
+    });
+
+    expect(listed.skills).toEqual([]);
+    expect(resolveAgentTools(off, projectId, overrides).allSkillsOff).toBe(true);
+    expect(resolveAgentTools(settings, projectId, overrides).allSkillsOff).toBeUndefined();
   });
 });
 

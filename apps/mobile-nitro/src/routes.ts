@@ -349,6 +349,15 @@ export type SettingsRoutes = {
   LicenseDetail: { readonly entryKey: string };
   Legal: undefined;
   Labs: undefined;
+  Skills: undefined;
+  /** One skill's SKILL.md and files; the name, description and `deletable` come from the list row. */
+  Skill: {
+    readonly environmentId: EnvironmentId;
+    readonly name: string;
+    readonly path: string;
+    readonly description: string | null;
+    readonly deletable: boolean;
+  };
   Archive: undefined;
   /** apps/mobile's ConnectOnboarding: the account's environments, after a T3 Connect sign-in. */
   ConnectOnboarding: undefined;

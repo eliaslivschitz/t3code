@@ -20,6 +20,7 @@ export const SETTINGS_PAGE_TARGETS = [
   "SettingsBeads",
   "SettingsStallWatchdog",
   "SettingsMcpServers",
+  "SettingsSkills",
   "SettingsKeyboard",
   "SettingsVoice",
   "SettingsGeminiLive",

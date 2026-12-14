@@ -1,0 +1,315 @@
+import { isTrashedSkill } from "@t3tools/client-runtime/skill-library";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { LegendList } from "@legendapp/list/react-native";
+import { useNavigation } from "@react-navigation/native";
+import {
+  AuthFilesystemWriteScope,
+  AuthSettingsWriteScope,
+  isManagedSettingPath,
+  type EnvironmentId,
+} from "@t3tools/contracts";
+import type { SkillSource } from "@t3tools/client-runtime/skill-library";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { T, useGT, useMessages } from "gt-react-native";
+import { use, useMemo, useState } from "react";
+import { Platform, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { Button } from "../../components/ui/Button";
+import { ErrorBanner } from "../../components/ui/ErrorBanner";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { AppText as Text } from "../../components/ui/AppText";
+import { RowPressable } from "../../components/ui/RowPressable";
+import { useSearchToolbarInset } from "../../components/ui/useBarInset";
+import { NativeScrollView } from "../../native/NativeScrollViewMarker";
+import { formatEnvironmentQueryError } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
+import { useEnvironmentsWithScope } from "../../state/session";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
+import { SettingsScreen } from "./components/SettingsScreen";
+import { SettingsSection } from "./components/SettingsSection";
+import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
+import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
+import { buildSkillListItems, type SkillListItem } from "./settings-skills.logic";
+import { useConfirmSkillDelete } from "./useConfirmSkillDelete";
+
+function EnvironmentSkillsHeader(props: {
+  readonly target: SettingsTarget;
+  readonly canWrite: boolean;
+}) {
+  const gt = useGT();
+  const { environmentId } = props.target;
+  const settings = props.target.serverConfig.settings;
+  const locked = isManagedSettingPath(props.target.serverConfig.managedPolicy, "skillsEnabled");
+  const update = useAtomCommand(serverEnvironment.updateSettings);
+  return (
+    <View className="px-5 pb-2 pt-4">
+      <SettingsSection
+        title={props.target.label}
+        footer={gt`When off, T3 skips skills for every agent. Providers may still load their own built-in skills.`}
+      >
+        <SettingsSwitchRow
+          icon="wand.and.stars"
+          label={gt`Send skills to agents`}
+          subtitle={locked ? gt`Managed by your organization.` : undefined}
+          value={settings.skillsEnabled}
+          disabled={!props.canWrite || locked}
+          onValueChange={(skillsEnabled) =>
+            void update({ environmentId, input: { patch: { skillsEnabled } } })
+          }
+        />
+      </SettingsSection>
+    </View>
+  );
+}
+
+function GroupHeader(props: {
+  readonly item: Extract<SkillListItem, { kind: "group" }>;
+  readonly onPress: () => void;
+}) {
+  const { item } = props;
+  return (
+    <RowPressable
+      accessibilityRole="button"
+      accessibilityLabel={`${item.label}, ${item.count}`}
+      accessibilityState={{ expanded: item.expanded }}
+      onPress={props.onPress}
+      className="mx-5 mt-2 min-h-12 flex-row items-center gap-3 rounded-2xl bg-grouped-card px-4 py-3"
+    >
+      <Text textRole="body" className="min-w-0 flex-1 font-t3-medium text-foreground">
+        {item.label}
+      </Text>
+      <Text textRole="footnote" className="text-foreground-muted">
+        {item.count}
+      </Text>
+      <SymbolView
+        name={item.expanded ? "chevron.up" : "chevron.down"}
+        size={16}
+        tintColorClassName="accent-chevron"
+        type="monochrome"
+        weight="semibold"
+      />
+    </RowPressable>
+  );
+}
+
+function SkillRowView(props: {
+  readonly item: Extract<SkillListItem, { kind: "skill" }>;
+  readonly canDelete: boolean;
+  readonly onOpen: () => void;
+  readonly onDelete: () => void;
+}) {
+  const gt = useGT();
+  const { row } = props.item;
+  const deletable = row.deletable && props.canDelete;
+  return (
+    <RowPressable
+      accessibilityRole="button"
+      accessibilityLabel={[row.name, row.description].filter(Boolean).join(", ")}
+      accessibilityActions={
+        deletable
+          ? [{ name: "delete", label: isTrashedSkill(row.path) ? gt`Restore` : gt`Delete` }]
+          : undefined
+      }
+      onAccessibilityAction={deletable ? props.onDelete : undefined}
+      onPress={props.onOpen}
+      onLongPress={deletable ? props.onDelete : undefined}
+      className="ml-9 mr-5 min-h-14 flex-row items-center gap-3 border-b border-border-subtle bg-grouped-card px-4 py-3"
+    >
+      <View className="min-w-0 flex-1 gap-1">
+        <Text textRole="body" className="text-foreground" numberOfLines={1}>
+          {row.name}
+        </Text>
+        {row.description ? (
+          <Text textRole="footnote" className="text-foreground-muted" numberOfLines={2}>
+            {row.description}
+          </Text>
+        ) : null}
+      </View>
+      <SymbolView
+        name="chevron.right"
+        size={16}
+        tintColorClassName="accent-chevron"
+        type="monochrome"
+        weight="semibold"
+      />
+    </RowPressable>
+  );
+}
+
+export function SettingsSkillsRouteScreen() {
+  const gt = useGT();
+  const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
+  const environmentMenu = useSettingsEnvironmentMenu();
+  const { selectedTargets } = useSettingsEnvironmentFilter();
+  const writableEnvironments = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
+  const movableEnvironments = useEnvironmentsWithScope(selectedTargets, AuthFilesystemWriteScope);
+  const registry = use(RegistryContext);
+  const messages = useMessages();
+  const skillResults = useAtomValue(
+    useMemo(
+      () =>
+        Atom.make((get) => {
+          const byEnvironment = new Map<
+            EnvironmentId,
+            AsyncResult.AsyncResult<{ readonly providers: ReadonlyArray<SkillSource> }, unknown>
+          >();
+          for (const { environmentId } of selectedTargets) {
+            byEnvironment.set(
+              environmentId,
+              get(serverEnvironment.skillList({ environmentId, input: {} })),
+            );
+          }
+          return byEnvironment;
+        }),
+      [selectedTargets],
+    ),
+  );
+  const retry = (environmentId: EnvironmentId) =>
+    registry.refresh(serverEnvironment.skillList({ environmentId, input: {} }));
+  const confirmDelete = useConfirmSkillDelete();
+  const [query, setQuery] = useState("");
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const search = {
+    value: query,
+    onChangeText: setQuery,
+    placeholder: gt`Search skills`,
+    accessibilityLabel: gt`Search skills`,
+    clearAccessibilityLabel: gt`Clear skill search`,
+  };
+  const searchInset = useSearchToolbarInset(search);
+
+  const searching = query.trim().length > 0;
+  const otherLabel = gt`Other`;
+  const loadingText = gt`Loading skills…`;
+  const items: SkillListItem[] = selectedTargets.flatMap((target) => {
+    const result = skillResults.get(target.environmentId);
+    const header = {
+      kind: "environment" as const,
+      key: `environment:${target.environmentId}`,
+      environmentId: target.environmentId,
+    };
+    if (result === undefined || result._tag === "Initial") {
+      return [
+        header,
+        { kind: "empty" as const, key: `empty:${target.environmentId}`, text: loadingText },
+      ];
+    }
+    if (result._tag === "Failure") {
+      return [
+        header,
+        {
+          kind: "error" as const,
+          key: `error:${target.environmentId}`,
+          environmentId: target.environmentId,
+          text: formatEnvironmentQueryError(result.cause, messages),
+        },
+      ];
+    }
+    const skills = buildSkillListItems({
+      environmentId: target.environmentId,
+      providers: result.value.providers,
+      query,
+      expanded,
+      otherLabel,
+    });
+    return [
+      header,
+      ...skills,
+      ...(skills.length === 0
+        ? [
+            {
+              kind: "empty" as const,
+              key: `empty:${target.environmentId}`,
+              text: searching ? gt`No skills match that search.` : gt`No skills installed.`,
+            },
+          ]
+        : []),
+    ];
+  });
+
+  const toggleGroup = (groupKey: string) =>
+    setExpanded((current) => {
+      const next = new Set(current);
+      if (!next.delete(groupKey)) next.add(groupKey);
+      return next;
+    });
+
+  const renderItem = ({ item }: { readonly item: SkillListItem }) => {
+    switch (item.kind) {
+      case "environment": {
+        const target = selectedTargets.find((entry) => entry.environmentId === item.environmentId);
+        return target === undefined ? null : (
+          <EnvironmentSkillsHeader
+            target={target}
+            canWrite={writableEnvironments.has(target.environmentId)}
+          />
+        );
+      }
+      case "error":
+        return (
+          <View className="items-start gap-3 px-5 py-4">
+            <ErrorBanner message={item.text} />
+            <Button
+              tone="secondary"
+              label={gt`Try again`}
+              onPress={() => retry(item.environmentId)}
+            />
+          </View>
+        );
+      case "empty":
+        return <Text className="px-6 py-4 text-center text-foreground-muted">{item.text}</Text>;
+      case "group":
+        return <GroupHeader item={item} onPress={() => toggleGroup(item.groupKey)} />;
+      case "skill":
+        return (
+          <SkillRowView
+            item={item}
+            canDelete={movableEnvironments.has(item.environmentId)}
+            onOpen={() =>
+              navigation.navigate("SettingsSkillDetail", {
+                environmentId: item.environmentId,
+                environmentLabel: selectedTargets.find(
+                  (entry) => entry.environmentId === item.environmentId,
+                )?.label,
+                path: item.row.path,
+                name: item.row.name,
+              })
+            }
+            onDelete={() => confirmDelete({ environmentId: item.environmentId, skill: item.row })}
+          />
+        );
+    }
+  };
+
+  return (
+    <SettingsScreen title={gt`Skills`} menus={[environmentMenu]} search={search}>
+      <LegendList
+        renderScrollComponent={NativeScrollView}
+        className="flex-1"
+        contentContainerStyle={{
+          paddingBottom:
+            searchInset + (Platform.OS === "ios" ? 18 : Math.max(insets.bottom, 18) + 18),
+        }}
+        contentInsetAdjustmentBehavior="automatic"
+        data={items}
+        estimatedItemSize={72}
+        getItemType={(item) => item.kind}
+        keyboardDismissMode="on-drag"
+        keyboardShouldPersistTaps="handled"
+        keyExtractor={(item) => item.key}
+        ListEmptyComponent={
+          <View className="items-center px-6 py-12">
+            <Text className="text-center text-base text-foreground-muted">
+              <T>Select a connected environment.</T>
+            </Text>
+          </View>
+        }
+        renderItem={renderItem}
+        showsVerticalScrollIndicator={false}
+      />
+    </SettingsScreen>
+  );
+}

@@ -102,6 +102,7 @@ export type SettingsLinkScreen =
         | "ScheduledTaskThread"
         | "Project"
         | "LicenseDetail"
+        | "Skill"
         | "OverflowChats"
         | "OverflowPullRequests"
         | "OverflowIssues"
@@ -143,6 +144,7 @@ const SETTINGS_PAGES: Readonly<Record<string, SettingsLinkScreen>> = {
   "open-source-licenses": { name: "Licenses" },
   legal: { name: "Legal" },
   labs: { name: "Labs" },
+  skills: { name: "Skills" },
   archive: { name: "Archive" },
 };
 

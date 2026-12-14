@@ -1273,7 +1273,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
     while (root.parentSubagent !== null) root = root.parentSubagent.parentState;
     const appThreadId = root.providerThread.appThreadId;
     const tools = appThreadId === null ? undefined : (yield* mcpSessions.read(appThreadId))?.tools;
-    return openCodePermissionRules(policy, tools?.disabledSkills);
+    return openCodePermissionRules(policy, tools?.allSkillsOff ? ["*"] : tools?.disabledSkills);
   });
 
   return ProviderAdapter.ProviderAdapterV2.of({
@@ -4442,8 +4442,8 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   providerThread: threadInput.existingProviderThread,
                 });
               }
-              const disabledSkills =
-                (yield* mcpSessions.read(threadInput.threadId))?.tools?.disabledSkills ?? [];
+              const tools = (yield* mcpSessions.read(threadInput.threadId))?.tools;
+              const disabledSkills = tools?.allSkillsOff ? ["*"] : tools?.disabledSkills;
               const permission = openCodePermissionRules(threadInput.runtimePolicy, disabledSkills);
               // OpenCode generates a title only when session.create leaves it unset.
               const response = yield* sdkCall("session.create", { permission }, () =>
@@ -5182,10 +5182,9 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 const fork = yield* forkAtBoundary(sessionId, boundaryMessageId, messages);
                 // The fork replaces the session, so it needs the skill rules too.
                 const appThreadId = rollbackInput.providerThread.appThreadId;
-                const disabledSkills =
-                  appThreadId === null
-                    ? []
-                    : ((yield* mcpSessions.read(appThreadId))?.tools?.disabledSkills ?? []);
+                const tools =
+                  appThreadId === null ? undefined : (yield* mcpSessions.read(appThreadId))?.tools;
+                const disabledSkills = tools?.allSkillsOff ? ["*"] : tools?.disabledSkills;
                 yield* sdkCall("session.update", { sessionID: fork.id }, () =>
                   client.session.update({
                     sessionID: fork.id,

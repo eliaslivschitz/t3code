@@ -1,0 +1,115 @@
+import type { ProviderInstanceId, ServerProvider, ServerProviderSkill } from "@t3tools/contracts";
+
+/** What a provider list or `skills.list` entry offers: enough to collect its skills. */
+export type SkillSource = Pick<ServerProvider, "instanceId"> & {
+  readonly skills: ReadonlyArray<ServerProviderSkill>;
+};
+
+/** One installed skill, once however many providers load it. */
+export interface SkillRow {
+  readonly name: string;
+  readonly description: string | undefined;
+  /** The skill's `SKILL.md`, as the providers report it. */
+  readonly path: string;
+  readonly scope: string | undefined;
+  readonly providers: ReadonlyArray<ProviderInstanceId>;
+  readonly deletable: boolean;
+}
+
+export interface SkillGroup {
+  /** Stable across renders; `""` is the catch-all group. */
+  readonly key: string;
+  readonly label: string;
+  readonly skills: ReadonlyArray<SkillRow>;
+}
+
+const OTHER_KEY = "";
+/** A family needs this many skills sharing a prefix before it earns a group of its own. */
+const MIN_FAMILY_SIZE = 3;
+
+export const isTrashedSkill = (path: string) => segments(path).at(-3) === "skills-trash";
+
+const segments = (path: string) => path.split(/[/\\]/);
+
+/**
+ * Mirrors the server's rule for `skills.move`: a skill in a skills folder you own, not a
+ * plugin's. The server still decides.
+ */
+export function isSkillDeletable(skill: Pick<ServerProviderSkill, "name" | "path">): boolean {
+  if (skill.name.includes(":")) return false;
+  const parts = segments(skill.path);
+  return (
+    parts.at(-1) === "SKILL.md" &&
+    ["skills", "skills-disabled", "skills-trash"].includes(parts.at(-3) ?? "") &&
+    !parts.slice(0, -1).includes("plugins")
+  );
+}
+
+/** Every skill the providers load from this machine, by name, with the providers that share it. */
+export function collectSkillRows(providers: ReadonlyArray<SkillSource>): SkillRow[] {
+  const rows = new Map<string, SkillRow>();
+  for (const provider of providers) {
+    for (const skill of provider.skills) {
+      const key = JSON.stringify([
+        skill.name.toLowerCase(),
+        skill.scope === "trash" || skill.scope === "disabled" ? skill.scope : "",
+      ]);
+      const existing = rows.get(key);
+      if (existing === undefined) {
+        rows.set(key, {
+          name: skill.name,
+          description: skill.description,
+          path: skill.path,
+          scope: skill.scope,
+          providers: [provider.instanceId],
+          deletable: isSkillDeletable(skill),
+        });
+      } else if (!existing.providers.includes(provider.instanceId)) {
+        rows.set(key, { ...existing, providers: [...existing.providers, provider.instanceId] });
+      }
+    }
+  }
+  return [...rows.values()].sort((left, right) => left.name.localeCompare(right.name));
+}
+
+function familyOf(name: string): string | undefined {
+  const colon = name.indexOf(":");
+  if (colon > 0) return name.slice(0, colon);
+  const dash = name.indexOf("-");
+  return dash > 0 ? name.slice(0, dash) : undefined;
+}
+
+/**
+ * Groups by namespace (`plugin:skill`) or, for plain names, by the word before the first dash
+ * when enough skills share it (`better-motion`, `better-layout`). The rest share one group.
+ */
+export function groupSkillRows(rows: ReadonlyArray<SkillRow>): SkillGroup[] {
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    const family = familyOf(row.name);
+    if (family !== undefined) counts.set(family, (counts.get(family) ?? 0) + 1);
+  }
+  const groups = new Map<string, SkillRow[]>();
+  for (const row of rows) {
+    const family = familyOf(row.name);
+    const key =
+      row.scope === "trash"
+        ? "Trash"
+        : row.scope === "disabled"
+          ? "Disabled"
+          : family !== undefined &&
+              (row.name.includes(":") || (counts.get(family) ?? 0) >= MIN_FAMILY_SIZE)
+            ? family
+            : OTHER_KEY;
+    groups.set(key, [...(groups.get(key) ?? []), row]);
+  }
+  return [...groups.entries()]
+    .map(([key, skills]): SkillGroup => ({ key, label: key, skills }))
+    .sort((left, right) =>
+      left.key === OTHER_KEY
+        ? 1
+        : right.key === OTHER_KEY
+          ? -1
+          : left.label.localeCompare(right.label),
+    );
+}

@@ -120,6 +120,8 @@ import {
   SettingsMcpServerDetailRouteScreen,
   SettingsMcpServersRouteScreen,
 } from "./features/settings/SettingsMcpServersRouteScreen";
+import { SettingsSkillDetailRouteScreen } from "./features/settings/SettingsSkillDetailRouteScreen";
+import { SettingsSkillsRouteScreen } from "./features/settings/SettingsSkillsRouteScreen";
 import { SettingsAuthRouteScreen } from "./features/settings/SettingsAuthRouteScreen";
 import { SettingsMemoryRouteScreen } from "./features/settings/SettingsMemoryRouteScreen";
 import { SettingsBeadsRouteScreen } from "./features/settings/SettingsBeadsRouteScreen";
@@ -214,6 +216,8 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsProviderAccounts: msg("Providers"),
   SettingsMcpServers: msg("MCP servers"),
   SettingsMcpServerDetail: msg("MCP server"),
+  SettingsSkills: msg("Skills"),
+  SettingsSkillDetail: msg("Skill"),
   SettingsEnvironmentMaintenance: msg("Maintenance"),
   SettingsNotifications: msg("Notifications"),
   SettingsThreads: msg("Threads"),
@@ -362,6 +366,15 @@ const SETTINGS_SCREENS = {
   }),
   SettingsMcpServerDetail: createNativeStackScreen({
     screen: SettingsMcpServerDetailRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsSkills: createNativeStackScreen({
+    screen: SettingsSkillsRouteScreen,
+    linking: "settings/skills",
+    options: settingsPage(),
+  }),
+  SettingsSkillDetail: createNativeStackScreen({
+    screen: SettingsSkillDetailRouteScreen,
     options: settingsPage(),
   }),
   SettingsEnvironmentMaintenance: createNativeStackScreen({

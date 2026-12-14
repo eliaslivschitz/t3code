@@ -401,6 +401,13 @@ export function CommandPalette(props: {
         run: () => openSettings(navigation, "SettingsMcpServers"),
       },
       {
+        key: "skills",
+        kind: "action",
+        title: gt`Skills`,
+        searchTerms: ["skill.md", "agents", "delete"],
+        run: () => openSettings(navigation, "SettingsSkills"),
+      },
+      {
         key: "usage",
         kind: "action",
         title: gt({ context: "command, opens usage settings" })`Usage`,

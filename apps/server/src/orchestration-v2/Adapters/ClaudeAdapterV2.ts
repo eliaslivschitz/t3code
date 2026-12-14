@@ -2831,6 +2831,8 @@ export function makeClaudeQueryOptions(input: {
   readonly settings?: ClaudeSettings;
   readonly promptSuggestions?: boolean;
   readonly sdkSettings?: string | ClaudeSdkSettings;
+  /** The skills the model may see; an empty list hides every one. Absent leaves Claude's discovery alone. */
+  readonly skills?: ReadonlyArray<string>;
   readonly environment?: NodeJS.ProcessEnv;
   readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
   readonly agentFeedback?: AgentFeedbackMode;
@@ -2993,6 +2995,7 @@ export function makeClaudeQueryOptions(input: {
       : {}),
     ...(input.environment === undefined ? {} : { env: input.environment }),
     ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
+    ...(input.skills === undefined ? {} : { skills: [...input.skills] }),
     systemPrompt: {
       type: "preset" as const,
       preset: "claude_code" as const,
@@ -3182,6 +3185,7 @@ export function claudeMcpQueryOverrides(input: {
   readonly allowedTools?: ReadonlyArray<string>;
   readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
   readonly sdkSettings?: ClaudeSdkSettings;
+  readonly skills?: ReadonlyArray<string>;
 } {
   const session = input.mcpSession;
   if (session === undefined) {
@@ -3207,14 +3211,19 @@ export function claudeMcpQueryOverrides(input: {
       },
     },
     ...claudeToolSwitchSettings(tools),
+    // "Skills off" has no settings key that names every skill, so the query option carries it.
+    ...(tools.allSkillsOff === true ? { skills: [] } : {}),
   };
 }
 
 function claudeToolSwitchSettings(tools: McpProviderSession.McpProviderSessionTools) {
   const serversOff = tools.disabledAgentMcpServers ?? [];
-  if (tools.disabledSkills.length === 0 && serversOff.length === 0) return {};
+  const allSkillsOff = tools.allSkillsOff === true;
+  if (tools.disabledSkills.length === 0 && serversOff.length === 0 && !allSkillsOff) return {};
   return {
     sdkSettings: {
+      // Also drops the skills Claude Code ships with.
+      ...(allSkillsOff ? { disableBundledSkills: true } : {}),
       // The flag-settings layer outranks the user's and project's
       // settings files, so an "off" here hides the skill from both the
       // model and the slash menu whatever those files say.
@@ -4548,6 +4557,7 @@ export function claudeEffectiveQueryPolicyKey(
     readonly allowedTools?: ReadonlyArray<string>;
     readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
     readonly sdkSettings?: ClaudeSdkSettings;
+    readonly skills?: ReadonlyArray<string>;
   },
   // Folders are fixed when a query starts, so a changed list needs a new one.
   workspace?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["workspace"],
@@ -4563,6 +4573,7 @@ export function claudeEffectiveQueryPolicyKey(
     mcpServers: mcpOverrides.mcpServers,
     // Skill switches load at process start, so a change reopens the query.
     sdkSettings: mcpOverrides.sdkSettings,
+    skills: mcpOverrides.skills,
   });
 }
 
@@ -15442,6 +15453,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(mcpOverrides.mcpServers === undefined
               ? {}
               : { mcpServers: mcpOverrides.mcpServers }),
+            ...(mcpOverrides.skills === undefined ? {} : { skills: mcpOverrides.skills }),
             browserToolsAvailable: mcpSession?.capabilities?.has("preview") === true,
             deviceToolsAvailable: mcpSession?.capabilities?.has("device") === true,
             permissionMode: queryPolicy.permissionMode,
@@ -15807,7 +15819,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
             // Plain prompts can launch Claude while skill discovery runs; promotion still needs the
             // installed names cached before the turn begins accepting steers.
-            const loadTurnSkills = userInvocableSkills(turnInput.runtimePolicy.cwd).pipe(
+            const loadTurnSkills = (
+              (yield* mcpSessions.read(turnInput.threadId))?.tools?.allSkillsOff
+                ? Effect.succeed(new Map<string, ClaudeSkillTarget>())
+                : userInvocableSkills(turnInput.runtimePolicy.cwd)
+            ).pipe(
               Effect.tap((loaded) =>
                 Effect.sync(() => {
                   runningTurnSkills.set(turnInput.providerThread.id, {
@@ -16454,7 +16470,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
             // A skill expands only from a `/name` block, which Claude Code holds for a turn of its own,
             // so a steer naming one would sit unread until this turn ends. Declining runs it next.
-            if (hasClaudeSkillMention(turnInput.message.text)) {
+            if (
+              hasClaudeSkillMention(turnInput.message.text) &&
+              !(yield* mcpSessions.read(currentTurn.input.threadId))?.tools?.allSkillsOff
+            ) {
               const skills = yield* userInvocableSkills(currentTurn.input.runtimePolicy.cwd);
               if (planClaudeSkillDispatch(turnInput.message.text, skills) !== undefined) {
                 return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({

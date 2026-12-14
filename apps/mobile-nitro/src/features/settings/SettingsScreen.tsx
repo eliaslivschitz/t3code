@@ -114,6 +114,9 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
       return "projects";
     case "Labs":
       return "labs";
+    case "Skills":
+    case "Skill":
+      return "skills";
     case "About":
     case "ClientStorage":
     case "Diagnostics":
@@ -451,6 +454,20 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`start from remote`,
           ],
           open: serverPage("worktrees"),
+        },
+        {
+          id: "skills",
+          icon: "book",
+          title: m(msg("Skills")),
+          disabled: noServer,
+          terms: [
+            msg({ context: "settings search keyword" })`skill`,
+            "SKILL.md",
+            msg({ context: "settings search keyword" })`send skills to agents`,
+            msg({ context: "settings search keyword" })`delete skill`,
+            msg({ context: "settings search keyword" })`agent instructions`,
+          ],
+          open: openPage("Skills"),
         },
       ],
     },

@@ -276,6 +276,50 @@ export class AgentToolsListError extends Schema.TaggedError<AgentToolsListError>
   },
 ) {}
 
+// ── Skill library ─────────────────────────────────────────────────────
+
+/** Names a skill by the `SKILL.md` path a provider reports for it; anything else is refused. */
+export const SkillReadInput = Schema.Struct({
+  path: TrimmedNonEmptyString,
+  /** A file inside the skill's folder, relative to it. Absent reads `SKILL.md`. */
+  file: Schema.optional(TrimmedNonEmptyString),
+});
+export type SkillReadInput = typeof SkillReadInput.Type;
+
+export const SkillFileEntry = Schema.Struct({
+  /** Relative to the skill's folder, with `/` separators. */
+  path: Schema.String,
+  bytes: Schema.Number,
+});
+export type SkillFileEntry = typeof SkillFileEntry.Type;
+
+export const SkillRead = Schema.Struct({
+  /** The file this content is from, relative to the skill's folder. */
+  file: Schema.String,
+  content: Schema.String,
+  /** The file isn't text, so `content` is empty. */
+  binary: Schema.Boolean,
+  /** `content` stops short of the end of a large file. */
+  truncated: Schema.Boolean,
+  /** The skill's folder, listed a few levels deep. */
+  files: Schema.Array(SkillFileEntry),
+});
+export type SkillRead = typeof SkillRead.Type;
+
+export const SkillDeleteInput = Schema.Struct({ path: TrimmedNonEmptyString });
+export type SkillDeleteInput = typeof SkillDeleteInput.Type;
+
+export const SkillDeleteResult = Schema.Struct({});
+export type SkillDeleteResult = typeof SkillDeleteResult.Type;
+
+export class SkillLibraryError extends Schema.TaggedError<SkillLibraryError>()(
+  "SkillLibraryError",
+  {
+    message: TrimmedNonEmptyString,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {}
+
 // ── T3-managed MCP OAuth ──────────────────────────────────────────────
 
 export const McpServerOAuthStatusEntry = Schema.Struct({

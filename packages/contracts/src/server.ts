@@ -148,6 +148,17 @@ export const ServerProviderSkill = Schema.Struct({
 });
 export type ServerProviderSkill = typeof ServerProviderSkill.Type;
 
+/** Every provider's machine-wide skills, whole: a client's own provider list leaves them out until a folder scan. */
+export const SkillList = Schema.Struct({
+  providers: Schema.Array(
+    Schema.Struct({
+      instanceId: ProviderInstanceId,
+      skills: Schema.Array(ServerProviderSkill),
+    }),
+  ),
+});
+export type SkillList = typeof SkillList.Type;
+
 export const ServerProviderWorkspaceSnapshot = Schema.Struct({
   cwd: TrimmedNonEmptyString,
   checkedAt: IsoDateTime,

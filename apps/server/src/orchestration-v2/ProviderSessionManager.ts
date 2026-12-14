@@ -542,7 +542,12 @@ export const layerWithOptions = (
             missing: expanded.missing,
           });
         }
-        return agentTools(expanded.servers, tools.disabledSkills, tools.disabledAgentMcpServers);
+        return agentTools(
+          expanded.servers,
+          tools.disabledSkills,
+          tools.disabledAgentMcpServers,
+          tools.allSkillsOff,
+        );
       });
       const withResolvedMcpTools = Effect.fn("ProviderSessionManagerV2.withResolvedMcpTools")(
         function* (
@@ -553,7 +558,7 @@ export const layerWithOptions = (
           const expanded = yield* withEnvironmentReferences(threadId, tools);
           if (Option.isNone(mcpServerOAuth) || expanded.servers.length === 0) return expanded;
           const injected = yield* mcpServerOAuth.value.injectTokens(expanded.servers, projectId);
-          return agentTools(injected, expanded.disabledSkills);
+          return agentTools(injected, expanded.disabledSkills, [], expanded.allSkillsOff);
         },
       );
       const eventSink = yield* EventSink.EventSinkV2;
@@ -672,7 +677,12 @@ export const layerWithOptions = (
                 return {
                   browser: false,
                   device: false,
-                  tools: agentTools([], [...lastKnown, ...threadOff], serversOff),
+                  tools: agentTools(
+                    [],
+                    [...lastKnown, ...threadOff],
+                    serversOff,
+                    settingsRead?.skillsEnabled !== true,
+                  ),
                 };
               }),
             ),

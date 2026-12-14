@@ -652,6 +652,19 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
     assert.notEqual(clearedKey, initialKey);
   });
 
+  it("hides every skill from the model when skills are switched off", () => {
+    const overrides = ClaudeAdapterV2.claudeMcpQueryOverrides({
+      mcpSession: {
+        ...mcpSessionFor(ThreadId.make("thread-claude-skills-off")),
+        tools: { servers: [], disabledSkills: [], allSkillsOff: true, fingerprint: "a" },
+      },
+      readOnlySandbox: false,
+    });
+
+    assert.deepEqual(overrides.skills, []);
+    assert.deepEqual(overrides.sdkSettings, { disableBundledSkills: true });
+  });
+
   it("matches the read-only allowlist to the orchestrator toolkit annotations", () => {
     const readOnlyToolNames = [
       ...Object.values(OrchestratorToolkit.tools),

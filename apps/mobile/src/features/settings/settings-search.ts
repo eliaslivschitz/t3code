@@ -179,6 +179,12 @@ const SETTINGS_SEARCH_TERMS = {
     "honcho",
     "lobu",
   ],
+  SettingsSkills: [
+    msg({ context: "settings search keyword" })`skills`,
+    msg({ context: "settings search keyword" })`send skills to agents`,
+    msg({ context: "settings search keyword" })`delete skill`,
+    "skill.md",
+  ],
   SettingsProjectOverview: [
     msg({ context: "settings search keyword" })`project`,
     msg({ context: "settings search keyword" })`overview`,

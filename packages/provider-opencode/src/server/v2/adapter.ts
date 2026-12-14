@@ -4352,7 +4352,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           staleMcpServers: registered
             .map((mcp) => mcp.name)
             .filter((name) => !mcpServers.includes(name)),
-          disabledSkills: tools?.disabledSkills ?? [],
+          disabledSkills: tools?.allSkillsOff ? ["*"] : (tools?.disabledSkills ?? []),
         },
       );
     });
@@ -5237,7 +5237,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           );
         }
       }
-      const skills = yield* skillsMentioned(location, text);
+      const skills = (yield* mcpSessions.read(turnInput.threadId))?.tools?.allSkillsOff
+        ? []
+        : yield* skillsMentioned(location, text);
       const files = yield* promptFiles(turnInput.message.attachments);
       const messageText = turnInput.resume ? "" : yield* promptText(turnInput);
       if (!sending()) return;
@@ -5591,10 +5593,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 resolveExtractedTextPath: host.resolveExtractedTextPath,
               }),
             );
-            const skills = yield* skillsMentioned(
-              { directory: directoryOf(turn.input.runtimePolicy.cwd) },
-              steerInput.message.text,
-            );
+            const skills = (yield* mcpSessions.read(turn.input.threadId))?.tools?.allSkillsOff
+              ? []
+              : yield* skillsMentioned(
+                  { directory: directoryOf(turn.input.runtimePolicy.cwd) },
+                  steerInput.message.text,
+                );
             return { files, messageText, skills };
           }).pipe(
             Effect.onInterrupt(() =>

@@ -39,6 +39,7 @@ import { ScheduledTaskBranchScreen, ScheduledTaskThreadScreen } from "./Schedule
 import { ScheduledTaskScreen, ScheduledTasksScreen } from "./ScheduledTasksScreen.tsx";
 import { SERVER_SETTINGS_TITLES, ServerSettingsScreen } from "./ServerSettingsScreen.tsx";
 import { SettingsScreen } from "./SettingsScreen.tsx";
+import { SkillScreen, SkillsScreen } from "./SkillsScreen.tsx";
 import { IssueTrackerScreen, SourceControlProviderScreen } from "./SourceControlScreens.tsx";
 import { ThreadRowsScreen } from "./ThreadRowsScreen.tsx";
 import {
@@ -89,6 +90,7 @@ const StandardClientStorageScreen = standardSettings(ClientStorageScreen);
 const StandardDiagnosticsScreen = standardSettings(DiagnosticsScreen);
 const StandardLicenseDetailScreen = standardSettings(LicenseDetailScreen);
 const StandardLabsScreen = standardSettings(LabsScreen);
+const StandardSkillScreen = standardSettings(SkillScreen);
 const StandardUsageAccountScreen = standardSettings(UsageAccountScreen);
 
 export function SettingsTab() {
@@ -293,6 +295,17 @@ export function SettingsTab() {
         component={StandardLabsScreen}
         getId={() => "Labs"}
         options={{ title: m(msg("Labs")) }}
+      />
+      <SettingsStack.Screen
+        name="Skills"
+        component={SkillsScreen}
+        getId={() => "Skills"}
+        options={{ title: m(msg("Skills")) }}
+      />
+      <SettingsStack.Screen
+        name="Skill"
+        component={StandardSkillScreen}
+        options={{ title: m(msg("Skill")) }}
       />
       <SettingsStack.Screen
         name="Archive"

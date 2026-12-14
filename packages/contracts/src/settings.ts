@@ -1773,6 +1773,8 @@ export const ServerSettings = Schema.Struct({
   mcpServers: McpServers.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Skill names hidden from every agent on this environment. */
   disabledSkills: DisabledSkills.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  /** Global T3 gate, applied before any project or thread skill preferences. */
+  skillsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Standalone Magic Composer settings (pre-send split gate & new-thread live-fill). */
   magicComposer: MagicComposerSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_MAGIC_COMPOSER_SETTINGS)),
@@ -2462,6 +2464,7 @@ export const ServerSettingsPatch = Schema.Struct({
    */
   mcpServers: Schema.optionalKey(Schema.Record(McpServerName, Schema.NullOr(McpServerConfig))),
   disabledSkills: Schema.optionalKey(DisabledSkills),
+  skillsEnabled: Schema.optionalKey(Schema.Boolean),
   magicComposer: Schema.optionalKey(MagicComposerSettingsPatch),
   topGit: Schema.optionalKey(
     Schema.Struct({

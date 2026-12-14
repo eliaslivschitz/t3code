@@ -18,6 +18,11 @@ import {
   AgentToolsList,
   AgentToolsListError,
   AgentToolsListInput,
+  SkillDeleteInput,
+  SkillDeleteResult,
+  SkillLibraryError,
+  SkillRead,
+  SkillReadInput,
   McpServerOAuthCompleteInput,
   McpServerOAuthCompleteResult,
   McpServerOAuthDisconnectInput,
@@ -495,6 +500,7 @@ import {
   ServerSignalProcessResult,
   ServerUpsertKeybindingInput,
   ServerUpsertKeybindingResult,
+  SkillList,
 } from "./server.ts";
 import {
   HostResourcesSnapshot,
@@ -731,6 +737,9 @@ export const WS_METHODS = {
   serverRefreshProviders: "server.refreshProviders",
   toolsList: "tools.list",
   toolsAgentMcpServers: "tools.agentMcpServers",
+  skillsList: "skills.list",
+  skillsRead: "skills.read",
+  skillsDelete: "skills.move",
   serverGetProviderRuntimeModeLimits: "server.getProviderRuntimeModeLimits",
   serverUpdateProvider: "server.updateProvider",
   serverUpdateServer: "server.updateServer",
@@ -1141,6 +1150,24 @@ const WsToolsListRpc = Rpc.make(WS_METHODS.toolsList, {
   payload: AgentToolsListInput,
   success: AgentToolsList,
   error: Schema.Union([AgentToolsListError, ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsSkillsListRpc = Rpc.make(WS_METHODS.skillsList, {
+  payload: Schema.Struct({}),
+  success: SkillList,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsSkillsReadRpc = Rpc.make(WS_METHODS.skillsRead, {
+  payload: SkillReadInput,
+  success: SkillRead,
+  error: Schema.Union([SkillLibraryError, EnvironmentAuthorizationError]),
+});
+
+const WsSkillsDeleteRpc = Rpc.make(WS_METHODS.skillsDelete, {
+  payload: SkillDeleteInput,
+  success: SkillDeleteResult,
+  error: Schema.Union([SkillLibraryError, EnvironmentAuthorizationError]),
 });
 
 /** Servers the environment's agents load from their own configs, ready to add to T3's list. */
@@ -3197,6 +3224,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerRefreshProvidersRpc,
   WsToolsListRpc,
   WsToolsAgentMcpServersRpc,
+  WsSkillsListRpc,
+  WsSkillsReadRpc,
+  WsSkillsDeleteRpc,
   WsServerUpdateProviderRpc,
   WsProviderConsumeResetCreditRpc,
   WsProviderAuthStartRpc,

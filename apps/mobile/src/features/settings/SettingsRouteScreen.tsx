@@ -335,6 +335,7 @@ function useSettingsIndexSections(): SettingsListSection[] {
           ? [serverPage("SettingsStallWatchdog", "stethoscope", gt`Stall watchdog`)]
           : []),
         serverPage("SettingsMcpServers", "wrench.and.screwdriver", gt`MCP servers`),
+        serverPage("SettingsSkills", "wand.and.stars", gt`Skills`),
         serverPage("SettingsMagicComposer", "bolt.circle", gt`Magic Composer`),
         serverPage("SettingsDecisionEngine", "slider.horizontal.3", gt`Decision Engine`),
         serverPage("SettingsThreads", "text.bubble", gt`Threads`),

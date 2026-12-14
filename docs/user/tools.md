@@ -86,6 +86,22 @@ supported yet.
 exact name. Only Claude, Codex and OpenCode apply it; other agents have no way to hide one skill, so they
 can still use it.
 
+### Settings → Skills
+
+**Settings → Skills** lists every skill your agents load on that environment, grouped by name and
+searchable. **View** shows a skill's `SKILL.md` and the other files in its folder.
+
+**Send skills to agents** is off by default for the whole environment. While off, T3 skips skill
+expansion even if a project or thread enables a skill. Providers with independent discovery may
+still load their own skills. Start a fresh thread to keep earlier skill text out of the conversation.
+
+**Delete** moves a personal skill to **Trash** after you confirm. Shared skills affect every
+provider using that folder. Choose **Restore** in **Trash** to recover a skill into **Disabled**.
+Skills in **Disabled** stay outside provider discovery even when the global switch is on.
+
+For one-off use in a terminal, run `t3 skills list`, `t3 skills search motion`, or
+`t3 skills show better-motion`. These commands read local personal skills without enabling them.
+
 ## Per project
 
 Ask an agent to add a server for one project only, or to switch one off there. In the file,

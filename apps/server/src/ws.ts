@@ -18,6 +18,7 @@ import * as Context from "effect/Context";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
+import * as SkillLibrary from "./skills/SkillLibrary.ts";
 import { listAgentTools } from "./mcp/resolveAgentTools.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as DecisionEngine from "./decisionEngine/DecisionEngine.ts";
@@ -2086,6 +2087,7 @@ export const layerWsRpc = (
           ),
         );
       const agentMcpServers = yield* AgentMcpServers.AgentMcpServers;
+      const skillLibrary = yield* SkillLibrary.SkillLibrary;
       const analytics = yield* AnalyticsService.AnalyticsService;
       const originProps = clientAnalyticsProps;
       const recordClientCommandAnalytics = (command: OrchestrationV2Command) => {
@@ -3734,6 +3736,9 @@ export const layerWsRpc = (
             Effect.andThen(peerLinkRequests.answer(input)),
           ),
         [WS_METHODS.toolsAgentMcpServers]: () => agentMcpServers.list,
+        [WS_METHODS.skillsList]: () => skillLibrary.list,
+        [WS_METHODS.skillsRead]: (input) => skillLibrary.read(input),
+        [WS_METHODS.skillsDelete]: (input) => skillLibrary.remove(input),
         [WS_METHODS.toolsList]: Effect.fnUntraced(function* (input) {
           const thread =
             input.threadId === undefined
@@ -3748,6 +3753,15 @@ export const layerWsRpc = (
                   ),
                 )).thread;
           const projectId = thread?.projectId ?? input.projectId ?? null;
+          const settings = yield* serverSettings.getSettings;
+          if (!settings.skillsEnabled) {
+            return listAgentTools({
+              settings,
+              projectId,
+              overrides: thread?.toolOverrides,
+              providers: [],
+            });
+          }
           // Some providers (Claude) scan skills per folder: the thread's worktree or project root.
           const cwd =
             thread?.worktreePath ??
@@ -3775,7 +3789,7 @@ export const layerWsRpc = (
             );
           }
           return listAgentTools({
-            settings: yield* serverSettings.getSettings,
+            settings,
             projectId,
             overrides: thread?.toolOverrides,
             providers: yield* providerRegistry.getProviders,
