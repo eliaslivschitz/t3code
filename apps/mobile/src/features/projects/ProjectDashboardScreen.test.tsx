@@ -19,6 +19,7 @@ vi.mock("../../state/projects", async () => {
       organizeTopics: { label: "organize" },
       setThreadTopic: { label: "move" },
       renameTopic: { label: "rename" },
+      readFile: () => null,
     },
   };
 });
@@ -271,8 +272,12 @@ vi.mock("../settings/components/SettingsScreen", () => ({
   },
 }));
 vi.mock("../../state/environments", () => ({ useEnvironments: () => ({ environments: [] }) }));
+vi.mock("../../state/presentation", () => ({
+  useEnvironmentPresentation: () => ({ isReady: true, presentation: null }),
+}));
 vi.mock("../../state/entities", () => ({
   useQuietThreadShells: () => [],
+  useEnvironmentServerConfig: () => null,
   useProjects: () => [
     {
       id: "a",
@@ -280,6 +285,7 @@ vi.mock("../../state/entities", () => ({
       title: "Alpha",
       workspaceRoot: "/work/alpha",
       createdAt: "2024-01-01",
+      scripts: [],
     },
     {
       id: "z",
@@ -287,6 +293,7 @@ vi.mock("../../state/entities", () => ({
       title: "Zulu",
       workspaceRoot: "/work/bee",
       createdAt: "2025-01-01",
+      scripts: [],
     },
   ],
 }));
@@ -296,6 +303,7 @@ vi.mock("../../state/query", () => ({
     query ?? { data: null, error: null, isPending: false, refresh: () => undefined },
 }));
 vi.mock("../../state/session", () => ({
+  environmentSession: { sessionStateAtom: () => null },
   useEnvironmentSessionState: () => ({
     data: { authenticated: true, sessionId: "device-session" },
   }),

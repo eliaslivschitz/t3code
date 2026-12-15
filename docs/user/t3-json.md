@@ -45,6 +45,10 @@ Add `"$schema": "https://t3.codes/schema/t3.json"` for editor autocomplete and v
       "icon": "build",
       "runOnSettle": true
     }
+  ],
+  "links": [
+    { "name": "Grafana", "url": "https://grafana.example.com/d/app" },
+    { "name": "Staging", "url": "https://staging.example.com" }
   ]
 }
 ```
@@ -60,6 +64,7 @@ Add `"$schema": "https://t3.codes/schema/t3.json"` for editor autocomplete and v
 | `ignoreRepositories`         | Repo-relative paths to exclude in [multi-repo projects](./multi-repo-projects.md).                                                                                                            |
 | `worktreeLayout`             | Custom `{ "create": "...", "remove": "..." }` commands for multi-repo or custom worktrees (requires approval; see [Custom worktree layout](./multi-repo-projects.md#custom-worktree-layout)). |
 | `scripts`                    | Up to 50 project actions (see below).                                                                                                                                                         |
+| `links`                      | Up to 20 `{ "name": "...", "url": "..." }` links (`http` or `https` only) shown on the project page.                                                                                          |
 
 ## Project actions (`scripts`)
 
@@ -78,3 +83,9 @@ Import `t3.json` scripts or define local actions in **Settings → Projects → 
 | `autoOpenPreview`     | Automatically opens the browser panel at `previewUrl` on script start.                                                                                                                        |
 
 > Note: In multi-repo projects, only the project folder's `t3.json` is read—nested repo `t3.json` files are ignored.
+
+## Project page runbook
+
+The project page lists the project's links and its saved actions, so a project's dashboards, docs, and scripts sit in one place. Actions from `t3.json` appear there only after you import them in **Settings → Projects → Actions** or an agent saves them to the project.
+
+Links open on the device you are viewing the page from, not on the machine running T3 Code. Use an address that device can reach, such as a public or Tailscale address, rather than `localhost`.

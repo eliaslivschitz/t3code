@@ -12,6 +12,7 @@ export const T3_PROJECT_FILE_SCHEMA_URL = "https://t3.codes/schema/t3.json";
 const T3_PROJECT_FILE_PATH_MAX_LENGTH = 512;
 const T3_PROJECT_FILE_COMMAND_MAX_LENGTH = 4096;
 const T3_PROJECT_FILE_MAX_SCRIPTS = 50;
+const T3_PROJECT_FILE_MAX_LINKS = 20;
 
 // Encoded-side annotations survive into JSON Schema; decoding still trims and rejects empty strings.
 const trimmedNonEmpty = (annotations: { readonly description: string }, maxLength?: number) => {
@@ -75,6 +76,33 @@ export const T3ProjectFileScript = Schema.Struct({
   description: "A project script that team members can import into T3 Code.",
 });
 export type T3ProjectFileScript = typeof T3ProjectFileScript.Type;
+
+export const T3ProjectFileLink = Schema.Struct({
+  name: trimmedNonEmpty({ description: "Label shown for the link on the project page." }, 128),
+  url: Schema.String.annotate({
+    description:
+      "An http or https address. It opens on the device viewing the project page, so use an address that device can reach rather than localhost.",
+  }).check(
+    Schema.isMaxLength(2048),
+    // Only a unicode-flagged pattern is exported to JSON Schema; a case-insensitive one is dropped.
+    Schema.isPattern(/^https?:\/\/[^\s/$.?#][^\s]*$/u),
+    // The pattern passes addresses no client can open, such as a bad port or a control character.
+    Schema.makeFilter((value: string) => {
+      if (/\p{Cc}/u.test(value)) return "Link URL must not contain control characters.";
+      try {
+        const { protocol } = new URL(value);
+        return protocol === "http:" || protocol === "https:"
+          ? true
+          : "Link URL must use http:// or https://.";
+      } catch {
+        return "Link URL must be a valid http:// or https:// URL.";
+      }
+    }),
+  ),
+}).annotate({
+  description: "A link shown on the project page, such as a dashboard, runbook or staging site.",
+});
+export type T3ProjectFileLink = typeof T3ProjectFileLink.Type;
 
 export const T3ProjectFile = Schema.Struct({
   $schema: Schema.optionalKey(
@@ -147,6 +175,11 @@ export const T3ProjectFile = Schema.Struct({
         description: "Project scripts shared with everyone who opens this repository in T3 Code.",
       })
       .check(Schema.isMaxLength(T3_PROJECT_FILE_MAX_SCRIPTS)),
+  ),
+  links: Schema.optionalKey(
+    Schema.Array(T3ProjectFileLink)
+      .annotate({ description: "Links shown on the project page in T3 Code." })
+      .check(Schema.isMaxLength(T3_PROJECT_FILE_MAX_LINKS)),
   ),
 }).annotate({
   title: "T3 project file",

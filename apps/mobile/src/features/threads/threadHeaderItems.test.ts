@@ -2,33 +2,40 @@ import { expect, it } from "vite-plus/test";
 
 import type { AppBarMenu } from "../../components/ui/AppBar.types";
 import { splitAndroidHeaderActions } from "../../components/ui/headerMenu.android";
-import { buildThreadHeaderItems } from "./threadHeaderItems";
+import { buildDraftThreadMenu, buildThreadHeaderActions } from "./threadHeaderItems";
 
 const noop = () => {};
-const row = (title: string) => ({ title, icon: "circle", onPress: noop });
 const gitMenu: AppBarMenu = {
   title: "Git controls",
   icon: "ellipsis",
   items: [{ id: "git-status", title: "main", onPress: noop }],
 };
 
-// Android shows one inline button plus an automatic overflow once a narrow bar has more than two
-// actions, which would sit beside the explicit menu.
-it("never gives the bar a third action or an overflow-only one", () => {
-  const { actions, menu } = buildThreadHeaderItems({
-    labels: { files: "Open files", threadPage: "Thread page", menu: "Thread actions" },
-    files: { selected: false, disabled: false, onPress: noop },
-    threadPage: noop,
-    agents: row("Agents"),
+// A narrow Android bar keeps one unpinned action and folds the rest into an automatic overflow.
+it("keeps a saved thread's three buttons in the bar at any width", () => {
+  const actions = buildThreadHeaderActions({
+    labels: { threadPage: "Thread page", actions: "Thread actions" },
     beads: { title: "Beads", icon: "circle.inset.filled", onPress: noop },
-    gitMenu,
-    terminal: row("Open terminal"),
-    editor: row("Open in Devin"),
-    mergeBack: row("Merge back to Source"),
+    threadPage: noop,
+    actionsPane: { selected: false, onPress: noop },
   });
-  expect(menu).not.toBeNull();
-  expect(actions.some((action) => action.overflowOnly)).toBe(false);
+  expect(actions.map((action) => action.pinned)).toEqual([true, true, true]);
   for (const wide of [false, true]) {
     expect(splitAndroidHeaderActions(actions, wide).overflowActions).toEqual([]);
+  }
+});
+
+// A titled group would become a submenu on Android.
+it("gives a draft one menu of untitled inline sections", () => {
+  const menu = buildDraftThreadMenu({
+    title: "Thread actions",
+    files: { title: "Open files", icon: "folder", onPress: noop },
+    gitMenu,
+    editor: { title: "Open in Devin", icon: "desktopcomputer", onPress: noop },
+  });
+  expect(menu?.items).toHaveLength(3);
+  for (const section of menu?.items ?? []) {
+    expect(section).toMatchObject({ inline: true });
+    expect(section.title).toBeUndefined();
   }
 });

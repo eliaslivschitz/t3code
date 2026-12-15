@@ -27,6 +27,7 @@ import IconBellRinging from "@tabler/icons-react-native/IconBellRinging";
 import IconBolt from "@tabler/icons-react-native/IconBolt";
 import IconBox from "@tabler/icons-react-native/IconBox";
 import IconBrain from "@tabler/icons-react-native/IconBrain";
+import IconBug from "@tabler/icons-react-native/IconBug";
 import IconCamera from "@tabler/icons-react-native/IconCamera";
 import IconCameraRotate from "@tabler/icons-react-native/IconCameraRotate";
 import IconCar from "@tabler/icons-react-native/IconCar";
@@ -250,6 +251,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   internaldrive: IconDatabase,
   iphone: IconDeviceMobile,
   keyboard: IconKeyboard,
+  ladybug: IconBug,
   laptopcomputer: IconDeviceLaptop,
   link: IconLink,
   "list.number": IconListNumbers,

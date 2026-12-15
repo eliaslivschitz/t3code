@@ -1,8 +1,13 @@
 ﻿import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { presentedProjectDashboard } from "@t3tools/client-runtime/state/project-board";
 import projectDashboardHtml from "@t3tools/mobile-project-dashboard";
-import { projectCountLabels, projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
+import {
+  isProjectLinkUrl,
+  projectCountLabels,
+  projectDashboardLabels,
+} from "@t3tools/shared/projectDashboardCopy";
+import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import type { ProjectDirectorySort } from "@t3tools/project-dashboard-dom";
 import { projectOverview } from "@t3tools/project-dashboard-dom/overview";
 import Storage from "expo-sqlite/kv-store";
@@ -15,6 +20,7 @@ import type { AppBarProps } from "../../components/ui/AppBar.types";
 import { useProjectDirectoryToolbar } from "./useProjectDirectoryToolbar";
 import { useProjectWork } from "./useProjectWork";
 import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
+import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
@@ -23,7 +29,11 @@ import { projectFaviconUrlAtom } from "../../state/assets";
 import { environmentProjects } from "../../state/projects";
 import { resolveProjectIconGlyph } from "../../lib/projectIcon";
 import { projectDirectoryActivity } from "@t3tools/client-runtime/state/thread-inbox";
-import { useProjects, useQuietThreadShells } from "../../state/entities";
+import {
+  useEnvironmentServerConfig,
+  useProjects,
+  useQuietThreadShells,
+} from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentSessionState } from "../../state/session";
 import { serverEnvironment } from "../../state/server";
@@ -33,6 +43,7 @@ import { useDeviceType } from "../../native/native-layout-metrics";
 import { ProjectSettingsSheet } from "./ProjectOpenWaMcpSection";
 import { ProjectTopicThreadList } from "./ProjectTopicThreadList";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { useT3ProjectFile } from "./useT3ProjectFile";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import {
   parseProjectPageAction,
@@ -440,6 +451,8 @@ export function Dashboard({
         )
       : null,
   );
+  const t3File = useT3ProjectFile(project ?? null);
+  const serverConfig = useEnvironmentServerConfig(environmentId);
   // A pull's spinner holds until its refetch settles, over data or a failed first read alike.
   if (pulled && !dashboard.isPending) setPulled(false);
   const title = titleOverride ?? project?.title ?? gt`Project dashboard`;
@@ -461,6 +474,7 @@ export function Dashboard({
   // call separates it from its later uses (docs/internals/10_web-ui.md).
   const labels = projectDashboardLabels(m);
   const status = connected ? null : gt`Disconnected`;
+  const links = t3File.file?.links;
   const page: ProjectPage = {
     kind: "dashboard",
     content: {
@@ -475,6 +489,11 @@ export function Dashboard({
       error: dashboard.error,
       showUsage,
       hideThreads: true,
+      links,
+      scripts: project
+        ? resolveProjectScripts(serverConfig?.settings ?? DEFAULT_SERVER_SETTINGS, project)
+        : undefined,
+      projectFileInvalid: t3File.invalid,
     },
     work: work.page,
   };
@@ -493,6 +512,10 @@ export function Dashboard({
           );
         break;
       }
+      case "open-link":
+        if (isProjectLinkUrl(action.url) && links?.some((link) => link.url === action.url))
+          void tryOpenExternalUrl(action.url);
+        break;
       default:
         work.onAction(action);
     }
@@ -516,6 +539,7 @@ export function Dashboard({
               setPulled(true);
               dashboard.refresh();
               work.refresh();
+              t3File.refresh();
             }
           : undefined
       }

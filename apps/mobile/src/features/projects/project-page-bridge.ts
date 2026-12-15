@@ -6,6 +6,7 @@ import type {
   ProjectDashboardTarget,
 } from "@t3tools/project-dashboard-dom";
 import type { HtmlRenderTheme } from "@t3tools/shared/htmlRender";
+import { isProjectLinkUrl } from "@t3tools/shared/projectDashboardCopy";
 import {
   parseProjectTasksAction,
   type ProjectTasksAction,
@@ -45,6 +46,9 @@ export type ProjectPage =
         | "marks"
         | "showUsage"
         | "hideThreads"
+        | "links"
+        | "scripts"
+        | "projectFileInvalid"
       >;
       readonly work?: ProjectWorkPage;
     };
@@ -61,7 +65,8 @@ export type ProjectPageAction =
   | ProjectTasksAction
   | ProjectDashboardTarget
   | { readonly kind: "ready" | "settings" }
-  | { readonly kind: "height"; readonly height: number };
+  | { readonly kind: "height"; readonly height: number }
+  | { readonly kind: "open-link"; readonly url: string };
 
 export function parseProjectPageAction(raw: string): ProjectPageAction | null {
   let message: unknown;
@@ -91,6 +96,10 @@ export function parseProjectPageAction(raw: string): ProjectPageAction | null {
     case "thread":
       return "threadId" in message && typeof message.threadId === "string"
         ? { kind: "thread", threadId: message.threadId }
+        : null;
+    case "open-link":
+      return "url" in message && isProjectLinkUrl(message.url)
+        ? { kind: "open-link", url: message.url }
         : null;
     default:
       return parseProjectTasksAction(message);

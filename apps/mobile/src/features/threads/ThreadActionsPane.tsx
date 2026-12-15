@@ -1,0 +1,172 @@
+import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
+import { useGT, useMessages } from "gt-react-native";
+import { use } from "react";
+import { ScrollView } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { AppBar } from "../../components/ui/AppBar";
+import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
+import { isAppSymbolName } from "../../components/ui/AppSymbol";
+import { ListActionRow } from "../../components/ui/ListActionRow";
+import { ListRowLayout } from "../../components/ui/ListRowLayout";
+import { ListSection } from "../../components/ui/ListSection";
+import { ScreenContent } from "../../components/ui/ScreenContent";
+import { SheetPane } from "../../components/ui/SheetPane";
+import { useEnvironmentScope } from "../../state/session";
+import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
+import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
+import {
+  threadTerminalMenu,
+  useThreadGitMenuDefinition,
+  type ThreadGitControlsProps,
+} from "./ThreadGitControls";
+import { useOpenInDevinRow } from "./ThreadHeader";
+import { useThreadTerminalControls } from "./useThreadTerminalControls";
+
+type ActionItem = Extract<AppBarMenuItem, { readonly onPress: () => void }>;
+
+const flattenItems = (items: ReadonlyArray<AppBarMenuItem>): ActionItem[] =>
+  items.flatMap((item) => ("items" in item ? flattenItems(item.items) : [item]));
+
+// These open another pane of this inspector; every other row opens a route over it.
+const IN_PLACE_ITEM_IDS = new Set(["thread-files", "thread-agents", "git-more"]);
+
+/** The saved thread's actions, the inspector pane that replaces the header's menu. */
+export function ThreadActionsPane(props: {
+  readonly environmentId: EnvironmentId;
+  readonly gitControls: ThreadGitControlsProps;
+  /** The folder Devin opens. */
+  readonly cwd: string | null;
+  readonly worktreePath: string | null;
+  readonly onOpenFiles: (() => void) | null;
+  readonly onOpenAgents: (() => void) | null;
+  readonly mergeBack: {
+    readonly targetTitle: string | null;
+    readonly onPress: () => void;
+  } | null;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const insets = useSafeAreaInsets();
+  const closeInspectorSheet = use(InspectorSheetContext);
+  const canOperate = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
+  const gitMenu = useThreadGitMenuDefinition(props.gitControls);
+  const terminal = useThreadTerminalControls({
+    enabled: true,
+    threadDetailWorktreePath: props.worktreePath,
+  });
+  const terminalMenu = threadTerminalMenu(terminal, messages);
+  const editor = useOpenInDevinRow(props.environmentId, props.cwd);
+
+  const sections = [
+    {
+      id: "workspace",
+      title: gt`Workspace`,
+      items: [
+        props.onOpenFiles
+          ? {
+              id: "thread-files",
+              title: gt`Open files`,
+              icon: "folder",
+              disabled: !props.gitControls.canOpenFiles,
+              onPress: props.onOpenFiles,
+            }
+          : null,
+        editor ? { id: "thread-editor", ...editor } : null,
+      ].filter((item) => item !== null),
+    },
+    ...(gitMenu ? [{ id: "git", title: gitMenu.title, items: flattenItems(gitMenu.items) }] : []),
+    ...(terminalMenu
+      ? [
+          {
+            id: "terminal",
+            title: terminalMenu.title,
+            items: [
+              // The menu lists only live sessions, and none while they load: this opens the
+              // default terminal for a reader or after it exited, without starting another shell.
+              ...(terminal.terminalSessions.length === 0
+                ? [
+                    {
+                      id: "terminal-open",
+                      title: gt`Open terminal`,
+                      icon: "terminal",
+                      onPress: () => terminal.onOpenTerminal(),
+                    },
+                  ]
+                : []),
+              ...flattenItems(terminalMenu.items),
+            ],
+          },
+        ]
+      : []),
+    {
+      id: "thread",
+      title: gt`Thread`,
+      items: [
+        props.onOpenAgents
+          ? {
+              id: "thread-agents",
+              title: gt`Agents`,
+              icon: "person.2",
+              onPress: props.onOpenAgents,
+            }
+          : null,
+        props.mergeBack
+          ? {
+              id: "thread-merge-back",
+              title: props.mergeBack.targetTitle
+                ? gt`Merge back to ${{ title: props.mergeBack.targetTitle }}`
+                : gt`Merge back to source`,
+              icon: PullRequestGlyph.merged,
+              subtitle: gt`Bring this thread's latest turn into its source`,
+              disabled: !canOperate,
+              onPress: props.mergeBack.onPress,
+            }
+          : null,
+      ].filter((item) => item !== null),
+    },
+  ].filter((section) => section.items.length > 0);
+
+  // A route opened over the compact sheet waits for the sheet to close.
+  const press = (item: ActionItem) => {
+    if (closeInspectorSheet === null || IN_PLACE_ITEM_IDS.has(item.id)) item.onPress();
+    else closeInspectorSheet(item.onPress);
+  };
+  const row = (item: ActionItem) => {
+    const icon = item.icon !== undefined && isAppSymbolName(item.icon) ? item.icon : undefined;
+    return item.id === "git-status" ? (
+      <ListRowLayout key={item.id} icon={icon} label={item.title} description={item.subtitle} />
+    ) : (
+      <ListActionRow
+        key={item.id}
+        icon={icon}
+        label={item.title}
+        description={item.subtitle}
+        disabled={item.disabled}
+        tone={item.destructive ? "danger" : "default"}
+        onPress={() => press(item)}
+      />
+    );
+  };
+
+  return (
+    <SheetPane surface="screen">
+      <AppBar title={gt`Thread actions`} />
+      <ScreenContent insetHorizontal>
+        <ScrollView
+          nestedScrollEnabled
+          className="flex-1"
+          contentInsetAdjustmentBehavior="automatic"
+          contentContainerClassName="gap-4 px-5 pt-2 pb-6"
+          contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
+        >
+          {sections.map((section) => (
+            <ListSection key={section.id} title={section.title}>
+              {section.items.map(row)}
+            </ListSection>
+          ))}
+        </ScrollView>
+      </ScreenContent>
+    </SheetPane>
+  );
+}

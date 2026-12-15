@@ -115,7 +115,12 @@ async function prepareStreamScripts() {
       ],
       [
         "apps/mobile/src/features/projects",
-        ["project-dashboard.browser.tsx", "project-work-dom.tsx", "project-tasks-bridge.ts"],
+        [
+          "project-dashboard.browser.tsx",
+          "project-work-dom.tsx",
+          "project-tasks-bridge.ts",
+          "project-page-bridge.ts",
+        ],
         generateProjectDashboard,
       ],
       ["packages/project-dashboard-dom/src", null, generateProjectDashboard],

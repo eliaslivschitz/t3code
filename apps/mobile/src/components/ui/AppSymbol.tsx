@@ -11,7 +11,7 @@ import IconFileDiff from "@tabler/icons-react-native/IconFileDiff";
 import IconRobot from "@tabler/icons-react-native/IconRobot";
 import { SymbolView as ExpoSymbolView } from "expo-symbols";
 import { withUniwind } from "uniwind";
-import type { AppSymbolViewProps } from "./AppSymbol.android";
+import type { AppSymbolName, AppSymbolViewProps } from "./AppSymbol.android";
 
 export type { SFSymbol } from "expo-symbols";
 export type { AppSymbolName, AppSymbolViewProps } from "./AppSymbol.android";
@@ -29,6 +29,11 @@ const CUSTOM_ICONS = {
   whatsapp: IconBrandWhatsapp,
   robot: IconRobot,
 };
+
+// SF Symbols draw by name, so iOS has no closed list to check against.
+export function isAppSymbolName(name: string): name is Extract<AppSymbolName, string> {
+  return name.length > 0;
+}
 
 function AppSymbolView(props: AppSymbolViewProps) {
   const name = typeof props.name === "string" ? props.name : props.name.ios;

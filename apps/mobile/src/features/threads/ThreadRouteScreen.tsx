@@ -83,6 +83,7 @@ import { NewTaskDraftRouteScreen, type NewTaskDraftRouteParams } from "./NewTask
 import { GitOverviewSheet } from "./git/GitOverviewSheet";
 import { ThreadAgentsSheet, useThreadHasSubagents } from "./ThreadAgentsSheet";
 import { ThreadBeadsPane } from "../beads/ThreadBeadsPane";
+import { ThreadActionsPane } from "./ThreadActionsPane";
 import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSelectedThreadGitActions } from "../../state/use-selected-thread-git-actions";
@@ -981,6 +982,14 @@ function ThreadRouteContent(
     setChosenInspectorMode("beads");
     showInspector();
   };
+  const handleOpenActionsInspector = () => {
+    if (selectedThread === null) {
+      return;
+    }
+    navigation.setParams({ inspector: undefined });
+    setChosenInspectorMode("actions");
+    showInspector();
+  };
   const handleOpenAgentsInspector = () => {
     if (selectedThread === null) {
       return;
@@ -1008,6 +1017,41 @@ function ThreadRouteContent(
     };
     navigation.navigate("ThreadFile", params);
   };
+  const threadPageId = selectedThread ? threadPageAttachmentId(selectedThread.id) : null;
+  const handleOpenThreadPage =
+    selectedThread && threadPageId !== null
+      ? () =>
+          void navigation.navigate("ThreadAttachment", {
+            environmentId: String(selectedThread.environmentId),
+            threadId: String(selectedThread.id),
+            attachmentId: threadPageId,
+            name: selectedThread.title || gt`Thread page`,
+            mimeType: "text/html",
+            sizeBytes: "0",
+            htmlRender: "1",
+            threadPage: "1",
+          })
+      : undefined;
+
+  const threadGitControlProps = {
+    environmentId: environmentIdRaw ?? "",
+    threadId: threadId ?? "",
+    onOpenFilesInspector: selectedThreadCwd !== null ? handleOpenFilesInspector : undefined,
+    onOpenGitInspector: handleOpenGitInspector,
+    currentBranch: selectedThread?.branch ?? null,
+    tracksRepositories: (selectedThreadProject?.trackedFolders?.length ?? 0) > 0,
+    gitStatus: gitStatus.data,
+    gitOperationLabel: gitState.gitOperationLabel,
+    canOpenFiles: Boolean(selectedThreadProject?.workspaceRoot),
+    onOpenThreadPage: handleOpenThreadPage,
+    onPull: gitActions.onPullSelectedThreadBranch,
+    onRunAction: gitActions.onRunSelectedThreadGitAction,
+  };
+  const requiresWorktreePath =
+    selectedThreadDetail === null ||
+    selectedThreadCreation?.message.creation?.workspaceMode === "worktree" ||
+    selectedThreadDetail.runs.findLast((run) => run.workspacePreparation !== undefined)
+      ?.workspacePreparation?.type === "worktree";
   const renderGitInspector = () => (
     <GitOverviewSheet
       presentation="inspector"
@@ -1029,6 +1073,26 @@ function ThreadRouteContent(
         environmentId={environmentId}
         projectId={selectedThread.projectId}
         threadId={ThreadId.make(threadId)}
+      />
+    ) : null;
+  const renderActionsInspector = () =>
+    selectedThread !== null ? (
+      <ThreadActionsInspectorWhileVisible
+        active={inspectorMode === "actions"}
+        environmentId={selectedThread.environmentId}
+        gitControls={threadGitControlProps}
+        cwd={requiresWorktreePath ? selectedThreadWorktreePath : selectedThreadCwd}
+        worktreePath={selectedThreadWorktreePath}
+        onOpenFiles={selectedThreadCwd !== null ? handleOpenFilesInspector : null}
+        onOpenAgents={hasSubagents ? handleOpenAgentsInspector : null}
+        mergeBack={
+          mergeBackTargetThreadId !== null && mergeBackRun !== null
+            ? {
+                targetTitle: mergeBackTargetThread?.title ?? null,
+                onPress: () => void handleMergeBack(),
+              }
+            : null
+        }
       />
     ) : null;
   const renderFilesInspector = () =>
@@ -1093,6 +1157,7 @@ function ThreadRouteContent(
             { key: "git", render: renderGitInspector, prewarm: true },
             { key: "agents", render: renderAgentsInspector },
             { key: "beads", render: renderBeadsInspector },
+            { key: "actions", render: renderActionsInspector },
             ...(props.renderInspector ? [{ key: "route", render: props.renderInspector }] : []),
           ],
         };
@@ -1149,36 +1214,6 @@ function ThreadRouteContent(
     }
   };
 
-  const threadPageId = selectedThread ? threadPageAttachmentId(selectedThread.id) : null;
-  const handleOpenThreadPage =
-    selectedThread && threadPageId !== null
-      ? () =>
-          void navigation.navigate("ThreadAttachment", {
-            environmentId: String(selectedThread.environmentId),
-            threadId: String(selectedThread.id),
-            attachmentId: threadPageId,
-            name: selectedThread.title || gt`Thread page`,
-            mimeType: "text/html",
-            sizeBytes: "0",
-            htmlRender: "1",
-            threadPage: "1",
-          })
-      : undefined;
-
-  const threadGitControlProps = {
-    environmentId: environmentIdRaw ?? "",
-    threadId: threadId ?? "",
-    onOpenFilesInspector: selectedThreadCwd !== null ? handleOpenFilesInspector : undefined,
-    onOpenGitInspector: handleOpenGitInspector,
-    currentBranch: selectedThread?.branch ?? null,
-    tracksRepositories: (selectedThreadProject?.trackedFolders?.length ?? 0) > 0,
-    gitStatus: gitStatus.data,
-    gitOperationLabel: gitState.gitOperationLabel,
-    canOpenFiles: Boolean(selectedThreadProject?.workspaceRoot),
-    onOpenThreadPage: handleOpenThreadPage,
-    onPull: gitActions.onPullSelectedThreadBranch,
-    onRunAction: gitActions.onRunSelectedThreadGitAction,
-  };
   const handleEditFailedCreation = async () => {
     const creation = selectedThreadCreation?.message;
     if (!creation?.creation || routeThreadIdentity === null) {
@@ -1413,11 +1448,6 @@ function ThreadRouteContent(
     );
   }
 
-  const requiresWorktreePath =
-    selectedThreadDetail === null ||
-    selectedThreadCreation?.message.creation?.workspaceMode === "worktree" ||
-    selectedThreadDetail.runs.findLast((run) => run.workspacePreparation !== undefined)
-      ?.workspacePreparation?.type === "worktree";
   const serverConfig = routeEnvironmentRuntime?.serverConfig ?? null;
   return (
     <>
@@ -1448,23 +1478,13 @@ function ThreadRouteContent(
               statusAccent={syncingMessages}
               environmentLabel={selectedEnvironmentConnection?.environmentLabel ?? null}
               originLabel={headerOriginLabel}
-              gitControls={threadGitControlProps}
+              environmentId={selectedThread.environmentId}
+              threadId={selectedThread.id}
               projectId={selectedThread.projectId}
-              hasThreadCwd={selectedThreadCwd !== null}
-              cwd={requiresWorktreePath ? selectedThreadWorktreePath : selectedThreadCwd}
               inspectorMode={inspectorMode}
-              onOpenFilesInspector={handleOpenFilesInspector}
-              hasSubagents={hasSubagents}
-              onOpenAgentsInspector={handleOpenAgentsInspector}
+              onOpenThreadPage={handleOpenThreadPage}
               onOpenBeadsInspector={handleOpenBeadsInspector}
-              mergeBack={
-                mergeBackTargetThreadId !== null && mergeBackRun !== null
-                  ? {
-                      targetTitle: mergeBackTargetThread?.title ?? null,
-                      onPress: () => void handleMergeBack(),
-                    }
-                  : undefined
-              }
+              onOpenActionsInspector={handleOpenActionsInspector}
               onReturnToThread={props.onReturnToThread}
             />
           )
@@ -1655,6 +1675,17 @@ function ThreadBeadsInspectorWhileVisible(props: {
       threadId={props.threadId}
     />
   );
+}
+
+/** Keeps the actions pane's git, terminal and editor subscriptions idle while it is detached or hidden. */
+function ThreadActionsInspectorWhileVisible({
+  active,
+  ...pane
+}: ComponentProps<typeof ThreadActionsPane> & { readonly active: boolean }) {
+  const { panes } = useWorkspacePaneState();
+  const closeInspectorSheet = use(InspectorSheetContext);
+  if (!active || (!panes.auxiliaryPaneVisible && closeInspectorSheet === null)) return null;
+  return <ThreadActionsPane {...pane} />;
 }
 
 /** Avoids keeping overview derivations and live timers active while the Agents pane is detached or hidden. */

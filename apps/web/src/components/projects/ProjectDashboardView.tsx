@@ -13,12 +13,16 @@ import {
   ProjectTasksDom,
   type BranchActionRequest,
 } from "@t3tools/project-dashboard-dom";
-import { projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
+import { isProjectLinkUrl, projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
+import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import { projectTaskLabels } from "@t3tools/shared/projectTasksCopy";
 import { useGT, useLocale, useMessages } from "gt-react";
 import { useRef, useState } from "react";
 import * as Schema from "effect/Schema";
+import { useOpenInSystemBrowser } from "../../browser/useOpenInSystemBrowser";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { useEnvironmentSettings } from "../../hooks/useSettings";
+import { useT3ProjectFileState } from "../../hooks/useT3ProjectFileScripts";
 import { useEnvironment } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope, useEnvironmentSessionState } from "../../state/session";
@@ -26,6 +30,7 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
+import { toastManager } from "../ui/toast";
 import { ProjectOpenWaMcpSection } from "./ProjectOpenWaMcpSection";
 import { useOpenAutomationHome } from "./useOpenAutomationHome";
 
@@ -89,6 +94,11 @@ export function ProjectDashboardView({
     environmentId,
     result.data?.androidRelease?.home ?? null,
   );
+  // The file read needs filesystem access, so a client without it gets no links.
+  const t3File = useT3ProjectFileState(environmentId, project.workspaceRoot || null);
+  const settings = useEnvironmentSettings(environmentId);
+  // Links open on the viewer's device, so a localhost link is never read as the environment's.
+  const openInSystemBrowser = useOpenInSystemBrowser(null);
   // Every hook runs above this line: React Compiler caches a derivation only when no hook
   // call separates it from its later uses (docs/internals/10_web-ui.md).
   const presented = presentedProjectDashboard(shells, environmentId, project.id, result.data);
@@ -96,6 +106,16 @@ export function ProjectDashboardView({
   const taskLabels = projectTaskLabels(resolve);
   const status = connected ? null : gt`Disconnected`;
   const tasksBusy = workView === "tasks" && (tasks.isPending || branchChanging);
+  const openLink = (url: string) => {
+    if (!isProjectLinkUrl(url)) return;
+    void openInSystemBrowser(url).catch((error: unknown) => {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not open page`,
+        description: error instanceof Error ? error.message : gt`An error occurred.`,
+      });
+    });
+  };
   const changeBranch = (request: BranchActionRequest) => {
     if (branchInFlight.current) return;
     branchInFlight.current = true;
@@ -134,6 +154,7 @@ export function ProjectDashboardView({
         onRefresh={() => {
           setBranchError(null);
           result.refresh();
+          t3File.refresh();
           if (workView === "tasks") tasks.refresh();
         }}
         onOpenSettings={() => setSettingsOpen(true)}
@@ -161,6 +182,10 @@ export function ProjectDashboardView({
             />
           ),
         }}
+        links={t3File.file?.links}
+        scripts={resolveProjectScripts(settings, project)}
+        projectFileInvalid={t3File.status === "invalid"}
+        onOpenLink={openLink}
         icon={<ProjectFavicon project={project} className="mt-1 size-8" />}
         renderLink={(target, children, className) => (
           <Link

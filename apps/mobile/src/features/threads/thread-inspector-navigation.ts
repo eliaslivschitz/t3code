@@ -5,7 +5,14 @@ import { resolveMobileSideThreadPresentation } from "@t3tools/client-runtime/sid
 
 import { useWorkspacePaneState } from "../layout/adaptive-workspace-context";
 
-export type ThreadInspectorMode = "route" | "git" | "files" | "agents" | "beads" | "preview";
+export type ThreadInspectorMode =
+  | "route"
+  | "git"
+  | "files"
+  | "agents"
+  | "beads"
+  | "actions"
+  | "preview";
 
 export type ThreadInspectorTarget = {
   /** "linkedThread" is a thread on a linked environment, read through `linked.viaEnvironmentId`. */

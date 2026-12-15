@@ -24,12 +24,19 @@ it("only accepts recognized project actions with appropriate identifiers", () =>
     threadId: "t",
   });
   expect(parseProjectPageAction('{"kind":"settings"}')).toEqual({ kind: "settings" });
+  expect(parseProjectPageAction('{"kind":"open-link","url":"https://grafana.example"}')).toEqual({
+    kind: "open-link",
+    url: "https://grafana.example",
+  });
   for (const value of [
     "null",
     "bad",
     '{"kind":"navigate","url":"https://example.com"}',
     '{"kind":"project","projectId":"one"}',
     '{"kind":"thread","threadId":9}',
+    '{"kind":"open-link","url":"javascript:alert(1)"}',
+    '{"kind":"open-link","url":"file:///etc/passwd"}',
+    '{"kind":"open-link"}',
   ]) {
     expect(parseProjectPageAction(value)).toBe(null);
   }

@@ -15,7 +15,9 @@ import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { vcsActionManager, vcsEnvironment } from "../../state/vcs";
 import { useVcsActionState } from "../../state/use-vcs-action-state";
-import { ThreadHeader } from "./ThreadHeader";
+import { ThreadBar, useOpenInDevinRow } from "./ThreadHeader";
+import { useThreadGitMenuDefinition } from "./ThreadGitControls";
+import { buildDraftThreadMenu } from "./threadHeaderItems";
 
 export function DraftThreadHeader(props: {
   readonly thread: EnvironmentThreadShell;
@@ -47,47 +49,50 @@ export function DraftThreadHeader(props: {
   };
   const requiresThread = () =>
     Dialog.alert(gt`Available after the first message`, gt`This action needs a saved thread.`);
-  return (
-    <ThreadHeader
-      draft
-      projectId={props.project.id}
-      title={gt`New thread`}
-      subtitle=""
-      hasThreadCwd={props.cwd !== null}
-      cwd={props.cwd}
-      inspectorMode={null}
-      onOpenFilesInspector={openFiles}
-      gitControls={{
-        environmentId,
-        threadId: props.thread.id,
-        hasThread: false,
-        tracksRepositories: (props.project.trackedFolders?.length ?? 0) > 0,
-        currentBranch: props.thread.branch,
-        gitStatus: status.data,
-        gitOperationLabel: vcsActionLabelText(progress, messages),
-        canOpenFiles: canReadFiles && props.cwd !== null,
-        onOpenFilesInspector: openFiles,
-        onOpenGitInspector: requiresThread,
-        onPull: async () => {
-          if (!canWriteGit || !props.cwd) return;
-          const result = await pull({ environmentId, input: { cwd: props.cwd } });
-          if (AsyncResult.isFailure(result))
-            Dialog.alert(gt`Could not pull`, String(Cause.squash(result.cause)));
-        },
-        onRunAction: async (input) => {
-          if (!canWriteGit || !props.cwd) return null;
-          const result = await runAction({
-            ...input,
-            projectId: props.project.id,
-            actionId: uuidv4(),
-          });
-          if (AsyncResult.isFailure(result)) {
-            Dialog.alert(gt`Git action failed`, String(Cause.squash(result.cause)));
-            return null;
-          }
-          return result.value;
-        },
-      }}
-    />
-  );
+  const gitMenu = useThreadGitMenuDefinition({
+    environmentId,
+    threadId: props.thread.id,
+    hasThread: false,
+    tracksRepositories: (props.project.trackedFolders?.length ?? 0) > 0,
+    currentBranch: props.thread.branch,
+    gitStatus: status.data,
+    gitOperationLabel: vcsActionLabelText(progress, messages),
+    onOpenFilesInspector: openFiles,
+    onOpenGitInspector: requiresThread,
+    onPull: async () => {
+      if (!canWriteGit || !props.cwd) return;
+      const result = await pull({ environmentId, input: { cwd: props.cwd } });
+      if (AsyncResult.isFailure(result))
+        Dialog.alert(gt`Could not pull`, String(Cause.squash(result.cause)));
+    },
+    onRunAction: async (input) => {
+      if (!canWriteGit || !props.cwd) return null;
+      const result = await runAction({
+        ...input,
+        projectId: props.project.id,
+        actionId: uuidv4(),
+      });
+      if (AsyncResult.isFailure(result)) {
+        Dialog.alert(gt`Git action failed`, String(Cause.squash(result.cause)));
+        return null;
+      }
+      return result.value;
+    },
+  });
+  const editor = useOpenInDevinRow(environmentId, props.cwd);
+  const menu = buildDraftThreadMenu({
+    title: gt`Thread actions`,
+    files:
+      props.cwd === null
+        ? null
+        : {
+            title: gt`Open files`,
+            icon: "folder",
+            disabled: !canReadFiles,
+            onPress: openFiles,
+          },
+    gitMenu,
+    editor,
+  });
+  return <ThreadBar title={gt`New thread`} subtitle="" menu={menu} />;
 }

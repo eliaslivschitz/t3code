@@ -101,6 +101,7 @@ window.updateProjectPage = ({ page, theme, fontSize, locale, bottomInset }, data
         send,
       )}
       onOpenSettings={() => send({ kind: "settings" })}
+      onOpenLink={(url) => send({ kind: "open-link", url })}
     />,
   );
 };

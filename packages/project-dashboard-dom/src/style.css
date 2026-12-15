@@ -1042,13 +1042,13 @@
   overflow-wrap: anywhere;
   font-weight: 600;
 }
-/* The Automations header lays its mark, name, count and status out in one line. */
-.pd-automations > .pd-group-row {
+/* The Automations and Scripts headers lay their mark, name, count and status out in one line. */
+:is(.pd-automations, .pd-scripts) > .pd-group-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
 }
-.pd-automations > .pd-group-row > .pd-mono {
+:is(.pd-automations, .pd-scripts) > .pd-group-row > .pd-mono {
   margin-inline-start: auto;
   color: var(--pd-muted);
   font-size: 0.75rem;
@@ -1236,6 +1236,87 @@ button.pd-automation-row:active {
 .pd-automation-facts .pd-mono > span {
   display: block;
 }
+/* The runbook: the project's links as tappable chips, then its actions in a closed folder. */
+.pd-runbook {
+  display: grid;
+  gap: 0.75rem;
+}
+.t3-projects .pd-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0;
+  list-style: none;
+}
+.pd-links > li {
+  min-width: 0;
+  max-width: 100%;
+}
+.t3-projects .pd-link-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 0.3rem 0.75rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--pd-hover);
+  color: inherit;
+  font: inherit;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+.pd-link-chip > svg {
+  flex: none;
+  color: var(--pd-muted);
+}
+.pd-link-chip > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (hover: hover) {
+  .t3-projects .pd-link-chip:hover {
+    background: color-mix(in srgb, var(--foreground, currentColor) 16%, transparent);
+  }
+}
+.t3-projects .pd-link-chip:active {
+  background: color-mix(in srgb, var(--foreground, currentColor) 16%, transparent);
+}
+.pd-scripts > summary {
+  list-style: none;
+}
+.pd-scripts > .pd-group-row > .pd-chevron {
+  color: var(--pd-muted);
+}
+.pd-script-row {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 0.15rem 0.625rem;
+  padding: 0.55rem 0;
+  border-bottom: 1px solid var(--pd-border);
+}
+.pd-script-row > svg {
+  grid-row: span 2;
+  align-self: start;
+  justify-self: center;
+  color: var(--pd-muted);
+}
+.pd-script-row > strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.pd-script-row > code {
+  color: var(--pd-muted);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  text-align: start;
+}
 @container (max-width: 480px) {
   .pd-band {
     grid-template-columns: minmax(0, 1fr);
@@ -1245,6 +1326,9 @@ button.pd-automation-row:active {
 @media (pointer: coarse) {
   .t3-projects .pd-refresh {
     min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
+  .t3-projects .pd-link-chip {
     min-height: 2.75rem;
   }
 }

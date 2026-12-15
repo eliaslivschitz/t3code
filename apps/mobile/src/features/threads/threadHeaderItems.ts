@@ -1,7 +1,7 @@
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
 import type { AppBarAction, AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
 
-interface MenuRow {
+export interface ThreadMenuRow {
   readonly title: string;
   readonly icon: string;
   readonly subtitle?: string;
@@ -10,41 +10,16 @@ interface MenuRow {
   readonly onPress: () => void;
 }
 
-export interface ThreadHeaderItemsInput {
-  readonly labels: {
-    readonly files: string;
-    readonly threadPage: string;
-    readonly menu: string;
-  };
-  /** Null when the thread has no workspace to browse. */
-  readonly files: {
-    readonly selected: boolean;
-    readonly disabled: boolean;
-    readonly onPress: () => void;
-  } | null;
-  readonly threadPage: (() => void) | undefined;
-  readonly agents: MenuRow | null;
-  /** Beads is the bar's first button. */
-  readonly beads: (Omit<MenuRow, "icon"> & { readonly icon: AppSymbolName }) | null;
-  /** The thread's git menu, whose rows lead the menu's workspace section as they are. */
-  readonly gitMenu: AppBarMenu | null;
-  readonly terminal: MenuRow | null;
-  readonly editor: MenuRow | null;
-  readonly mergeBack: MenuRow | null;
-}
-
-const row = (id: string, item: MenuRow): AppBarMenuItem => ({ id, ...item });
-
 /**
- * The saved thread's bar: Beads and the thread page as buttons, everything else (Files included)
- * in one menu.
- * Two buttons at most and none overflow-only, so Android's header never adds an automatic
- * overflow next to the menu, at any width.
+ * The saved thread's bar: Beads, the thread page and the Thread actions pane toggle. All are
+ * pinned, so Android never folds one into an automatic overflow menu, at any width.
  */
-export function buildThreadHeaderItems(input: ThreadHeaderItemsInput): {
-  readonly actions: ReadonlyArray<AppBarAction>;
-  readonly menu: AppBarMenu | null;
-} {
+export function buildThreadHeaderActions(input: {
+  readonly labels: { readonly threadPage: string; readonly actions: string };
+  readonly beads: (Omit<ThreadMenuRow, "icon"> & { readonly icon: AppSymbolName }) | null;
+  readonly threadPage: (() => void) | undefined;
+  readonly actionsPane: { readonly selected: boolean; readonly onPress: () => void };
+}): ReadonlyArray<AppBarAction> {
   const actions: AppBarAction[] = [];
   if (input.beads) {
     actions.push({
@@ -55,6 +30,7 @@ export function buildThreadHeaderItems(input: ThreadHeaderItemsInput): {
       selected: input.beads.selected,
       disabled: input.beads.disabled,
       separateBackground: false,
+      pinned: true,
       onPress: input.beads.onPress,
     });
   }
@@ -63,53 +39,49 @@ export function buildThreadHeaderItems(input: ThreadHeaderItemsInput): {
       accessibilityLabel: input.labels.threadPage,
       icon: "doc.text",
       separateBackground: false,
+      pinned: true,
       onPress: input.threadPage,
     });
   }
+  actions.push({
+    accessibilityLabel: input.labels.actions,
+    icon: "sidebar.right",
+    selected: input.actionsPane.selected,
+    separateBackground: false,
+    pinned: true,
+    onPress: input.actionsPane.onPress,
+  });
+  return actions;
+}
 
-  const panes = [
-    input.files
-      ? row("thread-files", {
-          title: input.labels.files,
-          icon: "folder",
-          selected: input.files.selected,
-          disabled: input.files.disabled,
-          onPress: input.files.onPress,
-        })
-      : null,
-    input.agents ? row("thread-agents", input.agents) : null,
-  ].filter((item) => item !== null);
-  const tools = [
-    input.terminal ? row("thread-terminal", input.terminal) : null,
-    input.editor ? row("thread-editor", input.editor) : null,
-  ].filter((item) => item !== null);
+/**
+ * A draft has no inspector, so its actions stay in one menu. Its sections carry no title: a
+ * titled group becomes a submenu on Android.
+ */
+export function buildDraftThreadMenu(input: {
+  readonly title: string;
+  readonly files: ThreadMenuRow | null;
+  readonly gitMenu: AppBarMenu | null;
+  readonly editor: ThreadMenuRow | null;
+}): AppBarMenu | null {
   const sections: AppBarMenuItem[] = [
-    ...(panes.length > 0 ? [{ id: "thread-panes", inline: true, items: panes }] : []),
+    ...(input.files
+      ? [{ id: "thread-panes", inline: true, items: [{ id: "thread-files", ...input.files }] }]
+      : []),
     ...(input.gitMenu !== null
       ? [{ id: "thread-git", inline: true, items: input.gitMenu.items }]
       : []),
-    ...(tools.length > 0 ? [{ id: "thread-tools", inline: true, items: tools }] : []),
-    ...(input.mergeBack
-      ? [
-          {
-            id: "thread-relations",
-            inline: true,
-            items: [row("thread-merge-back", input.mergeBack)],
-          },
-        ]
+    ...(input.editor
+      ? [{ id: "thread-tools", inline: true, items: [{ id: "thread-editor", ...input.editor }] }]
       : []),
   ];
-  return {
-    actions,
-    menu:
-      sections.length === 0
-        ? null
-        : {
-            title: input.labels.menu,
-            icon: "ellipsis",
-            separateBackground: false,
-            wide: true,
-            items: sections,
-          },
-  };
+  return sections.length === 0
+    ? null
+    : {
+        title: input.title,
+        icon: "ellipsis",
+        separateBackground: false,
+        wide: true,
+        items: sections,
+      };
 }

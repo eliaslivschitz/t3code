@@ -7,6 +7,7 @@ import {
 import {
   AuthOrchestrationOperateScope,
   AuthWhatsAppReadScope,
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ProjectId,
   ThreadId,
@@ -18,6 +19,7 @@ import {
 import {
   fillLabel,
   isolateText,
+  isProjectLinkUrl,
   laneWord,
   noteWord,
   projectCountLabels,
@@ -25,6 +27,7 @@ import {
   stateWord,
   threadTopicInput,
 } from "@t3tools/shared/projectDashboardCopy";
+import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import {
   projectThreadLane,
   topicLaneCounts,
@@ -53,6 +56,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { cn } from "../../lib/cn";
 import { useNowMinuteMs } from "../../lib/clock";
+import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { AppText } from "../../components/ui/AppText";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { useAtomValue } from "@effect/atom-react";
@@ -71,7 +75,11 @@ import {
 } from "@t3tools/client-runtime/state/thread-inbox";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { useProjects, useQuietThreadShells } from "../../state/entities";
+import {
+  useEnvironmentServerConfig,
+  useProjects,
+  useQuietThreadShells,
+} from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { useWorkspaceState } from "../../state/workspace";
 import { previewEnvironment } from "../../state/preview";
@@ -83,9 +91,11 @@ import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { startScheduledTaskEditor } from "../settings/scheduled-task-editor-state";
 import { editDraft } from "../settings/scheduledTaskDraft";
+import { projectScriptMenuIcon } from "../terminal/terminalMenu";
 import { ProjectSettingsSheet } from "./ProjectOpenWaMcpSection";
 import { ProjectTasksSection } from "./ProjectTasksSection";
 import { useProjectWork } from "./useProjectWork";
+import { useT3ProjectFile } from "./useT3ProjectFile";
 
 import { MobileProjectVisitRecorder, useMobileProjectVisitBaseline } from "./projectVisitStore";
 import { useProjectDirectoryToolbar } from "./useProjectDirectoryToolbar";
@@ -582,10 +592,16 @@ export function Dashboard({
   );
   const [selected, setSelected] = useState<ThreadId | null>(null);
   const [liveOpen, setLiveOpen] = useState(true);
+  const [scriptsOpen, setScriptsOpen] = useState(false);
   const [toggles, setToggles] = useState(NO_TOPIC_TOGGLES);
   const [extraRows, setExtraRows] = useState(NO_EXTRA_TOPIC_ROWS);
   const [sinceLimits, setSinceLimits] = useState<Record<string, number>>({});
   const shells = useQuietThreadShells();
+  const project = useProjects().find(
+    (candidate) => candidate.id === projectId && candidate.environmentId === environmentId,
+  );
+  const t3File = useT3ProjectFile(project ?? null);
+  const serverConfig = useEnvironmentServerConfig(environmentId);
   const presented = presentedProjectDashboard(
     shells,
     environmentId,
@@ -621,6 +637,13 @@ export function Dashboard({
   const showWhatsApp = Boolean(client || (canReadWhatsApp && account.data));
   const liveThreads = connected ? projectLiveThreads(shells, environmentId, projectId) : [];
   const visitedAt = lastVisitedAt ? Date.parse(lastVisitedAt) : Number.NaN;
+  const links = t3File.file?.links ?? [];
+  const scripts = project
+    ? resolveProjectScripts(serverConfig?.settings ?? DEFAULT_SERVER_SETTINGS, project)
+    : [];
+  const openLink = (url: string) => {
+    if (isProjectLinkUrl(url)) void tryOpenExternalUrl(url);
+  };
   const openThread = (threadId: ThreadId) =>
     navigation.dispatch(StackActions.push("Thread", { environmentId, threadId }));
   const openTask = (task: NonNullable<typeof tasks>[number]) => {
@@ -638,6 +661,7 @@ export function Dashboard({
     if (!connected || refreshing) return;
     dashboard.refresh();
     work.refresh();
+    t3File.refresh();
   };
   const moveThread = (threadId: ThreadId, topic: string | null) =>
     refreshAfter(setThreadTopic({ environmentId, input: { threadId, topic } }));
@@ -743,6 +767,53 @@ export function Dashboard({
                   : {})}
                 onPress={() => selectTab("whatsapp")}
               />
+            </ListSection>
+          ) : null}
+          {links.length > 0 ? (
+            <ListSection title={labels.links}>
+              {links.map((link, index) => (
+                <ListActionRow
+                  key={JSON.stringify([index, link.name, link.url])}
+                  icon="globe"
+                  label={link.name}
+                  description={link.url}
+                  onPress={() => openLink(link.url)}
+                />
+              ))}
+            </ListSection>
+          ) : t3File.invalid ? (
+            <Notice>{labels.projectFileInvalid}</Notice>
+          ) : null}
+          {scripts.length > 0 ? (
+            <ListSection
+              title={labels.scripts}
+              hidden={work.view === "tasks"}
+              trailing={
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={labels.scripts}
+                  accessibilityState={{ expanded: scriptsOpen }}
+                  onPress={() => setScriptsOpen(!scriptsOpen)}
+                  className="size-11 items-center justify-center active:opacity-70"
+                >
+                  <SymbolView
+                    name={scriptsOpen ? "chevron.up" : "chevron.down"}
+                    size={15}
+                    tintColorClassName="accent-icon-muted"
+                  />
+                </Pressable>
+              }
+            >
+              {scriptsOpen
+                ? scripts.map((script) => (
+                    <ListRowLayout
+                      key={script.id}
+                      icon={{ ios: projectScriptMenuIcon(script.icon), android: "terminal" }}
+                      label={script.name}
+                      description={script.command}
+                    />
+                  ))
+                : null}
             </ListSection>
           ) : null}
           {liveThreads.length > 0 ? (

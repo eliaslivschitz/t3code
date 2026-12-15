@@ -170,6 +170,9 @@ export function projectDashboardLabels(resolve: M) {
     openAutomationFolder: resolve(
       msg({ context: "accessible name" })`Open folder · ${{ title: "{title}" }}`,
     ),
+    links: resolve(msg("Links")),
+    projectFileInvalid: resolve(msg("t3.json is invalid")),
+    scripts: resolve(msg("Project scripts")),
   };
 }
 
@@ -258,6 +261,17 @@ export function threadTopicInput(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const name = raw.trim();
   return name && name.length <= THREAD_TOPIC_MAX_LENGTH && !/\p{Cc}/u.test(name) ? name : null;
+}
+
+/** Whether a project link may open: http and https only, never script or file schemes. */
+export function isProjectLinkUrl(url: unknown): url is string {
+  if (typeof url !== "string") return false;
+  try {
+    const { protocol } = new URL(url);
+    return protocol === "http:" || protocol === "https:";
+  } catch {
+    return false;
+  }
 }
 
 /**

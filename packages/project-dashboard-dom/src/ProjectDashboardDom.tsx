@@ -1,4 +1,4 @@
-import type { ProjectDashboard } from "@t3tools/contracts";
+import type { ProjectDashboard, ProjectScript, T3ProjectFileLink } from "@t3tools/contracts";
 import { minuteTick } from "@t3tools/client-runtime/clock";
 import {
   laneWord,
@@ -23,6 +23,7 @@ import {
   type ProjectTaskLabels,
   type ProjectWorkView,
 } from "./ProjectTasksDom.tsx";
+import { RunbookBlock } from "./RunbookBlock.tsx";
 import {
   compactNumber,
   messageDays,
@@ -552,7 +553,15 @@ interface ProjectDashboardDomBaseProps {
     readonly labels: ProjectTaskLabels;
     readonly tasks: ReactNode;
   };
+  readonly links?: readonly T3ProjectFileLink[] | undefined;
+  readonly scripts?: readonly ProjectScript[] | undefined;
+  readonly projectFileInvalid?: boolean | undefined;
+  /** Opens a link on the viewer's device; without it the links stay hidden. */
+  readonly onOpenLink?: ((url: string) => void) | undefined;
 }
+
+const NO_LINKS: readonly T3ProjectFileLink[] = [];
+const NO_SCRIPTS: readonly ProjectScript[] = [];
 
 export function ProjectDashboardDom({
   title = "",
@@ -574,6 +583,10 @@ export function ProjectDashboardDom({
   onToggleUsage,
   hideThreads = false,
   work,
+  links = NO_LINKS,
+  scripts = NO_SCRIPTS,
+  projectFileInvalid = false,
+  onOpenLink,
   quiet = false,
 }: ProjectDashboardDomProps) {
   const [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(() => new Set());
@@ -697,6 +710,14 @@ export function ProjectDashboardDom({
           {status}
         </p>
       )}
+      <RunbookBlock
+        links={links}
+        scripts={work?.view === "tasks" ? NO_SCRIPTS : scripts}
+        projectFileInvalid={projectFileInvalid}
+        labels={labels}
+        locale={locale}
+        onOpenLink={onOpenLink}
+      />
       {data && overview && (
         <>
           <div className={quiet ? "pd-band pd-band-solo" : "pd-band"}>
