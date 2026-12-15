@@ -891,6 +891,7 @@ function ThreadRouteContent(
   // The chosen mode survives thread switches; "route" only applies while the route
   // supplies an inspector, which is also the default whenever it does.
   const [chosenInspectorMode, setChosenInspectorMode] = useState<ThreadInspectorMode | null>(null);
+  const [filesFromActions, setFilesFromActions] = useState(false);
   const previewTarget = props.inspectorPresentation ? undefined : params.inspector;
   const inspectorMode = (() => {
     if (previewTarget) return "preview";
@@ -980,6 +981,7 @@ function ThreadRouteContent(
     }
     navigation.setParams({ inspector: undefined });
     setChosenInspectorMode(props.renderInspector === undefined ? "files" : "route");
+    setFilesFromActions(false);
     showInspector();
   };
   const handleOpenBeadsInspector = () => {
@@ -997,6 +999,10 @@ function ThreadRouteContent(
     navigation.setParams({ inspector: undefined });
     setChosenInspectorMode("actions");
     showInspector();
+  };
+  const handleOpenFilesFromActions = () => {
+    handleOpenFilesInspector();
+    setFilesFromActions(true);
   };
   const handleOpenAgentsInspector = () => {
     if (selectedThread === null) {
@@ -1091,7 +1097,7 @@ function ThreadRouteContent(
         gitControls={threadGitControlProps}
         cwd={requiresWorktreePath ? selectedThreadWorktreePath : selectedThreadCwd}
         worktreePath={selectedThreadWorktreePath}
-        onOpenFiles={selectedThreadCwd !== null ? handleOpenFilesInspector : null}
+        onOpenFiles={selectedThreadCwd !== null ? handleOpenFilesFromActions : null}
         onOpenAgents={hasSubagents ? handleOpenAgentsInspector : null}
         mergeBack={
           mergeBackTargetThreadId !== null && mergeBackRun !== null
@@ -1112,6 +1118,7 @@ function ThreadRouteContent(
             environmentId={selectedThread.environmentId}
             projectName={selectedThreadProject?.title ?? gt`Files`}
             selectedPath={null}
+            onBack={filesFromActions ? handleOpenActionsInspector : undefined}
             onSelectFile={(path) =>
               closeInspectorSheet
                 ? closeInspectorSheet(() => handleSelectInspectorFile(path))

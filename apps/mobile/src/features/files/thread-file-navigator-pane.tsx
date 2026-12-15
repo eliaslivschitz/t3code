@@ -20,6 +20,8 @@ export function ThreadFileNavigatorPane(props: {
   readonly projectName: string;
   readonly selectedPath: string | null;
   readonly onSelectFile: (path: string) => void;
+  /** Returns to the inspector pane that opened this one. */
+  readonly onBack?: () => void;
 }) {
   const gt = useGT();
   const workspaceKey = JSON.stringify([props.environmentId, props.cwd]);
@@ -92,6 +94,7 @@ export function ThreadFileNavigatorPane(props: {
       <AppBar
         title={gt({ context: "screen title, workspace files" })`Files`}
         subtitle={props.projectName}
+        onBack={props.onBack}
         search={{
           value: searchQuery,
           onChangeText: setSearchQuery,
