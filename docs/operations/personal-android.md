@@ -34,7 +34,7 @@ Stop, then merge, then start. The merge commit is the next build, so do not rest
 
 Stop only while it is idle. `watcher-state.json` has no `activeBuildPid`, no `run-personal-android-release` process is running, and `run.lock` is absent. Read the pid from `watcher.lock`, confirm its command line is `watch-personal-android-release`, then kill that pid.
 
-The launcher that actually runs is the Startup-folder `T3Code-Android-Release-Watcher.vbs`. It is hidden and detached, and it runs `~/.t3/android-release/start-watcher-at-logon.ps1`. Start it with `wscript.exe` on that `.vbs`. A foreground `scripts/start-android-release-watcher.ps1` is not that launcher.
+On Windows, run the watcher through the Scheduled Task `T3Code-Android-Main-Release-Watcher` (register once with `scripts/start-android-release-watcher.ps1 -InstallScheduledTask -BuildOnStart`, then start with `Start-ScheduledTask -TaskName 'T3Code-Android-Main-Release-Watcher'`). Do not launch the Startup-folder `T3Code-Android-Release-Watcher.vbs` or `scripts/start-android-release-watcher.ps1` directly from an agent shell: T3 Code wraps Windows agent sessions in a Job Object (`windowsKillJob`) that kills all child processes—including `wscript.exe` children—as soon as the shell or agent session ends. The Startup-folder `.vbs` only survives when Explorer starts it at interactive logon.
 
 The delivery drain loop is a separate process. It can keep running across a watcher restart in legacy mode only. Stop it before enabling server delivery.
 

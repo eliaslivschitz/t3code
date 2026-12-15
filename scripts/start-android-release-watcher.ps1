@@ -98,17 +98,23 @@ $nodeCmd = (Get-Command node -ErrorAction Stop).Source
 
 if ($InstallScheduledTask) {
   # Launch this script, not node. A direct node action skips stderr capture.
+  # Wrap in headless conhost so Task Scheduler starts without flashing a console window.
   $launcherArgs = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$PSCommandPath`""
   if ($StateDir) { $launcherArgs += " -StateDir `"$StateDir`"" }
   if ($BuildOnStart) { $launcherArgs += " -BuildOnStart" }
   if ($DryRun) { $launcherArgs += " -DryRun" }
   if ($PollMs -ne 3000) { $launcherArgs += " -PollMs $PollMs" }
   if ($DebounceMs -ne 2000) { $launcherArgs += " -DebounceMs $DebounceMs" }
-  $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument $launcherArgs -WorkingDirectory $repoRoot
-  $trigger = New-ScheduledTaskTrigger -AtLogOn
-  $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
-  Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
-  Write-Host "Registered Scheduled Task '$TaskName' (AtLogOn). Start now with: Start-ScheduledTask -TaskName '$TaskName'"
+  $conhost = Join-Path $env:SystemRoot "System32\conhost.exe"
+  $powershellExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+  $action = New-ScheduledTaskAction -Execute $conhost -Argument "--headless `"$powershellExe`" $launcherArgs" -WorkingDirectory $repoRoot
+  $taskUser = if ($env:USERDOMAIN) { "$env:USERDOMAIN\$env:USERNAME" } else { $env:USERNAME }
+  $trigger = New-ScheduledTaskTrigger -AtLogOn -User $taskUser
+  $principal = New-ScheduledTaskPrincipal -UserId $taskUser -LogonType Interactive -RunLevel Limited
+  $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+  $settings.Priority = 5
+  Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force -ErrorAction Stop | Out-Null
+  Write-Host "Registered Scheduled Task '$TaskName' (AtLogOn for $taskUser). Start now with: Start-ScheduledTask -TaskName '$TaskName'"
   exit 0
 }
 
