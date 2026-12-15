@@ -12,6 +12,7 @@ import {
   Alert,
   BackHandler,
   Pressable,
+  ScrollView,
   View,
   useWindowDimensions,
 } from "react-native";
@@ -42,25 +43,10 @@ import { getAndroidBridgeSnapshot } from "../../connection/android-bridge";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { nativeCamera } from "./nativeCamera";
 import { forgetThumbnail, useTakeThumbnail } from "./takeThumbnails";
+import { ActionButton, SpecChips, TakeEditSection } from "./TakeEditPanel";
 
 type GT = ReturnType<typeof useGT>;
 
-function editStatusText(status: CameraTakeEdit["status"], gt: GT): string {
-  switch (status) {
-    case "waiting":
-      return gt`Waiting for the computer to start`;
-    case "queued":
-      return gt`Queued on the computer`;
-    case "transcribing":
-      return gt`Transcribing`;
-    case "rendering":
-      return gt`Adding subtitles`;
-    case "ready":
-      return gt`Subtitles are ready`;
-    case "failed":
-      return gt`Editing failed`;
-  }
-}
 type GridItem =
   | { readonly kind: "day"; readonly key: string; readonly day: string }
   | { readonly kind: "row"; readonly key: string; readonly takes: ReadonlyArray<LocalCameraTake> };
@@ -541,57 +527,83 @@ function TakeViewer(props: {
       </View>
 
       <View
-        className="mx-3 gap-3 rounded-2xl p-3"
-        style={{ backgroundColor: "rgba(255,255,255,0.08)" }}
+        className="mx-3 rounded-2xl"
+        style={{ backgroundColor: "rgba(255,255,255,0.08)", maxHeight: window.height * 0.55 }}
       >
-        <View className="flex-row items-center gap-2">
-          <AppSymbol name={status.icon} size={16} tintColor={status.color} />
-          <AppText className="flex-1" style={{ color: status.color }} numberOfLines={2}>
-            {status.text}
-          </AppText>
-        </View>
-        <AppText className="text-sm text-white/70" style={TABULAR} numberOfLines={2}>
-          {[...details, mic ? `${mic} ${formatSampleRate(capture.audioSampleRate)}`.trim() : null]
-            .filter(Boolean)
-            .join(" · ")}
-        </AppText>
-        {verified && shownEdit ? (
+        <ScrollView
+          // Hook and caption can run long; the bar shows there is more below.
+          persistentScrollbar
+          contentContainerClassName="gap-3 p-3"
+          showsVerticalScrollIndicator
+        >
           <View className="gap-2">
-            <AppText className="text-white">{editStatusText(shownEdit.status, gt)}</AppText>
-            {shownEdit.error ? (
-              <AppText className="text-sm text-white/70">{shownEdit.error}</AppText>
+            <View className="flex-row items-center gap-2">
+              <AppSymbol name={status.icon} size={16} tintColor={status.color} />
+              <AppText className="flex-1 font-semibold" style={{ color: status.color }}>
+                {status.text}
+              </AppText>
+            </View>
+            <SpecChips
+              parts={[
+                ...details,
+                ...(mic ? [`${mic} ${formatSampleRate(capture.audioSampleRate)}`.trim()] : []),
+              ]}
+            />
+          </View>
+          {verified && shownEdit ? <TakeEditSection edit={shownEdit} /> : null}
+        </ScrollView>
+        {shownError || delivering || phonePath ? (
+          <View className="gap-2 px-3 pb-3">
+            {shownError ? (
+              <View
+                className="flex-row items-start gap-2 rounded-xl p-3"
+                style={{ backgroundColor: "rgba(255,59,48,0.14)" }}
+              >
+                <AppSymbol
+                  name="exclamationmark.triangle"
+                  size={16}
+                  tintColor={CAMERA_COLORS.record}
+                />
+                <AppText className="flex-1 text-sm text-white">{shownError}</AppText>
+              </View>
             ) : null}
-            {shownEdit.hook ? (
-              <AppText className="text-sm text-white/80" numberOfLines={4}>
-                {`${gt`Hook`}: ${shownEdit.hook}`}
+            {delivering ? (
+              <AppText className="text-sm text-white/70">
+                {gt`The computer is copying the edited video to this phone. It can take a minute or two.`}
               </AppText>
             ) : null}
-            {shownEdit.caption ? (
-              <AppText className="text-sm text-white/80" numberOfLines={4}>
-                {`${gt`Caption`}: ${shownEdit.caption}`}
-              </AppText>
+            {phonePath ? (
+              <View className="flex-row items-center gap-2">
+                <AppSymbol name="checkmark" size={16} tintColor={CAMERA_COLORS.ok} />
+                <AppText className="flex-1 text-sm text-white/80">
+                  {gt`Saved on the phone in Downloads, T3 Camera`}
+                </AppText>
+              </View>
             ) : null}
-            {shownError ? <AppText className="text-sm text-white/70">{shownError}</AppText> : null}
           </View>
         ) : null}
-        <View className="flex-row gap-2">
+        <View
+          className="flex-row gap-2 px-3 pb-3 pt-3"
+          style={{ borderTopWidth: 1, borderTopColor: "rgba(255,255,255,0.08)" }}
+        >
           {verified && shownEdit?.status === "ready" && !phonePath ? (
-            <Pressable
-              accessibilityRole="button"
+            <ActionButton
+              icon="tray.and.arrow.down"
+              label={
+                delivering
+                  ? gt`Downloading…`
+                  : shownError
+                    ? gt`Try again`
+                    : gt`Download edited video`
+              }
+              busy={delivering}
               onPress={download}
-              disabled={delivering}
-              className="h-11 flex-1 flex-row items-center justify-center rounded-xl bg-white active:opacity-80"
-            >
-              {delivering ? (
-                <ActivityIndicator size="small" color="black" />
-              ) : (
-                <AppText className="font-semibold text-black">{gt`Download`}</AppText>
-              )}
-            </Pressable>
+            />
           ) : null}
           {phonePath ? (
-            <Pressable
-              accessibilityRole="button"
+            <ActionButton
+              icon="square.and.arrow.up"
+              label={gt`Share`}
               onPress={() => {
                 if (!nativeCamera) {
                   setEditError({ takeId: take.takeId, message: gt`Sharing is unavailable.` });
@@ -606,36 +618,24 @@ function TakeViewer(props: {
                   });
                 }
               }}
-              className="h-11 flex-1 flex-row items-center justify-center rounded-xl bg-white active:opacity-80"
-            >
-              <AppText className="font-semibold text-black">{gt`Share`}</AppText>
-            </Pressable>
+            />
           ) : null}
           {take.upload.state !== "verified" && take.state !== "recording" && !isUnkeptClip(take) ? (
-            <Pressable
-              accessibilityRole="button"
+            <ActionButton
+              icon="tray.and.arrow.up"
+              label={gt`Send to computer`}
+              busy={props.syncing}
               onPress={props.onSend}
-              disabled={props.syncing}
-              className="h-11 flex-1 flex-row items-center justify-center gap-2 rounded-xl bg-white active:opacity-80"
-            >
-              {props.syncing ? (
-                <ActivityIndicator size="small" color="black" />
-              ) : (
-                <AppSymbol name="tray.and.arrow.up" size={16} tintColor="black" />
-              )}
-              <AppText className="font-semibold text-black">{gt`Send to computer`}</AppText>
-            </Pressable>
-          ) : (
-            <View className="flex-1" />
-          )}
+            />
+          ) : null}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={gt`Delete take`}
             onPress={() => props.onDelete(take)}
             disabled={take.state === "recording"}
-            className="h-11 w-11 items-center justify-center rounded-xl bg-white/10 active:opacity-70"
+            className="ml-auto h-12 w-12 items-center justify-center rounded-xl bg-white/10 active:opacity-70"
           >
-            <AppSymbol name="trash" size={18} tintColor={CAMERA_COLORS.record} />
+            <AppSymbol name="trash" size={20} tintColor={CAMERA_COLORS.record} />
           </Pressable>
         </View>
       </View>
