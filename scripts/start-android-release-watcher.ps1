@@ -118,23 +118,6 @@ if ($InstallScheduledTask) {
   exit 0
 }
 
-$drainLoopScript = Join-Path $PSScriptRoot "drain-android-release-loop.ps1"
-$drainCommand = $null
-try {
-  $drainCommand = Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
-    ($_.Name -eq "powershell.exe" -or $_.Name -eq "pwsh.exe") -and $_.CommandLine -like "*drain-android-release-loop.ps1*"
-  }
-} catch {
-  $drainCommand = $null
-}
-if (-not $env:T3_ANDROID_RELEASE_OBSERVATIONS -and -not $drainCommand -and (Test-Path -LiteralPath $drainLoopScript)) {
-  # ShellExecute does not inherit handles. One argument string, because
-  # Windows PowerShell 5.1 joins an -ArgumentList array with spaces and
-  # drops the quotes a path under "AI Development" needs.
-  $drainArgs = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$drainLoopScript`" -Detached"
-  Start-Process -FilePath "powershell.exe" -WindowStyle Hidden -ArgumentList $drainArgs | Out-Null
-}
-
 Write-Host "Starting Android main release watcher for $repoRoot (poll=${PollMs}ms, debounce=${DebounceMs}ms)..."
 $logDir = if ($StateDir) { $StateDir } else { Join-Path $env:USERPROFILE ".t3\android-release" }
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
