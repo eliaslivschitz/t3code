@@ -28,72 +28,77 @@ function Glyph({ path, size }: { readonly path: string; readonly size: number })
   );
 }
 
-/** The project's links from t3.json and its saved actions: what to open and what to run. */
-export function RunbookBlock({
+/** The project's t3.json links, or a note that the file is invalid and its links are missing. */
+export function RunbookLinks({
   links,
-  scripts,
   labels,
-  locale,
   projectFileInvalid,
   onOpenLink,
 }: {
   readonly links: readonly T3ProjectFileLink[];
-  readonly scripts: readonly ProjectScript[];
   readonly labels: ProjectDashboardLabels;
-  readonly locale: string;
   readonly projectFileInvalid: boolean;
   readonly onOpenLink: ((url: string) => void) | undefined;
 }) {
-  const linkList = onOpenLink && links.length > 0 && (
-    <ul className="pd-links" aria-label={labels.links}>
-      {links.map((link, index) => (
-        <li key={JSON.stringify([index, link.name, link.url])}>
-          <button type="button" className="pd-link-chip" onClick={() => onOpenLink(link.url)}>
-            <Glyph
-              path="M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1"
-              size={14}
-            />
-            <span dir="auto">{link.name}</span>
-          </button>
-        </li>
-      ))}
-    </ul>
-  );
-  if (!linkList && !projectFileInvalid && scripts.length === 0) return null;
-  return (
-    <section className="pd-runbook">
-      {linkList ||
-        (projectFileInvalid && (
-          <p role="status" className="pd-muted">
-            {labels.projectFileInvalid}
-          </p>
-        ))}
-      {scripts.length > 0 && (
-        <details className="pd-group pd-scripts">
-          <summary className="pd-group-row">
-            <span className="pd-group-mark" aria-hidden="true">
+  if (onOpenLink && links.length > 0) {
+    return (
+      <ul className="pd-links" aria-label={labels.links}>
+        {links.map((link, index) => (
+          <li key={JSON.stringify([index, link.name, link.url])}>
+            <button type="button" className="pd-link-chip" onClick={() => onOpenLink(link.url)}>
               <Glyph
-                path="M3 7a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"
-                size={16}
+                path="M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1"
+                size={14}
               />
-            </span>
-            <span className="pd-group-name">{labels.scripts}</span>
-            <span className="pd-mono">{scripts.length.toLocaleString(locale)}</span>
-            <span className="pd-chevron" aria-hidden="true" />
-          </summary>
-          <ul className="pd-group-threads">
-            {scripts.map((script) => (
-              <li key={script.id} className="pd-script-row">
-                <Glyph path={SCRIPT_GLYPHS[script.icon]} size={16} />
-                <strong dir="auto">{script.name}</strong>
-                <code className="pd-mono" dir="ltr">
-                  {script.command}
-                </code>
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
-    </section>
+              <span dir="auto">{link.name}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    );
+  }
+  return projectFileInvalid ? (
+    <p role="status" className="pd-muted">
+      {labels.projectFileInvalid}
+    </p>
+  ) : null;
+}
+
+/** The project's saved actions, in a folder that starts closed. */
+export function RunbookScripts({
+  scripts,
+  labels,
+  locale,
+}: {
+  readonly scripts: readonly ProjectScript[];
+  readonly labels: ProjectDashboardLabels;
+  readonly locale: string;
+}) {
+  if (scripts.length === 0) return null;
+  return (
+    <details className="pd-group pd-scripts">
+      <summary className="pd-group-row">
+        <span className="pd-group-mark" aria-hidden="true">
+          <Glyph
+            path="M3 7a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"
+            size={16}
+          />
+        </span>
+        <span className="pd-group-name">{labels.scripts}</span>
+        <span className="pd-mono">{scripts.length.toLocaleString(locale)}</span>
+        <span className="pd-chevron" aria-hidden="true" />
+      </summary>
+      <ul className="pd-group-threads">
+        {scripts.map((script) => (
+          <li key={script.id} className="pd-script-row">
+            <Glyph path={SCRIPT_GLYPHS[script.icon]} size={16} />
+            <strong dir="auto">{script.name}</strong>
+            <code className="pd-mono" dir="ltr">
+              {script.command}
+            </code>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }

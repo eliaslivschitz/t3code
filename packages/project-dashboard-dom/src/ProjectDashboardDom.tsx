@@ -23,7 +23,7 @@ import {
   type ProjectTaskLabels,
   type ProjectWorkView,
 } from "./ProjectTasksDom.tsx";
-import { RunbookBlock } from "./RunbookBlock.tsx";
+import { RunbookLinks, RunbookScripts } from "./RunbookBlock.tsx";
 import {
   compactNumber,
   messageDays,
@@ -614,6 +614,14 @@ export function ProjectDashboardDom({
       {detailPending && ` · ${labels.loadedOnly}`}
     </p>
   );
+  const linkRow = (
+    <RunbookLinks
+      links={links}
+      labels={labels}
+      projectFileInvalid={projectFileInvalid}
+      onOpenLink={onOpenLink}
+    />
+  );
   return (
     <div className="t3-projects pd-dashboard">
       {quiet ? (
@@ -633,6 +641,7 @@ export function ProjectDashboardDom({
             )}
           </div>
           {totals}
+          {linkRow}
         </div>
       ) : (
         <div className="pd-heading">
@@ -710,13 +719,11 @@ export function ProjectDashboardDom({
           {status}
         </p>
       )}
-      <RunbookBlock
-        links={links}
+      {quiet ? null : linkRow}
+      <RunbookScripts
         scripts={work?.view === "tasks" ? NO_SCRIPTS : scripts}
-        projectFileInvalid={projectFileInvalid}
         labels={labels}
         locale={locale}
-        onOpenLink={onOpenLink}
       />
       {data && overview && (
         <>

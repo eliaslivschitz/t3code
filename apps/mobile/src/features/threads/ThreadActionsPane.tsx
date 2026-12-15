@@ -81,10 +81,10 @@ export function ThreadActionsPane(props: {
           {
             id: "terminal",
             title: terminalMenu.title,
-            items: [
-              // The menu lists only live sessions, and none while they load: this opens the
-              // default terminal for a reader or after it exited, without starting another shell.
-              ...(terminal.terminalSessions.length === 0
+            // The menu lists only live sessions, and none while they load: with none, this opens
+            // the default terminal for a reader or after it exited, in place of another shell.
+            items:
+              terminal.terminalSessions.length === 0
                 ? [
                     {
                       id: "terminal-open",
@@ -92,10 +92,11 @@ export function ThreadActionsPane(props: {
                       icon: "terminal",
                       onPress: () => terminal.onOpenTerminal(),
                     },
+                    ...flattenItems(terminalMenu.items).filter(
+                      (item) => item.id !== "terminal-new",
+                    ),
                   ]
-                : []),
-              ...flattenItems(terminalMenu.items),
-            ],
+                : flattenItems(terminalMenu.items),
           },
         ]
       : []),

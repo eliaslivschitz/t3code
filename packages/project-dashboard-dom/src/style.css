@@ -887,6 +887,10 @@
   gap: 0.5rem;
   min-height: 2rem;
 }
+/* A quiet page's links sit with its opening line, not a whole section gap below it. */
+.pd-quiet > .pd-links {
+  margin-top: 0.25rem;
+}
 .pd-quiet-line > small {
   min-width: 0;
   overflow: hidden;
@@ -1237,10 +1241,6 @@ button.pd-automation-row:active {
   display: block;
 }
 /* The runbook: the project's links as tappable chips, then its actions in a closed folder. */
-.pd-runbook {
-  display: grid;
-  gap: 0.75rem;
-}
 .t3-projects .pd-links {
   display: flex;
   flex-wrap: wrap;
