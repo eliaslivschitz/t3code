@@ -14,6 +14,7 @@ import { createSteadyShellAtoms } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
+import { mobileForegroundWakeupsAtom } from "../connection/app-state-wakeups";
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { scopedThreadKey } from "../lib/scopedEntities";
@@ -41,7 +42,9 @@ export const threadEnvironment = createThreadEnvironmentAtoms(
   environmentShell.statusAtom,
   environmentShell.commandHistoryAtom,
 );
-export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
+export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime, {
+  shellStateValueAtom: environmentShell.stateValueAtom,
+});
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
   environmentThreads.stateAtom,
 );
@@ -54,11 +57,6 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
 });
-/** Counts the app's returns from the background; `App.tsx` adds them. */
-export const foregroundReturnsAtom = Atom.make(0).pipe(
-  Atom.keepAlive,
-  Atom.withLabel("mobile-foreground-returns"),
-);
 /**
  * `flag` is true from the first mount of `mount` until its last unmount. The registry drops an
  * unmounted atom one task later, so a view that hands over to another in one commit keeps it true.
@@ -84,7 +82,7 @@ const steadyShells = createSteadyShellAtoms({
   rowActionsAtom: threadEnvironment.rowActionsAtom,
   connectionStateAtom: environmentCatalog.stateAtom,
   serverConfigValueAtom: serverEnvironment.configValueAtom,
-  foregroundAtom: foregroundReturnsAtom,
+  foregroundAtom: mobileForegroundWakeupsAtom,
   onScreenAtom: Atom.make((get) => get(threadListOnScreen.flag) && !get(liveThreadRowView.flag)),
 });
 /**
@@ -93,12 +91,7 @@ const steadyShells = createSteadyShellAtoms({
  * environments that miss it, not once per environment. Requests and removals do not wait.
  */
 export const steadyShellsHoldingAtom = steadyShells.holdingAtom;
-/** Environments whose listed rows may be out of date, after a short delay; see client-runtime. */
-export const staleThreadRowEnvironmentIdsAtom = steadyShells.staleRowEnvironmentIdsAtom;
-/** The same, for hosts checking in rather than retrying: the header's syncing status. */
-export const syncingThreadsEnvironmentIdsAtom = steadyShells.syncingEnvironmentIdsAtom;
-/** The environment's socket has not answered since the app came back. */
-export const unconfirmedEnvironmentAtom = steadyShells.unconfirmedAtom;
+export const steadyShellsHoldingEnvironmentIdsAtom = steadyShells.holdingEnvironmentIdsAtom;
 
 /** Shows every environment's latest rows now, for an action that plans from the list. */
 export function showLatestThreadRows() {

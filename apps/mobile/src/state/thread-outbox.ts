@@ -1,4 +1,5 @@
 import { appAtomRegistry } from "./atom-registry";
+import { recordMobileHotThreadSent } from "./hot-thread-tracker";
 import { createThreadOutboxManager } from "./thread-outbox-manager";
 import type { QueuedThreadMessage } from "./thread-outbox-model";
 import { expoThreadOutboxStorage, flushThreadOutboxWrites } from "./thread-outbox-storage";
@@ -17,6 +18,12 @@ export async function flushThreadOutbox(): Promise<void> {
 }
 
 export function enqueueThreadOutboxMessage(message: QueuedThreadMessage): Promise<void> {
+  if (message.creation === undefined) {
+    recordMobileHotThreadSent({
+      environmentId: message.environmentId,
+      threadId: message.threadId,
+    });
+  }
   return threadOutboxManager.enqueue(message);
 }
 

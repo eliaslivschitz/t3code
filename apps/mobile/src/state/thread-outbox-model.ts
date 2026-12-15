@@ -269,4 +269,6 @@ export function resolveThreadOutboxFailureAction(input: {
 export type AcknowledgedThreadMessage = QueuedThreadMessage & {
   /** The server sequence that committed the message; older servers do not report it. */
   readonly sequence?: number;
+  /** Wall-clock epoch ms when a sequence-less receipt was retained. */
+  readonly acknowledgedAtMs?: number;
 };

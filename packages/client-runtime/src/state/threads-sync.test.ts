@@ -21,6 +21,7 @@ import {
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -52,12 +53,13 @@ import {
   StoredOrchestrationThreadSnapshot,
 } from "../platform/orchestrationCache.ts";
 import * as RpcSession from "../rpc/session.ts";
-import { v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
+import { v2Now, v2Projection, v2ThreadId, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { onThreadRequestsResolved, type ThreadRequestsResolved } from "./threadRequests.ts";
 import { MAX_AUTO_CONTINUE_HISTORY_PAGES } from "./threadHistoryMerge.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
+  isCachedThreadBehindShell,
   makeEnvironmentThreadState,
   type EnvironmentThreadState,
   type ThreadSnapshotLoadResult,
@@ -132,6 +134,9 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   /** The test sends the completion marker itself instead of the fake server sending it first. */
   readonly completionMarker?: boolean;
   readonly resumeCache?: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]>;
+  readonly shellHint?: Parameters<typeof makeEnvironmentThreadState>[2];
+  readonly initialSupervisorState?: SupervisorConnectionState;
+  readonly disconnected?: true;
   readonly loadCached?: ReturnType<Persistence.EnvironmentCacheStore["Service"]["loadThread"]>;
   readonly saveThread?: Persistence.EnvironmentCacheStore["Service"]["saveThread"];
   readonly historyPaging?: "enabled" | "no-http" | "no-controller";
@@ -159,7 +164,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   const savedThreads = yield* Ref.make<ReadonlyArray<OrchestrationV2ThreadDetailSnapshot>>([]);
   const removedThreads = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
   const supervisorState = yield* SubscriptionRef.make<SupervisorConnectionState>(
-    AVAILABLE_CONNECTION_STATE,
+    options?.initialSupervisorState ?? AVAILABLE_CONNECTION_STATE,
   );
   const streamFrom = (queue: Queue.Queue<TestThreadInput>) =>
     Stream.fromQueue(queue).pipe(
@@ -202,7 +207,9 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     options?.initialConfig ??
     Effect.succeed(options?.socketSnapshots ? { threadSnapshotPagination: true } : {});
   const supervisorSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
-    Option.some(testSession(client, sessionConfig)),
+    options?.disconnected === true
+      ? Option.none()
+      : Option.some(testSession(client, sessionConfig)),
   );
   const prepared = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
     Option.some(PREPARED),
@@ -266,7 +273,11 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     clearVcsRefs: () => Effect.void,
     clear: () => Effect.void,
   });
-  let makeThreadState = makeEnvironmentThreadState(THREAD_ID, options?.resumeCache).pipe(
+  let makeThreadState = makeEnvironmentThreadState(
+    THREAD_ID,
+    options?.resumeCache,
+    options?.shellHint,
+  ).pipe(
     Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
     Effect.provideService(Persistence.EnvironmentCacheStore, cache),
     Effect.provideService(ThreadSnapshotLoader.ThreadSnapshotLoader, snapshotLoader),
@@ -2431,5 +2442,366 @@ describe("EnvironmentThreads", () => {
       expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(2);
       expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE + 4);
     }),
+  );
+
+  it.effect(
+    "discards a stalled completion attempt after 15s inactivity, resubscribes, and escalates to a fresh bounded snapshot on the 2nd timeout",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          cached: BASE_PROJECTION,
+          completionMarker: true,
+        });
+        yield* awaitSubscriptionCount(harness, 1);
+
+        // Partial event buffered without a completion marker must not commit or advance the cursor.
+        yield* Queue.offer(
+          harness.inputs,
+          titleUpdated("Unfinished", CACHED_SNAPSHOT_SEQUENCE + 1),
+        );
+        yield* TestClock.adjust("14 seconds");
+        expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(1);
+        expect(Option.getOrThrow((yield* Ref.get(harness.latest)).data).thread.title).toBe(
+          "Cached thread",
+        );
+
+        // At 15s of inactivity, the watchdog discards the incomplete attempt, keeps committed data/cursor, and schedules backoff.
+        yield* TestClock.adjust("1 second");
+        const timedOut = yield* awaitThreadState(harness.observed, (value) =>
+          Option.isSome(value.error),
+        );
+        expect(timedOut.status).toBe("cached");
+        expect(Option.getOrThrow(timedOut.data).thread.title).toBe("Cached thread");
+        expect(timedOut.sequence).toBe(CACHED_SNAPSHOT_SEQUENCE);
+        expect(yield* Ref.get(harness.retryCount)).toBe(0);
+
+        // First timeout retries afterSequence from the committed cursor (250ms backoff).
+        yield* TestClock.adjust("250 millis");
+        yield* awaitSubscriptionCount(harness, 2);
+        expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE);
+        expect(yield* Ref.get(harness.retryCount)).toBe(0);
+
+        // Second consecutive stalled attempt backs off longer (500ms) and escalates to a fresh bounded snapshot.
+        yield* Queue.offer(
+          harness.inputs,
+          titleUpdated("Still incomplete", CACHED_SNAPSHOT_SEQUENCE + 1),
+        );
+        yield* TestClock.adjust("15 seconds");
+        yield* TestClock.adjust("250 millis");
+        expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(2);
+        yield* TestClock.adjust("250 millis");
+        yield* awaitSubscriptionCount(harness, 3);
+        expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBeUndefined();
+        expect(yield* Ref.get(harness.lastAcceptBoundedSnapshot)).toBe(true);
+        expect(yield* Ref.get(harness.retryCount)).toBe(0);
+
+        // Completing the escalated snapshot clears the error and reaches live.
+        yield* Queue.offerAll(harness.inputs, [
+          snapshot(
+            {
+              ...BASE_PROJECTION,
+              thread: { ...BASE_PROJECTION.thread, title: "Escalated snapshot" },
+            },
+            CACHED_SNAPSHOT_SEQUENCE + 5,
+          ),
+          synchronized(),
+        ]);
+        const live = yield* awaitThreadState(
+          harness.observed,
+          (value) =>
+            value.status === "live" &&
+            Option.getOrNull(value.data)?.thread.title === "Escalated snapshot",
+        );
+        expect(Option.isNone(live.error)).toBe(true);
+        expect(live.sequence).toBe(CACHED_SNAPSHOT_SEQUENCE + 5);
+        expect(yield* Ref.get(harness.retryCount)).toBe(0);
+      }),
+  );
+
+  it.effect(
+    "extends the sync watchdog on received replay items so a slow-but-progressing replay completes past 15s",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          cached: BASE_PROJECTION,
+          completionMarker: true,
+          streamFor: () =>
+            Stream.fromIterable<readonly [Duration.Input, OrchestrationV2ThreadStreamItem]>([
+              ["10 seconds", titleUpdated("Step 1", CACHED_SNAPSHOT_SEQUENCE + 1)],
+              ["10 seconds", titleUpdated("Step 2", CACHED_SNAPSHOT_SEQUENCE + 2)],
+              ["10 seconds", titleUpdated("Slow complete", CACHED_SNAPSHOT_SEQUENCE + 3)],
+              ["5 seconds", synchronized()],
+            ]).pipe(Stream.mapEffect(([delay, item]) => Effect.sleep(delay).pipe(Effect.as(item)))),
+        });
+        yield* awaitSubscriptionCount(harness, 1);
+
+        // Total replay spans 35s (>15s), with items arriving every 10s so inactivity never reaches 15s.
+        yield* TestClock.adjust("15 seconds");
+        expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(1);
+        yield* TestClock.adjust("15 seconds");
+        expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(1);
+        yield* TestClock.adjust("5 seconds");
+
+        const live = yield* awaitThreadState(
+          harness.observed,
+          (value) =>
+            value.status === "live" &&
+            Option.getOrNull(value.data)?.thread.title === "Slow complete",
+        );
+        expect(Option.isNone(live.error)).toBe(true);
+        expect(live.sequence).toBe(CACHED_SNAPSHOT_SEQUENCE + 3);
+        expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(1);
+      }),
+  );
+
+  it.effect(
+    "handles suspension across the 15s deadline (clock jump, disconnect cancel, and socket-only HTTP escalation)",
+    () =>
+      Effect.gen(function* () {
+        // 1. Jumping 20s across the 15s deadline fires once, resubscribes, and gives attempt 2 a fresh 15s window.
+        const jumped = yield* makeHarness({
+          cached: BASE_PROJECTION,
+          completionMarker: true,
+        });
+        yield* awaitSubscriptionCount(jumped, 1);
+        yield* TestClock.adjust("20 seconds");
+        yield* awaitSubscriptionCount(jumped, 2);
+        yield* Queue.offerAll(jumped.inputs, [
+          titleUpdated("After jump", CACHED_SNAPSHOT_SEQUENCE + 1),
+          synchronized(),
+        ]);
+        const recovered = yield* awaitThreadState(
+          jumped.observed,
+          (value) =>
+            value.status === "live" && Option.getOrNull(value.data)?.thread.title === "After jump",
+        );
+        expect(Option.isNone(recovered.error)).toBe(true);
+
+        // 2. Disconnecting while armed cancels the watchdog across the deadline without raising an error.
+        const disconnected = yield* makeHarness({
+          cached: BASE_PROJECTION,
+          completionMarker: true,
+        });
+        yield* awaitSubscriptionCount(disconnected, 1);
+        yield* SubscriptionRef.set(disconnected.supervisorState, {
+          ...AVAILABLE_CONNECTION_STATE,
+          phase: "offline" as const,
+        });
+        yield* awaitThreadState(disconnected.observed, (value) => value.status === "cached");
+        yield* TestClock.adjust("20 seconds");
+        expect(Option.isNone((yield* SubscriptionRef.get(disconnected.threadState)).error)).toBe(
+          true,
+        );
+        expect(yield* SubscriptionRef.get(disconnected.subscriptionCount)).toBe(1);
+
+        // 3. Cold socket-only open stalling past 15s falls back to the HTTP snapshot loader on attempt 2.
+        const socketCold = yield* makeHarness({
+          socketSnapshots: true,
+          completionMarker: true,
+          httpSnapshot: {
+            _tag: "present",
+            snapshot: {
+              snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+              projection: {
+                ...BASE_PROJECTION,
+                thread: { ...BASE_PROJECTION.thread, title: "HTTP fallback" },
+              },
+            },
+          },
+        });
+        yield* awaitSubscriptionCount(socketCold, 1);
+        expect(yield* Ref.get(socketCold.loaderCalls)).toBe(0);
+        yield* TestClock.adjust("15 seconds");
+        yield* TestClock.adjust("250 millis");
+        yield* awaitSubscriptionCount(socketCold, 2);
+        expect(yield* Ref.get(socketCold.loaderCalls)).toBe(1);
+        yield* Queue.offer(socketCold.inputs, synchronized());
+        const httpLive = yield* awaitThreadState(
+          socketCold.observed,
+          (value) =>
+            value.status === "live" &&
+            Option.getOrNull(value.data)?.thread.title === "HTTP fallback",
+        );
+        expect(Option.isNone(httpLive.error)).toBe(true);
+      }),
+  );
+
+  it.effect(
+    "holds a stale cached projection with warmRefresh until replay completes, capped from subscription start and released on disconnect/error/deleted",
+    () =>
+      Effect.gen(function* () {
+        // 1. Behind the shell + 1s replay (>350ms, >400ms): stays held with warmRefresh: true, never publishes stale cache.
+        const fast = yield* makeHarness({
+          cached: BASE_PROJECTION,
+          completionMarker: true,
+          shellHint: { knownSequence: CACHED_SNAPSHOT_SEQUENCE + 2 },
+        });
+        yield* awaitSubscriptionCount(fast, 1);
+        const publishedFast: EnvironmentThreadState[] = [];
+        yield* SubscriptionRef.changes(fast.threadState).pipe(
+          Stream.runForEach((value) =>
+            Effect.sync(() => {
+              publishedFast.push(value);
+            }),
+          ),
+          Effect.forkScoped,
+        );
+        yield* TestClock.adjust("1 second");
+        const heldFast = yield* SubscriptionRef.get(fast.threadState);
+        expect(Option.isNone(heldFast.data)).toBe(true);
+        expect(heldFast.status).toBe("synchronizing");
+        expect(heldFast.warmRefresh).toBe(true);
+        yield* Queue.offerAll(fast.inputs, [
+          titleUpdated("Fresh from replay", CACHED_SNAPSHOT_SEQUENCE + 2),
+          synchronized(),
+        ]);
+        const liveFast = yield* awaitThreadState(fast.observed, (value) => value.status === "live");
+        expect(Option.getOrThrow(liveFast.data).thread.title).toBe("Fresh from replay");
+        expect(liveFast.warmRefresh).toBeUndefined();
+        expect(
+          publishedFast.some(
+            (value) => Option.getOrNull(value.data)?.thread.title === "Cached thread",
+          ),
+        ).toBe(false);
+
+        // 2. Slow cache read (5s) + progressing replay: ceiling is 15s measured from subscription start (10s after cache read).
+        const slowCacheFiber = yield* makeHarness({
+          completionMarker: true,
+          shellHint: { knownSequence: CACHED_SNAPSHOT_SEQUENCE + 5 },
+          loadCached: Effect.sleep("5 seconds").pipe(
+            Effect.as(
+              Option.some({
+                snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+                projection: BASE_PROJECTION,
+              }),
+            ),
+          ),
+          streamFor: () =>
+            Stream.fromIterable<readonly [Duration.Input, OrchestrationV2ThreadStreamItem]>([
+              ["6 seconds", titleUpdated("Progress 1", CACHED_SNAPSHOT_SEQUENCE + 1)],
+              ["6 seconds", titleUpdated("Progress 2", CACHED_SNAPSHOT_SEQUENCE + 2)],
+              ["6 seconds", synchronized()],
+            ]).pipe(Stream.mapEffect(([delay, item]) => Effect.sleep(delay).pipe(Effect.as(item)))),
+        }).pipe(Effect.forkChild);
+        yield* TestClock.adjust("5 seconds");
+        const slowCache = yield* Fiber.join(slowCacheFiber);
+        yield* awaitSubscriptionCount(slowCache, 1);
+        expect((yield* SubscriptionRef.get(slowCache.threadState)).warmRefresh).toBe(true);
+        // 5s cache read + 9s = 14s total: still held, no stale flash yet.
+        yield* TestClock.adjust("9 seconds");
+        expect(Option.isNone((yield* SubscriptionRef.get(slowCache.threadState)).data)).toBe(true);
+        // +1s -> 15s total from subscription start: hard ceiling releases cached content.
+        yield* TestClock.adjust("1 second");
+        const ceilingFallback = yield* awaitThreadState(slowCache.observed, (value) =>
+          Option.isSome(value.data),
+        );
+        expect(Option.getOrThrow(ceilingFallback.data).thread.title).toBe("Cached thread");
+        expect(ceilingFallback.warmRefresh).toBeUndefined();
+
+        // 3. Disconnect while held releases cached content immediately.
+        const disconnectDuringHold = yield* makeHarness({
+          cached: BASE_PROJECTION,
+          completionMarker: true,
+          shellHint: { knownSequence: CACHED_SNAPSHOT_SEQUENCE + 2 },
+        });
+        yield* awaitSubscriptionCount(disconnectDuringHold, 1);
+        expect((yield* SubscriptionRef.get(disconnectDuringHold.threadState)).warmRefresh).toBe(
+          true,
+        );
+        yield* SubscriptionRef.set(disconnectDuringHold.supervisorState, {
+          ...AVAILABLE_CONNECTION_STATE,
+          phase: "offline" as const,
+        });
+        const releasedOnOffline = yield* awaitThreadState(disconnectDuringHold.observed, (value) =>
+          Option.isSome(value.data),
+        );
+        expect(Option.getOrThrow(releasedOnOffline.data).thread.title).toBe("Cached thread");
+        expect(releasedOnOffline.status).toBe("cached");
+        expect(releasedOnOffline.warmRefresh).toBeUndefined();
+
+        // 4. Up-to-date cache (not behind shell): publishes cached projection immediately without warmRefresh.
+        const current = yield* makeHarness({
+          cached: BASE_PROJECTION,
+          completionMarker: true,
+          shellHint: { knownSequence: CACHED_SNAPSHOT_SEQUENCE },
+        });
+        const currentState = yield* SubscriptionRef.get(current.threadState);
+        expect(Option.getOrThrow(currentState.data).thread.title).toBe("Cached thread");
+        expect(currentState.warmRefresh).toBeUndefined();
+
+        // 5. Disconnected with stale cache: publishes cached projection immediately.
+        const offline = yield* makeHarness({
+          cached: BASE_PROJECTION,
+          completionMarker: true,
+          shellHint: { knownSequence: CACHED_SNAPSHOT_SEQUENCE + 2 },
+          disconnected: true,
+          initialSupervisorState: {
+            ...AVAILABLE_CONNECTION_STATE,
+            phase: "offline",
+          },
+        });
+        expect(
+          Option.getOrThrow((yield* SubscriptionRef.get(offline.threadState)).data).thread.title,
+        ).toBe("Cached thread");
+
+        // 6. Running thread whose output updated (updatedAt advanced, latestVisibleMessage: null) is detected behind shell.
+        const advancedAt = DateTime.makeUnsafe("2026-06-20T00:05:00.000Z");
+        expect(
+          isCachedThreadBehindShell(
+            { projection: BASE_PROJECTION, sequence: CACHED_SNAPSHOT_SEQUENCE },
+            {
+              thread: {
+                ...v2ThreadShell,
+                latestVisibleMessage: null,
+                updatedAt: advancedAt,
+              },
+            },
+          ),
+        ).toBe(true);
+      }),
+  );
+
+  it.effect(
+    "bounds cold 404 retries and stops immediately when the shell confirms thread removal",
+    () =>
+      Effect.gen(function* () {
+        // 1. Cold 404 without removal hint retries briefly for in-flight creation, then confirms deletion and stops.
+        const coldDeleted = yield* makeHarness({
+          httpSnapshot: { _tag: "missing" },
+        });
+        const firstMiss = yield* awaitThreadState(
+          coldDeleted.observed,
+          (value) => value.status === "deleted",
+        );
+        expect(firstMiss.deletedConfirmed).toBe(false);
+        expect(yield* Ref.get(coldDeleted.loaderCalls)).toBe(1);
+
+        yield* TestClock.adjust("250 millis");
+        yield* TestClock.adjust("500 millis");
+        const confirmed = yield* awaitThreadState(
+          coldDeleted.observed,
+          (value) => value.status === "deleted" && value.deletedConfirmed === true,
+        );
+        expect(confirmed.deletedConfirmed).toBe(true);
+        expect(yield* Ref.get(coldDeleted.loaderCalls)).toBe(3);
+
+        // No further HTTP retries over the next 30 seconds.
+        yield* TestClock.adjust("30 seconds");
+        expect(yield* Ref.get(coldDeleted.loaderCalls)).toBe(3);
+
+        // 2. Shell-confirmed removal confirms deletion on the very first 404 with zero retries.
+        const shellRemoved = yield* makeHarness({
+          httpSnapshot: { _tag: "missing" },
+          shellHint: { removed: true },
+        });
+        const removedState = yield* awaitThreadState(
+          shellRemoved.observed,
+          (value) => value.status === "deleted" && value.deletedConfirmed === true,
+        );
+        expect(removedState.deletedConfirmed).toBe(true);
+        expect(yield* Ref.get(shellRemoved.loaderCalls)).toBe(1);
+        yield* TestClock.adjust("30 seconds");
+        expect(yield* Ref.get(shellRemoved.loaderCalls)).toBe(1);
+      }),
   );
 });

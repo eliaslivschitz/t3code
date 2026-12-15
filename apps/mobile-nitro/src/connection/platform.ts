@@ -27,7 +27,11 @@ import {
   onNetworkPathChange,
 } from "../platform/deviceSignals.ts";
 import { appAtomRegistry } from "../state/registry.ts";
-import { resolveNitroApplicationActiveWakeup } from "./appStateWakeups.ts";
+import {
+  nitroForegroundWakeupsAtom,
+  resolveNitroApplicationActiveWakeup,
+  type NitroApplicationActiveWakeup,
+} from "./appStateWakeups.ts";
 import * as EnvironmentCache from "./cache.ts";
 
 const unsupported = (feature: string) =>
@@ -84,31 +88,56 @@ const networkPathChanges = Stream.callback<"network-changed">((queue) =>
 // This module loads with the app, so it stands for when the process started.
 const processStartedAtMs = Date.now();
 
-const applicationActiveChanges = Stream.callback<
-  "application-active-probe" | "application-active-long"
->((queue) =>
+type NitroActiveWakeupListener = (wakeup: NitroApplicationActiveWakeup) => void;
+const nitroActiveWakeupListeners = new Set<NitroActiveWakeupListener>();
+let stopNitroAppState: (() => void) | null = null;
+let nitroBackgroundedAtMs: number | null = null;
+// Only while the launch's own activation is still to come.
+let nitroLaunchedAtMs: number | null = processStartedAtMs;
+
+function subscribeNitroActiveWakeups(
+  listener: NitroActiveWakeupListener,
+  initialNowMs: number,
+): () => void {
+  if (nitroActiveWakeupListeners.size === 0) {
+    const initialState = currentAppState();
+    nitroBackgroundedAtMs = initialState === "background" ? initialNowMs : null;
+    if (initialState === "active") nitroLaunchedAtMs = null;
+    stopNitroAppState = onAppStateChange((state) => {
+      if (state === "background") {
+        nitroBackgroundedAtMs = Date.now();
+        return;
+      }
+      if (state !== "active") return;
+      const wakeup = resolveNitroApplicationActiveWakeup({
+        nativeBackgroundDurationMs: lastBackgroundDurationMs(),
+        fallbackBackgroundedAtMs: nitroBackgroundedAtMs,
+        nowMs: Date.now(),
+        launchedAtMs: nitroLaunchedAtMs,
+      });
+      nitroBackgroundedAtMs = null;
+      nitroLaunchedAtMs = null;
+      if (wakeup === null) return;
+      appAtomRegistry.update(nitroForegroundWakeupsAtom, (count) => count + 1);
+      for (const each of nitroActiveWakeupListeners) each(wakeup);
+    });
+  }
+  nitroActiveWakeupListeners.add(listener);
+  return () => {
+    nitroActiveWakeupListeners.delete(listener);
+    if (nitroActiveWakeupListeners.size === 0) {
+      stopNitroAppState?.();
+      stopNitroAppState = null;
+      nitroBackgroundedAtMs = null;
+    }
+  };
+}
+
+const applicationActiveChanges = Stream.callback<NitroApplicationActiveWakeup>((queue) =>
   Effect.acquireRelease(
     Effect.gen(function* () {
       const nowMs = yield* Clock.currentTimeMillis;
-      let backgroundedAtMs = currentAppState() === "background" ? nowMs : null;
-      // Only while the launch's own activation is still to come.
-      let launchedAtMs: number | null = currentAppState() === "active" ? null : processStartedAtMs;
-      return onAppStateChange((state) => {
-        if (state === "background") {
-          backgroundedAtMs = Date.now();
-          return;
-        }
-        if (state !== "active") return;
-        const wakeup = resolveNitroApplicationActiveWakeup({
-          nativeBackgroundDurationMs: lastBackgroundDurationMs(),
-          fallbackBackgroundedAtMs: backgroundedAtMs,
-          nowMs: Date.now(),
-          launchedAtMs,
-        });
-        backgroundedAtMs = null;
-        launchedAtMs = null;
-        if (wakeup !== null) Queue.offerUnsafe(queue, wakeup);
-      });
+      return subscribeNitroActiveWakeups((wakeup) => Queue.offerUnsafe(queue, wakeup), nowMs);
     }),
     (stop) => Effect.sync(stop),
   ).pipe(Effect.asVoid),

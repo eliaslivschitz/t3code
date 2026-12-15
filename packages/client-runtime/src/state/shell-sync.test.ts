@@ -2423,4 +2423,77 @@ describe("environment shell cold start", () => {
         yield* h.liveAt(12_000);
       }),
   );
+
+  it.effect(
+    "keeps per-thread known sequences monotonic across authoritative snapshots and advances changed rows",
+    () =>
+      Effect.gen(function* () {
+        const unchangedId = ThreadId.make("thread-unchanged");
+        const unchangedRow: OrchestrationV2ThreadShell = {
+          ...v2ThreadShell,
+          id: unchangedId,
+          title: "Unchanged",
+        };
+        const h = yield* makePersistenceHarness(() => Effect.void);
+        yield* h.send(
+          {
+            kind: "snapshot",
+            snapshot: {
+              ...LIVE_SHELL_SNAPSHOT,
+              snapshotSequence: 7,
+              threads: [v2ThreadShell, unchangedRow],
+            },
+          },
+          (snapshot) => snapshot.snapshotSequence === 7,
+        );
+        yield* h.send(
+          {
+            kind: "thread.patched",
+            sequence: 9,
+            location: "active",
+            threadId: v2ThreadShell.id,
+            patch: { title: "Updated via delta" },
+          },
+          (snapshot) => snapshot.snapshotSequence === 9,
+        );
+        const afterDelta = yield* SubscriptionRef.get(h.state);
+        expect(afterDelta.threadSequences?.get(v2ThreadShell.id)).toBe(9);
+        expect(afterDelta.threadSequences?.get(unchangedId)).toBeUndefined();
+
+        // An authoritative snapshot preserves threadSequences monotonically and advances changed rows only.
+        const updatedRow: OrchestrationV2ThreadShell = {
+          ...v2ThreadShell,
+          title: "Updated via snapshot",
+        };
+        yield* h.send(
+          {
+            kind: "snapshot",
+            snapshot: {
+              ...LIVE_SHELL_SNAPSHOT,
+              snapshotSequence: 12,
+              threads: [updatedRow, unchangedRow],
+            },
+          },
+          (snapshot) => snapshot.snapshotSequence === 12,
+        );
+        const afterSnapshot = yield* SubscriptionRef.get(h.state);
+        expect(afterSnapshot.threadSequences?.get(v2ThreadShell.id)).toBe(12);
+        expect(afterSnapshot.threadSequences?.get(unchangedId)).toBeUndefined();
+
+        // A snapshot at a lower sequence must never move a thread's known sequence down.
+        yield* h.send(
+          {
+            kind: "snapshot",
+            snapshot: {
+              ...LIVE_SHELL_SNAPSHOT,
+              snapshotSequence: 10,
+              threads: [updatedRow, unchangedRow],
+            },
+          },
+          (snapshot) => snapshot.snapshotSequence === 10,
+        );
+        const afterLowerSnapshot = yield* SubscriptionRef.get(h.state);
+        expect(afterLowerSnapshot.threadSequences?.get(v2ThreadShell.id)).toBe(12);
+      }),
+  );
 });

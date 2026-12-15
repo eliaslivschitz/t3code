@@ -48,6 +48,7 @@ import { preferencesAtom, preferencesLoadedAtom } from "./state/preferences.ts";
 import { resolveAndroidNavigationStyle } from "./state/preferences.logic.ts";
 import { appAtomRegistry } from "./state/registry.ts";
 import { workspaceConnections } from "./state/threadList.ts";
+import { installHotThreadKeepAlive } from "./state/hotThreadKeepAlive.ts";
 import { startThreadOutbox } from "./state/threadOutbox.ts";
 import { t3Platform } from "./platform/native.ts";
 import { androidSymbolIcons } from "./ui/icons/androidSymbols.ts";
@@ -153,10 +154,12 @@ export function App() {
   useEffect(() => {
     installAppLinks();
     void startThreadOutbox();
+    const stopHotThreadKeepAlive = installHotThreadKeepAlive();
     const stopShortcuts = installAppShortcuts();
     const stopShares = installIncomingShareRuntime();
     const stopSplitSync = subscribeTabSplitLayout(syncComposeTabVisibility);
     return () => {
+      stopHotThreadKeepAlive();
       stopShortcuts();
       stopShares();
       stopSplitSync();

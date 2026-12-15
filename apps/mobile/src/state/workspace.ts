@@ -3,7 +3,7 @@ import { createEnvironmentShellSummaryAtom } from "@t3tools/client-runtime/state
 import { Atom } from "effect/reactivity";
 
 import { environmentShell } from "./shell";
-import { isEnvironmentShellPending, projectWorkspaceState } from "./workspaceModel";
+import { projectWorkspaceState } from "./workspaceModel";
 import { environmentCatalog } from "../connection/catalog";
 import { environmentPresentations } from "./presentation";
 import { createWorkspaceConnectionAtoms } from "./workspace-connection-atoms";
@@ -18,17 +18,8 @@ const environmentShellSummaryAtom = createEnvironmentShellSummaryAtom({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   shellStateValueAtom: environmentShell.stateValueAtom,
   leftOutEnvironmentIdsAtom: workspaceConnections.leftOutEnvironmentIdsAtom,
+  connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
 });
-
-// A disconnected environment's retries also leave its shell synchronizing.
-const hasSyncingConnectedEnvironmentAtom = Atom.make((get) =>
-  get(workspaceConnections.environmentsAtom).some(
-    (environment) =>
-      environment.isEnabled &&
-      environment.connectionState === "connected" &&
-      isEnvironmentShellPending(get(environmentShell.stateValueAtom(environment.environmentId))),
-  ),
-).pipe(Atom.withLabel("mobile:has-syncing-connected-environment"));
 
 export function useWorkspaceEnvironments() {
   return useAtomValue(workspaceConnections.environmentsAtom);
@@ -48,7 +39,6 @@ export const workspaceStateAtom = Atom.make((get) =>
     networkStatus: get(environmentCatalog.networkStatusValueAtom),
     environments: get(workspaceConnections.environmentsAtom),
     shellSummary: get(environmentShellSummaryAtom),
-    hasSyncingConnectedEnvironment: get(hasSyncingConnectedEnvironmentAtom),
   }),
 ).pipe(Atom.withLabel("mobile:workspace-state"));
 

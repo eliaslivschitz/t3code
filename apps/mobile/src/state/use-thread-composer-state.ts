@@ -6,6 +6,7 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { readEnvironmentScope } from "./session";
 import { useAtomValue } from "@effect/atom-react";
 import { compactBeforeSendTokens } from "@t3tools/client-runtime/state/context-window";
+import type { EnvironmentThreadStatus } from "@t3tools/client-runtime/state/threads";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import {
   runStopRequested,
@@ -81,9 +82,10 @@ import {
   createThreadFeedCache,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
-  acknowledgedThreadMessagesAtom,
+  acknowledgedThreadMessagesForThreadAtom,
   pruneCaughtUpAcknowledgedThreadMessages,
 } from "./acknowledged-thread-messages";
+import type { AcknowledgedThreadMessage } from "./thread-outbox-model";
 import {
   appendAcceptedThreadMessages,
   selectPendingAcknowledgedMessages,
@@ -167,7 +169,10 @@ function setKeepFullHistory(threadKey: string, keep: boolean) {
   appAtomRegistry.set(fullHistoryThreadKeysAtom, keep ? { ...rest, [threadKey]: true } : rest);
 }
 
+const EMPTY_ACKNOWLEDGED_MESSAGES_ATOM = Atom.make<ReadonlyArray<AcknowledgedThreadMessage>>([]);
 const EMPTY_THREAD_SEQUENCE_ATOM = Atom.make(0);
+const EMPTY_THREAD_STATUS_ATOM = Atom.make<EnvironmentThreadStatus>("empty");
+const EMPTY_THREAD_DELETED_CONFIRMED_ATOM = Atom.make<boolean | undefined>(undefined);
 
 export function appendReviewCommentToDraft(input: {
   readonly environmentId: EnvironmentId;
@@ -255,7 +260,17 @@ export function useThreadComposerState(input: {
   const locale = useLocale();
   const selectedThreadProjection = useSelectedThreadProjection();
   const selectedThreadVisibleTurnItems = useSelectedThreadVisibleTurnItems();
-  const acknowledgedMessages = useAtomValue(acknowledgedThreadMessagesAtom);
+  const selectedThreadAckRef =
+    selectedThreadDetailRef ??
+    (selectedThreadShell
+      ? { environmentId: selectedThreadShell.environmentId, threadId: selectedThreadShell.id }
+      : null);
+  const acknowledgedMessages = useAtomValue(
+    selectedThreadAckRef === null
+      ? EMPTY_ACKNOWLEDGED_MESSAGES_ATOM
+      : acknowledgedThreadMessagesForThreadAtom(selectedThreadAckRef),
+  );
+  const hasAcknowledgedMessages = acknowledgedMessages.length > 0;
   const queuedMessagesByThreadKey = useThreadOutboxMessages();
   const dispatchingQueuedMessageIds = useAtomValue(dispatchingQueuedMessageIdsAtom);
   const [feedbackSubmissionsByThreadKey, setFeedbackSubmissionsByThreadKey] = useState<
@@ -295,21 +310,48 @@ export function useThreadComposerState(input: {
     }));
   };
   const selectedThreadMessages = selectedThreadProjection?.projection.messages;
+  const selectedThreadRuns = selectedThreadProjection?.projection.runs;
   const selectedThreadAttempts = selectedThreadProjection?.projection.attempts;
   const selectedThreadNodes = selectedThreadProjection?.projection.nodes;
+  // Only observe thread sequence/status while acknowledgments are pending so streaming does not re-render composer state.
   const selectedThreadSequence = useAtomValue(
-    selectedThreadDetailRef === null
+    selectedThreadDetailRef === null || !hasAcknowledgedMessages
       ? EMPTY_THREAD_SEQUENCE_ATOM
       : environmentThreadDetails.sequenceAtom(selectedThreadDetailRef),
+  );
+  const selectedThreadStatus = useAtomValue(
+    selectedThreadDetailRef === null || !hasAcknowledgedMessages
+      ? EMPTY_THREAD_STATUS_ATOM
+      : environmentThreadDetails.statusAtom(selectedThreadDetailRef),
+  );
+  const selectedThreadDeletedConfirmed = useAtomValue(
+    selectedThreadDetailRef === null || !hasAcknowledgedMessages
+      ? EMPTY_THREAD_DELETED_CONFIRMED_ATOM
+      : environmentThreadDetails.deletedConfirmedAtom(selectedThreadDetailRef),
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prunes the app-wide acknowledged atom when the mounted thread catches up
   useEffect(() => {
     if (selectedThreadKey === null || acknowledgedMessages.length === 0) return;
     pruneCaughtUpAcknowledgedThreadMessages(selectedThreadKey, {
       sequence: selectedThreadSequence,
+      status: selectedThreadStatus,
+      ...(selectedThreadDeletedConfirmed === undefined
+        ? {}
+        : { deletedConfirmed: selectedThreadDeletedConfirmed }),
+      visibleTurnItems: selectedThreadVisibleTurnItems,
+      runs: selectedThreadRuns,
       messages: selectedThreadMessages,
     });
-  }, [acknowledgedMessages, selectedThreadKey, selectedThreadSequence, selectedThreadMessages]);
+  }, [
+    acknowledgedMessages,
+    selectedThreadDeletedConfirmed,
+    selectedThreadKey,
+    selectedThreadSequence,
+    selectedThreadStatus,
+    selectedThreadVisibleTurnItems,
+    selectedThreadRuns,
+    selectedThreadMessages,
+  ]);
   // A thread whose creation has not delivered its turn yet: the prompt only
   // exists in the outbox, so it is appended to whatever the server has. The
   // detail is usually present but empty during a worktree checkout, so this
@@ -334,7 +376,13 @@ export function useThreadComposerState(input: {
       threadKey: selectedThreadKey,
       queuedMessages: selectedThreadQueuedMessages,
       sequence: selectedThreadSequence,
-      projectedMessages: selectedThreadMessages,
+      status: selectedThreadStatus,
+      ...(selectedThreadDeletedConfirmed === undefined
+        ? {}
+        : { deletedConfirmed: selectedThreadDeletedConfirmed }),
+      visibleTurnItems: selectedThreadVisibleTurnItems,
+      runs: selectedThreadRuns,
+      messages: selectedThreadMessages,
     });
     return appendAcceptedThreadMessages(
       feed,

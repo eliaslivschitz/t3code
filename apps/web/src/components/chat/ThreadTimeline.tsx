@@ -1,11 +1,19 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import { type ComponentProps, useLayoutEffect } from "react";
 import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import type { TimelineEntriesInput, TimelineEntry } from "../../session-logic";
 import { useTimelineVisibleTurnItems } from "../../state/entities";
+import { environmentShell } from "../../state/shell";
+import { environmentThreadStateAtom } from "../../state/threads";
 import {
+  forgetRememberedThreadTimeline,
   peekRememberedThreadTimeline,
   rememberReadyThreadTimeline,
+  type RememberedTimelineFreshness,
   resolveThreadSwitchTimeline,
   timelineHasEphemeralPreviewUrls,
 } from "../ChatView.logic";
@@ -24,6 +32,7 @@ export function ThreadTimeline({
   activeThreadKey,
   syncing,
   detailLoading,
+  warmRefresh = false,
   ...timelineProps
 }: Omit<ComponentProps<typeof MessagesTimeline>, "timelineEntries"> & {
   /** Null until the thread's detail may load; see resolveThreadDetailRef. */
@@ -34,9 +43,28 @@ export function ThreadTimeline({
   activeThreadKey: string | null;
   syncing: boolean;
   detailLoading: boolean;
+  warmRefresh?: boolean;
 }) {
   const visibleTurnItems = useTimelineVisibleTurnItems(threadDetailRef);
-  const remembered = peekRememberedThreadTimeline<ReadonlyArray<TimelineEntry>>(activeThreadKey);
+  const shellFreshness: RememberedTimelineFreshness | undefined = (() => {
+    if (threadDetailRef === null) return undefined;
+    const shellState = appAtomRegistry.get(
+      environmentShell.stateValueAtom(threadDetailRef.environmentId),
+    );
+    const minSequence = shellState.threadSequences?.get(threadDetailRef.threadId);
+    const shellSnapshot = Option.getOrNull(shellState.snapshot);
+    const shellRow =
+      shellSnapshot?.threads.find((row) => row.id === threadDetailRef.threadId) ??
+      shellSnapshot?.archivedThreads.find((row) => row.id === threadDetailRef.threadId);
+    const minUpdatedAtMs =
+      shellRow === undefined ? undefined : DateTime.toEpochMillis(shellRow.updatedAt);
+    return minSequence !== undefined || minUpdatedAtMs !== undefined
+      ? { minSequence, minUpdatedAtMs }
+      : undefined;
+  })();
+  const remembered = warmRefresh
+    ? null
+    : peekRememberedThreadTimeline<ReadonlyArray<TimelineEntry>>(activeThreadKey, shellFreshness);
   const serverEntries = useIncrementalTimelineEntries(
     activeThreadKey,
     {
@@ -48,17 +76,53 @@ export function ThreadTimeline({
   const entries = draftEntries ?? serverEntries;
   const displayedEntries = resolveThreadSwitchTimeline({
     loading: entries.length === 0 && syncing,
+    warmRefresh,
     activeThreadKey,
     nextEntries: entries,
     rememberedForActive: remembered,
   });
+  const optimisticCount = entriesInput.optimisticMessages.length;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stores the committed ready timeline in the module-level cache used during thread switches
   useLayoutEffect(() => {
-    if (detailLoading || entries.length === 0 || timelineHasEphemeralPreviewUrls(entries)) {
+    if (detailLoading || warmRefresh || draftEntries !== null || optimisticCount > 0) {
       return;
     }
-    rememberReadyThreadTimeline({ threadKey: activeThreadKey, entries });
-  }, [activeThreadKey, detailLoading, entries]);
+    if (entries.length === 0) {
+      forgetRememberedThreadTimeline(activeThreadKey);
+      return;
+    }
+    if (timelineHasEphemeralPreviewUrls(entries)) {
+      return;
+    }
+    const threadState =
+      threadDetailRef === null
+        ? null
+        : AsyncResult.getOrElse(
+            appAtomRegistry.get(
+              environmentThreadStateAtom(threadDetailRef.environmentId, threadDetailRef.threadId),
+            ),
+            () => null,
+          );
+    const detailProjection = threadState === null ? null : Option.getOrNull(threadState.data);
+    rememberReadyThreadTimeline({
+      threadKey: activeThreadKey,
+      entries,
+      ...(threadState !== null && threadState.sequence > 0
+        ? { sequence: threadState.sequence }
+        : {}),
+      ...(detailProjection !== null
+        ? { updatedAtMs: DateTime.toEpochMillis(detailProjection.thread.updatedAt) }
+        : {}),
+    });
+  }, [
+    activeThreadKey,
+    detailLoading,
+    draftEntries,
+    entries,
+    optimisticCount,
+    threadDetailRef,
+    warmRefresh,
+  ]);
   return (
     <MessagesTimeline {...timelineProps} syncing={syncing} timelineEntries={displayedEntries} />
   );

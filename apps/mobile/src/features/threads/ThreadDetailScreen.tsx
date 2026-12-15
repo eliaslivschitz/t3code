@@ -272,8 +272,6 @@ export interface ThreadDetailScreenProps {
   readonly selectedThreadDetailRef: ScopedThreadRef | null;
   readonly onOpenAgentsInspector?: () => void;
   readonly contentPresentation: ThreadContentPresentation;
-  /** The thread's cached messages are checking in; see `ThreadFeedProps.syncing`. */
-  readonly syncing?: boolean;
   readonly screenTone: StatusTone;
   readonly connectionError: string | null;
   readonly environmentLabel: string | null;
@@ -1733,7 +1731,6 @@ function ThreadDetailBody(
                         : handleEditPendingMessage
                     }
                     contentPresentation={props.contentPresentation}
-                    syncing={props.syncing}
                     threadTitle={props.selectedThread.title}
                     latestRun={props.activityRun}
                     activeWorkStartedAt={props.activeWorkStartedAt}

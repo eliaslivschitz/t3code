@@ -65,6 +65,13 @@ const EMPTY_THREAD_PROJECTION_ATOM = Atom.make<EnvironmentThread | null>(null).p
 const EMPTY_THREAD_STATUS_ATOM = Atom.make<EnvironmentThreadStatus>("empty").pipe(
   Atom.withLabel("web-thread-status:empty"),
 );
+const EMPTY_THREAD_SEQUENCE_ATOM = Atom.make(0).pipe(Atom.withLabel("web-thread-sequence:empty"));
+const EMPTY_THREAD_WARM_REFRESH_ATOM = Atom.make(false).pipe(
+  Atom.withLabel("web-thread-warm-refresh:empty"),
+);
+const EMPTY_THREAD_DELETED_CONFIRMED_ATOM = Atom.make<boolean | undefined>(undefined).pipe(
+  Atom.withLabel("web-thread-deleted-confirmed:empty"),
+);
 const EMPTY_VISIBLE_TURN_ITEMS_ATOM = Atom.make(EMPTY_VISIBLE_TURN_ITEMS).pipe(
   Atom.withLabel("web-thread-visible-turn-items:empty"),
 );
@@ -219,6 +226,26 @@ export function useThreadUpdatedAt(ref: ScopedThreadRef | null): DateTime.Utc | 
 export function useThreadStatus(ref: ScopedThreadRef | null): EnvironmentThreadStatus {
   return useAtomValue(
     ref === null ? EMPTY_THREAD_STATUS_ATOM : environmentThreadDetails.statusAtom(ref),
+  );
+}
+
+export function useThreadSequence(ref: ScopedThreadRef | null): number {
+  return useAtomValue(
+    ref === null ? EMPTY_THREAD_SEQUENCE_ATOM : environmentThreadDetails.sequenceAtom(ref),
+  );
+}
+
+export function useThreadWarmRefresh(ref: ScopedThreadRef | null): boolean {
+  return useAtomValue(
+    ref === null ? EMPTY_THREAD_WARM_REFRESH_ATOM : environmentThreadDetails.warmRefreshAtom(ref),
+  );
+}
+
+export function useThreadDeletedConfirmed(ref: ScopedThreadRef | null): boolean | undefined {
+  return useAtomValue(
+    ref === null
+      ? EMPTY_THREAD_DELETED_CONFIRMED_ATOM
+      : environmentThreadDetails.deletedConfirmedAtom(ref),
   );
 }
 

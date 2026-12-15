@@ -628,6 +628,18 @@ export function createEnvironmentThreadDetailAtoms<E>(
       Atom.withLabel(`environment-thread-status:${key}`),
     ),
   );
+  const warmRefreshAtomFamily = Atom.family((key: string) =>
+    Atom.make((get) => get(threadStateValueAtomFamily(key)).warmRefresh === true).pipe(
+      Atom.setIdleTTL(0),
+      Atom.withLabel(`environment-thread-warm-refresh:${key}`),
+    ),
+  );
+  const deletedConfirmedAtomFamily = Atom.family((key: string) =>
+    Atom.make((get) => get(threadStateValueAtomFamily(key)).deletedConfirmed).pipe(
+      Atom.setIdleTTL(0),
+      Atom.withLabel(`environment-thread-deleted-confirmed:${key}`),
+    ),
+  );
   const sequenceAtomFamily = Atom.family((key: string) =>
     Atom.make((get) => get(threadStateValueAtomFamily(key)).sequence).pipe(
       Atom.setIdleTTL(0),
@@ -681,6 +693,8 @@ export function createEnvironmentThreadDetailAtoms<E>(
     assistantMessageTextAtom: (ref: ScopedThreadRef, itemId: string) =>
       assistantMessageTextAtomFamily(`${threadKey(ref)}\u0000${itemId}`),
     statusAtom: (ref: ScopedThreadRef) => statusAtomFamily(threadKey(ref)),
+    warmRefreshAtom: (ref: ScopedThreadRef) => warmRefreshAtomFamily(threadKey(ref)),
+    deletedConfirmedAtom: (ref: ScopedThreadRef) => deletedConfirmedAtomFamily(threadKey(ref)),
     sequenceAtom: (ref: ScopedThreadRef) => sequenceAtomFamily(threadKey(ref)),
     errorAtom: (ref: ScopedThreadRef) => errorAtomFamily(threadKey(ref)),
     historyAtom: (ref: ScopedThreadRef) => historyAtomFamily(threadKey(ref)),

@@ -3847,7 +3847,6 @@
   "958ec4f90d68fdc9": "Falló la acción de control de versiones.",
   "826ca2fdfddfd546": ["Ejecutando ", ["hook"], "..."],
   "710b4429b8e77959": "Estás sin conexión",
-  "73ae933280f91012": "Sincronizando hilos...",
   "4b1d10bc052bf149": "Cargando hilos...",
   "b657e8b493467eb8": ["Reconectando con ", ["environment"]],
   "d4efac8239be04b7": [
@@ -6191,7 +6190,6 @@
   "763ad513af5fa9d2": "Solo sonido",
   "9dd3469b2a5a9163": "Notificaciones con sonido",
   "19b2e495ea84d16a": "Cargando mensajes...",
-  "4998b32b94fbd13b": "Sincronizando mensajes...",
   "b93a0fc300745519": "No se pudieron sincronizar los mensajes",
   "62c207851d05f9f0": [["time"], ", ", ["date"]],
   "c93553a31cf568c7": ["ayer a las ", ["time"]],

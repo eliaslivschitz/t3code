@@ -27,6 +27,7 @@ import {
   type ComposerContextRecord,
   DEFAULT_MODEL,
   type EnvironmentId,
+  type MessageId,
   type ModelSelection,
   type PreviewAnnotationPayload,
   type ResponseContextRecord,
@@ -295,6 +296,9 @@ interface ComposerSendInput {
   readonly setDockedDraftHeroThreadKey: Dispatch<SetStateAction<string | null>>;
   readonly setSetupQueueSendThreadKey: Dispatch<SetStateAction<string | null>>;
   readonly setOptimisticUserMessages: Dispatch<SetStateAction<ChatMessage[]>>;
+  readonly acknowledgeOptimisticUserMessage?:
+    | ((messageId: MessageId, sequence?: number) => void)
+    | undefined;
   /** Takes ownership of, and later releases, an optimistic message's blob previews. */
   readonly optimisticBlobPreviews: {
     readonly track: (message: ChatMessage) => void;
@@ -394,6 +398,7 @@ export function useComposerSend(input: ComposerSendInput) {
     setDockedDraftHeroThreadKey,
     setSetupQueueSendThreadKey,
     setOptimisticUserMessages,
+    acknowledgeOptimisticUserMessage,
     optimisticBlobPreviews,
     setFeedbackSubmissionsByThreadKey,
     setThreadError,
@@ -1506,13 +1511,7 @@ export function useComposerSend(input: ComposerSendInput) {
           ? { inputIntent: "steer" as const }
           : {}),
     };
-    // After leaving the thread during an upload, its previews were already released and the
-    // message is never shown, so tracking them would keep them alive past the thread.
-    if (currentRouteThreadKeyRef.current === routeThreadKey) {
-      optimisticBlobPreviews.track(optimisticMessage);
-    } else {
-      optimisticBlobPreviews.release(optimisticMessage);
-    }
+    optimisticBlobPreviews.track(optimisticMessage);
     setOptimisticUserMessages((existing) => [...existing, optimisticMessage]);
     setThreadError(threadIdForSend, null);
     if (expiredTerminalContextCount > 0) {
@@ -1709,6 +1708,7 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
+        acknowledgeOptimisticUserMessage?.(messageIdForSend, startResult.value.sequence);
         if (isSkillReloadCommand(trimmed)) {
           void refreshProviders({
             environmentId,

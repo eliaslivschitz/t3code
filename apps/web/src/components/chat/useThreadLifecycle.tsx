@@ -21,6 +21,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   type EnvironmentId,
+  type MessageId,
   type ProviderDriverKind,
   type ScopedThreadRef,
   type ThreadId,
@@ -142,6 +143,9 @@ interface ThreadLifecycleInput {
   readonly composerDraftTarget: ComposerThreadTarget;
   readonly sendInFlightRef: { current: boolean };
   readonly setOptimisticUserMessages: Dispatch<SetStateAction<ChatMessage[]>>;
+  readonly acknowledgeOptimisticUserMessage?:
+    | ((messageId: MessageId, sequence?: number) => void)
+    | undefined;
   readonly setThreadError: ReturnType<typeof makeThreadErrorSetter>;
   readonly clearUsageLimitsFor: (threadKey: string) => void;
   readonly beginLocalDispatch: LocalDispatchState["beginLocalDispatch"];
@@ -193,6 +197,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     composerDraftTarget,
     sendInFlightRef,
     setOptimisticUserMessages,
+    acknowledgeOptimisticUserMessage,
     setThreadError,
     clearUsageLimitsFor,
     beginLocalDispatch,
@@ -617,6 +622,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         setThreadError(threadId, thrownErrorMessage(error, m) ?? failureMessage);
       }
     } else {
+      acknowledgeOptimisticUserMessage?.(messageId, result.value.sequence);
       clearUsageLimitsFor(routeThreadKey);
     }
     sendInFlightRef.current = false;

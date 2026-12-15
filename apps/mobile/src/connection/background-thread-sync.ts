@@ -11,6 +11,7 @@ import {
   setThreadSyncEnabled,
 } from "../lib/native/android-control";
 import { appAtomRegistry } from "../state/atom-registry";
+import { refreshHotThreadKeepAliveMode } from "../state/hot-thread-keep-alive";
 import { environmentShell } from "../state/shell";
 import { environmentCatalog } from "./catalog";
 
@@ -35,6 +36,7 @@ function releaseShells(): void {
 function reconcile(): void {
   if (!installed || catalog === null || !catalog.isReady || !isThreadSyncEnabled()) {
     releaseShells();
+    refreshHotThreadKeepAliveMode();
     return;
   }
   const wanted = new Set(enabledEnvironmentIds(catalog));
@@ -53,6 +55,7 @@ function reconcile(): void {
       appAtomRegistry.subscribe(environmentShell.stateValueAtom(environmentId), () => {}),
     );
   }
+  refreshHotThreadKeepAliveMode();
 }
 
 export function readBackgroundThreadSyncEnabled(): boolean {

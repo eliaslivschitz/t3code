@@ -16,10 +16,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  type EnvironmentProject,
-  SYNCING_SHOW_DELAY_MS,
-} from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   deriveProviderSubagentStatus,
   deriveRunlessWorkStartedAt,
@@ -29,10 +26,7 @@ import {
   formatModelSelectionEffort,
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
-import {
-  EMPTY_ENVIRONMENT_THREAD_STATE,
-  threadErrorText,
-} from "@t3tools/client-runtime/state/threads";
+import { threadErrorText, threadHasCaughtUpTo } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import {
   buildThreadFeed,
@@ -54,8 +48,7 @@ import {
 } from "@t3tools/contracts";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import * as DateTime from "effect/DateTime";
-import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import { Atom } from "effect/reactivity";
 import { msg, part, plural } from "gt-i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -93,19 +86,24 @@ import {
 } from "../../state/server.ts";
 import { shellEnvironment } from "../../state/shell.ts";
 import { resumeThreadRun, stopThread, useThreadRunControls } from "../../state/threadRun.ts";
+import {
+  recordNitroHotThreadLeft,
+  recordNitroHotThreadViewed,
+} from "../../state/hotThreadKeepAlive.ts";
 import { type PendingThreadMessage, threadPendingMessageAtom } from "../../state/threadOutbox.ts";
 import {
+  acknowledgedThreadMessagesForThreadAtom,
   composerSettingsAtom,
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
+  type NitroAcknowledgedThreadMessage,
   projectAtomOrNone,
+  pruneCaughtUpAcknowledgedMessagesForThread,
   threadEnvironment,
-  threadStateAtom,
-  unconfirmedEnvironmentAtom,
+  undeliveredThreadKeysAtom,
   visitThread,
 } from "../../state/threads.ts";
-import { environmentPresentations } from "../../state/environments.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../platform/native.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
@@ -241,7 +239,6 @@ const sameEntryRow = (
   left.data.foldLoadFailed === right.data.foldLoadFailed &&
   left.data.worktreeSetupFold?.snapshot === right.data.worktreeSetupFold?.snapshot &&
   left.data.worktreeSetupFold?.turnStarted === right.data.worktreeSetupFold?.turnStarted &&
-  left.data.dimmed === right.data.dimmed &&
   sameIds(left.data.expandedRowIds, right.data.expandedRowIds);
 
 const sameHistoryRow = (
@@ -289,6 +286,32 @@ const sameIds = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
   (left.length === right.length && left.every((id, index) => id === right[index]));
 
 const NO_EXPANDED_ROWS: ReadonlyArray<string> = [];
+const EMPTY_THREAD_SEQUENCE_ATOM = Atom.make(0);
+const EMPTY_THREAD_DELETED_CONFIRMED_ATOM = Atom.make<boolean | undefined>(undefined);
+const EMPTY_PENDING_SENT_ENTRIES: ReadonlyArray<Extract<ThreadFeedEntry, { type: "message" }>> = [];
+
+function acknowledgedSentMessageEntry(
+  sent: NitroAcknowledgedThreadMessage,
+): Extract<ThreadFeedEntry, { type: "message" }> {
+  return {
+    type: "message",
+    id: sent.messageId,
+    createdAt: sent.createdAt,
+    message: {
+      id: sent.messageId,
+      role: "user",
+      text: sent.text,
+      attachments: [...sent.attachments],
+      ...(sent.context === undefined ? {} : { context: sent.context }),
+      runId: null,
+      streaming: false,
+      visibility: "local",
+      sourceThreadId: sent.threadId,
+      createdAt: sent.createdAt,
+      updatedAt: sent.createdAt,
+    },
+  };
+}
 
 /** A new thread's first message as its feed row, until the server lists the real one. */
 function pendingMessageEntry(
@@ -352,35 +375,6 @@ export type ThreadInspectorPreviewProps = DetailRoutes["Thread"] & {
   readonly onBackToAgents?: () => void;
 };
 
-/**
- * apps/mobile's thread sync status: cached messages are checking in while the environment is
- * connected, shown once that has lasted `SYNCING_SHOW_DELAY_MS`. A thread that reads live can
- * still be behind while its socket has not answered since the app came back.
- */
-function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
-  const { environmentId, threadId } = threadRef;
-  // A stream error keeps `cached` but shows as an error, so it never reads as syncing.
-  const status = useAtomValue(threadStateAtom(environmentId, threadId), (result) => {
-    const state = AsyncResult.getOrElse(result, () => EMPTY_ENVIRONMENT_THREAD_STATE);
-    return Option.isSome(state.error) ? null : state.status;
-  });
-  const unconfirmed = useAtomValue(unconfirmedEnvironmentAtom(environmentId));
-  const connected =
-    useAtomValue(environmentPresentations.connectionPhaseAtom(environmentId)) === "connected";
-  const checkingIn =
-    hasDetail &&
-    connected &&
-    (status === "cached" || status === "synchronizing" || (unconfirmed && status === "live"));
-  const [shown, setShown] = useState(false);
-  if (!checkingIn && shown) setShown(false);
-  useEffect(() => {
-    if (!checkingIn) return;
-    const timer = setTimeout(() => setShown(true), SYNCING_SHOW_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [checkingIn]);
-  return checkingIn && shown;
-}
-
 export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspectorPreviewProps }) {
   const theme = useTheme();
   const insets = useSafeArea("bottom");
@@ -401,11 +395,39 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     (targets) => targets.find((entry) => entry.environmentId === environmentId)?.label,
   );
   const [threadRef] = useState<ScopedThreadRef>(() => ({ environmentId, threadId }));
+  const threadKey = scopedThreadKey(threadRef);
+  const isUndeliveredCreation = useAtomValue(undeliveredThreadKeysAtom, (keys) =>
+    keys.has(threadKey),
+  );
   useAtomMount(threadStreamHaptics(threadRef));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the open thread with the hot keep-alive pool once delivered
+  useEffect(() => {
+    if (isUndeliveredCreation) return;
+    recordNitroHotThreadViewed(threadRef);
+    return () => {
+      recordNitroHotThreadLeft(threadRef);
+    };
+  }, [isUndeliveredCreation, threadRef]);
 
   const items = useAtomValue(environmentThreadDetails.timelineVisibleTurnItemsAtom(threadRef));
   const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef));
-  const syncingMessages = useSyncingMessages(threadRef, thread !== null);
+  const threadAcknowledgedMessages = useAtomValue(
+    acknowledgedThreadMessagesForThreadAtom(threadRef),
+  );
+  const hasAcknowledgedMessages = threadAcknowledgedMessages.length > 0;
+  // Only observe thread sequence while acknowledgments are pending so streaming does not re-render ThreadScreen.
+  const threadSequence = useAtomValue(
+    hasAcknowledgedMessages
+      ? environmentThreadDetails.sequenceAtom(threadRef)
+      : EMPTY_THREAD_SEQUENCE_ATOM,
+  );
+  const threadDeletedConfirmed = useAtomValue(
+    hasAcknowledgedMessages
+      ? environmentThreadDetails.deletedConfirmedAtom(threadRef)
+      : EMPTY_THREAD_DELETED_CONFIRMED_ATOM,
+  );
+  const threadStatus = useAtomValue(environmentThreadDetails.statusAtom(threadRef));
+  const threadWarmRefreshing = useAtomValue(environmentThreadDetails.warmRefreshAtom(threadRef));
   const shell = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
   const windowsHost =
@@ -1128,11 +1150,61 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       };
     }, [projection, providers]);
 
-  const pendingMessage = useAtomValue(threadPendingMessageAtom(scopedThreadKey(threadRef)));
+  const pendingMessage = useAtomValue(threadPendingMessageAtom(threadKey));
   const outboxEntry = useMemo(
     () => (pendingMessage === null ? null : pendingMessageEntry(pendingMessage)),
     [pendingMessage],
   );
+  const pendingSentEntries = useMemo(() => {
+    if (threadAcknowledgedMessages.length === 0) return EMPTY_PENDING_SENT_ENTRIES;
+    const catchUp = {
+      sequence: threadSequence,
+      status: threadStatus,
+      ...(threadDeletedConfirmed === undefined
+        ? {}
+        : { deletedConfirmed: threadDeletedConfirmed }),
+      visibleTurnItems: items,
+      runs: projection?.runs,
+      messages: projection?.messages,
+    };
+    const remaining = threadAcknowledgedMessages.filter(
+      (entry) => !threadHasCaughtUpTo(entry, catchUp),
+    );
+    return remaining.length === 0
+      ? EMPTY_PENDING_SENT_ENTRIES
+      : remaining.map(acknowledgedSentMessageEntry);
+  }, [
+    items,
+    projection?.messages,
+    projection?.runs,
+    threadAcknowledgedMessages,
+    threadDeletedConfirmed,
+    threadSequence,
+    threadStatus,
+  ]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prunes the shared acknowledged atom when the mounted thread catches up
+  useEffect(() => {
+    if (threadAcknowledgedMessages.length === 0) return;
+    pruneCaughtUpAcknowledgedMessagesForThread(threadRef, {
+      sequence: threadSequence,
+      status: threadStatus,
+      ...(threadDeletedConfirmed === undefined
+        ? {}
+        : { deletedConfirmed: threadDeletedConfirmed }),
+      visibleTurnItems: items,
+      runs: projection?.runs,
+      messages: projection?.messages,
+    });
+  }, [
+    items,
+    projection?.messages,
+    projection?.runs,
+    threadAcknowledgedMessages,
+    threadDeletedConfirmed,
+    threadRef,
+    threadSequence,
+    threadStatus,
+  ]);
   const userMessages = useMemo(
     () =>
       items.flatMap((row) =>
@@ -1147,14 +1219,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       ),
     [items],
   );
-  // The outbox retires its stand-in once the thread list counts the message, which lands before
-  // this thread's own detail does; keep showing it until the detail lists a message too.
   const listsMessage = userMessages.length > 0;
-  const [heldEntry, setHeldEntry] = useState(outboxEntry);
-  if (listsMessage ? heldEntry !== null : outboxEntry !== null && heldEntry !== outboxEntry) {
-    setHeldEntry(listsMessage ? null : outboxEntry);
-  }
-  const pendingEntry = listsMessage ? null : (outboxEntry ?? heldEntry);
+  const pendingEntry = listsMessage ? null : outboxEntry;
   const retryablePreparation = useMemo(
     () =>
       projection !== null &&
@@ -1264,7 +1330,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           showAssistantMeta,
           compactionActive,
           foldLoadFailed: isRunFoldLoadFailed(entry, failedAnchorsByRun),
-          dimmed: syncingMessages,
           ...(entry.id === setupFoldRowId ? { worktreeSetupFold: worktreeSetupProps } : {}),
         },
       };
@@ -1299,6 +1364,23 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           compactionActive: false,
         },
       });
+    }
+    if (pendingSentEntries.length > 0) {
+      const presentedIds = new Set(presented.map((entry) => entry.id));
+      if (pendingEntry !== null) presentedIds.add(pendingEntry.message.id);
+      for (const sentEntry of pendingSentEntries) {
+        if (presentedIds.has(sentEntry.id)) continue;
+        listed.push({
+          type: "user-message",
+          key: sentEntry.id,
+          data: {
+            entry: sentEntry,
+            expandedRowIds: NO_EXPANDED_ROWS,
+            showAssistantMeta: false,
+            compactionActive: false,
+          },
+        });
+      }
     }
     if (hasMoreHistory || historyError !== null) {
       listed.unshift({
@@ -1401,12 +1483,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     m,
     pendingEntry,
     pendingGuestMessages,
+    pendingSentEntries,
     preparingWorktree,
     projection,
     rows,
     runlessWorkStartedAt,
     setupTurnStarted,
-    syncingMessages,
     theme,
     threadId,
     toolCallVisibility,
@@ -1513,11 +1595,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               // A running git action shows here, like apps/mobile's progress toast.
               subtitle:
                 gitMenu.busy ??
-                (syncingMessages
-                  ? m(msg("Syncing messages…"))
-                  : environmentLabel !== undefined
-                    ? `${projectTitle} · ${environmentLabel}`
-                    : projectTitle),
+                (environmentLabel !== undefined
+                  ? `${projectTitle} · ${environmentLabel}`
+                  : projectTitle),
             }}
             {...(inspectorPreview !== undefined
               ? {}
@@ -1577,12 +1657,17 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                 })}
           />
           {timeline}
-          {items.length === 0 &&
+          {thread !== null &&
+          !threadWarmRefreshing &&
+          (threadStatus === "live" || threadStatus === "cached") &&
+          !isUndeliveredCreation &&
+          items.length === 0 &&
           !preparingWorktree &&
           worktreeSetupProps === null &&
           activeWorkStartedAt === null &&
           pendingGuestMessages.length === 0 &&
           pendingEntry === null &&
+          pendingSentEntries.length === 0 &&
           !historyLoading &&
           !hasMoreHistory ? (
             <EmptyThreadPlaceholder left={contentSides.left} right={contentSides.right} />

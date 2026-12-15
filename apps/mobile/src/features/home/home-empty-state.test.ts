@@ -27,7 +27,6 @@ function workspaceState(overrides: Partial<WorkspaceState> = {}): WorkspaceState
     hasConnections: true,
     hasLoadedShellSnapshot: true,
     hasPendingShellSnapshot: false,
-    hasSyncingConnectedEnvironment: false,
     hasReadyEnvironment: true,
     hasConnectingEnvironment: false,
     connectingEnvironments: [],
@@ -49,7 +48,6 @@ describe("home empty state", () => {
       workspaceState({
         hasLoadedShellSnapshot: false,
         hasPendingShellSnapshot: true,
-        hasSyncingConnectedEnvironment: true,
       }),
       0,
       { title: "Loading threads", loading: true, showsAddEnvironment: false },

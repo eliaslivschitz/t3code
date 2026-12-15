@@ -1,4 +1,5 @@
 import type { Wakeups } from "@t3tools/client-runtime/connection";
+import { Atom } from "effect/reactivity";
 
 const MOBILE_MIN_BACKGROUND_FOR_WAKEUP_MS = 1_000;
 const MOBILE_LONG_BACKGROUND_AFTER_MS = 10_000;
@@ -7,6 +8,12 @@ export type MobileApplicationActiveWakeup = Extract<
   Wakeups.ConnectionWakeup,
   "application-active-probe" | "application-active-long" | "application-active-held"
 >;
+
+/** Counts classified foreground wakeups that also probe the connection supervisors. */
+export const mobileForegroundWakeupsAtom = Atom.make(0).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("mobile-foreground-wakeups"),
+);
 
 export function mobileApplicationActiveWakeup(
   backgroundedAtMs: number | null,

@@ -43,17 +43,30 @@ export function selectPendingAcknowledgedMessages(
     readonly threadKey: string | null;
     readonly queuedMessages: ReadonlyArray<QueuedThreadMessage>;
     readonly sequence: number;
-    readonly projectedMessages: ReadonlyArray<{ readonly id: string }> | undefined;
+    readonly status?: Parameters<typeof threadHasCaughtUpTo>[1]["status"];
+    readonly deletedConfirmed?: Parameters<typeof threadHasCaughtUpTo>[1]["deletedConfirmed"];
+    readonly visibleTurnItems?: Parameters<typeof threadHasCaughtUpTo>[1]["visibleTurnItems"];
+    readonly runs?: Parameters<typeof threadHasCaughtUpTo>[1]["runs"];
+    readonly messages?: Parameters<typeof threadHasCaughtUpTo>[1]["messages"];
+    readonly nowMs?: number;
   },
 ): ReadonlyArray<AcknowledgedThreadMessage> {
   return acknowledged.filter(
     (message) =>
       scopedThreadKey(message.environmentId, message.threadId) === thread.threadKey &&
       !thread.queuedMessages.some((queued) => queued.messageId === message.messageId) &&
-      !threadHasCaughtUpTo(message, {
-        sequence: thread.sequence,
-        messages: thread.projectedMessages,
-      }),
+      !threadHasCaughtUpTo(
+        message,
+        {
+          sequence: thread.sequence,
+          status: thread.status,
+          deletedConfirmed: thread.deletedConfirmed,
+          visibleTurnItems: thread.visibleTurnItems,
+          runs: thread.runs,
+          messages: thread.messages,
+        },
+        thread.nowMs,
+      ),
   );
 }
 

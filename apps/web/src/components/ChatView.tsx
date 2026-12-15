@@ -20,6 +20,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-activity-announcement";
 import {
   deriveAvailableRevertTurnCounts,
+  forgetRememberedThreadTimeline,
   hasThreadStartCheckpoint,
   deriveThreadPendingBackgroundTasks,
   presentThreadShellFromProjection,
@@ -32,10 +33,13 @@ import { useComposerFocus } from "./chat/useComposerFocus";
 import { useProjectCloneBanner } from "./chat/useProjectCloneBanner";
 import { useAttachmentPreviewHandoff } from "./chat/useAttachmentPreviewHandoff";
 import {
+  acknowledgeOptimisticUserMessage,
   applyOptimisticUserMessagesAction,
-  createOptimisticBlobPreviews,
-  emptyOptimisticUserMessages,
+  optimisticUserMessagesStoreAtom,
   reconcileOptimisticUserMessages,
+  reconcileThreadOptimisticUserMessages,
+  sharedOptimisticBlobPreviews,
+  threadOptimisticUserMessagesAtom,
 } from "./chat/optimisticUserMessages";
 import { useTimelineRewind } from "./chat/useTimelineRewind";
 import { useThreadLifecycle } from "./chat/useThreadLifecycle";
@@ -67,7 +71,10 @@ import {
   deriveProactiveSubagentsKey,
   hasActiveFamilySubagents,
 } from "./chat/threadSubagentsPanel.logic";
-import { subagentRequest } from "@t3tools/client-runtime/state/threads";
+import {
+  subagentRequest,
+  type ThreadCatchUpProjection,
+} from "@t3tools/client-runtime/state/threads";
 import { usePendingThreadRequests } from "./chat/usePendingThreadRequests";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { resolveWorktreeRepositorySelection } from "@t3tools/client-runtime/state/thread-repositories";
@@ -340,7 +347,10 @@ import {
   useThreadLastVisitedAt,
   useQuietThreadVisibleTurnItems,
   useThreadError,
+  useThreadDeletedConfirmed,
+  useThreadSequence,
   useThreadStatus,
+  useThreadWarmRefresh,
   useThreadHistory,
   useDescendantSubagentShells,
   useQuietThreadShell,
@@ -493,6 +503,7 @@ const EMPTY_USAGE_LIMIT_SOURCES: UsageLimitSourceSnapshots = [];
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 
 const EMPTY_FEEDBACK_SUBMISSIONS: ReadonlyArray<CodexFeedbackSubmission> = [];
+const EMPTY_CHAT_MESSAGES: ChatMessage[] = [];
 const EMPTY_PROVIDER_SKILLS: ServerProvider["skills"] = [];
 const EMPTY_TURN_ITEMS: ThreadStructure["turnItems"] = [];
 const EMPTY_RUNS: ThreadStructure["runs"] = [];
@@ -695,18 +706,32 @@ export default function ChatView(props: ChatViewProps) {
   const reportedModelSelection = serverProjection
     ? deriveReportedModelSelection(serverProjection)
     : null;
+  const heldThreadOptimistic = useAtomValue(threadOptimisticUserMessagesAtom(routeThreadKey));
+  const hasOptimisticEntries = heldThreadOptimistic.entries.length > 0;
   const threadStatus = useThreadStatus(routeThreadDetailRef);
+  const threadWarmRefreshing = useThreadWarmRefresh(routeThreadDetailRef);
+  // Only observe thread sequence while optimistic sends are pending so streaming does not re-render ChatView.
+  const serverThreadSequence = useThreadSequence(
+    hasOptimisticEntries ? routeThreadDetailRef : null,
+  );
+  const threadDeletedConfirmed = useThreadDeletedConfirmed(
+    hasOptimisticEntries ? routeThreadDetailRef : null,
+  );
   const threadSyncError = useThreadError(routeThreadDetailRef);
+  const threadCatchingUp =
+    serverThread !== null &&
+    (threadStatus === "empty" || threadStatus === "cached" || threadStatus === "synchronizing");
   const threadSyncPhase = resolveThreadSyncPhase({
     detailExists: serverProjection !== null,
     shellExists: serverThread !== null,
     status: threadStatus,
     hasError: threadSyncError !== null,
+    warmRefresh: threadWarmRefreshing,
   });
   const syncingPrimaryThread =
     environmentId === primaryEnvironment?.environmentId &&
     threadSyncError === null &&
-    (threadSyncPhase === "loading" || threadSyncPhase === "syncing");
+    threadCatchingUp;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keep telemetry off the link while this view catches up.
   useEffect(
     () => (syncingPrimaryThread ? holdBrowserTraceUploads() : undefined),
@@ -762,15 +787,14 @@ export default function ChatView(props: ChatViewProps) {
     };
   })() as MessagesTimelineHistoryControls | undefined;
   const committedServerMessageIds = deriveCommittedServerUserMessageIds(serverVisibleTurnItems);
-  // Queued messages have no turn item until starting, so cancellation must retire their optimistic rows
-  // separately.
-  const serverAcknowledgedUserMessageIds = (() => {
-    const ids = new Set(committedServerMessageIds);
-    for (const message of serverProjection?.messages ?? []) {
-      if (message.role === "user") ids.add(message.id);
-    }
-    return ids;
-  })();
+  const threadCatchUpProjection: ThreadCatchUpProjection = {
+    sequence: serverThreadSequence,
+    status: threadStatus,
+    ...(threadDeletedConfirmed === undefined ? {} : { deletedConfirmed: threadDeletedConfirmed }),
+    visibleTurnItems: serverVisibleTurnItems,
+    runs: serverProjection?.runs,
+    messages: serverProjection?.messages,
+  };
   const settings = useEnvironmentSettings(environmentId);
   const clientSettingsHydrated = useClientSettingsHydrated();
   const timestampFormat = settings.timestampFormat;
@@ -869,26 +893,48 @@ export default function ChatView(props: ChatViewProps) {
     return accepted;
   });
   const [isWorkspaceFileDragActive, setIsWorkspaceFileDragActive] = useState(false);
-  const [optimisticBlobPreviews] = useState(createOptimisticBlobPreviews);
-  const [heldOptimisticUserMessages, setHeldOptimisticUserMessages] = useState(() =>
-    emptyOptimisticUserMessages(threadId),
+  // Acknowledged messages leave the timeline in the same render the thread projection catches up.
+  const optimisticState = reconcileThreadOptimisticUserMessages(
+    heldThreadOptimistic,
+    threadCatchUpProjection,
   );
-  // Acknowledged messages leave the timeline in the same render the server's copy enters it.
-  const optimisticState = reconcileOptimisticUserMessages(
-    heldOptimisticUserMessages,
-    threadId,
-    serverAcknowledgedUserMessageIds,
-  );
-  if (optimisticState !== heldOptimisticUserMessages) {
-    // Idempotent, and a discarded render only delays revocation to the thread's end.
-    optimisticBlobPreviews.handOff(optimisticState);
-    setHeldOptimisticUserMessages(optimisticState);
-  }
-  const optimisticUserMessages = optimisticState.messages;
-  const setOptimisticUserMessages = (action: SetStateAction<ChatMessage[]>) =>
-    setHeldOptimisticUserMessages((state) =>
-      applyOptimisticUserMessagesAction(state, threadId, action),
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- commits caught-up optimistic retirements and hands off blobs in the shared multi-thread store
+  useEffect(() => {
+    if (optimisticState === heldThreadOptimistic) return;
+    if (threadStatus === "deleted" && threadDeletedConfirmed !== false) {
+      sharedOptimisticBlobPreviews.revokeThread(routeThreadKey);
+      forgetRememberedThreadTimeline(routeThreadKey);
+    } else {
+      sharedOptimisticBlobPreviews.handOff(optimisticState.handoff);
+    }
+    appAtomRegistry.update(optimisticUserMessagesStoreAtom, (store) =>
+      reconcileOptimisticUserMessages(store, routeThreadKey, threadCatchUpProjection, {
+        nowMs: Date.now(),
+      }),
     );
+  }, [
+    heldThreadOptimistic,
+    optimisticState,
+    routeThreadKey,
+    threadCatchUpProjection,
+    threadDeletedConfirmed,
+    threadStatus,
+  ]);
+  const optimisticUserMessages =
+    optimisticState.entries.length === 0
+      ? EMPTY_CHAT_MESSAGES
+      : optimisticState.entries.map((entry) => entry.message);
+  const setOptimisticUserMessages = (action: SetStateAction<ChatMessage[]>) =>
+    appAtomRegistry.update(optimisticUserMessagesStoreAtom, (store) =>
+      applyOptimisticUserMessagesAction(store, routeThreadKey, action),
+    );
+  const acknowledgeOptimisticMessage = (messageId: MessageId, sequence?: number) => {
+    appAtomRegistry.update(optimisticUserMessagesStoreAtom, (store) =>
+      acknowledgeOptimisticUserMessage(store, routeThreadKey, messageId, {
+        sequence,
+      }),
+    );
+  };
   // Draft ids survive promotion and expire on navigation, keeping the pending resend scoped correctly.
   const [workLocallyResendDraftId, setWorkLocallyResendDraftId] = useState<DraftId | null>(null);
   const [feedbackSubmissionsByThreadKey, setFeedbackSubmissionsByThreadKey] = useState<
@@ -1070,9 +1116,15 @@ export default function ChatView(props: ChatViewProps) {
   const isProviderSubagent =
     sideThreadKind !== null && sideThreadComposer(sideThreadKind) === "read-only";
   const supportsProviderSwitchingViaHandoff = threadSupportsProviderHandoff(serverProjection);
-  const activeLatestRun = isServerThread ? serverLatestRun : (activeThread?.latestRun ?? null);
-  const activeActivityRun = isServerThread ? serverActivityRun : (activeThread?.latestRun ?? null);
-  const activeRuntime = isServerThread ? serverRuntime : (activeThread?.runtime ?? null);
+  const activeLatestRun = isServerThread
+    ? (serverLatestRun ?? (threadWarmRefreshing ? (activeThread?.latestRun ?? null) : null))
+    : (activeThread?.latestRun ?? null);
+  const activeActivityRun = isServerThread
+    ? (serverActivityRun ?? (threadWarmRefreshing ? (activeThread?.latestRun ?? null) : null))
+    : (activeThread?.latestRun ?? null);
+  const activeRuntime = isServerThread
+    ? (serverRuntime ?? (threadWarmRefreshing ? (activeThread?.runtime ?? null) : null))
+    : (activeThread?.runtime ?? null);
   const hasHeldQueuedRuns =
     isServerThread &&
     serverProjection?.runs.some((run) => run.status === "queued" && run.queueHeld === true) ===
@@ -1251,7 +1303,11 @@ export default function ChatView(props: ChatViewProps) {
   const activeThreadId = activeThread?.id ?? null;
   // Turn items can lag projection hydration; keep the environment locked through that gap.
   const activeMessageCount = isServerThread
-    ? Math.max(committedServerMessageIds.size, serverProjection?.messages.length ?? 0)
+    ? Math.max(
+        committedServerMessageIds.size,
+        serverProjection?.messages.length ?? 0,
+        serverProjection === null ? (serverThread?.source.visibleItemCount ?? 0) : 0,
+      )
     : 0;
   const runningTerminalIds = useThreadRunningTerminalIds({
     environmentId: activeThread?.environmentId ?? null,
@@ -1886,11 +1942,10 @@ export default function ChatView(props: ChatViewProps) {
   const openFileAttachmentStable = useStableCallback(openFileAttachment);
   const { timelineAttachmentUrlById } = useAttachmentPreviewHandoff({
     environmentId,
-    threadId,
+    threadKey: routeThreadKey,
     serverVisibleTurnItems,
     handoff: optimisticState.handoff,
-    blobPreviews: optimisticBlobPreviews,
-    setOptimisticUserMessages: setHeldOptimisticUserMessages,
+    blobPreviews: sharedOptimisticBlobPreviews,
   });
   const anchoredTimelineMessages = feedbackSubmissions.flatMap((submission) =>
     submission.status === "interrupted"
@@ -2485,7 +2540,7 @@ export default function ChatView(props: ChatViewProps) {
     threadRef: isServerThread && !embedded ? activeThreadRef : null,
     enabled: settings.proactivePanelsEnabled && !shouldUsePlanSidebarSheet && !embedded,
     settingsHydrated: clientSettingsHydrated,
-    threadDetailLoading,
+    threadDetailLoading: threadDetailLoading || threadWarmRefreshing,
     runningTurnId: activeRunningTurnId,
     latestRun: activeLatestRun,
     latestRunSettled,
@@ -2958,6 +3013,7 @@ export default function ChatView(props: ChatViewProps) {
     composerDraftTarget,
     sendInFlightRef,
     setOptimisticUserMessages,
+    acknowledgeOptimisticUserMessage: acknowledgeOptimisticMessage,
     setThreadError,
     clearUsageLimitsFor,
     beginLocalDispatch,
@@ -3581,9 +3637,10 @@ export default function ChatView(props: ChatViewProps) {
     setDockedDraftHeroThreadKey,
     setSetupQueueSendThreadKey,
     setOptimisticUserMessages,
+    acknowledgeOptimisticUserMessage: acknowledgeOptimisticMessage,
     optimisticBlobPreviews: {
-      track: (message) => optimisticBlobPreviews.track(threadId, message),
-      release: (message) => optimisticBlobPreviews.release(threadId, message),
+      track: (message) => sharedOptimisticBlobPreviews.track(routeThreadKey, message),
+      release: (message) => sharedOptimisticBlobPreviews.release(routeThreadKey, message),
     },
     setFeedbackSubmissionsByThreadKey,
     setThreadError,
@@ -4251,8 +4308,9 @@ export default function ChatView(props: ChatViewProps) {
                   entriesInput={timelineEntriesInput}
                   draftEntries={isServerThread ? null : draftTimelineEntries}
                   activeThreadKey={activeThreadKey}
-                  syncing={threadSyncPhase !== null}
+                  syncing={threadCatchingUp}
                   detailLoading={threadDetailLoading}
+                  warmRefresh={threadWarmRefreshing}
                   citationRequest={citationRequest}
                   citationHistory={citationHistory}
                   onCiteAssistantText={citeAssistantTextStable}
@@ -4350,7 +4408,9 @@ export default function ChatView(props: ChatViewProps) {
                   onIsAtEndChange={onIsAtEndChangeStable}
                   onViewportAttach={attachTimelineViewport}
                   onFooterGrow={onTimelineFooterGrowStable}
-                  hideEmptyPlaceholder={isDraftHeroState || threadDetailLoading}
+                  hideEmptyPlaceholder={
+                    isDraftHeroState || threadDetailLoading || threadWarmRefreshing
+                  }
                   emptyPlaceholderInset={composerReservedHeight}
                   topFadeEnabled={!hasTimelineTopBanner}
                   {...(threadHistoryControls === undefined

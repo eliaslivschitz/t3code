@@ -290,9 +290,14 @@ describe("createEnvironmentThreadStateAtoms", () => {
       unmount();
       yield* Deferred.await(first.closed);
       const remount = h.registry.mount(h.stateAtom);
-      expect(currentThread(h.registry, h.stateAtom)).toBe(before);
+      const retained = h.registry.get(h.stateAtom);
+      expect(Option.getOrThrow(retained.data)).toBe(before);
+      expect(retained.status).not.toBe("live");
       const next = yield* Queue.take(h.subscriptions);
       expect(next.afterSequence).toBe(8);
+      expect(h.registry.get(h.stateAtom).status).not.toBe("live");
+      yield* Queue.offer(next.events, { kind: "synchronized" });
+      yield* observeState(h.registry, h.stateAtom, (state) => state.status === "live");
       expect(h.counts()).toEqual({ httpLoads: 0, diskLoads: 1, opened: 2, active: 1 });
       remount();
       yield* Deferred.await(next.closed);

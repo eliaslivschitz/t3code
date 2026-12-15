@@ -1,15 +1,12 @@
 import { createContext, use, useEffect, useState, type ReactNode } from "react";
 import { Animated, Platform, Pressable, View } from "react-native";
-import { useAtomValue } from "@effect/atom-react";
 import { useGT, useMessages } from "gt-react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
-import { cn } from "../../lib/cn";
 import { useDeadlinePassed } from "../../lib/clock";
-import { syncingThreadsEnvironmentIdsAtom } from "../../state/threads";
 import { useWorkspaceState } from "../../state/workspace";
 import {
   workspaceConnectionStatusPresentation,
@@ -35,9 +32,7 @@ const ConnectionStatusContext = createContext<ConnectionStatus | null>(null);
 export function WorkspaceConnectionStatusProvider(props: { readonly children: ReactNode }) {
   const { state } = useWorkspaceState();
   const m = useMessages();
-  // The syncing set is already delayed, so it shows without the delay below.
-  const syncingRows = useAtomValue(syncingThreadsEnvironmentIdsAtom).size > 0;
-  const presentation = workspaceConnectionStatusPresentation(state, m, syncingRows);
+  const presentation = workspaceConnectionStatusPresentation(state, m);
   const hasStatus = presentation !== null;
   // When the current status run began; a gap in the status restarts the delay.
   const [statusSince, setStatusSince] = useState(() => (hasStatus ? Date.now() : null));
@@ -52,13 +47,9 @@ export function WorkspaceConnectionStatusProvider(props: { readonly children: Re
   );
 
   const status =
-    presentation === null
+    presentation === null || since === null || !fadeStarted
       ? null
-      : presentation.syncing
-        ? { ...presentation, fadeIn: false }
-        : since === null || !fadeStarted
-          ? null
-          : { ...presentation, fadeIn: !fadeEnded };
+      : { ...presentation, fadeIn: !fadeEnded };
   return <ConnectionStatusContext value={status}>{props.children}</ConnectionStatusContext>;
 }
 
@@ -126,29 +117,20 @@ export function WorkspaceConnectionTitle(props: {
 
   return (
     <StatusFadeIn animate={status.fadeIn} grow={props.grow} maxWidth={props.maxWidth}>
-      {/* Syncing clears by itself, so it is a status, not a button. */}
       <Pressable
-        accessibilityHint={status.syncing ? undefined : gt`Opens environment settings`}
+        accessibilityHint={gt`Opens environment settings`}
         accessibilityLabel={status.label}
-        accessibilityLiveRegion={status.syncing ? "polite" : undefined}
-        accessibilityRole={status.syncing ? "text" : "button"}
+        accessibilityRole="button"
         disabled={props.onPress === undefined}
         hitSlop={8}
-        onPress={status.syncing ? undefined : props.onPress}
+        onPress={props.onPress}
         className="flex-row items-center gap-2"
         style={[
           { flexShrink: 1, marginLeft: props.statusOffset ?? 0 },
           Platform.OS === "android" && { gap: 7 * scale },
         ]}
       >
-        {status.syncing ? (
-          <SymbolView
-            name="arrow.triangle.2.circlepath"
-            size={Math.round((size === "pageTitle" ? 17 : 15) * scale)}
-            tintColorClassName="accent-primary-text"
-            type="monochrome"
-          />
-        ) : status.showsProgress ? (
+        {status.showsProgress ? (
           <AppActivityIndicator
             colorClassName={"accent-icon-muted"}
             size={Platform.OS === "android" ? Math.round(20 * scale) : "small"}
@@ -162,10 +144,7 @@ export function WorkspaceConnectionTitle(props: {
           />
         )}
         <Text
-          className={cn(
-            "font-t3-bold",
-            status.syncing ? "text-primary-text" : "text-foreground-muted",
-          )}
+          className="font-t3-bold text-foreground-muted"
           numberOfLines={1}
           style={{ flexShrink: 1, fontSize: (size === "pageTitle" ? 20 : 16) * scale }}
         >

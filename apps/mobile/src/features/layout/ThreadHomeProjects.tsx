@@ -32,8 +32,8 @@ export function ThreadHomeProjects(props: { readonly fallback: ReactNode }) {
   if (groups.length === 0) {
     if (
       state.isLoadingConnections ||
-      state.hasPendingShellSnapshot ||
-      state.hasSyncingConnectedEnvironment
+      state.hasPendingInitialShellSnapshot === true ||
+      (!state.hasLoadedShellSnapshot && state.hasPendingShellSnapshot)
     ) {
       return <View className="flex-1 bg-screen" />;
     }

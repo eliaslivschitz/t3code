@@ -222,8 +222,6 @@ const SELECTION_CHECKBOX_LAYOUT = {
 };
 const OPACITY_FULL_STYLE = { opacity: 1 } as const;
 const OPACITY_DIM_STYLE = { opacity: 0.55 } as const;
-/** A row whose environment is checking in. */
-const OPACITY_SYNC_STYLE = { opacity: 0.76 } as const;
 const FADE_OPACITY = 0.55;
 const SLIM_ICON_OPACITY = 0.4;
 const SLIM_WAKE_LAYOUT = {
@@ -323,8 +321,8 @@ export interface ThreadRowContext {
   readonly onToggleMultiSelect: (thread: EnvironmentThreadShell) => void;
   /** The list is the sidebar of an expanded split view, on the drawer surface. */
   readonly sidebarPane: boolean;
-  /** The thread's environment is checking in, so the row can be out of date. */
-  readonly syncing?: boolean;
+  /** The steady-shell is still holding stale rows for this environment; omit unconfirmed Done badges. */
+  readonly held?: boolean;
 }
 
 export function sameProjects(
@@ -500,10 +498,10 @@ function threadCardStatus(
   thread: StatusThread,
   wokeAt: string | null,
   selected: boolean,
-  syncing = false,
+  held = false,
 ) {
   const status = resolveThreadListV2RowStatus(thread);
-  const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
+  const isUnread = status === "ready" && !held && threadHasUnseenCompletion(thread);
   const showsWoke = status === "ready" && wokeAt !== null;
   const busy = status === "preparing" || status === "working" || status === "waiting";
   return {
@@ -512,8 +510,7 @@ function threadCardStatus(
     entry:
       status === "working" && thread.goal?.status === "active"
         ? GOAL_STATUS
-        : // A completion read from rows that are still checking in can be old news.
-          (STATUS_BY_STATUS[status] ?? (isUnread && !syncing ? DONE_STATUS : undefined)),
+        : (STATUS_BY_STATUS[status] ?? (isUnread ? DONE_STATUS : undefined)),
     /** When the timer after the label started, or null for no timer. */
     timerStartedAt: !busy
       ? null
@@ -531,8 +528,6 @@ function threadCardStatus(
     }),
     // The card dims while its thread is busy.
     fade: busy && !selected,
-    // Busy rows already fade, and rows that ask for something stay clear.
-    syncDimmed: syncing && status === "ready",
   };
 }
 
@@ -644,7 +639,7 @@ type CardContext = Pick<
   | "searchQuery"
   | "rowLayout"
   | "selected"
-  | "syncing"
+  | "held"
 >;
 
 type ThreadPrBadge = NonNullable<ReturnType<typeof threadPrBadge>>;
@@ -746,7 +741,7 @@ function threadCardError(
  */
 export function threadCardLines(props: ThreadCardProps, theme: Theme, m: MessageResolver) {
   const { thread, context, live } = props;
-  const card = threadCardStatus(thread, props.wokeAt, context.selected, context.syncing);
+  const card = threadCardStatus(thread, props.wokeAt, context.selected, context.held);
   const pr = threadPrBadge(thread);
   const outline = props.outline;
   const provider = threadCardProvider(thread, context);
@@ -949,7 +944,7 @@ function defaultThreadCard(
   m: MessageResolver,
 ) {
   const { thread, context, live } = props;
-  const card = threadCardStatus(thread, props.wokeAt, context.selected, context.syncing);
+  const card = threadCardStatus(thread, props.wokeAt, context.selected, context.held);
   const pr = threadPrBadge(thread);
   const provider = threadCardProvider(thread, context);
   const fadeOpacity = card.fade ? FADE_OPACITY : 1;
@@ -1452,12 +1447,8 @@ function ThreadListRowView(props: ThreadRowData) {
   preloadRowIcons(theme, tone);
   const inFolder = variant === "folder";
   const folderCard = inFolder
-    ? threadCardStatus(thread, item.item.wokeAt, context.selected, context.syncing)
+    ? threadCardStatus(thread, item.item.wokeAt, context.selected, context.held)
     : null;
-  const syncDimmed =
-    context.syncing === true &&
-    (folderCard?.syncDimmed ?? resolveThreadListV2RowStatus(thread) === "ready");
-  const syncStyle = syncDimmed ? OPACITY_SYNC_STYLE : OPACITY_FULL_STYLE;
   const usesCustomLayout =
     variant === "card" &&
     !isDefaultSidebarRowLayout(context.rowLayout, MOBILE_DEFAULT_STORED_LAYOUT);
@@ -1520,7 +1511,6 @@ function ThreadListRowView(props: ThreadRowData) {
               ? SIDEBAR_SLIM_CONTAINER_LAYOUT
               : SLIM_CONTAINER_LAYOUT
         }
-        style={syncStyle}
       >
         {selectionCheckbox}
         {inFolder || project === null ? null : (
@@ -1606,16 +1596,14 @@ function ThreadListRowView(props: ThreadRowData) {
 
   const bodyWithSelection =
     selectionMode && cardLayout ? (
-      <View layout={cardLayout} style={syncStyle}>
+      <View layout={cardLayout}>
         <View layout={SELECTION_WRAP_LAYOUT}>
           <View layout={SELECTION_CHECKBOX_WRAP_LAYOUT}>{selectionCheckbox}</View>
           <View layout={FLEX_ONE_LAYOUT}>{body}</View>
         </View>
       </View>
     ) : cardLayout ? (
-      <View layout={cardLayout} style={syncStyle}>
-        {body}
-      </View>
+      <View layout={cardLayout}>{body}</View>
     ) : (
       body
     );

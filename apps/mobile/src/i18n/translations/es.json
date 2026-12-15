@@ -8238,7 +8238,6 @@
   ],
   "958ec4f90d68fdc9": "Falló la acción de control de versiones.",
   "826ca2fdfddfd546": ["Ejecutando ", ["hook"], "..."],
-  "73ae933280f91012": "Sincronizando hilos...",
   "4b1d10bc052bf149": "Cargando hilos...",
   "b657e8b493467eb8": ["Reconectando con ", ["environment"]],
   "d4efac8239be04b7": [
@@ -13015,7 +13014,6 @@
   "26e3b5867302b070": "Mensajes no guardados en caché",
   "c090d9a671e29ce6": "Vuelve a conectar este entorno para cargar la conversación.",
   "b93a0fc300745519": "No se pudieron sincronizar los mensajes",
-  "31bba4f1e8eedc76": "Sincronizando mensajes…",
   "df4264a13829e7f0": "Cargando mensajes…",
   "ed12ae36a17a12b7": [
     [

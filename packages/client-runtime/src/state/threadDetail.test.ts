@@ -31,7 +31,11 @@ import {
   sameThreadStructure,
 } from "./threadDetail.ts";
 import { mergeOlderHistoryIntoProjection } from "./threadHistoryMerge.ts";
-import { EMPTY_ENVIRONMENT_THREAD_STATE } from "./threadState.ts";
+import {
+  EMPTY_ENVIRONMENT_THREAD_STATE,
+  SEQUENCE_LESS_ACK_TTL_MS,
+  threadHasCaughtUpTo,
+} from "./threadState.ts";
 
 const later = DateTime.makeUnsafe("2026-06-20T00:00:01.000Z");
 
@@ -655,5 +659,252 @@ describe("deriveWorkspaceMutationId", () => {
     expect(deriveWorkspaceMutationId(finished, null)).not.toBe(
       deriveWorkspaceMutationId(running, null),
     );
+  });
+});
+
+describe("threadHasCaughtUpTo", () => {
+  it("waits for the known receipt sequence even when message.updated lands ahead of turn-item.updated", () => {
+    const write = { messageId: "msg-1", sequence: 43 };
+    const visibleUserMessage = {
+      item: { type: "user_message" as const, messageId: "msg-1", status: "completed" },
+    };
+
+    // Seq 41: message.updated applied, visible user_message row not yet emitted.
+    expect(
+      threadHasCaughtUpTo(write, {
+        sequence: 41,
+        visibleTurnItems: [],
+        runs: [{ status: "running", userMessageId: "msg-1" }],
+      }),
+    ).toBe(false);
+
+    // Seq 42: turn-item.updated applied, still short of the transaction's receipt sequence 43.
+    expect(
+      threadHasCaughtUpTo(write, {
+        sequence: 42,
+        visibleTurnItems: [visibleUserMessage],
+        runs: [{ status: "running", userMessageId: "msg-1" }],
+      }),
+    ).toBe(false);
+
+    // Seq 43: receipt sequence reached; caught up even if the row is later paged out.
+    expect(threadHasCaughtUpTo(write, { sequence: 43, visibleTurnItems: [], runs: [] })).toBe(true);
+  });
+
+  it("requires a visible user_message item or queued run when no receipt sequence is known", () => {
+    const write = { messageId: "msg-1" };
+
+    // Bare message record or running run without a visible user_message row is not caught up.
+    expect(
+      threadHasCaughtUpTo(write, {
+        sequence: 41,
+        visibleTurnItems: [],
+        runs: [{ status: "running", userMessageId: "msg-1" }],
+      }),
+    ).toBe(false);
+
+    // A pending queued_turn user_message item is hidden from the feed unless a queued run exists.
+    expect(
+      threadHasCaughtUpTo(write, {
+        sequence: 41,
+        visibleTurnItems: [
+          {
+            item: {
+              type: "user_message",
+              messageId: "msg-1",
+              inputIntent: "queued_turn",
+              status: "pending",
+            },
+          },
+        ],
+        runs: [],
+      }),
+    ).toBe(false);
+
+    // A queued run accounts for the message in the composer queue.
+    expect(
+      threadHasCaughtUpTo(write, {
+        sequence: 41,
+        visibleTurnItems: [],
+        runs: [{ status: "queued", userMessageId: "msg-1" }],
+      }),
+    ).toBe(true);
+
+    // A visible user_message item accounts for the message in the feed.
+    expect(
+      threadHasCaughtUpTo(write, {
+        sequence: 42,
+        visibleTurnItems: [
+          {
+            item: {
+              type: "user_message",
+              messageId: "msg-1",
+              inputIntent: "start_turn",
+              status: "completed",
+            },
+          },
+        ],
+        runs: [],
+      }),
+    ).toBe(true);
+  });
+
+  it("retires sequence-less receipts only on positive evidence, confirmed deletion, or bounded live TTL", () => {
+    const acknowledgedAtMs = 1_000_000;
+    const write = { messageId: "msg-1", acknowledgedAtMs };
+
+    // Cancelled or rolled-back run retires immediately even while another run is active.
+    expect(
+      threadHasCaughtUpTo(write, {
+        sequence: 40,
+        status: "live",
+        visibleTurnItems: [],
+        runs: [
+          { status: "running", userMessageId: "other" },
+          { status: "cancelled", userMessageId: "msg-1" },
+        ],
+      }),
+    ).toBe(true);
+    expect(
+      threadHasCaughtUpTo(write, {
+        sequence: 40,
+        status: "live",
+        visibleTurnItems: [],
+        runs: [{ status: "rolled_back", userMessageId: "msg-1" }],
+      }),
+    ).toBe(true);
+
+    // Confirmed deletion retires immediately for both sequence-less and known-sequence writes.
+    expect(
+      threadHasCaughtUpTo(write, {
+        sequence: 0,
+        status: "deleted",
+        deletedConfirmed: true,
+        visibleTurnItems: [],
+        runs: [],
+      }),
+    ).toBe(true);
+    expect(
+      threadHasCaughtUpTo(
+        { messageId: "msg-seq", sequence: 42 },
+        {
+          sequence: 0,
+          status: "deleted",
+          deletedConfirmed: true,
+          visibleTurnItems: [],
+          runs: [],
+        },
+      ),
+    ).toBe(true);
+    // Unconfirmed cold 404 (temporary creation miss) must NOT prematurely retire writes.
+    expect(
+      threadHasCaughtUpTo(
+        { messageId: "msg-seq", sequence: 42 },
+        {
+          sequence: 0,
+          status: "deleted",
+          deletedConfirmed: false,
+          visibleTurnItems: [],
+          runs: [],
+        },
+      ),
+    ).toBe(false);
+
+    // An unrelated event (e.g. title update advancing seq 7 -> 8) on an idle live thread MUST NOT drop the message.
+    expect(
+      threadHasCaughtUpTo(
+        write,
+        {
+          sequence: 8,
+          status: "live",
+          visibleTurnItems: [],
+          messages: [],
+          runs: [],
+        },
+        acknowledgedAtMs + 5_000,
+      ),
+    ).toBe(false);
+
+    // Before TTL expires, absent message on live thread is kept; after TTL while live and absent, retires.
+    expect(
+      threadHasCaughtUpTo(
+        write,
+        {
+          sequence: 8,
+          status: "live",
+          visibleTurnItems: [],
+          messages: [],
+          runs: [],
+        },
+        acknowledgedAtMs + SEQUENCE_LESS_ACK_TTL_MS - 1,
+      ),
+    ).toBe(false);
+    expect(
+      threadHasCaughtUpTo(
+        write,
+        {
+          sequence: 8,
+          status: "live",
+          visibleTurnItems: [],
+          messages: [],
+          runs: [],
+        },
+        acknowledgedAtMs + SEQUENCE_LESS_ACK_TTL_MS,
+      ),
+    ).toBe(true);
+
+    // TTL fallback never drops a message that is still synchronizing, present in messages, has a run, or is still in flight.
+    expect(
+      threadHasCaughtUpTo(
+        write,
+        {
+          sequence: 8,
+          status: "synchronizing",
+          visibleTurnItems: [],
+          messages: [],
+          runs: [],
+        },
+        acknowledgedAtMs + SEQUENCE_LESS_ACK_TTL_MS,
+      ),
+    ).toBe(false);
+    expect(
+      threadHasCaughtUpTo(
+        write,
+        {
+          sequence: 8,
+          status: "live",
+          visibleTurnItems: [],
+          messages: [{ id: "msg-1" }],
+          runs: [],
+        },
+        acknowledgedAtMs + SEQUENCE_LESS_ACK_TTL_MS,
+      ),
+    ).toBe(false);
+    expect(
+      threadHasCaughtUpTo(
+        write,
+        {
+          sequence: 8,
+          status: "live",
+          visibleTurnItems: [],
+          messages: [],
+          runs: [{ status: "running", userMessageId: "msg-1" }],
+        },
+        acknowledgedAtMs + SEQUENCE_LESS_ACK_TTL_MS,
+      ),
+    ).toBe(false);
+    expect(
+      threadHasCaughtUpTo(
+        { messageId: "in-flight" },
+        {
+          sequence: 8,
+          status: "live",
+          visibleTurnItems: [],
+          messages: [],
+          runs: [],
+        },
+        acknowledgedAtMs + SEQUENCE_LESS_ACK_TTL_MS,
+      ),
+    ).toBe(false);
   });
 });

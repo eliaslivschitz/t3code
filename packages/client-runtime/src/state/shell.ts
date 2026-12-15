@@ -30,6 +30,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { observeServerTime } from "../clock.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import { connectionProjectionPhase, type PreparedConnection } from "../connection/model.ts";
+import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
@@ -50,6 +51,7 @@ import {
   reuseUnchangedThreadShells,
   sameThreadPullRequests,
 } from "./shellReducer.ts";
+import { sameData } from "./sameData.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
 
@@ -75,6 +77,8 @@ export interface EnvironmentShellState {
   };
   /** Sequences of the thread removals applied since the latest authoritative snapshot. */
   readonly removedAt: ReadonlyMap<ThreadId, number>;
+  /** Latest shell-stream sequence monotonically observed per thread across snapshots and deltas. */
+  readonly threadSequences?: ReadonlyMap<ThreadId, number>;
 }
 
 interface ShellCommandDispatch {
@@ -105,6 +109,7 @@ export function shellCommandHistoryInvalidated(
 }
 
 const EMPTY_REMOVALS: ReadonlyMap<ThreadId, number> = new Map();
+const EMPTY_THREAD_SEQUENCES: ReadonlyMap<ThreadId, number> = new Map();
 // Shared by every shell state, so a rebuilt one never reuses a generation another already used.
 let lastShellGeneration = 0;
 
@@ -114,6 +119,7 @@ export const EMPTY_SHELL_STATE: EnvironmentShellState = {
   error: Option.none(),
   generation: 0,
   removedAt: EMPTY_REMOVALS,
+  threadSequences: EMPTY_THREAD_SEQUENCES,
 };
 
 function shellStatusForSnapshot(
@@ -545,14 +551,26 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         const appliedSequence = applied.snapshot.snapshotSequence;
         let sequence = next.snapshot.value.snapshotSequence;
         let removedAt: Map<ThreadId, number> | undefined;
+        let threadSequences: Map<ThreadId, number> | undefined;
         for (const delta of deltas) {
           if (delta.sequence <= sequence || delta.sequence > appliedSequence) continue;
           switch (delta.kind) {
             case "thread.removed":
               removedAt ??= new Map(next.removedAt);
               removedAt.set(delta.threadId, delta.sequence);
+              if ((threadSequences ?? next.threadSequences)?.has(delta.threadId)) {
+                threadSequences ??= new Map(next.threadSequences);
+                threadSequences.delete(delta.threadId);
+              }
               break;
-            case "thread.updated":
+            case "thread.updated": {
+              const previousThreadSeq = (threadSequences ?? next.threadSequences)?.get(
+                delta.thread.id,
+              );
+              if (previousThreadSeq === undefined || delta.sequence > previousThreadSeq) {
+                threadSequences ??= new Map(next.threadSequences);
+                threadSequences.set(delta.thread.id, delta.sequence);
+              }
               // Replayed catch-up deltas may predate a backward host clock correction.
               if (!waiting) {
                 observeServerTime(
@@ -562,7 +580,15 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
                 );
               }
               break;
-            case "thread.patched":
+            }
+            case "thread.patched": {
+              const previousThreadSeq = (threadSequences ?? next.threadSequences)?.get(
+                delta.threadId,
+              );
+              if (previousThreadSeq === undefined || delta.sequence > previousThreadSeq) {
+                threadSequences ??= new Map(next.threadSequences);
+                threadSequences.set(delta.threadId, delta.sequence);
+              }
               if (!waiting && delta.patch.updatedAt !== undefined) {
                 observeServerTime(
                   environmentId,
@@ -571,6 +597,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
                 );
               }
               break;
+            }
             case "cursor":
             case "project.updated":
             case "project.removed":
@@ -583,6 +610,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         next = {
           ...next,
           removedAt: removedAt ?? next.removedAt,
+          threadSequences: threadSequences ?? next.threadSequences ?? EMPTY_THREAD_SEQUENCES,
           snapshot: Option.some(applied.snapshot),
           status: waiting ? "synchronizing" : "live",
           error: Option.none(),
@@ -675,6 +703,39 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         previousSequence !== undefined &&
         (nextSnapshot.snapshotSequence < previousSequence ||
           (bootstrap && nextSnapshot.snapshotSequence === previousSequence));
+      // Keep per-thread sequences monotonic across snapshots; advance rows that changed in a newer snapshot.
+      let nextThreadSequences = next.threadSequences ?? EMPTY_THREAD_SEQUENCES;
+      if (
+        authoritative &&
+        previousSnapshot !== null &&
+        nextSnapshot.snapshotSequence > previousSnapshot.snapshotSequence
+      ) {
+        const previousById = new Map<ThreadId, OrchestrationV2ThreadShell>();
+        for (const thread of previousSnapshot.threads) previousById.set(thread.id, thread);
+        for (const thread of previousSnapshot.archivedThreads) previousById.set(thread.id, thread);
+        let updatedThreadSequences: Map<ThreadId, number> | undefined;
+        const observeChangedRow = (thread: OrchestrationV2ThreadShell) => {
+          const prior = previousById.get(thread.id);
+          if (
+            prior === undefined ||
+            prior === thread ||
+            pendingLinkRows.has(prior) ||
+            sameData(prior, thread)
+          ) {
+            return;
+          }
+          const previousKnown = (updatedThreadSequences ?? nextThreadSequences).get(thread.id) ?? 0;
+          if (nextSnapshot.snapshotSequence > previousKnown) {
+            updatedThreadSequences ??= new Map(nextThreadSequences);
+            updatedThreadSequences.set(thread.id, nextSnapshot.snapshotSequence);
+          }
+        };
+        for (const thread of nextSnapshot.threads) observeChangedRow(thread);
+        for (const thread of nextSnapshot.archivedThreads) observeChangedRow(thread);
+        if (updatedThreadSequences !== undefined) {
+          nextThreadSequences = updatedThreadSequences;
+        }
+      }
       next = {
         ...next,
         ...(rewound
@@ -695,6 +756,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         error: Option.none(),
         generation,
         removedAt: authoritative ? EMPTY_REMOVALS : next.removedAt,
+        threadSequences: nextThreadSequences,
       };
     }
     flushDeltas();
@@ -1326,12 +1388,15 @@ function shellStateChanges(environmentId: EnvironmentId) {
 export interface EnvironmentShellSummary {
   readonly hasSnapshot: boolean;
   readonly hasSynchronizingShell: boolean;
+  /** True while an eligible (not left-out) enabled environment is still waiting for its first snapshot. */
+  readonly hasPendingInitialSnapshot?: boolean;
   readonly firstError: string | null;
 }
 
 const EMPTY_ENVIRONMENT_SHELL_SUMMARY: EnvironmentShellSummary = Object.freeze({
   hasSnapshot: false,
   hasSynchronizingShell: false,
+  hasPendingInitialSnapshot: false,
   firstError: null,
 });
 
@@ -1344,6 +1409,7 @@ function shellSummariesEqual(
   return (
     left.hasSnapshot === right.hasSnapshot &&
     left.hasSynchronizingShell === right.hasSynchronizingShell &&
+    left.hasPendingInitialSnapshot === right.hasPendingInitialSnapshot &&
     left.firstError === right.firstError
   );
 }
@@ -1365,24 +1431,40 @@ export function createEnvironmentShellSummaryAtom(input: {
   readonly shellStateValueAtom: (environmentId: EnvironmentId) => Atom.Atom<EnvironmentShellState>;
   /** `createWorkspaceConnectionAtoms`'s machines that the workspace does not wait for. */
   readonly leftOutEnvironmentIdsAtom: Atom.Atom<ReadonlySet<EnvironmentId>>;
+  readonly connectionPhaseAtom?: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<EnvironmentConnectionPhase | undefined>;
 }) {
   let previousSummary = EMPTY_ENVIRONMENT_SHELL_SUMMARY;
   return Atom.make((get) => {
     let hasSnapshot = false;
     let hasSynchronizingShell = false;
+    let hasPendingInitialSnapshot = false;
     let firstError: string | null = null;
+    const leftOut = get(input.leftOutEnvironmentIdsAtom);
 
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
       const state = get(input.shellStateValueAtom(environmentId));
+      const isSynchronizing = state === EMPTY_SHELL_STATE || state.status === "synchronizing";
+      const missingSnapshot = Option.isNone(state.snapshot);
       // Each retry leaves the shell synchronizing. A machine the workspace leaves out is not
       // waited for; its cached rows still count.
-      if (!get(input.leftOutEnvironmentIdsAtom).has(environmentId)) {
-        hasSynchronizingShell ||= state.status === "synchronizing";
+      if (!leftOut.has(environmentId)) {
+        const phase =
+          input.connectionPhaseAtom === undefined
+            ? undefined
+            : get(input.connectionPhaseAtom(environmentId));
+        // Only wait for an initial snapshot while an environment is actually connecting or
+        // connected — never while it is in backoff, awaiting approval, blocked, or offline.
+        const canFetchInitialSnapshot =
+          phase === undefined || phase === "connected" || phase === "connecting";
+        hasSynchronizingShell ||= isSynchronizing;
+        hasPendingInitialSnapshot ||= missingSnapshot && isSynchronizing && canFetchInitialSnapshot;
         if (firstError === null) {
           firstError = Option.getOrNull(state.error);
         }
       }
-      if (Option.isNone(state.snapshot)) {
+      if (missingSnapshot) {
         continue;
       }
       hasSnapshot = true;
@@ -1391,6 +1473,7 @@ export function createEnvironmentShellSummaryAtom(input: {
     const next: EnvironmentShellSummary = {
       hasSnapshot,
       hasSynchronizingShell,
+      hasPendingInitialSnapshot,
       firstError,
     };
     if (shellSummariesEqual(previousSummary, next)) {

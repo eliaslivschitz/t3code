@@ -1,3 +1,4 @@
+import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
 import {
   acknowledgedThreadMessagesAtom,
   pruneCaughtUpAcknowledgedThreadMessages,
@@ -17,12 +18,11 @@ import { afterEach, beforeEach, vi } from "vite-plus/test";
 const harness = vi.hoisted(() => ({
   canOperate: true,
   threadLinkMetadata: {} as Record<string, { readonly title: string; readonly projectId: null }>,
-  threadState: null as unknown as import("effect/reactivity").Atom.Writable<{
-    readonly data: import("effect/Option").Option<{
-      readonly messages: ReadonlyArray<{ readonly id: string }>;
-    }>;
-    readonly sequence: number;
-  }>,
+  threadState: null as unknown as import("effect/reactivity").Atom.Writable<
+    import("effect/reactivity").AsyncResult.AsyncResult<
+      import("@t3tools/client-runtime/state/threads").EnvironmentThreadState
+    >
+  >,
   manager: null as unknown as ReturnType<
     typeof import("./thread-outbox-manager").createThreadOutboxManager
   >,
@@ -108,15 +108,15 @@ vi.mock("./orchestration", async () => {
 });
 
 vi.mock("./threads", async () => {
-  const { Atom } = await import("effect/reactivity");
-  const Option = await import("effect/Option");
-  harness.threadState = Atom.make({
-    data: Option.none<{ readonly messages: ReadonlyArray<{ readonly id: string }> }>(),
-    sequence: 0,
-  }).pipe(Atom.keepAlive);
+  const { AsyncResult, Atom } = await import("effect/reactivity");
+  const { EMPTY_ENVIRONMENT_THREAD_STATE } = await import("@t3tools/client-runtime/state/threads");
+  harness.threadState = Atom.make<AsyncResult.AsyncResult<EnvironmentThreadState>>(
+    AsyncResult.success(EMPTY_ENVIRONMENT_THREAD_STATE),
+  ).pipe(Atom.keepAlive);
   return {
     threadEnvironment: {},
-    environmentThreadDetails: { stateAtom: () => harness.threadState },
+    environmentThreads: { stateAtom: () => harness.threadState },
+    environmentThreadDetails: { stateAtom: () => Atom.make(EMPTY_ENVIRONMENT_THREAD_STATE) },
   };
 });
 
@@ -158,9 +158,14 @@ vi.mock("./thread-outbox", async () => {
   };
 });
 
-import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
+import {
+  EMPTY_ENVIRONMENT_THREAD_STATE,
+  EMPTY_HOT_THREAD_KEEP_ALIVE_TRACKER,
+} from "@t3tools/client-runtime/state/threads";
 import { scopedThreadKey } from "../lib/scopedEntities";
 import { appAtomRegistry } from "./atom-registry";
+import { mobileHotThreadTracker, recordMobileHotThreadViewed } from "./hot-thread-tracker";
 import { pendingThreadCreationOutcomesAtom } from "./pending-thread-creation";
 import { threadComposerErrorsAtom } from "./thread-composer-error";
 import type { QueuedThreadMessage } from "./thread-outbox-model";
@@ -170,7 +175,9 @@ import { editingQueuedMessageIdsAtom } from "./use-thread-outbox";
 import {
   completeQueuedMessageDelivery,
   prepareQueuedMessageAttachments,
+  removeAcknowledgedExistingThreadMessage,
   restoreRejectedQueuedMessage,
+  type AcknowledgedExistingThreadDelivery,
 } from "./threadOutboxDelivery";
 
 function queuedMessage(input: {
@@ -206,7 +213,8 @@ function remainingMessages(): ReadonlyArray<QueuedThreadMessage> {
 
 beforeEach(() => {
   appAtomRegistry.set(acknowledgedThreadMessagesAtom, []);
-  appAtomRegistry.set(harness.threadState, { data: Option.none(), sequence: 0 });
+  appAtomRegistry.set(harness.threadState, AsyncResult.success(EMPTY_ENVIRONMENT_THREAD_STATE));
+  appAtomRegistry.set(mobileHotThreadTracker.trackerAtom, EMPTY_HOT_THREAD_KEEP_ALIVE_TRACKER);
   harness.canOperate = true;
   harness.draftFile.setDocument({ schemaVersion: 1, drafts: {} });
 });
@@ -299,7 +307,8 @@ describe("thread outbox drain delivery cleanup", () => {
           scopedThreadKey(message.environmentId, message.threadId),
           {
             sequence: 6,
-            messages: [],
+            visibleTurnItems: [],
+            runs: [],
           },
         );
         expect(appAtomRegistry.get(acknowledgedThreadMessagesAtom)).toEqual([
@@ -310,7 +319,8 @@ describe("thread outbox drain delivery cleanup", () => {
           scopedThreadKey(message.environmentId, message.threadId),
           {
             sequence: 7,
-            messages: [],
+            visibleTurnItems: [],
+            runs: [],
           },
         );
         expect(appAtomRegistry.get(acknowledgedThreadMessagesAtom)).toEqual([]);
@@ -351,7 +361,70 @@ describe("thread outbox drain delivery cleanup", () => {
       );
 
       expect(remainingMessages()).toEqual([]);
-      expect(appAtomRegistry.get(acknowledgedThreadMessagesAtom)).toEqual([message]);
+      expect(appAtomRegistry.get(acknowledgedThreadMessagesAtom)).toEqual([
+        { ...message, acknowledgedAtMs: expect.any(Number) },
+      ]);
+    }),
+  );
+
+  it.effect(
+    "keeps acknowledgment when durable cleanup fails and re-retains sequence on retry",
+    () =>
+      Effect.gen(function* () {
+        const message = queuedMessage({ messageId: "message-cleanup-retry", text: "hello" });
+        yield* Effect.promise(() => harness.manager.enqueue(message));
+        const deliveryRevision = harness.manager.revisionOf(message.messageId);
+        const acknowledgedDeliveries = new Map<MessageId, AcknowledgedExistingThreadDelivery>([
+          [message.messageId, { message, deliveryRevision, sequence: 43 }],
+        ]);
+
+        harness.removeOutboxMessage.mockRejectedValueOnce(new Error("storage busy"));
+        expect(yield* completeQueuedMessageDelivery(message, deliveryRevision, 43)).toBe("failed");
+        expect(remainingMessages()).toEqual([message]);
+        expect(appAtomRegistry.get(acknowledgedThreadMessagesAtom)).toEqual([
+          { ...message, sequence: 43 },
+        ]);
+
+        // Even if the in-memory acknowledgment was cleared before retry, retry re-retains it with sequence.
+        appAtomRegistry.set(acknowledgedThreadMessagesAtom, []);
+        yield* removeAcknowledgedExistingThreadMessage(message, acknowledgedDeliveries);
+
+        expect(remainingMessages()).toEqual([]);
+        expect(acknowledgedDeliveries.size).toBe(0);
+        expect(appAtomRegistry.get(acknowledgedThreadMessagesAtom)).toEqual([
+          { ...message, sequence: 43 },
+        ]);
+      }),
+  );
+
+  it.effect("honors original revision and edit guards when retrying acknowledged cleanup", () =>
+    Effect.gen(function* () {
+      const message = queuedMessage({
+        messageId: "message-retry-edited",
+        text: "original",
+        fileUri: "file:///documents/t3-composer-attachments/report.pdf",
+      });
+      yield* Effect.promise(() => harness.manager.enqueue(message));
+      const deliveryRevision = harness.manager.revisionOf(message.messageId);
+      const acknowledgedDeliveries = new Map<MessageId, AcknowledgedExistingThreadDelivery>([
+        [message.messageId, { message, deliveryRevision, sequence: 43 }],
+      ]);
+
+      // Active editor lock leaves both the queued message and retry tracking intact.
+      appAtomRegistry.set(editingQueuedMessageIdsAtom, { [message.messageId]: true });
+      yield* removeAcknowledgedExistingThreadMessage(message, acknowledgedDeliveries);
+      expect(remainingMessages()).toEqual([message]);
+      expect(acknowledgedDeliveries.has(message.messageId)).toBe(true);
+      appAtomRegistry.set(editingQueuedMessageIdsAtom, {});
+
+      // Saving an edit bumps the revision, so retry must keep the edited copy and drop tracking.
+      const edited = { ...message, text: "edited after cleanup failure" };
+      yield* Effect.promise(() => harness.manager.update(edited));
+      yield* removeAcknowledgedExistingThreadMessage(edited, acknowledgedDeliveries);
+
+      expect(remainingMessages()).toEqual([edited]);
+      expect(acknowledgedDeliveries.has(message.messageId)).toBe(false);
+      expect(harness.removePersistedFile).not.toHaveBeenCalled();
     }),
   );
 });
@@ -402,8 +475,16 @@ describe("thread outbox recovery rollback", () => {
         },
       };
       yield* Effect.promise(() => harness.manager.enqueue(message));
+      recordMobileHotThreadViewed({
+        environmentId: message.environmentId,
+        threadId: message.threadId,
+      });
 
       expect(yield* restoreRejectedQueuedMessage(message, "rejected by server")).toBe("restored");
+
+      expect(appAtomRegistry.get(mobileHotThreadTracker.trackerAtom).openThreadKeys).toEqual([]);
+      expect(appAtomRegistry.get(mobileHotThreadTracker.trackerAtom).recentThreadKeys).toEqual([]);
+      expect(appAtomRegistry.get(mobileHotThreadTracker.trackerAtom).engagedThreadKeys).toEqual([]);
 
       expect(
         composerDrafts.getComposerDraftSnapshot(`new-task:restored-${message.messageId}`),

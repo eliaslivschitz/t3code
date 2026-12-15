@@ -118,6 +118,7 @@ vi.mock("./threads", async () => {
       familyAtom: () => Atom.make(AsyncResult.success({})),
       refresh: vi.fn(),
     },
+    environmentThreads: { stateAtom: () => Atom.make(AsyncResult.initial(true)) },
     environmentThreadDetails: { stateAtom: () => Atom.make(null) },
   };
 });

@@ -7,6 +7,7 @@ import {
   type OrchestrationV2ThreadDetailSnapshot,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2ThreadTextDelta,
   type OrchestrationV2TurnItem,
@@ -46,12 +47,14 @@ import {
   subscribeDynamicWithInput,
   subscriptionRetryDelay,
 } from "../rpc/client.ts";
+import type { RpcSession } from "../rpc/session.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import {
   applyOrchestrationV2ProjectionEvent,
   applyOrchestrationV2ThreadTextDelta,
   restoreCachedProjectionVisibility,
 } from "./orchestrationV2Projection.ts";
+import type { EnvironmentShellState } from "./shell.ts";
 import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
@@ -81,6 +84,11 @@ import {
 } from "./threadState.ts";
 
 const THREAD_SUBSCRIPTION_RETRY_DELAY = "250 millis";
+const THREAD_SYNC_COMPLETION_TIMEOUT = "15 seconds";
+const THREAD_SYNC_COMPLETION_TIMEOUT_NANOS = Duration.toNanosUnsafe(THREAD_SYNC_COMPLETION_TIMEOUT);
+const MAX_RESUMED_SYNC_TIMEOUTS = 2;
+const STALE_CACHE_HOLD_MAX_DURATION_NANOS = THREAD_SYNC_COMPLETION_TIMEOUT_NANOS;
+const MAX_COLD_MISSING_RETRIES = 2;
 const MAX_TEXT_DELTA_RESYNCS = 2;
 
 function statusWithoutLiveData(
@@ -227,10 +235,7 @@ function cachedThreadState(value: EnvironmentThreadState): EnvironmentThreadStat
   return {
     ...value,
     data: Option.map(value.data, restoreCachedProjectionVisibility),
-    status:
-      value.status === "deleted" || (value.status === "live" && Option.isSome(value.data))
-        ? value.status
-        : statusWithoutLiveData(value.data),
+    status: value.status === "deleted" ? "deleted" : statusWithoutLiveData(value.data),
     error: Option.none(),
     history: { ...value.history, loading: false, error: null },
   };
@@ -250,10 +255,99 @@ function hasMissingPendingQuestionCard(projection: OrchestrationV2ThreadProjecti
   return true;
 }
 
+export interface ThreadShellFreshnessHint {
+  readonly thread?: OrchestrationV2ThreadShell | undefined;
+  readonly knownSequence?: number | undefined;
+  readonly removed?: boolean | undefined;
+}
+
+export function isCachedThreadBehindShell(
+  cached: {
+    readonly projection: OrchestrationV2ThreadProjection;
+    readonly sequence: number;
+  },
+  hint: ThreadShellFreshnessHint,
+): boolean {
+  if (hint.knownSequence !== undefined && hint.knownSequence > cached.sequence) {
+    return true;
+  }
+  if (hint.removed === true) return true;
+  const shell = hint.thread;
+  if (shell === undefined) return false;
+  if (shell.deletedAt !== null) return true;
+  if (
+    DateTime.toEpochMillis(shell.updatedAt) > DateTime.toEpochMillis(cached.projection.updatedAt)
+  ) {
+    return true;
+  }
+  if (shell.latestRunId !== null) {
+    const detailRun = cached.projection.runs.find((run) => run.id === shell.latestRunId);
+    if (detailRun === undefined) return true;
+    const expectedStatus = shell.status === "idle" ? "completed" : shell.status;
+    if (detailRun.status !== expectedStatus) return true;
+  }
+  if (shell.latestVisibleMessage !== null) {
+    const latestId = shell.latestVisibleMessage.id;
+    const hasMessage = cached.projection.visibleTurnItems.some(
+      ({ item }) =>
+        (item.type === "user_message" || item.type === "assistant_message") &&
+        item.messageId === latestId,
+    );
+    if (!hasMessage) return true;
+    if (
+      DateTime.toEpochMillis(shell.latestVisibleMessage.updatedAt) >
+      DateTime.toEpochMillis(cached.projection.updatedAt)
+    ) {
+      return true;
+    }
+  }
+  if (
+    shell.latestUserMessageAt !== null &&
+    DateTime.toEpochMillis(shell.latestUserMessageAt) >
+      DateTime.toEpochMillis(cached.projection.updatedAt)
+  ) {
+    return true;
+  }
+  const shellRequestId = shell.pendingRuntimeRequest?.id ?? null;
+  if (shellRequestId === null) {
+    if (cached.projection.runtimeRequests.some((request) => request.status === "pending")) {
+      return true;
+    }
+  } else if (
+    !cached.projection.runtimeRequests.some(
+      (request) => request.id === shellRequestId && request.status === "pending",
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function shellFreshnessHintForThread(
+  shellState: EnvironmentShellState | undefined,
+  threadId: ThreadIdType,
+): ThreadShellFreshnessHint | undefined {
+  if (
+    shellState === undefined ||
+    (shellState.status !== "live" && shellState.status !== "synchronizing")
+  ) {
+    return undefined;
+  }
+  const snapshot = Option.getOrUndefined(shellState.snapshot);
+  const thread = snapshot?.threads.find((candidate) => candidate.id === threadId);
+  const knownSequence = shellState.threadSequences?.get(threadId);
+  const removed = shellState.removedAt.has(threadId);
+  if (thread === undefined && knownSequence === undefined && !removed) return undefined;
+  return { thread, knownSequence, ...(removed ? { removed: true } : {}) };
+}
+
 export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make")(function* (
   threadId: ThreadIdType,
   resumeCache?: ThreadResumeCache,
+  shellHint?: ThreadShellFreshnessHint,
 ) {
+  const startedAtNanos = yield* Clock.monotonicTimeNanos;
+  const stateScope = yield* Scope.Scope;
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const cache = yield* Persistence.EnvironmentCacheStore;
   const snapshotLoader = yield* ThreadSnapshotLoader.ThreadSnapshotLoader;
@@ -337,6 +431,21 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   if (resumeCache?.owner === owner) resumeCache.snapshot = committed;
   const awaitingCompletion = yield* Ref.make(false);
   const applyLock = yield* Semaphore.make(1);
+  let syncAttemptId = 0;
+  let syncWatchdogDeadlineNanos = 0n;
+  let consecutiveSyncTimeouts = 0;
+  let syncWatchdog:
+    | { readonly attemptId: number; readonly token: object; readonly fiber: Fiber.Fiber<void> }
+    | undefined;
+  const cancelSyncWatchdog = (attemptId?: number) =>
+    Effect.suspend(() => {
+      const watchdog = syncWatchdog;
+      if (watchdog === undefined || (attemptId !== undefined && watchdog.attemptId !== attemptId)) {
+        return Effect.void;
+      }
+      syncWatchdog = undefined;
+      return Fiber.interrupt(watchdog.fiber);
+    });
   // Save only completed data/cursor updates. A canceled scope must not cache
   // a cursor whose event has not reached the data yet.
   const announceRequests = makeThreadRequestsResolvedAnnouncer(environmentId, threadId);
@@ -471,6 +580,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         },
   );
   const setDisconnected = Effect.gen(function* () {
+    syncAttemptId += 1;
+    yield* cancelSyncWatchdog();
     yield* Ref.set(awaitingCompletion, false);
     yield* SubscriptionRef.update(state, (current) => ({
       ...current,
@@ -521,7 +632,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             ? EMPTY_THREAD_HISTORY_META
             : previous.history;
       return {
-        ...previous,
         data: Option.some(thread),
         status: Option.isSome(previous.error)
           ? ("cached" as const)
@@ -555,9 +665,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       history: patch(current.history),
     }));
 
-  // A 404 can arrive before the thread exists, so a miss asks HTTP again while mounted.
+  // A 404 can arrive before the thread exists, so a cold miss retries briefly while mounted.
   let httpMisses = 0;
-  const setDeleted = Effect.fn("EnvironmentThreadState.setDeleted")(function* () {
+  const shellConfirmsDeleted =
+    shellHint?.removed === true ||
+    (shellHint?.thread !== undefined && shellHint.thread.deletedAt !== null);
+  const setDeleted = Effect.fn("EnvironmentThreadState.setDeleted")(function* (confirmed = true) {
     yield* Ref.set(awaitingCompletion, false);
     const sequence = yield* SubscriptionRef.get(lastSequence);
     yield* SubscriptionRef.update(state, () => {
@@ -565,12 +678,14 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       return {
         data: Option.none(),
         status: "deleted" as const,
+        deletedConfirmed: confirmed,
         error: Option.none(),
         history: EMPTY_THREAD_HISTORY_META,
         sequence,
       };
     });
     yield* remember;
+    if (!confirmed) return;
     if (resumeCache !== undefined && resumeCache.owner !== owner) return;
     yield* cache.removeThread(environmentId, threadId).pipe(
       Effect.catch((error) =>
@@ -897,33 +1012,37 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // replays them). Both run under applyLock: each batch lands wholly before or after an attempt.
   let attempt: unknown;
   let catchUp: OrchestrationV2ThreadStreamItem[] = [];
-  const startAttempt = applyLock.withPermits(1)(
-    Effect.sync(() => {
-      attempt = undefined;
-      catchUp = [];
-    }),
-  );
+  const startAttempt = Effect.gen(function* () {
+    syncAttemptId += 1;
+    yield* cancelSyncWatchdog();
+    yield* applyLock.withPermits(1)(
+      Effect.sync(() => {
+        attempt = undefined;
+        catchUp = [];
+      }),
+    );
+  });
   // Keep this per-batch streaming path untraced for the same reason as applyEventsLocked.
   const receiveItems = Effect.fnUntraced(function* (
     received: ReadonlyArray<readonly [input: unknown, item: OrchestrationV2ThreadStreamItem]>,
   ) {
-    yield* applyLock.withPermits(1)(
+    const outcome = yield* applyLock.withPermits(1)(
       Effect.gen(function* () {
+        let matched = false;
         let completes = false;
         for (const [input, item] of received) {
           if (input !== attempt) continue;
+          matched = true;
           catchUp.push(item);
           if (item.kind === "synchronized") completes = true;
         }
-        if (catchUp.length === 0) return;
+        if (!matched) return "ignored" as const;
         if (!completes && (yield* Ref.get(awaitingCompletion))) {
-          // A warm resume keeps its "live" status until it learns it is behind.
-          yield* SubscriptionRef.updateSome(state, (current) =>
-            current.status === "live"
-              ? Option.some({ ...current, status: "synchronizing" as const })
-              : Option.none(),
-          );
-          return;
+          const extended = (yield* Clock.monotonicTimeNanos) + THREAD_SYNC_COMPLETION_TIMEOUT_NANOS;
+          if (extended > syncWatchdogDeadlineNanos) {
+            syncWatchdogDeadlineNanos = extended;
+          }
+          return "buffered" as const;
         }
         const items = catchUp;
         catchUp = [];
@@ -958,8 +1077,14 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           yield* Ref.set(awaitingCompletion, true);
         }
         yield* remember;
+        return resyncing ? ("resyncing" as const) : ("applied" as const);
       }),
     );
+    if (outcome === "applied" && !(yield* Ref.get(awaitingCompletion))) {
+      yield* cancelSyncWatchdog();
+      defectRetries = 0;
+      consecutiveSyncTimeouts = 0;
+    }
   });
 
   const loadEarlier: ThreadHistoryController.ThreadHistoryHandler["loadEarlier"] = Effect.fn(
@@ -1411,17 +1536,16 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   );
 
   if (Option.isSome(historyController)) {
-    const scope = yield* Scope.Scope;
     const registration = yield* historyController.value.register(environmentId, threadId, {
       loadEarlier: (throughEntryId, workAnchorId, range) =>
         loadEarlier(throughEntryId, workAnchorId, range).pipe(
-          Effect.forkIn(scope),
+          Effect.forkIn(stateScope),
           Effect.flatMap(Fiber.join),
         ),
       reconcilePendingWork: () =>
         reconcilePendingWork().pipe(
           Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-          Effect.forkIn(scope),
+          Effect.forkIn(stateScope),
           Effect.flatMap(Fiber.join),
         ),
     });
@@ -1448,10 +1572,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       service.changes.pipe(Stream.filter(ConnectionWakeups.shouldResubscribeAfterWakeup)),
   });
 
-  // Only the first subscription after a warm live resume keeps the retained
-  // status. A replacement session or foreground resubscribe on the same scope
-  // may have missed events, so those show sync progress until confirmed.
-  const resumingLive = yield* Ref.make(initialState.status === "live");
   // A cold open tries the socket snapshot once. Any later cold attempt, after a
   // failure or a dropped session, asks HTTP, which also tells a missing thread
   // apart from a failed load.
@@ -1476,14 +1596,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   );
   const deltaResyncs = yield* Ref.make(0);
   const pendingDeltaResyncDelay = yield* Ref.make<Duration.Duration | undefined>(undefined);
-  const markSynchronizing = Effect.gen(function* () {
-    if (yield* Ref.get(resumingLive)) return;
-    yield* SubscriptionRef.update(state, (current) =>
-      current.status === "deleted"
-        ? current
-        : { ...current, status: "synchronizing" as const, error: Option.none() },
-    );
-  });
+  const markSynchronizing = SubscriptionRef.update(state, (current) =>
+    current.status === "deleted"
+      ? current
+      : { ...current, status: "synchronizing" as const, error: Option.none() },
+  );
 
   yield* markSynchronizing;
   let defectRetries = 0;
@@ -1491,6 +1608,108 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     const retryDelay = subscriptionRetryDelay(THREAD_SUBSCRIPTION_RETRY_DELAY, defectRetries);
     defectRetries += 1;
     return setStreamError(THREAD_SYNC_ERROR).pipe(Effect.andThen(Effect.sleep(retryDelay)));
+  });
+  const armSyncWatchdog = Effect.fnUntraced(function* (
+    session: RpcSession,
+    attemptId: number,
+    expectedAttempt: unknown,
+  ) {
+    if (
+      attemptId !== syncAttemptId ||
+      attempt !== expectedAttempt ||
+      !(yield* Ref.get(awaitingCompletion))
+    ) {
+      return;
+    }
+    if (syncWatchdog !== undefined) {
+      if (syncWatchdog.attemptId > attemptId) return;
+      yield* cancelSyncWatchdog(syncWatchdog.attemptId);
+      if (
+        attemptId !== syncAttemptId ||
+        attempt !== expectedAttempt ||
+        !(yield* Ref.get(awaitingCompletion))
+      ) {
+        return;
+      }
+      if (syncWatchdog !== undefined && syncWatchdog.attemptId > attemptId) return;
+    }
+    const token = {};
+    const fiber = yield* Effect.gen(function* () {
+      while (true) {
+        const now = yield* Clock.monotonicTimeNanos;
+        const remaining = syncWatchdogDeadlineNanos - now;
+        if (remaining > 0n) {
+          yield* Effect.sleep(Duration.nanos(remaining));
+          if (attemptId !== syncAttemptId || attempt !== expectedAttempt) return;
+          continue;
+        }
+        const check = yield* applyLock.withPermits(1)(
+          Effect.gen(function* () {
+            const [waiting, readySession] = yield* Effect.all([
+              Ref.get(awaitingCompletion),
+              SubscriptionRef.get(supervisor.session),
+            ]);
+            if (
+              !waiting ||
+              attemptId !== syncAttemptId ||
+              attempt !== expectedAttempt ||
+              Option.getOrNull(readySession) !== session
+            ) {
+              if (syncWatchdog?.token === token) syncWatchdog = undefined;
+              return "stop" as const;
+            }
+            const lockedNow = yield* Clock.monotonicTimeNanos;
+            if (lockedNow < syncWatchdogDeadlineNanos) {
+              return "extend" as const;
+            }
+            attempt = undefined;
+            catchUp = [];
+            consecutiveSyncTimeouts += 1;
+            const escalateSocketOnly = yield* failedSocketOnlyOpen;
+            if (escalateSocketOnly) {
+              yield* Ref.set(socketOnlyOpen, false);
+            }
+            const escalateToSnapshot =
+              consecutiveSyncTimeouts >= MAX_RESUMED_SYNC_TIMEOUTS && (yield* Ref.get(resuming));
+            if (escalateToSnapshot) {
+              yield* Ref.set(forceSnapshot, true);
+              yield* Ref.set(resuming, false);
+            }
+            yield* Effect.logWarning(
+              escalateToSnapshot
+                ? "Thread synchronization repeatedly timed out; requesting a fresh snapshot."
+                : "Thread synchronization timed out; resubscribing.",
+            ).pipe(
+              Effect.annotateLogs({
+                environmentId,
+                threadId,
+                consecutiveSyncTimeouts,
+                escalateToSnapshot,
+                escalateSocketOnly,
+              }),
+            );
+            yield* setStreamError(THREAD_SYNC_ERROR);
+            return "timed-out" as const;
+          }),
+        );
+        if (check === "extend") continue;
+        if (check === "stop") return;
+        break;
+      }
+      yield* Effect.sleep(subscriptionRetryDelay(THREAD_SUBSCRIPTION_RETRY_DELAY, defectRetries++));
+      const currentReady = yield* SubscriptionRef.get(supervisor.session);
+      if (attemptId === syncAttemptId && Option.getOrNull(currentReady) === session) {
+        yield* Queue.offer(resubscribes, undefined);
+      }
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (syncWatchdog?.token === token) syncWatchdog = undefined;
+        }),
+      ),
+      Effect.forkIn(stateScope),
+    );
+    syncWatchdog = { attemptId, token, fiber };
   });
   const followThread = (): Effect.Effect<
     void,
@@ -1509,17 +1728,18 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         const current = yield* SubscriptionRef.get(state);
         // Imports can restore a deleted thread under its id. Check once per attempt
         // for an event-confirmed deletion, distinct from a cold open that got a 404.
-        const recheckDeletion = current.status === "deleted" && httpMisses === 0;
+        const recheckDeletion =
+          current.status === "deleted" && current.deletedConfirmed !== false && httpMisses === 0;
 
         const config = yield* Effect.option(session.initialConfig);
         yield* Ref.set(awaitingCompletion, true);
         yield* markSynchronizing;
-        yield* Ref.set(resumingLive, false);
 
         // A server that pages snapshots sends the same bounded window over the
         // socket, so a cold open can skip the HTTP round trip.
         const socketOnly =
           !recheckDeletion &&
+          !shellConfirmsDeleted &&
           Option.isNone(current.data) &&
           canLoadHistory &&
           Option.exists(config, (value) => value.threadSnapshotPagination === true) &&
@@ -1572,9 +1792,19 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             }
             case "missing": {
               if (recheckDeletion) return yield* Effect.never;
-              if (current.status !== "deleted") yield* setDeleted();
+              const confirmed =
+                shellConfirmsDeleted ||
+                initialSequence > 0 ||
+                httpMisses >= MAX_COLD_MISSING_RETRIES;
+              if (
+                current.status !== "deleted" ||
+                (confirmed && current.deletedConfirmed !== true)
+              ) {
+                yield* setDeleted(confirmed);
+              }
               // A 404 also means "not created yet". Only a delete event may outlive this mount.
               if (resumeCache?.owner === owner) resumeCache.snapshot = undefined;
+              if (confirmed) return yield* Effect.never;
               yield* Effect.sleep(
                 subscriptionRetryDelay(THREAD_SUBSCRIPTION_RETRY_DELAY, httpMisses++),
               );
@@ -1588,7 +1818,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           }
         }
 
-        return yield* applyLock.withPermits(1)(
+        const { input, attemptId } = yield* applyLock.withPermits(1)(
           Effect.gen(function* () {
             const latest = yield* SubscriptionRef.get(state);
             const sequence = yield* SubscriptionRef.get(lastSequence);
@@ -1617,14 +1847,19 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               acceptCompactItemBodies: true as const,
             };
             attempt = input;
-            return input;
+            syncWatchdogDeadlineNanos =
+              (yield* Clock.monotonicTimeNanos) + THREAD_SYNC_COMPLETION_TIMEOUT_NANOS;
+            return { input, attemptId: ++syncAttemptId };
           }),
         );
+        yield* armSyncWatchdog(session, attemptId, input);
+        return input;
       }),
       {
         // A socket-only open that fails retries over HTTP, which tells a
         // missing thread apart from a failure, before showing an error.
         onDefect: Effect.fn("EnvironmentThreadState.onDefect")(function* (cause) {
+          yield* cancelSyncWatchdog();
           if (yield* failedSocketOnlyOpen) {
             yield* Ref.set(socketOnlyOpen, false);
             return yield* Queue.offer(resubscribes, undefined);
@@ -1640,6 +1875,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           yield* Queue.offer(resubscribes, undefined);
         }),
         onExpectedFailure: Effect.fn("EnvironmentThreadState.onExpectedFailure")(function* (cause) {
+          yield* cancelSyncWatchdog();
           const retryOverHttp = !isAuthorizationFailure(cause) && (yield* failedSocketOnlyOpen);
           if (!retryOverHttp) yield* setStreamError(formatThreadError(cause));
         }),
@@ -1647,15 +1883,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         resubscribe: Stream.merge(foregroundResubscriptions, Stream.fromQueue(resubscribes)),
       },
     ).pipe(
-      Stream.runForEachArray((items) =>
-        receiveItems(items).pipe(
-          Effect.andThen(
-            Effect.sync(() => {
-              defectRetries = 0;
-            }),
-          ),
-        ),
-      ),
+      Stream.runForEachArray((items) => receiveItems(items)),
       // A defect while applying items ends the stream; resubscribe for a fresh snapshot.
       Effect.catchCause((cause) =>
         Cause.hasInterrupts(cause)
@@ -1671,9 +1899,110 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             ),
       ),
     );
+  const isConnectionUnavailable = Effect.gen(function* () {
+    const connState = yield* SubscriptionRef.get(supervisor.state);
+    const sessionOpt = yield* SubscriptionRef.get(supervisor.session);
+    return (
+      connState.phase === "offline" ||
+      connState.phase === "backoff" ||
+      connState.phase === "blocked" ||
+      (Option.isNone(sessionOpt) && connectionProjectionPhase(connState) === "disconnected")
+    );
+  });
+  const hasActiveConnection = !(yield* isConnectionUnavailable);
+  const elapsedNanos = (yield* Clock.monotonicTimeNanos) - startedAtNanos;
+  const remainingHoldNanos = STALE_CACHE_HOLD_MAX_DURATION_NANOS - elapsedNanos;
+  const holdStaleCache =
+    Option.isSome(initialState.data) &&
+    initialState.status !== "deleted" &&
+    shellHint !== undefined &&
+    isCachedThreadBehindShell(
+      { projection: initialState.data.value, sequence: initialSequence },
+      shellHint,
+    ) &&
+    hasActiveConnection &&
+    remainingHoldNanos > 0n;
+
+  if (!holdStaleCache) {
+    yield* Effect.forkScoped(followThread());
+    return state;
+  }
+
+  const published = yield* SubscriptionRef.make<EnvironmentThreadState>({
+    ...EMPTY_ENVIRONMENT_THREAD_STATE,
+    status: "synchronizing",
+    warmRefresh: true,
+  });
+  const publishLock = yield* Semaphore.make(1);
+  let released = false;
+  let holdCeilingFiber: Fiber.Fiber<void> | undefined;
+  let holdDisconnectFiber: Fiber.Fiber<void> | undefined;
+  const cancelHoldWatchers = (skip?: "ceiling" | "disconnect") =>
+    Effect.suspend(() => {
+      const ceiling = holdCeilingFiber;
+      const disconnect = holdDisconnectFiber;
+      holdCeilingFiber = undefined;
+      holdDisconnectFiber = undefined;
+      return Effect.all(
+        [
+          ceiling === undefined || skip === "ceiling" ? Effect.void : Fiber.interrupt(ceiling),
+          disconnect === undefined || skip === "disconnect"
+            ? Effect.void
+            : Fiber.interrupt(disconnect),
+        ],
+        { discard: true },
+      );
+    });
+  const releaseHeldState = (source: "ceiling" | "disconnect") =>
+    publishLock.withPermits(1)(
+      Effect.gen(function* () {
+        if (released) return;
+        released = true;
+        const current = yield* SubscriptionRef.get(state);
+        const next =
+          source === "disconnect" &&
+          current.status === "synchronizing" &&
+          Option.isSome(current.data)
+            ? { ...current, status: "cached" as const }
+            : current;
+        yield* SubscriptionRef.set(published, next);
+        yield* cancelHoldWatchers(source);
+      }),
+    );
+  const publishNext = (next: EnvironmentThreadState) =>
+    publishLock.withPermits(1)(
+      Effect.gen(function* () {
+        if (!released) {
+          const disconnected = yield* isConnectionUnavailable;
+          if (
+            next.status !== "live" &&
+            next.status !== "deleted" &&
+            !(next.status === "cached" && disconnected) &&
+            Option.isNone(next.error)
+          ) {
+            return;
+          }
+          released = true;
+          yield* cancelHoldWatchers();
+        }
+        yield* SubscriptionRef.set(published, next);
+      }),
+    );
+
+  yield* SubscriptionRef.changes(state).pipe(Stream.runForEach(publishNext), Effect.forkScoped);
+  holdDisconnectFiber = yield* SubscriptionRef.changes(supervisor.state).pipe(
+    Stream.filterEffect(() => isConnectionUnavailable),
+    Stream.runHead,
+    Effect.andThen(releaseHeldState("disconnect")),
+    Effect.forkScoped,
+  );
+  holdCeilingFiber = yield* Effect.sleep(Duration.nanos(remainingHoldNanos)).pipe(
+    Effect.andThen(releaseHeldState("ceiling")),
+    Effect.forkScoped,
+  );
   yield* Effect.forkScoped(followThread());
 
-  return state;
+  return published;
 });
 
 // Following stops at removal but leaves the last value, so an open screen would keep the thread.
@@ -1695,12 +2024,15 @@ function threadStateChanges(
   environmentId: EnvironmentIdType,
   threadId: ThreadIdType,
   resumeCache?: ThreadResumeCache,
+  shellHint?: ThreadShellFreshnessHint,
 ) {
   return Stream.merge(
     followStreamInEnvironment(
       environmentId,
       Stream.unwrap(
-        makeEnvironmentThreadState(threadId, resumeCache).pipe(Effect.map(SubscriptionRef.changes)),
+        makeEnvironmentThreadState(threadId, resumeCache, shellHint).pipe(
+          Effect.map(SubscriptionRef.changes),
+        ),
       ),
     ),
     environmentRemovals(environmentId).pipe(
@@ -1725,6 +2057,11 @@ export function createEnvironmentThreadStateAtoms<R, E>(
     | R,
     E
   >,
+  options?: {
+    readonly shellStateValueAtom?: (
+      environmentId: EnvironmentIdType,
+    ) => Atom.Atom<EnvironmentShellState>;
+  },
 ) {
   // Cache definitions must outlive collectible live-atom definitions. The
   // registry retains these nodes without retaining environment or RPC scopes.
@@ -1745,10 +2082,38 @@ export function createEnvironmentThreadStateAtoms<R, E>(
         (get) => {
           get.mount(resumeAtom);
           const resume = get.once(resumeAtom);
-          const live = threadStateChanges(environmentId, threadId, resume);
+          const shellHint =
+            options?.shellStateValueAtom === undefined
+              ? undefined
+              : shellFreshnessHintForThread(
+                  get.once(options.shellStateValueAtom(environmentId)),
+                  threadId,
+                );
+          const live = threadStateChanges(environmentId, threadId, resume, shellHint);
+          const holdRetained =
+            resume.snapshot !== undefined &&
+            Option.isSome(resume.snapshot.state.data) &&
+            resume.snapshot.state.status !== "deleted" &&
+            shellHint !== undefined &&
+            isCachedThreadBehindShell(
+              {
+                projection: resume.snapshot.state.data.value,
+                sequence: resume.snapshot.sequence,
+              },
+              shellHint,
+            );
           return resume.snapshot === undefined
             ? live
-            : Stream.concat(Stream.succeed(cachedThreadState(resume.snapshot.state)), live);
+            : holdRetained
+              ? Stream.concat(
+                  Stream.succeed<EnvironmentThreadState>({
+                    ...EMPTY_ENVIRONMENT_THREAD_STATE,
+                    status: "synchronizing",
+                    warmRefresh: true,
+                  }),
+                  live,
+                )
+              : Stream.concat(Stream.succeed(cachedThreadState(resume.snapshot.state)), live);
         },
         {
           initialValue: EMPTY_ENVIRONMENT_THREAD_STATE,
@@ -1762,6 +2127,8 @@ export function createEnvironmentThreadStateAtoms<R, E>(
       family(threadKey({ environmentId, threadId })),
   };
 }
+
+export * from "./acknowledgedMessages.ts";
 
 export * from "./archivedThreads.ts";
 export * from "./checkpointDiff.ts";
@@ -1778,5 +2145,6 @@ export * from "./threadDetail.ts";
 export * from "./threadFamilies.ts";
 export * from "./olderSettledThreads.ts";
 export * from "./threadShell.ts";
+export * from "./threadKeepAlive.ts";
 export * from "./threadState.ts";
 export * from "./threadTagFilter.ts";

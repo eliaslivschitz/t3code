@@ -43,6 +43,11 @@ import {
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { useConnectionsReady, workspaceConnections } from "../../state/workspace";
 import { useEnvironmentShellReadiness, useShellRemovedThread } from "../../state/shell";
+import {
+  forgetMobileHotThread,
+  recordMobileHotThreadLeft,
+  recordMobileHotThreadViewed,
+} from "../../state/hot-thread-tracker";
 import { restoredNewTaskDraftKey } from "../../state/new-task-draft-key";
 import { clearPendingThreadCreationOutcome } from "../../state/pending-thread-creation";
 import { recoverFailedThreadDraft } from "../../state/recover-failed-thread-draft";
@@ -94,16 +99,9 @@ import { useMissingWorkspace } from "./useThreadWorkspace";
 import { useThreadComposerState } from "../../state/use-thread-composer-state";
 import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
 import { resolveProjectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
-import {
-  type EnvironmentProject,
-  SYNCING_SHOW_DELAY_MS,
-} from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
-import {
-  environmentThreadDetails,
-  threadEnvironment,
-  unconfirmedEnvironmentAtom,
-} from "../../state/threads";
+import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { liveRunReceipt, liveThreadFeed } from "@t3tools/client-runtime/voice-input";
 import { threadErrorText } from "@t3tools/client-runtime/state/threads";
@@ -156,7 +154,6 @@ function firstRouteParam(value: string | string[] | undefined): string | null {
 }
 
 const RECONNECT_ERROR_DELAY_MS = 5_000;
-const NO_ENVIRONMENT_ATOM = Atom.make(false);
 const AVAILABLE_CONNECTION_STATE_ATOM: Atom.Atom<{
   readonly connectionState: EnvironmentConnectionPhase;
 }> = Atom.make({ connectionState: "available" as const });
@@ -477,11 +474,30 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
   const gt = useGT();
   useAndroidWorkspaceBack();
   const connectionsReady = useConnectionsReady();
-  const { selectedThread, selectedThreadListed } = useThreadSelection();
+  const { selectedThread, selectedThreadListed, selectedThreadDetailRef } = useThreadSelection();
   const params = props.route.params ?? {};
   const environmentIdRaw = firstRouteParam(params.environmentId);
   const threadIdRaw = firstRouteParam(params.threadId);
   const environmentId = environmentIdRaw ? EnvironmentId.make(environmentIdRaw) : null;
+  const viewedDetailEnvironmentId =
+    selectedThreadDetailRef !== null &&
+    environmentId !== null &&
+    threadIdRaw !== null &&
+    selectedThreadDetailRef.environmentId === environmentId &&
+    selectedThreadDetailRef.threadId === threadIdRaw
+      ? selectedThreadDetailRef.environmentId
+      : null;
+  const viewedDetailThreadId =
+    viewedDetailEnvironmentId !== null ? selectedThreadDetailRef!.threadId : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the open thread with the hot keep-alive pool once its creation is delivered
+  useEffect(() => {
+    if (viewedDetailEnvironmentId === null || viewedDetailThreadId === null) return;
+    const ref = { environmentId: viewedDetailEnvironmentId, threadId: viewedDetailThreadId };
+    recordMobileHotThreadViewed(ref);
+    return () => {
+      recordMobileHotThreadLeft(ref);
+    };
+  }, [viewedDetailEnvironmentId, viewedDetailThreadId]);
   const { presentation: routeEnvironmentPresentation } = useEnvironmentPresentation(environmentId);
   const routeEnvironmentRuntime = useRemoteEnvironmentRuntime(environmentId);
   const routeEnvironmentShellState = useEnvironmentShellReadiness(environmentId);
@@ -695,27 +711,19 @@ function ThreadRouteHeader(
   props: Omit<ComponentProps<typeof ThreadHeader>, "subtitle"> & {
     readonly project: EnvironmentProject | null;
     readonly statusLabel: string | null;
-    readonly statusAccent: boolean;
     readonly environmentLabel: string | null;
     readonly originLabel: string | null;
   },
 ) {
   const projects = useProjects();
   const projectGroupingSettings = useMobileProjectGroupingSettings();
-  const { project, statusLabel, statusAccent, environmentLabel, originLabel, ...headerProps } =
-    props;
+  const { project, statusLabel, environmentLabel, originLabel, ...headerProps } = props;
   const projectTitle = project
     ? resolveProjectDisplayTitle(project, projects, projectGroupingSettings)
     : null;
   const subtitle =
     statusLabel ?? [projectTitle, environmentLabel, originLabel].filter(Boolean).join(" · ");
-  return (
-    <ThreadHeader
-      {...headerProps}
-      subtitle={subtitle}
-      subtitleAccent={statusLabel !== null && statusAccent}
-    />
-  );
+  return <ThreadHeader {...headerProps} subtitle={subtitle} />;
 }
 
 function ThreadRouteContent(
@@ -1226,6 +1234,10 @@ function ThreadRouteContent(
       Dialog.alert(gt`Could not restore draft`, errorDisplayMessage(error, m) ?? String(error));
       return;
     }
+    forgetMobileHotThread({
+      environmentId: creation.environmentId,
+      threadId: creation.threadId,
+    });
     clearPendingThreadCreationOutcome(routeThreadIdentity);
     navigation.dispatch(
       StackActions.replace("Thread", {
@@ -1375,6 +1387,7 @@ function ThreadRouteContent(
     };
   })();
   // Queued creation displays its prompt before server creation; temporary not-found is expected.
+  const detailWarmRefresh = selectedThreadDetailState.warmRefresh === true;
   const contentPresentation =
     creationState !== null
       ? THREAD_CONTENT_READY
@@ -1382,6 +1395,7 @@ function ThreadRouteContent(
           hasDetail: selectedThreadDetail !== null,
           detailError: Option.getOrNull(selectedThreadDetailState.error),
           detailDeleted: selectedThreadDetailState.status === "deleted",
+          warmRefresh: detailWarmRefresh,
           connectionState: routeConnectionState,
           resolve: m,
         });
@@ -1401,37 +1415,25 @@ function ThreadRouteContent(
     },
     m,
   );
-  const environmentUnconfirmed = useAtomValue(
-    environmentId === null ? NO_ENVIRONMENT_ATOM : unconfirmedEnvironmentAtom(environmentId),
-  );
   const syncError = Option.isSome(selectedThreadDetailState.error);
-  // A thread this client is creating has nothing older to sync, and cached messages only sync on
-  // a connected host. One that reads live can still be behind while its socket has not answered
-  // since the app came back.
   const threadSyncLabel =
     creationState === null &&
     connectionStatusLabel === null &&
-    (routeConnectionState === "connected" || contentPresentation.kind !== "ready" || syncError)
+    (contentPresentation.kind !== "ready" || syncError)
       ? threadSyncStatusLabel(
-          environmentUnconfirmed && selectedThreadDetailState.status === "live"
-            ? "synchronizing"
-            : selectedThreadDetailState.status,
+          selectedThreadDetailState.status,
           contentPresentation.kind,
           syncError,
           m,
+          detailWarmRefresh,
         )
       : null;
   // Transient states go in the header subtitle so the composer's status slot doesn't jump.
   const statusKey =
     selectedThread === null ? "" : scopedThreadKey(selectedThread.environmentId, selectedThread.id);
   const delayedConnectionLabel = useDelayedStatus(statusKey, connectionStatusLabel);
-  const delayedSyncLabel = useDelayedStatus(statusKey, threadSyncLabel, SYNCING_SHOW_DELAY_MS);
+  const delayedSyncLabel = useDelayedStatus(statusKey, threadSyncLabel);
   const threadStatusLabel = delayedConnectionLabel ?? delayedSyncLabel;
-  const syncingMessages =
-    delayedConnectionLabel === null &&
-    delayedSyncLabel !== null &&
-    contentPresentation.kind === "ready" &&
-    !syncError;
   const inspectorHeader = props.inspectorPresentation ? (
     <ThreadInspectorHeader
       title={selectedThread?.title ?? gt`Thread`}
@@ -1475,7 +1477,6 @@ function ThreadRouteContent(
               title={selectedThread.title}
               project={selectedThreadProject}
               statusLabel={threadStatusLabel}
-              statusAccent={syncingMessages}
               environmentLabel={selectedEnvironmentConnection?.environmentLabel ?? null}
               originLabel={headerOriginLabel}
               environmentId={selectedThread.environmentId}
@@ -1494,7 +1495,6 @@ function ThreadRouteContent(
         selectedThreadDetailRef={selectedThreadDetailRef}
         onOpenAgentsInspector={props.inspectorPresentation ? undefined : handleOpenAgentsInspector}
         contentPresentation={contentPresentation}
-        syncing={syncingMessages}
         screenTone={connectionTone(
           routeConnectionState,
           routeEnvironmentRuntime?.connectionAwaitingApproval === true,

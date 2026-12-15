@@ -456,8 +456,6 @@ export interface ThreadFeedHistoryControls {
 
 export interface ThreadFeedProps {
   readonly liveThreadRef?: React.Ref<LiveThreadReader> | undefined;
-  /** The cached messages can be out of date while the thread checks in; they dim until it is current. */
-  readonly syncing?: boolean;
   readonly toolCallVisibility?: ToolCallVisibility;
   readonly windowsHost?: boolean;
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
@@ -3319,13 +3317,10 @@ function feedContentEnd(state: ReturnType<LegendListRef["getState"]>): number | 
   return position === undefined ? undefined : position + state.sizeAtIndex(last);
 }
 
-const SYNC_DIMMED_STYLE = { opacity: 0.76 } as const;
-
 function DisclosureRow(props: {
   itemKey: string;
   index: number;
   layout: DisclosureLayout | null;
-  dimmed: boolean;
   children: ReactNode;
 }) {
   const { itemKey, layout } = props;
@@ -3370,7 +3365,7 @@ function DisclosureRow(props: {
       style={
         layout
           ? {
-              opacity: entering && !layout.playing ? 0 : props.dimmed ? 0.76 : 1,
+              opacity: entering && !layout.playing ? 0 : 1,
               transform: [{ translateY: offset }],
               transitionProperty: layout?.playing ? (entering ? "opacity" : "transform") : "none",
               transitionDuration: entering
@@ -3379,9 +3374,7 @@ function DisclosureRow(props: {
               transitionDelay: entering ? DISCLOSURE_DETAIL_DELAY_MS : 0,
               transitionTimingFunction: "ease-out",
             }
-          : props.dimmed
-            ? SYNC_DIMMED_STYLE
-            : undefined
+          : undefined
       }
     >
       {props.children}
@@ -4161,7 +4154,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const listAppearanceData = {
     // Rows hold translated text, so a language switch has to invalidate them.
     locale,
-    syncing: props.syncing,
     setupDetailsOpen,
     disclosureLayout,
     reduceMotion,
@@ -4194,26 +4186,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   };
   const feedThreadKey = scopedThreadKey(props.environmentId, props.threadId);
   const [loadedListKey, setLoadedListKey] = useState<string | null>(null);
-  const [landedListKey, setLandedListKey] = useState<string | null>(null);
-  // LegendList reports ready, and shows its rows, while rows measured during its initial scroll can
-  // still leave it hundreds of points short of the end; isAtEnd stays true through that.
-  const settling = props.feed.length > 0 && landedListKey !== feedThreadKey;
-  const landingFallback = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const reportMetrics = (ready: boolean) => {
-    const state = listRef.current?.getState();
-    if (!state) return;
-    if (
-      settling &&
-      ready &&
-      (state.distanceFromEnd <= 2 || !state.isFollowingEnd || props.jumpToMessageId)
-    ) {
-      setLandedListKey(feedThreadKey);
-    }
-    // Offset 0 before the first positioning, and the gaps while rows measure in, are not the
-    // user leaving the end; only a scroll away stops end following.
-    onIsAtEndChange?.(settling || state.isAtEnd || state.isFollowingEnd);
-  };
-  const handleMetricsChange = () => reportMetrics(loadedListKey === feedThreadKey);
   const historyAutoLoadRef = useRef<ThreadHistoryAutoLoadState>(
     INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
   );
@@ -4224,10 +4196,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const reflowScrollPendingRef = useRef(false);
   const reflowSettleFrameRef = useRef<number | null>(null);
   const headerSizeRef = useRef(usesNativeAutomaticInsets ? 0 : topContentInset);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the landing fallback timer when the feed unmounts
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels animation frames when the feed unmounts
   useEffect(
     () => () => {
-      if (landingFallback.current !== null) clearTimeout(landingFallback.current);
       if (autoLoadSettleFrameRef.current !== null) {
         cancelAnimationFrame(autoLoadSettleFrameRef.current);
         autoLoadSettleFrameRef.current = null;
@@ -4381,6 +4352,50 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const [resumeScroll] = useState(() =>
     resolveThreadWorkGroupInitialScroll(groupedFeed, props.resumePosition),
   );
+  // Warm returns with a known resume scroll already open at their target row; keep them visible.
+  const [landedListKey, setLandedListKey] = useState<string | null>(() =>
+    resumeScroll ? feedThreadKey : null,
+  );
+  // LegendList reports ready, and shows its rows, while rows measured during its initial scroll can
+  // still leave it hundreds of points short of the end; isAtEnd stays true through that.
+  const settling = props.feed.length > 0 && landedListKey !== feedThreadKey;
+  const landingFallback = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearLandingFallback = () => {
+    if (landingFallback.current !== null) {
+      clearTimeout(landingFallback.current);
+      landingFallback.current = null;
+    }
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the landing fallback timer when switching threads or unmounting
+  useEffect(() => {
+    if (feedThreadKey.length > 0 && landingFallback.current !== null) {
+      clearTimeout(landingFallback.current);
+      landingFallback.current = null;
+    }
+    return () => {
+      if (landingFallback.current !== null) {
+        clearTimeout(landingFallback.current);
+        landingFallback.current = null;
+      }
+    };
+  }, [feedThreadKey]);
+  const reportMetrics = (ready: boolean): boolean => {
+    const state = listRef.current?.getState();
+    if (!state) return false;
+    const didLand =
+      settling &&
+      ready &&
+      (state.distanceFromEnd <= 2 || !state.isFollowingEnd || Boolean(props.jumpToMessageId));
+    if (didLand) {
+      clearLandingFallback();
+      setLandedListKey(feedThreadKey);
+    }
+    // Offset 0 before the first positioning, and the gaps while rows measure in, are not the
+    // user leaving the end; only a scroll away stops end following.
+    onIsAtEndChange?.(settling || state.isAtEnd || state.isFollowingEnd);
+    return didLand;
+  };
+  const handleMetricsChange = () => reportMetrics(loadedListKey === feedThreadKey);
   const gapSeamsByRow = historyGapSeamsByRow(props.historyControls?.gaps, groupedFeed, (row) =>
     row.type === "guest-pending" || row.type === "pending-fold"
       ? undefined
@@ -5046,13 +5061,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       itemKey={info.item.id}
       index={info.index}
       layout={disclosureLayout}
-      // Messages waiting to send are this device's own, so they stay clear.
-      dimmed={
-        props.syncing === true &&
-        info.item.type !== "guest-pending" &&
-        info.item.type !== "pending-fold" &&
-        info.item.pendingMessage === undefined
-      }
     >
       <MessageImageGalleryScope
         entry={info.item}
@@ -5247,11 +5255,21 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               : { initialScrollAtEnd: true })}
             onReady={() => {
               setLoadedListKey(feedThreadKey);
+              clearLandingFallback();
               // A feed that opens at a row has no way to travel to its end, so it has landed.
-              if (resumeScroll) setLandedListKey(feedThreadKey);
-              reportMetrics(true);
+              if (resumeScroll) {
+                setLandedListKey(feedThreadKey);
+                reportMetrics(true);
+                return;
+              }
+              const landed = reportMetrics(true);
               // Never leave the feed hidden if end following stalls short of the end.
-              landingFallback.current = setTimeout(() => setLandedListKey(feedThreadKey), 1000);
+              if (!landed && landedListKey !== feedThreadKey) {
+                landingFallback.current = setTimeout(() => {
+                  landingFallback.current = null;
+                  setLandedListKey(feedThreadKey);
+                }, 1000);
+              }
             }}
             onLayout={handleMetricsChange}
             onMetricsChange={({ headerSize }) => {

@@ -53,7 +53,9 @@ import { environmentThreadDetails } from "../state/threads";
 import type { Thread } from "../types";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { makeThreadFixture, makeThreadProjectionFixture } from "../test-fixtures";
+import { resolveThreadSyncPhase } from "../threadSync";
 import {
+  forgetRememberedThreadTimeline,
   getAntigravitySendBlockReason,
   resolveComposerProviderSelection,
   peekRememberedThreadTimeline,
@@ -269,6 +271,89 @@ describe("resolveThreadSwitchTimeline", () => {
         nextEntries: [],
       }),
     ).toEqual(["a1", "a2"]);
+  });
+
+  it("rejects stale remembered timelines by sequence/updatedAt and never bypasses warm refresh", () => {
+    rememberReadyThreadTimeline({
+      threadKey: "env-1:thread-a",
+      entries: ["a1", "a2"],
+      sequence: 7,
+      updatedAtMs: 1_000,
+    });
+
+    // Fresh shell (same sequence/timestamp) reuses the remembered timeline.
+    expect(
+      peekRememberedThreadTimeline<string[]>("env-1:thread-a", {
+        minSequence: 7,
+        minUpdatedAtMs: 1_000,
+      }),
+    ).toEqual(["a1", "a2"]);
+
+    // Shell moved ahead -> remembered timeline is stale and rejected.
+    expect(
+      peekRememberedThreadTimeline<string[]>("env-1:thread-a", {
+        minSequence: 9,
+        minUpdatedAtMs: 1_000,
+      }),
+    ).toBeNull();
+    expect(
+      peekRememberedThreadTimeline<string[]>("env-1:thread-a", {
+        minSequence: 7,
+        minUpdatedAtMs: 2_000,
+      }),
+    ).toBeNull();
+
+    // Explicit null rememberedForActive must not fall back to an unchecked cache lookup.
+    expect(
+      resolveThreadSwitchTimeline({
+        loading: true,
+        activeThreadKey: "env-1:thread-a",
+        nextEntries: [],
+        rememberedForActive: null,
+      }),
+    ).toEqual([]);
+
+    // Warm refresh never restores remembered entries, while a new optimistic send displays immediately.
+    expect(
+      resolveThreadSwitchTimeline({
+        loading: true,
+        warmRefresh: true,
+        activeThreadKey: "env-1:thread-a",
+        nextEntries: [],
+      }),
+    ).toEqual([]);
+    expect(
+      resolveThreadSwitchTimeline({
+        loading: true,
+        warmRefresh: true,
+        activeThreadKey: "env-1:thread-a",
+        nextEntries: ["sent-during-warm-refresh"],
+      }),
+    ).toEqual(["sent-during-warm-refresh"]);
+
+    forgetRememberedThreadTimeline("env-1:thread-a");
+    expect(peekRememberedThreadTimeline<string[]>("env-1:thread-a")).toBeNull();
+  });
+
+  it("distinguishes warm refresh from cold loading in resolveThreadSyncPhase", () => {
+    expect(
+      resolveThreadSyncPhase({
+        detailExists: false,
+        shellExists: true,
+        status: "synchronizing",
+        hasError: false,
+        warmRefresh: true,
+      }),
+    ).toBeNull();
+    expect(
+      resolveThreadSyncPhase({
+        detailExists: false,
+        shellExists: true,
+        status: "synchronizing",
+        hasError: false,
+        warmRefresh: false,
+      }),
+    ).toBe("loading");
   });
 });
 

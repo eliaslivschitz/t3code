@@ -8164,7 +8164,6 @@
   ],
   "958ec4f90d68fdc9": "Versionshanteringsåtgärden misslyckades.",
   "826ca2fdfddfd546": ["Kör ", ["hook"], "..."],
-  "73ae933280f91012": "Synkroniserar trådar...",
   "4b1d10bc052bf149": "Läser in trådar...",
   "b657e8b493467eb8": ["Återansluter till ", ["environment"]],
   "d4efac8239be04b7": [
@@ -12898,7 +12897,6 @@
   "26e3b5867302b070": "Meddelandena är inte cachade",
   "c090d9a671e29ce6": "Återanslut miljön för att läsa in konversationen.",
   "b93a0fc300745519": "Det gick inte att synkronisera meddelanden",
-  "31bba4f1e8eedc76": "Synkroniserar meddelanden…",
   "df4264a13829e7f0": "Läser in meddelanden…",
   "ed12ae36a17a12b7": [
     [

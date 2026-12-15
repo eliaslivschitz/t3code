@@ -14,11 +14,7 @@ import {
   createEnvironmentSummaryAtoms,
   type EnvironmentConnectionSummary as WorkspaceEnvironment,
 } from "./presentation.ts";
-import {
-  EMPTY_SHELL_STATE,
-  type EnvironmentShellState,
-  type EnvironmentShellSummary,
-} from "./shell.ts";
+import { shellErrorText, type EnvironmentShellSummary } from "./shell.ts";
 
 export type { EnvironmentConnectionSummary as WorkspaceEnvironment } from "./presentation.ts";
 
@@ -37,7 +33,8 @@ export interface WorkspaceConnectionState {
 export interface WorkspaceState extends WorkspaceConnectionState {
   readonly hasLoadedShellSnapshot: boolean;
   readonly hasPendingShellSnapshot: boolean;
-  readonly hasSyncingConnectedEnvironment: boolean;
+  /** True while an eligible environment is still fetching its initial snapshot. */
+  readonly hasPendingInitialShellSnapshot?: boolean;
   readonly shellSnapshotError: string | null;
 }
 
@@ -138,27 +135,34 @@ export function projectWorkspaceState(input: {
   readonly networkStatus: NetworkStatus;
   readonly environments: ReadonlyArray<WorkspaceEnvironment>;
   readonly shellSummary: EnvironmentShellSummary;
-  readonly hasSyncingConnectedEnvironment: boolean;
 }): WorkspaceState {
   return {
     ...projectWorkspaceConnectionState(input),
     hasLoadedShellSnapshot: input.shellSummary.hasSnapshot,
     hasPendingShellSnapshot: input.shellSummary.hasSynchronizingShell,
-    hasSyncingConnectedEnvironment: input.hasSyncingConnectedEnvironment,
+    hasPendingInitialShellSnapshot:
+      input.shellSummary.hasPendingInitialSnapshot ??
+      (!input.shellSummary.hasSnapshot && input.shellSummary.hasSynchronizingShell),
     shellSnapshotError: input.shellSummary.firstError,
   };
 }
 
-// The atom starts at EMPTY_SHELL_STATE itself; any state after the cache read is a new object.
-export function isEnvironmentShellPending(state: EnvironmentShellState): boolean {
-  return state === EMPTY_SHELL_STATE || state.status === "synchronizing";
-}
-
 // Reconnecting environments keep their last failure, so an error alone does not end the wait.
 function isWorkspaceCatalogPending(state: WorkspaceState): boolean {
+  if (state.networkStatus === "offline") return false;
+  if (state.hasReadyEnvironment) {
+    return (
+      state.connectingEnvironments.some(
+        (environment) => environment.connectionState === "connecting",
+      ) ||
+      state.hasPendingInitialShellSnapshot === true ||
+      (!state.hasLoadedShellSnapshot && state.hasPendingShellSnapshot)
+    );
+  }
   return (
-    state.networkStatus !== "offline" &&
-    (state.hasConnectingEnvironment || state.hasSyncingConnectedEnvironment)
+    state.hasConnectingEnvironment ||
+    state.hasPendingInitialShellSnapshot === true ||
+    (!state.hasLoadedShellSnapshot && state.hasPendingShellSnapshot)
   );
 }
 
@@ -189,40 +193,51 @@ export function createWorkspaceConnectionAtoms(input: {
 export interface WorkspaceConnectionStatusPresentation {
   readonly label: string;
   readonly showsProgress: boolean;
-  /** Listed rows are checking in: a static accent status with a sync symbol, not a spinner. */
-  readonly syncing: boolean;
+}
+
+function displayedConnectingEnvironments(
+  state: WorkspaceState,
+): ReadonlyArray<WorkspaceEnvironment> {
+  return state.hasReadyEnvironment
+    ? state.connectingEnvironments.filter(
+        (environment) => environment.connectionState === "reconnecting",
+      )
+    : state.connectingEnvironments;
+}
+
+function hasFatalInitialShellError(state: WorkspaceState): boolean {
+  return !state.hasLoadedShellSnapshot && state.shellSnapshotError !== null;
 }
 
 function shouldShowWorkspaceConnectionStatus(state: WorkspaceState): boolean {
   if (state.networkStatus === "offline") return true;
-  if (state.hasReadyEnvironment) return state.hasSyncingConnectedEnvironment;
+  if (hasFatalInitialShellError(state)) return true;
+  if (state.hasReadyEnvironment) {
+    return displayedConnectingEnvironments(state).length > 0 || state.connectionError !== null;
+  }
   return (
     state.connectionError !== null ||
     state.hasConnectingEnvironment ||
-    state.hasPendingShellSnapshot ||
+    (!state.hasLoadedShellSnapshot && state.hasPendingShellSnapshot) ||
     (state.hasLoadedShellSnapshot && !state.hasReadyEnvironment)
   );
 }
 
 function workspaceConnectionStatusLabel(state: WorkspaceState, resolve: M): string {
   if (state.networkStatus === "offline") return resolve(msg("You are offline"));
-  if (state.hasReadyEnvironment && state.hasSyncingConnectedEnvironment) {
-    return state.hasLoadedShellSnapshot
-      ? resolve(msg("Syncing threads..."))
-      : resolve(msg("Loading threads..."));
-  }
-  if (state.connectingEnvironments.length === 1) {
+  const displayedConnecting = displayedConnectingEnvironments(state);
+  if (displayedConnecting.length === 1) {
     return resolve(
-      msg`Reconnecting to ${{ environment: state.connectingEnvironments[0]!.environmentLabel }}`,
+      msg`Reconnecting to ${{ environment: displayedConnecting[0]!.environmentLabel }}`,
     );
   }
-  if (state.connectingEnvironments.length > 1) {
+  if (displayedConnecting.length > 1) {
     return resolve(
       msg`${plural(
-        { count: state.connectingEnvironments.length },
+        { count: displayedConnecting.length },
         {
-          one: part`Reconnecting ${{ count: state.connectingEnvironments.length }} environment`,
-          other: part`Reconnecting ${{ count: state.connectingEnvironments.length }} environments`,
+          one: part`Reconnecting ${{ count: displayedConnecting.length }} environment`,
+          other: part`Reconnecting ${{ count: displayedConnecting.length }} environments`,
         },
       )}`,
     );
@@ -235,40 +250,35 @@ function workspaceConnectionStatusLabel(state: WorkspaceState, resolve: M): stri
     resolve,
   );
   if (connectionError !== null) return connectionError;
-  if (state.hasPendingShellSnapshot) {
-    return state.hasLoadedShellSnapshot
-      ? resolve(msg("Syncing threads..."))
-      : resolve(msg("Loading threads..."));
+  if (hasFatalInitialShellError(state)) {
+    return shellErrorText(state.shellSnapshotError!, resolve);
+  }
+  if (!state.hasLoadedShellSnapshot && state.hasPendingShellSnapshot) {
+    return resolve(msg("Loading threads..."));
   }
   return resolve(msg("Not connected"));
 }
 
 /**
- * What a header shows in place of its title while the workspace connects, if anything.
- * `syncingRows`: listed rows are checking in (`syncingEnvironmentIdsAtom` is not empty). That
- * replaces the plain sync status, and offline, reconnect and error statuses keep their place.
+ * What a header shows in place of its title while the workspace is disconnected or waiting for
+ * its first snapshot, if anything.
  */
 export function workspaceConnectionStatusPresentation(
   state: WorkspaceState,
   resolve: M = mFallback,
-  syncingRows = false,
 ): WorkspaceConnectionStatusPresentation | null {
-  const shown = shouldShowWorkspaceConnectionStatus(state);
-  if (
-    syncingRows &&
-    state.networkStatus !== "offline" &&
-    (!shown || (state.hasReadyEnvironment && state.hasLoadedShellSnapshot))
-  ) {
-    return { label: resolve(msg("Syncing threads...")), showsProgress: false, syncing: true };
-  }
-  if (!shown) return null;
+  if (!shouldShowWorkspaceConnectionStatus(state)) return null;
+  const displayedConnecting = displayedConnectingEnvironments(state);
   return {
     label: workspaceConnectionStatusLabel(state, resolve),
     showsProgress:
       state.networkStatus !== "offline" &&
-      (state.hasReadyEnvironment || state.connectionError === null) &&
-      (state.connectingEnvironments.length > 0 || state.hasPendingShellSnapshot),
-    syncing: false,
+      state.connectionError === null &&
+      !hasFatalInitialShellError(state) &&
+      (displayedConnecting.length > 0 ||
+        (!state.hasReadyEnvironment &&
+          !state.hasLoadedShellSnapshot &&
+          state.hasPendingShellSnapshot)),
   };
 }
 
@@ -343,6 +353,14 @@ function deriveEmptyState(
         : resolve(msg("Connecting to environment")),
       detail: resolve(msg("Loading projects and threads from the saved environment.")),
       loading: true,
+    };
+  }
+
+  if (hasFatalInitialShellError(catalogState)) {
+    return {
+      title: resolve(msg("Environment unavailable")),
+      detail: shellErrorText(catalogState.shellSnapshotError!, resolve),
+      loading: false,
     };
   }
 

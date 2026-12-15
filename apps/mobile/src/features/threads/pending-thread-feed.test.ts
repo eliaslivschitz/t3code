@@ -104,22 +104,46 @@ describe("pending timeline messages", () => {
     expect(appendPendingThreadMessages([], [delivered], [queued])).toEqual([]);
   });
 
-  it("stops showing an acknowledged message once the thread catches up, even when the feed hides it", () => {
-    // A rolled-back or cancelled queued run keeps its message in projection.messages
-    // while its user_message item leaves the visible feed.
-    const echoed = pending("rolled-back");
+  it("stops showing an acknowledged message once the thread catches up to its sequence or visible row", () => {
+    // Without a receipt sequence, a visible user_message row or queued run marks it caught up.
+    const echoed = pending("visible-echo");
+    const queued = pending("queued-echo");
+    const missingRow = pending("missing-row");
     // A bounded projection pages an applied message out; it must not come back as pending.
     const pagedOut = { ...pending("paged-out"), sequence: 40 };
     const waiting = { ...pending("waiting"), sequence: 50 };
-    const shown = selectPendingAcknowledgedMessages([echoed, pagedOut, waiting], {
-      threadKey: "env:thread",
-      queuedMessages: [],
-      sequence: 45,
-      projectedMessages: [{ id: echoed.messageId }],
-    });
-    expect(shown).toEqual([waiting]);
+    const shown = selectPendingAcknowledgedMessages(
+      [echoed, queued, missingRow, pagedOut, waiting],
+      {
+        threadKey: "env:thread",
+        queuedMessages: [],
+        sequence: 45,
+        visibleTurnItems: [
+          { item: { type: "user_message", messageId: echoed.messageId, status: "completed" } },
+        ],
+        runs: [{ status: "queued", userMessageId: queued.messageId }],
+      },
+    );
+    expect(shown).toEqual([missingRow, waiting]);
     expect(appendPendingThreadMessages([], [], shown).map((entry) => entry.id)).toEqual([
+      "missing-row",
       "waiting",
     ]);
+
+    // Sequence-less receipts retire on positive evidence (e.g. cancelled run), not unrelated sequence advances.
+    const cancelled = pending("cancelled-no-seq");
+    const unrelatedAdvance = { ...pending("unrelated-no-seq"), acknowledgedAtMs: 1000 };
+    expect(
+      selectPendingAcknowledgedMessages([cancelled, unrelatedAdvance], {
+        threadKey: "env:thread",
+        queuedMessages: [],
+        sequence: 45,
+        status: "live",
+        visibleTurnItems: [],
+        runs: [{ status: "cancelled", userMessageId: cancelled.messageId }],
+        messages: [],
+        nowMs: 2000,
+      }),
+    ).toEqual([unrelatedAdvance]);
   });
 });

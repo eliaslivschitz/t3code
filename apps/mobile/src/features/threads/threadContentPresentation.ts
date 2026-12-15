@@ -21,6 +21,7 @@ export function projectThreadContentPresentation(input: {
   readonly hasDetail: boolean;
   readonly detailError: string | null;
   readonly detailDeleted: boolean;
+  readonly warmRefresh?: boolean;
   readonly connectionState: EnvironmentConnectionPhase;
   readonly resolve?: MessageResolver;
 }): ThreadContentPresentation {
@@ -42,6 +43,9 @@ export function projectThreadContentPresentation(input: {
       detail: input.detailError,
     };
   }
+  if (input.warmRefresh === true) {
+    return THREAD_CONTENT_LOADING;
+  }
   if (
     input.connectionState === "connected" ||
     input.connectionState === "connecting" ||
@@ -61,10 +65,12 @@ export function threadSyncStatusLabel(
   presentation: ThreadContentPresentation["kind"],
   hasError: boolean,
   resolve: MessageResolver = m,
+  warmRefresh = false,
 ): string | null {
   if (status !== "empty" && status !== "cached" && status !== "synchronizing") return null;
   if (presentation === "ready") {
-    return hasError ? resolve(msg("Could not sync messages")) : resolve(msg("Syncing messages…"));
+    return hasError ? resolve(msg("Could not sync messages")) : null;
   }
+  if (warmRefresh && !hasError) return null;
   return presentation === "loading" ? resolve(msg("Loading messages…")) : null;
 }

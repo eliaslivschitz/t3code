@@ -23,7 +23,11 @@ import { isThreadSyncHolding } from "../lib/native/android-control";
 import * as Runtime from "../lib/runtime";
 import * as MobileStorage from "../persistence/mobile-storage";
 import { appAtomRegistry } from "../state/atom-registry";
-import { mobileApplicationActiveWakeup } from "./app-state-wakeups";
+import {
+  mobileApplicationActiveWakeup,
+  mobileForegroundWakeupsAtom,
+  type MobileApplicationActiveWakeup,
+} from "./app-state-wakeups";
 import * as EnvironmentOwnedDataCleanup from "./environment-owned-data-cleanup";
 import { createMobileNetworkState } from "./network-state";
 import * as ConnectionStorage from "./storage";
@@ -37,33 +41,59 @@ const mobileNetworkState = createMobileNetworkState({
 const layerConnectivity = mobileNetworkState.layerConnectivity;
 const networkPathChanges = mobileNetworkState.networkPathChanges;
 
+type MobileActiveWakeupListener = (wakeup: MobileApplicationActiveWakeup) => void;
+const mobileActiveWakeupListeners = new Set<MobileActiveWakeupListener>();
+let mobileAppStateSubscription: ReturnType<typeof AppState.addEventListener> | null = null;
+let mobileBackgroundedAtMs: number | null = null;
+
+function subscribeMobileActiveWakeups(
+  listener: MobileActiveWakeupListener,
+  initialNowMs: number,
+): () => void {
+  if (mobileActiveWakeupListeners.size === 0) {
+    mobileBackgroundedAtMs = AppState.currentState === "background" ? initialNowMs : null;
+    mobileAppStateSubscription = AppState.addEventListener("change", (state) => {
+      if (state === "background") {
+        mobileBackgroundedAtMs = Date.now();
+        return;
+      }
+      if (state === "active") {
+        const wakeup = mobileApplicationActiveWakeup(
+          mobileBackgroundedAtMs,
+          Date.now(),
+          isThreadSyncHolding(),
+        );
+        mobileBackgroundedAtMs = null;
+        if (wakeup === null) return;
+        appAtomRegistry.update(mobileForegroundWakeupsAtom, (count) => count + 1);
+        for (const each of mobileActiveWakeupListeners) each(wakeup);
+      }
+    });
+  }
+  mobileActiveWakeupListeners.add(listener);
+  return () => {
+    mobileActiveWakeupListeners.delete(listener);
+    if (mobileActiveWakeupListeners.size === 0) {
+      mobileAppStateSubscription?.remove();
+      mobileAppStateSubscription = null;
+      mobileBackgroundedAtMs = null;
+    }
+  };
+}
+
 const layerWakeups = Wakeups.layer({
   changes: Stream.mergeAll(
     [
-      Stream.callback<
-        "application-active-probe" | "application-active-long" | "application-active-held"
-      >((queue) =>
+      Stream.callback<MobileApplicationActiveWakeup>((queue) =>
         Effect.acquireRelease(
           Effect.gen(function* () {
             const nowMs = yield* Clock.currentTimeMillis;
-            let backgroundedAtMs = AppState.currentState === "background" ? nowMs : null;
-            return AppState.addEventListener("change", (state) => {
-              if (state === "background") {
-                backgroundedAtMs = Date.now();
-                return;
-              }
-              if (state === "active") {
-                const wakeup = mobileApplicationActiveWakeup(
-                  backgroundedAtMs,
-                  Date.now(),
-                  isThreadSyncHolding(),
-                );
-                if (wakeup !== null) Queue.offerUnsafe(queue, wakeup);
-                backgroundedAtMs = null;
-              }
-            });
+            return subscribeMobileActiveWakeups(
+              (wakeup) => Queue.offerUnsafe(queue, wakeup),
+              nowMs,
+            );
           }),
-          (subscription) => Effect.sync(() => subscription.remove()),
+          (unsubscribe) => Effect.sync(unsubscribe),
         ).pipe(Effect.asVoid),
       ),
       managedRelayAccountChanges(appAtomRegistry).pipe(

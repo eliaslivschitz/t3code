@@ -1,4 +1,5 @@
 import type { Wakeups } from "@t3tools/client-runtime/connection";
+import { Atom } from "effect/reactivity";
 
 export const NITRO_LONG_BACKGROUND_AFTER_MS = 10_000;
 /** A process that becomes active this soon after it started is launching, not returning. */
@@ -8,6 +9,12 @@ export type NitroApplicationActiveWakeup = Extract<
   Wakeups.ConnectionWakeup,
   "application-active-probe" | "application-active-long"
 >;
+
+/** Counts classified foreground wakeups that also probe the connection supervisors. */
+export const nitroForegroundWakeupsAtom = Atom.make(0).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:foreground-wakeups"),
+);
 
 /**
  * Classifies a return to `active` as a brief switch (`probe`) or a long suspension (`long`).
@@ -44,18 +51,4 @@ export function resolveNitroApplicationActiveWakeup(input: {
   return input.nowMs - input.fallbackBackgroundedAtMs >= NITRO_LONG_BACKGROUND_AFTER_MS
     ? "application-active-long"
     : "application-active-probe";
-}
-
-/**
- * Returns a function that takes each new app state and answers whether the app just came back
- * from the background. Control Center, alerts and the app switcher only make it `inactive`.
- */
-export function createForegroundReturnTracker(initialState: string): (state: string) => boolean {
-  let backgrounded = initialState === "background";
-  return (state) => {
-    if (state === "background") backgrounded = true;
-    if (state !== "active" || !backgrounded) return false;
-    backgrounded = false;
-    return true;
-  };
 }

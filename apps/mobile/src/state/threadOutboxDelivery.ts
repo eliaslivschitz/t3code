@@ -53,6 +53,7 @@ import {
   forgetAcknowledgedThreadMessage,
 } from "./acknowledged-thread-messages";
 import { appAtomRegistry } from "./atom-registry";
+import { forgetMobileHotThread, recordMobileHotThreadSent } from "./hot-thread-tracker";
 import { restoredNewTaskDraftKey } from "./new-task-draft-key";
 import {
   clearPendingThreadCreationOutcome,
@@ -361,8 +362,8 @@ export const completeQueuedMessageDelivery = Effect.fn("ThreadOutbox.completeDel
     ),
   );
   if (removed === true) return "removed" as const;
-  forgetAcknowledgedThreadMessage(queuedMessage);
   if (removed === null) return "failed" as const;
+  forgetAcknowledgedThreadMessage(queuedMessage);
   threadOutboxDebug.log("delivered message was edited before cleanup", {
     environmentId: queuedMessage.environmentId,
     threadId: queuedMessage.threadId,
@@ -386,24 +387,36 @@ export const queuedMessageThreadExists = Effect.fn("ThreadOutbox.threadExists")(
   return threads[queuedMessage.threadId] !== undefined;
 });
 
+export interface AcknowledgedExistingThreadDelivery {
+  readonly message: QueuedThreadMessage;
+  readonly deliveryRevision: number;
+  readonly sequence: number | undefined;
+}
+
 export const removeAcknowledgedExistingThreadMessage = Effect.fn(
   "ThreadOutbox.removeAcknowledgedMessage",
-)(function* (queuedMessage: QueuedThreadMessage, acknowledgedMessageIds: Set<MessageId>) {
-  yield* forgetCloudQueuedMessage(queuedMessage);
-  const removed = yield* storage("remove-acknowledged", queuedMessage.messageId, () =>
-    removeThreadOutboxMessage(queuedMessage),
-  ).pipe(
-    Effect.catch((error) =>
-      Effect.logWarning("[thread-outbox] failed to remove acknowledged queued message", {
-        environmentId: queuedMessage.environmentId,
-        threadId: queuedMessage.threadId,
-        messageId: queuedMessage.messageId,
-        error: error.cause,
-      }).pipe(Effect.as(false)),
-    ),
+)(function* (
+  queuedMessage: QueuedThreadMessage,
+  acknowledgedDeliveries: Map<MessageId, AcknowledgedExistingThreadDelivery>,
+) {
+  const acknowledged = acknowledgedDeliveries.get(queuedMessage.messageId);
+  if (acknowledged === undefined) return;
+  const outcome = yield* completeQueuedMessageDelivery(
+    acknowledged.message,
+    acknowledged.deliveryRevision,
+    acknowledged.sequence,
   );
-  if (!removed) return yield* retryDelivery;
-  acknowledgedMessageIds.delete(queuedMessage.messageId);
+  if (outcome === "removed") {
+    acknowledgedDeliveries.delete(queuedMessage.messageId);
+    return;
+  }
+  if (outcome === "edited") {
+    if (!isEditingQueuedMessage(queuedMessage.messageId)) {
+      acknowledgedDeliveries.delete(queuedMessage.messageId);
+    }
+    return;
+  }
+  return yield* retryDelivery;
 });
 
 /** Hands a new task edited after its launch back to the composer, then drops it from the queue. */
@@ -580,6 +593,10 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
       rollback = null;
       if (queuedMessage.creation) {
         clearThreadComposerError(threadKey, queuedMessage.messageId);
+        forgetMobileHotThread({
+          environmentId: queuedMessage.environmentId,
+          threadId: queuedMessage.threadId,
+        });
         recordPendingThreadCreationOutcome({
           kind: "failed",
           message: queuedMessage,
@@ -803,7 +820,10 @@ export function createThreadOutboxDelivery(): {
   let readyEnvironmentIds = new Set<EnvironmentId>();
   // Existing-thread turns the server accepted but whose outbox removal has
   // not landed; the next pass retries only the removal, never the send.
-  const acknowledgedExistingThreadMessageIds = new Set<MessageId>();
+  const acknowledgedExistingThreadDeliveries = new Map<
+    MessageId,
+    AcknowledgedExistingThreadDelivery
+  >();
   // Revision and workspace each new task's launch carried. Launch replays by command id, so an
   // unedited task whose reply was lost is resent in that workspace, not handed back.
   const launchedCreations = new Map<
@@ -1061,14 +1081,28 @@ export function createThreadOutboxDelivery(): {
     if (failure?.action === "restore") {
       return yield* restoreQueuedMessage(persistedMessage, failure.message);
     }
-    acknowledgedExistingThreadMessageIds.add(persistedMessage.messageId);
+    const sequence = deliveredSequence(deliveryResult);
+    acknowledgedExistingThreadDeliveries.set(persistedMessage.messageId, {
+      message: persistedMessage,
+      deliveryRevision,
+      sequence,
+    });
     const outcome = yield* completeQueuedMessageDelivery(
       persistedMessage,
       deliveryRevision,
-      deliveredSequence(deliveryResult),
+      sequence,
     );
-    if (outcome !== "removed") return yield* retryDelivery;
-    acknowledgedExistingThreadMessageIds.delete(persistedMessage.messageId);
+    if (outcome === "removed") {
+      acknowledgedExistingThreadDeliveries.delete(persistedMessage.messageId);
+      return;
+    }
+    if (outcome === "edited") {
+      if (!isEditingQueuedMessage(persistedMessage.messageId)) {
+        acknowledgedExistingThreadDeliveries.delete(persistedMessage.messageId);
+      }
+      return;
+    }
+    return yield* retryDelivery;
   });
 
   const sendQueuedCreation = Effect.fn("ThreadOutbox.sendQueuedCreation")(function* (
@@ -1248,6 +1282,10 @@ export function createThreadOutboxDelivery(): {
       return yield* restoreQueuedMessage(persistedMessage, failure.message);
     }
     recordPendingThreadCreationOutcome({ kind: "delivered", message: persistedMessage });
+    recordMobileHotThreadSent({
+      environmentId: persistedMessage.environmentId,
+      threadId: persistedMessage.threadId,
+    });
     const outcome = yield* completeQueuedMessageDelivery(
       persistedMessage,
       deliveryRevision,
@@ -1280,9 +1318,12 @@ export function createThreadOutboxDelivery(): {
       return { _tag: "Wait" };
     }
     const messageId = nextQueuedMessage.messageId;
+    if (editingQueuedMessageIds[messageId]) {
+      return { _tag: "Wait" };
+    }
     if (
       nextQueuedMessage.creation === undefined &&
-      acknowledgedExistingThreadMessageIds.has(messageId)
+      acknowledgedExistingThreadDeliveries.has(messageId)
     ) {
       if (retryNotBefore(messageId) > Date.now()) {
         return { _tag: "Wait", until: retryNotBefore(messageId) };
@@ -1292,12 +1333,9 @@ export function createThreadOutboxDelivery(): {
         messageId,
         run: removeAcknowledgedExistingThreadMessage(
           nextQueuedMessage,
-          acknowledgedExistingThreadMessageIds,
+          acknowledgedExistingThreadDeliveries,
         ),
       };
-    }
-    if (editingQueuedMessageIds[messageId]) {
-      return { _tag: "Wait" };
     }
     const blockedRecovery = blockedRecoveries.get(messageId);
     if (blockedRecovery) {
@@ -1566,8 +1604,10 @@ export function createThreadOutboxDelivery(): {
     readyEnvironmentIds = ready;
 
     const queuedMessageIds = new Set(queued.map((message) => message.messageId));
-    for (const messageId of acknowledgedExistingThreadMessageIds) {
-      if (!queuedMessageIds.has(messageId)) acknowledgedExistingThreadMessageIds.delete(messageId);
+    for (const messageId of acknowledgedExistingThreadDeliveries.keys()) {
+      if (!queuedMessageIds.has(messageId)) {
+        acknowledgedExistingThreadDeliveries.delete(messageId);
+      }
     }
     for (const messageId of launchedCreations.keys()) {
       if (!queuedMessageIds.has(messageId)) launchedCreations.delete(messageId);
@@ -1612,7 +1652,17 @@ export function createThreadOutboxDelivery(): {
   const stopCollectingOutcomes = appAtomRegistry.subscribe(
     settledCreationOutcomeKeysAtom,
     (threadKeys) => {
-      for (const threadKey of threadKeys) clearPendingThreadCreationOutcome(threadKey);
+      const outcomes = appAtomRegistry.get(pendingThreadCreationOutcomesAtom);
+      for (const threadKey of threadKeys) {
+        const outcome = outcomes[threadKey];
+        if (outcome?.kind === "failed") {
+          forgetMobileHotThread({
+            environmentId: outcome.message.environmentId,
+            threadId: outcome.message.threadId,
+          });
+        }
+        clearPendingThreadCreationOutcome(threadKey);
+      }
     },
     { immediate: true },
   );

@@ -11,6 +11,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-outbox";
 import {
   AuthOrchestrationOperateScope,
+  type ChatAttachment,
   CommandId,
   EnvironmentId,
   MessageId,
@@ -34,6 +35,7 @@ import { m as mNow } from "../i18n/messages.ts";
 import { t3Platform } from "../platform/native.ts";
 import { discardAttachmentFiles, uploadAttachmentsForSend } from "./composerAttachments.ts";
 import { environmentShell } from "./environments.ts";
+import { forgetNitroHotThread, recordNitroHotThreadSent } from "./hotThreadTracker.ts";
 import { alert } from "../ui/uikit.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentSession, sessionHasScope } from "./server.ts";
@@ -41,6 +43,7 @@ import { workspaceConnections } from "./threadList.ts";
 import {
   environmentThreadShells,
   releaseSavedModelPick,
+  retainAcknowledgedThreadMessage,
   threadEnvironment,
   undeliveredThreadKeysAtom,
 } from "./threads.ts";
@@ -236,69 +239,50 @@ function replaceChat(messageId: MessageId, change: (chat: QueuedNewChat) => Queu
 const attempts = new Map<MessageId, number>();
 const inFlight = new Set<MessageId>();
 
-/**
- * A delivered chat's first message, shown on its thread until the server's projection lists it,
- * as apps/mobile keeps acknowledged messages: worktree setup runs before the message lands.
- */
-type DeliveredChat = Pick<
+export type PendingThreadMessage = Pick<
   QueuedNewChat,
   "environmentId" | "threadId" | "messageId" | "text" | "createdAt"
 > & { readonly attachments: ReadonlyArray<{ readonly name: string }> };
-const deliveredChatsAtom = Atom.make<ReadonlyArray<DeliveredChat>>([]).pipe(
-  Atom.keepAlive,
-  Atom.withLabel("nitro:thread-outbox:delivered"),
-);
-
-export type PendingThreadMessage = DeliveredChat;
 
 /**
- * The first message of a new thread whose thread shows nothing yet: still in the outbox, or
- * delivered while the server prepares its worktree before listing the message.
+ * The first message of a new thread while it is still queued in the outbox. Once delivered,
+ * the prompt moves into `nitroAcknowledgedMessages` so it survives navigation until detail catches up.
  */
 export const threadPendingMessageAtom = Atom.family((key: string) =>
-  Atom.make((get): PendingThreadMessage | null => {
-    const matches = (chat: DeliveredChat) => chatThreadKey(chat) === key;
-    const queued = get(threadOutboxAtom).find(matches);
-    if (queued !== undefined) return queued;
-    return get(deliveredChatsAtom).find(matches) ?? null;
-  }),
+  Atom.make((get): PendingThreadMessage | null =>
+    get(threadOutboxAtom).find((chat) => chatThreadKey(chat) === key) ?? null,
+  ),
 );
 
-let stopPruningDelivered: (() => void) | null = null;
-
-/** Retires delivered stand-ins once their thread lists anything, so a rollback can't revive one. */
-function pruneDelivered() {
-  const shells = appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
-  const listed = new Set(
-    shells.flatMap((shell) =>
-      shell.visibleItemCount > 0
-        ? [scopedThreadKey({ environmentId: shell.environmentId, threadId: shell.id })]
-        : [],
-    ),
-  );
-  const delivered = appAtomRegistry.get(deliveredChatsAtom);
-  const pending = delivered.filter((chat) => !listed.has(chatThreadKey(chat)));
-  if (pending.length !== delivered.length) appAtomRegistry.set(deliveredChatsAtom, pending);
-  if (pending.length === 0) {
-    stopPruningDelivered?.();
-    stopPruningDelivered = null;
-  }
-}
-
-function finish(chat: QueuedNewChat) {
+function finish(
+  chat: QueuedNewChat,
+  delivered?: {
+    readonly sequence?: number;
+    readonly attachments?: ReadonlyArray<ChatAttachment>;
+  },
+) {
   attempts.delete(chat.messageId);
   discardAttachmentFiles(chat.attachments);
   releaseSavedModelPick(chat, chat.modelSelection);
-  const { environmentId, threadId, messageId, text, createdAt, attachments } = chat;
-  appAtomRegistry.set(deliveredChatsAtom, [
-    ...appAtomRegistry.get(deliveredChatsAtom),
-    { environmentId, threadId, messageId, text, createdAt, attachments },
-  ]);
-  stopPruningDelivered ??= appAtomRegistry.subscribe(
-    environmentThreadShells.threadShellsAtom,
-    pruneDelivered,
+  const attachments = delivered?.attachments ?? [];
+  const text =
+    chat.text.trim().length > 0
+      ? chat.text
+      : attachments.length > 0
+        ? restoreAttachmentOnlyBootstrapPrompt(chat.text, true)
+        : chat.attachments.map((attachment) => attachment.name).join(", ");
+  retainAcknowledgedThreadMessage(
+    {
+      environmentId: chat.environmentId,
+      threadId: chat.threadId,
+      messageId: chat.messageId,
+      text,
+      attachments,
+      ...(chat.context === undefined ? {} : { context: chat.context }),
+      createdAt: chat.createdAt,
+    },
+    delivered?.sequence,
   );
-  pruneDelivered();
   return replaceChat(chat.messageId, () => null);
 }
 
@@ -396,7 +380,11 @@ async function deliver(chat: QueuedNewChat) {
       { reportFailure: false },
     );
     if (result._tag === "Success") {
-      await finish(chat);
+      await finish(chat, {
+        sequence: result.value.sequence,
+        attachments: uploaded.references,
+      });
+      recordNitroHotThreadSent({ environmentId: chat.environmentId, threadId: chat.threadId });
       return;
     }
     await retryOrFail(chat, result.cause, mNow(msg("The thread could not be started.")));
@@ -519,6 +507,7 @@ export async function removeQueuedChat(messageId: MessageId): Promise<boolean> {
   if (chat === undefined) return true;
   attempts.delete(messageId);
   await replaceChat(messageId, () => null);
+  forgetNitroHotThread({ environmentId: chat.environmentId, threadId: chat.threadId });
   discardAttachmentFiles(chat.attachments);
   return true;
 }

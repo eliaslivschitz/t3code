@@ -1,5 +1,4 @@
 export {
-  isEnvironmentShellPending,
   projectWorkspaceState,
   type ServerConfigByEnvironmentId,
   type WorkspaceConnectionState,

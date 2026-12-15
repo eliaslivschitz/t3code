@@ -1,44 +1,63 @@
-import { type EnvironmentId, type MessageId, type ThreadId } from "@t3tools/contracts";
+import { type EnvironmentId, type MessageId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { type Dispatch, type SetStateAction, useEffect } from "react";
+import { useEffect } from "react";
 import { selectHandoffImageResources } from "../../session-logic";
 import type { useQuietThreadVisibleTurnItems } from "../../state/entities";
 import { useAssetUrls } from "../../assets/assetUrls";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import {
+  clearOptimisticHandoffsForThread,
   dropOptimisticHandoff,
   loadedHandoffMessageIdsAtom,
+  mountedOptimisticThreadsVersionAtom,
+  mountOptimisticThread,
+  optimisticUserMessagesStoreAtom,
+  readThreadOptimisticUserMessages,
   type OptimisticBlobPreviews,
-  type OptimisticUserMessages,
+  type ThreadOptimisticUserMessages,
 } from "./optimisticUserMessages";
 
 interface AttachmentPreviewHandoffInput {
   readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
+  readonly threadKey: string;
   readonly serverVisibleTurnItems: ReturnType<typeof useQuietThreadVisibleTurnItems>;
   /** Blob preview slots of acknowledged messages, by message id; they stand in for the server's copy. */
-  readonly handoff: OptimisticUserMessages["handoff"];
+  readonly handoff: ThreadOptimisticUserMessages["handoff"];
   readonly blobPreviews: OptimisticBlobPreviews;
-  readonly setOptimisticUserMessages: Dispatch<SetStateAction<OptimisticUserMessages>>;
 }
 
 /**
  * A sent image keeps showing its local blob preview until the server's copy has loaded, so the
  * timeline does not flash an empty frame. The handoff ends, and its blobs are revoked, once the
- * server previews load.
+ * server previews load. Leaving the thread preserves blobs still owned by pending optimistic
+ * messages so they survive A -> B -> A switches.
  */
 export function useAttachmentPreviewHandoff(input: AttachmentPreviewHandoffInput) {
-  const {
-    environmentId,
-    threadId,
-    serverVisibleTurnItems,
-    blobPreviews,
-    setOptimisticUserMessages,
-  } = input;
+  const { environmentId, threadKey, serverVisibleTurnItems, blobPreviews } = input;
   const handoffByMessageId = input.handoff;
 
-  // Blob URLs are a browser resource owned per thread; leaving the thread or the view ends them.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revokes the thread's blob preview URLs when the thread changes or the view unmounts
-  useEffect(() => () => blobPreviews.revokeThread(threadId), [blobPreviews, threadId]);
+  // Track mount presence for offscreen reconciliation and revoke handed-off blobs when leaving.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks mounted thread and revokes non-pending blob preview URLs when leaving a thread
+  useEffect(() => {
+    const unmount = mountOptimisticThread(threadKey);
+    if (threadKey in appAtomRegistry.get(optimisticUserMessagesStoreAtom)) {
+      appAtomRegistry.update(mountedOptimisticThreadsVersionAtom, (version) => version + 1);
+    }
+    return () => {
+      unmount();
+      const store = appAtomRegistry.get(optimisticUserMessagesStoreAtom);
+      const kept = readThreadOptimisticUserMessages(store, threadKey).entries.map(
+        (entry) => entry.message,
+      );
+      blobPreviews.revokeThreadExcept(threadKey, kept);
+      appAtomRegistry.update(optimisticUserMessagesStoreAtom, (current) =>
+        clearOptimisticHandoffsForThread(current, threadKey),
+      );
+      if (kept.length > 0) {
+        appAtomRegistry.update(mountedOptimisticThreadsVersionAtom, (version) => version + 1);
+      }
+    };
+  }, [blobPreviews, threadKey]);
 
   const serverAttachmentResources = selectHandoffImageResources(
     Object.keys(handoffByMessageId).length === 0
@@ -80,21 +99,24 @@ export function useAttachmentPreviewHandoff(input: AttachmentPreviewHandoffInput
   const loadedHandoffMessageIds = useAtomValue(
     loadedHandoffMessageIdsAtom(JSON.stringify(pendingPreloads)),
   );
-  // The handoff is state of the rendering ChatView, so dropping a loaded one here is React's
-  // adjust-state-while-rendering pattern; the preload atom has already revoked its blobs.
-  if (loadedHandoffMessageIds.length > 0) {
-    setOptimisticUserMessages((state) =>
+  const loadedHandoffSet =
+    loadedHandoffMessageIds.length > 0 ? new Set(loadedHandoffMessageIds) : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops preloaded blob handoffs from the shared store after the server images finish loading
+  useEffect(() => {
+    if (loadedHandoffMessageIds.length === 0) return;
+    appAtomRegistry.update(optimisticUserMessagesStoreAtom, (store) =>
       loadedHandoffMessageIds.reduce(
-        (next, messageId) => dropOptimisticHandoff(next, threadId, messageId),
-        state,
+        (next, messageId) => dropOptimisticHandoff(next, threadKey, messageId),
+        store,
       ),
     );
-  }
+  }, [loadedHandoffMessageIds, threadKey]);
 
   const timelineAttachmentUrlById = (() => {
     const urls = new Map(serverAttachmentUrlById);
     for (const row of serverVisibleTurnItems) {
       if (row.item.type !== "user_message") continue;
+      if (loadedHandoffSet?.has(row.item.messageId)) continue;
       const handoffUrls = handoffByMessageId[row.item.messageId];
       if (handoffUrls === undefined) continue;
       let imageIndex = 0;

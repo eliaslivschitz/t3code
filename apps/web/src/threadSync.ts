@@ -3,13 +3,14 @@ import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "./i18n/messages";
 
-export type ThreadSyncPhase = "loading" | "syncing" | "failed";
+export type ThreadSyncPhase = "loading" | "failed";
 
 export function resolveThreadSyncPhase(input: {
   readonly detailExists: boolean;
   readonly shellExists: boolean;
   readonly status: EnvironmentThreadStatus;
   readonly hasError: boolean;
+  readonly warmRefresh?: boolean;
 }): ThreadSyncPhase | null {
   if (!input.shellExists) {
     return null;
@@ -19,8 +20,8 @@ export function resolveThreadSyncPhase(input: {
     case "empty":
     case "cached":
     case "synchronizing":
-      if (!input.detailExists) return "loading";
-      return input.hasError ? "failed" : "syncing";
+      if (!input.detailExists) return input.warmRefresh ? null : "loading";
+      return input.hasError ? "failed" : null;
     case "deleted":
     case "live":
       return null;
@@ -31,8 +32,6 @@ export function threadSyncLabel(phase: ThreadSyncPhase, resolve: MessageResolver
   switch (phase) {
     case "loading":
       return resolve(msg("Loading messages..."));
-    case "syncing":
-      return resolve(msg("Syncing messages..."));
     case "failed":
       return resolve(msg("Could not sync messages"));
   }

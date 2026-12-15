@@ -753,7 +753,7 @@ describe("makeEnvironmentThreadState text-delta resync", () => {
   );
 
   it.effect(
-    "drops live to synchronizing when a warm resume receives a mismatched delta and synchronized in one chunk",
+    "keeps a warm resume synchronizing when it receives a mismatched delta and synchronized in one chunk",
     () =>
       Effect.gen(function* () {
         const secondStream = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
@@ -763,7 +763,7 @@ describe("makeEnvironmentThreadState text-delta resync", () => {
         let postDropLiveCount = 0;
         let sawSynchronizing = false;
 
-        // Seed a retained-live resume cache so attempt 1 keeps status "live" across makeSubscribeInput.
+        // Warm retained caches enter synchronizing until catch-up finishes; a mismatched delta must stay out of live.
         const resumeCache: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]> = {
           owner: undefined,
           snapshot: {
@@ -820,9 +820,9 @@ describe("makeEnvironmentThreadState text-delta resync", () => {
         );
 
         // Attempt 2 pauses inside initialConfig before markSynchronizing runs, proving the
-        // mismatched batch itself transitioned retained "live" to "synchronizing".
+        // mismatched batch itself kept status "synchronizing" rather than flipping to "live".
         yield* Deferred.await(repairRequested);
-        expect(harness.statusesAtSubscribe[0]).toBe("live");
+        expect(harness.statusesAtSubscribe[0]).toBe("synchronizing");
         const beforeRepair = yield* SubscriptionRef.get(harness.threadState);
         expect(beforeRepair.status).toBe("synchronizing");
         expect(beforeRepair.sequence).toBe(11);

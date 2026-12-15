@@ -405,7 +405,16 @@ export function resolveDraftHeroState(input: {
 export type HeldThreadTimeline<T extends readonly unknown[]> = {
   threadKey: string | null;
   entries: T;
+  /** Thread detail sequence when these entries were captured. */
+  sequence?: number | undefined;
+  /** Thread updatedAt epoch ms when these entries were captured. */
+  updatedAtMs?: number | undefined;
 };
+
+export interface RememberedTimelineFreshness {
+  readonly minSequence?: number | undefined;
+  readonly minUpdatedAtMs?: number | undefined;
+}
 
 const MAX_REMEMBERED_THREAD_TIMELINES = 16;
 
@@ -438,13 +447,37 @@ export function rememberReadyThreadTimeline<T extends readonly unknown[]>(
   rememberThreadTimelineEntries(held);
 }
 
+export function forgetRememberedThreadTimeline(threadKey: string | null): void {
+  if (threadKey === null) return;
+  rememberedThreadTimelines.delete(threadKey);
+  rememberedThreadTimelineOrder = rememberedThreadTimelineOrder.filter((key) => key !== threadKey);
+}
+
 export function peekRememberedThreadTimeline<T extends readonly unknown[]>(
   threadKey: string | null,
+  freshness?: RememberedTimelineFreshness,
 ): T | null {
   if (threadKey === null) {
     return null;
   }
-  return (rememberedThreadTimelines.get(threadKey)?.entries as T | undefined) ?? null;
+  const held = rememberedThreadTimelines.get(threadKey);
+  if (held === undefined) {
+    return null;
+  }
+  if (
+    freshness?.minSequence !== undefined &&
+    freshness.minSequence > 0 &&
+    (held.sequence === undefined || held.sequence < freshness.minSequence)
+  ) {
+    return null;
+  }
+  if (
+    freshness?.minUpdatedAtMs !== undefined &&
+    (held.updatedAtMs === undefined || held.updatedAtMs < freshness.minUpdatedAtMs)
+  ) {
+    return null;
+  }
+  return held.entries as T;
 }
 
 export function resetHeldThreadTimeline(): void {
@@ -454,16 +487,20 @@ export function resetHeldThreadTimeline(): void {
 
 export function resolveThreadSwitchTimeline<T extends readonly unknown[]>(input: {
   loading: boolean;
+  warmRefresh?: boolean;
   activeThreadKey: string | null;
   nextEntries: T;
   rememberedForActive?: T | null;
+  freshness?: RememberedTimelineFreshness;
 }): T {
-  if (input.nextEntries.length > 0) {
+  if (input.nextEntries.length > 0 || input.warmRefresh) {
     return input.nextEntries;
   }
 
   const rememberedForActive =
-    input.rememberedForActive ?? peekRememberedThreadTimeline<T>(input.activeThreadKey);
+    input.rememberedForActive !== undefined
+      ? input.rememberedForActive
+      : peekRememberedThreadTimeline<T>(input.activeThreadKey, input.freshness);
   if (input.loading && rememberedForActive !== null && rememberedForActive.length > 0) {
     return rememberedForActive;
   }

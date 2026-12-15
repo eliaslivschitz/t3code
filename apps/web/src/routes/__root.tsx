@@ -1,3 +1,4 @@
+import { useAtomMount } from "@effect/atom-react";
 import { type ServerLifecycleWelcomePayload } from "@t3tools/contracts";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
@@ -36,6 +37,16 @@ import { SnapShotCoordinator } from "../components/desktop/SnapShotCoordinator";
 import { DesktopAppActivationCoordinator } from "../components/desktop/DesktopAppActivationCoordinator";
 import { DesktopWebLinkCoordinator } from "../components/desktop/DesktopWebLinkCoordinator";
 import { RunningThreadKeepAlive } from "../components/desktop/RunningThreadKeepAlive";
+import { forgetRememberedThreadTimeline } from "../components/ChatView.logic";
+import {
+  createOptimisticUserMessagesCleanupAtom,
+  mountedOptimisticThreadsVersionAtom,
+  optimisticUserMessagesStoreAtom,
+  sharedOptimisticBlobPreviews,
+} from "../components/chat/optimisticUserMessages";
+import { environmentCatalog } from "../connection/catalog";
+import { environmentShell } from "../state/shell";
+import { environmentThreadStateAtom } from "../state/threads";
 import { ReopenClosedViewShortcut } from "../components/ReopenClosedViewShortcut";
 import { isShellLessPage } from "../components/sidebar/mainAppLocation";
 import { ProjectCloneToastCoordinator } from "../components/ProjectCloneToastCoordinator";
@@ -168,6 +179,21 @@ function RootRouteView() {
   );
 }
 
+const optimisticUserMessagesCleanupAtom = createOptimisticUserMessagesCleanupAtom({
+  catalogValueAtom: environmentCatalog.catalogValueAtom,
+  shellStateValueAtom: environmentShell.stateValueAtom,
+  threadStateAtom: environmentThreadStateAtom,
+  storeAtom: optimisticUserMessagesStoreAtom,
+  mountedVersionAtom: mountedOptimisticThreadsVersionAtom,
+  blobPreviews: sharedOptimisticBlobPreviews,
+  onForgetThread: forgetRememberedThreadTimeline,
+});
+
+function OptimisticUserMessagesCleanup() {
+  useAtomMount(optimisticUserMessagesCleanupAtom);
+  return null;
+}
+
 function RootRouteBranch() {
   const pathname = useLocation({ select: (location) => location.pathname });
   const { authGateState } = Route.useRouteContext();
@@ -202,6 +228,7 @@ function RootRouteBranch() {
         <DesktopWebLinkCoordinator />
       ) : null}
       {isElectron ? <RunningThreadKeepAlive /> : null}
+      <OptimisticUserMessagesCleanup />
       <RelayClientInstallDialog />
       <ConnectOnboardingDialog />
       <SshPasswordPromptDialog />
