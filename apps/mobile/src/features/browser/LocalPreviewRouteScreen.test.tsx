@@ -3,9 +3,10 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
-const { Children, loaded } = vi.hoisted(() => ({
+const { Children, loaded, tunnel } = vi.hoisted(() => ({
   Children: ({ children }: { children?: ReactNode }) => <>{children}</>,
   loaded: [] as string[],
+  tunnel: { off: false },
 }));
 
 vi.mock("react-native", () => ({ View: Children }));
@@ -13,8 +14,10 @@ vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: Children }));
 vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({ goBack: vi.fn() }) }));
 vi.mock("../../components/ui/AppText", () => ({ AppText: Children }));
 vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
-vi.mock("../../components/ui/EmptyState", () => ({ EmptyState: () => null }));
-vi.mock("../../state/entities", () => ({ useEnvironmentPreviewTunnelOff: () => false }));
+vi.mock("../../components/ui/EmptyState", () => ({
+  EmptyState: ({ title }: { title: string }) => <>{title}</>,
+}));
+vi.mock("../../state/entities", () => ({ useEnvironmentPreviewTunnelOff: () => tunnel.off }));
 vi.mock("../../state/environments", () => ({
   useEnvironments: () => ({ presentationById: new Map() }),
 }));
@@ -54,5 +57,26 @@ it("gives the webview only web addresses from the route, on open and on a later 
     expect(show("intent://example.com#Intent;scheme=http;end")).toBe("");
   } finally {
     act(() => root.unmount());
+  }
+});
+
+it("requires the preview tunnel for loopback addresses only", () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const show = (url: string) =>
+    act(() =>
+      root.render(<LocalPreviewRouteScreen route={{ params: { environmentId: "env-1", url } }} />),
+    );
+
+  tunnel.off = true;
+  try {
+    show("http://localhost:5173");
+    expect(container.textContent).toContain("doesn't share its localhost");
+    show("https://example.com/dashboard");
+    expect(container.textContent).toBe("");
+  } finally {
+    act(() => root.unmount());
+    tunnel.off = false;
   }
 });

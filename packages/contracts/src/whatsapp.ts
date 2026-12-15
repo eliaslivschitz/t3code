@@ -97,3 +97,41 @@ export class WhatsAppError extends Schema.TaggedError<WhatsAppError>()("WhatsApp
     "sendUncertain",
   ]),
 }) {}
+
+/** What `openwa.json` sets, without key values. */
+export const OpenWaBindingSummary = Schema.Struct({
+  ...WhatsAppAccount.fields,
+  apiUrl: Schema.String,
+  /** The gateway's own dashboard, served from the API's origin. */
+  dashboardUrl: Schema.NullOr(Schema.String),
+  agentKey: Schema.Literals(["file", "inline", "none"]),
+  clientKey: Schema.Literals(["file", "agentKey"]),
+  keepsGatewayRunning: Schema.Boolean,
+  agentAccess: Schema.Literals(["allThreads", "listedThreads", "none"]),
+  agentThreadCount: Schema.Int,
+});
+
+export const OpenWaSessionState = Schema.Struct({
+  status: Schema.String,
+  phone: Schema.NullOr(Schema.String),
+  pushName: Schema.NullOr(Schema.String),
+  lastError: Schema.NullOr(Schema.String),
+  connectedAt: Schema.NullOr(Schema.String),
+  lastActive: Schema.NullOr(Schema.String),
+});
+
+export const OpenWaGatewayStatus = Schema.Struct({
+  configPath: Schema.String,
+  binding: Schema.NullOr(OpenWaBindingSummary),
+  /** `missingSession`: the gateway answers but has no session with the bound ID. */
+  gateway: Schema.Literals([
+    "unconfigured",
+    "invalid",
+    "unreachable",
+    "forbidden",
+    "missingSession",
+    "ok",
+  ]),
+  session: Schema.NullOr(OpenWaSessionState),
+});
+export type OpenWaGatewayStatus = typeof OpenWaGatewayStatus.Type;

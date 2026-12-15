@@ -208,6 +208,7 @@ import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as CameraTakes from "./cameraTakes/CameraTakes.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import { OnDemandMcpServers } from "./mcp/OnDemandMcpServers.ts";
+import { OpenWaGateway } from "./whatsapp/OpenWaGateway.ts";
 import { PersonalWhatsApp } from "./whatsapp/PersonalWhatsApp.ts";
 import * as UsageService from "./usage/UsageService.ts";
 import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
@@ -1711,6 +1712,7 @@ const layerUnusedRuntimeServices = Layer.mergeAll(
   Layer.mock(ThreadSearch.ThreadSearch)({}),
   Layer.mock(OnDemandMcpServers)({}),
   Layer.mock(PersonalWhatsApp)({}),
+  Layer.mock(OpenWaGateway)({}),
   Layer.mock(UsageService.UsageService)({}),
   Layer.mock(VcsProvisioningService.VcsProvisioningService)({}),
   Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({}),

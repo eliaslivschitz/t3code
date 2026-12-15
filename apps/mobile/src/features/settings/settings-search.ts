@@ -159,6 +159,14 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`ready work`,
     msg({ context: "settings search keyword" })`project database`,
   ],
+  SettingsOpenWa: [
+    "openwa",
+    "whatsapp",
+    msg({ context: "settings search keyword" })`linked devices`,
+    msg({ context: "settings search keyword" })`pairing code`,
+    msg({ context: "settings search keyword" })`qr`,
+    msg({ context: "settings search keyword" })`dashboard`,
+  ],
   SettingsStallWatchdog: [
     msg({ context: "settings search keyword" })`watchdog`,
     msg({ context: "settings search keyword" })`nudge stalled threads`,

@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 import { GitPreparePullRequestThreadInput, GitRunStackedActionInput } from "./git.ts";
 import {
   AuthFilesystemWriteScope,
+  AuthWhatsAppReadScope,
   AuthWhatsAppSendScope,
   AuthAccessWriteScope,
   AuthEnvironmentMaintainScope,
@@ -22,6 +23,9 @@ import { WS_METHODS } from "./rpc.ts";
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.whatsappSend]: AuthWhatsAppSendScope,
+  // Whoever sees a pairing code can link their own phone as this account.
+  [WS_METHODS.whatsappGatewayPairingCode]: AuthProvidersManageScope,
+  [WS_METHODS.whatsappGatewayStart]: AuthProvidersManageScope,
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
   // An MCP sign-in stores a credential for the agent, as an account sign-in does.
   [WS_METHODS.providerMcpSignInStart]: AuthProvidersManageScope,
@@ -170,6 +174,13 @@ export function clientRpcRequiredScopes(
   }
   if (method === WS_METHODS.guestShareCreate) {
     return [AuthAccessWriteScope, AuthOrchestrationReadScope];
+  }
+  // Linking a phone hands over the account, so it takes WhatsApp access as well as provider control.
+  if (
+    method === WS_METHODS.whatsappGatewayPairingCode ||
+    method === WS_METHODS.whatsappGatewayStart
+  ) {
+    return [AuthWhatsAppReadScope, AuthProvidersManageScope];
   }
   // Checking a secret source resolves a caller-named reference and applies it to providers.
   if (method === WS_METHODS.serverCheckSecretSource) {

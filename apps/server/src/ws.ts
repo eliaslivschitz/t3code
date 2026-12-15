@@ -324,6 +324,7 @@ import type { TelemetryOwner } from "./telemetry/Identify.ts";
 import { ContinuityMemoryService } from "./continuityMemory/ContinuityMemoryService.ts";
 import { OnDemandMcpServers } from "./mcp/OnDemandMcpServers.ts";
 import { PersonalWhatsApp } from "./whatsapp/PersonalWhatsApp.ts";
+import { OpenWaGateway } from "./whatsapp/OpenWaGateway.ts";
 import * as UsageService from "./usage/UsageService.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
@@ -2164,6 +2165,7 @@ export const layerWsRpc = (
               Effect.orElseSucceed(() => null),
             );
       const whatsapp = yield* PersonalWhatsApp;
+      const openWaGateway = yield* OpenWaGateway;
       const usage = yield* UsageService.UsageService;
       const usageLimitSources = yield* UsageLimitSources.UsageLimitSources;
       const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
@@ -3866,6 +3868,10 @@ export const layerWsRpc = (
           whatsapp.chats(input, input.offset, undefined, input.search),
         [WS_METHODS.whatsappHistory]: (input) => whatsapp.history(input),
         [WS_METHODS.whatsappSend]: (input) => whatsapp.send(input),
+        [WS_METHODS.whatsappGatewayStatus]: () => openWaGateway.status(),
+        [WS_METHODS.whatsappGatewayPairingQr]: (input) => openWaGateway.pairingQr(input),
+        [WS_METHODS.whatsappGatewayPairingCode]: (input) => openWaGateway.pairingCode(input),
+        [WS_METHODS.whatsappGatewayStart]: (input) => openWaGateway.start(input),
         [WS_METHODS.serverGetUsageSummary]: (input) => usage.readSummary(input),
         [WS_METHODS.serverGetProjectDashboard]: (input) =>
           usage

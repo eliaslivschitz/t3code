@@ -22,6 +22,10 @@ Use a key that can read the session, chats and messages. Sending also needs perm
 
 Grant paired T3 clients **Read WhatsApp** and, for clients used to send messages, **Send WhatsApp messages**. Agent access is a separate setting. List permitted thread IDs under `agentThreadIds`, or set `allowAgentReadAndDraft` to `true` to authorize agent threads throughout this environment, including threads started by schedules. Remove the grant to revoke agent access. The server rereads the binding on each operation.
 
+## Check and relink the connection
+
+Open **Settings → Apps → OpenWA** to see whether WhatsApp is linked, which account and gateway the environment uses, and what agents may read. When WhatsApp unlinks the session, the page shows a QR code to scan from **Linked devices** on your phone. On the same phone, choose **Get pairing code** and enter the code under **Link with phone number instead**. A stopped session has **Start session**. Linking and starting need **Read WhatsApp** and **Manage providers**. **Open dashboard** opens OpenWA's own console inside T3, where you sign in with an OpenWA key. On desktop and web it needs **Control previews** and **Operate tasks**; on mobile, a gateway on the host's localhost needs the host's preview tunnel and **Use terminals**.
+
 ## Keep the gateway running
 
 When OpenWA runs on the T3 host, add `startCommand` to `openwa.json` so the server brings it up. While the gateway does not answer, the server runs the command, at most once every five minutes. For OpenWA in Docker Desktop with a restart policy on the container:

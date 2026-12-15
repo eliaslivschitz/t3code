@@ -10,6 +10,8 @@ import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
 } from "@t3tools/shared/composerContextClipboard";
 import { whatsAppContextFragment } from "@t3tools/shared/composerContextReferences";
+import { Link } from "@tanstack/react-router";
+import { SettingsIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { T, useGT } from "gt-react";
 import upstreamHtml from "../../../../../packages/shared/assets/openwa-personal.html?raw";
@@ -33,11 +35,24 @@ export function WhatsAppPage({ visible = true }: { visible?: boolean }) {
       ? serverEnvironment.whatsappAccount({ environmentId, input: {} })
       : null,
   );
+  // The inbox reads this environment's gateway, so its settings must open on the same one.
+  const settingsSearch = environmentId
+    ? { machine: environmentId, project: undefined, checkout: undefined }
+    : {};
   return (
     <main className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
       <WorkspacePageHeader electron={isElectron} className="border-b border-border">
         <WhatsAppIcon className="size-4" />
         <h1 className="text-sm font-semibold">WhatsApp</h1>
+        <Button
+          size="xs"
+          variant="ghost"
+          className="ms-auto"
+          render={<Link to="/settings/openwa" search={settingsSearch} />}
+        >
+          <SettingsIcon className="size-3.5" />
+          <T>Connection</T>
+        </Button>
       </WorkspacePageHeader>
       {environmentId && allowed && account.isSuccess && account.data ? (
         <Inbox
@@ -55,6 +70,12 @@ export function WhatsAppPage({ visible = true }: { visible?: boolean }) {
               <T>WhatsApp is unavailable.</T>{" "}
               <Button onClick={account.refresh}>
                 <T>Retry</T>
+              </Button>{" "}
+              <Button
+                variant="outline"
+                render={<Link to="/settings/openwa" search={settingsSearch} />}
+              >
+                <T>Check connection</T>
               </Button>
             </>
           ) : (

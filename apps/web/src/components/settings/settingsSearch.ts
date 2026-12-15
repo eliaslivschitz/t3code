@@ -34,6 +34,7 @@ export type SettingsPath =
   | "/settings/memory"
   | "/settings/beads"
   | "/settings/stall-watchdog"
+  | "/settings/openwa"
   | "/settings/mcp"
   | "/settings/tools"
   | "/settings/skills"
@@ -123,6 +124,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/memory": msg("Memory"),
   "/settings/beads": msg("Beads"),
   "/settings/stall-watchdog": msg("Stall watchdog"),
+  "/settings/openwa": "OpenWA",
   "/settings/mcp": msg("MCP servers"),
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
@@ -193,6 +195,10 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   {
     heading: msg("Code"),
     paths: ["/settings/projects", "/settings/source-control", "/settings/worktrees"],
+  },
+  {
+    heading: msg("Apps"),
+    paths: ["/settings/openwa"],
   },
   {
     heading: msg("Connections"),
@@ -1888,6 +1894,34 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("continuity memory extraction model dedicated text generation")],
   },
   {
+    id: "openwa-connection",
+    title: msg("WhatsApp connection"),
+    to: "/settings/openwa",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: [
+      msg(
+        "openwa whatsapp connection status disconnected linked qr scan pairing code start session reconnect relink",
+      ),
+    ],
+  },
+  {
+    id: "openwa-binding",
+    title: msg("OpenWA configuration"),
+    to: "/settings/openwa",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: [msg("openwa whatsapp api key gateway agent access permissions openwa.json")],
+  },
+  {
+    id: "openwa-dashboard",
+    title: msg("OpenWA dashboard"),
+    to: "/settings/openwa",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: [msg("openwa dashboard console sessions api keys webhooks logs")],
+  },
+  {
     id: "beads-server",
     title: msg("Beads"),
     to: "/settings/beads",
@@ -2016,6 +2050,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/memory": "environment",
   "/settings/beads": "environment",
   "/settings/stall-watchdog": "environment",
+  "/settings/openwa": "environment",
   "/settings/mcp": null,
   "/settings/threads": null,
   "/settings/browser": null,

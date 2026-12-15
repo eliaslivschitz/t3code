@@ -57,10 +57,12 @@ export function WhatsAppInbox({
   environmentId,
   account,
   onRetry,
+  onCheckConnection,
 }: {
   environmentId: EnvironmentId;
   account: WhatsAppAccount;
   onRetry: () => void;
+  onCheckConnection: () => void;
 }) {
   const gt = useGT();
   const { top, bottom } = useSafeAreaInsets();
@@ -241,6 +243,7 @@ export function WhatsAppInbox({
           <T>WhatsApp is unavailable.</T>
         </AppText>
         <Button label={gt`Retry`} onPress={onRetry} />
+        <Button tone="text" label={gt`Check connection`} onPress={onCheckConnection} />
       </View>
     );
   if (!source)

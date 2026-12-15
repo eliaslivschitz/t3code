@@ -2867,6 +2867,35 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:whatsapp:send",
       tag: WS_METHODS.whatsappSend,
     }),
+    whatsappGatewayStatus: createEnvironmentRpcQueryAtomFamily(runtime, {
+      idleTtlMs: 0,
+      refreshIntervalMs: 10_000,
+      label: "environment-data:whatsapp:gateway-status",
+      tag: WS_METHODS.whatsappGatewayStatus,
+    }),
+    // WhatsApp replaces the pairing QR about every 20 seconds.
+    whatsappGatewayPairingQr: createEnvironmentRpcQueryAtomFamily(runtime, {
+      idleTtlMs: 0,
+      refreshIntervalMs: 5_000,
+      label: "environment-data:whatsapp:gateway-pairing-qr",
+      tag: WS_METHODS.whatsappGatewayPairingQr,
+    }),
+    whatsappGatewayPairingCode: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:whatsapp:gateway-pairing-code",
+      tag: WS_METHODS.whatsappGatewayPairingCode,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId }) => environmentId,
+      },
+    }),
+    whatsappGatewayStart: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:whatsapp:gateway-start",
+      tag: WS_METHODS.whatsappGatewayStart,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId }) => environmentId,
+      },
+    }),
     refreshUsageRates: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:refresh-usage-rates",
       tag: WS_METHODS.serverRefreshUsageRates,

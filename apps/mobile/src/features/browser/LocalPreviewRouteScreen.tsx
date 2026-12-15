@@ -14,7 +14,7 @@ import { useEnvironmentPreviewTunnelOff } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { BrowserChrome } from "./BrowserBar";
-import { localPreviewUrlForDevice } from "./browserTabs";
+import { localPreviewUrlForDevice, loopbackUrlForDevice } from "./browserTabs";
 import { TunnelWebView, type TunnelNavigation, type TunnelWebViewRef } from "./TunnelWebView";
 
 type LocalPreviewRouteScreenProps = StaticScreenProps<{
@@ -26,6 +26,7 @@ export function LocalPreviewRouteScreen({ route }: LocalPreviewRouteScreenProps)
   const navigation = useNavigation();
   return (
     <LocalPreviewScreen
+      key={route.params.url}
       environmentId={EnvironmentId.make(route.params.environmentId)}
       url={route.params.url}
       onClose={() => navigation.goBack()}
@@ -61,6 +62,8 @@ export function LocalPreviewScreen(props: {
   const [unsupported, setUnsupported] = useState<string | null>(null);
   // After a failed load the webview reports no URL, so the address stays on the one asked for.
   const current = (!failed && page?.url) || requested;
+  const isLoopback = loopbackUrlForDevice(current) !== null;
+  const tunnelUnavailable = isLoopback && tunnelOff;
 
   const open = (value: string) => {
     const normalized = normalizedOrNull(value);
@@ -79,7 +82,8 @@ export function LocalPreviewScreen(props: {
   };
   const back = () => void webView.current?.goBack();
   const canGoBack = page?.canGoBack ?? false;
-  const pageColor = failed || tunnelOff || unsupported !== null ? null : page?.pageColor || null;
+  const pageColor =
+    failed || tunnelUnavailable || unsupported !== null ? null : page?.pageColor || null;
 
   return (
     // Full screen spans the Duo's rail, so it insets its own sides; the pane is inset already.
@@ -129,7 +133,7 @@ export function LocalPreviewScreen(props: {
                 setFailed(true);
               }}
             />
-            {tunnelOff ? (
+            {tunnelUnavailable ? (
               <View
                 className="absolute inset-0 items-center justify-center"
                 style={{ backgroundColor: themeVariables["--color-sheet-solid"] }}
@@ -172,11 +176,13 @@ export function LocalPreviewScreen(props: {
                           : gt`Can't reach ${{ host: hostOf(current) }}`
                     }
                     detail={
-                      outdated
-                        ? gt`${{ environment: environmentLabel }} runs a version of T3 Code that can't open its localhost pages on this device. Update it there, then try again.`
-                        : disconnected
-                          ? gt`Pages on ${{ environment: environmentLabel }}’s localhost load through its connection. Try again once it reconnects.`
-                          : gt`Nothing is listening on port ${{ port: portOf(current) }} on ${{ environment: environmentLabel }}. Start the server there, then try again.`
+                      isLoopback
+                        ? outdated
+                          ? gt`${{ environment: environmentLabel }} runs a version of T3 Code that can't open its localhost pages on this device. Update it there, then try again.`
+                          : disconnected
+                            ? gt`Pages on ${{ environment: environmentLabel }}’s localhost load through its connection. Try again once it reconnects.`
+                            : gt`Nothing is listening on port ${{ port: portOf(current) }} on ${{ environment: environmentLabel }}. Start the server there, then try again.`
+                        : gt`Check the address and try again.`
                     }
                     actionLabel={gt`Try again`}
                     onAction={retry}

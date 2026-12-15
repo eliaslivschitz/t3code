@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { useNavigation } from "@react-navigation/native";
 import { AuthWhatsAppReadScope } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { T, useGT } from "gt-react-native";
@@ -14,6 +15,7 @@ import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { environmentSession, sessionHasScope } from "../../state/session";
 import { useWorkspaceTabControls } from "../layout/workspace/WorkspaceTabsContext";
+import { openSettings } from "../settings/settings-navigation";
 import { PluginPendingUpdateBanner } from "../updates/PluginPendingUpdateBanner";
 import {
   resolveWhatsAppEnvironment,
@@ -74,6 +76,7 @@ export function WhatsAppScreen() {
       : null,
   );
   const gt = useGT();
+  const navigation = useNavigation();
   const workspace = useWorkspaceTabControls();
   const insets = useSafeAreaInsets();
   const appliedDocumentId = useAppliedWhatsAppDocumentId();
@@ -107,6 +110,11 @@ export function WhatsAppScreen() {
                 <T>WhatsApp is unavailable.</T>
               </AppText>
               <Button label={gt`Retry`} onPress={refreshWhatsAppAccounts} />
+              <Button
+                tone="text"
+                label={gt`Check connection`}
+                onPress={() => openSettings(navigation, "SettingsOpenWa")}
+              />
             </>
           ) : (
             <AppActivityIndicator />
@@ -132,6 +140,7 @@ export function WhatsAppScreen() {
           attempt,
         ])}
         onRetry={() => setAttempt((value) => value + 1)}
+        onCheckConnection={() => openSettings(navigation, "SettingsOpenWa")}
         environmentId={resolution.environmentId}
         account={resolution.account}
       />

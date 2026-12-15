@@ -437,6 +437,10 @@
       "types": "./src/state/usage.ts",
       "default": "./src/state/usage.ts"
     },
+    "./openwa-gateway": {
+      "types": "./src/openWaGateway.ts",
+      "default": "./src/openWaGateway.ts"
+    },
     "./state/openwa-bridge": {
       "types": "./src/state/openwaBridge.ts",
       "default": "./src/state/openwaBridge.ts"
