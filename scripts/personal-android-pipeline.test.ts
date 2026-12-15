@@ -53,12 +53,15 @@ import {
   SUPERSEDE_RELEVANT_COMMIT_THRESHOLD,
   WORKTREE_BUSY_BACKOFF_MS,
   confirmProcessStop,
+  createWatcherHeartbeatWriter,
   killProcessTree,
   MainReleaseWatchController,
   readAttemptOutcome,
   readBuildOutcome,
   readSkippedBuildReason,
+  WATCHER_HEARTBEAT_INTERVAL_MS,
   writeSkippedBuildOutcome,
+  writeWatcherHeartbeat,
   rotateLegacyUtf16Log,
   runWatcherLoop,
   watchRestartOptions,
@@ -4292,3 +4295,69 @@ it("retries renameReplacing on Windows EBUSY/EPERM and cleans temp file on failu
     NodeFS.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it.live("writes watcher-heartbeat.json at most every 30s and swallows write errors", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* fs.makeTempDirectoryScoped();
+    const hbPath = path.join(dir, "watcher-heartbeat.json");
+
+    expect(WATCHER_HEARTBEAT_INTERVAL_MS).toBe(30_000);
+    const writeHb = createWatcherHeartbeatWriter(dir, { pid: 9876 });
+    expect(writeHb(1_000_000, SHA_1)).toBe(true);
+    expect(JSON.parse(NodeFS.readFileSync(hbPath, "utf8"))).toEqual({
+      at: 1_000_000,
+      pid: 9876,
+      sha: SHA_1,
+    });
+    expect(writeHb(1_029_999, SHA_2)).toBe(false);
+    expect(JSON.parse(NodeFS.readFileSync(hbPath, "utf8"))).toEqual({
+      at: 1_000_000,
+      pid: 9876,
+      sha: SHA_1,
+    });
+    expect(writeHb(1_030_000, SHA_2)).toBe(true);
+    expect(JSON.parse(NodeFS.readFileSync(hbPath, "utf8"))).toEqual({
+      at: 1_030_000,
+      pid: 9876,
+      sha: SHA_2,
+    });
+    expect(writeHb(1_000_000, SHA_1)).toBe(true);
+    expect(JSON.parse(NodeFS.readFileSync(hbPath, "utf8"))).toEqual({
+      at: 1_000_000,
+      pid: 9876,
+      sha: SHA_1,
+    });
+    expect(NodeFS.readdirSync(dir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+
+    const blockedDir = path.join(dir, "not-a-directory");
+    NodeFS.writeFileSync(blockedDir, "file");
+    expect(() =>
+      writeWatcherHeartbeat(blockedDir, { at: 1_060_000, pid: 9876, sha: SHA_1 }),
+    ).not.toThrow();
+
+    const loopDir = yield* fs.makeTempDirectoryScoped();
+    let calls = 0;
+    const controller = new MainReleaseWatchController(
+      {
+        resolveMainSha: async () => {
+          calls += 1;
+          return calls <= 2 ? SHA_1 : SHA_2;
+        },
+        startBuild: () => {
+          throw new Error("should not start");
+        },
+      },
+      { debounceMs: 60_000 },
+    );
+    yield* runWatcherLoop({ stateDir: loopDir, controller, pollMs: 1, maxTicks: 2 });
+    const loopHb = JSON.parse(
+      NodeFS.readFileSync(path.join(loopDir, "watcher-heartbeat.json"), "utf8"),
+    ) as { at: number; pid: number; sha: string | null };
+    expect(loopHb.pid).toBe(process.pid);
+    expect(loopHb.sha).toBe(SHA_1);
+    expect(typeof loopHb.at).toBe("number");
+    expect(NodeFS.readdirSync(loopDir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

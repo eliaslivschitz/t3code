@@ -1614,17 +1614,67 @@ function renameReplacing(from: string, to: string): void {
   throw last;
 }
 
+export const WATCHER_HEARTBEAT_INTERVAL_MS = 30_000;
+
+export interface WatcherHeartbeat {
+  readonly at: number;
+  readonly pid: number;
+  readonly sha: string | null;
+}
+
+export function writeWatcherHeartbeat(stateDir: string, heartbeat: WatcherHeartbeat): void {
+  const target = NodePath.join(stateDir, "watcher-heartbeat.json");
+  const temp = `${target}.${heartbeat.pid}.${heartbeat.at}.tmp`;
+  try {
+    NodeFS.mkdirSync(stateDir, { recursive: true });
+    NodeFS.writeFileSync(temp, `${JSON.stringify(heartbeat)}\n`);
+    renameReplacing(temp, target);
+  } catch {
+    try {
+      NodeFS.rmSync(temp, { force: true });
+    } catch {
+      // Heartbeat writes are best-effort and must never take the watcher down.
+    }
+  }
+}
+
+export function createWatcherHeartbeatWriter(
+  stateDir: string,
+  options?: {
+    readonly intervalMs?: number;
+    readonly pid?: number;
+    readonly writeFile?: (stateDir: string, heartbeat: WatcherHeartbeat) => void;
+  },
+): (at: number, sha: string | null) => boolean {
+  const intervalMs = options?.intervalMs ?? WATCHER_HEARTBEAT_INTERVAL_MS;
+  const pid = options?.pid ?? process.pid;
+  const write = options?.writeFile ?? writeWatcherHeartbeat;
+  let lastWrittenAt: number | undefined;
+  return (at, sha) => {
+    if (lastWrittenAt !== undefined && at >= lastWrittenAt && at - lastWrittenAt < intervalMs) {
+      return false;
+    }
+    lastWrittenAt = at;
+    write(stateDir, { at, pid, sha });
+    return true;
+  };
+}
+
 export const runWatcherLoop = Effect.fn("runWatcherLoop")(function* (options: {
   readonly stateDir: string;
   readonly controller: MainReleaseWatchController;
   readonly pollMs: number;
   readonly maxTicks?: number;
+  readonly heartbeatIntervalMs?: number;
 }) {
   const startMs = yield* Clock.currentTimeMillis;
   const initialized = yield* Effect.exit(
     Effect.promise(() => options.controller.initialize(startMs)),
   );
-  if (Exit.isFailure(initialized)) {
+  let lastSeenSha: string | null = null;
+  if (Exit.isSuccess(initialized)) {
+    lastSeenSha = initialized.value;
+  } else {
     yield* Effect.logWarning("watcher initialize failed; the next tick will retry");
   }
   let persisted = "";
@@ -1640,11 +1690,20 @@ export const runWatcherLoop = Effect.fn("runWatcherLoop")(function* (options: {
     yield* Effect.logWarning("watcher state was not saved");
   }
 
+  const writeHeartbeat = createWatcherHeartbeatWriter(
+    options.stateDir,
+    options.heartbeatIntervalMs !== undefined
+      ? { intervalMs: options.heartbeatIntervalMs }
+      : undefined,
+  );
+
   let ticks = 0;
   while (options.maxTicks === undefined || ticks < options.maxTicks) {
     const nowMs = yield* Clock.currentTimeMillis;
     const tickExit = yield* Effect.exit(Effect.promise(() => options.controller.tick(nowMs)));
-    if (Exit.isFailure(tickExit)) {
+    if (Exit.isSuccess(tickExit)) {
+      lastSeenSha = tickExit.value.mainSha;
+    } else {
       yield* Effect.logWarning("watcher tick failed; polling continues");
     }
     yield* Effect.promise(async () => {
@@ -1655,6 +1714,7 @@ export const runWatcherLoop = Effect.fn("runWatcherLoop")(function* (options: {
     if (Exit.isFailure(saved)) {
       yield* Effect.logWarning("watcher state was not saved");
     }
+    writeHeartbeat(yield* Clock.currentTimeMillis, lastSeenSha);
     ticks += 1;
     if (options.maxTicks !== undefined && ticks >= options.maxTicks) break;
     yield* Effect.sleep(Duration.millis(options.pollMs));
