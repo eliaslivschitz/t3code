@@ -2567,10 +2567,7 @@ export default function ChatView(props: ChatViewProps) {
       useRightPanelStore.getState().setMaximized(routeThreadRef, true);
     }
   }, [canMaximizeRightPanel, routeThreadRef]);
-  useOpenOnThreadPage(
-    embedded || routeKind !== "server" ? null : routeThreadRef,
-    serverThreadShell === null ? undefined : serverThreadShell.opensOnPage === true,
-  );
+  useOpenOnThreadPage(embedded || routeKind !== "server" ? null : routeThreadRef, serverThread);
   const {
     closeSurface: closeRightPanelSurface,
     closeSelectedSurfaces: closeSelectedRightPanelSurfaces,

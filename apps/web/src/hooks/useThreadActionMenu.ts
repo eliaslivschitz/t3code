@@ -65,7 +65,6 @@ import {
 } from "@t3tools/client-runtime/state/project-grouping";
 import { buildPhysicalToLogicalProjectKeyMap } from "../sidebarProjectGrouping";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
-import { showThreadOpeningView } from "../components/chat/useOpenOnThreadPage";
 import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
@@ -319,17 +318,14 @@ export function useThreadActionMenu(input: {
           );
           return;
         case "opens-on:chat":
-        case "opens-on:page": {
-          const enabled = action === "opens-on:page";
-          showThreadOpeningView(threadRef, enabled);
+        case "opens-on:page":
           await reportFailure(m(msg("Failed to change what this thread opens on")), () =>
             setThreadOpensOnPage({
               environmentId: threadRef.environmentId,
-              input: { threadId: threadRef.threadId, enabled },
+              input: { threadId: threadRef.threadId, enabled: action === "opens-on:page" },
             }),
           );
           return;
-        }
         case "rename":
           onStartRename?.();
           return;

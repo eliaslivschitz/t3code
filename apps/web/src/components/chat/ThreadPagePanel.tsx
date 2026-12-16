@@ -90,20 +90,29 @@ export function ThreadPagePanel(props: {
     props.terminal === undefined ? null : (
       <ThreadPageTerminalMenu terminal={props.terminal} threadScripts={threadScripts} />
     );
+  const opensOnPageToggle = <ThreadOpensOnPageToggle threadRef={threadRef} />;
   if (page._tag === "Loading") return null;
   if (page._tag === "Missing")
     return (
       <ThreadOverview
         key={scopedThreadKey(threadRef)}
         threadRef={threadRef}
-        terminalMenu={terminalMenu}
+        terminalMenu={
+          <>
+            {opensOnPageToggle}
+            {terminalMenu}
+          </>
+        }
         reload={reload}
       />
     );
   if (page._tag !== "Ready") {
     return (
       <div className="relative size-full">
-        {terminalMenu ? <div className="absolute top-2 right-2">{terminalMenu}</div> : null}
+        <div className="absolute top-2 right-2 flex gap-1">
+          {opensOnPageToggle}
+          {terminalMenu}
+        </div>
         <Empty className="h-full">
           <EmptyHeader>
             <EmptyMedia variant="icon">
@@ -130,7 +139,7 @@ export function ThreadPagePanel(props: {
       {toolbar &&
         createPortal(
           <>
-            <ThreadOpensOnPageToggle threadRef={threadRef} />
+            {opensOnPageToggle}
             <SharedTooltipTrigger
               label={destination}
               side="bottom"
