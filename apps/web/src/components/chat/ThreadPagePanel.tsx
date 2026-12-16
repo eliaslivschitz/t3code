@@ -4,7 +4,7 @@ import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
 import { parseThreadPageScripts } from "@t3tools/shared/threadPage";
 import { T, useGT, useMessages } from "gt-react";
 import { LayoutTemplateIcon, PlayIcon, PlusIcon, RefreshCwIcon, TerminalIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Activity, useEffect, useState } from "react";
 
 import { useThreadShell } from "../../state/entities";
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
@@ -20,6 +20,7 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "../ui/menu";
+import { ThreadOverview } from "./ThreadOverview";
 import { useThreadPage, useThreadPageSeenStore } from "./useThreadPage";
 
 export interface ThreadPageTerminalActions {
@@ -38,7 +39,10 @@ export function ThreadPagePanel(props: {
   const [reloads, setReloads] = useState(0);
   const page = useThreadPage(threadRef, { enabled: true, reloads });
   const markSeen = useThreadPageSeenStore((state) => state.markSeen);
-  const seenRevision = page._tag === "Ready" ? page.revision : null;
+  const threadKey = scopedThreadKey(threadRef);
+  const [overview, setOverview] = useState<{ key: string; open: boolean } | null>(null);
+  const showOverview = overview?.key === threadKey && overview.open;
+  const seenRevision = !showOverview && page._tag === "Ready" ? page.revision : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records the revision on screen in the persisted seen store that drives the header's updated dot
   useEffect(() => {
     if (seenRevision !== null) markSeen(scopedThreadKey(threadRef), seenRevision);
@@ -75,8 +79,16 @@ export function ThreadPagePanel(props: {
       <ThreadPageTerminalMenu terminal={props.terminal} threadScripts={threadScripts} />
     );
   if (page._tag === "Loading") return null;
+  if (page._tag === "Missing")
+    return (
+      <ThreadOverview
+        key={scopedThreadKey(threadRef)}
+        threadRef={threadRef}
+        terminalMenu={terminalMenu}
+        reload={reload}
+      />
+    );
   if (page._tag !== "Ready") {
-    const missing = page._tag === "Missing";
     return (
       <div className="relative size-full">
         {terminalMenu ? <div className="absolute top-2 right-2">{terminalMenu}</div> : null}
@@ -86,17 +98,10 @@ export function ThreadPagePanel(props: {
               <LayoutTemplateIcon />
             </EmptyMedia>
             <EmptyTitle>
-              {missing ? <T>No thread page yet</T> : <T>Thread page unavailable</T>}
+              <T>Thread page unavailable</T>
             </EmptyTitle>
             <EmptyDescription>
-              {missing ? (
-                <T>
-                  Ask the agent to build this thread's page: status, decisions, links, files and
-                  commands in one place it keeps up to date.
-                </T>
-              ) : (
-                <T>The page could not be loaded from this environment.</T>
-              )}
+              <T>The page could not be loaded from this environment.</T>
             </EmptyDescription>
           </EmptyHeader>
           <Button variant="outline" size="sm" onClick={reload}>
@@ -108,21 +113,49 @@ export function ThreadPagePanel(props: {
     );
   }
   return (
-    <div className="relative size-full">
-      {/* The frame keeps the URL it mounted with, so the reader's place survives re-mints
+    <div className="flex size-full flex-col">
+      <div className="flex flex-wrap items-center gap-1 border-b p-2">
+        <Button
+          size="sm"
+          variant={!showOverview ? "secondary" : "ghost"}
+          aria-pressed={!showOverview}
+          onClick={() => setOverview({ key: threadKey, open: false })}
+        >{gt`Thread page`}</Button>
+        <Button
+          size="sm"
+          variant={showOverview ? "secondary" : "ghost"}
+          aria-pressed={showOverview}
+          onClick={() => setOverview({ key: threadKey, open: true })}
+        >{gt`Thread overview`}</Button>
+        <div className="ms-auto flex gap-1">
+          {terminalMenu}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={gt`Reload thread page`}
+            onClick={reload}
+          >
+            <RefreshCwIcon />
+          </Button>
+        </div>
+      </div>
+      <div className="min-h-0 flex-1">
+        {overview?.key === threadKey && (
+          <Activity mode={showOverview ? "visible" : "hidden"}>
+            <ThreadOverview key={threadKey} threadRef={threadRef} />
+          </Activity>
+        )}
+        <div className="size-full" hidden={showOverview}>
+          {/* The frame keeps the URL it mounted with, so the reader's place survives re-mints
           until the file changes or they reload, which picks up the newest URL. */}
-      <HtmlRenderDocument
-        key={`${page.revision}:${reloads}`}
-        src={page.src}
-        title={shell?.title ?? gt`Thread page`}
-        threadRef={threadRef}
-        className="block size-full"
-      />
-      <div className="absolute top-2 right-2 flex gap-1">
-        {terminalMenu}
-        <Button variant="ghost" size="icon-sm" aria-label={gt`Reload thread page`} onClick={reload}>
-          <RefreshCwIcon />
-        </Button>
+          <HtmlRenderDocument
+            key={`${page.revision}:${reloads}`}
+            src={page.src}
+            title={shell?.title ?? gt`Thread page`}
+            threadRef={threadRef}
+            className="block size-full"
+          />
+        </div>
       </div>
     </div>
   );

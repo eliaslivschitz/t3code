@@ -118,6 +118,7 @@ function BeadsTaskItem(props: {
  * each opening its prompt. The Git menu stays beside it.
  */
 function BeadsThreadControl(props: {
+  readonly overview?: boolean;
   readonly status: BeadsProjectStatus;
   readonly onOpen: () => void;
   readonly threadRef: ScopedThreadRef;
@@ -160,32 +161,61 @@ function BeadsThreadControl(props: {
         if (open) props.onOpen();
       }}
     >
-      <MenuTrigger
-        render={
-          <ThreadDetailsControl
-            data-toolbar-control=""
-            variant="ghost"
-            size="xs"
-            part="primary"
-            panel
-          />
-        }
-      >
-        {unhealthy ? (
-          <TriangleAlertIcon className={cn(THREAD_DETAILS_PANEL_ICON_CLASS, "text-warning")} />
-        ) : (
-          <CircleDotIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
-        )}
-        <span className={cn("ml-0.5 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
-          <T>Beads</T>
-        </span>
-        {summary ? " " : null}
-        {summary ? (
-          <span className="ms-auto ps-2 font-mono text-xs text-muted-foreground tabular-nums">
-            {summary}
+      {props.overview ? (
+        <MenuTrigger className="w-full">
+          <span className="flex w-full flex-col gap-2 rounded-xl border border-border/60 p-3 text-start hover:bg-muted/50">
+            <span className="flex w-full items-center gap-2 font-medium">
+              <CircleDotIcon className="size-4 text-primary" />
+              <T>Beads</T>
+              <span className="ms-auto text-xs text-muted-foreground">
+                {summary ?? status.thread.length}
+              </span>
+            </span>
+            {[...openTasks, ...doneTasks].slice(0, 3).map((issue) => (
+              <span key={issue.id} className="flex w-full items-start gap-2 text-sm">
+                <span className="text-xs text-muted-foreground">P{issue.priority}</span>
+                <span
+                  dir="auto"
+                  className={
+                    issue.status === "closed"
+                      ? "line-clamp-2 flex-1 text-start text-muted-foreground line-through"
+                      : "line-clamp-2 flex-1 text-start"
+                  }
+                >
+                  {issue.title}
+                </span>
+              </span>
+            ))}
           </span>
-        ) : null}
-      </MenuTrigger>
+        </MenuTrigger>
+      ) : (
+        <MenuTrigger
+          render={
+            <ThreadDetailsControl
+              data-toolbar-control=""
+              variant="ghost"
+              size="xs"
+              part="primary"
+              panel
+            />
+          }
+        >
+          {unhealthy ? (
+            <TriangleAlertIcon className={cn(THREAD_DETAILS_PANEL_ICON_CLASS, "text-warning")} />
+          ) : (
+            <CircleDotIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
+          )}
+          <span className={cn("ml-0.5 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
+            <T>Beads</T>
+          </span>
+          {summary ? " " : null}
+          {summary ? (
+            <span className="ms-auto ps-2 font-mono text-xs text-muted-foreground tabular-nums">
+              {summary}
+            </span>
+          ) : null}
+        </MenuTrigger>
+      )}
       <MenuPopup align="start" className="w-80">
         {status.state === "embedded" ? (
           <MenuItem onClick={openSettings}>
@@ -278,17 +308,27 @@ export function beadsPrimaryFor(
 
 export function useBeadsPrimary(
   environmentId: EnvironmentId,
-  projectId: ProjectId,
+  projectId: ProjectId | null,
   threadId: ThreadId,
+  overview = false,
 ) {
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const enabled =
     useEnvironmentSettings(environmentId, (settings) => settings.beads.enabled) && canRead;
   const query = useEnvironmentQuery(
-    enabled
+    enabled && projectId !== null
       ? serverEnvironment.beadsProjectStatus({ environmentId, input: { projectId, threadId } })
       : null,
   );
+  if (overview)
+    return enabled && query.data?.state === "running" && query.data.thread.length > 0 ? (
+      <BeadsThreadControl
+        overview
+        status={query.data}
+        onOpen={query.refresh}
+        threadRef={{ environmentId, threadId }}
+      />
+    ) : undefined;
   return enabled
     ? beadsPrimaryFor(query.data, query.refresh, { environmentId, threadId })
     : undefined;

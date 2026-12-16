@@ -2,6 +2,7 @@ import { OrchestratorMcpFailure, type ThreadId } from "@t3tools/contracts";
 import { THREAD_PAGE_READ_TOOL_NAME, THREAD_PAGE_TOOL_NAME } from "@t3tools/shared/threadPage";
 import * as Effect from "effect/Effect";
 
+import { threadPageGuide, threadPageTemplates } from "../../../htmlRender/threadPageAuthoring.ts";
 import * as HtmlRender from "../../../htmlRender/HtmlRender.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -170,9 +171,14 @@ const handlers = {
       const threadId = yield* threadPageTarget(input.threadId, THREAD_PAGE_READ_TOOL_NAME);
       const htmlRender = yield* HtmlRender.HtmlRender;
       const html = yield* htmlRender.readThreadPage(threadId).pipe(Effect.mapError(toFailure));
-      return html === undefined
-        ? { message: "This thread has no page source yet. Write the page with html." }
-        : { html };
+      return {
+        ...(html === undefined
+          ? { message: "This thread has no page source yet. Write the page with html." }
+          : { html }),
+        ...(input.template
+          ? { guide: threadPageGuide, template: threadPageTemplates[input.template] }
+          : {}),
+      };
     }),
   ),
 } satisfies McpToolAccess.Handlers<typeof HtmlToolkit.tools>;

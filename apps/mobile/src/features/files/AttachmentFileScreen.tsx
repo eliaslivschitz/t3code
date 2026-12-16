@@ -8,9 +8,11 @@ import {
 } from "@t3tools/client-runtime/state/attachments";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { msg, useGT, useMessages } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
+import { Activity, useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { useContentTopInset } from "../../components/ui/useBarInset";
 import { AppBar, type AppBarMenu } from "../../components/ui/AppBar";
 import { m } from "../../i18n/messages";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -23,6 +25,7 @@ import { useEnvironmentServerConfig } from "../../state/entities";
 import { useRefreshAssetUrl } from "../../state/assets";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { ThreadOverview } from "../threads/ThreadOverview";
 import { threadTerminalMenu } from "../threads/ThreadGitControls";
 import { useThreadTerminalControls } from "../threads/useThreadTerminalControls";
 import { isZipFile, ZipArchiveView } from "./ZipArchiveView";
@@ -80,6 +83,15 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
   };
   const { uri, resource } = document;
   const threadPage = params.threadPage === "1";
+  const pageRef =
+    threadPage && environmentId && params.threadId
+      ? { environmentId, threadId: ThreadId.make(params.threadId) }
+      : null;
+  const pageKey = pageRef && scopedThreadKey(pageRef.environmentId, pageRef.threadId);
+  const [overview, setOverview] = useState<{ key: string; open: boolean } | null>(null);
+  const topInset = useContentTopInset();
+  const showOverview =
+    pageKey !== null && (document.errorMissing || (overview?.key === pageKey && overview.open));
   const [pageScripts, setPageScripts] = useState<{
     readonly uri: string;
     readonly scripts: ReadonlyArray<ProjectScript>;
@@ -297,19 +309,45 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
         onBack={handleBack}
         menus={terminalMenu && threadPage ? [terminalMenu, fileMenu] : [fileMenu]}
       />
-      <AttachmentDocumentBody
-        document={document}
-        name={params.name}
-        environmentId={environmentId}
-        htmlRender={params.htmlRender === "1"}
-        threadPage={threadPage}
-        nativeViewer={nativeViewer}
-        nativeError={nativeError}
-        onOpenNative={() => {
-          setNativeViewer((current) => (current === null ? null : "open"));
-          setNativeOpen(true);
-        }}
-      />
+      {pageKey && !document.errorMissing && (
+        <View className="px-4 pb-2" style={{ paddingTop: topInset + 8 }}>
+          <SegmentedControl
+            role="tab"
+            options={[
+              { value: "page", label: gt`Thread page` },
+              { value: "overview", label: gt`Thread overview` },
+            ]}
+            selected={showOverview ? "overview" : "page"}
+            onSelect={(value) => setOverview({ key: pageKey, open: value === "overview" })}
+          />
+        </View>
+      )}
+      {pageRef && (document.errorMissing || overview?.key === pageKey) && (
+        <Activity mode={showOverview ? "visible" : "hidden"}>
+          <ThreadOverview
+            key={pageKey}
+            threadRef={pageRef}
+            onBack={handleBack}
+            reload={document.retry}
+            hasTabs={!document.errorMissing}
+          />
+        </Activity>
+      )}
+      {!showOverview && (
+        <AttachmentDocumentBody
+          document={document}
+          name={params.name}
+          environmentId={environmentId}
+          htmlRender={params.htmlRender === "1"}
+          threadPage={threadPage}
+          nativeViewer={nativeViewer}
+          nativeError={nativeError}
+          onOpenNative={() => {
+            setNativeViewer((current) => (current === null ? null : "open"));
+            setNativeOpen(true);
+          }}
+        />
+      )}
       {nativeOpen && nativeSource ? (
         <FilePreviewModal
           source={nativeSource}

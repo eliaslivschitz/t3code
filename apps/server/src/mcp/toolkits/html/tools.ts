@@ -130,7 +130,7 @@ const PageEdit = Schema.Struct({
 
 // Like html_render, this changes only a thread's page, so read-only sandboxes and plan mode may use it.
 const ThreadPageTool = Tool.make(THREAD_PAGE_TOOL_NAME, {
-  description: `Write this thread's page: one living HTML page the user opens from the thread header. Keep it current as the work moves: goal, status, decisions, open questions, links, files, commands, previews, charts. Pass exactly one of html or path to replace the whole page, or edits to change parts of it in order; ${THREAD_PAGE_READ_TOOL_NAME} returns the source the edits apply to. Commands the user should be able to run for this thread go in one block the page's terminal menu lists above the project's scripts: <script type="application/json" id="${THREAD_PAGE_SCRIPTS_ELEMENT_ID}">[{"name":"Dev server","command":"vp run dev"}]</script>; each runs in a thread terminal at the thread's workspace when the user taps it. A subagent writing its parent's page passes the parent's threadId, which its brief must give it. The page fills a full panel and scrolls. ${PAGE_RULES} ${HTML_RENDER_THEME_GUIDE}`,
+  description: `Write this thread's page: one living HTML page the user opens from the thread header. Read first with thread_page_read. For a new layout request a template and check it with html_preview at narrow and wide widths. Lead with outcome, evidence and next action. Pass exactly one of html or path to replace the whole page, or edits to change parts of it in order; ${THREAD_PAGE_READ_TOOL_NAME} returns the source the edits apply to. Commands the user should be able to run for this thread go in one block the page's terminal menu lists above the project's scripts: <script type="application/json" id="${THREAD_PAGE_SCRIPTS_ELEMENT_ID}">[{"name":"Dev server","command":"vp run dev"}]</script>; each runs in a thread terminal at the thread's workspace when the user taps it. A subagent writing its parent's page passes the parent's threadId, which its brief must give it. The page fills a full panel and scrolls. ${PAGE_RULES} ${HTML_RENDER_THEME_GUIDE}`,
   parameters: Schema.Struct({
     path: Schema.optional(HtmlPath),
     html: Schema.optional(Html),
@@ -159,11 +159,14 @@ const ThreadPageTool = Tool.make(THREAD_PAGE_TOOL_NAME, {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 const ThreadPageReadTool = Tool.make(THREAD_PAGE_READ_TOOL_NAME, {
-  description: `Read the HTML source of a thread's page, as ${THREAD_PAGE_TOOL_NAME} last wrote it, to edit it.`,
+  description: `Read the HTML source of a thread's page, as ${THREAD_PAGE_TOOL_NAME} last wrote it. Request a template for the authoring guide and a themed starter, even before a page exists.`,
   parameters: Schema.Struct({
     threadId: Schema.optional(PageThreadId),
+    template: Schema.optional(Schema.Literals(["status", "comparison", "review"])),
   }),
   success: Schema.Struct({
+    guide: Schema.optional(Schema.String),
+    template: Schema.optional(Schema.String),
     html: Schema.optional(Schema.String),
     message: Schema.optional(Schema.String),
   }),
