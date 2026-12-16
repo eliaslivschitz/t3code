@@ -119,6 +119,7 @@ export function AttachmentDocumentBody(props: {
         uri={document.uri}
         title={props.name}
         nested={false}
+        environmentId={props.environmentId}
         onLoadError={() => setFailedUri(document.uri)}
       />
     ) : (
