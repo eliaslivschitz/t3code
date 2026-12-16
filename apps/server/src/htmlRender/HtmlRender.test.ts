@@ -18,6 +18,11 @@ import * as NodeURL from "node:url";
 
 import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
+import {
+  threadPageTemplates,
+  threadPageSnippets,
+  threadPageComponentNames,
+} from "./threadPageAuthoring.ts";
 import * as HtmlRender from "./HtmlRender.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
@@ -344,6 +349,38 @@ describe("HtmlRender", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it("returns only requested snippets in order, once per component", () => {
+    const result = threadPageSnippets(["steps", "timeline", "steps"]);
+    expect(result.map((c) => c.name)).toEqual(["steps", "timeline"]);
+    expect(result[0]?.html).toContain("t3-steps");
+    expect(result[1]?.html).toContain("t3-timeline");
+  });
+
+  it.effect("styles page templates while keeping the editable source compact", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const config = yield* ServerConfig.ServerConfig;
+      const htmlRender = yield* HtmlRender.HtmlRender;
+      const threadId = ThreadId.make("styled-thread");
+      for (const html of Object.values(threadPageTemplates)) {
+        const { attachmentId } = yield* htmlRender.publishThreadPage({
+          localImages: false,
+          threadId,
+          html,
+        });
+        expect(yield* htmlRender.readThreadPage(threadId)).toBe(html);
+        const stored = resolveAttachmentPathById({
+          attachmentsDir: config.attachmentsDir,
+          attachmentId,
+        });
+        const rendered = yield* fileSystem.readFileString(stored ?? "");
+        expect(rendered).toContain('<style id="t3-page-v1">');
+        expect(rendered).not.toContain("<!--t3-page:v1-->");
+        expect(rendered).toContain('class="t3-page"');
+      }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("rewrites the thread page in place at the id every client derives", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -574,6 +611,54 @@ describe("HtmlRender", () => {
 
       expect(error).toBeInstanceOf(HtmlRender.HtmlRenderFileError);
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.live("stacks the thread comparison on phones and fits both cards on wider panels", (ctx) =>
+    Effect.gen(function* () {
+      const executable = (yield* HostProcess.Environment)[TEST_BROWSER_ENV];
+      if (!executable) return ctx.skip(`Set ${TEST_BROWSER_ENV} to run this test.`);
+      yield* Effect.gen(function* () {
+        const htmlRender = yield* HtmlRender.HtmlRender;
+        const snippets = threadPageSnippets(threadPageComponentNames)
+          .filter((c) => c.name !== "summary" && c.name !== "comparison")
+          .map((c) => c.html)
+          .join("")
+          .replaceAll("[done]", "2")
+          .replaceAll("[total]", "3");
+        const html = threadPageTemplates.comparison
+          .replace("</main>", snippets + "</main>")
+          .replace('lang="en" dir="auto"', 'lang="he" dir="rtl"')
+          .replace("[Outcome]", "בדיקת תצוגה")
+          .replace("[Constraint]", "x".repeat(120))
+          .replace(
+            "</body>",
+            `<script>addEventListener("load", () => {
+            const [a,b] = document.querySelectorAll("article");
+            const flow=document.querySelector(".t3-flow ol");
+            console.log(getComputedStyle(flow).flexDirection);
+            console.log(document.querySelector("progress").value === 2 ? "measured" : "missing");
+            console.log(a.offsetTop === b.offsetTop ? "columns" : "stacked");
+            console.log(document.documentElement.scrollWidth <= innerWidth ? "fits" : "overflow");
+          })</script></body>`,
+          );
+        for (const [width, appearance, layout] of [
+          [390, "dark", "stacked"],
+          [760, "light", "columns"],
+        ] as const) {
+          const preview = yield* htmlRender.preview({
+            html,
+            localImages: false,
+            width,
+            appearance,
+          });
+          const messages = preview.consoleMessages.map((message) => message.text);
+          expect(messages).toContain(layout);
+          expect(messages).toContain(layout === "columns" ? "row" : "column");
+          expect(messages).toContain("measured");
+          expect(messages).toContain("fits");
+        }
+      }).pipe(Effect.scoped, Effect.provide(layerHtmlRender(executable)));
+    }),
   );
 
   it.live("keeps every local file but the page itself out of the browser", (ctx) =>

@@ -111,6 +111,28 @@ describe("OpenWA gateway", () => {
     }),
   );
 
+  it.effect("opens the dashboard with a single-session handoff in the URL fragment", () =>
+    Effect.gen(function* () {
+      const code = "x".repeat(43);
+      const transport = vi.fn<typeof fetch>(async () => Response.json({ code }));
+      const gateway = makeOpenWaGateway(readText, "openwa.json", transport);
+      const dashboard = yield* gateway.dashboard(account);
+      expect(dashboard.url).toBe(`http://127.0.0.1:2785/api/auth/session/handoff#${code}`);
+      expect(transport.mock.calls[0]?.[1]).toMatchObject({
+        method: "POST",
+        redirect: "error",
+        headers: { "X-API-Key": "client-secret" },
+        body: JSON.stringify({ sessionId: file.sessionId }),
+      });
+      expect(
+        yield* Effect.flip(gateway.dashboard({ ...account, sessionId: "changed" })),
+      ).toMatchObject({
+        reason: "wrongAccount",
+      });
+      expect(transport).toHaveBeenCalledTimes(1);
+    }),
+  );
+
   it.effect("refuses a QR that is not an inline image", () =>
     Effect.gen(function* () {
       const remote = vi.fn<typeof fetch>(async () =>

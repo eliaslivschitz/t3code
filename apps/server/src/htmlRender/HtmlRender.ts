@@ -40,6 +40,7 @@ import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerConfig from "../config.ts";
 import { decodeHtmlAttribute } from "../project/ProjectFaviconResolver.ts";
+import { styleThreadPage } from "./threadPageAuthoring.ts";
 import * as HeadlessChrome from "./headlessChrome.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
@@ -851,7 +852,7 @@ const make = Effect.gen(function* () {
         if (sourceBytes > MAX_THREAD_PAGE_SOURCE_BYTES) {
           return yield* new ThreadPageEditError({ edit: 0, reason: "too-large" });
         }
-        const html = yield* prepare(source, input.localImages);
+        const html = yield* prepare(styleThreadPage(source), input.localImages);
         // Source first: if the page swap then fails, the next write rebuilds it from the source.
         yield* replaceFile(input.threadId, `${filePath}.txt`, source).pipe(
           Effect.andThen(replaceFile(input.threadId, filePath, html)),
@@ -907,7 +908,7 @@ const make = Effect.gen(function* () {
     const appearance = input.appearance ?? viewerTheme?.appearance ?? "dark";
     const source = yield* readSource(input);
     yield* rejectViewportHeight(source);
-    const inlined = yield* inline(source, input.localImages);
+    const inlined = yield* inline(styleThreadPage(source), input.localImages);
     const executable = yield* previewBrowser.executable;
     const baseTheme = htmlRenderTheme(
       appearance === "light" ? T3_CODE_LIGHT_THEME_COLORS : T3_CODE_DARK_THEME_COLORS,

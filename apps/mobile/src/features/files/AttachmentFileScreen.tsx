@@ -8,7 +8,7 @@ import {
 } from "@t3tools/client-runtime/state/attachments";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { msg, useGT, useMessages } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
+import { Activity, useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 
 import { AppBar, type AppBarMenu } from "../../components/ui/AppBar";
@@ -23,8 +23,10 @@ import { useEnvironmentServerConfig } from "../../state/entities";
 import { useRefreshAssetUrl } from "../../state/assets";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { ThreadOverview } from "../threads/ThreadOverview";
 import { threadTerminalMenu } from "../threads/ThreadGitControls";
 import { useThreadTerminalControls } from "../threads/useThreadTerminalControls";
+import { useOpensOnPageMenuItem } from "../threads/useOpenOnThreadPage";
 import { isZipFile, ZipArchiveView } from "./ZipArchiveView";
 import { AttachmentDocumentBody, nativeViewerKind } from "./AttachmentDocumentBody";
 
@@ -80,6 +82,14 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
   };
   const { uri, resource } = document;
   const threadPage = params.threadPage === "1";
+  const pageRef =
+    threadPage && environmentId && params.threadId
+      ? { environmentId, threadId: ThreadId.make(params.threadId) }
+      : null;
+  const pageKey = pageRef && scopedThreadKey(pageRef.environmentId, pageRef.threadId);
+  const [overview, setOverview] = useState<{ key: string; open: boolean } | null>(null);
+  const showOverview =
+    pageKey !== null && (document.errorMissing || (overview?.key === pageKey && overview.open));
   const [pageScripts, setPageScripts] = useState<{
     readonly uri: string;
     readonly scripts: ReadonlyArray<ProjectScript>;
@@ -218,6 +228,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
       : null,
   ].filter((action) => action !== null);
   const selectedAction = activeMode === "source" ? "source" : "preview";
+  const opensOnPageItem = useOpensOnPageMenuItem(pageRef);
   const fileMenu: AppBarMenu = {
     title: gt`File actions`,
     icon: "ellipsis",
@@ -239,6 +250,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
             },
           ]
         : []),
+      ...(opensOnPageItem ? [opensOnPageItem] : []),
       ...menuActions
         .filter(({ inline }) => !inline)
         .map((action) => ({
@@ -251,7 +263,9 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     ],
   };
   const subtitle = threadPage
-    ? gt`Thread page`
+    ? showOverview
+      ? gt`Thread overview`
+      : gt`Thread page`
     : sizeBytes > 0
       ? draftKey
         ? gt`Draft attachment · ${{ size: formatAttachmentSize(sizeBytes, messages, locale) }}`
@@ -295,26 +309,51 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
         title={params.name}
         subtitle={subtitle}
         onBack={handleBack}
+        actions={
+          pageKey && uri && !document.errorMissing
+            ? [
+                {
+                  accessibilityLabel: showOverview ? gt`Thread page` : gt`Thread overview`,
+                  icon: showOverview ? "doc.text" : "square.grid.2x2",
+                  pinned: true,
+                  separateBackground: false,
+                  onPress: () => setOverview({ key: pageKey, open: !showOverview }),
+                },
+              ]
+            : []
+        }
         menus={terminalMenu && threadPage ? [terminalMenu, fileMenu] : [fileMenu]}
       />
-      <AttachmentDocumentBody
-        document={document}
-        name={params.name}
-        environmentId={environmentId}
-        htmlRender={params.htmlRender === "1"}
-        threadPage={threadPage}
-        threadPageOf={
-          threadPage && environmentId && params.threadId
-            ? { environmentId, threadId: ThreadId.make(params.threadId) }
-            : undefined
-        }
-        nativeViewer={nativeViewer}
-        nativeError={nativeError}
-        onOpenNative={() => {
-          setNativeViewer((current) => (current === null ? null : "open"));
-          setNativeOpen(true);
-        }}
-      />
+      {pageRef && (document.errorMissing || overview?.key === pageKey) && (
+        <Activity mode={showOverview ? "visible" : "hidden"}>
+          <ThreadOverview
+            key={pageKey}
+            threadRef={pageRef}
+            onBack={handleBack}
+            reload={document.retry}
+          />
+        </Activity>
+      )}
+      {!showOverview && (
+        <AttachmentDocumentBody
+          document={document}
+          name={params.name}
+          environmentId={environmentId}
+          htmlRender={params.htmlRender === "1"}
+          threadPage={threadPage}
+          threadPageOf={
+            threadPage && environmentId && params.threadId
+              ? { environmentId, threadId: ThreadId.make(params.threadId) }
+              : undefined
+          }
+          nativeViewer={nativeViewer}
+          nativeError={nativeError}
+          onOpenNative={() => {
+            setNativeViewer((current) => (current === null ? null : "open"));
+            setNativeOpen(true);
+          }}
+        />
+      )}
       {nativeOpen && nativeSource ? (
         <FilePreviewModal
           source={nativeSource}

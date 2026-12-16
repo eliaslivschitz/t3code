@@ -28,7 +28,7 @@ import {
 
 type OwnerAction = BeadsOwnerActionInput["action"];
 
-function TaskRow(props: {
+export function BeadsTaskRow(props: {
   readonly issue: BeadsThreadIssue;
   readonly labels: ThreadBeadsLabels;
   readonly onOpenMessage: () => void;
@@ -124,7 +124,7 @@ export function ThreadBeadsPane(props: {
         className="border-border"
         style={index === 0 ? undefined : { borderTopWidth: StyleSheet.hairlineWidth }}
       >
-        <TaskRow
+        <BeadsTaskRow
           issue={issue}
           labels={labels}
           onOpenMessage={() => {

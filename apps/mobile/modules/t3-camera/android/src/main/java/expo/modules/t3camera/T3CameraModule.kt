@@ -160,6 +160,12 @@ class T3CameraModule : Module() {
       }
     }
 
+    AsyncFunction("importTake").Coroutine { sourceUri: String, takeId: String, originalName: String ->
+      withContext(Dispatchers.IO) {
+        jsonToMap(engine().store.importVideo(Uri.parse(sourceUri), takeId, originalName))
+      }
+    }
+
     AsyncFunction("deleteTake") { takeId: String ->
       check(!CameraEngine.isRecording) { "Stop recording first." }
       engine().store.delete(takeId)

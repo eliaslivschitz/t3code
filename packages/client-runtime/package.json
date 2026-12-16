@@ -53,6 +53,10 @@
       "types": "./src/threadMessageJump.ts",
       "default": "./src/threadMessageJump.ts"
     },
+    "./thread-overview": {
+      "types": "./src/threadOverview.ts",
+      "default": "./src/threadOverview.ts"
+    },
     "./thread-row-layout": {
       "types": "./src/threadRowLayout.ts",
       "default": "./src/threadRowLayout.ts"

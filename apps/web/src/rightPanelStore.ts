@@ -184,6 +184,8 @@ export interface ThreadRightPanelState {
   surfaces: RightPanelSurface[];
   dismissedDeviceSurfaceIds?: string[];
   maximized?: true;
+  /** Maximized by opening a page-first thread, so a later chat-first open can restore it. */
+  pageFirst?: true;
   proactiveDiffTurnId?: RunId;
   proactiveSubagentsKey?: string;
   proactivePullRequestsKey?: string;
@@ -314,7 +316,7 @@ interface RightPanelStoreState {
   ) => void;
   show: (ref: ScopedThreadRef) => void;
   close: (ref: ScopedThreadRef) => void;
-  setMaximized: (ref: ScopedThreadRef, maximized: boolean) => void;
+  setMaximized: (ref: ScopedThreadRef, maximized: boolean, pageFirst?: boolean) => void;
   toggleVisibility: (ref: ScopedThreadRef, inPopout?: boolean) => void;
   setThreadPanelOpen: (
     ref: ScopedThreadRef,
@@ -963,6 +965,7 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                       }
                     : {}),
                   ...(validThreadState?.maximized === true ? { maximized: true as const } : {}),
+                  ...(validThreadState?.pageFirst === true ? { pageFirst: true as const } : {}),
                 },
               ];
             }),
@@ -1660,12 +1663,20 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             current.isOpen ? { ...current, isOpen: false } : current,
           ),
         ),
-      setMaximized: (ref, maximized) =>
+      setMaximized: (ref, maximized, pageFirst = false) =>
         set((state) =>
           automaticUpdate(state, scopedThreadKey(ref), (current) => {
-            if ((current.maximized ?? false) === maximized) return current;
-            const { maximized: _maximized, ...rest } = current;
-            return maximized ? { ...rest, maximized: true } : rest;
+            if (
+              (current.maximized ?? false) === maximized &&
+              (current.pageFirst ?? false) === (maximized && pageFirst)
+            ) {
+              return current;
+            }
+            const { maximized: _maximized, pageFirst: _pageFirst, ...rest } = current;
+            if (!maximized) return rest;
+            return pageFirst
+              ? { ...rest, maximized: true, pageFirst: true }
+              : { ...rest, maximized: true };
           }),
         ),
       toggleVisibility: (ref, inPopout) =>

@@ -27,6 +27,7 @@ import { openUrlInPreview } from "../../browser/openFileInPreview";
 import { usePreviewAvailable } from "../../browser/previewRuntime";
 import { useStartBrowserThread } from "../../browser/useStartBrowserThread";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { useLiveRefresh } from "../../hooks/useLiveRefresh";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useScratchProject } from "../../hooks/useScratchProject";
 import { m } from "../../i18n/messages";
@@ -133,6 +134,7 @@ function OpenWaSettingsBody(props: { readonly environmentId: EnvironmentId }) {
   const status = useEnvironmentQuery(
     canRead ? serverEnvironment.whatsappGatewayStatus({ environmentId, input: {} }) : null,
   );
+  useLiveRefresh(status.refresh, { enabled: canRead, intervalMs: null });
   const start = useAtomCommand(serverEnvironment.whatsappGatewayStart, {
     label: "start whatsapp session",
     reportFailure: false,
@@ -263,8 +265,8 @@ function OpenWaSettingsBody(props: { readonly environmentId: EnvironmentId }) {
         </SettingsSection>
       ) : null}
 
-      {data?.binding?.dashboardUrl ? (
-        <DashboardSection environmentId={environmentId} url={data.binding.dashboardUrl} />
+      {data?.binding?.dashboardUrl && account ? (
+        <DashboardSection environmentId={environmentId} account={account} />
       ) : null}
     </div>
   );
@@ -501,8 +503,11 @@ function BindingRows(props: { readonly status: OpenWaGatewayStatus }) {
   );
 }
 
-function DashboardSection(props: { readonly environmentId: EnvironmentId; readonly url: string }) {
-  const { environmentId, url } = props;
+function DashboardSection(props: {
+  readonly environmentId: EnvironmentId;
+  readonly account: WhatsAppAccount;
+}) {
+  const { environmentId, account } = props;
   const gt = useGT();
   const setting = useSearchableSetting();
   const primaryEnvironment = usePrimaryEnvironment();
@@ -510,18 +515,26 @@ function DashboardSection(props: { readonly environmentId: EnvironmentId; readon
   const canPreview = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
   // The page opens in a scratch thread on this environment, which takes running tasks there.
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canOpen = useAtomValue(
+    serverEnvironment.whatsappGatewayDashboard.permissionAtom(environmentId),
+  );
   const hasScratch = useScratchProject().scratchWorkspaceRootFor(environmentId) !== null;
   const startBrowserThread = useStartBrowserThread(primaryEnvironment?.environmentId ?? null);
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
+  const dashboard = useAtomCommand(serverEnvironment.whatsappGatewayDashboard, {
+    reportFailure: false,
+  });
   const [opening, setOpening] = useState(false);
   const failureTitle = gt`Could not open the OpenWA dashboard`;
   const unavailableReason = !hasBrowser
     ? gt`This client has no built-in browser.`
     : !canPreview || !canOperate
       ? gt`Needs the Control previews and Operate tasks permissions on this environment.`
-      : !hasScratch
-        ? gt`This environment has no scratch folder to open pages in.`
-        : null;
+      : !canOpen
+        ? gt`Needs the Read WhatsApp, Send WhatsApp, Manage providers and Use terminals permissions on this environment.`
+        : !hasScratch
+          ? gt`This environment has no scratch folder to open pages in.`
+          : null;
 
   const reportFailure = (description?: string) =>
     toastManager.add({ type: "error", title: failureTitle, description });
@@ -534,7 +547,12 @@ function DashboardSection(props: { readonly environmentId: EnvironmentId; readon
       true,
     );
     if (threadRef === null) return;
-    const result = await openUrlInPreview({ threadRef, url, openPreview });
+    const session = await dashboard({ environmentId, input: account });
+    if (session._tag === "Failure") {
+      if (!isAtomCommandInterrupted(session)) reportFailure();
+      return;
+    }
+    const result = await openUrlInPreview({ threadRef, url: session.value.url, openPreview });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result))
       reportFailure(thrownErrorMessage(squashAtomCommandFailure(result), m) ?? undefined);
   };
@@ -552,7 +570,7 @@ function DashboardSection(props: { readonly environmentId: EnvironmentId; readon
     <SettingsSection {...setting("openwa-dashboard")}>
       <SettingsRow
         title={gt`Dashboard`}
-        description={gt`OpenWA's own console for sessions, API keys, webhooks and logs. It opens in T3's browser and asks for an OpenWA key to sign in.`}
+        description={gt`OpenWA's console for the linked session.`}
         control={
           unavailableReason === null ? (
             button

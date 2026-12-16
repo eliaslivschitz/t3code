@@ -2909,6 +2909,11 @@ export function createServerEnvironmentAtoms<R, E>(
         key: ({ environmentId }) => environmentId,
       },
     }),
+    whatsappGatewayDashboard: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:whatsapp:gateway-dashboard",
+      tag: WS_METHODS.whatsappGatewayDashboard,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
     refreshUsageRates: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:refresh-usage-rates",
       tag: WS_METHODS.serverRefreshUsageRates,

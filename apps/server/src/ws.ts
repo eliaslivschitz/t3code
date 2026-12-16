@@ -3874,6 +3874,7 @@ export const layerWsRpc = (
         [WS_METHODS.whatsappGatewayPairingQr]: (input) => openWaGateway.pairingQr(input),
         [WS_METHODS.whatsappGatewayPairingCode]: (input) => openWaGateway.pairingCode(input),
         [WS_METHODS.whatsappGatewayStart]: (input) => openWaGateway.start(input),
+        [WS_METHODS.whatsappGatewayDashboard]: (input) => openWaGateway.dashboard(input),
         [WS_METHODS.serverGetUsageSummary]: (input) => usage.readSummary(input),
         [WS_METHODS.serverGetProjectDashboard]: (input) =>
           usage

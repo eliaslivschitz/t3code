@@ -6,6 +6,11 @@ import {
 } from "@t3tools/shared/threadPage";
 import * as Effect from "effect/Effect";
 
+import {
+  threadPageGuide,
+  threadPageTemplates,
+  threadPageSnippets,
+} from "../../../htmlRender/threadPageAuthoring.ts";
 import * as HtmlRender from "../../../htmlRender/HtmlRender.ts";
 import * as ThreadPageInteractions from "../../../htmlRender/ThreadPageInteractions.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -175,8 +180,16 @@ const handlers = {
       const threadId = yield* threadPageTarget(input.threadId, THREAD_PAGE_READ_TOOL_NAME);
       const htmlRender = yield* HtmlRender.HtmlRender;
       const html = yield* htmlRender.readThreadPage(threadId).pipe(Effect.mapError(toFailure));
+      const authoring = {
+        ...(input.template || input.components ? { guide: threadPageGuide } : {}),
+        ...(input.template ? { template: threadPageTemplates[input.template] } : {}),
+        ...(input.components ? { components: threadPageSnippets(input.components) } : {}),
+      };
       if (html === undefined) {
-        return { message: "This thread has no page source yet. Write the page with html." };
+        return {
+          message: "This thread has no page source yet. Write the page with html.",
+          ...authoring,
+        };
       }
       const reactions = yield* (yield* ThreadPageInteractions.ThreadPageInteractions)
         .state(threadId)
@@ -184,8 +197,8 @@ const handlers = {
       return reactions.items.length === 0 &&
         reactions.patches.length === 0 &&
         reactions.remembered === undefined
-        ? { html }
-        : { html, reactions };
+        ? { html, ...authoring }
+        : { html, reactions, ...authoring };
     }),
   ),
   thread_page_ack: McpToolAccess.actsAsCaller((input) =>

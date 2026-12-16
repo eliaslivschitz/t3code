@@ -26,8 +26,14 @@ const MAX_QR_LENGTH = 256 * 1024;
 const decodePairingCode = Schema.decodeUnknownEffect(
   Schema.Struct({ pairingCode: Schema.NonEmptyString }),
 );
+const decodeHandoff = Schema.decodeUnknownEffect(
+  Schema.Struct({ code: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}$/)) }),
+);
 const encodePairingBody = Schema.encodeEffect(
   Schema.fromJsonString(Schema.Struct({ phoneNumber: Schema.String })),
+);
+const encodeHandoffBody = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.Struct({ sessionId: Schema.String })),
 );
 
 class GatewayHttpError extends Schema.TaggedError<GatewayHttpError>()("GatewayHttpError", {
@@ -72,10 +78,10 @@ export function makeOpenWaGateway(
         )
       : (file.apiKey ?? "");
     if (endpoint === null || apiKey === "") return null;
-    const request = (path: string, init?: RequestInit, timeoutMs = READ_TIMEOUT_MS) =>
+    const requestAt = (url: string, init?: RequestInit, timeoutMs = READ_TIMEOUT_MS) =>
       Effect.tryPromise({
         try: async (signal) => {
-          const response = await transport(endpoint + path, {
+          const response = await transport(url, {
             ...init,
             headers: { ...init?.headers, "X-API-Key": apiKey },
             signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
@@ -90,7 +96,9 @@ export function makeOpenWaGateway(
         },
         catch: (error) => (isGatewayHttpError(error) ? error : new GatewayHttpError({ status: 0 })),
       });
-    return { request };
+    const request = (path: string, init?: RequestInit, timeoutMs?: number) =>
+      requestAt(endpoint + path, init, timeoutMs);
+    return { request, requestAt };
   });
 
   const toWhatsAppError = (error: GatewayHttpError | Schema.SchemaError) =>
@@ -226,7 +234,24 @@ export function makeOpenWaGateway(
     return yield* toWhatsAppError(error);
   });
 
-  return { status, pairingQr, pairingCode, start };
+  const dashboard = Effect.fn("OpenWaGateway.dashboard")(function* (expected: WhatsAppAccount) {
+    const gateway = yield* client(expected);
+    const url = new URL(gateway.file.apiUrl.replace(/\/$/, "") + "/auth/session/handoff");
+    const body = yield* encodeHandoffBody({ sessionId: gateway.file.sessionId }).pipe(
+      Effect.mapError(() => fail("unavailable")),
+    );
+    const { code } = yield* gateway
+      .requestAt(url.href, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+      })
+      .pipe(Effect.flatMap(decodeHandoff), Effect.mapError(toWhatsAppError));
+    url.hash = code;
+    return { url: url.href };
+  });
+
+  return { status, pairingQr, pairingCode, start, dashboard };
 }
 
 export class OpenWaGateway extends Context.Service<

@@ -26,6 +26,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Whoever sees a pairing code can link their own phone as this account.
   [WS_METHODS.whatsappGatewayPairingCode]: AuthProvidersManageScope,
   [WS_METHODS.whatsappGatewayStart]: AuthProvidersManageScope,
+  [WS_METHODS.whatsappGatewayDashboard]: AuthTerminalOperateScope,
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
   // An MCP sign-in stores a credential for the agent, as an account sign-in does.
   [WS_METHODS.providerMcpSignInStart]: AuthProvidersManageScope,
@@ -176,6 +177,14 @@ export function clientRpcRequiredScopes(
   }
   if (method === WS_METHODS.guestShareCreate) {
     return [AuthAccessWriteScope, AuthOrchestrationReadScope];
+  }
+  if (method === WS_METHODS.whatsappGatewayDashboard) {
+    return [
+      AuthWhatsAppReadScope,
+      AuthWhatsAppSendScope,
+      AuthProvidersManageScope,
+      AuthTerminalOperateScope,
+    ];
   }
   // Linking a phone hands over the account, so it takes WhatsApp access as well as provider control.
   if (

@@ -1,4 +1,5 @@
 import { msg, T, useGT, useMessages } from "gt-react";
+import { ThreadPageToolbar } from "./chat/threadPageToolbar";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import {
   preloadPullRequestDetailPanel,
@@ -1305,6 +1306,7 @@ function RightPanelTab(
 export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const gt = useGT();
   const messages = useMessages();
+  const [pageToolbar, setPageToolbar] = useState<HTMLDivElement | null>(null);
   const focusedSurface = props.surfaces.find((surface) => surface.id === props.activeSurfaceId);
   const ownsDesktopTitleBar = isElectron && props.mode === "inline";
   const browserProfiles = useBrowserDefaults().profiles;
@@ -1978,6 +1980,12 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             </div>
           ) : null}
         </div>
+        {focusedSurface?.kind === "thread-page" && (
+          <div
+            ref={setPageToolbar}
+            className="flex shrink-0 items-center gap-0.5 empty:hidden [-webkit-app-region:no-drag]"
+          />
+        )}
         {props.layoutControls}
         {ownsDesktopTitleBar && !props.layoutControls ? (
           <span aria-hidden className="hidden w-24 shrink-0 wco:block" />
@@ -2016,7 +2024,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             sideChatDisabledReason={props.sideChatDisabledReason ?? null}
           />
         ) : (
-          props.children
+          <ThreadPageToolbar value={pageToolbar}>{props.children}</ThreadPageToolbar>
         )}
       </div>
     </PreviewPanelShell>

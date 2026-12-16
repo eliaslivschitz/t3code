@@ -13,7 +13,6 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
-  AuthTerminalOperateScope,
   AuthWhatsAppReadScope,
   AuthWhatsAppSendScope,
   type EnvironmentId,
@@ -22,7 +21,7 @@ import {
 } from "@t3tools/contracts";
 import * as Clipboard from "expo-clipboard";
 import { useGT } from "gt-react-native";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { Image, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -32,6 +31,7 @@ import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { m } from "../../i18n/messages";
 import { loopbackUrlForDevice } from "../browser/browserTabs";
+import { subscribeAppActive } from "../../lib/appState";
 import { useNowMinuteMs } from "../../lib/clock";
 import { relativeTime } from "../../lib/time";
 import { useEnvironmentPreviewTunnelOff } from "../../state/entities";
@@ -272,6 +272,11 @@ function EnvironmentOpenWaSections(props: {
       ? serverEnvironment.whatsappGatewayStatus({ environmentId, input: {} })
       : null,
   );
+  const { refresh: refreshStatus } = status;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- WhatsApp pairing completes in another app.
+  useEffect(() => {
+    if (canRead && focused) return subscribeAppActive(refreshStatus);
+  }, [canRead, focused, refreshStatus]);
   const start = useAtomCommand(serverEnvironment.whatsappGatewayStart, { reportFailure: false });
   const failureText = useFailureText();
   const [starting, setStarting] = useState(false);
@@ -462,39 +467,64 @@ function EnvironmentOpenWaSections(props: {
         />
       </SettingsSection>
 
-      {binding?.dashboardUrl ? (
-        <DashboardSection environmentId={environmentId} url={binding.dashboardUrl} />
+      {binding?.dashboardUrl && account ? (
+        <DashboardSection
+          environmentId={environmentId}
+          url={binding.dashboardUrl}
+          account={account}
+        />
       ) : null}
     </>
   );
 }
 
-function DashboardSection(props: { readonly environmentId: EnvironmentId; readonly url: string }) {
-  const { environmentId, url } = props;
+function DashboardSection(props: {
+  readonly environmentId: EnvironmentId;
+  readonly url: string;
+  readonly account: WhatsAppAccount;
+}) {
+  const { environmentId, url, account } = props;
   const gt = useGT();
   const navigation = useNavigation();
   // A loopback gateway is reached through the host's preview tunnel, which takes terminal access.
   const loopback = loopbackUrlForDevice(url);
   const tunnelOff = useEnvironmentPreviewTunnelOff(environmentId);
-  const canTunnel = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
-  const unavailable = !loopback
-    ? null
-    : tunnelOff
+  const canOpen = useAtomValue(
+    serverEnvironment.whatsappGatewayDashboard.permissionAtom(environmentId),
+  );
+  const dashboard = useAtomCommand(serverEnvironment.whatsappGatewayDashboard, {
+    reportFailure: false,
+  });
+  const [opening, setOpening] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const unavailable = !canOpen
+    ? gt`Needs the Read WhatsApp, Send WhatsApp, Manage providers and Use terminals permissions on this environment.`
+    : loopback && tunnelOff
       ? gt`This environment does not share its localhost. Turn on the preview tunnel on the host.`
-      : !canTunnel
-        ? gt`Needs the Use terminals permission on this environment.`
-        : null;
+      : null;
+  const openDashboard = async () => {
+    setOpening(true);
+    setError(null);
+    const result = await dashboard({ environmentId, input: account });
+    setOpening(false);
+    if (result._tag === "Success") {
+      navigation.navigate("ThreadLocalPreview", { environmentId, url: result.value.url });
+    } else if (!isAtomCommandInterrupted(result)) {
+      setError(gt`Could not open the OpenWA dashboard`);
+    }
+  };
   return (
     <SettingsSection
       title={gt`OpenWA dashboard`}
-      footer={gt`OpenWA's own console for sessions, API keys, webhooks and logs. It asks for an OpenWA key to sign in.`}
+      footer={gt`OpenWA's console for the linked session.`}
     >
       <ListActionRow
         icon="safari"
         label={gt`Open dashboard`}
-        description={unavailable ?? undefined}
+        description={unavailable ?? error ?? undefined}
         disabled={unavailable !== null}
-        onPress={() => navigation.navigate("ThreadLocalPreview", { environmentId, url })}
+        loading={opening}
+        onPress={() => void openDashboard()}
       />
     </SettingsSection>
   );

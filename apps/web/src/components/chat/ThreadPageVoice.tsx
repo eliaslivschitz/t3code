@@ -230,7 +230,7 @@ export function ThreadPageVoice(props: {
       ) : null}
       <Button
         variant={listening ? "secondary" : "ghost"}
-        size="icon-sm"
+        size="icon-xs"
         aria-pressed={!off}
         aria-label={
           off ? gt`Turn on the thread page microphone` : gt`Mute the thread page microphone`
