@@ -21,12 +21,15 @@ import {
   readHtmlRenderImageRequest,
   readHtmlRenderKeyDown,
   readHtmlRenderLinkRequest,
+  readHtmlRenderThreadLinkRequest,
 } from "@t3tools/shared/htmlRender";
 import {
   isMacPlatform,
   matchesKeybindingShortcut,
   normalizeEventKey,
 } from "@t3tools/shared/keybindings";
+import { parseThreadLinkHref, threadLinkCandidates } from "@t3tools/shared/threadLinks";
+import { useNavigate } from "@tanstack/react-router";
 import {
   lazy,
   type ReactNode,
@@ -48,7 +51,10 @@ import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { shortcutConflictKey } from "~/keybindings";
 import { useOpenIssueLink } from "~/lib/openIssueLink";
 import { useOpenChangeRequestLink } from "~/lib/openPullRequestLink";
+import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
 import { readLocalApi } from "~/localApi";
+import { readThreadShell } from "~/state/entities";
+import { buildThreadRouteParams } from "~/threadRoutes";
 import { cn } from "~/lib/utils";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "~/state/server";
 
@@ -387,6 +393,24 @@ export function HtmlRenderDocument(props: {
   const openChangeRequestLink = useOpenChangeRequestLink(props.threadRef);
   const openIssueLink = useOpenIssueLink(props.threadRef);
   const openLink = useOpenLink(props.threadRef);
+  const navigate = useNavigate();
+  const openThreadLink = useEffectEvent((frame: HTMLIFrameElement, href: string) => {
+    const { threadRef } = props;
+    const link = parseThreadLinkHref(href);
+    if (threadRef === undefined || link === null) return;
+    const candidates = threadLinkCandidates(link, threadRef.environmentId);
+    const ref = candidates.find((ref) => readThreadShell(ref) !== null) ?? candidates[0]!;
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(
+        resolveThreadOpenRoute(
+          ref,
+          readThreadShell(ref),
+          (frame.ownerDocument.defaultView ?? window) !== window,
+        ),
+      ),
+    });
+  });
   const open = useEffectEvent((url: string, modifiers: { metaKey: boolean; ctrlKey: boolean }) => {
     if (modifiers.metaKey || modifiers.ctrlKey) {
       void readLocalApi()
@@ -433,6 +457,12 @@ export function HtmlRenderDocument(props: {
     }
     const view = frame.ownerDocument.defaultView ?? window;
     if (view.navigator.userActivation?.isActive === false) return;
+    const threadLinkRequest = readHtmlRenderThreadLinkRequest(event.data);
+    if (threadLinkRequest !== undefined) {
+      openThreadLink(frame, threadLinkRequest.url);
+      frame.contentWindow?.postMessage(htmlRenderResult(threadLinkRequest.id), "*");
+      return;
+    }
     const linkRequest = readHtmlRenderLinkRequest(event.data);
     if (linkRequest !== undefined) {
       open(linkRequest.url, linkRequest);
