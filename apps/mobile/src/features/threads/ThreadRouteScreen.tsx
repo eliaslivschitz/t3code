@@ -89,6 +89,7 @@ import { GitOverviewSheet } from "./git/GitOverviewSheet";
 import { ThreadAgentsSheet, useThreadHasSubagents } from "./ThreadAgentsSheet";
 import { ThreadBeadsPane } from "../beads/ThreadBeadsPane";
 import { ThreadActionsPane } from "./ThreadActionsPane";
+import { useOpenOnThreadPage } from "./useOpenOnThreadPage";
 import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSelectedThreadGitActions } from "../../state/use-selected-thread-git-actions";
@@ -1046,6 +1047,13 @@ function ThreadRouteContent(
             threadPage: "1",
           })
       : undefined;
+  useOpenOnThreadPage(
+    selectedThread && !props.inspectorPresentation
+      ? scopedThreadKey(selectedThread.environmentId, selectedThread.id)
+      : null,
+    selectedThread ? selectedThread.opensOnPage === true : undefined,
+    handleOpenThreadPage,
+  );
 
   const threadGitControlProps = {
     environmentId: environmentIdRaw ?? "",
