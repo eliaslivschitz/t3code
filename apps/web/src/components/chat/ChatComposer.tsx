@@ -4917,11 +4917,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     className="absolute bottom-0 right-0 flex items-center justify-end gap-1"
                   >
                     <ComposerPrimaryActions
+                      // Stop state belongs to one thread; the composer stays mounted across threads.
+                      key={`${environmentId}:${activeThreadId ?? "new"}`}
                       compact
                       canOperateThread={canOperateThread}
                       pendingAction={pendingPrimaryAction}
                       isRunning={false}
-                      canInterrupt={false}
+                      canInterrupt={canInterrupt}
+                      runId={activeThread?.runtime?.activeRunId ?? null}
                       isSendBusy={isSendBusy}
                       sendDisabledReason={primaryActionSendDisabledReason}
                       isEnvironmentUnavailable={primaryActionEnvironmentUnavailable}

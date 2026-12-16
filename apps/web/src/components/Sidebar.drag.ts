@@ -249,10 +249,11 @@ export function createSidebarSortingStrategy(input: {
         );
       if (!block.includes(item) && !emptied) groups[item.section].push(item);
     }
-    const scale =
-      slimHeight !== undefined ? slimHeight / 36 : (headerScale ?? (cardHeight ?? 82) / 82);
-    cardHeight ??= 82 * scale;
-    slimHeight ??= 36 * scale;
+    // Settled and snoozed rows are cards too, so a measured one scales the 82px card, not the 36px slot.
+    const scale = headerScale ?? (cardHeight ?? slimHeight ?? 82) / 82;
+    cardHeight ??= slimHeight ?? 82 * scale;
+    slimHeight ??= cardHeight;
+    const emptySlotHeight = 36 * scale;
     const group = groups[target.section];
     const order = target.section === "settled" ? input.settledOrder : target.rows;
     const ranks = new Map(order.map((key, index) => [key, index]));
@@ -332,7 +333,7 @@ export function createSidebarSortingStrategy(input: {
       return item.kind === "marker" && item.marker.endsWith("placeholder")
         ? active.kind === "group"
           ? (rect?.height ?? 0)
-          : slimHeight
+          : emptySlotHeight
         : moved
           ? fallback
           : (rect?.height ?? fallback);

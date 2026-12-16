@@ -125,6 +125,7 @@ import {
   promptLinkRepositoryOf,
 } from "./promptLinks/copyPromptLink";
 import { useClientSettings } from "../hooks/useSettings";
+import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { readLocalApi } from "../localApi";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
@@ -1550,6 +1551,8 @@ function OpenCommandPaletteDialog(props: {
     if (defaultOption) startNewProject(defaultOption.environmentId, null);
   };
 
+  // Wide layouts show the project directory in the empty thread pane, as the phone split view does.
+  const narrowViewport = useMediaQuery("max-md");
   const actionItems: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [];
 
   if (projects.length > 0) {
@@ -2052,16 +2055,18 @@ function OpenCommandPaletteDialog(props: {
     },
   });
 
-  actionItems.push({
-    kind: "action",
-    value: "action:projects",
-    searchTerms: ["projects", "directory", "dashboard", "hours", "cost"],
-    title: gt`Projects`,
-    icon: <FolderIcon className={ITEM_ICON_CLASS} />,
-    run: async () => {
-      await navigate({ to: "/projects" });
-    },
-  });
+  if (narrowViewport) {
+    actionItems.push({
+      kind: "action",
+      value: "action:projects",
+      searchTerms: ["projects", "directory", "dashboard", "hours", "cost"],
+      title: gt`Projects`,
+      icon: <FolderIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/projects" });
+      },
+    });
+  }
 
   if (workflowsReachable) {
     actionItems.push({

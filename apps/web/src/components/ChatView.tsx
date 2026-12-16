@@ -396,6 +396,7 @@ import {
   WorkspaceTitlebarControls,
 } from "./chat/PanelLayoutControls";
 import type { ExpandedImagePreview } from "./chat/ExpandedImagePreview";
+import { splitBeadsTasks, useSetUpThreadBeads } from "./beads/useThreadBeads";
 import { ThreadDetailsPanel } from "./chat/ThreadDetailsPanel";
 import { NoActiveThreadState } from "./NoActiveThreadState";
 import {
@@ -2934,6 +2935,7 @@ export default function ChatView(props: ChatViewProps) {
     onOpenToolDiffStable,
     openChangesFromThreadPanelStable,
     openFileSurfaceStable,
+    toggleBeadsStable,
     toggleRightPanelMaximizedStable,
     toggleRightPanelStable,
     toggleThreadPageStable,
@@ -4052,6 +4054,12 @@ export default function ChatView(props: ChatViewProps) {
 
   const threadPageOpen = rightPanelOpen && activeRightPanelSurface?.kind === "thread-page";
   const threadPageUpdated = useThreadPageUnseen(activeThreadRef, !threadPageOpen);
+  const threadBeads = useSetUpThreadBeads(
+    environmentId,
+    isServerThread ? (activeProject?.id ?? null) : null,
+    threadId,
+  );
+  const beadsOpen = rightPanelOpen && activeRightPanelSurface?.kind === "beads";
   if (!activeThread) {
     return embedded ? null : <NoActiveThreadState />;
   }
@@ -4124,6 +4132,15 @@ export default function ChatView(props: ChatViewProps) {
     />
   ) : null;
   const panelToggleControlProps = {
+    beads:
+      threadBeads === null
+        ? null
+        : {
+            open: beadsOpen,
+            openCount: splitBeadsTasks(threadBeads.status).openTasks.length,
+            unhealthy: threadBeads.status.state !== "running",
+            onToggle: toggleBeadsStable,
+          },
     threadPageAvailable: activeThreadRef !== null,
     threadPageOpen,
     threadPageUpdated,

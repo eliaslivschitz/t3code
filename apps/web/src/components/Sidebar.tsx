@@ -3729,18 +3729,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       const threadKey = scopedThreadKey(
                         scopeThreadRef(thread.environmentId, thread.id),
                       );
-                      const isCard =
-                        section === "active" || section === "pinned" || section === "working";
                       const outline = outlines.get(threadKey);
+                      // Settled and snoozed threads are cards too, as on mobile.
                       const rowVariant = outline
                         ? "outline"
                         : folderRow
                           ? folderRowsMultiline
                             ? "folder-multiline"
                             : "folder"
-                          : isCard
-                            ? "card"
-                            : "slim";
+                          : "card";
                       return (
                         <MemoSortableThreadRow
                           key={threadKey}
@@ -3753,6 +3750,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           }
                           thread={thread}
                           variant={rowVariant}
+                          hideProjectIcon={projectScopeKeys.length === 1}
                           lastInGroup={
                             outline?.collapsed === true || outline?.members.at(-1) === thread
                           }

@@ -18,6 +18,7 @@ import { page } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { GitActionsControl } from "../GitActionsControl";
 import { beadsPrimaryFor } from "./BeadsThreadControl";
+import { ThreadBeadsPanel } from "./ThreadBeadsPanel";
 
 const status: VcsStatusResult = {
   isRepo: true,
@@ -58,9 +59,22 @@ vi.mock("~/state/use-atom-command", async (importOriginal) => {
   };
 });
 
+vi.mock("~/hooks/useSettings", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/hooks/useSettings")>()),
+  useEnvironmentSettings: () => true,
+}));
+
+let beadsStatus: BeadsProjectStatus | null = null;
+
 vi.mock("~/state/query", () => ({
   useEnvironmentQuery: () => ({
-    data: { ...status, sources: [], versionControlSystems: [], sourceControlProviders: [] },
+    data: beadsStatus ?? {
+      ...status,
+      sources: [],
+      versionControlSystems: [],
+      sourceControlProviders: [],
+    },
+    refresh: () => {},
   }),
 }));
 
@@ -327,4 +341,32 @@ it("closes a task only the owner closes from its own submenu", async () => {
     input: { projectId, issueId: "t3-voice", action: "close" },
   });
   await vi.waitFor(() => expect(onOpen.mock.calls.length).toBeGreaterThan(refreshesBefore));
+});
+
+it("shows the same tasks docked in the right panel, with the owner's close and reopen", async () => {
+  const mine = task({
+    id: "t3-a5",
+    title: "Decide the rollout",
+    status: "open",
+    priority: 1,
+    sourceMessageId: fromLogin,
+    ownerCloses: true,
+  });
+  beadsStatus = { ...running, thread: [...tasks, mine] };
+  await using _screen = await render(
+    <ThreadBeadsPanel threadRef={threadRef} projectId={projectId} />,
+  );
+
+  await expect
+    .element(
+      page.getByRole("button", { name: taskRow("Fix the login redirect", "In progress", 1) }),
+    )
+    .toBeVisible();
+  await page.getByRole("button", { name: /Decide the rollout/ }).click();
+  await page.getByRole("menuitem", { name: "Close task" }).click();
+  expect(ownerAction).toHaveBeenCalledWith({
+    environmentId: threadRef.environmentId,
+    input: { projectId, issueId: "t3-a5", action: "close" },
+  });
+  beadsStatus = running;
 });
