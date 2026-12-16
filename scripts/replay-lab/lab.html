@@ -1,0 +1,3424 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>מעבדת שחזור: Magic Composer ו-Beads על טרדים ישנים</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: var(--background, light-dark(#fafaf9, #151517));
+        --fg: var(--foreground, light-dark(#1b1b1e, #ededf0));
+        --dim: var(--muted-foreground, light-dark(#696d75, #9b9fa8));
+        --line: var(--border, light-dark(#e3e3e0, #2d2e33));
+        --surface: var(--card, light-dark(#ffffff, #1c1d20));
+        --sunken: var(--muted, light-dark(#f1f1ef, #232428));
+        --sans: var(
+          --font-sans,
+          system-ui,
+          -apple-system,
+          "Segoe UI",
+          Roboto,
+          "Noto Sans Hebrew",
+          Arial,
+          sans-serif
+        );
+        --mono: var(
+          --font-mono,
+          ui-monospace,
+          "Cascadia Code",
+          "SF Mono",
+          Menlo,
+          Consolas,
+          monospace
+        );
+        --r: var(--radius, 10px);
+        --s-open: var(--info, #3b82f6);
+        --s-merged: var(--success, #1fa463);
+        --s-gone: light-dark(#8a909c, #7d838f);
+        --s-abandoned: #c2713b;
+        --s-waiting: var(--warning, #d9a514);
+        --virtual: #8b5cf6;
+        --turn: color-mix(in oklab, var(--fg) 46%, var(--surface));
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        -webkit-text-size-adjust: 100%;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--fg);
+        font: 14px/1.5 var(--sans);
+        overflow-wrap: anywhere;
+      }
+      .lab {
+        max-width: 1180px;
+        margin: 0 auto;
+        padding: 20px 16px 72px;
+      }
+      .hosted .lab {
+        padding-inline: 0;
+      }
+      h1 {
+        margin: 0 0 6px;
+        font-size: 23px;
+        font-weight: 650;
+        line-height: 1.25;
+        letter-spacing: -0.01em;
+        text-wrap: balance;
+      }
+      h2 {
+        margin: 0;
+        font-size: 17px;
+        font-weight: 650;
+        line-height: 1.3;
+        overflow-wrap: anywhere;
+      }
+      h3 {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px 8px;
+        margin: 0 0 8px;
+        color: var(--dim);
+        font-size: 12px;
+        font-weight: 600;
+      }
+      p {
+        margin: 0;
+      }
+      button {
+        font: inherit;
+        color: inherit;
+      }
+      .mono {
+        font-family: var(--mono);
+        font-size: 0.92em;
+        overflow-wrap: anywhere;
+      }
+      .dim {
+        color: var(--dim);
+      }
+      .iso {
+        display: inline-block;
+        max-width: 100%;
+        unicode-bidi: isolate;
+      }
+      .kicker {
+        color: var(--dim);
+        font-size: 12px;
+        font-weight: 600;
+      }
+      .lede {
+        max-width: 74ch;
+        color: var(--dim);
+      }
+
+      .tag {
+        display: inline-block;
+        padding: 0 7px;
+        border: 1px solid var(--line);
+        border-radius: 99px;
+        color: var(--dim);
+        font-size: 11px;
+        font-weight: 500;
+        line-height: 18px;
+        white-space: nowrap;
+      }
+      .tag.virtual {
+        border-color: color-mix(in oklab, var(--virtual) 45%, transparent);
+        background: color-mix(in oklab, var(--virtual) 10%, transparent);
+        color: color-mix(in oklab, var(--virtual) 72%, var(--fg));
+      }
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 0 8px 0 7px;
+        border-radius: 99px;
+        background: color-mix(in oklab, var(--c) 16%, transparent);
+        color: color-mix(in oklab, var(--c) 62%, var(--fg));
+        font-size: 11.5px;
+        font-weight: 600;
+        line-height: 19px;
+        white-space: nowrap;
+      }
+      .pill::before {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--c);
+        content: "";
+      }
+      .s-open {
+        --c: var(--s-open);
+      }
+      .s-merged,
+      .s-done {
+        --c: var(--s-merged);
+      }
+      .s-gone {
+        --c: var(--s-gone);
+      }
+      .s-abandoned {
+        --c: var(--s-abandoned);
+      }
+      .s-waiting {
+        --c: var(--s-waiting);
+      }
+      .s-none {
+        --c: color-mix(in oklab, var(--dim) 55%, transparent);
+      }
+
+      .legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px 14px;
+        align-items: center;
+        margin-top: 12px;
+        font-size: 12.5px;
+      }
+      .legend + .legend {
+        margin-top: 8px;
+        color: var(--dim);
+        font-size: 12px;
+      }
+      .legend > span {
+        display: inline-flex;
+        gap: 6px;
+        align-items: center;
+      }
+      .legend .sep {
+        width: 1px;
+        height: 16px;
+        background: var(--line);
+      }
+
+      .mk {
+        display: inline-block;
+        flex: none;
+      }
+      .mk-turn {
+        width: 14px;
+        height: 8px;
+        border-radius: 3px;
+        background: var(--turn);
+      }
+      .mk-ask {
+        width: 10px;
+        height: 8px;
+        background: var(--s-waiting);
+        clip-path: polygon(0 0, 100% 0, 50% 100%);
+      }
+      .mk-fork {
+        width: 9px;
+        height: 9px;
+        rotate: 45deg;
+        border: 2px solid var(--virtual);
+        border-radius: 2px;
+      }
+      .mk-settle {
+        width: 3px;
+        height: 14px;
+        border-radius: 1px;
+        background: var(--fg);
+      }
+      .mk-commit,
+      .mk-merge {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: var(--fg);
+      }
+      .mk-merge {
+        border: 2px solid var(--fg);
+        background: var(--surface);
+      }
+      .mk-land {
+        width: 9px;
+        height: 9px;
+        rotate: 45deg;
+        border-radius: 2px;
+        background: var(--s-merged);
+      }
+      .mk-unseen {
+        width: 18px;
+        height: 8px;
+        border-radius: 3px;
+        background: repeating-linear-gradient(-45deg, var(--dim) 0 3px, transparent 3px 6px);
+      }
+
+      .stats {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+        gap: 8px;
+        margin: 18px 0 0;
+      }
+      @media (min-width: 1000px) {
+        .stats {
+          grid-template-columns: 1fr 1fr 1.45fr 1fr 1fr;
+        }
+      }
+      .stat {
+        padding: 10px 12px;
+        border: 1px solid var(--line);
+        border-radius: var(--r);
+        background: var(--surface);
+      }
+      .stat b {
+        display: block;
+        font-size: 22px;
+        font-weight: 650;
+        line-height: 1.15;
+        font-variant-numeric: tabular-nums;
+      }
+      .stat span {
+        color: var(--dim);
+        font-size: 12px;
+      }
+      .baseline,
+      .stat small {
+        display: block;
+        margin-top: 4px;
+        color: var(--dim);
+        font-size: 12px;
+      }
+      .feedback {
+        color: color-mix(in oklab, var(--virtual) 65%, var(--fg));
+        font-size: 12.5px;
+        font-weight: 550;
+      }
+      .feedback:empty {
+        display: none;
+      }
+      .t-head .feedback {
+        grid-column: 1 / -1;
+      }
+
+      section.block {
+        margin-top: 28px;
+      }
+      .block > .head {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 12px;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 10px;
+      }
+      .card {
+        border: 1px solid var(--line);
+        border-radius: var(--r);
+        background: var(--surface);
+      }
+
+      .ov {
+        padding: 8px 12px 6px;
+      }
+      .ov-row {
+        display: grid;
+        grid-template-columns: 22px minmax(140px, 250px) minmax(0, 1fr) 338px;
+        gap: 4px 12px;
+        align-items: center;
+        padding: 6px 0;
+      }
+      .ov-row + .ov-row {
+        border-top: 1px solid var(--line);
+      }
+      .ov-row.axis {
+        padding: 0;
+      }
+      .ov-row.axis + .ov-row {
+        border-top: 0;
+      }
+      .ov-row input {
+        width: 15px;
+        height: 15px;
+        margin: 0;
+        accent-color: var(--virtual);
+      }
+      .ov-title {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        min-width: 0;
+        color: inherit;
+        font-weight: 550;
+        text-decoration: none;
+      }
+      .ov-title bdi {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .ov-title:hover bdi {
+        text-decoration: underline;
+      }
+      .idx {
+        display: inline-grid;
+        flex: none;
+        place-items: center;
+        width: 20px;
+        height: 20px;
+        border-radius: 50%;
+        background: var(--sunken);
+        color: var(--dim);
+        font-size: 11px;
+        font-weight: 650;
+        font-variant-numeric: tabular-nums;
+      }
+      .ov-track {
+        position: relative;
+        height: 22px;
+      }
+      .ov-day {
+        position: absolute;
+        inset-block: 0;
+        width: 1px;
+        background: var(--line);
+      }
+      .ov-span {
+        position: absolute;
+        top: 7px;
+        height: 8px;
+        min-width: 5px;
+        border-radius: 4px;
+        background: color-mix(in oklab, var(--c) 50%, transparent);
+      }
+      .ov-span.live {
+        border-start-end-radius: 0;
+        border-end-end-radius: 0;
+        mask-image: linear-gradient(to left, #000 65%, transparent);
+      }
+      .ov-turn {
+        position: absolute;
+        top: 4px;
+        width: 2px;
+        height: 14px;
+        border-radius: 1px;
+        background: var(--c);
+      }
+      .ov-meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        align-items: center;
+        justify-content: flex-end;
+        min-width: 0;
+        color: var(--dim);
+        font-size: 12px;
+        white-space: nowrap;
+      }
+      .ov-axis {
+        position: relative;
+        grid-column: 3;
+        height: 16px;
+        color: var(--dim);
+        font-size: 11px;
+      }
+      .ov-axis span {
+        position: absolute;
+        translate: 50% 0;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+      .runbar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 12px;
+        align-items: center;
+      }
+      .btn {
+        display: inline-flex;
+        gap: 6px;
+        align-items: center;
+        min-height: 32px;
+        padding: 0 12px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: var(--surface);
+        cursor: pointer;
+        font-size: 13px;
+        font-weight: 550;
+        white-space: nowrap;
+      }
+      .btn:hover {
+        background: var(--sunken);
+      }
+      .btn[hidden] {
+        display: none;
+      }
+      .btn:disabled {
+        cursor: default;
+        opacity: 0.5;
+      }
+      .btn.magic {
+        border-color: color-mix(in oklab, var(--virtual) 55%, transparent);
+        background: color-mix(in oklab, var(--virtual) 14%, var(--surface));
+        color: color-mix(in oklab, var(--virtual) 62%, var(--fg));
+      }
+      .btn.magic:hover:not(:disabled) {
+        background: color-mix(in oklab, var(--virtual) 22%, var(--surface));
+      }
+      .btn.small {
+        min-height: 24px;
+        padding: 0 8px;
+        border-radius: 6px;
+        font-size: 11.5px;
+        justify-self: start;
+      }
+      button:focus-visible,
+      a:focus-visible,
+      input:focus-visible,
+      summary:focus-visible {
+        outline: 2px solid var(--virtual);
+        outline-offset: 2px;
+      }
+      .linkish {
+        padding: 0;
+        border: 0;
+        background: none;
+        color: var(--dim);
+        cursor: pointer;
+        font-size: 12px;
+        text-decoration: underline;
+      }
+
+      .thread {
+        margin-top: 22px;
+        padding: 16px;
+        scroll-margin-top: 12px;
+      }
+      .thread.running {
+        border-color: color-mix(in oklab, var(--virtual) 60%, var(--line));
+      }
+      .t-head {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        gap: 4px 10px;
+        align-items: start;
+      }
+      .t-head .idx {
+        width: 26px;
+        height: 26px;
+        font-size: 13px;
+      }
+      .t-meta {
+        margin-top: 2px;
+        color: var(--dim);
+        font-size: 12.5px;
+      }
+      .t-why {
+        margin-top: 6px;
+        max-width: 78ch;
+      }
+      .t-body {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: 14px;
+        margin-top: 14px;
+      }
+      .panel {
+        min-width: 0;
+        padding: 10px 12px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: var(--bg);
+      }
+      .panel.wide {
+        grid-column: 1 / -1;
+      }
+      .prompt-text {
+        display: -webkit-box;
+        overflow: hidden;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 6;
+        line-clamp: 6;
+      }
+      .prompt-text.all {
+        display: block;
+      }
+      .prompt-text + .linkish {
+        margin-top: 4px;
+      }
+
+      .steps {
+        display: grid;
+        gap: 6px;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      .steps li {
+        display: grid;
+        grid-template-columns: 16px minmax(0, 1fr);
+        gap: 8px;
+        align-items: start;
+        transition: opacity 0.2s;
+      }
+      .steps li::before {
+        width: 8px;
+        height: 8px;
+        margin: 7px 4px 0;
+        border-radius: 50%;
+        background: var(--virtual);
+        content: "";
+      }
+      .steps li.wait {
+        opacity: 0.22;
+      }
+      .steps li.wait::before {
+        background: var(--dim);
+      }
+      .steps li.busy::before {
+        box-shadow: 0 0 0 4px color-mix(in oklab, var(--virtual) 25%, transparent);
+      }
+      .steps .row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 2px 8px;
+        align-items: center;
+      }
+      .steps .sub {
+        color: var(--dim);
+        font-size: 12.5px;
+      }
+      .meter {
+        position: relative;
+        display: inline-block;
+        width: 46px;
+        height: 5px;
+        border-radius: 3px;
+        background: var(--line);
+        vertical-align: middle;
+      }
+      .meter i {
+        position: absolute;
+        inset-block: 0;
+        inset-inline-start: 0;
+        border-radius: 3px;
+        background: var(--virtual);
+      }
+      .bar {
+        display: none;
+        height: 3px;
+        margin-top: 5px;
+        overflow: hidden;
+        border-radius: 2px;
+        background: var(--line);
+      }
+      .running .bar {
+        display: block;
+      }
+      .bar i {
+        display: block;
+        width: 0;
+        height: 100%;
+        background: var(--virtual);
+      }
+      .recorded {
+        margin-top: 10px;
+        padding-top: 8px;
+        border-top: 1px dashed var(--line);
+        color: var(--dim);
+        font-size: 12px;
+      }
+      .live-result {
+        margin-top: 10px;
+        padding-top: 8px;
+        border-top: 1px solid color-mix(in oklab, var(--s-merged) 45%, transparent);
+        font-size: 12.5px;
+      }
+      .live-result h4 {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        margin: 0 0 6px;
+        font-size: 13px;
+      }
+      .live-result ul {
+        margin: 6px 0;
+        padding-inline-start: 18px;
+      }
+      .live-result .sub {
+        color: var(--dim);
+      }
+      .tag.live {
+        border-color: color-mix(in oklab, var(--s-merged) 50%, transparent);
+        color: var(--s-merged);
+      }
+      .t-actions {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .livebar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 10px;
+        align-items: center;
+        margin-top: 14px;
+        font-size: 12.5px;
+      }
+      .livebar input {
+        width: min(100%, 260px);
+        min-height: 32px;
+        padding: 0 10px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: var(--surface);
+        color: var(--fg);
+        font: inherit;
+      }
+
+      .tl-controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 12px;
+        align-items: center;
+      }
+      .tl-controls input[type="range"] {
+        flex: 1 1 180px;
+        min-width: 120px;
+        accent-color: var(--fg);
+      }
+      .clock {
+        min-width: 12ch;
+        font-variant-numeric: tabular-nums;
+        font-weight: 600;
+      }
+      .now {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
+        gap: 8px;
+        align-items: baseline;
+        min-height: 21px;
+        margin: 6px 0 8px;
+        font-size: 13px;
+      }
+      .now time,
+      .log time {
+        color: var(--dim);
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+      .now span,
+      .log span {
+        overflow-wrap: anywhere;
+      }
+      .now.virtual span,
+      .log .virtual span {
+        color: color-mix(in oklab, var(--virtual) 62%, var(--fg));
+      }
+      .tl-scroll {
+        overflow-x: auto;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: var(--surface);
+      }
+      .tl-canvas {
+        padding: 6px 14px 12px;
+        overflow: clip;
+      }
+      .tl-inner {
+        position: relative;
+      }
+      .tl-break {
+        position: absolute;
+        inset-block: 0;
+        background: repeating-linear-gradient(
+          -45deg,
+          transparent 0 5px,
+          color-mix(in oklab, var(--dim) 15%, transparent) 5px 6px
+        );
+      }
+      .tl-break span {
+        position: absolute;
+        top: 22px;
+        inset-inline: -14px;
+        color: var(--dim);
+        font-size: 10px;
+        font-weight: 600;
+        line-height: 14px;
+        text-align: center;
+        white-space: nowrap;
+      }
+      .lane {
+        position: relative;
+      }
+      .lane-label {
+        position: sticky;
+        inset-inline-start: 0;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 2px 8px;
+        align-items: center;
+        width: max-content;
+        max-width: var(--room, 100%);
+        margin-top: 8px;
+        padding-inline-end: 6px;
+        border-radius: 4px;
+        background: var(--surface);
+        font-size: 12px;
+        z-index: 4;
+      }
+      .lane-label .name {
+        font-weight: 600;
+      }
+      .track {
+        position: relative;
+        height: 20px;
+        margin-top: 2px;
+      }
+      .track::before {
+        position: absolute;
+        inset-inline: 0;
+        top: 9.5px;
+        height: 1px;
+        background: var(--line);
+        content: "";
+      }
+      .track > * {
+        position: absolute;
+      }
+      .axis .track {
+        height: 38px;
+        margin: 0;
+        cursor: pointer;
+      }
+      .axis .track::before {
+        top: auto;
+        bottom: 0;
+      }
+      .axis .at {
+        top: 2px;
+        padding-inline-start: 4px;
+        border-inline-start: 1px solid var(--line);
+        color: var(--dim);
+        font-size: 10.5px;
+        font-variant-numeric: tabular-nums;
+        line-height: 14px;
+        white-space: nowrap;
+      }
+      .lane.turns .track {
+        height: 26px;
+      }
+      .lane.turns .track::before {
+        top: 17.5px;
+      }
+      .turn {
+        top: 14px;
+        height: 8px;
+        min-width: 3px;
+        border-inline-start: 1px solid var(--surface);
+        border-radius: 3px;
+        background: var(--turn);
+      }
+      .turn.cancelled {
+        background: repeating-linear-gradient(-45deg, var(--turn) 0 2px, transparent 2px 4px);
+      }
+      .track .mk-ask {
+        top: 3px;
+        margin-inline-start: -5px;
+      }
+      .track .mk-fork {
+        top: 2px;
+        margin-inline-start: -4.5px;
+      }
+      .track .mk-settle {
+        top: 4px;
+        height: 20px;
+        margin-inline-start: -1.5px;
+      }
+      .helper {
+        top: 7px;
+        height: 6px;
+        min-width: 3px;
+        border-radius: 3px;
+        background: color-mix(in oklab, var(--dim) 55%, var(--surface));
+      }
+      .band {
+        top: 5px;
+        height: 10px;
+        min-width: 2px;
+        background: color-mix(in oklab, var(--c) 45%, var(--surface));
+      }
+      .band.first {
+        border-start-start-radius: 5px;
+        border-end-start-radius: 5px;
+      }
+      .band.cap {
+        inset-inline: auto 0;
+        width: 14px;
+        border-start-end-radius: 5px;
+        border-end-end-radius: 5px;
+      }
+      .band.unseen {
+        background: repeating-linear-gradient(
+          -45deg,
+          color-mix(in oklab, var(--c) 45%, var(--surface)) 0 3px,
+          transparent 3px 6px
+        );
+      }
+      .track .mk-commit,
+      .track .mk-merge,
+      .track .mk-land {
+        top: 5.5px;
+        margin-inline-start: -4.5px;
+        box-shadow: 0 0 0 2px var(--surface);
+      }
+      .playhead {
+        position: absolute;
+        inset-block: 0;
+        inset-inline-start: 100%;
+        z-index: 3;
+        width: 2px;
+        margin-inline-start: -1px;
+        background: var(--fg);
+        pointer-events: none;
+      }
+      .knob {
+        position: absolute;
+        top: 0;
+        left: 50%;
+        width: 28px;
+        height: 24px;
+        translate: -50% 0;
+        cursor: ew-resize;
+        pointer-events: auto;
+        touch-action: none;
+      }
+      .knob::before {
+        position: absolute;
+        top: 1px;
+        left: 50%;
+        width: 12px;
+        height: 12px;
+        translate: -50% 0;
+        border-radius: 3px 3px 50% 50%;
+        background: var(--fg);
+        content: "";
+      }
+      .log {
+        margin-top: 8px;
+        font-size: 12.5px;
+      }
+      .log summary {
+        width: max-content;
+        color: var(--dim);
+        cursor: pointer;
+        font-size: 12px;
+        font-weight: 600;
+      }
+      .log ol {
+        display: grid;
+        gap: 1px;
+        max-height: 320px;
+        margin: 8px 0 0;
+        padding: 0;
+        overflow-y: auto;
+        list-style: none;
+      }
+      .log button {
+        display: grid;
+        grid-template-columns: 11ch minmax(0, 1fr);
+        gap: 10px;
+        align-items: baseline;
+        width: 100%;
+        padding: 3px 8px;
+        border: 0;
+        border-inline-start: 2px solid transparent;
+        border-radius: 4px;
+        background: none;
+        cursor: pointer;
+        text-align: start;
+      }
+      .log button:hover {
+        background: var(--sunken);
+      }
+      .log button:focus-visible {
+        outline-offset: -2px;
+      }
+      .log .current button {
+        border-inline-start-color: var(--fg);
+        background: var(--sunken);
+      }
+
+      .graph {
+        position: relative;
+        display: grid;
+        grid-template-columns:
+          minmax(0, 0.8fr) minmax(0, 1.2fr)
+          minmax(0, 1.4fr) minmax(0, 0.7fr);
+        gap: 12px 64px;
+        align-items: center;
+        padding-block: 4px;
+      }
+      .graph svg {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        overflow: visible;
+        pointer-events: none;
+      }
+      .graph path {
+        fill: none;
+        stroke: var(--c, var(--dim));
+        stroke-width: 1.5;
+      }
+      .graph polygon {
+        fill: var(--c, var(--dim));
+      }
+      .e-virtual {
+        --c: var(--virtual);
+      }
+      .e-unseen path {
+        stroke-dasharray: 3 4;
+      }
+      .e-copy {
+        --c: var(--s-merged);
+      }
+      .e-copy path {
+        stroke-dasharray: 2 4;
+      }
+      .e-landed {
+        --c: var(--s-merged);
+      }
+      .graph g {
+        transition: opacity 0.2s;
+      }
+      .graph g.future {
+        opacity: 0.12;
+      }
+      .graph .e-copy.future {
+        visibility: hidden;
+      }
+      .col {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        justify-content: center;
+        min-width: 0;
+      }
+      .node {
+        position: relative;
+        z-index: 1;
+        display: grid;
+        gap: 3px;
+        padding: 8px 10px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: var(--surface);
+        font-size: 12.5px;
+        transition: opacity 0.2s;
+      }
+      .node.virtual {
+        border-inline-start: 3px solid var(--virtual);
+      }
+      .node.unseen {
+        border-style: dashed;
+      }
+      .node.future {
+        opacity: 0.3;
+      }
+      .node .row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 8px;
+        align-items: center;
+      }
+      .node .title {
+        display: -webkit-box;
+        overflow: hidden;
+        font-weight: 600;
+        overflow-wrap: anywhere;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 3;
+        line-clamp: 3;
+      }
+      .node .sub {
+        color: var(--dim);
+        font-size: 12px;
+        overflow-wrap: anywhere;
+      }
+      .node .warn {
+        color: color-mix(in oklab, var(--s-waiting) 68%, var(--fg));
+        font-size: 12px;
+      }
+
+      .verdicts {
+        display: grid;
+        gap: 6px;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      .verdicts li {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
+        gap: 4px 10px;
+        align-items: baseline;
+      }
+      .notes {
+        display: grid;
+        gap: 6px;
+        margin: 0;
+        padding-inline-start: 18px;
+      }
+      .notes li::marker {
+        color: var(--dim);
+      }
+      footer {
+        margin-top: 32px;
+        padding-top: 14px;
+        border-top: 1px solid var(--line);
+        color: var(--dim);
+        font-size: 12.5px;
+      }
+      footer ul {
+        display: grid;
+        gap: 4px;
+        margin: 6px 0 8px;
+        padding-inline-start: 18px;
+      }
+
+      @media (max-width: 760px) {
+        .lab {
+          padding: 14px 10px 56px;
+        }
+        h1 {
+          font-size: 20px;
+        }
+        .thread {
+          padding: 12px 10px;
+        }
+        .t-head {
+          grid-template-columns: auto minmax(0, 1fr);
+        }
+        .t-head .t-actions {
+          grid-column: 1 / -1;
+          margin-top: 6px;
+        }
+        .t-actions .btn {
+          justify-content: center;
+        }
+        .t-body {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .ov-row {
+          grid-template-columns: 22px minmax(0, 1fr);
+        }
+        .ov-track,
+        .ov-meta,
+        .ov-axis {
+          grid-column: 1 / -1;
+        }
+        .ov-meta {
+          justify-content: flex-start;
+        }
+        .ov-counts {
+          display: none;
+        }
+        .stat.routes {
+          grid-column: 1 / -1;
+        }
+        .graph {
+          grid-template-columns: minmax(0, 1fr);
+          gap: 14px;
+          padding-inline: 36px;
+        }
+        .log button {
+          grid-template-columns: minmax(0, 1fr);
+          gap: 0;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          transition: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="lab" id="lab"></main>
+    <script type="application/json" id="lab-data">
+      __LAB_DATA__
+    </script>
+    <script>
+      const boot = (data, live) => {
+        "use strict";
+        const root = document.getElementById("lab");
+        const T = (iso) => Date.parse(iso);
+        const END = T(data.generatedAt);
+        const hasDefault = data.repo.defaultBranch !== null;
+        const MAIN = data.repo.defaultBranch ?? "ענף ברירת המחדל";
+        const rtl = getComputedStyle(document.documentElement).direction === "rtl";
+        const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+        // A T3 frame brings its own gutter and theme; a bare browser tab has neither.
+        if (
+          getComputedStyle(document.documentElement).getPropertyValue("--background").trim() !== ""
+        ) {
+          document.documentElement.classList.add("hosted");
+        }
+
+        const dateFmt = new Intl.DateTimeFormat("he-IL", {
+          day: "numeric",
+          month: "numeric",
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+        const dayFmt = new Intl.DateTimeFormat("he-IL", { day: "numeric", month: "numeric" });
+        const hourFmt = new Intl.DateTimeFormat("he-IL", { hour: "2-digit", minute: "2-digit" });
+        const accessibleTime = new Intl.DateTimeFormat("he-IL", {
+          dateStyle: "long",
+          timeStyle: "medium",
+        });
+        const PLAY = "▶ נגן הרצה מוקלטת";
+        const when = (ms) => dateFmt.format(ms).replace(",", " ·");
+        const span = (ms) => {
+          const minutes = Math.round(ms / 60000);
+          if (minutes < 1) return "פחות מדקה";
+          if (minutes < 90) return `${minutes} דק׳`;
+          const hours = minutes / 60;
+          if (hours < 36) return `${Math.round(hours * 10) / 10} שע׳`;
+          return `${Math.round(hours / 24)} ימים`;
+        };
+        const count = (n, one, many) => (n === 1 ? one : `${n} ${many}`);
+        // Keep the English count separate from the adjacent date in an RTL line.
+        const commitCount = (n) => (n === 1 ? "commit אחד" : `\u2066${n} commits\u2069`);
+        /** `dir="auto"` follows the first letter, and a dictated Hebrew prompt often opens with a Latin word. */
+        const dirOf = (text) => {
+          const hebrew = text.match(/[֐-׿]/g)?.length ?? 0;
+          const latin = text.match(/[a-z]/gi)?.length ?? 0;
+          return hebrew * 2 >= latin ? "rtl" : "ltr";
+        };
+
+        const STATE = { open: "פתוח", merged: "מוזג", gone: "נעלם", abandoned: "ננטש" };
+        const BEAD = {
+          "s-none": "עוד לא נפתחה",
+          "s-open": "פתוחה",
+          "s-waiting": "ממתינה",
+          "s-done": "הושלמה",
+        };
+        const beadLabel = (thread, cls) =>
+          thread.compose.outcome === "send" && cls !== "s-none"
+            ? `${BEAD[cls]} רק בהדמיה`
+            : BEAD[cls];
+        const BLOCKER = {
+          "temporary-name": "ענף בשם זמני אינו מקושר ב-Beads",
+          "root-thread": "הטרד רשום על ענף אחר, ולכן הקישור לא נכלל בהדמיה",
+          "default-branch": "ענף ברירת המחדל אינו מקושר ב-Beads",
+        };
+        const BLOCKER_SHORT = {
+          "temporary-name": "שם זמני",
+          "root-thread": "הטרד רשום על ענף אחר",
+          "default-branch": "ענף ברירת המחדל",
+        };
+        const START_SOURCE = {
+          git: "לפי יומן Git",
+          worker: "מועד משוער לפי פתיחת טרד העבודה",
+          commit: "מועד משוער לפי ה-commit הראשון",
+          thread: "מועד משוער לפי פתיחת הטרד",
+        };
+        const landingTime = (branch) =>
+          `${when(T(branch.landedAt))}${branch.landingKnown ? "" : " (אומדן לפי זמן ה-commit)"}`;
+        const matchSummary = (matches, separator = " · ") => {
+          const patches = matches.filter((match) => match.by === "patch").length;
+          const titles = matches.length - patches;
+          return [
+            patches && count(patches, "שינוי אחד שקול בתוכן", "שינויים שקולים בתוכן"),
+            titles && count(titles, "התאמה אחת בכותרת בלבד", "התאמות בכותרת בלבד"),
+          ]
+            .filter(Boolean)
+            .join(separator);
+        };
+        const destinationWarning = (to) =>
+          to.self
+            ? "היעד הוא הטרד עצמו. הוא עוד לא היה קיים בזמן הפנייה."
+            : to.later
+              ? `היעד נוצר רק ב-${when(T(to.createdAt))}, אחרי הפנייה.`
+              : "";
+
+        function h(tag, attrs, ...kids) {
+          const el = document.createElement(tag);
+          for (const [key, value] of Object.entries(attrs ?? {})) {
+            if (value === null || value === undefined || value === false) continue;
+            if (key === "class") el.className = value;
+            else if (key === "text") el.textContent = value;
+            else if (key === "style") el.style.cssText = value;
+            else if (key.startsWith("on")) el.addEventListener(key.slice(2), value);
+            else el.setAttribute(key, value === true ? "" : value);
+          }
+          for (const kid of kids.flat(3)) {
+            if (kid === null || kid === undefined || kid === false || kid === "") continue;
+            el.append(kid);
+          }
+          return el;
+        }
+        const svg = (tag, attrs) => {
+          const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+          for (const [key, value] of Object.entries(attrs ?? {})) el.setAttribute(key, value);
+          return el;
+        };
+        const pill = (cls, text) => h("span", { class: `pill ${cls}`, text });
+        const mono = (text) => h("bdi", { class: "mono", text });
+        const mark = (cls, title) => h("i", { class: `mk mk-${cls}`, title });
+        const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        const name = (text) => ({ name: text });
+        const quote = (text) => ({ quote: text || "ללא כותרת" });
+        // The dot sits inside the box of the fact before it, so a wrapped line never starts with one.
+        const dotted = (items) =>
+          items
+            .filter(Boolean)
+            .flatMap((item, at, facts) =>
+              at === facts.length - 1
+                ? [h("span", { class: "iso" }, item)]
+                : [h("span", { class: "iso" }, item, " ·"), " "],
+            );
+        const names = (list) =>
+          list.flatMap((item, at) => (at === 0 ? [name(item)] : [", ", name(item)]));
+        const render = (parts) =>
+          parts.map((part) =>
+            typeof part === "string"
+              ? part
+              : "name" in part
+                ? mono(part.name)
+                : h("bdi", { text: part.quote }),
+          );
+
+        const stateAt = (changes, t) => {
+          let state = null;
+          for (const change of changes) if (T(change.at) <= t) state = change.state;
+          return state;
+        };
+        const beadAt = (bead, t) => {
+          let now = null;
+          for (const change of bead.changes) if (T(change.at) <= t) now = change;
+          return now;
+        };
+        const beadClass = (state) =>
+          state === null ? "s-none" : state.done ? "s-done" : state.closed ? "s-waiting" : "s-open";
+
+        const QUIET = 15 * 60e3;
+        /** Busy time is drawn to scale; every quiet stretch gets one fixed band, so idle days cost no width. */
+        function makeScale(points, start, end, room) {
+          if (start >= end) {
+            return { width: room, ticks: [end], x: () => 1, time: () => end, breaks: [] };
+          }
+          const ts = [...new Set([start, ...points, end])]
+            .filter((t) => t >= start && t <= end)
+            .sort((a, b) => a - b);
+          const gaps = ts.slice(1).map((t, i) => t - ts[i]);
+          const quiet = gaps.filter((gap) => gap > QUIET).length;
+          const busy = gaps.reduce((sum, gap) => (gap > QUIET ? sum : sum + gap), 0);
+          const band = busy === 0 ? room / Math.max(1, quiet) : 48;
+          const fit = (width) => (busy === 0 ? 0 : (width - quiet * band) / busy);
+          const rate = Math.min(Math.max(2 / 60e3, fit(room)), Math.max(0.5 / 60e3, fit(2800)));
+          const xs = [0];
+          for (const gap of gaps) xs.push(xs.at(-1) + (gap > QUIET ? band : gap * rate));
+          const total = xs.at(-1) || 1;
+          const find = (list, value) => {
+            let low = 0;
+            let high = list.length - 1;
+            while (high - low > 1) {
+              const middle = (low + high) >> 1;
+              if (list[middle] <= value) low = middle;
+              else high = middle;
+            }
+            return low;
+          };
+          const lerp = (from, to, value) => {
+            if (from.length < 2) return to[0] ?? 0;
+            const i = find(from, value);
+            const size = from[i + 1] - from[i];
+            const part = size === 0 ? 0 : (value - from[i]) / size;
+            return to[i] + Math.min(1, Math.max(0, part)) * (to[i + 1] - to[i]);
+          };
+          return {
+            width: Math.max(room, total),
+            ticks: ts,
+            x: (t) => lerp(ts, xs, Math.min(end, Math.max(start, t))) / total,
+            time: (p) => lerp(xs, ts, Math.min(1, Math.max(0, p)) * total),
+            breaks: gaps.flatMap((gap, i) =>
+              gap > QUIET ? [{ from: xs[i] / total, to: xs[i + 1] / total, gap }] : [],
+            ),
+          };
+        }
+        const pct = (value) => `${(Math.max(0, Math.min(1, value)) * 100).toFixed(3)}%`;
+
+        function composeOutcome(compose) {
+          const sure = compose.confidence ?? "לא ידוע";
+          if (compose.outcome === "send") {
+            const why = {
+              low_confidence: `הביטחון ${sure} נמוך מהרף 0.5, אז שום הצעה לא מוצגת וההודעה נשלחת כמו שנכתבה.`,
+              stays_here: "כל המשימות נשארות בטרד שבו נכתבו, אז אין מה להציע.",
+              disabled: "Magic Composer כבוי, אז ההודעה נשלחת כמו שנכתבה.",
+            };
+            return {
+              cls: "s-gone",
+              label: "נשלח כרגיל",
+              detail:
+                why[compose.reason] ??
+                `ההודעה נשלחת כמו שנכתבה${compose.reason === null ? "" : ` (${compose.reason})`}.`,
+            };
+          }
+          if (compose.autoApply) {
+            return {
+              cls: "s-merged",
+              label: "מנתב לבד",
+              detail: `ביטחון ${sure}, מעל רף הניתוב האוטומטי: הניתוב קורה לבד אחרי חלון ביטול קצר.`,
+            };
+          }
+          if (compose.reason === "draft_fill") {
+            return {
+              cls: "s-open",
+              label: "מציע מודל",
+              detail: `ביטחון ${sure}: נשאר טרד חדש, ומוצע רק מודל (${compose.fillModel ?? "לא ידוע"}).`,
+            };
+          }
+          return {
+            cls: "s-open",
+            label: "מציע ומחכה",
+            detail: `ביטחון ${sure}, מתחת לרף הניתוב האוטומטי: מוצגת הצעה ואתה מאשר או דוחה.`,
+          };
+        }
+        function destination(bead) {
+          const { destination: to } = bead;
+          if (to.kind === "thread") return to.self ? "הטרד הזה עצמו" : `טרד קיים: ${to.title}`;
+          if (to.kind === "new") {
+            return to.projectId === data.project.id && data.project.title.trim()
+              ? `טרד חדש ב-${data.project.title}`
+              : "טרד חדש בפרויקט לא ידוע";
+          }
+          if (to.kind === "fork") return "פיצול (fork) מהטרד";
+          return "נשאר בטרד";
+        }
+
+        const liveMode = {
+          token: live?.token ?? null,
+          remaining: live?.remaining ?? 0,
+          budget: live?.budget ?? 0,
+          syncs: [],
+        };
+        const liveSync = () => {
+          for (const sync of liveMode.syncs) sync();
+        };
+        const LIVE_FAIL = {
+          0: "העוזר המקומי לא ענה.",
+          401: "המפתח נדחה.",
+          403: "הבקשה נחסמה: היא לא הגיעה מהדף הזה.",
+          404: "העוזר לא מכיר את הטרד הזה.",
+          422: "לטרד הזה אין פרומפט להריץ.",
+          409: "הרצה חיה לטרד הזה כבר רצה.",
+          429: "תקציב ההרצות החיות נגמר.",
+        };
+        const liveFailure = (status, answer) =>
+          status === 502 && answer.error === "timeout"
+            ? "השרת לא ענה תוך 30 שניות. ייתכן שהקריאה עדיין רצה בשרת, וניסיון חוזר יוציא עוד קריאה מהתקציב."
+            : status === 502
+              ? `השרת לא החזיר תוצאה: ${answer.detail ?? "שגיאה לא ידועה"}`
+              : (LIVE_FAIL[status] ?? `העוזר החזיר שגיאה ${status}.`);
+        async function liveCall(path, body) {
+          let response;
+          try {
+            response = await fetch(path, {
+              method: "POST",
+              cache: "no-store",
+              headers: {
+                "content-type": "application/json",
+                authorization: `Bearer ${liveMode.token}`,
+              },
+              body: JSON.stringify(body ?? {}),
+            });
+          } catch {
+            return { status: 0, answer: {} };
+          }
+          const answer = await response.json().catch(() => ({}));
+          if (typeof answer.remaining === "number") {
+            liveMode.remaining = answer.remaining;
+            liveMode.budget = answer.budget;
+          }
+          liveSync();
+          return { status: response.status, answer };
+        }
+        const liveHeading = (text) =>
+          h("h4", {}, h("span", { class: "tag live", text: "חי" }), text);
+        const ENGINE_FAILED = {
+          timeout_or_error: "מנוע ההחלטות נכשל או לא ענה בזמן",
+          not_configured: "מנוע ההחלטות לא מוגדר בשרת",
+          invalid_answer: "מנוע ההחלטות החזיר תשובה לא תקינה",
+        };
+
+        const views = [];
+        let runToken = 0;
+        const interrupt = () => {
+          runToken += 1;
+        };
+
+        function mountThread(thread, index) {
+          const start = T(thread.createdAt);
+          const playable = start < END;
+          const many = thread.beads.length > 1;
+          const hypothetical = thread.compose.outcome === "send";
+          const taskName = (i) => (hypothetical ? "מועמדת" : "משימה") + (many ? ` ${i + 1}` : "");
+          const outcome = composeOutcome(thread.compose);
+          const branchByName = new Map(thread.branches.map((branch) => [branch.name, branch]));
+          const view = { thread, abandoned: new Set(), t: END, playing: false, runs: 0 };
+          const bits = [];
+          let redraw = true;
+          const live = (read, write) => {
+            let last;
+            bits.push((t) => {
+              const next = read(t);
+              if (next === last) return;
+              last = next;
+              write(next);
+              redraw = true;
+            });
+          };
+
+          const branchState = (branch, t) => {
+            if (t < T(branch.startAt)) return null;
+            if (view.abandoned.has(branch.name) && t >= END) return "abandoned";
+            return stateAt(branch.changes, t);
+          };
+          const beadState = (bead, t) => {
+            const at = beadAt(bead, t);
+            if (at === null) return null;
+            const waitingOn = at.waitingOn.filter(
+              (item) => branchState(branchByName.get(item), t) === "open",
+            );
+            const settled = waitingOn.length === 0;
+            return { closed: at.closed, settled, done: settled && at.closed, waitingOn };
+          };
+          const branchPill = (branch) => {
+            const el = pill("s-none", "");
+            live(
+              (t) => branchState(branch, t) ?? "none",
+              (state) => {
+                el.className = `pill s-${state}`;
+                el.textContent = state === "none" ? "עוד לא קיים" : STATE[state];
+              },
+            );
+            return el;
+          };
+          const beadPill = (bead) => {
+            const el = pill("s-none", "");
+            live(
+              (t) => beadClass(beadState(bead, t)),
+              (cls) => {
+                el.className = `pill ${cls}`;
+                el.textContent = beadLabel(thread, cls);
+              },
+            );
+            return el;
+          };
+
+          function verdict(bead, t) {
+            const state = beadState(bead, t);
+            if (state === null) return "עוד לא נפתחה.";
+            const list = (items) => items.join(", ");
+            const unseen = thread.branches
+              .filter((branch) => branch.blocker !== null && branchState(branch, t) === "open")
+              .map((branch) => branch.name);
+            const blind =
+              unseen.length > 0
+                ? ` מחוץ לקישורים המשוערים נשארה עבודה פתוחה בענפים ${list(unseen)}.`
+                : "";
+            const linked = bead.links.filter(
+              (item) => branchState(branchByName.get(item), t) !== null,
+            );
+            if (state.done) {
+              const closed = hypothetical
+                ? "אילו נפתחה, הייתה נסגרת עם הטרד"
+                : "נסגרה בהדמיה עם הטרד";
+              return linked.length === 0
+                ? `${closed} ללא ענף מקושר.${blind}`
+                : `${closed}. אין עוד ענף מקושר פתוח.${blind}`;
+            }
+            const why = `ממתינה למיזוג של ${list(state.waitingOn)}.`;
+            if (state.closed) return `הטרד נסגר והמשימה עדיין ${why}`;
+            if (state.waitingOn.length > 0) {
+              return why;
+            }
+            return linked.length > 0
+              ? "אין עוד ענף מקושר פתוח. המשימה ממתינה לסגירה."
+              : `${bead.links.length > 0 ? "עדיין " : ""}אין לה ענף מקושר. המשימה ממתינה לסגירה.${blind}`;
+          }
+
+          // ---- what happened, in order ----
+          const events = [];
+          const note = (at, virtual, ...parts) => {
+            if (at === null || at === undefined) return;
+            events.push({
+              at: Math.min(END, Math.max(start, T(at))),
+              virtual,
+              parts: parts.flat(2).filter((part) => part !== ""),
+            });
+          };
+          const beadStep = (before, after) => {
+            if (!before.closed && after.closed) {
+              return after.done
+                ? ["נסגרה עם הטרד והושלמה בהדמיה"]
+                : ["נסגרה עם הטרד, אבל ממתינה ל-", names(after.waitingOn)];
+            }
+            if (!before.done && after.done) return ["הושלמה בהדמיה כי לא נותר ענף מקושר פתוח"];
+            const added = after.waitingOn.filter((item) => !before.waitingOn.includes(item));
+            if (added.length > 0) return ["מקושרת ל-", names(added), " וממתינה למיזוג"];
+            if (after.waitingOn.length === 0)
+              return ["אין עוד ענף מקושר פתוח. נשאר רק לסגור את המשימה"];
+            return ["עדיין ממתינה ל-", names(after.waitingOn)];
+          };
+          note(thread.createdAt, false, "הטרד נפתח והפרומפט נשלח");
+          if (hypothetical) {
+            note(
+              thread.createdAt,
+              true,
+              "ההודעה נשלחת כרגיל בלי הצעת ניתוב. המשימות הבאות הן תרחיש בלבד.",
+            );
+          } else if (thread.beads.length === 0) {
+            note(thread.createdAt, true, "Magic Composer לא החזיר משימות");
+          } else if (many) {
+            note(
+              thread.createdAt,
+              true,
+              `Magic Composer מציע ${thread.beads.length} משימות · ${outcome.label}`,
+            );
+          } else {
+            note(
+              thread.createdAt,
+              true,
+              "Magic Composer · משימה אחת ← ",
+              quote(destination(thread.beads[0])),
+              ` · ${outcome.label}`,
+            );
+          }
+          thread.beads.forEach((bead, i) => {
+            const label = `${taskName(i)} · ${hypothetical ? "אילו נפתחה" : "בהדמיה"}`;
+            note(bead.openedAt, true, label, " ← ", quote(destination(bead)));
+            bead.changes.slice(1).forEach((change, j) => {
+              note(change.at, true, `${label} · `, beadStep(bead.changes[j], change));
+            });
+          });
+          for (const turn of thread.turns.slice(1)) {
+            note(turn.at, false, `תור ${turn.ordinal} מתחיל${turn.cancelled ? " (בוטל)" : ""}`);
+          }
+          for (const ask of thread.asks) note(ask.at, false, ask.label);
+          for (const fork of thread.forks) {
+            note(fork.at, false, "הטרד שוכפל (fork): ", quote(fork.title));
+          }
+          for (const helper of thread.helpers) {
+            note(helper.at, false, "יצאו לדרך: ", quote(helper.title));
+            note(helper.end, false, "סיימו: ", quote(helper.title));
+          }
+          for (const branch of thread.branches) {
+            note(
+              branch.startAt,
+              false,
+              branch.renamedFrom && branch.startAt === branch.renamedAt
+                ? ["שם הענף השתנה מ-", name(branch.renamedFrom), " ל-"]
+                : ["תחילת העבודה בענף "],
+              name(branch.name),
+              " · ",
+              START_SOURCE[branch.startSource],
+              branch.blocker === "temporary-name" ? " · נשאר בשם זמני" : "",
+            );
+            for (const commit of branch.commits) {
+              note(
+                commit.at,
+                false,
+                commit.parents.length > 1 ? "מיזוג לתוך " : "commit על ",
+                name(branch.name),
+                " · ",
+                quote(commit.subject),
+                " · לפי זמן ה-commit ב-Git",
+              );
+            }
+            for (const match of branch.copies) {
+              note(
+                match.at,
+                false,
+                name(branch.name),
+                " · ",
+                name(match.sha.slice(0, 9)),
+                match.by === "patch" ? " · שינוי שקול בתוכן" : " · כותרת זהה בלבד",
+                ` ב-${MAIN} · `,
+                name(match.matchedSha.slice(0, 9)),
+                match.timeKnown ? "" : " · מועד משוער לפי זמן ה-commit",
+              );
+            }
+            note(branch.workerSettledAt, false, "סוכן העבודה של ", name(branch.name), " סיים");
+            note(
+              branch.landedAt,
+              false,
+              name(branch.name),
+              ` נכנס ל-${MAIN}`,
+              branch.landingKnown ? "" : " · מועד משוער לפי זמן ה-commit",
+              branch.landedWith === null ? "" : [" · ", quote(branch.landedWith)],
+            );
+            for (const change of branch.changes.slice(1)) {
+              if (change.state === "gone") {
+                note(
+                  change.at,
+                  false,
+                  name(branch.name),
+                  " לא נמצא במאגר המקומי או בעותקים המרוחקים. מועד המחיקה אינו ידוע.",
+                );
+              } else if (change.state !== "merged" || change.at !== branch.landedAt) {
+                note(
+                  change.at,
+                  false,
+                  name(branch.name),
+                  ` · מצב משוער כעת · ${STATE[change.state]}`,
+                  change.timeKnown ? "" : " · מועד השינוי אינו ידוע",
+                );
+              }
+            }
+          }
+          for (const commit of thread.mainCommits) {
+            note(
+              commit.at,
+              false,
+              `commit על ${MAIN} · `,
+              quote(commit.subject),
+              " · לפי זמן ה-commit ב-Git. שיוך משוער לטרד.",
+            );
+          }
+          note(thread.settledAt, false, "הטרד נסגר");
+          events.sort((a, b) => a.at - b.at);
+
+          const points = events.map((event) => event.at);
+          for (const turn of thread.turns) {
+            for (let t = Math.max(start, T(turn.at)); t < Math.min(END, T(turn.end)); t += 7 * 60e3)
+              points.push(t);
+            points.push(T(turn.end));
+          }
+
+          // ---- header ----
+          const workers = thread.branches.filter((branch) => branch.origin === "worker").length;
+          const meta = [
+            `${when(start)} ← ${thread.settledAt === null ? "עדיין פתוח" : when(T(thread.settledAt))}`,
+            count(thread.turns.length, "תור אחד", "תורות"),
+            workers > 0 ? count(workers, "סוכן עבודה אחד", "סוכני עבודה") : null,
+            thread.branches.length > 0 ? count(thread.branches.length, "ענף אחד", "ענפים") : null,
+            thread.forks.length > 0 ? count(thread.forks.length, "פיצול אחד", "פיצולים") : null,
+          ];
+          const composeStatus = h("span", {
+            class: "feedback",
+            role: "status",
+            text: playable ? "" : "אין פרק זמן לניגון בהקלטה הזו.",
+          });
+          const liveResult = h("div", {
+            class: "live-result",
+            hidden: true,
+            "aria-live": "polite",
+          });
+          let liveBusy = false;
+          const liveButton = h("button", {
+            class: "btn magic",
+            type: "button",
+            text: "✦ Magic Compose · הרצה חיה",
+            hidden: true,
+            onclick: () => runLive(),
+          });
+          liveMode.syncs.push(() => {
+            liveButton.hidden = liveMode.token === null;
+            liveButton.disabled = liveBusy || liveMode.remaining <= 0;
+          });
+          function showLive(result, at) {
+            const failed = result.outcome === "send" ? ENGINE_FAILED[result.reason] : undefined;
+            const now = failed
+              ? {
+                  cls: "s-abandoned",
+                  label: "אין ניתוב",
+                  detail: `${failed}, אז Magic Composer נופל לשליחה רגילה של ההודעה כמו שנכתבה.`,
+                }
+              : composeOutcome({
+                  outcome: result.outcome,
+                  reason: result.reason ?? null,
+                  confidence: result.confidence ?? null,
+                  autoApply: result.autoApply === true,
+                  fillModel: result.fill?.modelSelection?.model ?? null,
+                });
+            const same =
+              result.outcome === thread.compose.outcome &&
+              (result.reason ?? null) === thread.compose.reason;
+            const tasks = result.tasks ?? [];
+            const rows = [
+              liveHeading(`תוצאה חיה מהשרת · ${when(at)}`),
+              h("div", {}, pill(now.cls, now.label), h("div", { class: "sub", text: now.detail })),
+            ];
+            if (tasks.length > 0) {
+              rows.push(
+                h(
+                  "ul",
+                  {},
+                  tasks.map((task) =>
+                    h(
+                      "li",
+                      {},
+                      h("bdi", { text: task.title }),
+                      " ← ",
+                      h("bdi", {
+                        text: destination({
+                          destination: {
+                            kind: task.destination._tag,
+                            projectId: task.destination.projectId ?? null,
+                            title: task.destination.title ?? null,
+                            self:
+                              task.destination._tag === "thread" &&
+                              task.destination.threadId === thread.threadId,
+                          },
+                        }),
+                      }),
+                      ` · ביטחון ${task.confidence}`,
+                    ),
+                  ),
+                ),
+              );
+            }
+            rows.push(
+              h("p", {
+                class: "sub",
+                text: `${result.engine ? `מנוע ההחלטות (${result.engine})` : "בלי תשובה ממנוע ההחלטות"} · ${(result.latencyMs / 1000).toFixed(1)} שניות · ${same ? "אותו סוג תוצאה כמו בהקלטה" : "סוג תוצאה שונה מההקלטה"}. הרצה יבשה כטרד חדש: לא נשלח ולא נוצר דבר.`,
+              }),
+            );
+            liveResult.replaceChildren(...rows);
+          }
+          async function runLive() {
+            liveBusy = true;
+            liveSync();
+            liveResult.hidden = false;
+            liveResult.replaceChildren(liveHeading("רץ עכשיו על השרת…"));
+            const { status, answer } = await liveCall("/live/route", { key: thread.key });
+            liveBusy = false;
+            liveSync();
+            if (status === 200 && answer.result !== undefined) {
+              showLive(answer.result, T(answer.at));
+            } else {
+              liveResult.replaceChildren(
+                liveHeading("לא התקבלה תוצאה חיה"),
+                h("p", { class: "sub", text: liveFailure(status, answer) }),
+              );
+            }
+          }
+          const head = h(
+            "header",
+            { class: "t-head" },
+            h("span", { class: "idx", text: String(index + 1) }),
+            h(
+              "div",
+              {},
+              h(
+                "h2",
+                {},
+                h("bdi", { text: thread.title.trim() === "" ? "(ללא כותרת)" : thread.title }),
+              ),
+              h("p", { class: "t-meta" }, dotted(meta)),
+              h("p", {
+                class: "t-why",
+                text:
+                  hypothetical && many
+                    ? `בבדיקה זוהו ${thread.beads.length} משימות אפשריות. ההודעה הייתה נשלחת במלואה, ללא הצעת פיצול.`
+                    : thread.why,
+              }),
+            ),
+            h(
+              "div",
+              { class: "t-actions" },
+              h("button", {
+                class: "btn magic",
+                type: "button",
+                text: "✦ Magic Compose · נגן הרצה מוקלטת",
+                disabled: !playable,
+                onclick: () => run([view]),
+              }),
+              liveButton,
+            ),
+            composeStatus,
+          );
+
+          // ---- prompt ----
+          const promptText = h("div", {
+            class: "prompt-text",
+            dir: dirOf(thread.prompt),
+            text: thread.prompt,
+          });
+          const promptMore = h("button", {
+            class: "linkish",
+            type: "button",
+            text: "הצג הכול",
+            hidden: true,
+            onclick: () => {
+              promptMore.textContent = promptText.classList.toggle("all") ? "קצר" : "הצג הכול";
+            },
+          });
+          const promptPanel = h(
+            "div",
+            { class: "panel" },
+            h("h3", {}, "הפרומפט הפותח", h("span", { class: "tag", text: "אמיתי" })),
+            promptText,
+            promptMore,
+          );
+
+          // ---- Magic Composer, step by step ----
+          const skipped = {
+            disabled: "Magic Composer כבוי.",
+            short_text: "ההודעה קצרה מדי לבדיקה.",
+            no_project: "לא נמצא פרויקט לניתוב.",
+            single_option: "הייתה אפשרות אחת בלבד.",
+            not_configured: "מנוע ההחלטות אינו מוגדר.",
+          }[thread.compose.reason];
+          const engineAnswered = !skipped && thread.compose.engine !== null;
+          const engineBar = h("i");
+          const steps = [
+            h(
+              "li",
+              {},
+              h(
+                "div",
+                {},
+                "קורא את הפרומפט",
+                h("div", { class: "sub", text: `${thread.prompt.length} תווים · ${when(start)}` }),
+              ),
+            ),
+            h(
+              "li",
+              {},
+              h(
+                "div",
+                {},
+                ["disabled", "short_text", "no_project"].includes(thread.compose.reason)
+                  ? "דילוג על בדיקת הפיצול"
+                  : many
+                    ? `זוהו ${thread.beads.length} חלקים לבדיקה`
+                    : "הפרומפט נבדק כיחידה אחת",
+                h("div", {
+                  class: "sub",
+                  text:
+                    thread.compose.splitNow > 1
+                      ? `המפצל בקוד של היום מוצא ${thread.compose.splitNow} חלקים בפרומפט הזה.`
+                      : many
+                        ? "המפצל בקוד של היום כבר לא היה מפצל את הפרומפט הזה."
+                        : "בקוד הנוכחי לא נמצאו לפחות שני חלקים שמכסים את כל הפרומפט.",
+                }),
+              ),
+            ),
+            h(
+              "li",
+              {},
+              h(
+                "div",
+                {},
+                skipped
+                  ? "דילוג על מנוע ההחלטות"
+                  : engineAnswered
+                    ? `מנוע ההחלטות (${thread.compose.engine})`
+                    : "אין תשובה מוקלטת ממנוע ההחלטות",
+                h("div", {
+                  class: "sub",
+                  text:
+                    skipped ??
+                    (engineAnswered
+                      ? `ענה אחרי ${(thread.compose.latencyMs / 1000).toFixed(1)} שניות, כולל איסוף ההקשר.`
+                      : thread.compose.reason === "timeout_or_error"
+                        ? "הבדיקה נכשלה או שהזמן שהוקצב לה הסתיים."
+                        : "לא נשמר מידע על הפעלת המנוע."),
+                }),
+                engineAnswered ? h("div", { class: "bar" }, engineBar) : null,
+              ),
+            ),
+            ...thread.beads.map((bead, i) =>
+              h(
+                "li",
+                {},
+                h(
+                  "div",
+                  {},
+                  h(
+                    "div",
+                    { class: "row" },
+                    h("b", { text: taskName(i) }),
+                    h("span", { text: "←" }),
+                    h("bdi", { text: destination(bead) }),
+                  ),
+                  h(
+                    "div",
+                    { class: "sub" },
+                    h(
+                      "span",
+                      { class: "meter" },
+                      h("i", { style: `width:${Math.round(bead.confidence * 100)}%` }),
+                    ),
+                    ` ביטחון ${bead.confidence}`,
+                    bead.model === null
+                      ? ""
+                      : ` · ${bead.model}${bead.effort === null ? "" : ` (${bead.effort})`}`,
+                    destinationWarning(bead.destination) &&
+                      ` · ${destinationWarning(bead.destination)}`,
+                  ),
+                ),
+              ),
+            ),
+            thread.beads.length === 0
+              ? h("li", {}, h("div", { text: "לא חזרו משימות: אין מה לפתוח ואין מה לעקוב אחריו." }))
+              : null,
+            h(
+              "li",
+              {},
+              h(
+                "div",
+                {},
+                pill(outcome.cls, outcome.label),
+                h("div", { class: "sub", text: outcome.detail }),
+              ),
+            ),
+          ].filter(Boolean);
+          const composerPanel = h(
+            "div",
+            { class: "panel" },
+            h(
+              "h3",
+              {},
+              "Magic Composer",
+              h("span", { class: "tag virtual", text: "וירטואלי · הרצה מוקלטת" }),
+            ),
+            h("ol", { class: "steps" }, steps),
+            h("p", {
+              class: "recorded",
+              text: `התוצאה הוקלטה ב-${when(T(data.routeRecordedAt))} בהרצה יבשה אמיתית על השרת שלך. כפתור ההקלטה מנגן אותה ולא קורא שוב למנוע ההחלטות.`,
+            }),
+            liveResult,
+          );
+
+          // ---- timeline ----
+          const playButton = h("button", {
+            class: "btn",
+            type: "button",
+            text: PLAY,
+            disabled: !playable,
+            onclick: () => {
+              interrupt();
+              if (view.playing) stop();
+              else play(14000);
+            },
+          });
+          const slider = h("input", {
+            type: "range",
+            disabled: !playable,
+            min: "0",
+            max: "1000",
+            step: "1",
+            value: "1000",
+            "aria-label": "מיקום על ציר הזמן",
+            onkeydown: (event) => {
+              const step = {
+                ArrowRight: rtl ? -25 : 25,
+                ArrowLeft: rtl ? 25 : -25,
+                ArrowUp: 25,
+                ArrowDown: -25,
+              }[event.key];
+              if (!step) return;
+              event.preventDefault();
+              slider.value = String(Number(slider.value) + step);
+              slider.dispatchEvent(new Event("input"));
+            },
+            oninput: () => {
+              interrupt();
+              stop();
+              setT(view.scale.time(Number(slider.value) / 1000));
+              follow();
+            },
+          });
+          const clock = h("span", { class: "clock" });
+          const playStatus = h("span", { class: "feedback", role: "status" });
+          const scenario = h("p", { class: "feedback", role: "status" });
+          live(
+            (t) =>
+              t === END && view.abandoned.size > 0
+                ? `תרחיש נטישה בסוף הציר · ${[...view.abandoned].join(", ")}. היומן והסיכום מציגים את ההקלטה המקורית.`
+                : "",
+            (text) => {
+              scenario.textContent = text;
+            },
+          );
+          const nowTime = h("time");
+          const nowText = h("span");
+          const nowLine = h("p", { class: "now" }, nowTime, nowText);
+          const breaksHost = h("div");
+          const axisTrack = h("div", { class: "track" });
+          const playhead = h("div", { class: "playhead" });
+          const knob = h("div", { class: "knob" });
+          playhead.append(knob);
+          const inner = h(
+            "div",
+            { class: "tl-inner" },
+            breaksHost,
+            h("div", { class: "lane axis" }, axisTrack),
+          );
+          const canvas = h("div", { class: "tl-canvas" }, inner);
+          const scroller = h("div", { class: "tl-scroll" }, canvas);
+
+          const placers = [];
+          const place = (el, from, to) => {
+            const x = view.scale.x(from);
+            el.style.insetInlineStart = pct(x);
+            if (to !== undefined) el.style.inlineSize = pct(view.scale.x(to) - x);
+            return el;
+          };
+          const at = (el, from, to) => {
+            placers.push(() => place(el, from, to));
+            return el;
+          };
+          const lane = (cls, label, ...items) =>
+            inner.append(
+              h(
+                "div",
+                { class: `lane ${cls}` },
+                h("div", { class: "lane-label" }, label),
+                h("div", { class: "track" }, items),
+              ),
+            );
+
+          lane(
+            "turns",
+            [
+              h("span", { class: "name", text: "הטרד" }),
+              h("span", { class: "dim", text: `תורות, רשום על ${thread.recordedBranch}` }),
+            ],
+            thread.turns.map((turn) =>
+              at(
+                h("div", {
+                  class: `turn${turn.cancelled ? " cancelled" : ""}`,
+                  title: `תור ${turn.ordinal}${turn.cancelled ? " (בוטל)" : ""} · ${when(T(turn.at))} · ${span(T(turn.end) - T(turn.at))}`,
+                }),
+                T(turn.at),
+                T(turn.end),
+              ),
+            ),
+            thread.asks.map((ask) =>
+              at(mark("ask", `${ask.label} · ${when(T(ask.at))}`), T(ask.at)),
+            ),
+            thread.forks.map((fork) =>
+              at(mark("fork", `הטרד שוכפל: ${fork.title} · ${when(T(fork.at))}`), T(fork.at)),
+            ),
+            thread.settledAt === null
+              ? null
+              : at(mark("settle", `הטרד נסגר · ${when(T(thread.settledAt))}`), T(thread.settledAt)),
+          );
+          if (thread.helpers.length > 0) {
+            lane(
+              "",
+              [
+                h("span", { class: "name", text: "עוזרים" }),
+                h(
+                  "span",
+                  { class: "dim" },
+                  h("bdi", {
+                    text: thread.helpers
+                      .map((helper) => helper.title)
+                      .filter(Boolean)
+                      .join(" · "),
+                  }),
+                ),
+              ],
+              thread.helpers.map((helper) =>
+                at(
+                  h("div", {
+                    class: "helper",
+                    title: `${helper.title} · ${when(T(helper.at))}${helper.note === null ? "" : ` · ${helper.note}`}`,
+                  }),
+                  T(helper.at),
+                  T(helper.end),
+                ),
+              ),
+            );
+          }
+          for (const branch of thread.branches) {
+            lane(
+              "",
+              [
+                branchPill(branch),
+                h("span", { class: "name" }, mono(branch.name)),
+                h(
+                  "span",
+                  { class: "dim" },
+                  branch.blocker === null
+                    ? h("bdi", { text: branch.workerTitle ?? "" })
+                    : `לא מקושר · ${BLOCKER_SHORT[branch.blocker]}`,
+                ),
+              ],
+              branch.changes.map((change, i) => {
+                const cls = `band s-${change.state}${i === 0 ? " first" : ""}${branch.blocker === null ? "" : " unseen"}`;
+                // Deletions and remote-only changes have no timestamp before the snapshot.
+                return change.timeKnown
+                  ? at(
+                      h("div", {
+                        class: cls,
+                        title: `${STATE[change.state]} מ-${when(T(change.at))} · ${i === 0 ? START_SOURCE[branch.startSource] : branch.landingKnown ? "לפי יומן Git" : "זמן משוער"}`,
+                      }),
+                      T(change.at),
+                      i + 1 < branch.changes.length ? T(branch.changes[i + 1].at) : END,
+                    )
+                  : h("div", {
+                      class: `${cls} cap`,
+                      title: `${STATE[change.state]} · הזמן לא נשמר`,
+                    });
+              }),
+              branch.commits.map((commit) =>
+                at(
+                  mark(
+                    commit.parents.length > 1 ? "merge" : "commit",
+                    `${commit.sha.slice(0, 9)} · ${when(T(commit.at))} · לפי זמן ה-commit ב-Git · ${commit.subject}`,
+                  ),
+                  T(commit.at),
+                ),
+              ),
+              branch.landedAt === null
+                ? null
+                : at(
+                    mark(
+                      "land",
+                      `נכנס ל-${MAIN} · ${landingTime(branch)} · ${branch.landedWith ?? ""}`,
+                    ),
+                    T(branch.landedAt),
+                  ),
+            );
+          }
+          const patches = thread.branches.flatMap((branch) =>
+            branch.copies.filter((match) => match.by === "patch"),
+          );
+          const landings = [
+            ...new Set([
+              ...thread.branches
+                .filter((branch) => branch.landedAt !== null)
+                .map((branch) => T(branch.landedAt)),
+              ...patches.map((match) => T(match.at)),
+              ...thread.mainCommits.map((commit) => T(commit.at)),
+            ]),
+          ];
+          if (landings.length > 0) {
+            lane(
+              "",
+              [
+                h("span", { class: "name" }, mono(MAIN)),
+                h("span", { class: "dim", text: "מה שהגיע לענף הראשי" }),
+              ],
+              thread.branches
+                .filter((branch) => branch.landedAt !== null)
+                .map((branch) =>
+                  at(
+                    mark("land", `${branch.name} נכנס · ${landingTime(branch)}`),
+                    T(branch.landedAt),
+                  ),
+                ),
+              patches.map((match) =>
+                at(
+                  mark(
+                    "commit",
+                    `שינוי שקול בתוכן · ${when(T(match.at))}${match.timeKnown ? "" : " (משוער)"}`,
+                  ),
+                  T(match.at),
+                ),
+              ),
+              thread.mainCommits.map((commit) =>
+                at(
+                  mark(
+                    "commit",
+                    `${commit.sha.slice(0, 9)} · ${when(T(commit.at))} · לפי זמן ה-commit ב-Git · שיוך משוער לטרד · ${commit.subject}`,
+                  ),
+                  T(commit.at),
+                ),
+              ),
+            );
+          }
+          thread.beads.forEach((bead, i) => {
+            lane(
+              "",
+              [
+                beadPill(bead),
+                h("span", {
+                  class: "name",
+                  text: taskName(i),
+                }),
+                h("span", {
+                  class: "dim",
+                  text: hypothetical ? "תרחיש בלבד · לא הוצע ניתוב" : "bead וירטואלי",
+                }),
+              ],
+              bead.changes.map((change, j) =>
+                at(
+                  h("div", {
+                    class: `band ${beadClass(change)}${j === 0 ? " first" : ""}`,
+                  }),
+                  T(change.at),
+                  j + 1 < bead.changes.length ? T(bead.changes[j + 1].at) : END,
+                ),
+              ),
+            );
+          });
+          inner.append(playhead);
+
+          const fraction = (event) => {
+            const box = inner.getBoundingClientRect();
+            const raw = (event.clientX - box.left) / Math.max(1, box.width);
+            return Math.min(1, Math.max(0, rtl ? 1 - raw : raw));
+          };
+          axisTrack.addEventListener("click", (event) => {
+            if (!playable) return;
+            interrupt();
+            stop();
+            setT(view.scale.time(fraction(event)));
+          });
+          knob.addEventListener("pointerdown", (event) => {
+            if (!playable) return;
+            event.preventDefault();
+            interrupt();
+            stop();
+            knob.setPointerCapture(event.pointerId);
+            const move = (moved) => setT(view.scale.time(fraction(moved)));
+            const end = () => {
+              knob.removeEventListener("pointermove", move);
+              knob.removeEventListener("pointerup", end);
+              knob.removeEventListener("pointercancel", end);
+            };
+            knob.addEventListener("pointermove", move);
+            knob.addEventListener("pointerup", end);
+            knob.addEventListener("pointercancel", end);
+          });
+
+          const logItems = events.map((event, index) =>
+            h(
+              "li",
+              { class: event.virtual ? "virtual" : "" },
+              h(
+                "button",
+                {
+                  type: "button",
+                  onclick: () => {
+                    interrupt();
+                    stop();
+                    setT(event.at, index);
+                    follow();
+                  },
+                },
+                h("time", { text: when(event.at) }),
+                h("span", {}, render(event.parts)),
+              ),
+            ),
+          );
+          let shown = -2;
+          const showEvent = (t) => {
+            const current = view.selectedEvent ?? events.findLastIndex((event) => event.at <= t);
+            if (current === shown) return;
+            if (shown >= 0) logItems[shown].classList.remove("current");
+            shown = current;
+            if (current < 0) {
+              nowTime.textContent = "";
+              nowText.replaceChildren();
+              return;
+            }
+            logItems[current].classList.add("current");
+            nowLine.classList.toggle("virtual", events[current].virtual);
+            nowTime.textContent = when(events[current].at);
+            nowText.replaceChildren(...render(events[current].parts));
+          };
+
+          function layoutTimeline() {
+            const room = Math.max(200, scroller.clientWidth - 28);
+            const scale = makeScale(points, start, END, room);
+            view.scale = scale;
+            canvas.style.width = `${Math.ceil(scale.width) + 28}px`;
+            canvas.style.setProperty("--room", `${room}px`);
+            for (const fn of placers) fn();
+            breaksHost.replaceChildren(
+              ...scale.breaks.map((gap) => {
+                const el = h("div", { class: "tl-break" }, h("span", { text: span(gap.gap) }));
+                el.style.insetInlineStart = pct(gap.from);
+                el.style.inlineSize = pct(gap.to - gap.from);
+                return el;
+              }),
+            );
+            const labels = [];
+            let lastPx = -Infinity;
+            let lastDay = "";
+            for (const t of scale.ticks) {
+              const px = scale.x(t) * scale.width;
+              if (px - lastPx < 92 || scale.width - px < 78) continue;
+              const day = dayFmt.format(t);
+              labels.push(
+                place(
+                  h("span", { class: "at", text: day === lastDay ? hourFmt.format(t) : when(t) }),
+                  t,
+                ),
+              );
+              lastPx = px;
+              lastDay = day;
+            }
+            axisTrack.replaceChildren(...labels);
+          }
+
+          // ---- graph ----
+          const graph = h("div", { class: "graph" });
+          const edgeLayer = svg("svg", { "aria-hidden": "true" });
+          const nodes = new Map();
+          const appears = [];
+          const edges = [];
+          const node = (id, cls, since, ...kids) => {
+            const el = h("div", { class: `node ${cls}` }, kids);
+            nodes.set(id, el);
+            if (since !== null) appears.push({ el, at: since });
+            return el;
+          };
+          const promptNode = node(
+            "prompt",
+            "",
+            null,
+            h(
+              "div",
+              { class: "row" },
+              h("b", { text: "הפרומפט" }),
+              h("span", { class: "tag", text: "אמיתי" }),
+            ),
+            h("div", { class: "sub", text: `${when(start)} · ${thread.prompt.length} תווים` }),
+          );
+          const beadNodes = thread.beads.map((bead, i) => {
+            edges.push({ from: "prompt", to: `bead:${bead.id}`, cls: "e-virtual", at: start });
+            return node(
+              `bead:${bead.id}`,
+              "virtual",
+              null,
+              h(
+                "div",
+                { class: "row" },
+                beadPill(bead),
+                h("span", {
+                  class: "tag virtual",
+                  text: hypothetical ? "לא הוצעה" : "bead וירטואלי",
+                }),
+              ),
+              h("div", { class: "title", dir: dirOf(bead.title), text: bead.title }),
+              h("div", { class: "sub" }, "← ", h("bdi", { text: destination(bead) })),
+              h(
+                "div",
+                { class: "sub" },
+                h(
+                  "span",
+                  { class: "meter" },
+                  h("i", { style: `width:${Math.round(bead.confidence * 100)}%` }),
+                ),
+                ` ${bead.confidence}${bead.model === null ? "" : ` · ${bead.model}`}`,
+              ),
+              thread.compose.reason === "low_confidence"
+                ? h("div", {
+                    class: "warn",
+                    text: `לא היה מוצע: הביטחון הכולל (${thread.compose.confidence}) מתחת לרף`,
+                  })
+                : null,
+              destinationWarning(bead.destination)
+                ? h("div", { class: "warn", text: destinationWarning(bead.destination) })
+                : null,
+            );
+          });
+          const flowsOn = new Set(thread.flows.map((flow) => flow.from));
+          const workNodes = thread.branches.map((branch) => {
+            const since = T(branch.startAt);
+            for (const bead of thread.beads) {
+              const linked = bead.links.includes(branch.name);
+              if (!linked && branch.blocker === null) continue;
+              edges.push({
+                from: `bead:${bead.id}`,
+                to: `br:${branch.name}`,
+                cls: linked ? "e-link" : "e-unseen",
+                at: since,
+                branch: linked ? branch : undefined,
+              });
+            }
+            if (branch.landedAt !== null && !flowsOn.has(branch.name)) {
+              edges.push({
+                from: `br:${branch.name}`,
+                to: "main",
+                cls: "e-landed",
+                at: T(branch.landedAt),
+              });
+            }
+            const patch = branch.copies.find((match) => match.by === "patch");
+            if (branch.landedAt === null && patch) {
+              edges.push({
+                from: `br:${branch.name}`,
+                to: "main",
+                cls: "e-copy",
+                at: Math.max(since, T(patch.at)),
+              });
+            }
+            const whatIf =
+              branch.blocker === null && branch.state === "open"
+                ? h("button", {
+                    class: "btn small",
+                    type: "button",
+                    text: "מה אם נוטשים אותו?",
+                    onclick: () => {
+                      if (!view.abandoned.delete(branch.name)) view.abandoned.add(branch.name);
+                      whatIf.textContent = view.abandoned.has(branch.name)
+                        ? "בטל את הנטישה"
+                        : "מה אם נוטשים אותו?";
+                      interrupt();
+                      stop();
+                      setT(END);
+                    },
+                  })
+                : null;
+            const facts = h("div", { class: "sub" });
+            const matches = h("div", { class: "warn", hidden: true });
+            live(
+              (t) =>
+                t < since
+                  ? ""
+                  : [
+                      commitCount(branch.commits.filter((commit) => T(commit.at) <= t).length),
+                      branch.inherited > 0 && `ועוד ${branch.inherited} שירש`,
+                      `${when(since)} · ${START_SOURCE[branch.startSource]}`,
+                      branch.landedAt !== null &&
+                        T(branch.landedAt) <= t &&
+                        `נכנס ל-${MAIN} ב-${landingTime(branch)}`,
+                      !branch.exists &&
+                        t >= END &&
+                        (branch.state === "gone" ? "נעלם במועד לא ידוע" : "אין עותק מקומי"),
+                    ]
+                      .filter(Boolean)
+                      .join(" · "),
+              (text) => {
+                facts.textContent = text;
+              },
+            );
+            live(
+              (t) =>
+                t < since ? "" : matchSummary(branch.copies.filter((match) => T(match.at) <= t)),
+              (text) => {
+                matches.hidden = !text;
+                matches.textContent = text ? `ב-${MAIN} · ${text}` : "";
+              },
+            );
+            if (whatIf)
+              live(
+                (t) => t >= END,
+                (visible) => {
+                  whatIf.hidden = !visible;
+                },
+              );
+            const shared = thread.beads.filter((bead) => bead.links.includes(branch.name)).length;
+            return node(
+              `br:${branch.name}`,
+              branch.blocker === null ? "" : "unseen",
+              since,
+              h("div", { class: "row" }, branchPill(branch), h("b", {}, mono(branch.name))),
+              h(
+                "div",
+                { class: "sub" },
+                h("bdi", { text: branch.workerTitle ?? "הטרד פתח אותו בעצמו" }),
+              ),
+              facts,
+              branch.blocker === null
+                ? null
+                : h("div", { class: "warn", text: BLOCKER[branch.blocker] }),
+              matches,
+              shared > 1 ? h("div", { class: "sub", text: `משותף ל-${shared} משימות` }) : null,
+              whatIf,
+            );
+          });
+          for (const flow of thread.flows) {
+            edges.push({
+              from: `br:${flow.from}`,
+              to: `br:${flow.to}`,
+              cls: "e-flow",
+              at: T(flow.at),
+            });
+          }
+          const directNodes = thread.mainCommits.map((commit) => {
+            const since = T(commit.at);
+            for (const bead of thread.beads) {
+              edges.push({
+                from: `bead:${bead.id}`,
+                to: `dc:${commit.sha}`,
+                cls: "e-unseen",
+                at: since,
+              });
+            }
+            edges.push({ from: `dc:${commit.sha}`, to: "main", cls: "e-landed", at: since });
+            return node(
+              `dc:${commit.sha}`,
+              "unseen",
+              since,
+              h(
+                "div",
+                { class: "row" },
+                h("b", { text: `commit ישר על ${MAIN}` }),
+                mono(commit.sha.slice(0, 9)),
+              ),
+              h("div", { class: "sub" }, h("bdi", { text: commit.subject })),
+              h("div", {
+                class: "sub",
+                text: `${when(since)} · זמן ה-commit ב-Git · שיוך משוער לטרד`,
+              }),
+            );
+          });
+          const mainCount = h("div", { class: "sub" });
+          live(
+            (t) => landings.filter((landed) => landed <= t).length,
+            (landed) => {
+              mainCount.textContent = !hasDefault
+                ? "לא ניתן לזהות מיזוגים ללא ענף ברירת מחדל."
+                : landed === 0
+                  ? "שום דבר מהטרד הזה לא זוהה כאן"
+                  : count(landed, "כניסה אחת", "כניסות");
+            },
+          );
+          const mainNode = node(
+            "main",
+            "",
+            landings.length === 0 ? null : Math.min(...landings),
+            h(
+              "div",
+              { class: "row" },
+              h("b", {}, mono(MAIN)),
+              h("span", { class: "tag", text: hasDefault ? "אמיתי" : "לא ידוע" }),
+            ),
+            mainCount,
+          );
+          graph.append(
+            edgeLayer,
+            h("div", { class: "col" }, promptNode),
+            h(
+              "div",
+              { class: "col" },
+              beadNodes.length > 0
+                ? beadNodes
+                : h(
+                    "div",
+                    { class: "node unseen" },
+                    h("div", { class: "sub", text: "אין משימות: שום bead לא נפתח." }),
+                  ),
+            ),
+            h(
+              "div",
+              { class: "col" },
+              workNodes,
+              directNodes,
+              workNodes.length + directNodes.length === 0
+                ? h(
+                    "div",
+                    { class: "node unseen" },
+                    h("div", {
+                      class: "sub",
+                      text: "לא זוהה ענף או commit של הטרד הזה. הוא היה תכנון או שיחה, או שהעבודה נכנסה דרך טרד אחר.",
+                    }),
+                  )
+                : null,
+            ),
+            h("div", { class: "col" }, mainNode),
+          );
+
+          function drawEdges() {
+            const box = graph.getBoundingClientRect();
+            if (box.width === 0) return;
+            edgeLayer.replaceChildren();
+            const stacked = getComputedStyle(graph).gridTemplateColumns.split(" ").length === 1;
+            const rect = (id) => {
+              const r = nodes.get(id)?.getBoundingClientRect();
+              return r === undefined
+                ? null
+                : {
+                    left: r.left - box.left,
+                    right: r.right - box.left,
+                    mid: r.top - box.top + r.height / 2,
+                    reach: Math.min(8, r.height / 4),
+                  };
+            };
+            const lanes = { right: new Map(), left: new Map() };
+            for (const edge of edges) {
+              const from = rect(edge.from);
+              const to = rect(edge.to);
+              if (from === null || to === null) continue;
+              const group = svg("g", { class: edge.cls });
+              edge.el = group;
+              let path;
+              let tip;
+              if (stacked || Math.abs(from.left - to.left) < 4) {
+                // One gutter per kind: what Beads would link runs down the leading side, what Git did down the other.
+                const virtual = edge.cls !== "e-flow" && edge.to !== "main";
+                const onRight = (stacked && virtual) === rtl;
+                const side = onRight ? lanes.right : lanes.left;
+                const key = virtual ? edge.from : edge.to;
+                if (!side.has(key)) side.set(key, side.size);
+                const out = onRight ? 1 : -1;
+                const x =
+                  (onRight ? Math.max(from.right, to.right) : Math.min(from.left, to.left)) +
+                  out * (8 + (side.get(key) % 4) * 6);
+                const x1 = onRight ? from.right : from.left;
+                const x2 = onRight ? to.right : to.left;
+                const y1 = from.mid + from.reach;
+                const y2 = to.mid - to.reach;
+                const down = y2 >= y1 ? 1 : -1;
+                const r = Math.min(5, Math.abs(y2 - y1) / 2);
+                path = `M${x1} ${y1}H${x - out * r}Q${x} ${y1} ${x} ${y1 + down * r}V${y2 - down * r}Q${x} ${y2} ${x - out * r} ${y2}H${x2}`;
+                tip = [x2, y2, out];
+              } else {
+                const leftward = to.left < from.left;
+                const x1 = leftward ? from.left : from.right;
+                const x2 = leftward ? to.right : to.left;
+                const middle = (x1 + x2) / 2;
+                path = `M${x1} ${from.mid}C${middle} ${from.mid} ${middle} ${to.mid} ${x2} ${to.mid}`;
+                tip = [x2, to.mid, leftward ? 1 : -1];
+              }
+              const [x, y, away] = tip;
+              group.append(
+                svg("path", { d: path }),
+                svg("polygon", {
+                  points: `${x},${y} ${x + away * 7},${y - 3.5} ${x + away * 7},${y + 3.5}`,
+                }),
+              );
+              edgeLayer.append(group);
+            }
+          }
+
+          // ---- bottom line and notes ----
+          const verdictPanel = h(
+            "div",
+            { class: "panel wide" },
+            h(
+              "h3",
+              {},
+              "השורה התחתונה",
+              h("span", {
+                class: "tag virtual",
+                text: hypothetical ? "תרחיש בלבד · לא הוצע ניתוב" : "הדמיה לפי הרגע בציר",
+              }),
+            ),
+            thread.beads.length === 0
+              ? h("p", { text: "אין משימות, אז אין beads ואין מה לסגור." })
+              : h(
+                  "ul",
+                  { class: "verdicts" },
+                  thread.beads.map((bead, i) => {
+                    const text = h("span");
+                    live(
+                      (t) => verdict(bead, t),
+                      (line) => {
+                        text.textContent = line;
+                      },
+                    );
+                    return h(
+                      "li",
+                      {},
+                      beadPill(bead),
+                      h("div", {}, many ? h("b", { text: `${taskName(i)} · ` }) : null, text),
+                    );
+                  }),
+                ),
+          );
+          const pick = (test) => thread.branches.filter(test).map((branch) => branch.name);
+          const said = (list, one, several) =>
+            list.length === 0 ? [] : [list.length === 1 ? one(list[0]) : several(list.join(", "))];
+          const allDone =
+            thread.beads.length > 0 &&
+            thread.beads.every((bead) => beadClass(beadAt(bead, END)) === "s-done");
+          const findings = [
+            ...thread.notes,
+            ...said(
+              pick((branch) => branch.blocker === "temporary-name"),
+              (item) => `הענף ${item} נשאר עם שם זמני ולכן אינו מקושר למשימה.`,
+              (items) => `הענפים ${items} נשארו עם שמות זמניים ולכן אינם מקושרים למשימה.`,
+            ),
+            ...said(
+              pick((branch) => branch.blocker === "root-thread"),
+              (item) =>
+                `הטרד רשום על ${thread.recordedBranch}, ולכן בהדמיה הענף ${item} אינו מקושר אליו.`,
+              (items) =>
+                `הטרד רשום על ${thread.recordedBranch}, ולכן בהדמיה הענפים ${items} אינם מקושרים אליו.`,
+            ),
+            ...(allDone &&
+            thread.branches.some((branch) => branch.blocker && branch.state === "open")
+              ? ["כל המשימות הושלמו בהדמיה, אף שנשארה עבודה בענף שאינו מקושר."]
+              : []),
+            ...thread.branches
+              .filter((branch) => branch.state === "open" && branch.copies.length > 0)
+              .map((branch) => {
+                const total = branch.commits.length + branch.inherited;
+                return `הענף ${branch.name} פתוח כעת. השוואת ${commitCount(total)} ל-${MAIN} מראה ${matchSummary(branch.copies, " ו")}. קצה הענף עצמו לא מוזג.`;
+              }),
+            ...said(
+              pick(
+                (branch) =>
+                  branch.blocker === null && branch.state === "gone" && branch.landedAt !== null,
+              ),
+              (item) =>
+                `הענף ${item} מוזג ואחר כך נמחק. בהדמיה הוא מסומן כ״נעלם״ כי לא נשאר עותק שלו.`,
+              (items) =>
+                `הענפים ${items} מוזגו ואחר כך נמחקו. בהדמיה הם מסומנים כ״נעלם״ כי לא נשאר עותק שלהם.`,
+            ),
+            ...(thread.mainCommits.length > 0 && thread.branches.length === 0
+              ? [
+                  `העבודה זוהתה ישירות ב-${MAIN}. בהדמיה אין ענף לקשר ולכן סגירת המשימה לבדה מספיקה להשלמתה.`,
+                ]
+              : []),
+            ...thread.beads.flatMap(({ destination: to }) =>
+              to.self
+                ? ["הניתוב מצביע על הטרד עצמו ולכן לא נספר כיעד שהיה זמין בזמן הפנייה."]
+                : to.later
+                  ? [
+                      `״${to.title}״ · ${destinationWarning(to)} ההקלטה מבוססת על הטרדים שהיו פתוחים בזמן הבדיקה.`,
+                    ]
+                  : [],
+            ),
+            ...thread.forks.map(
+              (fork) => `פיצול אמיתי: הטרד שוכפל ל-"${fork.title}" ב-${when(T(fork.at))}.`,
+            ),
+          ];
+
+          const article = h(
+            "article",
+            { class: "card thread", id: `t-${thread.key}` },
+            head,
+            h(
+              "div",
+              { class: "t-body" },
+              promptPanel,
+              composerPanel,
+              h(
+                "div",
+                { class: "panel wide" },
+                h(
+                  "h3",
+                  {},
+                  "ציר הזמן",
+                  h("span", { class: "tag", text: "זמנים משוערים מסומנים · הפסקות מקוצרות" }),
+                ),
+                h("div", { class: "tl-controls" }, playButton, clock, slider, playStatus),
+                scenario,
+                nowLine,
+                scroller,
+                h(
+                  "details",
+                  { class: "log" },
+                  h("summary", { text: `יומן ההקלטה המקורית · ${events.length} אירועים` }),
+                  h("ol", {}, logItems),
+                ),
+              ),
+              h(
+                "div",
+                { class: "panel wide" },
+                h(
+                  "h3",
+                  {},
+                  "הגרף",
+                  h("span", { class: "tag", text: `פרומפט ← משימות ← ענפים ← ${MAIN}` }),
+                ),
+                graph,
+              ),
+              verdictPanel,
+              findings.length === 0
+                ? null
+                : h(
+                    "div",
+                    { class: "panel wide" },
+                    h(
+                      "h3",
+                      {},
+                      "מה כדאי לשים לב אליו",
+                      h("span", { class: "tag", text: "סוף ההקלטה · לפני נטישה מדומה" }),
+                    ),
+                    h(
+                      "ul",
+                      { class: "notes" },
+                      findings.map((text) => h("li", { text })),
+                    ),
+                  ),
+            ),
+          );
+          root.querySelector("#threads").append(article);
+
+          function paint(t) {
+            for (const bit of bits) bit(t);
+            if (redraw) {
+              drawEdges();
+              redraw = false;
+            }
+            showEvent(t);
+            for (const item of appears) item.el.classList.toggle("future", t < item.at);
+            for (const edge of edges) {
+              if (edge.el === undefined) continue;
+              edge.el.classList.toggle("future", t < edge.at);
+              if (edge.branch !== undefined) {
+                const state = branchState(edge.branch, t);
+                edge.el.style.setProperty(
+                  "--c",
+                  state === null ? "var(--dim)" : `var(--s-${state})`,
+                );
+              }
+            }
+          }
+          function setT(t, selectedEvent) {
+            view.selectedEvent = selectedEvent;
+            view.t = Math.min(END, Math.max(start, t));
+            const p = view.scale.x(view.t);
+            playhead.style.insetInlineStart = pct(p);
+            slider.value = String(Math.round(p * 1000));
+            slider.setAttribute("aria-valuetext", accessibleTime.format(view.t));
+            if (view.t < END) {
+              playStatus.textContent = "";
+              composeStatus.textContent = "";
+            }
+            clock.textContent = when(view.t);
+            paint(view.t);
+          }
+          function follow() {
+            const box = scroller.getBoundingClientRect();
+            const x = playhead.getBoundingClientRect().left;
+            if (x < box.left + 24 || x > box.right - 24) {
+              scroller.scrollLeft += x - (box.left + box.width / 2);
+            }
+          }
+          let playback = 0;
+          function stop() {
+            playback++;
+            view.playing = false;
+            playButton.textContent = PLAY;
+          }
+          function jumpToEnd() {
+            setT(END);
+            follow();
+            playStatus.textContent = "סוף ההקלטה מוצג ללא הנפשה בהתאם להגדרת הפחתת תנועה.";
+          }
+          function play(duration, from) {
+            return new Promise((resolve) => {
+              if (!playable) return resolve();
+              if (calm) {
+                jumpToEnd();
+                resolve();
+                return;
+              }
+              const current = ++playback;
+              const here = view.scale.x(view.t);
+              let p = from ?? (here >= 0.999 ? 0 : here);
+              let last = null;
+              view.playing = true;
+              playButton.textContent = "❚❚ השהה הרצה מוקלטת";
+              const frame = (now) => {
+                if (playback !== current) return resolve();
+                last ??= now;
+                p += (now - last) / duration;
+                last = now;
+                setT(view.scale.time(p));
+                follow();
+                if (p >= 1) {
+                  stop();
+                  return resolve();
+                }
+                requestAnimationFrame(frame);
+              };
+              requestAnimationFrame(frame);
+            });
+          }
+
+          /** Replays the recorded dry run step by step, then the timeline. It calls nothing. */
+          async function compose(alive) {
+            if (!playable) return;
+            if (calm) {
+              jumpToEnd();
+              composeStatus.textContent = playStatus.textContent;
+              return;
+            }
+            view.runs += 1;
+            const mine = view.runs;
+            const reveal = async (step, hold) => {
+              step.classList.remove("wait");
+              step.classList.add("busy");
+              await sleep(hold);
+              if (alive()) step.classList.remove("busy");
+            };
+            article.classList.add("running");
+            stop();
+            setT(start);
+            follow();
+            try {
+              for (const step of steps) {
+                step.classList.remove("busy");
+                step.classList.add("wait");
+              }
+              engineBar.style.transition = "";
+              engineBar.style.width = "0";
+              await reveal(steps[0], 350);
+              if (!alive()) return;
+              await reveal(steps[1], 500);
+              if (!alive()) return;
+              if (engineAnswered) {
+                const hold = Math.min(2600, Math.max(700, thread.compose.latencyMs * 0.6));
+                engineBar.style.transition = `width ${hold}ms linear`;
+                requestAnimationFrame(() => {
+                  if (alive()) engineBar.style.width = "100%";
+                });
+                await reveal(steps[2], hold + 80);
+              } else {
+                steps[2].classList.remove("wait");
+              }
+              for (const step of steps.slice(3)) {
+                if (!alive()) return;
+                await reveal(step, 380);
+              }
+              if (!alive()) return;
+              scroller.scrollIntoView({ behavior: "smooth", block: "nearest" });
+              await play(9000, 0);
+            } finally {
+              if (view.runs === mine) {
+                for (const step of steps) step.classList.remove("wait", "busy");
+                engineBar.style.transition = "";
+                engineBar.style.width = "";
+                article.classList.remove("running");
+              }
+            }
+          }
+
+          view.article = article;
+          view.compose = compose;
+          view.stop = stop;
+          view.layout = () => {
+            layoutTimeline();
+            redraw = true;
+            setT(view.t, view.selectedEvent);
+            follow();
+            if (!promptText.classList.contains("all")) {
+              promptMore.hidden = promptText.scrollHeight <= promptText.clientHeight + 2;
+            }
+          };
+          view.final = () => thread.beads.map((bead) => beadClass(beadState(bead, END)));
+          return view;
+        }
+
+        async function run(list) {
+          runToken += 1;
+          const token = runToken;
+          const alive = () => runToken === token;
+          for (const view of views) view.stop();
+          for (const view of list) {
+            if (!alive()) return;
+            view.article.scrollIntoView({ behavior: calm ? "auto" : "smooth", block: "start" });
+            await sleep(calm ? 0 : 450);
+            if (!alive()) return;
+            await view.compose(alive);
+          }
+        }
+
+        // ---- page ----
+        const threads = data.threads;
+        const branches = threads.flatMap((thread) => thread.branches);
+        const proposals = threads.filter((thread) => thread.compose.outcome === "propose");
+        const routes = proposals
+          .flatMap((thread) => thread.beads.map((bead) => bead.destination))
+          .filter((to) => to.kind === "thread");
+        const self = routes.filter((to) => to.self).length;
+        const later = routes.filter((to) => !to.self && to.later).length;
+        const unknown = routes.filter((to) => !to.self && to.createdAt === null).length;
+        const existing = routes.length - self - later - unknown;
+        function liveBar() {
+          const note = h("span", { class: "feedback", role: "status" });
+          liveMode.syncs.push(() => {
+            note.textContent =
+              liveMode.remaining > 0
+                ? `הרצה חיה מחוברת · נשארו ${liveMode.remaining} מתוך ${liveMode.budget} קריאות למנוע ההחלטות`
+                : `תקציב ההרצות החיות (${liveMode.budget}) נגמר. מכאן הכפתורים מנגנים את ההקלטה בלבד.`;
+          });
+          return h("div", { class: "livebar" }, h("span", { class: "tag live", text: "חי" }), note);
+        }
+        const stat = (value, text, detail) =>
+          h(
+            "div",
+            { class: detail ? "stat routes" : "stat" },
+            h("b", { text: String(value) }),
+            h("span", { text }),
+            detail && h("small", { text: detail }),
+          );
+        root.append(
+          h(
+            "header",
+            {},
+            h("p", { class: "kicker", text: `${data.project.title} · מעבדה וירטואלית` }),
+            h("h1", { text: "מה היה קורה לטרדים ישנים עם Magic Composer ו-Beads" }),
+            h("p", {
+              class: "lede",
+              text: hasDefault
+                ? `מצב הענפים הוא אומדן לפי Git בלבד, מול עותק אחד של ${MAIN} וללא בדיקת בקשות משיכה. הקישורים משוערים והמשימה נסגרת בהדמיה עם הטרד. ההקלטה אינה משנה דבר בנתונים שלך.`
+                : "ענף ברירת המחדל לא זוהה ב-Git ולכן אין דרך לאמת מיזוגים. הקישורים משוערים והמשימה נסגרת בהדמיה עם הטרד. ההקלטה אינה משנה דבר בנתונים שלך.",
+            }),
+            h(
+              "div",
+              { class: "legend" },
+              h(
+                "span",
+                {},
+                h("span", { class: "tag", text: "אמיתי" }),
+                "תורות, commits ותוצאות הרצה יבשה",
+              ),
+              h(
+                "span",
+                {},
+                h("span", { class: "tag virtual", text: "וירטואלי" }),
+                "משימות, קישורים ומצב הענפים",
+              ),
+              h("span", { class: "sep" }),
+              pill("s-open", "פתוח"),
+              pill("s-merged", "מוזג"),
+              pill("s-gone", "נעלם"),
+              pill("s-abandoned", "ננטש"),
+              pill("s-waiting", "ממתין"),
+            ),
+            h(
+              "div",
+              { class: "legend" },
+              h("span", {}, mark("turn"), "תור"),
+              h("span", {}, mark("ask"), "בקשה חדשה"),
+              h("span", {}, mark("fork"), "הטרד שוכפל"),
+              h("span", {}, mark("settle"), "הטרד נסגר"),
+              h("span", {}, mark("commit"), "commit"),
+              h("span", {}, mark("merge"), "merge"),
+              hasDefault ? h("span", {}, mark("land"), `נכנס ל-${MAIN}`) : null,
+              h("span", {}, mark("unseen"), "ענף ללא קישור בהדמיה"),
+            ),
+            h(
+              "div",
+              { class: "stats" },
+              stat(threads.length, "טרדים שוחזרו"),
+              stat(
+                proposals.filter((thread) => thread.beads.length > 1).length,
+                "פרומפטים שהוצע לפצל",
+              ),
+              stat(
+                routes.length,
+                "הצעות ניתוב לטרד קיים",
+                `${existing} היו קיימים אז · ${self} לאותו טרד · ${later} נוצרו אחר כך${unknown ? ` · ${unknown} ללא תאריך` : ""}`,
+              ),
+              stat(
+                `${branches.filter((branch) => branch.blocker === null).length}/${branches.length}`,
+                "ענפים עם קישור משוער",
+              ),
+              stat(
+                branches.filter((branch) => branch.blocker === null && branch.state === "open")
+                  .length,
+                "ענפים מקושרים שנשארו פתוחים",
+              ),
+            ),
+            h("p", {
+              class: "baseline",
+              text: "הסיכום ולוח השנה מציגים את סוף ההקלטה המקורית, לפני ניסויי נטישה.",
+            }),
+            live ? liveBar() : null,
+          ),
+        );
+        if (threads.length === 0) {
+          root.append(h("p", { style: "margin-top:24px", text: "אין טרדים בקובץ הזה." }));
+          return;
+        }
+
+        const first = Math.min(END, ...threads.map((thread) => T(thread.createdAt)));
+        const cal = (t) => Math.max(0, Math.min(1, (t - first) / Math.max(1, END - first)));
+        const days = [];
+        const midnight = new Date(first);
+        midnight.setHours(24, 0, 0, 0);
+        for (let t = midnight.getTime(); t < END; t += 86400e3) days.push(t);
+        const every = Math.ceil(days.length / 6);
+        const picks = new Map();
+        const runSelected = h("button", {
+          class: "btn magic",
+          type: "button",
+          disabled: true,
+          onclick: () => run(views.filter((view) => picks.get(view.thread.key).checked)),
+        });
+        const syncPicks = () => {
+          const n = [...picks.values()].filter((box) => box.checked).length;
+          runSelected.disabled = n === 0;
+          runSelected.textContent =
+            n === 0
+              ? "✦ נגן הרצה מוקלטת · בחר טרדים"
+              : `✦ נגן הרצה מוקלטת · ${count(n, "טרד אחד", "טרדים")}`;
+        };
+        const axis = h("div", { class: "ov-axis" });
+        days.forEach((day, i) => {
+          if (i % every !== 0) return;
+          const el = h("span", { text: dayFmt.format(day) });
+          el.style.insetInlineStart = pct(cal(day));
+          axis.append(el);
+        });
+        const overview = h("div", { class: "card ov" }, h("div", { class: "ov-row axis" }, axis));
+        const rows = threads.map((thread, index) => {
+          const box = h("input", {
+            type: "checkbox",
+            disabled: T(thread.createdAt) >= END,
+            "aria-label": `בחר את ${thread.title}`,
+            onchange: syncPicks,
+          });
+          picks.set(thread.key, box);
+          const meta = h("div", { class: "ov-meta" });
+          const track = h(
+            "div",
+            { class: "ov-track" },
+            days.map((day) => {
+              const el = h("div", { class: "ov-day" });
+              el.style.insetInlineStart = pct(cal(day));
+              return el;
+            }),
+          );
+          const bar = h("div", { class: `ov-span${thread.settledAt === null ? " live" : ""}` });
+          const until = thread.settledAt === null ? END : T(thread.settledAt);
+          bar.style.insetInlineStart = pct(cal(T(thread.createdAt)));
+          bar.style.inlineSize = pct(cal(until) - cal(T(thread.createdAt)));
+          track.append(bar);
+          for (const turn of thread.turns) {
+            const el = h("div", { class: "ov-turn" });
+            el.style.insetInlineStart = pct(cal(T(turn.at)));
+            track.append(el);
+          }
+          overview.append(
+            h(
+              "div",
+              { class: "ov-row" },
+              box,
+              h(
+                "a",
+                { class: "ov-title", href: `#t-${thread.key}`, title: thread.title },
+                h("span", { class: "idx", text: String(index + 1) }),
+                h("bdi", { text: thread.title.trim() === "" ? "(ללא כותרת)" : thread.title }),
+              ),
+              track,
+              meta,
+            ),
+          );
+          return { thread, meta, track };
+        });
+        root.append(
+          h(
+            "section",
+            { class: "block" },
+            h(
+              "div",
+              { class: "head" },
+              h("h2", { text: "כל הטרדים על לוח שנה אחד" }),
+              h(
+                "div",
+                { class: "runbar" },
+                h("button", {
+                  class: "linkish",
+                  type: "button",
+                  text: "בחר הכול",
+                  onclick: () => {
+                    const available = [...picks.values()].filter((box) => !box.disabled);
+                    const all = available.every((box) => box.checked);
+                    for (const box of available) box.checked = !all;
+                    syncPicks();
+                  },
+                }),
+                runSelected,
+                h("span", { class: "tag virtual", text: "Magic Compose" }),
+              ),
+            ),
+            overview,
+          ),
+          h("section", { id: "threads" }),
+          h(
+            "footer",
+            {},
+            h("b", { text: "מה אמיתי ומה מדומה" }),
+            h(
+              "ul",
+              {},
+              h("li", {
+                text: "הפרומפטים, זמני התורות וסוכני העבודה נלקחו מהטרדים. מקור זמני ה-commits הוא Git. כשאין רישום של יצירת הענף או מועד המיזוג, מוצג אומדן מסומן.",
+              }),
+              h("li", {
+                text: `הוקלטו ${count(data.decisionEngineCalls, "הרצה יבשה אחת", "הרצות יבשות")} של Magic Composer לפי הטרדים וההגדרות בזמן הבדיקה. כשלא הוצע ניתוב, המועמדות מופיעות רק כדי להמחיש מה היה קורה אילו נפתחו כמשימות.`,
+              }),
+              h("li", {
+                text: hasDefault
+                  ? `מצב הענפים הוא אומדן לפי Git בלבד. ההשוואה היא לעותק אחד של ${MAIN}, בעדיפות לעותק המקומי. השרת בודק גם את העותק המרוחק ויכול לזהות מיזוג squash לפי בקשת משיכה שמוזגה. כאן מיזוג כזה עלול להיראות כענף פתוח או חסר.`
+                  : "ענף ברירת המחדל אינו ידוע. בלי נקודת השוואה ב-Git ובלי בדיקה של בקשות משיכה, הענפים נשארים פתוחים בהדמיה.",
+              }),
+              h("li", {
+                text: "הרצה חיה זמינה רק כשהדף נפתח מהעוזר המקומי (replay-lab serve) ומחובר במפתח המעבדה שהעוזר הדפיס. היא מריצה את t3_magic_route כהרצה יבשה על השרת, כטיוטת טרד חדש בפרויקט של הטרד שהטוקן שייך לו, עד תקציב קבוע של קריאות למנוע ההחלטות. רק תוצאה שמסומנת 'חי' הגיעה עכשיו מהשרת. כל השאר מוקלט.",
+              }),
+              h("li", {
+                text: "הקישורים ל-Beads משוערים לפי הענף הרשום בטרד. ההדמיה מניחה שכל סוכן עבודה לקח את כל משימות הטרד ושכל משימה נסגרה עם הטרד. משימה סגורה הושלמה רק אם לא נשאר ענף מקושר פתוח.",
+              }),
+              h("li", {
+                text: "חץ ירוק מקווקו מציין מתי שינוי שקול בתוכן הגיע לענף הראשי. מכאן אי אפשר לדעת מי העתיק ממי. כותרת זהה לבדה אינה מעידה שהתוכן עבר.",
+              }),
+              h("li", {
+                text: `שיוך של ענפים שהטרד פתח בעצמו, ושל commits ישירים על ${MAIN}, נעשה לפי זמן וכותרת. Git לא שומר מתי ענף נמחק, ולכן "נעלם" מופיע בסוף הציר.`,
+              }),
+            ),
+            h("p", {
+              text: `נוצר ב-${when(END)} מול ${hasDefault ? MAIN : "HEAD"} @ ${data.repo.tip.slice(0, 9)}.`,
+            }),
+          ),
+        );
+
+        threads.forEach((thread, index) => views.push(mountThread(thread, index)));
+        rows.forEach((row, i) => {
+          const final = views[i].final();
+          const worst = final.find((cls) => cls !== "s-done") ?? final[0];
+          const outcome = composeOutcome(row.thread.compose);
+          row.track.style.setProperty(
+            "--c",
+            worst === undefined
+              ? "var(--s-gone)"
+              : worst === "s-done"
+                ? "var(--s-merged)"
+                : `var(--${worst})`,
+          );
+          row.meta.append(
+            h("span", {
+              class: "ov-counts",
+              text: `${row.thread.compose.outcome === "send" ? count(row.thread.beads.length, "מועמדת אחת", "מועמדות") : count(row.thread.beads.length, "משימה אחת", "משימות")} · ${count(row.thread.branches.length, "ענף אחד", "ענפים")}`,
+            }),
+            pill(outcome.cls, outcome.label),
+            worst === undefined
+              ? pill("s-none", "אין משימות")
+              : pill(worst, beadLabel(row.thread, worst)),
+          );
+        });
+        syncPicks();
+        liveSync();
+        const layout = () => {
+          for (const view of views) view.layout();
+        };
+        layout();
+        let pending = 0;
+        let width = root.clientWidth;
+        new ResizeObserver(() => {
+          if (root.clientWidth === width) return;
+          width = root.clientWidth;
+          cancelAnimationFrame(pending);
+          pending = requestAnimationFrame(layout);
+        }).observe(root);
+      };
+
+      (() => {
+        "use strict";
+        const embedded = JSON.parse(document.getElementById("lab-data").textContent);
+        if (embedded.live !== true) {
+          boot(embedded, null);
+          return;
+        }
+        // The helper (`replay-lab serve`) sends this shell without data, stamped with its own origin.
+        // The data and live runs come only from there, as the top page, after it accepts its key.
+        const root = document.getElementById("lab");
+        const el = (tag, props, ...kids) => {
+          const node = Object.assign(document.createElement(tag), props);
+          node.append(...kids);
+          return node;
+        };
+        const own =
+          location.protocol === "http:" &&
+          location.hostname === "127.0.0.1" &&
+          location.pathname === "/" &&
+          window === window.top &&
+          window.origin === location.origin &&
+          location.origin === embedded.origin;
+        if (!own) {
+          root.append(
+            el("p", {
+              textContent: "המעבדה החיה נפתחת רק בכתובת שהעוזר המקומי הדפיס, בלשונית משלה.",
+            }),
+          );
+          return;
+        }
+        const input = el("input", {
+          type: "password",
+          autocomplete: "new-password",
+          spellcheck: false,
+          placeholder: "מפתח המעבדה",
+        });
+        input.setAttribute("aria-label", "מפתח המעבדה שהעוזר המקומי הדפיס");
+        const note = el("span", { className: "feedback" });
+        note.setAttribute("role", "status");
+        const open = el("button", {
+          type: "button",
+          className: "btn",
+          textContent: "פתח את המעבדה",
+        });
+        const connect = async () => {
+          const token = input.value.trim();
+          if (token === "" || open.disabled) return;
+          // A header carries printable ASCII only; fetch throws on anything else.
+          if (!/^[\x21-\x7e]+$/.test(token)) {
+            note.textContent = "המפתח לא תקין.";
+            return;
+          }
+          open.disabled = true;
+          let status = 0;
+          let answer = {};
+          try {
+            const response = await fetch("/live/status", {
+              method: "POST",
+              cache: "no-store",
+              headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+              body: "{}",
+            });
+            status = response.status;
+            answer = await response.json().catch(() => ({}));
+          } catch {
+            status = 0;
+          }
+          open.disabled = false;
+          if (
+            status === 200 &&
+            typeof answer.budget === "number" &&
+            typeof answer.remaining === "number" &&
+            Array.isArray(answer.snapshot?.threads)
+          ) {
+            input.value = "";
+            root.replaceChildren();
+            boot(answer.snapshot, { token, budget: answer.budget, remaining: answer.remaining });
+            return;
+          }
+          note.textContent =
+            status === 401
+              ? "המפתח נדחה."
+              : status === 0
+                ? "העוזר המקומי לא ענה."
+                : `העוזר החזיר שגיאה ${status}.`;
+        };
+        input.addEventListener("keydown", (event) => {
+          if (event.key === "Enter") connect();
+        });
+        open.addEventListener("click", connect);
+        root.append(
+          el(
+            "header",
+            {},
+            el("p", { className: "kicker", textContent: "מעבדה וירטואלית · הרצה חיה" }),
+            el("h1", { textContent: "מה היה קורה לטרדים ישנים עם Magic Composer ו-Beads" }),
+            el("p", {
+              className: "lede",
+              textContent:
+                "הדביקו את מפתח המעבדה שהעוזר המקומי הדפיס. הנתונים והפרומפטים נטענים רק אחרי שהוא מתקבל, והמפתח נשמר רק בזיכרון של הלשונית הזו.",
+            }),
+            el(
+              "div",
+              { className: "livebar" },
+              el("span", { className: "tag live", textContent: "חי" }),
+              input,
+              open,
+              note,
+            ),
+          ),
+        );
+        input.focus();
+      })();
+    </script>
+  </body>
+</html>

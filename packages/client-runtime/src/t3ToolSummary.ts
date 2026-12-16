@@ -1146,6 +1146,11 @@ export function summarizeT3ToolCalls(
         ? resolve(msg`Read the thread page`)
         : resolve(msg`Tried to read the thread page`);
       break;
+    case "thread-page-ack":
+      label = done
+        ? resolve(msg`Answered thread page reactions`)
+        : resolve(msg`Tried to answer thread page reactions`);
+      break;
     case "send-to-user": {
       const count = selected.length;
       label = done

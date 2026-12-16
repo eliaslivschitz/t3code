@@ -11,7 +11,7 @@ import {
   RefreshCwIcon,
   TerminalIcon,
 } from "lucide-react";
-import { Activity, use, useEffect, useState } from "react";
+import { Activity, use, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { useThreadShell } from "../../state/entities";
@@ -33,6 +33,8 @@ import { ThreadOpensOnPageToggle } from "./ThreadOpensOnPageToggle";
 import { ThreadPageToolbar } from "./threadPageToolbar";
 import { ThreadOverview } from "./ThreadOverview";
 import { useThreadPage, useThreadPageSeenStore } from "./useThreadPage";
+import { ThreadPageVoice, type ThreadPageVoiceHandle } from "./ThreadPageVoice";
+import { useThreadPageInteractions } from "./useThreadPageInteractions";
 
 export interface ThreadPageTerminalActions {
   readonly projectScripts: ReadonlyArray<ProjectScript>;
@@ -84,6 +86,16 @@ export function ThreadPagePanel(props: {
   }, [pageSrc, hasTerminal]);
   const threadScripts =
     pageScripts !== null && pageScripts.src === pageSrc ? pageScripts.scripts : [];
+
+  const voice = useRef<ThreadPageVoiceHandle>(null);
+  const [listening, setListening] = useState(false);
+  const interactions = useThreadPageInteractions(threadRef, {
+    visible: pageSrc !== null && !showOverview,
+    speech: {
+      take: (heldMs) => voice.current?.take(heldMs) ?? Promise.resolve(undefined),
+      restore: (said) => voice.current?.restore(said),
+    },
+  });
 
   const reload = () => setReloads((count) => count + 1);
   const terminalMenu =
@@ -154,6 +166,9 @@ export function ThreadPagePanel(props: {
             >
               {showOverview ? <LayoutTemplateIcon /> : <LayoutGridIcon />}
             </SharedTooltipTrigger>
+            {interactions.canOperate && !showOverview ? (
+              <ThreadPageVoice ref={voice} threadRef={threadRef} onListeningChange={setListening} />
+            ) : null}
             {terminalMenu}
             <Button
               variant="ghost"
@@ -180,6 +195,11 @@ export function ThreadPagePanel(props: {
           title={shell?.title ?? gt`Thread page`}
           threadRef={threadRef}
           className="block size-full"
+          threadPage={{
+            state: interactions.state,
+            listening,
+            onRequest: interactions.onRequest,
+          }}
         />
       </div>
     </div>

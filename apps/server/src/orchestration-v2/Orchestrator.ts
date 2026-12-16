@@ -698,6 +698,18 @@ export interface OrchestratorV2Shape {
     readonly eventType?: OrchestrationV2DomainEvent["type"];
   }) => Stream.Stream<OrchestrationV2StoredEvent, OrchestratorV2Error>;
   readonly streamDomainEvents: Stream.Stream<OrchestrationV2DomainEvent, OrchestratorV2Error>;
+  /** The newest stored agent event's sequence, across every thread. */
+  readonly latestEventSequence: Effect.Effect<number, OrchestratorV2Error>;
+  /**
+   * Unbounded, for server workers that must not miss an event: stored events of these types after
+   * `afterSequence`, then live ones. Other types are never decoded or queued.
+   */
+  readonly streamStoredEventsOfTypes: (input: {
+    readonly afterSequence: number;
+    /** Ends here instead of following live events. */
+    readonly throughSequence?: number;
+    readonly eventTypes: ReadonlyArray<OrchestrationV2DomainEvent["type"]>;
+  }) => Stream.Stream<OrchestrationV2StoredEvent, OrchestratorV2Error>;
   /** Unbounded like `streamDomainEvents`, replaying from `afterSequence` first. */
   readonly streamDomainEventsFrom: (
     afterSequence: number,
@@ -20239,6 +20251,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     ),
     streamDomainEventsFrom,
+    latestEventSequence: eventSink
+      .latestSequence()
+      .pipe(Effect.mapError((cause) => new OrchestratorDomainEventStreamError({ cause }))),
+    streamStoredEventsOfTypes: (input) =>
+      eventSink
+        .stream(input)
+        .pipe(Stream.mapError((cause) => new OrchestratorDomainEventStreamError({ cause }))),
   });
 });
 

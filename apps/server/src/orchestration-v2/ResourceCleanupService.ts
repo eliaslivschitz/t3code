@@ -1,4 +1,5 @@
 import { ThreadId } from "@t3tools/contracts";
+import { THREAD_PAGE_STATE_SUFFIX } from "@t3tools/shared/threadPage";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -126,6 +127,10 @@ export const layer = Layer.effect(
             return path === null
               ? Effect.void
               : removeAttachmentFiles(fileSystem, path).pipe(
+                  // Only a thread page has one; removing a file that is not there is a no-op.
+                  Effect.andThen(
+                    fileSystem.remove(`${path}${THREAD_PAGE_STATE_SUFFIX}`, { force: true }),
+                  ),
                   Effect.mapError(
                     (cause) =>
                       new ResourceCleanupError({ operation: "attachment", attachmentId, cause }),

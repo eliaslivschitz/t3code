@@ -4,6 +4,13 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { parseThreadLinkHref, threadLinkCandidates } from "@t3tools/shared/threadLinks";
 import {
+  readThreadPageRequest,
+  threadPageGestureAllows,
+  threadPageStateMessage,
+  type ThreadPageRequest,
+  type ThreadPageShown,
+} from "@t3tools/shared/threadPage";
+import {
   HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT,
   htmlRenderFileName,
   htmlRenderFrameHeight,
@@ -52,6 +59,16 @@ export function useHtmlRenderTheme() {
 function postTheme(view: WebView<object> | null, theme: HtmlRenderTheme) {
   view?.injectJavaScript(
     `window.postMessage(${JSON.stringify(htmlRenderThemeMessage(theme))}, "*"); true;`,
+  );
+}
+
+function postThreadPageState(
+  view: WebView<object> | null,
+  state: ThreadPageShown,
+  listening: boolean,
+) {
+  view?.injectJavaScript(
+    `window.postMessage(${JSON.stringify(threadPageStateMessage(state, listening))}, "*"); true;`,
   );
 }
 
@@ -105,6 +122,14 @@ export function HtmlRenderWebView(props: {
   /** Where `t3-thread://` links in the page resolve from; without it they do nothing. */
   readonly environmentId?: EnvironmentId | null;
   readonly onLoadError?: () => void;
+  /** Set only where the thread's own page is shown, so no other document can speak for the thread. */
+  readonly threadPage?:
+    | {
+        readonly state: ThreadPageShown | null;
+        readonly listening: boolean;
+        readonly onRequest: (request: ThreadPageRequest) => void;
+      }
+    | undefined;
 }) {
   const theme = useHtmlRenderTheme();
   const openLink = useOpenPullRequest();
@@ -125,6 +150,18 @@ export function HtmlRenderWebView(props: {
     shownTheme.current = theme;
     postTheme(webView.current, theme);
   }, [theme]);
+  // The page can post anything at any time, so it speaks for the reader only around a touch this
+  // view saw itself. The page's own report of a gesture counts for nothing here.
+  const touchedAt = useRef(Number.NEGATIVE_INFINITY);
+  const touched = () => {
+    touchedAt.current = Date.now();
+  };
+  const pageState = props.threadPage?.state ?? null;
+  const pageListening = props.threadPage?.listening === true;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts the reactions' state into the already loaded WebView
+  useEffect(() => {
+    if (pageState !== null) postThreadPageState(webView.current, pageState, pageListening);
+  }, [pageState, pageListening]);
   const restart = () => {
     crashes.current += 1;
     if (crashes.current > 1) {
@@ -139,6 +176,8 @@ export function HtmlRenderWebView(props: {
   const scrollable = !props.nested || overflow.x || overflow.y;
   return (
     <View
+      onTouchStart={touched}
+      onTouchEnd={touched}
       style={
         props.nested
           ? { flex: 1 }
@@ -203,6 +242,16 @@ export function HtmlRenderWebView(props: {
               if (ref !== undefined)
                 openThreadLink(scopeThreadRef(ref.environmentId, ref.threadId));
             }
+            return;
+          }
+          const pageRequest =
+            props.threadPage === undefined ? undefined : readThreadPageRequest(message);
+          if (pageRequest !== undefined) {
+            // A page that loaded again asks again, and its state may not have moved since.
+            if (pageRequest.type === "ready" && pageState !== null)
+              postThreadPageState(webView.current, pageState, pageListening);
+            if (threadPageGestureAllows(pageRequest, touchedAt.current, Date.now(), true))
+              props.threadPage?.onRequest(pageRequest);
             return;
           }
           const next = props.nested ? readOverflowMessage(message) : null;

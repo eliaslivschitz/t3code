@@ -1,5 +1,6 @@
 import { presentedProjectDashboard } from "@t3tools/client-runtime/state/project-board";
 import {
+  type AtomCommandResult,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
@@ -90,6 +91,9 @@ export function ProjectDashboardView({
   const branchAction = useAtomCommand(serverEnvironment.beadsBranchAction, {
     label: "change a bead's branch link",
   });
+  const ownerAction = useAtomCommand(serverEnvironment.beadsOwnerAction, {
+    label: "close a bead",
+  });
   const openAutomationHome = useOpenAutomationHome(
     environmentId,
     result.data?.androidRelease?.home ?? null,
@@ -116,14 +120,15 @@ export function ProjectDashboardView({
       });
     });
   };
-  const changeBranch = (request: BranchActionRequest) => {
+  /** One branch change or close at a time; the tasks are read again after it answers. */
+  const changeTasks = (send: () => Promise<AtomCommandResult<unknown, unknown>>) => {
     if (branchInFlight.current) return;
     branchInFlight.current = true;
     setBranchError(null);
     setBranchChanging(true);
     // Started inside a promise, so even a throw before it returns resets the flags below.
     void Promise.resolve()
-      .then(() => branchAction({ environmentId, input: { projectId: project.id, ...request } }))
+      .then(send)
       .then((outcome) => {
         if (outcome._tag === "Failure" && isAtomCommandInterrupted(outcome)) return;
         if (outcome._tag === "Failure") {
@@ -178,7 +183,19 @@ export function ProjectDashboardView({
                 setBranchError(null);
                 tasks.refresh();
               }}
-              onBranchAction={changeBranch}
+              onBranchAction={(request: BranchActionRequest) =>
+                changeTasks(() =>
+                  branchAction({ environmentId, input: { projectId: project.id, ...request } }),
+                )
+              }
+              onCloseTask={(issueId) =>
+                changeTasks(() =>
+                  ownerAction({
+                    environmentId,
+                    input: { projectId: project.id, issueId, action: "close" },
+                  }),
+                )
+              }
             />
           ),
         }}

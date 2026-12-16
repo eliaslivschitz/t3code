@@ -167,6 +167,7 @@ import ForkMigration0130 from "./Migrations/130_WorkItemVerifications.ts";
 import ForkMigration0131 from "./Migrations/131_DropWorkItems.ts";
 import ForkMigration0132 from "./Migrations/132_BeadBranches.ts";
 import ForkMigration0133 from "./Migrations/133_StallWatchdogHistory.ts";
+import ForkMigration0134 from "./Migrations/134_BeadsThreadSync.ts";
 import Migration0136 from "./Migrations/136_DropUnusedNodeAndTurnItemIndexes.ts";
 import Migration0137 from "./Migrations/137_EffectClaimIndex.ts";
 import Migration0138 from "./Migrations/138_ActiveShellIndexDelegatedFrom.ts";
@@ -344,6 +345,7 @@ const forkMigrationEffects = {
   131: ForkMigration0131,
   132: ForkMigration0132,
   133: ForkMigration0133,
+  134: ForkMigration0134,
 };
 
 // Fork-only migrations live in their own ledger table; see forkMigrationLedger.ts.

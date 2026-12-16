@@ -97,6 +97,7 @@ export type T3McpToolSummaryAction =
   | "html-render"
   | "thread-page-update"
   | "thread-page-read"
+  | "thread-page-ack"
   | "send-to-user"
   | "feedback"
   | "tool-search";
@@ -512,6 +513,10 @@ const T3_MCP_TOOL_DEFINITIONS = {
     "thread-page-update",
   ),
   thread_page_read: tool(["Read", "Reading", "Read", "the thread page"], "thread-page-read"),
+  thread_page_ack: tool(
+    ["Answer", "Answering", "Answered", "thread page reactions"],
+    "thread-page-ack",
+  ),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
   t3_feedback: tool(["Write", "Writing", "Wrote", "T3 feedback"], "feedback"),
   tool_search: tool(["Search", "Searching", "Searched", "T3 tools"], "tool-search"),

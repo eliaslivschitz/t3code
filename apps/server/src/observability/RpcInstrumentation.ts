@@ -344,6 +344,9 @@ const RPC_AGGREGATES = {
   [WS_METHODS.stallWatchdogHistory]: "server",
   [WS_METHODS.runStallWatchdogNow]: "server",
   [WS_METHODS.clearStallWatchdogHistory]: "server",
+  [WS_METHODS.threadPageState]: "thread-page",
+  [WS_METHODS.threadPageInteract]: "thread-page",
+  [WS_METHODS.threadPageFlush]: "thread-page",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";

@@ -51,6 +51,8 @@
         // build-android-plus.ps1 runs this by path after expo prebuild.
         "assert-android-worktree-deps.ts",
         "prepare-server-compile-cache.cjs",
+        // An agent thread runs the replay lab by path, with the facts file it recorded.
+        "replay-lab.ts",
         "run-personal-android-release.ts",
         "smoke-desktop-app.ts",
         "verify-windows-desktop-artifact.ts",

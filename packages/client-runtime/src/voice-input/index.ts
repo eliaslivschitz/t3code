@@ -61,6 +61,16 @@ export {
   type GeminiLiveSocketLike,
 } from "./geminiLive.ts";
 export { buildOpenAIRealtimeSetup } from "./openaiRealtime.ts";
+export {
+  createThreadPageOutbox,
+  restoreThreadPageSpeech,
+  splitThreadPageSpeech,
+  threadPageRejection,
+  type HeardWord,
+  type ThreadPageSendResult,
+} from "./threadPageSpeech.ts";
+// desktop-only: the mobile recorder shows no live text to time words by, so it splits by elapsed time
+export { trackHeardWords } from "./threadPageSpeech.ts";
 export { openSpeechStream } from "./stream.ts";
 export {
   VoiceTranscriptionError,

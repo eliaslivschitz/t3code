@@ -18,11 +18,12 @@ export type ProjectWorkPage = {
 export type ProjectTasksAction =
   | { readonly kind: "work-view"; readonly view: ProjectWorkView }
   | { readonly kind: "tasks-refresh" }
-  | ({ readonly kind: "branch-action" } & BranchActionRequest);
+  | ({ readonly kind: "branch-action" } & BranchActionRequest)
+  | { readonly kind: "task-close"; readonly issueId: string };
 
 const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
 
-/** The page's tasks actions; anything else is null. The server validates the branch change too. */
+/** The page's tasks actions; anything else is null. The server validates each change too. */
 export function parseProjectTasksAction(
   message: object & { readonly kind: unknown },
 ): ProjectTasksAction | null {
@@ -35,6 +36,10 @@ export function parseProjectTasksAction(
     }
     case "tasks-refresh":
       return { kind: "tasks-refresh" };
+    case "task-close": {
+      const issueId = field("issueId");
+      return isText(issueId) ? { kind: "task-close", issueId } : null;
+    }
     case "branch-action": {
       const [action, issueId, branch, reason] = ["action", "issueId", "branch", "reason"].map(
         field,

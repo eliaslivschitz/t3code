@@ -69,11 +69,14 @@ import * as SpeechModelStore from "./speech/SpeechModelStore.ts";
 import * as HexService from "./speech/hex/HexService.ts";
 import * as BeadBranchStatus from "./beads/BeadBranchStatus.ts";
 import * as BeadsService from "./beads/BeadsService.ts";
+import * as BeadsThreadSync from "./beads/BeadsThreadSync.ts";
 import * as BeadsTurnJudge from "./beads/BeadsTurnJudge.ts";
 import * as LocalSpeechSynthesis from "./speech/LocalSpeechSynthesis.ts";
 import * as MathSpeech from "./speech/MathSpeech.ts";
 import * as SpeechAligner from "./speech/SpeechAligner.ts";
 import * as StallWatchdog from "./stallWatchdog/StallWatchdog.ts";
+import * as ThreadPageConcierge from "./htmlRender/ThreadPageConcierge.ts";
+import * as ThreadPageInteractions from "./htmlRender/ThreadPageInteractions.ts";
 import * as SpeechService from "./speech/SpeechService.ts";
 import * as CloudSpeech from "./speech/CloudSpeech.ts";
 import * as DecisionEngine from "./decisionEngine/DecisionEngine.ts";
@@ -867,6 +870,11 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ),
   Layer.effectDiscard(
     Effect.gen(function* () {
+      yield* (yield* BeadsThreadSync.BeadsThreadSync).start();
+    }),
+  ).pipe(Layer.provide(BeadsThreadSync.layer), Layer.provide(BeadsService.layer)),
+  Layer.effectDiscard(
+    Effect.gen(function* () {
       yield* (yield* StallWatchdog.StallWatchdog).start();
     }),
   ).pipe(
@@ -1103,6 +1111,9 @@ const layerMakeRoutes = Layer.mergeAll(
   ),
   // Shares the WebSocket's ProviderMaintenanceRunner, so its updates queue behind manual ones.
   ProviderAutoUpdate.layer,
+  Layer.effectDiscard(
+    ThreadPageConcierge.ThreadPageConcierge.pipe(Effect.flatMap((concierge) => concierge.start())),
+  ).pipe(Layer.provide(ThreadPageConcierge.layer)),
 ).pipe(
   Layer.provide(
     PullRequestReviewGuideService.layer.pipe(Layer.provide(PullRequestReviewGuides.layer)),
@@ -1129,7 +1140,9 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provide(Layer.merge(DesktopBrowserChannel.layer, PreviewAgentActivity.layer)),
     ),
   ),
-  Layer.provide(PreviewBrowser.layer),
+  // The page store sits here, not with the core services, because it needs the preview browser.
+  // One instance, so the WebSocket routes and the MCP tools record on the page the concierge answers.
+  Layer.provide(ThreadPageInteractions.layer.pipe(Layer.provideMerge(PreviewBrowser.layer))),
   // Links to other environments, shared by clients (WebSocket) and agents (/mcp).
   Layer.provide(
     Layer.mergeAll(PeerForwarding.layer, PeerThreadRelay.layer, PeerClientPairing.layer).pipe(

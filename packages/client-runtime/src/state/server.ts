@@ -2121,6 +2121,19 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.clearStallWatchdogHistory,
       concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
     }),
+    threadPageState: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:thread-page-state",
+      tag: WS_METHODS.threadPageState,
+    }),
+    threadPageInteract: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:thread-page-interact",
+      tag: WS_METHODS.threadPageInteract,
+    }),
+    threadPageFlush: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:thread-page-flush",
+      tag: WS_METHODS.threadPageFlush,
+      concurrency: { mode: "singleFlight", key: ({ input }) => input.threadId },
+    }),
     updateStateAtom,
     settingsValueAtom,
     hiddenThreadTagsAtom,
