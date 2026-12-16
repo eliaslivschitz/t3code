@@ -25,11 +25,18 @@ import {
   type IncomingShareDraft,
 } from "./incoming-share-model";
 import { createIncomingSharePayloadReader } from "./incoming-share-native";
+import {
+  cameraImportTakeId,
+  isCameraImportableShare,
+  sharedVideoName,
+} from "./share-videos-to-camera";
+import { notifyCameraTakesChanged, uploadPendingTakes } from "../camera/cameraUploads";
+import { nativeCamera } from "../camera/nativeCamera";
 import { IncomingShareInbox } from "./incoming-share-inbox";
 import { persistComposerAttachmentFile } from "../../lib/composerImages";
 import { subscribeAppActive } from "../../lib/appState";
 import { coalescedRun } from "../../lib/coalescedRun";
-import { rootNavigationRef } from "../../lib/rootNavigation";
+import { rootNavigationRef, whenRootNavigationReady } from "../../lib/rootNavigation";
 import { selectWorkspaceDetail } from "../layout/workspace/workspace-detail-selection";
 import { isDraftThreadRoute } from "../threads/thread-route-state";
 import { makeIncomingShareImports } from "../threads/incomingShareImport";
@@ -292,11 +299,120 @@ function reportRefreshFailure(cause: unknown) {
   ]);
 }
 
+// Answers for the native share on screen, by share id. "failed" holds the share until the user
+// picks Retry or Cancel, so a resume does not retry a failing import on its own.
+const shareDestinations = new Map<string, "chat" | "camera" | "failed">();
+let askingShareId: string | null = null;
+
+function askShareDestination(shareId: string, count: number) {
+  if (askingShareId === shareId) return;
+  askingShareId = shareId;
+  const answer = (destination?: "chat" | "camera") => {
+    askingShareId = null;
+    if (!destination) return;
+    shareDestinations.set(shareId, destination);
+    void refreshIncomingShares();
+  };
+  Dialog.alert(
+    count === 1 ? m(msg("Where should this video go?")) : m(msg("Where should these videos go?")),
+    m(msg("The camera library sends videos to your computer, like a take you recorded.")),
+    [
+      { text: m(msg("Chat")), onPress: () => answer("chat") },
+      { text: m(msg("Camera library")), onPress: () => answer("camera") },
+    ],
+    // Replaced by another dialog: ask again on the next resume.
+    { cancelable: false, onDismiss: () => answer() },
+  );
+}
+
+function clearNativeShare() {
+  try {
+    clearSharedPayloads();
+  } catch (error) {
+    console.warn("[incoming-share] could not acknowledge native payload", error);
+  }
+}
+
+function reportCameraImportFailure(shareId: string, cause: unknown) {
+  shareDestinations.set(shareId, "failed");
+  Dialog.alert(
+    m(msg("Could not add the video to the camera library")),
+    cause instanceof Error ? cause.message : String(cause),
+    [
+      {
+        text: m(msg("Cancel")),
+        style: "cancel",
+        onPress: () => {
+          shareDestinations.delete(shareId);
+          clearNativeShare();
+        },
+      },
+      {
+        text: m(msg("Retry")),
+        onPress: () => {
+          shareDestinations.set(shareId, "camera");
+          void refreshIncomingShares();
+        },
+      },
+    ],
+    { cancelable: false },
+  );
+}
+
+/**
+ * Offers a share of only videos to the camera library before the chat sees it: the chat keeps
+ * files only up to its attachment limit, and camera videos are usually far larger.
+ * True while the camera owns the share (asking, importing, or waiting on a retry).
+ */
+async function routeSharedVideosToCamera(): Promise<boolean> {
+  const camera = nativeCamera;
+  if (!camera) return false;
+  const payloads = getIncomingSharePayloads();
+  if (!isCameraImportableShare(payloads)) return false;
+  const shareId = await incomingShareIdForPayloads(payloads);
+  const destination = shareDestinations.get(shareId);
+  if (destination === undefined) {
+    askShareDestination(shareId, payloads.length);
+    return true;
+  }
+  if (destination === "failed") return true;
+  shareDestinations.delete(shareId);
+  if (destination === "chat") return false;
+  try {
+    for (const [index, payload] of payloads.entries()) {
+      await camera.importTake(
+        payload.value,
+        cameraImportTakeId(shareId, index),
+        sharedVideoName(payload),
+      );
+    }
+  } catch (cause) {
+    reportCameraImportFailure(shareId, cause);
+    return true;
+  }
+  // A newer share that arrived during the copy replaced this one; leave it for the next refresh.
+  const current = getIncomingSharePayloads();
+  if (current.length > 0 && (await incomingShareIdForPayloads(current)) === shareId) {
+    clearNativeShare();
+    await removeReplayedPayloadFiles(payloads);
+  }
+  notifyCameraTakesChanged();
+  void uploadPendingTakes();
+  whenRootNavigationReady(() =>
+    rootNavigationRef.dispatch(CommonActions.navigate({ name: "CameraTakes" })),
+  );
+  return true;
+}
+
 // A resume while a refresh runs may carry a native handoff that refresh already
 // passed, so it queues one more refresh instead of joining the running one.
 const refreshIncomingShares = coalescedRun(async () => {
   const enabled = receiveSharingEnabled();
   try {
+    if (enabled && (await routeSharedVideosToCamera())) {
+      publish(await incomingShareInbox.refresh({ ingestNative: false }));
+      return;
+    }
     publish(await incomingShareInbox.refresh({ ingestNative: enabled }));
   } catch (cause) {
     const persisted = await incomingShareInbox.refresh({ ingestNative: false }).catch(() => null);

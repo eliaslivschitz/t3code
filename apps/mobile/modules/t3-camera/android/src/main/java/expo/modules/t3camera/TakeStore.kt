@@ -3,6 +3,9 @@ package expo.modules.t3camera
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
@@ -102,6 +105,117 @@ class TakeStore(private val context: Context) {
     json.put("state", "ready")
     save(json)
     publish(json)
+  }
+
+  /**
+   * Copies a video shared from another app into the library as a finished take, so it uploads
+   * like one. The entry is written only after the copy completes: a half copy must never look
+   * recovered. Importing the same [takeId] again returns the existing take.
+   */
+  fun importVideo(source: Uri, takeId: String, originalName: String): JSONObject {
+    get(takeId)?.let { return it }
+    val capturedAt = dateTaken(source) ?: System.currentTimeMillis()
+    val day = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(capturedAt))
+    val time = SimpleDateFormat("HHmmss", Locale.US).format(Date(capturedAt))
+    val stem = safeSegment(originalName.substringBeforeLast('.').ifBlank { "video" }).take(60)
+    val fileName = "${day}_${time}_$stem.mp4"
+    val relativePath = "Movies/T3 Camera/$day/"
+    val values = ContentValues().apply {
+      put(MediaStore.Video.Media.DISPLAY_NAME, fileName)
+      put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+      put(MediaStore.Video.Media.RELATIVE_PATH, relativePath)
+      put(MediaStore.Video.Media.DATE_TAKEN, capturedAt)
+      put(MediaStore.Video.Media.IS_PENDING, 1)
+    }
+    val uri = resolver.insert(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
+      ?: error("Could not create the video file")
+    try {
+      val input = resolver.openInputStream(source) ?: error("The shared video is no longer available.")
+      val copied = input.use { from ->
+        (resolver.openOutputStream(uri) ?: error("Could not write the video file")).use { from.copyTo(it, 1 shl 20) }
+      }
+      check(copied > 0) { "The shared video is empty." }
+      // Probed from the local copy: the source may be a stream or a cloud file that is slow to reopen.
+      val json = JSONObject()
+        .put("takeId", takeId)
+        .put("projectId", "inbox")
+        .put("projectTitle", "Camera")
+        .put("fileName", fileName)
+        .put("relativePath", relativePath)
+        .put("uri", uri.toString())
+        .put("capturedAt", capturedAt)
+        .put("state", "ready")
+        .put("imported", true)
+        .put("sizeBytes", copied)
+        .put("capture", importedCapture(uri))
+        .put("upload", JSONObject().put("state", "pending").put("receivedBytes", 0))
+      save(json)
+      publish(json)
+      return json
+    } catch (error: Throwable) {
+      runCatching { resolver.delete(uri, null, null) }
+      throw error
+    }
+  }
+
+  private fun dateTaken(source: Uri): Long? = runCatching {
+    resolver.query(source, arrayOf(MediaStore.Video.Media.DATE_TAKEN), null, null, null)?.use { cursor ->
+      if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0).takeIf { it > 0 } else null
+    }
+  }.getOrNull()
+
+  /** What the file says about itself; anything it does not say stays 0 or a neutral label. */
+  private fun importedCapture(source: Uri): JSONObject {
+    val capture = JSONObject()
+      .put("lens", "import")
+      .put("dynamicRange", "sdr")
+      .put("audioKind", "none")
+      .put("audioDevice", "none")
+    runCatching {
+      val retriever = MediaMetadataRetriever()
+      try {
+        retriever.setDataSource(context, source)
+        fun number(key: Int) = retriever.extractMetadata(key)?.toLongOrNull() ?: 0L
+        val rotation = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+        val width = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+        val height = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+        val durationMs = number(MediaMetadataRetriever.METADATA_KEY_DURATION)
+        val frames = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)
+        val upright = rotation == 90L || rotation == 270L
+        capture.put("width", if (upright) height else width)
+        capture.put("height", if (upright) width else height)
+        capture.put("durationMs", durationMs)
+        capture.put("videoBitrate", number(MediaMetadataRetriever.METADATA_KEY_BITRATE))
+        if (frames > 0 && durationMs > 0) capture.put("fps", Math.round(frames * 1000.0 / durationMs))
+      } finally {
+        retriever.release()
+      }
+    }
+    runCatching {
+      val extractor = MediaExtractor()
+      try {
+        extractor.setDataSource(context, source, null)
+        for (index in 0 until extractor.trackCount) {
+          val format = extractor.getTrackFormat(index)
+          val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
+          when {
+            mime == MediaFormat.MIMETYPE_VIDEO_HEVC -> capture.put("videoCodec", "hevc")
+            mime == MediaFormat.MIMETYPE_VIDEO_AVC -> capture.put("videoCodec", "h264")
+            mime.startsWith("video/") && !capture.has("videoCodec") ->
+              mime.removePrefix("video/").trim().take(32).takeIf { it.isNotEmpty() }?.let { capture.put("videoCodec", it) }
+            mime.startsWith("audio/") && !capture.has("audioSampleRate") -> {
+              capture.put("audioKind", "other")
+              capture.put("audioDevice", "Shared video")
+              capture.put("audioSampleRate", format.getInteger(MediaFormat.KEY_SAMPLE_RATE, 0))
+              capture.put("audioChannels", format.getInteger(MediaFormat.KEY_CHANNEL_COUNT, 0))
+            }
+          }
+        }
+      } finally {
+        extractor.release()
+      }
+    }
+    return capture
   }
 
   /** A take that was still recording when the process died keeps every closed fragment. */
