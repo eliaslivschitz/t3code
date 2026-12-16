@@ -14776,5 +14776,8 @@
   "c598f84efb5ae251": "Beslutslogg",
   "d214ea6f26024cf5": "Överlämning",
   "0878b0244665f2b1": "Testplanering",
-  "092a196ecc319068": "Riskbedömning"
+  "092a196ecc319068": "Riskbedömning",
+  "5e2ca065ba2475ce": "Det gick inte att öppna OpenWA-panelen.",
+  "9e48a12b0055251b": "Kräver behörighet att läsa och skicka WhatsApp-meddelanden, hantera leverantörer och använda terminaler i den här miljön.",
+  "e8208b420a8b0394": "OpenWA-konsol för den länkade sessionen."
 }

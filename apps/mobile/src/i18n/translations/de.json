@@ -14959,5 +14959,8 @@
   "c598f84efb5ae251": "Entscheidungsprotokoll",
   "d214ea6f26024cf5": "Übergabe",
   "0878b0244665f2b1": "Testplan",
-  "092a196ecc319068": "Risikoprüfung"
+  "092a196ecc319068": "Risikoprüfung",
+  "5e2ca065ba2475ce": "Das OpenWA-Dashboard konnte nicht geöffnet werden.",
+  "9e48a12b0055251b": "Benötigt in dieser Umgebung die Berechtigungen zum Lesen und Senden von WhatsApp-Nachrichten, zum Verwalten von Anbietern und zum Verwenden von Terminals.",
+  "e8208b420a8b0394": "OpenWA-Konsole für die verknüpfte Sitzung."
 }

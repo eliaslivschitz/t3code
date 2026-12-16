@@ -24234,5 +24234,8 @@
   "c598f84efb5ae251": "Registro de decisões",
   "d214ea6f26024cf5": "Transferência",
   "0878b0244665f2b1": "Plano de testes",
-  "092a196ecc319068": "Análise de riscos"
+  "092a196ecc319068": "Análise de riscos",
+  "5e2ca065ba2475ce": "Não foi possível abrir o painel do OpenWA.",
+  "9e48a12b0055251b": "Este ambiente exige permissões para ler e enviar mensagens do WhatsApp, gerenciar provedores e usar terminais.",
+  "e8208b420a8b0394": "Console do OpenWA para a sessão vinculada."
 }

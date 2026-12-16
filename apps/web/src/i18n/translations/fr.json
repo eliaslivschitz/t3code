@@ -24339,5 +24339,8 @@
   "c598f84efb5ae251": "Journal des décisions",
   "d214ea6f26024cf5": "Passage de relais",
   "0878b0244665f2b1": "Plan de test",
-  "092a196ecc319068": "Analyse des risques"
+  "092a196ecc319068": "Analyse des risques",
+  "5e2ca065ba2475ce": "Impossible d’ouvrir le tableau de bord OpenWA.",
+  "9e48a12b0055251b": "Cet environnement requiert les autorisations de lecture et d’envoi sur WhatsApp, de gestion des fournisseurs et d’utilisation des terminaux.",
+  "e8208b420a8b0394": "Console OpenWA de la session associée."
 }

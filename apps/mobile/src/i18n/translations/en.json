@@ -14696,5 +14696,8 @@
   "c598f84efb5ae251": "Decision log",
   "d214ea6f26024cf5": "Handoff",
   "0878b0244665f2b1": "Test plan",
-  "092a196ecc319068": "Risk review"
+  "092a196ecc319068": "Risk review",
+  "5e2ca065ba2475ce": "Could not open the OpenWA dashboard",
+  "9e48a12b0055251b": "Needs the Read WhatsApp, Send WhatsApp, Manage providers and Use terminals permissions on this environment.",
+  "e8208b420a8b0394": "OpenWA's console for the linked session."
 }

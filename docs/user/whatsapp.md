@@ -24,7 +24,9 @@ Grant paired T3 clients **Read WhatsApp** and, for clients used to send messages
 
 ## Check and relink the connection
 
-Open **Settings → Apps → OpenWA** to see whether WhatsApp is linked, which account and gateway the environment uses, and what agents may read. When WhatsApp unlinks the session, the page shows a QR code to scan from **Linked devices** on your phone. On the same phone, choose **Get pairing code** and enter the code under **Link with phone number instead**. A stopped session has **Start session**. Linking and starting need **Read WhatsApp** and **Manage providers**. **Open dashboard** opens OpenWA's own console inside T3, where you sign in with an OpenWA key. On desktop and web it needs **Control previews** and **Operate tasks**; on mobile, a gateway on the host's localhost needs the host's preview tunnel and **Use terminals**.
+Open **Settings → Apps → OpenWA** to see whether WhatsApp is linked, which account and gateway the environment uses, and what agents may read. When WhatsApp unlinks the session, the page shows a QR code to scan from **Linked devices** on your phone. On the same phone, choose **Get pairing code** and enter the code under **Link with phone number instead**. Return to Settings to see the updated link status. A stopped session has **Start session**. Linking and starting need **Read WhatsApp** and **Manage providers**.
+
+**Open dashboard** signs you in to OpenWA's console for this session using the environment's configured key. The gateway must support browser sign-in handoffs, and the key must be scoped to this session with a non-admin role and no chat allowlist. Opening the console also needs **Send WhatsApp** and **Use terminals**. On desktop and web it needs **Control previews** and **Operate tasks**. On mobile, a gateway on the host's localhost needs the host's preview tunnel.
 
 ## Keep the gateway running
 

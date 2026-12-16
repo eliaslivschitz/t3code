@@ -803,6 +803,7 @@ export const WS_METHODS = {
   whatsappGatewayPairingQr: "whatsapp.gatewayPairingQr",
   whatsappGatewayPairingCode: "whatsapp.gatewayPairingCode",
   whatsappGatewayStart: "whatsapp.gatewayStart",
+  whatsappGatewayDashboard: "whatsapp.gatewayDashboard",
   serverGetUsageSummary: "server.getUsageSummary",
   serverGetProjectDashboard: "server.getProjectDashboard",
   serverRefreshUsageRates: "server.refreshUsageRates",
@@ -1565,6 +1566,11 @@ const WsWhatsAppGatewayStartRpc = Rpc.make(WS_METHODS.whatsappGatewayStart, {
   payload: WhatsAppAccount,
   success: Schema.Void,
   error: Schema.Union([EnvironmentAuthorizationError, WhatsAppError]),
+});
+const WsWhatsAppGatewayDashboardRpc = Rpc.make(WS_METHODS.whatsappGatewayDashboard, {
+  payload: WhatsAppAccount,
+  success: Schema.Struct({ url: Schema.NonEmptyString }),
+  error: WhatsAppError,
 });
 
 const WsServerGetUsageSummaryRpc = Rpc.make(WS_METHODS.serverGetUsageSummary, {
@@ -3337,6 +3343,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsWhatsAppGatewayPairingQrRpc,
   WsWhatsAppGatewayPairingCodeRpc,
   WsWhatsAppGatewayStartRpc,
+  WsWhatsAppGatewayDashboardRpc,
   WsServerGetUsageSummaryRpc,
   WsServerGetProjectDashboardRpc,
   WsServerRefreshUsageRatesRpc,
