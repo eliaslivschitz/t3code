@@ -1048,10 +1048,14 @@ function ThreadRouteContent(
           })
       : undefined;
   useOpenOnThreadPage(
-    selectedThread && !props.inspectorPresentation
+    // The page opens over the thread itself, not over its files or a link into a preview.
+    selectedThread &&
+      !props.inspectorPresentation &&
+      props.renderInspector === undefined &&
+      previewTarget === undefined
       ? scopedThreadKey(selectedThread.environmentId, selectedThread.id)
       : null,
-    selectedThread ? selectedThread.opensOnPage === true : undefined,
+    selectedThread,
     handleOpenThreadPage,
   );
 
