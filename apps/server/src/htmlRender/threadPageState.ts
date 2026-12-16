@@ -557,8 +557,6 @@ export const unansweredEvents = (page: StoredPage, now: number): ReadonlyArray<S
 export interface ConciergeOutcome {
   readonly replies: ReadonlyArray<{ readonly itemId: string; readonly text: string }>;
   readonly patches: ReadonlyArray<ThreadPagePatch>;
-  /** Patches the model wrote that could not be used, named so its next turn knows. */
-  readonly rejected: ReadonlyArray<string>;
   readonly forwardMessage: string | undefined;
   readonly remember: string | undefined;
   readonly forwardNow: boolean;
@@ -623,7 +621,6 @@ export function applyConcierge(
   const did = [
     ...kept.map(didPatch),
     ...(lost.length === 0 ? [] : [`patches dropped, item gone: ${[...new Set(lost)].join(", ")}`]),
-    ...outcome.rejected.map((reason) => `patch refused: ${reason}`),
     ...(outcome.forwardMessage === undefined || waiting.length === 0
       ? []
       : [`queued for the agent: ${quote(clipped(outcome.forwardMessage, TURN_SPEECH_CHARS))}`]),
@@ -638,7 +635,7 @@ export function applyConcierge(
     ...(did === "" ? {} : { did }),
     forwarded: outcome.forwardNow,
   };
-  return {
+  const next = {
     ...page,
     events,
     items,
@@ -659,4 +656,8 @@ export function applyConcierge(
           ].slice(-MAX_FORWARDS),
         }),
   };
+  // A press made in silence was not pending until this turn asked to forward it.
+  return next.autoSendAt === undefined && hasPending(next)
+    ? { ...next, autoSendAt: now + AUTO_SEND_IDLE_MS }
+    : next;
 }

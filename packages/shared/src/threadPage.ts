@@ -161,26 +161,36 @@ export type ThreadPageRequest =
     };
 
 const decodeInteraction = Schema.decodeUnknownOption(ThreadPageInteraction);
-const MAX_HOLD_MS = 3 * 60_000;
+// The page ends a hold itself at this length, so no real one reports more.
+const MAX_HOLD_MS = 60_000;
+const HOLD_SLACK_MS = 1_500;
 const GESTURE_MS = 5_000;
 // A choice made in a native picker, or typed and left, reports some time after the last touch.
 const ANSWER_GESTURE_MS = 60_000;
 
 /**
  * Whether a request may speak for the reader, given when the host last saw them touch the page.
- * The page can forge any request, so only the host's own observation counts. A hold ends long
- * after the press that started it, which is the gesture, so it is allowed its own length.
+ * The page can forge any request, so only the host's own observation counts. A hold began with the
+ * press the host saw, so it can only be as long as the time since then, and only while the reader
+ * is still in the page (`focused`). The page's own `heldMs` never widens the window.
  */
 export function threadPageGestureAllows(
   request: ThreadPageRequest,
   lastGestureAt: number,
   now: number,
+  focused: boolean,
 ): boolean {
   if (request.type === "ready" || request.type === "gesture") return true;
   const age = now - lastGestureAt;
   if (age < 0) return false;
   if (request.type === "flush") return age <= GESTURE_MS;
-  if (request.interaction.kind === "hold") return age <= (request.heldMs ?? 0) + GESTURE_MS;
+  if (request.interaction.kind === "hold") {
+    return (
+      focused &&
+      age <= MAX_HOLD_MS + HOLD_SLACK_MS &&
+      Math.abs(age - (request.heldMs ?? 0)) <= HOLD_SLACK_MS
+    );
+  }
   return age <= (request.interaction.kind === "answer" ? ANSWER_GESTURE_MS : GESTURE_MS);
 }
 
@@ -208,8 +218,12 @@ export function readThreadPageRequest(data: unknown): ThreadPageRequest | undefi
       };
 }
 
-/** The server's state, plus the items whose last interaction the host could not deliver. */
-export type ThreadPageShown = ThreadPageState & { readonly unsent?: ReadonlyArray<string> };
+/** The server's state, plus what only the host knows: what it could not deliver and what is on its way. */
+export type ThreadPageShown = ThreadPageState & {
+  readonly unsent?: ReadonlyArray<string>;
+  /** Items with an interaction the host is still delivering, so the page keeps showing "received". */
+  readonly inFlight?: ReadonlyArray<string>;
+};
 
 /** `listening`: the host has a live microphone, so the page reports holds for speech to attach to. */
 export function threadPageStateMessage(state: ThreadPageShown, listening: boolean) {
@@ -238,7 +252,7 @@ const REACTIONS_CSS =
   ".chip.handling,.chip.sent{border-color:var(--info,currentColor);color:var(--info,inherit)}" +
   ".notes{font-size:12px;color:var(--muted-foreground,inherit);overflow-wrap:anywhere}" +
   ".notes>div{display:flex;align-items:center;gap:4px;margin-block-start:2px}" +
-  ".chip,.notes span,.notes>.reply{unicode-bidi:plaintext}.notes>.reply{display:block;color:var(--foreground,inherit);font-size:13px;white-space:pre-wrap;margin-block-start:4px}" +
+  ".chip,.notes span,.notes>.reply{unicode-bidi:plaintext}.notes>.reply{display:block;color:var(--foreground,inherit);font-size:13px;white-space:pre-wrap;margin-block-start:4px;padding-inline-start:8px;border-inline-start:2px solid var(--border,currentColor)}.notes>.reply::before{content:'✦ ';color:var(--muted-foreground,inherit)}" +
   ".notes button{min-width:24px;height:24px;padding:0 4px}" +
   "form{display:flex;flex-wrap:wrap;gap:6px;margin-block-start:6px}form[hidden]{display:none}" +
   "textarea{flex:1 1 100%;box-sizing:border-box;min-height:56px;font:inherit;color:var(--foreground,inherit);background:var(--background,transparent);border:1px solid var(--input,var(--border,rgba(127,127,127,.45)));border-radius:var(--radius,8px);padding:6px 8px;resize:vertical}" +
@@ -265,6 +279,7 @@ const REACTIONS_COPY = {
     group: "Reactions",
     busy: "Received, thinking…",
     unsent: "Not sent. Try again.",
+    assistant: "Page assistant",
     failed: "No reply. Your input is kept and still goes to the agent.",
     status: {
       sent: "Sent to the agent",
@@ -287,6 +302,7 @@ const REACTIONS_COPY = {
     group: "תגובות",
     busy: "התקבל, חושב…",
     unsent: "לא נשלח. נסו שוב.",
+    assistant: "עוזר הדף",
     failed: "אין תשובה. מה ששלחת נשמר ועדיין יועבר לסוכן.",
     status: {
       sent: "נשלח לסוכן",
@@ -312,7 +328,7 @@ var N=window.ReactNativeWebView,F=window.parent!==window;if(!N&&!F)return;
 var D=document,H=D.documentElement,ID=/^[A-Za-z0-9_.:-]{1,128}$/,PAGE=${JSON.stringify(THREAD_PAGE_WHOLE_PAGE_ITEM_ID)},MAX=${THREAD_PAGE_COMMENT_MAX_CHARS};
 var he=/^(he|iw)/i.test(H.lang||navigator.language||"");
 var T=${JSON.stringify(REACTIONS_COPY)}[he?"he":"en"],E=${JSON.stringify(REACTION_EMOJI)},G=${JSON.stringify(STATUS_GLYPHS)},CSS=${JSON.stringify(REACTIONS_CSS)};
-var bars={},base={},order="",rev="",active=false,listening=false,deadline=0,timer=0,sheet=null,seq=0,foot=null,press=null,skip=null,gestureAt=0,tabbed=[],local={},last={},lost={},lostKey="";
+var bars={},base={},order="",rev="",active=false,listening=false,deadline=0,timer=0,sheet=null,seq=0,foot=null,press=null,skip=null,gestureAt=0,tabbed=[],local={},last={},lost={},lostKey="",fly={},flyKey="";
 function post(method,params){var m={jsonrpc:"2.0",method:method,params:params||{}};if(F)window.parent.postMessage(m,"*");else N.postMessage(JSON.stringify(m));}
 function rid(){seq++;return "r"+Date.now().toString(36)+seq.toString(36)+Math.random().toString(36).slice(2,10);}
 function squash(s,n){return String(s||"").replace(/\s+/g," ").trim().slice(0,n);}
@@ -322,7 +338,10 @@ function snap(n){if(!n||n.nodeType!==1||n===D.body||n===H)return undefined;var o
 function target(id){return id===PAGE?null:D.querySelector('[data-t3-item="'+id+'"]');}
 function send(itemId,kind,value,node,heldMs){var p={id:rid(),itemId:itemId,kind:kind,value:String(value||"").slice(0,MAX)},s=snap(node||target(itemId));if(s)p.element=s;if(heldMs)p.heldMs=Math.round(heldMs);post(${JSON.stringify(INTERACT_METHOD)},p);
 // Shown at once, before the host has answered: the reader sees the touch was taken.
-local[itemId]=1;delete lost[itemId];var b=itemId===PAGE?foot:bars[itemId];if(b){chipFor(b.chip,last[itemId]||{itemId:itemId});if(b.bar)b.bar.className="bar";}}
+var at=Date.now();local[itemId]=at;delete lost[itemId];mark(itemId);
+// A host that refused the request never says so: stop claiming it was received.
+setTimeout(function(){if(local[itemId]===at&&!fly[itemId]){delete local[itemId];mark(itemId);}},2500);}
+function mark(itemId){var b=itemId===PAGE?foot:bars[itemId],g;if(!b)return;g=chipFor(b.chip,last[itemId]||{itemId:itemId});if(b.mark)b.mark.textContent=g;if(b.bar&&g)b.bar.className="bar";}
 function el(tag,cls,text){var n=D.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n;}
 function shadow(host){var r=host.attachShadow({mode:"open"});try{if(!sheet){sheet=new CSSStyleSheet();sheet.replaceSync(CSS);}r.adoptedStyleSheets=[sheet];}catch(x){r.appendChild(el("style",null,CSS));}return r;}
 function form(root,onSend){var f=el("form"),t=el("textarea"),s=el("button","primary",T.send),c=el("button","plain",T.cancel);f.hidden=true;t.dir="auto";t.maxLength=MAX;t.placeholder=T.placeholder;t.setAttribute("aria-label",T.comment);s.type="submit";c.type="button";f.appendChild(t);f.appendChild(s);f.appendChild(c);
@@ -350,12 +369,12 @@ root.appendChild(bar);root.appendChild(notes);
 var f=form(root,function(v){send(id,"comment",v);});cb.addEventListener("click",f.toggle);
 bars[id]={host:host,bar:bar,chip:chip,notes:notes,buttons:buttons,mark:mark,summary:null};place(node,bars[id]);}
 function notesFor(box,id,item){box.textContent="";if(!item)return;
-if(item.reply)box.appendChild(el("div","reply",item.reply));
+if(item.reply){var r=el("div","reply",item.reply);r.title=T.assistant;box.appendChild(r);}
 if(item.answer)box.appendChild(el("div",null,"✓ "+item.answer));
 (item.comments||[]).forEach(function(c){var row=el("div"),x;row.appendChild(el("span",null,"“"+c.text+"”"));
 if(!c.sent){x=el("button",null,"×");x.type="button";x.setAttribute("aria-label",T.remove);x.addEventListener("click",function(){send(id,"clear",c.id);});row.appendChild(x);}
 box.appendChild(row);});}
-function chipFor(chip,item){var id=item&&item.itemId,got=!!(id&&local[id]),st=item&&item.status||"",busy=got||!!(item&&item.thinking),miss=!!(id&&lost[id]&&!busy),bad=!!(item&&item.failed&&!busy),kind=busy?"busy":bad||miss?"failed":st,note=item&&item.note||"";
+function chipFor(chip,item){var id=item&&item.itemId,got=!!(id&&(local[id]||fly[id])),st=item&&item.status||"",busy=got||!!(item&&item.thinking),miss=!!(id&&lost[id]&&!busy),bad=!!(item&&item.failed&&!busy),kind=busy?"busy":bad||miss?"failed":st,note=item&&item.note||"";
 var glyph=[busy?(got?"○ ":"● ")+T.busy:"",miss?"! "+T.unsent:"",bad?"! "+T.failed:"",G[st]||""].filter(Boolean).join(" · "),said=[busy?T.busy:"",miss?T.unsent:"",bad?T.failed:"",st?T.status[st]:""].filter(Boolean).join(". ");
 chip.className="chip"+(kind?" "+kind:"");chip.textContent=glyph||note?glyph+(note?(glyph?" ":"")+note:""):"";
 if(said)chip.setAttribute("aria-label",said+(note?": "+note:""));else chip.removeAttribute("aria-label");return glyph;}
@@ -389,7 +408,11 @@ if(!active){active=true;Array.prototype.forEach.call(D.querySelectorAll("[data-t
 sync(state.patches||[]);
 var by={},id,b,item,glyph,same=state.revision&&state.revision===rev,had=false;rev=state.revision||"";state.items.forEach(function(i){by[i.itemId]=i;});
 var gone=Array.isArray(state.unsent)?state.unsent:[],key=gone.join("|");
-for(id in local)had=true;local={};last=by;same=same&&!had&&key===lostKey;lostKey=key;lost={};gone.forEach(function(i){lost[i]=1;if(!by[i])by[i]={itemId:i,emoji:[],comments:[]};});
+// "Received" stays while the host still holds the interaction, whatever else made it post again.
+var going=Array.isArray(state.inFlight)?state.inFlight:[],fk=going.join("|"),now=Date.now(),kept={};fly={};going.forEach(function(i){fly[i]=1;});
+for(id in local){if(fly[id]||now-local[id]<1500)kept[id]=local[id];else had=true;}
+local=kept;last=by;same=same&&!had&&key===lostKey&&fk===flyKey;lostKey=key;flyKey=fk;lost={};gone.forEach(function(i){lost[i]=1;});
+gone.concat(going).forEach(function(i){if(!by[i])by[i]={itemId:i,emoji:[],comments:[]};});
 deadline=(state.pending||0)&&typeof state.autoSendInMs==="number"?Date.now()+state.autoSendInMs:0;
 if(deadline&&!timer)timer=setInterval(function(){if(!D.hidden)tick();},1000);
 if(same){tick();return;}
@@ -424,13 +447,13 @@ if(k){skip=null;if(Date.now()<k.until&&(k.node===t||k.node.contains(t)||t.contai
 if(t===H||t===D.body||t.closest("a[href],input,select,textarea,label,option,summary")||String(getSelection&&getSelection()||""))return;
 send(ownerId(t),"tap","",t);},true);
 // how: "send" on release, "drop" when the press was interrupted, "key" for a key that came up.
-function lift(how){var p=press;if(!p)return;press=null;clearTimeout(p.wait);
+function lift(how){var p=press;if(!p)return;press=null;clearTimeout(p.wait);clearTimeout(p.cap);
 if(!p.held){if(how==="key")send(ownerId(p.node),"tap","",p.node);return;}
 p.node.style.outline=p.outline;p.node.style.outlineOffset=p.offset;H.style.userSelect=H.style.webkitUserSelect="";
 if(how==="drop")return;
 if(how==="send")skip={node:p.node,until:Date.now()+400};send(ownerId(p.node),"hold","",p.node,Date.now()-p.at);}
 function grip(node,x,y){if(press)lift("drop");var p={node:node,at:Date.now(),x:x,y:y,held:false,outline:node.style.outline,offset:node.style.outlineOffset};
-p.wait=setTimeout(function(){p.held=true;node.style.outline="2px solid var(--ring,currentColor)";node.style.outlineOffset="2px";H.style.userSelect=H.style.webkitUserSelect="none";},${HOLD_AFTER_MS});press=p;}
+p.wait=setTimeout(function(){p.held=true;node.style.outline="2px solid var(--ring,currentColor)";node.style.outlineOffset="2px";H.style.userSelect=H.style.webkitUserSelect="none";},${HOLD_AFTER_MS});p.cap=setTimeout(function(){if(press===p)lift("send");},${MAX_HOLD_MS});press=p;}
 D.addEventListener("pointerdown",function(e){var t=e.target;gesture(e);if(!active||!listening||!e.isTrusted||e.button||ours(t)||t===H||t===D.body)return;grip(t,e.clientX,e.clientY);},true);
 D.addEventListener("pointermove",function(e){if(press&&!press.held&&Math.abs(e.clientX-press.x)+Math.abs(e.clientY-press.y)>12)lift("drop");},true);
 D.addEventListener("pointerup",function(){lift("send");},true);

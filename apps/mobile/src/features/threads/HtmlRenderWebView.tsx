@@ -250,7 +250,7 @@ export function HtmlRenderWebView(props: {
             // A page that loaded again asks again, and its state may not have moved since.
             if (pageRequest.type === "ready" && pageState !== null)
               postThreadPageState(webView.current, pageState, pageListening);
-            if (threadPageGestureAllows(pageRequest, touchedAt.current, Date.now()))
+            if (threadPageGestureAllows(pageRequest, touchedAt.current, Date.now(), true))
               props.threadPage?.onRequest(pageRequest);
             return;
           }

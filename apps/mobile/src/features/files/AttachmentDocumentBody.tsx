@@ -119,7 +119,7 @@ export function AttachmentDocumentBody(props: {
   }
   if (document.kind === "html") {
     const uri = document.uri;
-    return props.htmlRender && props.threadPageOf ? (
+    return THREAD_PAGE_REACTIONS && props.htmlRender && props.threadPageOf ? (
       <InteractiveThreadPage
         key={uri}
         uri={uri}
@@ -155,6 +155,9 @@ export function AttachmentDocumentBody(props: {
     </View>
   );
 }
+
+// desktop-only: thread page reactions and voice wait for a run on a real phone; until then the page stays read-only here
+const THREAD_PAGE_REACTIONS: boolean = false;
 
 const subscribeAppState = (notify: () => void) => {
   const subscription = AppState.addEventListener("change", notify);

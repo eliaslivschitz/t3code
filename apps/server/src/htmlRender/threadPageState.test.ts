@@ -92,7 +92,7 @@ describe("thread page interactions", () => {
 
   it("forwards exactly what the concierge saw, a silent press included", () => {
     let page = record(emptyPage, "r-00000001", "Q1", "tap", "");
-    const quiet = { replies: [], patches: [], rejected: [], remember: undefined };
+    const quiet = { replies: [], patches: [], remember: undefined };
     page = applyConcierge(
       page,
       ["r-00000001"],
@@ -201,7 +201,6 @@ describe("thread page interactions", () => {
           { id: "p1", itemId: "FIX-51", op: "addClass", value: "picked" },
           { id: "p2", itemId: "GONE", op: "addClass", value: "picked" },
         ],
-        rejected: [],
         forwardMessage: undefined,
         remember: undefined,
         forwardNow: false,

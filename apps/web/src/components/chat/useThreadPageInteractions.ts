@@ -55,9 +55,26 @@ export function useThreadPageInteractions(
     readonly itemIds: ReadonlyArray<string>;
   } | null>(null);
   const unsent = lost?.threadKey === threadKey ? lost.itemIds : [];
+  // Items with an interaction still on its way: speech being transcribed, a send being retried.
+  const [flying, setFlying] = useState<{
+    readonly threadKey: string;
+    readonly itemIds: ReadonlyArray<string>;
+  } | null>(null);
+  const inFlight = flying?.threadKey === threadKey ? flying.itemIds : [];
+  const setInFlight = useStableCallback((key: string, itemId: string, going: boolean) =>
+    setFlying((current) => {
+      const before = current?.threadKey === key ? current.itemIds : [];
+      const at = before.indexOf(itemId);
+      // One entry per interaction, so two on one item end separately.
+      if (going) return { threadKey: key, itemIds: [...before, itemId] };
+      return at < 0 ? current : { threadKey: key, itemIds: before.toSpliced(at, 1) };
+    }),
+  );
   const served = held?.threadKey === threadKey ? held.state : null;
   const state: ThreadPageShown | null =
-    served !== null && unsent.length > 0 ? { ...served, unsent } : served;
+    served !== null && (unsent.length > 0 || inFlight.length > 0)
+      ? { ...served, unsent, inFlight: [...new Set(inFlight)] }
+      : served;
   const setUnsent = useStableCallback((key: string, itemId: string, missing: boolean) =>
     setLost((current) => {
       const before = current?.threadKey === key ? current.itemIds : [];
@@ -137,8 +154,12 @@ export function useThreadPageInteractions(
     if (request.type === "ready") refresh();
     else if (request.type === "flush") void outbox().flush();
     else {
-      setUnsent(threadKey, request.interaction.itemId, false);
-      void outbox().interact(request.interaction, request.heldMs);
+      const { itemId } = request.interaction;
+      setUnsent(threadKey, itemId, false);
+      setInFlight(threadKey, itemId, true);
+      void outbox()
+        .interact(request.interaction, request.heldMs)
+        .finally(() => setInFlight(threadKey, itemId, false));
     }
   };
 

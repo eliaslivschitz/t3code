@@ -481,6 +481,10 @@ export function HtmlRenderDocument(props: {
       props.threadPage === undefined ? undefined : readThreadPageRequest(event.data);
     // Asking for the state changes nothing, and the page asks as it loads, before any input.
     if (pageRequest?.type === "ready") {
+      // A reloaded or rewritten page asks again, and the state it needs may not have moved since.
+      if (pageState !== null) {
+        frame.contentWindow?.postMessage(threadPageStateMessage(pageState, pageListening), "*");
+      }
       props.threadPage?.onRequest(pageRequest);
       return;
     }
@@ -489,13 +493,29 @@ export function HtmlRenderDocument(props: {
       // the frame has focus. A hold ends later than that, and a typed answer reports as focus
       // leaves, so the page reports each press as it starts and this remembers the vouched ones.
       const view = frame.ownerDocument.defaultView ?? window;
-      const vouched =
-        frame.ownerDocument.activeElement === frame &&
-        view.navigator.userActivation?.isActive !== false;
+      const focused = frame.ownerDocument.activeElement === frame;
+      const vouched = focused && view.navigator.userActivation?.isActive !== false;
       const now = Date.now();
-      if (vouched) pageGestureAt.current = now;
-      if (vouched || threadPageGestureAllows(pageRequest, pageGestureAt.current, now))
-        props.threadPage?.onRequest(pageRequest);
+      const sincePress = now - pageGestureAt.current;
+      if (pageRequest.type === "gesture") {
+        if (vouched) pageGestureAt.current = now;
+        return;
+      }
+      // A hold is checked against the press this saw even while the browser still vouches: its
+      // length decides whose speech it carries, and the page's word for it is not trusted.
+      const hold = pageRequest.type === "interact" && pageRequest.interaction.kind === "hold";
+      if (
+        (vouched && !hold) ||
+        threadPageGestureAllows(pageRequest, pageGestureAt.current, now, focused)
+      ) {
+        // One press speaks once: what follows needs the browser's word or a new press.
+        pageGestureAt.current = vouched && !hold ? now : Number.NEGATIVE_INFINITY;
+        props.threadPage?.onRequest(
+          pageRequest.type === "interact" && pageRequest.heldMs !== undefined
+            ? { ...pageRequest, heldMs: Math.min(pageRequest.heldMs, sincePress) }
+            : pageRequest,
+        );
+      }
       return;
     }
     if (frame.ownerDocument.activeElement !== frame) return;
