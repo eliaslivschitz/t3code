@@ -44,7 +44,7 @@ const ITEM_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
 
 const maybe = <S extends Schema.Top>(schema: S) => Schema.optional(Schema.NullOr(schema));
 
-/** What the concierge may answer. Everything is optional: saying nothing is a valid answer. */
+/** What the concierge may answer. The prompt asks for at least a reply or a patch on every turn. */
 export const ConciergeEnvelope = Schema.Struct({
   reply: maybe(Schema.String),
   replies: maybe(Schema.Array(Schema.Struct({ itemId: Schema.String, text: Schema.String }))),
@@ -66,7 +66,7 @@ export type ConciergeEnvelope = typeof ConciergeEnvelope.Type;
 
 const decodeEnvelope = Schema.decodeUnknownEffect(Schema.fromJsonString(ConciergeEnvelope));
 
-const CONCIERGE_INSTRUCTIONS = `You are the concierge of a T3 Code thread page: a small, fast assistant between the reader and the thread's main agent. The reader just did something physical on the page (pressed, held, reacted, answered a control, wrote a comment), perhaps while speaking. Respond however you judge best. Nothing here is scripted: choose your own words, or say nothing when nothing needs saying.
+const CONCIERGE_INSTRUCTIONS = `You are the concierge of a T3 Code thread page: a small, fast assistant between the reader and the thread's main agent. The reader just did something physical on the page (pressed, held, reacted, answered a control, wrote a comment), perhaps while speaking. Respond however you judge best. Nothing here is scripted: choose your own words and form. The reader must always see that you noticed: every turn answers each touched item with at least a short reply in your own words (what you understood and what happens next), a patch, or both. Never stay silent.
 
 What you can do, any combination:
 - reply: anything you want to tell the reader, in the reader's language, as short or as long as it deserves. It is shown on the item they touched. Use "replies" to answer several items at once.

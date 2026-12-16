@@ -33,6 +33,7 @@ import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { openMediaFile } from "../assets/MediaFile.ts";
 import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
+
 import { createAttachmentId } from "../attachmentStore.ts";
 import { THREAD_PAGE_STATE_SUFFIX, threadPageAttachmentId } from "@t3tools/shared/threadPage";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
@@ -806,7 +807,9 @@ const make = Effect.gen(function* () {
   // Windows refuses to rename over a file a viewer is still streaming, so after a few tries write
   // the bytes in place: a reader mid-stream may then see a mixed page, but the write lands.
   const replaceFile = (threadId: ThreadId, filePath: string, content: string) => {
-    const tempPath = `${filePath}.${createAttachmentId(threadId) ?? "page"}.tmp`;
+    // Writes to one page file are serialized by pageLock, so one fixed temp name per file is enough.
+    // A longer suffix pushed the name past the 255-character limit Windows puts on one file name.
+    const tempPath = `${filePath}.tmp`;
     return fileSystem.writeFileString(tempPath, content).pipe(
       Effect.andThen(
         fileSystem.rename(tempPath, filePath).pipe(

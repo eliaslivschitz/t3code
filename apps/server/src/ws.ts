@@ -5061,6 +5061,7 @@ export const layer = Layer.unwrap(
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
     const beads = yield* BeadsService.BeadsService;
     const beadBranches = yield* BeadBranchStatus.BeadBranchStatus;
+    const threadPageInteractions = yield* ThreadPageInteractions.ThreadPageInteractions;
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
       "GET",
@@ -5184,9 +5185,13 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
               Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
               Layer.provide(
-                Layer.merge(
+                Layer.mergeAll(
                   Layer.succeed(BeadsService.BeadsService, beads),
                   Layer.succeed(BeadBranchStatus.BeadBranchStatus, beadBranches),
+                  Layer.succeed(
+                    ThreadPageInteractions.ThreadPageInteractions,
+                    threadPageInteractions,
+                  ),
                 ),
               ),
               Layer.provide(
