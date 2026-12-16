@@ -70,6 +70,8 @@ import * as LocalSpeechSynthesis from "./speech/LocalSpeechSynthesis.ts";
 import * as MathSpeech from "./speech/MathSpeech.ts";
 import * as SpeechAligner from "./speech/SpeechAligner.ts";
 import * as StallWatchdog from "./stallWatchdog/StallWatchdog.ts";
+import * as ThreadPageConcierge from "./htmlRender/ThreadPageConcierge.ts";
+import * as ThreadPageInteractions from "./htmlRender/ThreadPageInteractions.ts";
 import * as SpeechService from "./speech/SpeechService.ts";
 import * as CloudSpeech from "./speech/CloudSpeech.ts";
 import * as DecisionEngine from "./decisionEngine/DecisionEngine.ts";
@@ -863,6 +865,15 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provide(StallWatchdogHistory.layer),
     Layer.provide(BeadsService.layer),
     Layer.provide(ProjectionStoreV2.layer),
+  ),
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      yield* (yield* ThreadPageConcierge.ThreadPageConcierge).start();
+    }),
+  ).pipe(
+    Layer.provide(ThreadPageConcierge.layer),
+    // Merged so the WebSocket routes and the MCP tools record on the page the concierge answers.
+    Layer.provideMerge(ThreadPageInteractions.layer),
   ),
   ProviderUsageLimitsIngestion.layer,
   layerProviderInstallationRefresh,

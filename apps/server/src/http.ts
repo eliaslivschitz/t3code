@@ -18,7 +18,7 @@ import {
   HTML_RENDER_ESCAPE_SCRIPT,
   HTML_RENDER_FULLSCREEN_PARAM,
 } from "@t3tools/shared/htmlRender";
-import { isThreadPageAttachmentId } from "@t3tools/shared/threadPage";
+import { THREAD_PAGE_REACTIONS_SCRIPT, isThreadPageAttachmentId } from "@t3tools/shared/threadPage";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import {
   DESKTOP_READINESS_CHALLENGE_MAX_LENGTH,
@@ -289,10 +289,10 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
 ) {
   const headers = assetResponseHeaders(asset.path, asset);
   const isFilePreview = asset.renderIntent === "file-preview";
-  if (
-    isFilePreview ||
-    isThreadPageAttachmentId(asset.path.replace(/^.*[\\/]/, "").replace(/\.html$/i, ""))
-  ) {
+  const isThreadPage = isThreadPageAttachmentId(
+    asset.path.replace(/^.*[\\/]/, "").replace(/\.html$/i, ""),
+  );
+  if (isFilePreview || isThreadPage) {
     // The signed URL stays the same while the file changes, so a reload must revalidate.
     headers["Cache-Control"] = "private, no-cache";
   }
@@ -337,11 +337,13 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
       );
     }
   }
-  if (
-    asset.forwardHtmlEscape &&
-    !asset.download &&
-    headers["Content-Type"] === "text/html; charset=utf-8"
-  ) {
+  // Served scripts ride after the stored page, so pages published earlier get them too.
+  const servedScripts =
+    asset.download || headers["Content-Type"] !== "text/html; charset=utf-8"
+      ? ""
+      : (asset.forwardHtmlEscape ? HTML_RENDER_ESCAPE_SCRIPT : "") +
+        (isThreadPage ? THREAD_PAGE_REACTIONS_SCRIPT : "");
+  if (servedScripts !== "") {
     if (method === "HEAD") {
       return HttpServerResponse.stream(Stream.empty, { status: 200, headers });
     }
@@ -349,7 +351,7 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     return HttpServerResponse.stream(
       fs
         .stream(asset.path)
-        .pipe(Stream.concat(Stream.make(new TextEncoder().encode(HTML_RENDER_ESCAPE_SCRIPT)))),
+        .pipe(Stream.concat(Stream.make(new TextEncoder().encode(servedScripts)))),
       { headers },
     );
   }

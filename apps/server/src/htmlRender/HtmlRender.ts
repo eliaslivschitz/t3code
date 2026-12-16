@@ -34,7 +34,7 @@ import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { openMediaFile } from "../assets/MediaFile.ts";
 import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
 import { createAttachmentId } from "../attachmentStore.ts";
-import { threadPageAttachmentId } from "@t3tools/shared/threadPage";
+import { THREAD_PAGE_STATE_SUFFIX, threadPageAttachmentId } from "@t3tools/shared/threadPage";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerConfig from "../config.ts";
@@ -277,6 +277,18 @@ export class HtmlRender extends Context.Service<
     readonly readThreadPage: (
       threadId: ThreadId,
     ) => Effect.Effect<string | undefined, HtmlRenderStoreError>;
+    /**
+     * Reads the page's reaction sidecar and, when `change` returns new content, replaces it, all
+     * under the page's write lock. The sidecar is its own file because a byte changed in the page
+     * moves its revision, which reloads every open viewer.
+     */
+    readonly modifyThreadPageState: <A>(
+      threadId: ThreadId,
+      change: (current: {
+        readonly state: string | undefined;
+        readonly source: string | undefined;
+      }) => readonly [A, string | undefined],
+    ) => Effect.Effect<A, HtmlRenderStoreError>;
     readonly preview: (
       input: HtmlRenderSource & {
         readonly threadId?: ThreadId | undefined;
@@ -759,8 +771,8 @@ const make = Effect.gen(function* () {
 
   // The source the agent wrote, before the theme and inlined images, sits in the attachment's
   // text sidecar, which every attachment cleanup already removes with the page.
-  const readPageSource = (filePath: string) =>
-    fileSystem.readFileString(`${filePath}.txt`).pipe(
+  const readSidecar = (path: string) =>
+    fileSystem.readFileString(path).pipe(
       Effect.map((source): string | undefined => source),
       Effect.catchTags({
         PlatformError: (error) =>
@@ -769,6 +781,7 @@ const make = Effect.gen(function* () {
             : Effect.fail(new HtmlRenderStoreError({ cause: error })),
       }),
     );
+  const readPageSource = (filePath: string) => readSidecar(`${filePath}.txt`);
 
   const applyEdits = Effect.fn("HtmlRender.applyEdits")(function* (
     source: string | undefined,
@@ -851,6 +864,29 @@ const make = Effect.gen(function* () {
     return yield* readPageSource(filePath);
   });
 
+  const modifyThreadPageState = Effect.fn("HtmlRender.modifyThreadPageState")(function* <A>(
+    threadId: ThreadId,
+    change: (current: {
+      readonly state: string | undefined;
+      readonly source: string | undefined;
+    }) => readonly [A, string | undefined],
+  ) {
+    const { filePath } = yield* threadPagePath(threadId);
+    const statePath = `${filePath}${THREAD_PAGE_STATE_SUFFIX}`;
+    return yield* pageLock(filePath).withPermits(1)(
+      Effect.gen(function* () {
+        const [result, next] = change({
+          state: yield* readSidecar(statePath),
+          source: yield* readPageSource(filePath),
+        });
+        if (next !== undefined) {
+          yield* replaceFile(threadId, statePath, next).pipe(Effect.uninterruptible);
+        }
+        return result;
+      }),
+    );
+  });
+
   const preview = Effect.fn("HtmlRender.preview")(function* (
     input: HtmlRenderSource & {
       readonly threadId?: ThreadId | undefined;
@@ -906,7 +942,14 @@ const make = Effect.gen(function* () {
     } satisfies HtmlPreview;
   });
 
-  return HtmlRender.of({ prepare, publish, publishThreadPage, readThreadPage, preview });
+  return HtmlRender.of({
+    prepare,
+    publish,
+    publishThreadPage,
+    readThreadPage,
+    modifyThreadPageState,
+    preview,
+  });
 });
 
 export const layer = Layer.effect(HtmlRender, make);

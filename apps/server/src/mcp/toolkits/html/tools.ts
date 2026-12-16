@@ -1,4 +1,4 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { OrchestratorMcpFailure, ThreadPageAckStatus, ThreadPageState } from "@t3tools/contracts";
 import {
   HTML_RENDER_COLUMN_WIDTH,
   HTML_RENDER_LAYOUT_GUIDE,
@@ -10,6 +10,8 @@ import {
   HTML_RENDER_TOOL_NAME,
 } from "@t3tools/shared/htmlRender";
 import {
+  THREAD_PAGE_ACK_TOOL_NAME,
+  THREAD_PAGE_ITEMS_GUIDE,
   THREAD_PAGE_READ_TOOL_NAME,
   THREAD_PAGE_SCRIPTS_ELEMENT_ID,
   THREAD_PAGE_TOOL_NAME,
@@ -19,6 +21,7 @@ import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as HtmlRender from "../../../htmlRender/HtmlRender.ts";
+import * as ThreadPageInteractions from "../../../htmlRender/ThreadPageInteractions.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
@@ -130,7 +133,7 @@ const PageEdit = Schema.Struct({
 
 // Like html_render, this changes only a thread's page, so read-only sandboxes and plan mode may use it.
 const ThreadPageTool = Tool.make(THREAD_PAGE_TOOL_NAME, {
-  description: `Write this thread's page: one living HTML page the user opens from the thread header. Keep it current as the work moves: goal, status, decisions, open questions, links, files, commands, previews, charts. Pass exactly one of html or path to replace the whole page, or edits to change parts of it in order; ${THREAD_PAGE_READ_TOOL_NAME} returns the source the edits apply to. Commands the user should be able to run for this thread go in one block the page's terminal menu lists above the project's scripts: <script type="application/json" id="${THREAD_PAGE_SCRIPTS_ELEMENT_ID}">[{"name":"Dev server","command":"vp run dev"}]</script>; each runs in a thread terminal at the thread's workspace when the user taps it. A subagent writing its parent's page passes the parent's threadId, which its brief must give it. The page fills a full panel and scrolls. ${PAGE_RULES} ${HTML_RENDER_THEME_GUIDE}`,
+  description: `Write this thread's page: one living HTML page the user opens from the thread header. Keep it current as the work moves: goal, status, decisions, open questions, links, files, commands, previews, charts. Pass exactly one of html or path to replace the whole page, or edits to change parts of it in order; ${THREAD_PAGE_READ_TOOL_NAME} returns the source the edits apply to. Commands the user should be able to run for this thread go in one block the page's terminal menu lists above the project's scripts: <script type="application/json" id="${THREAD_PAGE_SCRIPTS_ELEMENT_ID}">[{"name":"Dev server","command":"vp run dev"}]</script>; each runs in a thread terminal at the thread's workspace when the user taps it. A subagent writing its parent's page passes the parent's threadId, which its brief must give it. The page fills a full panel and scrolls. ${THREAD_PAGE_ITEMS_GUIDE} ${PAGE_RULES} ${HTML_RENDER_THEME_GUIDE}`,
   parameters: Schema.Struct({
     path: Schema.optional(HtmlPath),
     html: Schema.optional(Html),
@@ -159,12 +162,13 @@ const ThreadPageTool = Tool.make(THREAD_PAGE_TOOL_NAME, {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 const ThreadPageReadTool = Tool.make(THREAD_PAGE_READ_TOOL_NAME, {
-  description: `Read the HTML source of a thread's page, as ${THREAD_PAGE_TOOL_NAME} last wrote it, to edit it.`,
+  description: `Read the HTML source of a thread's page, as ${THREAD_PAGE_TOOL_NAME} last wrote it, to edit it. Also returns what the reader did on the page (reactions, answers, comments) and where each item stands.`,
   parameters: Schema.Struct({
     threadId: Schema.optional(PageThreadId),
   }),
   success: Schema.Struct({
     html: Schema.optional(Schema.String),
+    reactions: Schema.optional(ThreadPageState),
     message: Schema.optional(Schema.String),
   }),
   failure: OrchestratorMcpFailure,
@@ -173,6 +177,7 @@ const ThreadPageReadTool = Tool.make(THREAD_PAGE_READ_TOOL_NAME, {
     McpInvocationContext.McpInvocationContext,
     ThreadManagementService.ThreadManagementService,
     HtmlRender.HtmlRender,
+    ThreadPageInteractions.ThreadPageInteractions,
   ],
 })
   .annotate(Tool.Title, "Read thread page")
@@ -182,9 +187,58 @@ const ThreadPageReadTool = Tool.make(THREAD_PAGE_READ_TOOL_NAME, {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+// Changes only what the page shows on an item, so read-only sandboxes and plan mode may use it.
+const ThreadPageAckTool = Tool.make(THREAD_PAGE_ACK_TOOL_NAME, {
+  description: `Answer the reader on this thread's page, item by item. A "[Thread page · batch …]" message lists what the reader pressed, answered, wrote or said on the page. Call this for each listed item when you take it up and again when it is settled; the status and your note appear on that item at once, without reloading the page. It changes nothing else, so do the work itself with your other tools.`,
+  parameters: Schema.Struct({
+    items: Schema.Array(
+      Schema.Struct({
+        itemId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128)).annotate({
+          description: 'The item\'s id as the message gives it; "page" for the page as a whole.',
+        }),
+        status: ThreadPageAckStatus,
+        note: Schema.optional(
+          Schema.String.check(Schema.isMaxLength(240)).annotate({
+            description:
+              "One short line the reader sees on the item, in their language: what you did, or why not.",
+          }),
+        ),
+        clearPatches: Schema.optional(
+          Schema.Boolean.annotate({
+            description:
+              "Remove the page concierge's visual changes to this item, for example after you rewrote it.",
+          }),
+        ),
+      }),
+    ).check(Schema.isMinLength(1), Schema.isMaxLength(64)),
+  }),
+  success: Schema.Struct({
+    updated: Schema.Array(Schema.String),
+    unknown: Schema.Array(Schema.String),
+    message: Schema.String,
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    ThreadPageInteractions.ThreadPageInteractions,
+  ],
+})
+  .annotate(Tool.Title, "Answer thread page reactions")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
 export const HtmlPreviewToolkit = Toolkit.make(HtmlPreviewTool);
 
-export const ThreadPageToolkit = Toolkit.make(ThreadPageTool, ThreadPageReadTool);
+export const ThreadPageToolkit = Toolkit.make(
+  ThreadPageTool,
+  ThreadPageReadTool,
+  ThreadPageAckTool,
+);
 
 export const HtmlRenderToolkit = Toolkit.make(HtmlRenderTool);
 
@@ -193,4 +247,5 @@ export const HtmlToolkit = Toolkit.make(
   HtmlRenderTool,
   ThreadPageTool,
   ThreadPageReadTool,
+  ThreadPageAckTool,
 );

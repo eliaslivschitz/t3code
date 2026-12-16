@@ -5,6 +5,7 @@ import {
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
   type ScopedThreadRef,
   THREAD_JUMP_KEYBINDING_COMMANDS,
+  type ThreadPageState,
 } from "@t3tools/contracts";
 import {
   type FilePreviewScroll,
@@ -29,6 +30,11 @@ import {
   normalizeEventKey,
 } from "@t3tools/shared/keybindings";
 import { parseThreadLinkHref, threadLinkCandidates } from "@t3tools/shared/threadLinks";
+import {
+  readThreadPageRequest,
+  threadPageStateMessage,
+  type ThreadPageRequest,
+} from "@t3tools/shared/threadPage";
 import { useNavigate } from "@tanstack/react-router";
 import {
   lazy,
@@ -324,6 +330,17 @@ export function HtmlRenderDocument(props: {
   readonly containScroll?: boolean | undefined;
   /** Reports fullscreen changes so virtualized rows can stay mounted. */
   readonly onFullscreenChange?: ((fullscreen: boolean) => void) | undefined;
+  /**
+   * Only a thread page gets this: it relays the page's interactions for its own thread. An
+   * inline render never does, so a page shown in the chat cannot write to a thread.
+   */
+  readonly threadPage?:
+    | {
+        readonly state: ThreadPageState | null;
+        readonly listening: boolean;
+        readonly onRequest: (request: ThreadPageRequest) => void;
+      }
+    | undefined;
 }) {
   const theme = useHtmlRenderTheme();
   const internalFrameRef = useRef<HTMLIFrameElement>(null);
@@ -339,6 +356,16 @@ export function HtmlRenderDocument(props: {
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts the current theme to the sandboxed iframe's window
   useEffect(postTheme, [theme]);
+  const pageState = props.threadPage?.state ?? null;
+  const pageListening = props.threadPage?.listening === true;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts the page's reaction state to the sandboxed iframe's window, which redraws in place
+  useEffect(() => {
+    if (pageState === null) return;
+    frameRef.current?.contentWindow?.postMessage(
+      threadPageStateMessage(pageState, pageListening),
+      "*",
+    );
+  }, [frameRef, pageState, pageListening]);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const environmentKeybindings = useAtomValue(
     serverEnvironment.configValueAtom(props.threadRef?.environmentId ?? null),
@@ -448,6 +475,13 @@ export function HtmlRenderDocument(props: {
       props.onContentHeight?.(height);
       return;
     }
+    const pageRequest =
+      props.threadPage === undefined ? undefined : readThreadPageRequest(event.data);
+    // Asking for the state changes nothing, and the page asks as it loads, before any input.
+    if (pageRequest?.type === "ready") {
+      props.threadPage?.onRequest(pageRequest);
+      return;
+    }
     if (frame.ownerDocument.activeElement !== frame) return;
     const key = readHtmlRenderKeyDown(event.data);
     // Escape does not grant transient user activation.
@@ -457,6 +491,10 @@ export function HtmlRenderDocument(props: {
     }
     const view = frame.ownerDocument.defaultView ?? window;
     if (view.navigator.userActivation?.isActive === false) return;
+    if (pageRequest !== undefined) {
+      props.threadPage?.onRequest(pageRequest);
+      return;
+    }
     const threadLinkRequest = readHtmlRenderThreadLinkRequest(event.data);
     if (threadLinkRequest !== undefined) {
       openThreadLink(frame, threadLinkRequest.url);

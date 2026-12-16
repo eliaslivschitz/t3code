@@ -89,6 +89,7 @@ export * from "./settingsSecretValue.ts";
 export * from "./decisionEngine.ts";
 export * from "./beads.ts";
 export * from "./stallWatchdog.ts";
+export * from "./threadPage.ts";
 export * from "./clientRpcPermissions.ts";
 
 export * from "./readAloud.ts";

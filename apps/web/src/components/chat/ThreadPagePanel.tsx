@@ -21,6 +21,7 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { useThreadPage, useThreadPageSeenStore } from "./useThreadPage";
+import { useThreadPageInteractions } from "./useThreadPageInteractions";
 
 export interface ThreadPageTerminalActions {
   readonly projectScripts: ReadonlyArray<ProjectScript>;
@@ -68,6 +69,8 @@ export function ThreadPagePanel(props: {
   }, [pageSrc, hasTerminal]);
   const threadScripts =
     pageScripts !== null && pageScripts.src === pageSrc ? pageScripts.scripts : [];
+
+  const interactions = useThreadPageInteractions(threadRef, { visible: pageSrc !== null });
 
   const reload = () => setReloads((count) => count + 1);
   const terminalMenu =
@@ -117,6 +120,11 @@ export function ThreadPagePanel(props: {
         title={shell?.title ?? gt`Thread page`}
         threadRef={threadRef}
         className="block size-full"
+        threadPage={{
+          state: interactions.state,
+          listening: false,
+          onRequest: interactions.onRequest,
+        }}
       />
       <div className="absolute top-2 right-2 flex gap-1">
         {terminalMenu}

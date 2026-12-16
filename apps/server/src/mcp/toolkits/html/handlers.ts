@@ -1,8 +1,13 @@
 import { OrchestratorMcpFailure, type ThreadId } from "@t3tools/contracts";
-import { THREAD_PAGE_READ_TOOL_NAME, THREAD_PAGE_TOOL_NAME } from "@t3tools/shared/threadPage";
+import {
+  THREAD_PAGE_ACK_TOOL_NAME,
+  THREAD_PAGE_READ_TOOL_NAME,
+  THREAD_PAGE_TOOL_NAME,
+} from "@t3tools/shared/threadPage";
 import * as Effect from "effect/Effect";
 
 import * as HtmlRender from "../../../htmlRender/HtmlRender.ts";
+import * as ThreadPageInteractions from "../../../htmlRender/ThreadPageInteractions.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
@@ -170,9 +175,35 @@ const handlers = {
       const threadId = yield* threadPageTarget(input.threadId, THREAD_PAGE_READ_TOOL_NAME);
       const htmlRender = yield* HtmlRender.HtmlRender;
       const html = yield* htmlRender.readThreadPage(threadId).pipe(Effect.mapError(toFailure));
-      return html === undefined
-        ? { message: "This thread has no page source yet. Write the page with html." }
-        : { html };
+      if (html === undefined) {
+        return { message: "This thread has no page source yet. Write the page with html." };
+      }
+      const reactions = yield* (yield* ThreadPageInteractions.ThreadPageInteractions)
+        .state(threadId)
+        .pipe(Effect.mapError(toFailure));
+      return reactions.items.length === 0 && reactions.patches.length === 0
+        ? { html }
+        : { html, reactions };
+    }),
+  ),
+  thread_page_ack: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const { thread } = yield* McpInvocationContext.requireThreadScope(
+        scope,
+        THREAD_PAGE_ACK_TOOL_NAME,
+      );
+      const { updated, unknown } = yield* (yield* ThreadPageInteractions.ThreadPageInteractions)
+        .ack(thread.threadId, input.items)
+        .pipe(Effect.mapError(toFailure));
+      return {
+        updated,
+        unknown,
+        message:
+          unknown.length === 0
+            ? "The page shows it on each item."
+            : `Not on the page and never reacted to, so nothing was shown: ${unknown.join(", ")}. Use the ids from the message or from data-t3-item in the page source.`,
+      };
     }),
   ),
 } satisfies McpToolAccess.Handlers<typeof HtmlToolkit.tools>;
@@ -180,6 +211,7 @@ const handlers = {
 export const layerThreadPage = McpToolAccess.toLayer(ThreadPageToolkit, {
   thread_page_update: handlers.thread_page_update,
   thread_page_read: handlers.thread_page_read,
+  thread_page_ack: handlers.thread_page_ack,
 });
 
 export const layerPreview = McpToolAccess.toLayer(HtmlPreviewToolkit, {
