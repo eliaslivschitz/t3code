@@ -26,6 +26,7 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import { ThreadOverview } from "../threads/ThreadOverview";
 import { threadTerminalMenu } from "../threads/ThreadGitControls";
 import { useThreadTerminalControls } from "../threads/useThreadTerminalControls";
+import { useOpensOnPageMenuItem } from "../threads/useOpenOnThreadPage";
 import { isZipFile, ZipArchiveView } from "./ZipArchiveView";
 import { AttachmentDocumentBody, nativeViewerKind } from "./AttachmentDocumentBody";
 
@@ -227,6 +228,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
       : null,
   ].filter((action) => action !== null);
   const selectedAction = activeMode === "source" ? "source" : "preview";
+  const opensOnPageItem = useOpensOnPageMenuItem(pageRef);
   const fileMenu: AppBarMenu = {
     title: gt`File actions`,
     icon: "ellipsis",
@@ -248,6 +250,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
             },
           ]
         : []),
+      ...(opensOnPageItem ? [opensOnPageItem] : []),
       ...menuActions
         .filter(({ inline }) => !inline)
         .map((action) => ({
