@@ -444,6 +444,13 @@ export function readEnvironmentSupportsAutoSettleOptOut(environmentId: Environme
   );
 }
 
+export function readEnvironmentSupportsOpensOnPage(environmentId: EnvironmentId): boolean {
+  return (
+    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
+      .threadOpensOnPage === true
+  );
+}
+
 /** Whether the environment's Labs → Thread groups setting is on. */
 export function readEnvironmentThreadGroupsEnabled(environmentId: EnvironmentId): boolean {
   return (

@@ -29,6 +29,7 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { ThreadOpensOnPageToggle } from "./ThreadOpensOnPageToggle";
 import { ThreadPageToolbar } from "./threadPageToolbar";
 import { ThreadOverview } from "./ThreadOverview";
 import { useThreadPage, useThreadPageSeenStore } from "./useThreadPage";
@@ -129,6 +130,7 @@ export function ThreadPagePanel(props: {
       {toolbar &&
         createPortal(
           <>
+            <ThreadOpensOnPageToggle threadRef={threadRef} />
             <SharedTooltipTrigger
               label={destination}
               side="bottom"

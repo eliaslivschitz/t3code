@@ -50,6 +50,7 @@ import { readEnvironmentScope } from "../state/session";
 import {
   readEnvironmentServerConfigLoaded,
   readEnvironmentSupportsAutoSettleOptOut,
+  readEnvironmentSupportsOpensOnPage,
   readThreadShell,
   useProjects,
 } from "../state/entities";
@@ -64,6 +65,7 @@ import {
 } from "@t3tools/client-runtime/state/project-grouping";
 import { buildPhysicalToLogicalProjectKeyMap } from "../sidebarProjectGrouping";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+import { showThreadOpeningView } from "../components/chat/useOpenOnThreadPage";
 import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
@@ -116,6 +118,9 @@ export function useThreadActionMenu(input: {
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
     reportFailure: false,
   });
+  const setThreadOpensOnPage = useOrchestrationCommand(threadEnvironment.setOpensOnPage, {
+    reportFailure: false,
+  });
   const handleNewThread = useNewThreadHandler();
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
@@ -146,6 +151,7 @@ export function useThreadActionMenu(input: {
     const supports = {
       settlement: configLoaded,
       autoSettleOptOut: readEnvironmentSupportsAutoSettleOptOut(threadRef.environmentId),
+      opensOnPage: readEnvironmentSupportsOpensOnPage(threadRef.environmentId),
       snooze: configLoaded,
       pinning: configLoaded,
       titleRegeneration: configLoaded,
@@ -168,6 +174,7 @@ export function useThreadActionMenu(input: {
       isPinned: thread.pinnedAt != null,
       isSettled: supports.settlement && thread.settledOverride === "settled",
       autoSettleEnabled: thread.autoSettleDisabledAt == null,
+      opensOnPage: thread.opensOnPage === true,
       isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
       canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
       isRegeneratingTitle,
@@ -311,6 +318,18 @@ export function useThreadActionMenu(input: {
             setThreadAutoSettle(threadRef, action === "auto-settle:enabled"),
           );
           return;
+        case "opens-on:chat":
+        case "opens-on:page": {
+          const enabled = action === "opens-on:page";
+          showThreadOpeningView(threadRef, enabled);
+          await reportFailure(m(msg("Failed to change what this thread opens on")), () =>
+            setThreadOpensOnPage({
+              environmentId: threadRef.environmentId,
+              input: { threadId: threadRef.threadId, enabled },
+            }),
+          );
+          return;
+        }
         case "rename":
           onStartRename?.();
           return;

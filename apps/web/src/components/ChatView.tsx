@@ -13,6 +13,7 @@ import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-e
 import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
 import { usePasteToFocusComposer } from "./chat/usePasteToFocusComposer";
 import { useFocusComposerOnThreadOpen } from "./chat/useFocusComposerOnThreadOpen";
+import { useOpenOnThreadPage } from "./chat/useOpenOnThreadPage";
 import { useThreadPageUnseen } from "./chat/useThreadPage";
 import {
   announcedRun,
@@ -2566,6 +2567,10 @@ export default function ChatView(props: ChatViewProps) {
       useRightPanelStore.getState().setMaximized(routeThreadRef, true);
     }
   }, [canMaximizeRightPanel, routeThreadRef]);
+  useOpenOnThreadPage(
+    embedded || routeKind !== "server" ? null : routeThreadRef,
+    serverThreadShell === null ? undefined : serverThreadShell.opensOnPage === true,
+  );
   const {
     closeSurface: closeRightPanelSurface,
     closeSelectedSurfaces: closeSelectedRightPanelSurfaces,
