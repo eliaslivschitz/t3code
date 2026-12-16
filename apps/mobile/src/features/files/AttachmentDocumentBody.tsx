@@ -1,6 +1,6 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { View } from "react-native";
 
 import { EmptyState } from "../../components/ui/EmptyState";
@@ -13,6 +13,8 @@ import { EpubFilePreview } from "./EpubFilePreview";
 import { FileMarkdownPreview } from "./FileMarkdownPreview";
 import { FilePreviewLoading, FilePreviewNotice } from "./FilePreviewFeedback";
 import { SourceFileSurface } from "./SourceFileSurface";
+import { ThreadPageVoice, type ThreadPageVoiceHandle } from "./ThreadPageVoice";
+import { useThreadPageInteractions } from "./useThreadPageInteractions";
 import { WorkspaceFileWebPreview } from "./WorkspaceFileWebPreview";
 
 export function nativeViewerKind(kind: ReturnType<typeof useAttachmentDocument>["kind"]) {
@@ -40,6 +42,8 @@ export function AttachmentDocumentBody(props: {
   readonly environmentId: EnvironmentId | null;
   readonly htmlRender: boolean;
   readonly threadPage?: boolean;
+  /** The thread whose page this is; with it the page's reactions reach that thread. */
+  readonly threadPageOf?: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   readonly nativeViewer: "pending" | "open" | "unavailable" | null;
   readonly nativeError: string | null;
   readonly onOpenNative: () => void;
@@ -113,14 +117,24 @@ export function AttachmentDocumentBody(props: {
     return <AudioFilePreview key={document.revision} uri={document.uri} onRetry={document.retry} />;
   }
   if (document.kind === "html") {
-    return props.htmlRender ? (
+    const uri = document.uri;
+    return props.htmlRender && props.threadPageOf ? (
+      <InteractiveThreadPage
+        key={uri}
+        uri={uri}
+        title={props.name}
+        top={headerInset + 8}
+        {...props.threadPageOf}
+        onLoadError={() => setFailedUri(uri)}
+      />
+    ) : props.htmlRender ? (
       <HtmlRenderWebView
-        key={document.uri}
-        uri={document.uri}
+        key={uri}
+        uri={uri}
         title={props.name}
         nested={false}
         environmentId={props.environmentId}
-        onLoadError={() => setFailedUri(document.uri)}
+        onLoadError={() => setFailedUri(uri)}
       />
     ) : (
       <WorkspaceFileWebPreview uri={document.uri} />
@@ -137,6 +151,41 @@ export function AttachmentDocumentBody(props: {
         actionLabel={gt`Try again`}
         onAction={props.onOpenNative}
       />
+    </View>
+  );
+}
+
+function InteractiveThreadPage(props: {
+  readonly uri: string;
+  readonly title: string;
+  readonly top: number;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly onLoadError: () => void;
+}) {
+  const voice = useRef<ThreadPageVoiceHandle>(null);
+  const [listening, setListening] = useState(false);
+  const interactions = useThreadPageInteractions(props.environmentId, props.threadId, {
+    takeSpeech: (heldMs) => voice.current?.take(heldMs) ?? Promise.resolve(undefined),
+  });
+  return (
+    <View className="flex-1">
+      <HtmlRenderWebView
+        uri={props.uri}
+        title={props.title}
+        nested={false}
+        environmentId={props.environmentId}
+        onLoadError={props.onLoadError}
+        threadPage={{ state: interactions.state, listening, onRequest: interactions.onRequest }}
+      />
+      {interactions.canOperate ? (
+        <ThreadPageVoice
+          ref={voice}
+          threadKey={`${props.environmentId}:${props.threadId}`}
+          top={props.top}
+          onListeningChange={setListening}
+        />
+      ) : null}
     </View>
   );
 }
