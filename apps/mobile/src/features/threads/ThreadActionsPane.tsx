@@ -56,6 +56,10 @@ export function ThreadActionsPane(props: {
     threadDetailWorktreePath: props.worktreePath,
   });
   const terminalMenu = threadTerminalMenu(terminal, messages);
+  // The pane doesn't read thread-page scripts, so "No scripts" could contradict them.
+  const terminalItems = terminalMenu
+    ? flattenItems(terminalMenu.items).filter((item) => item.id !== "script-none")
+    : [];
   const editor = useOpenInDevinRow(props.environmentId, props.cwd);
 
   const sections = [
@@ -92,11 +96,9 @@ export function ThreadActionsPane(props: {
                       icon: "terminal",
                       onPress: () => terminal.onOpenTerminal(),
                     },
-                    ...flattenItems(terminalMenu.items).filter(
-                      (item) => item.id !== "terminal-new",
-                    ),
+                    ...terminalItems.filter((item) => item.id !== "terminal-new"),
                   ]
-                : flattenItems(terminalMenu.items),
+                : terminalItems,
           },
         ]
       : []),
