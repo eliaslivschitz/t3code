@@ -192,6 +192,9 @@ export function HomeRouteScreen() {
     setSelection(effectiveSelection);
   }
 
+  const openProjects = projectsBesideList
+    ? undefined
+    : () => navigation.navigate("ProjectDirectory");
   const filter = {
     customized: selectedEnvironmentId !== null || selectedProjectKey !== null,
     items: buildHomeListFilterMenuItems(
@@ -201,9 +204,6 @@ export function HomeRouteScreen() {
         selectedEnvironmentId,
         selectedProjectKey,
         onEnvironmentChange: setSelectedEnvironmentId,
-        ...(projectsBesideList
-          ? {}
-          : { onOpenProjects: () => navigation.navigate("ProjectDirectory") }),
         onProjectChange: setSelectedProjectKey,
         ...(hasSelectableThreads && !effectiveSelection.active
           ? { onSelectThreads: () => setSelection(enterThreadSelection()) }
@@ -235,6 +235,7 @@ export function HomeRouteScreen() {
           accessibilityLabel: gt`Search threads`,
         }}
         filter={filter}
+        onOpenProjects={openProjects}
       />
 
       <HomeScreen

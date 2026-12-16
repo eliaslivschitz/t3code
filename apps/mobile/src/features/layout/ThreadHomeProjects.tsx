@@ -13,8 +13,8 @@ import { useProjectPane } from "./useProjectPane";
 const NATURAL_DIRECTION = { writingDirection: "auto" } as const;
 
 /**
- * The project directory for the empty thread pane, the same list the Projects route shows. Choosing
- * a project filters the thread list beside it; one outside any filter group opens its own dashboard.
+ * The project directory shared by the wide empty detail pane and the narrow Projects page. Choosing
+ * a project filters the thread list; one outside any filter group opens its own dashboard.
  */
 export function ThreadHomeProjects(props: { readonly fallback: ReactNode }) {
   const gt = useGT();

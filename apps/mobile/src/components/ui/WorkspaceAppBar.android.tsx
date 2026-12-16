@@ -21,6 +21,7 @@ import { useControlTheme } from "./useControlTheme";
 import { useToolbarLayout } from "./useToolbarLayout";
 
 const SEARCH_ICON = require("../../../assets/icons/search.xml");
+const FOLDER_ICON = require("../../../assets/icons/folder.xml");
 const FILTER_ICON = require("../../../assets/icons/filter.xml");
 const FILTER_FILLED_ICON = require("../../../assets/icons/filter-filled.xml");
 // Material TopAppBar: 48dp icon buttons, the last one 4dp from the end.
@@ -36,6 +37,11 @@ export interface WorkspaceAppBarProps {
     readonly field: ReactNode;
     readonly onOpen: () => void;
     readonly onClose: () => void;
+  };
+  /** Opens Projects; omitted when the projects pane already sits beside the list. */
+  readonly projects?: {
+    readonly accessibilityLabel: string;
+    readonly onPress: () => void;
   };
   /** Stays trailing while searching, so it never moves and still narrows the results. */
   readonly filter?: {
@@ -133,11 +139,28 @@ export function WorkspaceAppBar(props: WorkspaceAppBarProps) {
  */
 function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
   const gt = useGT();
-  const { search, filter } = props;
+  const { search, projects, filter } = props;
   const searching = search?.active === true;
   const { colors } = useControlTheme();
   const tint = colors["--color-header-foreground"];
   const { height, paddingTop, paddingBottom } = useToolbarLayout();
+  const projectsButton = projects ? (
+    searching ? (
+      <AndroidHeaderIconButton
+        accessibilityLabel={projects.accessibilityLabel}
+        icon="folder"
+        onPress={projects.onPress}
+      />
+    ) : (
+      <Pressable
+        accessibilityLabel={projects.accessibilityLabel}
+        accessibilityRole="button"
+        android_ripple={{ borderless: true, radius: 20 }}
+        onPress={projects.onPress}
+        style={{ width: ACTION_SIZE, height: ACTION_SIZE }}
+      />
+    )
+  ) : null;
   const filterMenu = filter ? (
     <AndroidAnchoredMenu
       actions={filter.actions}
@@ -167,6 +190,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
       }
     </AndroidAnchoredMenu>
   ) : null;
+  const trailingCount = (projects ? 1 : 0) + (filter ? 1 : 0);
   return (
     <View className="bg-header" style={{ paddingTop, paddingBottom }}>
       {searching ? (
@@ -175,7 +199,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
           style={{
             height,
             paddingStart: ACTION_END_INSET,
-            paddingEnd: filterMenu ? ACTION_END_INSET : 16,
+            paddingEnd: trailingCount > 0 ? ACTION_END_INSET : 16,
           }}
         >
           <AndroidHeaderIconButton
@@ -184,6 +208,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
             onPress={search.onClose}
           />
           {search.field}
+          {projectsButton}
           {filterMenu}
         </View>
       ) : (
@@ -204,7 +229,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
                 </View>
               </RNHostView>
             }
-            // Both slots always exist: Expo UI applies a child insert or removal a frame before the
+            // Three slots always exist: Expo UI applies a child insert or removal a frame before the
             // other children's new props, so changing the slot count drew the wrong glyph mid-switch.
             nativeActions={
               <>
@@ -221,6 +246,9 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
                   <Icon source={SEARCH_ICON} size={24} tint={search ? tint : "transparent"} />
                 </IconButton>
                 <Box contentAlignment="center" modifiers={[size(ACTION_SIZE, ACTION_SIZE)]}>
+                  <Icon source={FOLDER_ICON} size={24} tint={projects ? tint : "transparent"} />
+                </Box>
+                <Box contentAlignment="center" modifiers={[size(ACTION_SIZE, ACTION_SIZE)]}>
                   <Icon
                     source={filter?.customized ? FILTER_FILLED_ICON : FILTER_ICON}
                     size={24}
@@ -230,11 +258,12 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
               </>
             }
           />
-          {filter ? (
+          {trailingCount > 0 ? (
             <View
-              className="absolute"
+              className="absolute flex-row"
               style={{ right: ACTION_END_INSET, top: (height - ACTION_SIZE) / 2 }}
             >
+              {projectsButton}
               {filterMenu}
             </View>
           ) : null}

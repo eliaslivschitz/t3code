@@ -42,11 +42,24 @@ export function createWorkspaceListHeaderItems(input: {
     readonly title: string;
     readonly items: ReadonlyArray<AppBarMenuItem>;
   };
+  readonly onOpenProjects?: () => void;
   readonly onOpenSettings?: () => void;
   readonly resolve?: MessageResolver;
 }): NativeStackHeaderItem[] {
   const resolve = input.resolve ?? m;
   return [
+    ...(input.onOpenProjects
+      ? [
+          withNativeGlassHeaderItem({
+            type: "button",
+            axisBehavior: "horizontalOnly",
+            label: resolve(msg("Projects")),
+            accessibilityLabel: resolve(msg("Projects")),
+            icon: sfSymbolIcon("folder"),
+            onPress: input.onOpenProjects,
+          }),
+        ]
+      : []),
     withNativeGlassHeaderItem({
       type: "menu",
       axisBehavior: "horizontalOnly",

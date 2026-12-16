@@ -1,10 +1,8 @@
 import type { ReactNode } from "react";
-import { useNavigation } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { SettingsRow } from "../../settings/components/SettingsRow";
 import { SettingsScreen } from "../../settings/components/SettingsScreen";
 import { SettingsSection } from "../../settings/components/SettingsSection";
-import { useProjectsPaneBesideList } from "../adaptive-workspace-context";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import type { WorkspacePageTab } from "./workspace-tabs-state";
 import { NativeStackScreenOptions } from "../../../native/StackHeader";
@@ -37,30 +35,16 @@ export function WorkspaceExtraTab(props: {
 }
 
 function WorkspaceApps() {
-  const navigation = useNavigation();
   const gt = useGT();
   const selectTab = useSelectWorkspaceTab();
-  const projectsBesideList = useProjectsPaneBesideList();
   return (
     <SettingsScreen title={gt`Apps`} workspaceRoot>
       <SettingsSection>
         <SettingsRow icon="whatsapp" label="WhatsApp" onPress={() => selectTab("whatsapp")} />
-        {projectsBesideList ? null : (
-          <SettingsRow
-            icon="folder"
-            label={gt`Projects`}
-            onPress={() => navigation.navigate("ProjectDirectory")}
-          />
-        )}
         <SettingsRow
           icon="circle.inset.filled"
           label={gt`Beads`}
           onPress={() => selectTab("beads")}
-        />
-        <SettingsRow
-          icon="chart.bar.xaxis"
-          label={gt`Usage limits`}
-          onPress={() => selectTab("usage")}
         />
       </SettingsSection>
     </SettingsScreen>

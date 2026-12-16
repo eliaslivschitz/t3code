@@ -50,8 +50,8 @@ import {
 } from "@t3tools/shared/projectVisit";
 import type { ProjectDirectorySort } from "@t3tools/project-dashboard-dom";
 import { useGT, useLocale, useMessages } from "gt-react-native";
-import { useRef, useState, type ReactNode } from "react";
-import { ActionSheetIOS, Alert, Pressable, View, type TextInputInstance } from "react-native";
+import { useState, type ReactNode } from "react";
+import { ActionSheetIOS, Alert, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { cn } from "../../lib/cn";
@@ -66,7 +66,6 @@ import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ListSection } from "../../components/ui/ListSection";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
-import { SearchField } from "../../components/ui/SearchField";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import {
@@ -98,7 +97,6 @@ import { useProjectWork } from "./useProjectWork";
 import { useT3ProjectFile } from "./useT3ProjectFile";
 
 import { MobileProjectVisitRecorder, useMobileProjectVisitBaseline } from "./projectVisitStore";
-import { useProjectDirectoryToolbar } from "./useProjectDirectoryToolbar";
 
 const LANE_BAR: Record<ProjectThreadLane, string> = {
   needsYou: "bg-warning",
@@ -348,59 +346,6 @@ export function ProjectDirectoryList({
         </ListSection>
       ))}
     </Content>
-  );
-}
-
-export function ProjectDirectoryScreen() {
-  const gt = useGT();
-  const m = useMessages();
-  const navigation = useNavigation();
-  const projects = useProjects();
-  const [searchOpen, setSearchOpen] = useState(false);
-  const inputRef = useRef<TextInputInstance>(null);
-  const labels = projectDashboardLabels(m);
-  const { query, sort, menus, search } = useProjectDirectoryToolbar(labels);
-  return (
-    <SettingsScreen
-      title={gt`Projects`}
-      menus={projects.length ? menus : undefined}
-      actions={
-        projects.length
-          ? [
-              {
-                icon: searchOpen ? "xmark" : "magnifyingglass",
-                accessibilityLabel: searchOpen ? gt`Close search` : labels.projectSearch,
-                onPress: () => {
-                  if (searchOpen) search.onChangeText("");
-                  setSearchOpen(!searchOpen);
-                },
-              },
-            ]
-          : undefined
-      }
-    >
-      {searchOpen && (
-        <View className="px-4 pt-2">
-          <SearchField
-            {...search}
-            inputRef={inputRef}
-            accessibilityLabel={labels.projectSearch}
-            clearAccessibilityLabel={gt`Clear search`}
-          />
-        </View>
-      )}
-      <ProjectDirectoryList
-        projects={projects}
-        query={query}
-        sort={sort}
-        onSelect={(project) =>
-          navigation.navigate("ProjectDashboard", {
-            environmentId: project.environmentId,
-            projectId: project.id,
-          })
-        }
-      />
-    </SettingsScreen>
   );
 }
 

@@ -11,77 +11,67 @@ import { NAVIGATION_TAB_ORDER } from "./navigation-tab-order";
 
 describe("workspace apps menu", () => {
   it("builds app entries with active state only when not in Settings", () => {
-    const labels = { projects: "Projects", beads: "Beads", usage: "Usage limits" };
+    const labels = { beads: "Beads" };
     expect(
       buildWorkspaceAppEntries({ labels, selectedTab: "whatsapp", settingsOpen: false }),
     ).toEqual([
       { id: "whatsapp", title: "WhatsApp", icon: "whatsapp", selected: true },
-      { id: "projects", title: "Projects", icon: "folder", selected: false },
       { id: "beads", title: "Beads", icon: "circle.inset.filled", selected: false },
-      { id: "usage", title: "Usage limits", icon: "chart.bar.xaxis", selected: false },
     ]);
 
     expect(
-      buildWorkspaceAppEntries({ labels, selectedTab: "usage", settingsOpen: false }),
+      buildWorkspaceAppEntries({ labels, selectedTab: "beads", settingsOpen: false }),
     ).toMatchObject([
       { id: "whatsapp", selected: false },
-      { id: "projects", selected: false },
-      { id: "beads", selected: false },
-      { id: "usage", selected: true },
+      { id: "beads", selected: true },
     ]);
 
     expect(
       buildWorkspaceAppEntries({ labels, selectedTab: "whatsapp", settingsOpen: true }),
     ).toMatchObject([
       { id: "whatsapp", selected: false },
-      { id: "projects", selected: false },
       { id: "beads", selected: false },
-      { id: "usage", selected: false },
     ]);
   });
 
   it("maps menu action icons for Android and native iOS menus", () => {
-    const labels = { projects: "Projects", beads: "Beads", usage: "Usage limits" };
+    const labels = { beads: "Beads" };
     expect(
       buildWorkspaceAppMenuActions({ labels, selectedTab: "threads", settingsOpen: false }),
     ).toEqual([
       { id: "whatsapp", title: "WhatsApp", image: "whatsapp", state: "off" },
-      { id: "projects", title: "Projects", image: "folder", state: "off" },
       { id: "beads", title: "Beads", image: "circle.inset.filled", state: "off" },
-      { id: "usage", title: "Usage limits", image: "chart.bar.xaxis", state: "off" },
     ]);
 
     expect(
       buildWorkspaceAppMenuActions({
         labels,
-        selectedTab: "usage",
+        selectedTab: "beads",
         settingsOpen: false,
         nativeIosMenu: true,
       }),
     ).toEqual([
       { id: "whatsapp", title: "WhatsApp", image: "bubble.left.and.bubble.right", state: "off" },
-      { id: "projects", title: "Projects", image: "folder", state: "off" },
-      { id: "beads", title: "Beads", image: "circle.inset.filled", state: "off" },
-      { id: "usage", title: "Usage limits", image: "chart.bar.xaxis", state: "on" },
+      { id: "beads", title: "Beads", image: "circle.inset.filled", state: "on" },
     ]);
     expect(isWorkspaceAppId("tasks")).toBe(false);
     expect(isWorkspaceAppId("whatsapp")).toBe(true);
-    expect(isWorkspaceAppId("projects")).toBe(true);
-    expect(isWorkspaceAppId("usage")).toBe(true);
+    expect(isWorkspaceAppId("projects")).toBe(false);
+    expect(isWorkspaceAppId("usage")).toBe(false);
     expect(isWorkspaceAppId("beads")).toBe(true);
     expect(isWorkspaceAppId("apps")).toBe(false);
   });
 
-  it("selects the Beads tab, like WhatsApp and Usage, and opens Projects and Camera as routes", () => {
-    for (const app of ["whatsapp", "beads", "usage"] as const) {
+  it("selects the Beads tab, like WhatsApp, and opens Camera as a route", () => {
+    for (const app of ["whatsapp", "beads"] as const) {
       expect(isWorkspaceRouteApp(app)).toBe(false);
       expect(NAVIGATION_TAB_ORDER).toContain(app);
     }
-    expect(isWorkspaceRouteApp("projects")).toBe(true);
     expect(isWorkspaceRouteApp("camera")).toBe(true);
+    expect(NAVIGATION_TAB_ORDER).toContain("usage");
     expect(
       buildWorkspaceAppEntries({
-        labels: { projects: "Projects", beads: "Beads", usage: "Usage limits" },
+        labels: { beads: "Beads" },
         selectedTab: "beads",
         settingsOpen: false,
       }).filter((entry) => entry.selected),
@@ -91,11 +81,11 @@ describe("workspace apps menu", () => {
   it("lists Camera before Beads where the native camera is built in", () => {
     expect(
       buildWorkspaceAppEntries({
-        labels: { projects: "Projects", beads: "Beads", usage: "Usage limits", camera: "Camera" },
+        labels: { beads: "Beads", camera: "Camera" },
         selectedTab: "threads",
         settingsOpen: false,
       }).map((entry) => entry.id),
-    ).toEqual(["whatsapp", "projects", "camera", "beads", "usage"]);
+    ).toEqual(["whatsapp", "camera", "beads"]);
   });
 
   it("computes floating dock cell anchor rect in LTR and RTL", () => {

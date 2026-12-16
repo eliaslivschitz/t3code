@@ -4,7 +4,6 @@ import { useActiveNewTask } from "../../../state/active-new-task";
 import { selectedNavigationTab, visibleNavigationTabs } from "./navigation-tab-order";
 import { Toolbar } from "../../../components/ui/Toolbar";
 import { useControlTheme } from "../../../components/ui/useControlTheme";
-import { useProjectsPaneBesideList } from "../adaptive-workspace-context";
 import {
   NAVIGATION_TAB_ICONS,
   WORKSPACE_TAB_LABELS,
@@ -40,13 +39,8 @@ export function WorkspaceTabToolbarButtons() {
     hidden,
   );
   const selectedTint = useControlTheme().colors["--color-primary"];
-  const projectsBesideList = useProjectsPaneBesideList();
   const appEntries = buildWorkspaceAppEntries({
-    labels: {
-      projects: projectsBesideList ? undefined : gt`Projects`,
-      beads: gt`Beads`,
-      usage: gt`Usage limits`,
-    },
+    labels: { beads: gt`Beads` },
     selectedTab: workspace.state.selectedTab,
     settingsOpen: workspace.settingsOpen,
   });
