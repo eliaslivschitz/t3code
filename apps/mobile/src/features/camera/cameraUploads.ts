@@ -50,6 +50,17 @@ export const INBOX_PROJECT_ID = "inbox";
 export const CAMERA_LIBRARY_TITLE = "Camera";
 
 let queue: Promise<unknown> = Promise.resolve();
+const takesChangedListeners = new Set<() => void>();
+
+/** Called after every upload run or import, so an open takes screen shows what changed. */
+export function onCameraTakesChanged(listener: () => void): () => void {
+  takesChangedListeners.add(listener);
+  return () => takesChangedListeners.delete(listener);
+}
+
+export function notifyCameraTakesChanged() {
+  for (const listener of takesChangedListeners) listener();
+}
 
 /**
  * Sends every finished take that the computer does not have yet, one at a time, then frees the
@@ -71,6 +82,7 @@ export function uploadPendingTakes(): Promise<ReadonlyArray<CameraUploadOutcome>
     return outcomes;
   });
   queue = run.catch(() => undefined);
+  void queue.then(notifyCameraTakesChanged);
   return run;
 }
 
