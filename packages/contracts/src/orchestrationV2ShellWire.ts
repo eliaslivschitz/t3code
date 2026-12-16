@@ -113,7 +113,7 @@ export const THREAD_SHELL_WIRE_POLICY = {
   limitRecovery: "null",
   pinnedAt: "null",
   autoSettleDisabledAt: "null",
-  opensOnPage: { default: false },
+  opensOnPage: "keep",
   pinOrderKey: "null",
   activeOrderKey: "keep",
   activeOrderAt: "keep",
