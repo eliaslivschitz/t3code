@@ -1,8 +1,8 @@
 import type { MagicComposerRouteTask } from "@t3tools/contracts";
-import { msg, plural, part, useGT } from "gt-react";
+import { mSource, msg, plural, part, useGT } from "gt-react";
 import { SplitIcon } from "lucide-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { useProjects } from "../../state/entities";
 import { Button } from "../ui/button";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
@@ -59,7 +59,7 @@ export function RouteTaskList({
 
 export function magicComposerAssessingBannerItem(
   onCancel: () => void,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ComposerBannerStackItem {
   return {
     id: MAGIC_COMPOSER_ASSESS_BANNER_ID,
@@ -88,7 +88,7 @@ export function magicComposerRouteBannerItem(
     readonly onSendHere: () => void;
     readonly onCancel: () => void;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ComposerBannerStackItem {
   const preventBlur = (event: { preventDefault: () => void }) => event.preventDefault();
   return {

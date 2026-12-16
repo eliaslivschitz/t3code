@@ -2,7 +2,7 @@ import type { ProjectAndroidRelease } from "@t3tools/contracts";
 import { AutomationsBlock } from "@t3tools/project-dashboard-dom";
 import "@t3tools/project-dashboard-dom/style.css";
 import { projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
-import { mFallback } from "gt-react";
+import { mSource } from "gt-react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
@@ -28,7 +28,7 @@ const release: ProjectAndroidRelease = {
   },
 };
 
-const labels = projectDashboardLabels(mFallback);
+const labels = projectDashboardLabels(mSource);
 
 it("starts collapsed and shows the release facts once opened", async () => {
   await using screen = await render(

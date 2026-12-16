@@ -6,10 +6,9 @@ import {
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import { useEffect, useSyncExternalStore } from "react";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
 import { getComposerDraftGeneration } from "~/composerDraftStore";
-import { m } from "../i18n/messages";
 import { chooseRecordingMicrophone } from "./browserMicrophones";
 import workletUrl from "./pcmWorklet.ts?worker&url";
 import { requestMicrophone } from "./requestMicrophone";
@@ -324,7 +323,7 @@ export class HexLiveSession {
     this.publish({
       state: {
         phase: "error",
-        error: error.message || m(msg("Hex live dictation failed.")),
+        error: error.message || mSource(msg("Hex live dictation failed.")),
         errorAction: "retry",
         errorCode: "transcription-failed",
       },
@@ -341,7 +340,7 @@ export class HexLiveSession {
       this.publish({
         state: {
           phase: "error",
-          error: m(msg("Voice consent is required in Settings → Voice.")),
+          error: mSource(msg("Voice consent is required in Settings → Voice.")),
           errorAction: "settings",
           errorCode: "unavailable",
         },
@@ -464,14 +463,14 @@ export class HexLiveSession {
         stream.feedFloat32(data);
       };
       node.onprocessorerror = () => {
-        this.handleStreamError(run, new Error(m(msg("Microphone processing failed."))));
+        this.handleStreamError(run, new Error(mSource(msg("Microphone processing failed."))));
       };
       for (const track of media.getTracks()) {
         track.addEventListener(
           "ended",
           () => {
             if (this.run === run && run.ending === null) {
-              this.handleStreamError(run, new Error(m(msg("The microphone disconnected."))));
+              this.handleStreamError(run, new Error(mSource(msg("The microphone disconnected."))));
             }
           },
           { once: true },
@@ -511,7 +510,7 @@ export class HexLiveSession {
       const message =
         error instanceof Error && error.message
           ? error.message
-          : m(msg("Could not start Hex live dictation."));
+          : mSource(msg("Could not start Hex live dictation."));
       this.publish({
         state: {
           phase: "error",
@@ -539,7 +538,7 @@ export class HexLiveSession {
       state: { phase: "transcribing", error: null, errorAction: null },
       ownerKey: run.target.ownerKey,
       recordingStartedAt: null,
-      statusMessage: m(msg("Finishing…")),
+      statusMessage: mSource(msg("Finishing…")),
     });
 
     run.finishPromise = (async () => {
@@ -557,7 +556,7 @@ export class HexLiveSession {
         if (this.run === run) {
           this.handleStreamError(
             run,
-            error instanceof Error ? error : new Error(m(msg("Could not finish dictation."))),
+            error instanceof Error ? error : new Error(mSource(msg("Could not finish dictation."))),
           );
         }
         return;

@@ -41,6 +41,7 @@ vi.mock("../../state/preferences", async () => {
 vi.mock("./voiceDestination", async () => {
   const { Atom } = await import("effect/reactivity");
   return {
+    voiceGrantAtom: Atom.make(null),
     voiceRouteAtom: Atom.make(null),
     voiceHexLiveRouteAtom: Atom.make<HexLiveMobileRoute | null>(null),
   };
@@ -78,44 +79,31 @@ function setupLocalRecorder() {
   return setInput;
 }
 
-it("uses the loaded microphone order when recording starts before preferences hydrate", async () => {
+it("uses the loaded microphone order when recording starts", async () => {
   const registry = AtomRegistry.make();
   const preferences = mobilePreferencesAtom as Atom.Writable<
     AsyncResult.AsyncResult<{ microphones: ReadonlyArray<MicrophoneEntry> }>,
     AsyncResult.AsyncResult<{ microphones: ReadonlyArray<MicrophoneEntry> }>
   >;
-  // Startup either subscribes to pending preferences or activates audio before they load.
-  const startup = Promise.withResolvers<void>();
-  vi.mocked(setAudioModeAsync).mockImplementation(async () => startup.resolve());
+  // Dictation cannot start until preferences load, so the order is always known by then.
+  registry.set(
+    preferences,
+    AsyncResult.success({
+      microphones: [
+        { kind: "builtIn" },
+        { kind: "wired" },
+        { kind: "bluetooth" },
+        { kind: "carPlay" },
+      ],
+    }),
+  );
   const setInput = setupLocalRecorder();
   registry.set(localVoiceTranscriberAtom, {
     prepare: async () => ({ locale: "en-US", transcribe: async () => "" }),
   });
   const { session } = registry.get(voiceInputAtom);
-  const subscribe = registry.subscribe.bind(registry);
-  using _subscribe = vi
-    .spyOn(registry, "subscribe")
-    .mockImplementation((atom, listener, options) => {
-      if (atom === preferences) startup.resolve();
-      return subscribe(atom, listener, options);
-    });
   try {
-    const start = session.start(
-      createVoiceInputTarget("draft", () => "", vi.fn(), { start: 0, end: 0 }),
-    );
-    await startup.promise;
-    registry.set(
-      preferences,
-      AsyncResult.success({
-        microphones: [
-          { kind: "builtIn" },
-          { kind: "wired" },
-          { kind: "bluetooth" },
-          { kind: "carPlay" },
-        ],
-      }),
-    );
-    await start;
+    await session.start(createVoiceInputTarget("draft", () => "", vi.fn(), { start: 0, end: 0 }));
     expect(setAudioModeAsync).toHaveBeenCalledWith(
       expect.objectContaining({ allowsRecording: true, allowBluetoothRecording: false }),
     );

@@ -4,7 +4,7 @@ import type { ProjectReadFileResult } from "@t3tools/contracts";
 import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 
-import { m } from "../../i18n/messages";
+import { useMessages } from "gt-react-native";
 import { useEnvironmentPresentation } from "../../state/presentation";
 import { projectEnvironment } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
@@ -15,6 +15,7 @@ import { environmentSession } from "../../state/session";
  * this client may not read files. Every read is a shared per-environment or per-project atom.
  */
 export function useT3ProjectFile(project: EnvironmentProject | null) {
+  const m = useMessages();
   const hasWorkspace = project !== null && project.workspaceRoot !== "";
   const fileAccessSession = useEnvironmentQuery(
     hasWorkspace ? environmentSession.sessionStateAtom(project.environmentId) : null,

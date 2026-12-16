@@ -11,17 +11,16 @@ import {
 } from "@t3tools/client-runtime/state/shell";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
 import {
-  type AcknowledgedThreadMessageEntry,
-  createAcknowledgedThreadMessagesStore,
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
   createEnvironmentThreadStateAtoms,
+  createOlderSettledThreadAtoms,
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
-  type EnvironmentThreadState,
   resolveListedAncestorThreadRef,
-  type ThreadCatchUpProjection,
+  unloadedOlderSettledCount,
 } from "@t3tools/client-runtime/state/threads";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   type ChatAttachment,
@@ -31,25 +30,49 @@ import {
   type OrchestrationMessageContext,
   type ProjectId,
   type RuntimeMode,
-  type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { draftModelPickMatchesThread, modelSelectionsEqual } from "@t3tools/shared/model";
+import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
-import { nitroForegroundWakeupsAtom } from "../connection/appStateWakeups.ts";
+import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts";
 import { connectionAtomRuntime } from "../connection/runtime.ts";
+import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
 import { randomUUID } from "../platform/native.ts";
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
-import { recordNitroHotThreadSent } from "./hotThreadTracker.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
 
-export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime, {
-  shellStateValueAtom: environmentShell.stateValueAtom,
-});
+export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
+export const olderSettledThreads = createOlderSettledThreadAtoms(
+  connectionAtomRuntime,
+  environmentShell.stateAtom,
+);
+
+/** Threads of these projects the shell left out (older settled threads), for a removal confirm. */
+export function readUnloadedThreadCount(
+  members: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly id: ProjectId }>,
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+): number {
+  return unloadedOlderSettledCount({
+    olderSettled: (environmentId) =>
+      appAtomRegistry.get(olderSettledThreads.olderSettledAtom(environmentId)),
+    scopes: [...new Set(members.map((member) => member.environmentId))].map((environmentId) => ({
+      environmentId,
+      projectIds: members.flatMap((member) =>
+        member.environmentId === environmentId ? [member.id] : [],
+      ),
+    })),
+    threads: threads.filter((thread) =>
+      members.some(
+        (member) => member.environmentId === thread.environmentId && member.id === thread.projectId,
+      ),
+    ),
+  });
+}
 
 /**
  * New threads still in the outbox, by scoped key. The server has not created them, and a thread
@@ -103,6 +126,20 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
 });
 
+// Kept outside the atom, so a rebuild of it does not look like a return to the steady rows.
+let foregroundReturns = 0;
+const foregroundReturnsAtom = Atom.make((get) => {
+  const returned = createForegroundReturnTracker(currentAppState());
+  get.addFinalizer(
+    onAppStateChange((state) => {
+      if (!returned(state)) return;
+      foregroundReturns += 1;
+      get.setSelf(foregroundReturns);
+    }),
+  );
+  return foregroundReturns;
+}).pipe(Atom.keepAlive, Atom.withLabel("nitro:foreground-returns"));
+
 /**
  * `flag` is true from the first mount of `mount` until its last unmount. The registry drops an
  * unmounted atom one task later, so a view that hands over to another in one commit keeps it true.
@@ -129,7 +166,7 @@ const steadyShells = createSteadyShellAtoms({
   rowActionsAtom: threadEnvironment.rowActionsAtom,
   connectionStateAtom: environmentCatalog.stateAtom,
   serverConfigValueAtom: serverEnvironment.configValueAtom,
-  foregroundAtom: nitroForegroundWakeupsAtom,
+  foregroundAtom: foregroundReturnsAtom,
   onScreenAtom: Atom.make((get) => get(threadListOnScreen.flag) && !get(liveThreadRowView.flag)),
 });
 
@@ -139,6 +176,12 @@ const steadyShells = createSteadyShellAtoms({
  * environments that miss it, not once per environment. Requests and removals do not wait.
  */
 export const steadyShellsHoldingAtom = steadyShells.holdingAtom;
+/** Environments whose listed rows may be out of date, after a short delay; see client-runtime. */
+export const staleThreadRowEnvironmentIdsAtom = steadyShells.staleRowEnvironmentIdsAtom;
+/** The same, for hosts checking in rather than retrying: the header's syncing status. */
+export const syncingThreadsEnvironmentIdsAtom = steadyShells.syncingEnvironmentIdsAtom;
+/** The environment's socket has not answered since the app came back. */
+export const unconfirmedEnvironmentAtom = steadyShells.unconfirmedAtom;
 /** The environments `steadyShellsHoldingAtom` holds rows for. */
 export const steadyShellsHoldingEnvironmentIdsAtom = steadyShells.holdingEnvironmentIdsAtom;
 
@@ -275,6 +318,33 @@ export function releaseSavedModelPick(ref: ThreadRef, saved: ModelSelection) {
   );
 }
 
+// A successful answer may have steered a running turn instead of consuming the pick.
+// Wait for its commit in the live shell, even if the user has left the thread.
+export function reconcileAnswerModel(ref: ThreadRef, pick: ModelSelection, sequence: number) {
+  const outcome = Atom.make((get) => {
+    if (get(composerSettingsAtom(ref)).modelSelection !== pick) return "superseded";
+    const shell = get(environmentShell.stateValueAtom(ref.environmentId));
+    const snapshot = Option.getOrNull(shell.snapshot);
+    if (
+      shell.status !== "live" ||
+      !snapshot ||
+      snapshot.snapshotSequence < sequence ||
+      get(threadEnvironment.pendingThreadIdsAtom(ref.environmentId)).has(ref.threadId)
+    )
+      return "pending";
+    const saved = snapshot.threads.find((thread) => thread.id === ref.threadId)?.modelSelection;
+    return saved && draftModelPickMatchesThread(pick, saved) ? "saved" : "unused";
+  });
+  const reconcile = () => {
+    const state = appAtomRegistry.get(outcome);
+    if (state === "pending") return;
+    unsubscribe();
+    if (state === "saved") releaseSavedModelPick(ref, pick);
+  };
+  const unsubscribe = appAtomRegistry.subscribe(outcome, reconcile);
+  reconcile();
+}
+
 /** The permissions the next message runs with; the server records them on the turn. */
 export function setComposerRuntimeMode(ref: ThreadRef, runtimeMode: RuntimeMode) {
   updateComposerSettings(ref, (current) => ({ ...current, runtimeMode }));
@@ -287,90 +357,6 @@ const BUSY_THREAD_STATUSES: ReadonlySet<string> = new Set([
   "running",
   "waiting",
 ]);
-
-const inFlightDirectSendCounts = new Map<string, { readonly ref: ScopedThreadRef; count: number }>();
-const inFlightDirectSendThreadsBaseAtom = Atom.make<ReadonlyArray<ScopedThreadRef>>([]).pipe(
-  Atom.keepAlive,
-  Atom.withLabel("nitro:in-flight-direct-send-threads"),
-);
-export const inFlightDirectSendThreadsAtom: Atom.Atom<ReadonlyArray<ScopedThreadRef>> =
-  inFlightDirectSendThreadsBaseAtom;
-
-export interface NitroAcknowledgedThreadMessage extends AcknowledgedThreadMessageEntry {
-  readonly text: string;
-  readonly attachments: ReadonlyArray<ChatAttachment>;
-  readonly context?: OrchestrationMessageContext | undefined;
-  readonly createdAt: string;
-}
-
-const nitroAcknowledgedMessages = createAcknowledgedThreadMessagesStore<
-  NitroAcknowledgedThreadMessage,
-  unknown
->({
-  rawStateAtom: threadStateAtom,
-  label: "nitro:acknowledged-thread-messages",
-});
-
-/** Sent messages retained across thread switches until the thread projection catches up. */
-export const acknowledgedThreadMessagesAtom = nitroAcknowledgedMessages.messagesAtom;
-export const acknowledgedThreadMessagesForThreadAtom =
-  nitroAcknowledgedMessages.messagesForThreadAtom;
-
-export function retainAcknowledgedThreadMessage(
-  message: NitroAcknowledgedThreadMessage,
-  sequence?: number,
-): void {
-  nitroAcknowledgedMessages.retain(appAtomRegistry, message);
-  nitroAcknowledgedMessages.acknowledge(appAtomRegistry, message.messageId, sequence);
-}
-
-export function pruneCaughtUpAcknowledgedMessages(
-  ref: ScopedThreadRef,
-  state: EnvironmentThreadState,
-): void {
-  nitroAcknowledgedMessages.pruneFromState(appAtomRegistry, ref, state);
-}
-
-export function pruneCaughtUpAcknowledgedMessagesForThread(
-  ref: ScopedThreadRef,
-  thread: ThreadCatchUpProjection,
-): void {
-  nitroAcknowledgedMessages.pruneForThread(appAtomRegistry, ref, thread);
-}
-
-function publishInFlightDirectSends(): void {
-  appAtomRegistry.set(
-    inFlightDirectSendThreadsBaseAtom,
-    Array.from(inFlightDirectSendCounts.values(), (entry) => entry.ref),
-  );
-}
-
-function trackInFlightDirectSend(ref: ScopedThreadRef): () => void {
-  const key = scopedThreadKey(ref);
-  const existing = inFlightDirectSendCounts.get(key);
-  if (existing !== undefined) {
-    existing.count += 1;
-  } else {
-    inFlightDirectSendCounts.set(key, {
-      ref: { environmentId: ref.environmentId, threadId: ref.threadId },
-      count: 1,
-    });
-    publishInFlightDirectSends();
-  }
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    const current = inFlightDirectSendCounts.get(key);
-    if (current === undefined) return;
-    if (current.count <= 1) {
-      inFlightDirectSendCounts.delete(key);
-      publishInFlightDirectSends();
-    } else {
-      current.count -= 1;
-    }
-  };
-}
 
 /**
  * Sends `text` into an existing thread with the composer's picks, else the thread's own; a busy
@@ -395,18 +381,12 @@ export function sendMessage(
   },
 ) {
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(input));
-  const shell =
-    thread === null ? appAtomRegistry.get(environmentThreadShells.threadShellAtom(input)) : null;
-  if (thread === null && shell === null) return Promise.resolve(null);
+  if (thread === null) return Promise.resolve(null);
   const settings = appAtomRegistry.get(composerSettingsAtom(input));
   const pick = input.modelSelection ?? settings.modelSelection;
-  const baseModelSelection = thread?.projection.thread.modelSelection ?? shell!.modelSelection;
   const modelSelection =
-    pick && !modelSelectionsEqual(pick, baseModelSelection) ? pick : undefined;
-  const running =
-    thread !== null
-      ? thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status))
-      : shell!.runtime !== null && BUSY_THREAD_STATUSES.has(shell!.runtime.status);
+    pick && !modelSelectionsEqual(pick, thread.projection.thread.modelSelection) ? pick : undefined;
+  const running = thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status));
   // Queued, since steering a running turn with a compaction is rejected.
   const dispatchMode = input.compactFirst
     ? ("queue" as const)
@@ -418,24 +398,8 @@ export function sendMessage(
           activeTurnDefault: readPreferences().followUpBehavior,
           ...(input.canSteer === undefined ? {} : { canSteer: input.canSteer }),
         });
-  const runtimeMode =
-    settings.runtimeMode ?? thread?.projection.thread.runtimeMode ?? shell!.runtimeMode;
-  const interactionMode = thread?.projection.thread.interactionMode ?? shell!.interactionMode;
-  const messageId = MessageId.make(randomUUID());
-  const createdAt = new Date().toISOString();
-  const attachments = input.attachments ?? [];
-  const text = restoreAttachmentOnlyBootstrapPrompt(input.text, attachments.length > 0);
-  recordNitroHotThreadSent(input);
-  nitroAcknowledgedMessages.retain(appAtomRegistry, {
-    environmentId: input.environmentId,
-    threadId: input.threadId,
-    messageId,
-    text,
-    attachments,
-    ...(input.context === undefined ? {} : { context: input.context }),
-    createdAt,
-  });
-  const releaseInFlightSend = trackInFlightDirectSend(input);
+  const runtimeMode = settings.runtimeMode ?? thread.projection.thread.runtimeMode;
+  const interactionMode = thread.projection.thread.interactionMode;
   const compaction = input.compactFirst
     ? runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
         environmentId: input.environmentId,
@@ -461,10 +425,13 @@ export function sendMessage(
       input: {
         threadId: input.threadId,
         message: {
-          messageId,
+          messageId: MessageId.make(randomUUID()),
           role: "user",
-          text,
-          attachments,
+          text: restoreAttachmentOnlyBootstrapPrompt(
+            input.text,
+            (input.attachments ?? []).length > 0,
+          ),
+          attachments: input.attachments ?? [],
           ...(input.context === undefined ? {} : { context: input.context }),
         },
         ...(modelSelection ? { modelSelection } : {}),
@@ -474,32 +441,18 @@ export function sendMessage(
         ...(input.freshContext ? { freshContext: true } : {}),
       },
     });
-  let acknowledged = false;
   return (
     compaction === null
       ? send()
       : compaction.then((result) => (result._tag === "Success" ? send() : result))
-  )
-    .then((result) => {
-      if (result._tag === "Success") {
-        acknowledged = true;
-        nitroAcknowledgedMessages.acknowledge(appAtomRegistry, messageId, result.value.sequence);
-        if (pick !== undefined) {
-          updateComposerSettings(input, ({ modelSelection: current, ...rest }) =>
-            current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },
-          );
-        }
-      } else {
-        nitroAcknowledgedMessages.forget(appAtomRegistry, messageId);
-      }
-      return result;
-    })
-    .finally(() => {
-      if (!acknowledged) {
-        nitroAcknowledgedMessages.forget(appAtomRegistry, messageId);
-      }
-      releaseInFlightSend();
-    });
+  ).then((result) => {
+    if (result._tag === "Success" && pick !== undefined) {
+      updateComposerSettings(input, ({ modelSelection: current, ...rest }) =>
+        current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },
+      );
+    }
+    return result;
+  });
 }
 
 /** Marks the thread seen so its row stops showing an unseen completion. */

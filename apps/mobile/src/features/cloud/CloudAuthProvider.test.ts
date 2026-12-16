@@ -20,6 +20,10 @@ vi.mock("@clerk/expo/token-cache", () => ({
   tokenCache: {},
 }));
 
+vi.mock("../../lib/native/android-control", () => ({
+  clearAllAndroidMailboxEnrollments: vi.fn(async () => {}),
+}));
+
 vi.mock("../../lib/runtime", () => ({
   runtime: {
     runPromiseExit: vi.fn(),

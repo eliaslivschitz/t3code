@@ -7,7 +7,7 @@ import type {
   ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
-import type { ProviderAdapterV2AppContextEntry } from "@t3tools/provider-core/server/appContextPrompt";
+import type { ProviderAdapterAppContextEntry } from "@t3tools/provider-core/server/appContextPrompt";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -63,7 +63,7 @@ export interface MemoryTurnContext {
   readonly failedBackends: ReadonlyArray<MemoryBackendId>;
   readonly injectedIds: ReadonlyArray<string>;
   readonly bytes: number;
-  readonly entry?: ProviderAdapterV2AppContextEntry | undefined;
+  readonly entry?: ProviderAdapterAppContextEntry | undefined;
 }
 
 export interface MemoryBackendSyncSummary {

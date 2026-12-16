@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import {
@@ -12,7 +13,9 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as TestClock from "effect/testing/TestClock";
 import { expect, vi } from "vite-plus/test";
+import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
 
@@ -41,14 +44,17 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
             Layer.provide(FetchHttpClient.layer),
             Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
             Layer.provide(
-              Layer.mock(SecretResolver.SecretResolver)({
-                read,
-                label: () => Effect.succeed("Work"),
-                invalidate: () =>
-                  Effect.sync(() => {
-                    cached = undefined;
-                  }),
-              }),
+              Layer.succeed(
+                SecretResolver.SecretResolver,
+                SecretResolver.SecretResolver.of({
+                  read,
+                  label: () => Effect.succeed("Work"),
+                  invalidate: () =>
+                    Effect.sync(() => {
+                      cached = undefined;
+                    }),
+                }),
+              ),
             ),
           ),
         ),
@@ -169,11 +175,14 @@ it.effect.each([
             Layer.provide(FetchHttpClient.layer),
             Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
             Layer.provide(
-              Layer.mock(SecretResolver.SecretResolver)({
-                read: () => Effect.sync(() => [secret]),
-                label: () => Effect.succeed("Work"),
-                invalidate: () => Effect.void,
-              }),
+              Layer.succeed(
+                SecretResolver.SecretResolver,
+                SecretResolver.SecretResolver.of({
+                  read: () => Effect.sync(() => [secret]),
+                  label: () => Effect.succeed("Work"),
+                  invalidate: () => Effect.void,
+                }),
+              ),
             ),
           ),
         ),
@@ -198,10 +207,11 @@ it.effect("splits CJK replies into pieces of at most 1,000 characters", () =>
     const service = yield* CloudSpeech.CloudSpeech.pipe(
       Effect.provide(
         CloudSpeech.layer.pipe(
+          Layer.provide(SecretResolverLayer.layer),
+          Layer.provide(NodeCrypto.layerSecureRandom),
           Layer.provide(NodeServices.layer),
           Layer.provide(FetchHttpClient.layer),
           Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
-          Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
         ),
       ),
     );
@@ -233,10 +243,11 @@ it.effect("uploads to OpenRouter only for a listed exact model, as zero-retentio
     const service = yield* CloudSpeech.CloudSpeech.pipe(
       Effect.provide(
         CloudSpeech.layer.pipe(
+          Layer.provide(SecretResolverLayer.layer),
+          Layer.provide(NodeCrypto.layerSecureRandom),
           Layer.provide(NodeServices.layer),
           Layer.provide(FetchHttpClient.layer),
           Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
-          Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
         ),
       ),
     );
@@ -358,4 +369,83 @@ it.effect(
           .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream)),
       ).toBe("ephemeral");
     }),
+);
+
+it.effect("keeps what the provider said on a failed transcription, for the server trace", () =>
+  Effect.gen(function* () {
+    const upstream = vi.fn<typeof fetch>();
+    const service = yield* CloudSpeech.CloudSpeech.pipe(
+      Effect.provide(
+        CloudSpeech.layer.pipe(
+          Layer.provide(SecretResolverLayer.layer),
+          Layer.provide(NodeCrypto.layerSecureRandom),
+          Layer.provide(NodeServices.layer),
+          Layer.provide(FetchHttpClient.layer),
+          Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+        ),
+      ),
+    );
+    yield* service.setKey("openai", Redacted.make("openai-key"));
+    const failure = Effect.flip(
+      service
+        .transcribe("openai", new Uint8Array(new Float32Array([0, 0.5]).buffer), {
+          ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+          speechLanguage: "en",
+        })
+        .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream)),
+    );
+    upstream.mockRejectedValueOnce(new TypeError("fetch failed"));
+    expect((yield* failure).cause).toBeDefined();
+    upstream.mockResolvedValueOnce(new Response("upstream overloaded", { status: 500 }));
+    expect((yield* failure).cause).toBeDefined();
+    upstream.mockResolvedValueOnce(Response.json({ transcript: "hello" }));
+    expect((yield* failure).cause).toBeDefined();
+  }),
+);
+
+it.effect("keeps the status-specific reason when the provider's error body stalls", () =>
+  Effect.gen(function* () {
+    let bodyRead!: () => void;
+    const reading = new Promise<void>((resolve) => (bodyRead = resolve));
+    let sent!: () => void;
+    const sending = new Promise<void>((resolve) => (sent = resolve));
+    let answer!: () => void;
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    const upstream = vi.fn<typeof fetch>(async () => {
+      sent();
+      await answered;
+      const body = new ReadableStream<Uint8Array>({
+        start: (controller) => controller.enqueue(new TextEncoder().encode('{"error":')),
+        pull: () => bodyRead(),
+      });
+      return new Response(body, { status: 429 });
+    });
+    const service = yield* CloudSpeech.CloudSpeech.pipe(
+      Effect.provide(
+        CloudSpeech.layer.pipe(
+          Layer.provide(SecretResolverLayer.layer),
+          Layer.provide(NodeCrypto.layerSecureRandom),
+          Layer.provide(NodeServices.layer),
+          Layer.provide(FetchHttpClient.layer),
+          Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+        ),
+      ),
+    );
+    yield* service.setKey("openai", Redacted.make("openai-key"));
+    const fiber = yield* service
+      .transcribe("openai", new Uint8Array(new Float32Array([0, 0.5]).buffer), {
+        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        speechLanguage: "en",
+      })
+      .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream), Effect.flip, Effect.forkChild);
+    // Headers arrive just before the transcription deadline, then the body stalls.
+    yield* Effect.promise(() => sending);
+    yield* TestClock.adjust("119 seconds");
+    answer();
+    yield* Effect.promise(() => reading);
+    yield* TestClock.adjust("2 minutes");
+    const error = yield* Fiber.join(fiber);
+    expect(error).toMatchObject({ _tag: "CloudSpeechError", reason: "rate-limit" });
+    expect(error.cause).toBeDefined();
+  }),
 );

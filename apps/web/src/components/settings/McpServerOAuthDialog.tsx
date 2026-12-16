@@ -1,7 +1,7 @@
 import type { EnvironmentId, McpServerName, ProjectId } from "@t3tools/contracts";
 import { CheckIcon, CopyIcon, ExternalLinkIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
-import { T, useGT, Var } from "gt-react";
+import { getMessages, T, useGT, Var } from "gt-react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { ensureLocalApi } from "../../localApi";
@@ -88,14 +88,14 @@ export function McpServerOAuthDialog({
         }
       });
     }
-    void pending.then((result) => {
+    void pending.then(async (result) => {
       if (current !== attempt.current) return;
       if (result._tag === "Failure") {
         setState({
           phase: "failed",
           url: null,
           redirectUri: null,
-          message: formatEnvironmentQueryError(result.cause),
+          message: formatEnvironmentQueryError(result.cause, await getMessages()),
         });
         return;
       }
@@ -120,7 +120,7 @@ export function McpServerOAuthDialog({
         phase: "failed",
         url: null,
         redirectUri: null,
-        message: formatEnvironmentQueryError(result.cause),
+        message: formatEnvironmentQueryError(result.cause, await getMessages()),
       });
       return;
     }
@@ -173,7 +173,7 @@ export function McpServerOAuthDialog({
         phase: "failed",
         url,
         redirectUri,
-        message: formatEnvironmentQueryError(result.cause),
+        message: formatEnvironmentQueryError(result.cause, await getMessages()),
       });
       return;
     }
