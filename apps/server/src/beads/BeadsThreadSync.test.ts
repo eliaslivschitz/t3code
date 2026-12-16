@@ -1,0 +1,348 @@
+import { expect, it } from "@effect/vitest";
+import {
+  BeadsError,
+  CommandId,
+  EventId,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2StoredEvent,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import BeadsThreadSyncMigration from "../persistence/Migrations/134_BeadsThreadSync.ts";
+import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as BeadsService from "./BeadsService.ts";
+import * as BeadsThreadSync from "./BeadsThreadSync.ts";
+
+const threadId = ThreadId.make("thread:sync");
+const otherThreadId = ThreadId.make("thread:other");
+const projectId = ProjectId.make("project:sync");
+const OWNER = CommandId.make("8f14e45f-ceea-467a-9575-0d1cbb5c3b2e");
+const AGENT = CommandId.make("server:auto-settle:thread:sync:0b6f2c1e-6a51-4a39-8f4e-2b7d0f0f4a11");
+const NOW = "2026-12-14T10:00:00.000Z";
+
+interface Bead {
+  readonly id: string;
+  status: string;
+  labels: Array<string>;
+  readonly thread: ThreadId;
+  readonly comments: Array<string>;
+  /** The turn judge closes it right after the sync reads it. */
+  judgedAfterRead?: boolean;
+}
+
+const bead = (
+  id: string,
+  status = "open",
+  labels: Array<string> = [],
+  thread = threadId,
+): Bead => ({ id, status, labels, thread, comments: [] });
+
+/** bd serve as the sync uses it, with the owner-closes gate BeadsService applies. */
+const fakeBeads = (beads: ReadonlyArray<Bead>) => {
+  const byId = new Map(beads.map((entry) => [entry.id, entry]));
+  const writes: Array<string> = [];
+  const request = (_project: ProjectId, request: BeadsService.BeadsHttpRequest) =>
+    Effect.suspend(() => {
+      if (request.method === "GET") {
+        const [field] = (request.query?.metadata_field ?? []) as ReadonlyArray<string>;
+        const statuses = (request.query?.status ?? []) as ReadonlyArray<string>;
+        const items = [...byId.values()]
+          .filter((entry) => field === `t3_thread=${entry.thread}`)
+          .filter((entry) => statuses.includes(entry.status))
+          .map((entry) => {
+            const item = {
+              id: entry.id,
+              status: entry.status,
+              labels: [...entry.labels],
+              metadata: { t3_thread: entry.thread },
+            };
+            if (entry.judgedAfterRead === true) entry.status = "closed";
+            return item;
+          });
+        return Effect.succeed({ items });
+      }
+      const [, id = "", action = ""] = /^\/issues\/([^/:]+)(.*)$/.exec(request.path) ?? [];
+      const target = byId.get(decodeURIComponent(id))!;
+      const body = request.body as {
+        readonly text?: string;
+        readonly patch?: { add_labels?: Array<string>; remove_labels?: Array<string> };
+      };
+      writes.push(`${target.id}${action || " patch"}`);
+      switch (action) {
+        case ":close":
+          if (target.labels.includes("owner-closes")) {
+            return Effect.fail(new BeadsError({ message: "only the owner closes it" }));
+          }
+          if (target.status === "closed") return Effect.succeed({ already_closed: true });
+          target.status = "closed";
+          break;
+        case ":reopen":
+          target.status = "open";
+          break;
+        case "/comments":
+          target.comments.push(body.text ?? "");
+          break;
+        default:
+          target.labels = [
+            ...target.labels.filter((label) => !body.patch?.remove_labels?.includes(label)),
+            ...(body.patch?.add_labels ?? []),
+          ];
+      }
+      return Effect.succeed({});
+    });
+  return {
+    byId,
+    writes,
+    service: {
+      canServe: () => Effect.succeed(true),
+      request,
+    } as unknown as BeadsService.BeadsService["Service"],
+  };
+};
+
+const appThread = (id: ThreadId, unsettledAt: string | null = null): OrchestrationV2AppThread => ({
+  createdBy: "user",
+  creationSource: "web",
+  id,
+  projectId,
+  title: "Sync the beads",
+  providerInstanceId: ProviderInstanceId.make("codex"),
+  modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+  runtimeMode: "full-access",
+  interactionMode: "default",
+  branch: null,
+  worktreePath: null,
+  activeProviderThreadId: null,
+  lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
+  forkedFrom: null,
+  createdAt: DateTime.makeUnsafe(NOW),
+  updatedAt: DateTime.makeUnsafe(NOW),
+  archivedAt: null,
+  settledOverride: null,
+  settledAt: null,
+  unsettledAt: unsettledAt === null ? null : DateTime.makeUnsafe(unsettledAt),
+  lastVisitedAt: null,
+  deletedAt: null,
+});
+
+const harness = (beads: ReadonlyArray<Bead>) => {
+  const bd = fakeBeads(beads);
+  const state = {
+    latest: 0,
+    prunedThrough: 0,
+    events: [] as Array<OrchestrationV2StoredEvent>,
+    /** Where each run asked the event stream to start. */
+    readFrom: [] as Array<number>,
+  };
+  const push = (
+    type:
+      | "thread.settled"
+      | "thread.unsettled"
+      | "thread.pinned"
+      | "thread.archived"
+      | "thread.unarchived",
+    commandId: CommandId | null,
+    payload = appThread(threadId),
+  ) => {
+    const sequence = Math.max(state.latest, ...state.events.map((event) => event.sequence)) + 1;
+    state.events.push({
+      sequence,
+      commandId,
+      event: {
+        id: EventId.make(`event:${sequence}`),
+        type,
+        threadId: payload.id,
+        occurredAt: DateTime.makeUnsafe(NOW),
+        payload,
+      },
+    });
+    return sequence;
+  };
+  const layer = BeadsThreadSync.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.succeed(Orchestrator.OrchestratorV2, {
+          latestEventSequence: Effect.sync(() => state.latest),
+          streamStoredEventsOfTypes: ({
+            afterSequence,
+            throughSequence,
+            eventTypes,
+          }: Parameters<
+            Orchestrator.OrchestratorV2["Service"]["streamStoredEventsOfTypes"]
+          >[0]) => {
+            state.readFrom.push(afterSequence);
+            return Stream.fromIterable(
+              state.events.filter(
+                (stored) =>
+                  stored.sequence > afterSequence &&
+                  (throughSequence === undefined || stored.sequence <= throughSequence) &&
+                  eventTypes.includes(stored.event.type),
+              ),
+            );
+          },
+        } as unknown as Orchestrator.OrchestratorV2["Service"]),
+        Layer.succeed(OrchestrationEventStore.OrchestrationEventStore, {
+          prunedThroughSequence: Effect.sync(() => state.prunedThrough),
+        } as unknown as OrchestrationEventStore.OrchestrationEventStore["Service"]),
+        Layer.succeed(BeadsService.BeadsService, bd.service),
+        ServerSettings.layerTest({ beads: { enabled: true } }),
+      ),
+    ),
+    Layer.provideMerge(SqlitePersistence.layerMemory),
+  );
+  const run = Effect.gen(function* () {
+    yield* BeadsThreadSyncMigration;
+    yield* (yield* BeadsThreadSync.BeadsThreadSync).run();
+  });
+  return { bd, state, push, layer, run };
+};
+
+it("treats only a client's bare UUID command as the owner", () => {
+  const rows: ReadonlyArray<readonly [string | null, boolean]> = [
+    [OWNER, true],
+    [`mcp:${OWNER}`, false],
+    [AGENT, false],
+    ["server:settle-after-run:run:1:42", false],
+    [`scheduled-task:${OWNER}`, false],
+    ["server:mcp-pr-watch:thread:sync:1", false],
+    [`${OWNER}:cascade:thread:child`, false],
+    [`${OWNER}:side-chat:thread:child`, false],
+    [`${OWNER}:delete-thread:thread:sync`, false],
+    [null, false],
+  ];
+  for (const [commandId, owner] of rows) {
+    expect(
+      BeadsThreadSync.isOwnerCommand(commandId === null ? null : CommandId.make(commandId)),
+    ).toBe(owner);
+  }
+});
+
+it.effect(
+  "settling closes the thread's beads, holds owner-closes ones, and repeats do nothing",
+  () => {
+    const h = harness([
+      bead("b-open"),
+      bead("b-working", "in_progress"),
+      bead("b-owner", "open", ["owner-closes"]),
+      bead("b-done", "closed"),
+      bead("b-elsewhere", "open", [], otherThreadId),
+    ]);
+    return Effect.gen(function* () {
+      h.push("thread.settled", AGENT);
+      yield* h.run;
+      const status = (id: string) => h.bd.byId.get(id)?.status;
+      expect(["b-open", "b-working", "b-owner", "b-done", "b-elsewhere"].map(status)).toEqual([
+        "closed",
+        "closed",
+        "open",
+        "closed",
+        "open",
+      ]);
+      const owner = h.bd.byId.get("b-owner")!;
+      expect(owner.labels).toEqual(["owner-closes", "waiting-owner"]);
+      expect(owner.comments).toHaveLength(1);
+
+      // The owner settling it again finds nothing left to do.
+      const before = [...h.bd.writes];
+      h.push("thread.settled", OWNER);
+      yield* h.run;
+      expect(h.bd.writes).toEqual(before);
+    }).pipe(Effect.provide(h.layer));
+  },
+);
+
+it.effect("only the owner taking the thread back reopens, and only what the sync closed", () => {
+  const h = harness([
+    bead("b-open"),
+    bead("b-done", "closed"),
+    bead("b-owner", "open", ["owner-closes"]),
+  ]);
+  return Effect.gen(function* () {
+    h.push("thread.settled", AGENT);
+    yield* h.run;
+
+    // An automatic wake notes it on the closed bead once and reopens nothing.
+    h.push("thread.unsettled", null);
+    h.push("thread.unsettled", CommandId.make(`mcp:${OWNER}`));
+    yield* h.run;
+    expect(h.bd.byId.get("b-open")?.status).toBe("closed");
+    expect(h.bd.byId.get("b-open")?.comments).toHaveLength(1);
+    expect(h.bd.byId.get("b-owner")?.labels).toContain("waiting-owner");
+
+    h.push("thread.unsettled", OWNER);
+    yield* h.run;
+    expect(h.bd.byId.get("b-open")?.status).toBe("open");
+    expect(h.bd.byId.get("b-done")?.status).toBe("closed");
+    expect(h.bd.byId.get("b-owner")?.labels).toEqual(["owner-closes"]);
+
+    // Settled again, then pinned: pinning a settled thread takes it back too.
+    h.push("thread.settled", AGENT);
+    h.push("thread.pinned", OWNER, appThread(threadId, NOW));
+    yield* h.run;
+    expect(h.bd.byId.get("b-open")?.status).toBe("open");
+    expect(h.bd.writes.filter((write) => write === "b-open:reopen")).toHaveLength(2);
+
+    // An agent pinning a settled thread is not the owner taking it back.
+    h.push("thread.settled", AGENT);
+    h.push("thread.pinned", CommandId.make(`mcp:${OWNER}`), appThread(threadId, NOW));
+    yield* h.run;
+    expect(h.bd.byId.get("b-open")?.status).toBe("closed");
+
+    // Unarchiving a thread that is still settled keeps its beads waiting for the owner.
+    h.push("thread.unarchived", OWNER, {
+      ...appThread(threadId),
+      settledAt: DateTime.makeUnsafe(NOW),
+    });
+    yield* h.run;
+    expect(h.bd.byId.get("b-owner")?.labels).toContain("waiting-owner");
+  }).pipe(Effect.provide(h.layer));
+});
+
+it.effect("a bead the turn judge closed first is not the sync's to reopen", () => {
+  const h = harness([{ ...bead("b-judged"), judgedAfterRead: true }]);
+  return Effect.gen(function* () {
+    h.push("thread.settled", OWNER);
+    yield* h.run;
+    h.push("thread.unsettled", OWNER);
+    yield* h.run;
+    expect(h.bd.byId.get("b-judged")?.status).toBe("closed");
+  }).pipe(Effect.provide(h.layer));
+});
+
+it.effect("starts from now on its first run, then resumes from its saved place", () => {
+  const h = harness([bead("b-open"), bead("b-later")]);
+  return Effect.gen(function* () {
+    h.push("thread.settled", OWNER);
+    h.state.latest = 10;
+    yield* h.run;
+    expect(h.bd.byId.get("b-open")?.status).toBe("open");
+
+    const settled = h.push("thread.settled", AGENT);
+    yield* h.run;
+    expect(h.bd.byId.get("b-open")?.status).toBe("closed");
+
+    h.bd.byId.get("b-open")!.status = "open";
+    yield* h.run;
+    expect(h.bd.byId.get("b-open")?.status).toBe("open");
+
+    // Behind the pruned history, it skips ahead instead of reading a gap.
+    h.state.prunedThrough = 40;
+    yield* h.run;
+    expect(h.state.readFrom).toEqual([10, 10, settled, 40]);
+
+    // A long stretch with no thread changes is caught up once, then not read again.
+    h.state.latest = 60;
+    yield* h.run;
+    yield* h.run;
+    expect(h.state.readFrom).toEqual([10, 10, settled, 40, 40, 60, 60]);
+  }).pipe(Effect.provide(h.layer));
+});

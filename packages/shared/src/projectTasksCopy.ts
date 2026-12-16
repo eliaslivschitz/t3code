@@ -33,6 +33,12 @@ export function projectTaskLabels(resolve: M) {
     statusDeferred: resolve(msg({ context: "task status" })`Deferred`),
     statusClosed: resolve(msg({ context: "task status" })`Closed`),
     ownerCloses: resolve(msg({ context: "only the owner closes this task" })`You close it`),
+    waitingForYou: resolve(
+      msg({
+        context: "a task whose thread settled or went away; the owner decides",
+      })`Waiting for you`,
+    ),
+    closeTask: resolve(msg({ context: "verb, close a task" })`Close`),
     branchOne: resolve(msg({ context: "one linked branch, after its count" })`branch`),
     branchOther: resolve(msg({ context: "linked branches, after their count" })`branches`),
     noBranches: resolve(msg("No linked branches")),

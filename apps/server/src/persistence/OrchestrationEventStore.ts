@@ -64,6 +64,8 @@ export class OrchestrationEventStore extends Context.Service<
       readonly threadId?: ThreadId;
       readonly commandId?: CommandId;
       readonly eventType?: OrchestrationV2DomainEvent["type"];
+      /** Any of these types; read alongside `eventType` when both are given. */
+      readonly eventTypes?: ReadonlyArray<OrchestrationV2DomainEvent["type"]>;
       readonly limit?: number;
       readonly skipUnknownEventTypes?: boolean;
     }) => Stream.Stream<OrchestrationV2StoredEvent, OrchestrationEventStoreError>;
@@ -418,7 +420,7 @@ const makeEventStore = Effect.gen(function* () {
     readonly throughSequence?: number;
     readonly threadId?: ThreadId;
     readonly commandId?: CommandId;
-    readonly eventType?: OrchestrationV2DomainEvent["type"];
+    readonly eventTypes?: ReadonlyArray<OrchestrationV2DomainEvent["type"]>;
     readonly onlyAgentEvents?: boolean;
     readonly limit: number;
   }) =>
@@ -458,7 +460,11 @@ const makeEventStore = Effect.gen(function* () {
         AND ${sql.and([
           ...(input.threadId === undefined ? [] : [sql`stream_id = ${input.threadId}`]),
           ...(input.commandId === undefined ? [] : [sql`command_id = ${input.commandId}`]),
-          ...(input.eventType === undefined ? [] : [sql`event_type = ${input.eventType}`]),
+          ...(input.eventTypes === undefined
+            ? []
+            : input.eventTypes.length === 1
+              ? [sql`event_type = ${input.eventTypes[0]!}`]
+              : [sql`event_type IN ${sql.in(input.eventTypes)}`]),
         ])}
       ORDER BY sequence ASC
       LIMIT ${input.limit}
@@ -571,7 +577,11 @@ const makeEventStore = Effect.gen(function* () {
   const readAgentEvents: OrchestrationEventStore["Service"]["readAgentEvents"] = (input) => {
     const totalLimit =
       input?.limit === undefined ? Number.MAX_SAFE_INTEGER : Math.max(0, Math.floor(input.limit));
-    if (totalLimit === 0) {
+    const eventTypes =
+      input?.eventType === undefined
+        ? input?.eventTypes
+        : [input.eventType, ...(input.eventTypes ?? [])];
+    if (totalLimit === 0 || eventTypes?.length === 0) {
       return Stream.empty;
     }
     return Stream.paginate(
@@ -585,7 +595,7 @@ const makeEventStore = Effect.gen(function* () {
             : { throughSequence: input.throughSequence }),
           ...(input?.threadId === undefined ? {} : { threadId: input.threadId }),
           ...(input?.commandId === undefined ? {} : { commandId: input.commandId }),
-          ...(input?.eventType === undefined ? {} : { eventType: input.eventType }),
+          ...(eventTypes === undefined ? {} : { eventTypes }),
           onlyAgentEvents: true,
           limit: pageLimit,
         }).pipe(

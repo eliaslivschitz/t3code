@@ -6,6 +6,7 @@ import {
   BEADS_MESSAGE_KEY,
   BEADS_OWNER_CLOSES_LABEL,
   BEADS_THREAD_KEY,
+  BEADS_WAITING_OWNER_LABEL,
   type BeadsBranchLink,
   BeadsError,
   type BeadsIssueBrief,
@@ -18,6 +19,7 @@ import {
   type BeadsStatus,
   type BeadsTask,
   type BeadsThreadIssue,
+  DEFAULT_BEADS_SETTINGS,
   MessageId,
   type ProjectId,
   type ThreadId,
@@ -391,6 +393,13 @@ const isOwnerClosesLabel = (label: unknown) =>
 const hasOwnerCloses = (record: Record<string, unknown> | null) =>
   Array.isArray(record?.labels) && record.labels.some(isOwnerClosesLabel);
 
+const hasWaitingOwner = (record: Record<string, unknown> | null) =>
+  Array.isArray(record?.labels) &&
+  record.labels.some(
+    (label) =>
+      typeof label === "string" && label.trim().toLowerCase() === BEADS_WAITING_OWNER_LABEL,
+  );
+
 const ISSUE_PATH = /^\/issues\/([^/:]+)(:close)?$/;
 /** Statuses an `owner-closes` bead may still move between; any other one may count as done. */
 const WORKING_STATUSES = new Set(["open", "in_progress", "blocked", "deferred"]);
@@ -437,6 +446,7 @@ export const toThreadIssues = (items: ReadonlyArray<unknown>): ReadonlyArray<Bea
       ...brief,
       sourceMessageId: sourceMessageOf(record),
       ownerCloses: hasOwnerCloses(record),
+      waitingOwner: hasWaitingOwner(record),
     };
     if (brief.status === "closed") closed.push({ issue, at: closedAtOf(record) });
     const rank = OPEN_RANK[brief.status];
@@ -452,7 +462,10 @@ export const toThreadIssues = (items: ReadonlyArray<unknown>): ReadonlyArray<Bea
 
 const toTask = (item: unknown): BeadsTask | null => {
   const brief = toBrief(item);
-  return brief === null ? null : { ...brief, ownerCloses: hasOwnerCloses(asRecord(item)) };
+  const record = asRecord(item);
+  return brief === null
+    ? null
+    : { ...brief, ownerCloses: hasOwnerCloses(record), waitingOwner: hasWaitingOwner(record) };
 };
 
 /**
@@ -524,6 +537,11 @@ export class BeadsService extends Context.Service<
       projectId: ProjectId,
       threadId?: ThreadId,
     ) => Effect.Effect<BeadsProjectStatus>;
+    /**
+     * True when a request would reach the project's `bd serve`: Beads on, `bd` found, and a
+     * server-mode database. Starts nothing.
+     */
+    readonly canServe: (projectId: ProjectId) => Effect.Effect<boolean>;
     /** Runs `bd init --server` in the project's root when it has no `.beads`, then starts it. */
     readonly initialize: (projectId: ProjectId) => Effect.Effect<BeadsProjectStatus, BeadsError>;
     readonly restart: (projectId: ProjectId) => Effect.Effect<BeadsProjectStatus>;
@@ -667,7 +685,7 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
 
   const readSettings: Effect.Effect<BeadsSettings> = serverSettings.getSettings.pipe(
     Effect.map((settings) => settings.beads),
-    Effect.orElseSucceed(() => ({ enabled: false, binaryPath: "" })),
+    Effect.orElseSucceed(() => DEFAULT_BEADS_SETTINGS),
     Effect.tap((settings) => Effect.sync(() => reconcile(settings))),
   );
 
@@ -970,6 +988,11 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
         return { ...base, state: target.state, error: target.error ?? errorMessage(error) };
       }
     });
+  });
+
+  const canServe = Effect.fn("BeadsService.canServe")(function* (projectId: ProjectId) {
+    const found = yield* findProject(projectId);
+    return Option.isSome(found) && resolve(yield* readSettings, found.value).kind === "ready";
   });
 
   const projectTasks = Effect.fn("BeadsService.projectTasks")(function* (
@@ -1300,7 +1323,7 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
           },
         });
       }
-      return call(target, {
+      const result = await call(target, {
         method: "POST",
         path: `${path}:${action}`,
         body: {
@@ -1308,6 +1331,21 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
           reason: action === "close" ? "Closed by the owner" : "Reopened by the owner",
         },
       });
+      if (action === "close") {
+        // The owner answered; a later reopen must not show it as waiting again.
+        const labels = asRecord(await call(target, { method: "GET", path }))?.labels;
+        const waiting = Array.isArray(labels)
+          ? labels.filter((label) => hasWaitingOwner({ labels: [label] }))
+          : [];
+        if (waiting.length > 0) {
+          await call(target, {
+            method: "PATCH",
+            path,
+            body: { actor: OWNER_ACTOR, patch: { remove_labels: waiting } },
+          });
+        }
+      }
+      return result;
     });
   });
 
@@ -1340,6 +1378,7 @@ export const makeBeadsService = Effect.fn("BeadsService.make")(function* (
     status,
     dolt,
     projectStatus,
+    canServe,
     initialize,
     restart,
     projectTasks,

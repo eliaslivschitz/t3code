@@ -20,6 +20,7 @@ export function projectWorkProps(
           locale={locale}
           onRefresh={() => send({ kind: "tasks-refresh" })}
           onBranchAction={(request) => send({ kind: "branch-action", ...request })}
+          onCloseTask={(issueId) => send({ kind: "task-close", issueId })}
         />
       ),
     },

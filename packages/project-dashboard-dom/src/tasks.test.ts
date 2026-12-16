@@ -10,6 +10,7 @@ const task = (id: string, status: string): BeadsTask => ({
   issueType: "task",
   assignee: null,
   ownerCloses: false,
+  waitingOwner: false,
 });
 
 const link = (issueId: string, branch: string, state: BeadsBranchState): BeadsBranchLink => ({

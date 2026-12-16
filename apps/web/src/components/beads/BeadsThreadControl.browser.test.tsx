@@ -97,13 +97,14 @@ const threadKey = scopedThreadKey(threadRef);
 const fromLogin = MessageId.make("message:login-redirect");
 
 const task = (
-  fields: Omit<BeadsThreadIssue, "issueType" | "assignee" | "ownerCloses"> & {
+  fields: Omit<BeadsThreadIssue, "issueType" | "assignee" | "ownerCloses" | "waitingOwner"> & {
     readonly ownerCloses?: boolean;
   },
 ): BeadsThreadIssue => ({
   issueType: "task",
   assignee: null,
   ownerCloses: false,
+  waitingOwner: false,
   ...fields,
 });
 

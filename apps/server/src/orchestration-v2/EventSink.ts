@@ -267,6 +267,8 @@ export interface EventSinkV2Shape {
     readonly threadId?: ThreadId;
     readonly afterSequence?: number;
     readonly eventType?: OrchestrationV2DomainEvent["type"];
+    /** Any of these types; replay filters them in SQL and live delivery queues only these. */
+    readonly eventTypes?: ReadonlyArray<OrchestrationV2DomainEvent["type"]>;
     /** Ends at this sequence instead of following live events. */
     readonly throughSequence?: number;
     /** Bound RPC subscribers; internal workers must not drop their subscription under load. */
@@ -307,18 +309,24 @@ const layerBase: Layer.Layer<
     const projectStore = yield* ProjectStore.ProjectStoreV2;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const liveEvents = yield* PubSub.unbounded<OrchestrationV2StoredEvent>();
+    /** Keyed by the sorted type list: subscribers asking for the same types share one hub. */
     const liveEventsByType = new Map<
-      OrchestrationV2DomainEvent["type"],
-      PubSub.PubSub<OrchestrationV2StoredEvent>
+      string,
+      {
+        readonly types: ReadonlySet<OrchestrationV2DomainEvent["type"]>;
+        readonly pubsub: PubSub.PubSub<OrchestrationV2StoredEvent>;
+      }
     >();
     const publishLiveEvents =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(function* (events: ReadonlyArray<OrchestrationV2StoredEvent>) {
         yield* PubSub.publishAll(liveEvents, events);
-        for (const [type, pubsub] of liveEventsByType) {
+        for (const { types, pubsub } of liveEventsByType.values()) {
+          // Runs on every commit; most commits hold none of a filtered subscriber's types.
+          if (!events.some((stored) => types.has(stored.event.type))) continue;
           yield* PubSub.publishAll(
             pubsub,
-            events.filter((stored) => stored.event.type === type),
+            events.filter((stored) => types.has(stored.event.type)),
           );
         }
       });
@@ -1143,7 +1151,7 @@ const layerBase: Layer.Layer<
       readonly afterSequence: number;
       readonly throughSequence: number;
       readonly threadId?: ThreadId;
-      readonly eventType?: OrchestrationV2DomainEvent["type"];
+      readonly eventTypes?: ReadonlyArray<OrchestrationV2DomainEvent["type"]>;
     }): Stream.Stream<OrchestrationV2StoredEvent, unknown> => {
       const pageSize = 256;
       const loop = (afterSequence: number): Stream.Stream<OrchestrationV2StoredEvent, unknown> =>
@@ -1153,7 +1161,7 @@ const layerBase: Layer.Layer<
               afterSequence,
               throughSequence: input.throughSequence,
               ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
-              ...(input.eventType === undefined ? {} : { eventType: input.eventType }),
+              ...(input.eventTypes === undefined ? {} : { eventTypes: input.eventTypes }),
               limit: pageSize,
             })
             .pipe(
@@ -1176,15 +1184,23 @@ const layerBase: Layer.Layer<
 
     const stream = (input?: Parameters<EventSinkV2Shape["stream"]>[0]) => {
       const afterSequence = input?.afterSequence ?? 0;
+      const types =
+        input?.eventType === undefined && input?.eventTypes === undefined
+          ? undefined
+          : new Set([
+              ...(input?.eventType === undefined ? [] : [input.eventType]),
+              ...(input?.eventTypes ?? []),
+            ]);
+      const eventTypes = types === undefined ? undefined : [...types].toSorted();
       const matches = (stored: OrchestrationV2StoredEvent) =>
         (input?.threadId === undefined || stored.event.threadId === input.threadId) &&
-        (input?.eventType === undefined || stored.event.type === input.eventType);
+        (types === undefined || types.has(stored.event.type));
       const replay = (throughSequence: number) =>
         catchUp({
           afterSequence,
           throughSequence,
           ...(input?.threadId === undefined ? {} : { threadId: input.threadId }),
-          ...(input?.eventType === undefined ? {} : { eventType: input.eventType }),
+          ...(eventTypes === undefined ? {} : { eventTypes }),
         }).pipe(Stream.filter(matches));
       if (input?.throughSequence !== undefined) {
         const replayed = replay(input.throughSequence);
@@ -1195,14 +1211,15 @@ const layerBase: Layer.Layer<
       return Stream.unwrap(
         Effect.gen(function* () {
           let pubsub = liveEvents;
-          if (input?.eventType !== undefined) {
-            const existing = liveEventsByType.get(input.eventType);
+          if (types !== undefined && eventTypes !== undefined) {
+            const key = eventTypes.join(" ");
+            const existing = liveEventsByType.get(key);
             if (existing !== undefined) {
-              pubsub = existing;
+              pubsub = existing.pubsub;
             } else {
               const created = yield* PubSub.unbounded<OrchestrationV2StoredEvent>();
-              pubsub = liveEventsByType.get(input.eventType) ?? created;
-              liveEventsByType.set(input.eventType, pubsub);
+              pubsub = liveEventsByType.get(key)?.pubsub ?? created;
+              liveEventsByType.set(key, { types, pubsub });
             }
           }
           if (input?.bounded === true) {
