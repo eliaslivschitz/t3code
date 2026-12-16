@@ -4,7 +4,7 @@ import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
 import { parseThreadPageScripts } from "@t3tools/shared/threadPage";
 import { T, useGT, useMessages } from "gt-react";
 import { LayoutTemplateIcon, PlayIcon, PlusIcon, RefreshCwIcon, TerminalIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useThreadShell } from "../../state/entities";
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
@@ -21,6 +21,7 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { useThreadPage, useThreadPageSeenStore } from "./useThreadPage";
+import { ThreadPageVoice, type ThreadPageVoiceHandle } from "./ThreadPageVoice";
 import { useThreadPageInteractions } from "./useThreadPageInteractions";
 
 export interface ThreadPageTerminalActions {
@@ -70,7 +71,12 @@ export function ThreadPagePanel(props: {
   const threadScripts =
     pageScripts !== null && pageScripts.src === pageSrc ? pageScripts.scripts : [];
 
-  const interactions = useThreadPageInteractions(threadRef, { visible: pageSrc !== null });
+  const voice = useRef<ThreadPageVoiceHandle>(null);
+  const [listening, setListening] = useState(false);
+  const interactions = useThreadPageInteractions(threadRef, {
+    visible: pageSrc !== null,
+    takeSpeech: (heldMs) => voice.current?.take(heldMs) ?? Promise.resolve(undefined),
+  });
 
   const reload = () => setReloads((count) => count + 1);
   const terminalMenu =
@@ -122,11 +128,14 @@ export function ThreadPagePanel(props: {
         className="block size-full"
         threadPage={{
           state: interactions.state,
-          listening: false,
+          listening,
           onRequest: interactions.onRequest,
         }}
       />
       <div className="absolute top-2 right-2 flex gap-1">
+        {interactions.canOperate ? (
+          <ThreadPageVoice ref={voice} threadRef={threadRef} onListeningChange={setListening} />
+        ) : null}
         {terminalMenu}
         <Button variant="ghost" size="icon-sm" aria-label={gt`Reload thread page`} onClick={reload}>
           <RefreshCwIcon />

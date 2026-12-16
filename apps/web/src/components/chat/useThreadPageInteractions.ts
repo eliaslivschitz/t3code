@@ -22,7 +22,7 @@ export function useThreadPageInteractions(
   options: {
     readonly visible: boolean;
     /** What was heard for this interaction; taking it marks that speech as used. */
-    readonly takeSpeech?: (heldMs: number | undefined) => ThreadPageSpeech | undefined;
+    readonly takeSpeech?: (heldMs: number | undefined) => Promise<ThreadPageSpeech | undefined>;
   },
 ) {
   const { environmentId, threadId } = threadRef;
@@ -55,14 +55,19 @@ export function useThreadPageInteractions(
     const sent =
       request.type === "flush"
         ? flush({ environmentId, input: { threadId } })
-        : interact({
-            environmentId,
-            input: {
-              threadId,
-              interaction: request.interaction,
-              speech: options.takeSpeech?.(request.heldMs),
-            },
-          });
+        : // A touch is the reader's turn: it takes what they said with it, never the reverse.
+          (options.takeSpeech?.(request.heldMs) ?? Promise.resolve(undefined))
+            .catch(() => undefined)
+            .then((speech) =>
+              interact({
+                environmentId,
+                input: {
+                  threadId,
+                  interaction: request.interaction,
+                  ...(speech === undefined ? {} : { speech }),
+                },
+              }),
+            );
     void sent.then((result) => {
       if (result._tag === "Success") setHeld({ threadKey, state: result.value });
       // The page drew the reaction before asking; the stored state puts it right.
@@ -89,5 +94,5 @@ export function useThreadPageInteractions(
     if (runMark !== null) refresh(runMark);
   }, [runMark]);
 
-  return { state, onRequest };
+  return { state, onRequest, canOperate };
 }

@@ -58,6 +58,7 @@ export {
   type GeminiLiveSocketLike,
 } from "./geminiLive.ts";
 export { buildOpenAIRealtimeSetup } from "./openaiRealtime.ts";
+export { splitThreadPageSpeech, trackHeardWords, type HeardWord } from "./threadPageSpeech.ts";
 export { openSpeechStream } from "./stream.ts";
 export {
   VoiceTranscriptionError,
