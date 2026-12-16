@@ -686,6 +686,24 @@ it.effect(
         assert.ok(shell);
         assert.equal(shell.autoSettleDisabledAt == null, enabled);
       }
+      const beforeOpensOnPage = yield* projections.getThreadShell(threadId);
+      assert.ok(beforeOpensOnPage);
+      yield* TestClock.adjust("1 minute");
+      for (const enabled of [true, false]) {
+        yield* orchestrator.dispatch({
+          type: "thread.opens-on-page.set",
+          commandId: CommandId.make(`opens-on-page-${enabled}`),
+          threadId,
+          enabled,
+        });
+        const updated = yield* projections.getThreadProjection(threadId);
+        assert.equal(updated.thread.opensOnPage === true, enabled);
+        const shell = yield* projections.getThreadShell(threadId);
+        assert.ok(shell);
+        assert.equal(shell.opensOnPage === true, enabled);
+        // What the thread opens on is not activity, so the thread keeps its place in lists.
+        assert.deepEqual(shell.updatedAt, beforeOpensOnPage.updatedAt);
+      }
       yield* sql`INSERT INTO orchestration_v2_projection_messages
       (message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json)
       VALUES ('obsolete', ${threadId}, NULL, NULL, 'assistant', 0, ${DateTime.formatIso(now)}, ${DateTime.formatIso(now)}, '{"obsolete":true}')`;

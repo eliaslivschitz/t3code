@@ -526,6 +526,14 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         case "mark_unread":
           command = { ...common, type: "thread.mark-unread" };
           break;
+        case "open_on_page":
+        case "open_on_chat":
+          command = {
+            ...common,
+            type: "thread.opens-on-page.set",
+            enabled: input.action === "open_on_page",
+          };
+          break;
         case "pin": {
           // Always send a key, as the client does: the reducer ignores it for a
           // thread that is already pinned, and a projection read before this
