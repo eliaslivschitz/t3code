@@ -17,6 +17,10 @@ Call thread_page_read. For a new page or redesign, include one template to get t
 
 The returned html is the existing source. The template is a separate example. A missing source means Overview is the default. A failed read calls for recovery before writing.
 
+## Structured sections
+
+Request `{"components":["surface"]}` for a static A2UI v0.9.1 example. Place it inside the themed main alongside free HTML or snippets. Use plain HTML when shorter. Each block contains a single updateComponents message and an independent tree rooted at root (up to 128 unique nodes, one parent per child). Keep the exact script wrapper and JSON-escape less-than signs as `\u003c`. Use only literal text and the supported catalog. Card and Badge use shadcn-style HTML slots. Row wraps on phones. T3Steps and T3Evidence reuse page styling. No live bindings or actions.
+
 ## Mix components
 
 Request only the pieces needed in the same read, for example `{"template":"status","components":["timeline","steps","flow"]}`. Use the returned HTML directly inside the template's main element. For custom documents include `<!--t3-page:v1-->` in head and wrap snippets in `<main class="t3-page">`. Preserve existing custom styles. Free HTML and inline SVG can sit between components.

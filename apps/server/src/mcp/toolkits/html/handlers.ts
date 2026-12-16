@@ -31,6 +31,7 @@ const INVALID_PAGE_ERRORS = new Set([
   "HtmlRenderPageTooLargeError",
   "HtmlRenderViewportHeightError",
   "ThreadPageEditError",
+  "ThreadPageSurfaceError",
 ]);
 
 const toFailure = (error: { readonly _tag: string; readonly message: string }) =>
@@ -179,7 +180,7 @@ const handlers = {
         ...(html === undefined
           ? { message: "This thread has no page source yet. Write the page with html." }
           : { html }),
-        ...(input.template || input.components ? { guide: threadPageGuide } : {}),
+        ...(input.template || input.components ? { guide: threadPageGuide(input.components) } : {}),
         ...(input.template ? { template: threadPageTemplates[input.template] } : {}),
         ...(input.components ? { components: threadPageSnippets(input.components) } : {}),
       };
