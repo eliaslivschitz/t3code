@@ -1,4 +1,5 @@
 import {
+  restoreThreadPageSpeech,
   splitThreadPageSpeech,
   trackHeardWords,
   type HeardWord,
@@ -32,12 +33,17 @@ import { VoiceInputSetup } from "./VoiceInputSetup";
 export interface ThreadPageVoiceHandle {
   /** What was said since the last interaction, split at the start of a hold; taking it uses it up. */
   readonly take: (heldMs: number | undefined) => Promise<ThreadPageSpeech | undefined>;
+  /** Puts back speech whose interaction the server refused, to go with the next one. */
+  readonly restore: (speech: ThreadPageSpeech) => void;
 }
 
-// An interaction waits this long for the words said just before it, then goes without them.
-const TRANSCRIPT_WAIT_MS = 8_000;
-// Loud enough to have been speech, for engines that show no text until the recording ends.
-const SPOKEN_LEVEL = 0.12;
+// An interaction waits this long for its transcript. Past it the interaction goes alone and the
+// transcript, when it lands, waits for the next one: late, never lost.
+const TRANSCRIPT_WAIT_MS = 45_000;
+// The level of a voice, even a quiet one. A recording that never reached it holds nothing to
+// transcribe, so a touch during silence does not stop and restart the microphone.
+const VOICE_LEVEL = 0.05;
+const VOICE_SAMPLE_MS = 100;
 const CAPTION_CHARS = 72;
 
 const subscribeVisibility = (notify: () => void) => {
@@ -64,8 +70,7 @@ export function ThreadPageVoice(props: {
   const [muted, setMuted] = useState(false);
   const draft = useRef("");
   const heard = useRef<ReadonlyArray<HeardWord>>([]);
-  const loudest = useRef(0);
-  const recording = useRef<number | null>(null);
+  const voiced = useRef<Array<number>>([]);
   const mayStart = useRef(true);
   const taking = useRef<Promise<unknown> | null>(null);
 
@@ -86,6 +91,8 @@ export function ThreadPageVoice(props: {
   });
   const { available, start, stop, cancel } = speech;
   const phase = speech.state.phase;
+  // A sound that turned out not to be speech is no reason to stop listening.
+  const heardNothing = phase === "error" && speech.state.errorCode === "no-speech";
   const listening = phase === "recording";
   // A press on the mic is what grants a destination, so nothing starts by itself before one exists.
   const wanted = granted && !muted && visible;
@@ -93,8 +100,15 @@ export function ThreadPageVoice(props: {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the microphone while the page is on screen and closes it when the page is muted or hidden
   useEffect(() => {
+    if (heardNothing) {
+      cancel();
+      mayStart.current = true;
+      return;
+    }
     if (!wanted) {
-      if (phase === "recording" || phase === "preparing") cancel();
+      // Stopped, not cancelled: what was said before the page was muted or hidden is kept.
+      if (phase === "recording") void stop();
+      else if (phase === "preparing") cancel();
       mayStart.current = true;
       return;
     }
@@ -106,20 +120,28 @@ export function ThreadPageVoice(props: {
     if (phase !== "idle" || !available || !mayStart.current) return;
     mayStart.current = false;
     void start();
-  }, [wanted, phase, available, start, cancel]);
+  }, [wanted, phase, available, heardNothing, start, stop, cancel]);
 
   const { recordingStartedAt, level } = speech;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a recording's timeline; the last one is kept until then because an interaction reads it while that recording finishes
+  useEffect(() => {
+    if (recordingStartedAt === null) return;
+    heard.current = [];
+    voiced.current = [];
+  }, [recordingStartedAt]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stamps each partial transcript as the microphone stream delivers it, to place a hold among the words
   useEffect(() => {
-    if (recording.current !== recordingStartedAt) {
-      recording.current = recordingStartedAt;
-      heard.current = [];
-      loudest.current = 0;
-    }
-    if (recordingStartedAt === null) return;
-    heard.current = trackHeardWords(heard.current, liveText, Date.now());
-    loudest.current = Math.max(loudest.current, level);
-  }, [recordingStartedAt, liveText, level]);
+    if (recordingStartedAt !== null)
+      heard.current = trackHeardWords(heard.current, liveText, Date.now());
+  }, [recordingStartedAt, liveText]);
+  const speaking = level >= VOICE_LEVEL;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- notes when the microphone picks up a voice, which places a hold for engines that show no live text
+  useEffect(() => {
+    if (recordingStartedAt === null || !speaking) return;
+    voiced.current.push(Date.now());
+    const timer = setInterval(() => voiced.current.push(Date.now()), VOICE_SAMPLE_MS);
+    return () => clearInterval(timer);
+  }, [recordingStartedAt, speaking]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the page's frame whether a hold can carry speech
   useEffect(() => {
@@ -135,31 +157,25 @@ export function ThreadPageVoice(props: {
     }
     const run = (async () => {
       const endedAt = Date.now();
-      const startedAt = recording.current ?? endedAt;
-      const live = heard.current;
       const earlier = draft.current;
       let fresh = "";
-      if (phase === "recording" && (live.length > 0 || loudest.current >= SPOKEN_LEVEL)) {
+      if (phase === "recording" && (heard.current.length > 0 || voiced.current.length > 0)) {
         const finished = await Promise.race([
           stop().then(() => true),
           new Promise<false>((resolve) => setTimeout(() => resolve(false), TRANSCRIPT_WAIT_MS)),
         ]);
-        if (finished) {
-          fresh = draft.current.startsWith(earlier)
-            ? draft.current.slice(earlier.length)
-            : draft.current;
-        } else {
-          // Dropped so a transcript that lands late is not counted again at the next interaction.
-          cancel();
-          fresh = live.map((word) => word.word).join(" ");
-        }
+        // Unfinished: the draft is left alone, so the transcript joins it whenever it lands.
+        if (!finished) return undefined;
+        fresh = draft.current.startsWith(earlier)
+          ? draft.current.slice(earlier.length)
+          : draft.current;
       }
       draft.current = "";
+      // Read after the stop: words the engine delivered while finishing count as heard too.
       const split = splitThreadPageSpeech({
         transcript: fresh,
-        heard: live,
-        startedAt,
-        endedAt,
+        heard: heard.current,
+        voiced: voiced.current,
         heldSince: heldMs === undefined ? undefined : endedAt - heldMs,
       });
       const pending = [earlier.trim(), split?.pending ?? ""].filter(Boolean).join(" ");
@@ -179,7 +195,10 @@ export function ThreadPageVoice(props: {
       taking.current = null;
     }
   });
-  useImperativeHandle(props.ref, () => ({ take }), [take]);
+  const restore = useStableCallback((said: ThreadPageSpeech) => {
+    draft.current = restoreThreadPageSpeech(said, draft.current);
+  });
+  useImperativeHandle(props.ref, () => ({ take, restore }), [take, restore]);
 
   const toggle = () => {
     mayStart.current = true;
@@ -200,13 +219,13 @@ export function ThreadPageVoice(props: {
   const caption = listening ? liveText.trim().slice(-CAPTION_CHARS) : "";
   return (
     <>
-      {speech.state.error !== null || caption !== "" ? (
+      {(speech.state.error !== null && !heardNothing) || caption !== "" ? (
+        // Placed by the panel's direction; only the words inside follow their own.
         <div
           role="status"
-          dir="auto"
           className="pointer-events-none absolute end-full top-0 me-2 w-max max-w-64 truncate rounded-full bg-popover px-3 py-1 text-xs text-muted-foreground shadow-sm"
         >
-          {speech.state.error ?? caption}
+          <bdi dir="auto">{speech.state.error ?? caption}</bdi>
         </div>
       ) : null}
       <Button

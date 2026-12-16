@@ -18,6 +18,18 @@ describe("thread page patch sanitizer", () => {
     );
   });
 
+  it("reads character references the way a browser will", () => {
+    // Without semicolons these are still `;`, `:` and `(` once the browser parses the attribute.
+    const smuggled =
+      '<div style="color:red&#59position&#58fixed&#59background&#58url&#40x&#41">a &amp; b &lt;i&gt; &#x3c;b&#62;</div>';
+    expect(sanitizePatchHtml(smuggled)?.html).toBe(
+      '<div style="color:red">a &amp; b &lt;i&gt; &lt;b&gt;</div>',
+    );
+    expect(sanitizePatchHtml('<a href="java&#115;cript&colon;alert(1)">x</a>')?.html).toBe(
+      "<a>x</a>",
+    );
+  });
+
   it("accepts only patches it can apply safely", () => {
     const patch = (op: Parameters<typeof sanitizePatch>[1]["op"], rest: object) =>
       sanitizePatch("p", { itemId: "Q1", op, ...rest });

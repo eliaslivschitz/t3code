@@ -1,7 +1,8 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
-import { useRef, useState } from "react";
-import { View } from "react-native";
+import { useIsFocused } from "@react-navigation/native";
+import { useRef, useState, useSyncExternalStore } from "react";
+import { AppState, View } from "react-native";
 
 import { EmptyState } from "../../components/ui/EmptyState";
 import { useContentTopInset } from "../../components/ui/useBarInset";
@@ -155,6 +156,12 @@ export function AttachmentDocumentBody(props: {
   );
 }
 
+const subscribeAppState = (notify: () => void) => {
+  const subscription = AppState.addEventListener("change", notify);
+  return () => subscription.remove();
+};
+const readAppActive = () => AppState.currentState === "active";
+
 function InteractiveThreadPage(props: {
   readonly uri: string;
   readonly title: string;
@@ -165,8 +172,14 @@ function InteractiveThreadPage(props: {
 }) {
   const voice = useRef<ThreadPageVoiceHandle>(null);
   const [listening, setListening] = useState(false);
+  const focused = useIsFocused();
+  const active = useSyncExternalStore(subscribeAppState, readAppActive, () => true) && focused;
   const interactions = useThreadPageInteractions(props.environmentId, props.threadId, {
-    takeSpeech: (heldMs) => voice.current?.take(heldMs) ?? Promise.resolve(undefined),
+    active,
+    speech: {
+      take: (heldMs) => voice.current?.take(heldMs) ?? Promise.resolve(undefined),
+      restore: (said) => voice.current?.restore(said),
+    },
   });
   return (
     <View className="flex-1">
@@ -183,6 +196,7 @@ function InteractiveThreadPage(props: {
           ref={voice}
           threadKey={`${props.environmentId}:${props.threadId}`}
           top={props.top}
+          active={active}
           onListeningChange={setListening}
         />
       ) : null}

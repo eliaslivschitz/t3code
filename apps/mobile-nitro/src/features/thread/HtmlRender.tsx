@@ -29,6 +29,10 @@ const FULL_SCREEN_GUTTER = 16;
 
 const OVERFLOW_MESSAGE_TYPE = "t3-html-render-overflow";
 
+// This client has no thread page screen, so nothing here answers the page's reaction script
+// (`t3/thread-page/*`): the script stays hidden in every render shown here, and an inline render
+// could not speak for its thread anyway. A thread page screen is where that relay would go.
+
 // apps/mobile's HtmlRenderWebView: an inline frame reports whether its page overflows, and only
 // then takes scroll gestures from the timeline.
 const OVERFLOW_SCRIPT = `(function(){var last;function report(){var d=document.documentElement,b=document.body;var x=Math.max(d.scrollWidth,b?b.scrollWidth:0)>window.innerWidth+1,y=Math.max(d.scrollHeight,b?b.scrollHeight:0)>window.innerHeight+1,o=x+","+y;if(o===last)return;last=o;window.ReactNativeWebView.postMessage(JSON.stringify({type:${JSON.stringify(OVERFLOW_MESSAGE_TYPE)},x:x,y:y}));}report();if(window.ResizeObserver){var r=new ResizeObserver(report);r.observe(document.documentElement);if(document.body)r.observe(document.body);}window.addEventListener("resize",report);})();true;`;

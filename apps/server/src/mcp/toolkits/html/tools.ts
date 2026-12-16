@@ -191,6 +191,12 @@ const ThreadPageReadTool = Tool.make(THREAD_PAGE_READ_TOOL_NAME, {
 const ThreadPageAckTool = Tool.make(THREAD_PAGE_ACK_TOOL_NAME, {
   description: `Answer the reader on this thread's page, item by item. A "[Thread page · batch …]" message lists what the reader pressed, answered, wrote or said on the page. Call this for each listed item when you take it up and again when it is settled; the status and your note appear on that item at once, without reloading the page. It changes nothing else, so do the work itself with your other tools.`,
   parameters: Schema.Struct({
+    batchId: Schema.optional(
+      Schema.String.check(Schema.isMaxLength(64)).annotate({
+        description:
+          "The batch id from the message you are answering. With it, an item the reader has since sent a newer batch about keeps waiting for that one.",
+      }),
+    ),
     items: Schema.Array(
       Schema.Struct({
         itemId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128)).annotate({
@@ -215,6 +221,7 @@ const ThreadPageAckTool = Tool.make(THREAD_PAGE_ACK_TOOL_NAME, {
   success: Schema.Struct({
     updated: Schema.Array(Schema.String),
     unknown: Schema.Array(Schema.String),
+    stale: Schema.Array(Schema.String),
     message: Schema.String,
   }),
   failure: OrchestratorMcpFailure,

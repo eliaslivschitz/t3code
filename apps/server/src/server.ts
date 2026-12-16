@@ -866,15 +866,6 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provide(BeadsService.layer),
     Layer.provide(ProjectionStoreV2.layer),
   ),
-  Layer.effectDiscard(
-    Effect.gen(function* () {
-      yield* (yield* ThreadPageConcierge.ThreadPageConcierge).start();
-    }),
-  ).pipe(
-    Layer.provide(ThreadPageConcierge.layer),
-    // Merged so the WebSocket routes and the MCP tools record on the page the concierge answers.
-    Layer.provideMerge(ThreadPageInteractions.layer),
-  ),
   ProviderUsageLimitsIngestion.layer,
   layerProviderInstallationRefresh,
   ProviderInstallation.layer,
@@ -1074,6 +1065,9 @@ const layerMakeRoutes = Layer.mergeAll(
       Effect.flatMap((mailbox) => mailbox.sweepExpiredAndOrphans),
     ),
   ),
+  Layer.effectDiscard(
+    ThreadPageConcierge.ThreadPageConcierge.pipe(Effect.flatMap((concierge) => concierge.start())),
+  ).pipe(Layer.provide(ThreadPageConcierge.layer)),
 ).pipe(
   Layer.provide(
     PullRequestReviewGuideService.layer.pipe(Layer.provide(PullRequestReviewGuides.layer)),
@@ -1100,7 +1094,9 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provide(Layer.merge(DesktopBrowserChannel.layer, PreviewAgentActivity.layer)),
     ),
   ),
-  Layer.provide(PreviewBrowser.layer),
+  // The page store sits here, not with the core services, because it needs the preview browser.
+  // One instance, so the WebSocket routes and the MCP tools record on the page the concierge answers.
+  Layer.provide(ThreadPageInteractions.layer.pipe(Layer.provideMerge(PreviewBrowser.layer))),
   // Links to other environments, shared by clients (WebSocket) and agents (/mcp).
   Layer.provide(
     Layer.mergeAll(PeerForwarding.layer, PeerThreadRelay.layer, PeerClientPairing.layer).pipe(

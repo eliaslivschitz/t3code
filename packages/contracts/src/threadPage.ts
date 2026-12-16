@@ -3,8 +3,9 @@ import * as Schema from "effect/Schema";
 import { NonNegativeInt, ThreadId } from "./baseSchemas.ts";
 
 export const THREAD_PAGE_COMMENT_MAX_CHARS = 2000;
-export const THREAD_PAGE_ATTACHED_SPEECH_MAX_CHARS = 4000;
-export const THREAD_PAGE_PENDING_SPEECH_MAX_CHARS = 8000;
+// About a quarter of an hour of talking each; a transcript is sent whole or not at all.
+export const THREAD_PAGE_ATTACHED_SPEECH_MAX_CHARS = 16_000;
+export const THREAD_PAGE_PENDING_SPEECH_MAX_CHARS = 16_000;
 
 /** The target of an interaction with no marked item around it, and of page-level comments. */
 export const THREAD_PAGE_WHOLE_PAGE_ITEM_ID = "page";
@@ -111,11 +112,13 @@ export const ThreadPageItemState = Schema.Struct({
   status: Schema.optional(ThreadPageItemStatus),
   /** The agent's own word on the item, from `thread_page_ack`. */
   note: Schema.optional(Schema.String),
+  /** The batch that last carried this item to the agent. */
+  batchId: Schema.optional(Schema.String),
   /** The concierge's latest reply about this item, in its own words. */
   reply: Schema.optional(Schema.String),
   /** The concierge has not answered the latest interaction here yet. */
   thinking: Schema.Boolean,
-  /** The concierge could not answer; the interaction is kept and still goes to the agent. */
+  /** The concierge could not answer something the agent has not been sent either. */
   failed: Schema.Boolean,
   /** Something here has not been sent to the agent yet. */
   pending: Schema.Boolean,
@@ -134,6 +137,10 @@ export const ThreadPageState = Schema.Struct({
   sendFailed: Schema.Boolean,
   /** The concierge or the agent still owes an answer, so a viewer should ask again soon. */
   awaiting: Schema.Boolean,
+  /** Changes when anything a viewer draws does, so an unchanged answer redraws nothing. */
+  revision: Schema.String,
+  /** Notes the concierge kept for this page's session. */
+  remembered: Schema.optional(Schema.Array(Schema.String)),
 });
 export type ThreadPageState = typeof ThreadPageState.Type;
 

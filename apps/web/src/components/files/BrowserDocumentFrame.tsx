@@ -32,6 +32,7 @@ import {
 import { parseThreadLinkHref, threadLinkCandidates } from "@t3tools/shared/threadLinks";
 import {
   readThreadPageRequest,
+  threadPageGestureAllows,
   threadPageStateMessage,
   type ThreadPageRequest,
 } from "@t3tools/shared/threadPage";
@@ -356,6 +357,7 @@ export function HtmlRenderDocument(props: {
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts the current theme to the sandboxed iframe's window
   useEffect(postTheme, [theme]);
+  const pageGestureAt = useRef(Number.NEGATIVE_INFINITY);
   const pageState = props.threadPage?.state ?? null;
   const pageListening = props.threadPage?.listening === true;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts the page's reaction state to the sandboxed iframe's window, which redraws in place
@@ -482,6 +484,20 @@ export function HtmlRenderDocument(props: {
       props.threadPage?.onRequest(pageRequest);
       return;
     }
+    if (pageRequest !== undefined) {
+      // The browser vouches for a gesture only for a few seconds after it starts, and only while
+      // the frame has focus. A hold ends later than that, and a typed answer reports as focus
+      // leaves, so the page reports each press as it starts and this remembers the vouched ones.
+      const view = frame.ownerDocument.defaultView ?? window;
+      const vouched =
+        frame.ownerDocument.activeElement === frame &&
+        view.navigator.userActivation?.isActive !== false;
+      const now = Date.now();
+      if (vouched) pageGestureAt.current = now;
+      if (vouched || threadPageGestureAllows(pageRequest, pageGestureAt.current, now))
+        props.threadPage?.onRequest(pageRequest);
+      return;
+    }
     if (frame.ownerDocument.activeElement !== frame) return;
     const key = readHtmlRenderKeyDown(event.data);
     // Escape does not grant transient user activation.
@@ -491,10 +507,6 @@ export function HtmlRenderDocument(props: {
     }
     const view = frame.ownerDocument.defaultView ?? window;
     if (view.navigator.userActivation?.isActive === false) return;
-    if (pageRequest !== undefined) {
-      props.threadPage?.onRequest(pageRequest);
-      return;
-    }
     const threadLinkRequest = readHtmlRenderThreadLinkRequest(event.data);
     if (threadLinkRequest !== undefined) {
       openThreadLink(frame, threadLinkRequest.url);

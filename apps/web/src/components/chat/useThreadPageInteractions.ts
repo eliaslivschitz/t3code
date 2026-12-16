@@ -1,9 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  createThreadPageOutbox,
+  threadPageRejection,
+  type ThreadPageSendResult,
+} from "@t3tools/client-runtime/voice-input";
 import type { ScopedThreadRef, ThreadPageSpeech, ThreadPageState } from "@t3tools/contracts";
 import type { ThreadPageRequest } from "@t3tools/shared/threadPage";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 
@@ -11,6 +18,15 @@ import { useThreadShell } from "../../state/entities";
 
 const REFRESH_MS = 5_000;
 const quiet = { reportFailure: false, reportDefect: false } as const;
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const newId = () => `h${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
+
+export interface ThreadPageSpeechSource {
+  /** What was heard for this interaction; taking it marks that speech as used. */
+  readonly take: (heldMs: number | undefined) => Promise<ThreadPageSpeech | undefined>;
+  /** Gives back speech whose interaction the server refused. */
+  readonly restore: (speech: ThreadPageSpeech) => void;
+}
 
 /**
  * Relays what the thread page asks for to the server and holds the state to post back into it.
@@ -19,11 +35,7 @@ const quiet = { reportFailure: false, reportDefect: false } as const;
  */
 export function useThreadPageInteractions(
   threadRef: ScopedThreadRef,
-  options: {
-    readonly visible: boolean;
-    /** What was heard for this interaction; taking it marks that speech as used. */
-    readonly takeSpeech?: (heldMs: number | undefined) => Promise<ThreadPageSpeech | undefined>;
-  },
+  options: { readonly visible: boolean; readonly speech?: ThreadPageSpeechSource },
 ) {
   const { environmentId, threadId } = threadRef;
   const threadKey = scopedThreadKey(threadRef);
@@ -39,40 +51,71 @@ export function useThreadPageInteractions(
   } | null>(null);
   const state = held?.threadKey === threadKey ? held.state : null;
 
+  // Replies can land out of order, and after the panel moved to another thread.
+  const shown = useRef({ threadKey, asked: 0, applied: 0 });
+  const accept = useStableCallback((key: string, asked: number, next: ThreadPageState) => {
+    if (key !== threadKey || asked < shown.current.applied) return;
+    shown.current.applied = asked;
+    setHeld((current) =>
+      current?.threadKey === key && current.state.revision === next.revision
+        ? current
+        : { threadKey: key, state: next },
+    );
+  });
+  const ask = () => {
+    if (shown.current.threadKey !== threadKey) shown.current = { threadKey, asked: 0, applied: 0 };
+    shown.current.asked += 1;
+    return shown.current.asked;
+  };
+
   // `_reason` is what made the caller ask, so an effect can name it as its dependency.
   const refresh = useEffectEvent((_reason?: string) => {
     if (!canOperate) return;
+    const asked = ask();
     void readState({ environmentId, input: { threadId } }).then((result) => {
-      if (result._tag === "Success") setHeld({ threadKey, state: result.value });
+      if (result._tag === "Success") accept(threadKey, asked, result.value);
     });
   });
-  const onRequest = (request: ThreadPageRequest) => {
-    if (!canOperate) return;
-    if (request.type === "ready") {
-      refresh();
-      return;
-    }
-    const sent =
-      request.type === "flush"
-        ? flush({ environmentId, input: { threadId } })
-        : // A touch is the reader's turn: it takes what they said with it, never the reverse.
-          (options.takeSpeech?.(request.heldMs) ?? Promise.resolve(undefined))
-            .catch(() => undefined)
-            .then((speech) =>
-              interact({
-                environmentId,
-                input: {
-                  threadId,
-                  interaction: request.interaction,
-                  ...(speech === undefined ? {} : { speech }),
-                },
-              }),
-            );
-    void sent.then((result) => {
-      if (result._tag === "Success") setHeld({ threadKey, state: result.value });
-      // The page drew the reaction before asking; the stored state puts it right.
-      else refresh();
+
+  const send = useStableCallback(
+    async (key: string, run: () => ReturnType<typeof flush>): Promise<ThreadPageSendResult> => {
+      const asked = ask();
+      const result = await run();
+      if (result._tag !== "Success") return threadPageRejection(squashAtomCommandFailure(result));
+      accept(key, asked, result.value);
+      return { _tag: "Accepted", state: result.value };
+    },
+  );
+  const speech = useStableCallback(() => options.speech);
+  const outboxes = useRef(new Map<string, ReturnType<typeof createThreadPageOutbox>>());
+  const outbox = () => {
+    const existing = outboxes.current.get(threadKey);
+    if (existing !== undefined) return existing;
+    const created = createThreadPageOutbox({
+      take: (heldMs) => speech()?.take(heldMs) ?? Promise.resolve(undefined),
+      restore: (said) => speech()?.restore(said),
+      interact: (interaction, said) =>
+        send(threadKey, () =>
+          interact({
+            environmentId,
+            input: { threadId, interaction, ...(said === undefined ? {} : { speech: said }) },
+          }),
+        ),
+      flush: () => send(threadKey, () => flush({ environmentId, input: { threadId } })),
+      // Each send already showed the state it got back.
+      onState: () => {},
+      onRejected: () => refresh(),
+      newId,
+      wait,
     });
+    outboxes.current.set(threadKey, created);
+    return created;
+  };
+  const onRequest = (request: ThreadPageRequest) => {
+    if (!canOperate || request.type === "gesture") return;
+    if (request.type === "ready") refresh();
+    else if (request.type === "flush") void outbox().flush();
+    else void outbox().interact(request.interaction, request.heldMs);
   };
 
   const { visible } = options;

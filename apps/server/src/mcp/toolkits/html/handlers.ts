@@ -181,7 +181,9 @@ const handlers = {
       const reactions = yield* (yield* ThreadPageInteractions.ThreadPageInteractions)
         .state(threadId)
         .pipe(Effect.mapError(toFailure));
-      return reactions.items.length === 0 && reactions.patches.length === 0
+      return reactions.items.length === 0 &&
+        reactions.patches.length === 0 &&
+        reactions.remembered === undefined
         ? { html }
         : { html, reactions };
     }),
@@ -193,16 +195,25 @@ const handlers = {
         scope,
         THREAD_PAGE_ACK_TOOL_NAME,
       );
-      const { updated, unknown } = yield* (yield* ThreadPageInteractions.ThreadPageInteractions)
-        .ack(thread.threadId, input.items)
-        .pipe(Effect.mapError(toFailure));
+      const { updated, unknown, stale } =
+        yield* (yield* ThreadPageInteractions.ThreadPageInteractions)
+          .ack(thread.threadId, input.items, input.batchId)
+          .pipe(Effect.mapError(toFailure));
       return {
         updated,
         unknown,
-        message:
+        stale,
+        message: [
+          updated.length === 0 ? undefined : "The page shows it on each updated item.",
           unknown.length === 0
-            ? "The page shows it on each item."
+            ? undefined
             : `Not on the page and never reacted to, so nothing was shown: ${unknown.join(", ")}. Use the ids from the message or from data-t3-item in the page source.`,
+          stale.length === 0
+            ? undefined
+            : `The reader sent a newer batch about these, so they still show as waiting: ${stale.join(", ")}. Answer them under that batch's id.`,
+        ]
+          .filter((part) => part !== undefined)
+          .join(" "),
       };
     }),
   ),

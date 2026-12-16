@@ -62,7 +62,40 @@ const BLOCKED_STYLE_VALUE = /url\s*\(|expression\s*\(|javascript:|@import|[\\<>{
 const TAG = /^<(\/?)([a-zA-Z][a-zA-Z0-9-]*)((?:[^"'<>]|"[^"]*"|'[^']*')*)>/;
 const ATTRIBUTE = /([^\s"'=<>/`]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
 
-const escapeText = (text: string) => text.replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const NAMED_ENTITIES: Readonly<Record<string, string>> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: String.fromCodePoint(0xa0),
+  colon: ":",
+  semi: ";",
+  lpar: "(",
+  rpar: ")",
+  sol: "/",
+  bsol: String.fromCodePoint(0x5c),
+  tab: String.fromCodePoint(9),
+  newline: String.fromCodePoint(10),
+};
+
+/**
+ * A browser decodes character references before it reads an attribute, with or without the
+ * closing semicolon, so `&#59` is a `;` to it. Everything here is checked on the decoded text
+ * and written back with `&` escaped, which leaves the browser nothing more to decode.
+ */
+const decodeEntities = (text: string) =>
+  text.replace(
+    /&(?:#x([0-9a-f]{1,6})|#([0-9]{1,7})|([a-z]{2,8}));?/gi,
+    (whole, hex, decimal, name) => {
+      if (name !== undefined) return NAMED_ENTITIES[String(name).toLowerCase()] ?? whole;
+      const code = Number.parseInt(hex ?? decimal, hex === undefined ? 10 : 16);
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
+    },
+  );
+
+const escapeText = (text: string) =>
+  text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const escapeAttribute = (value: string) => escapeText(value).replace(/"/g, "&quot;");
 
 function sanitizeStyle(style: string): string {
@@ -137,7 +170,7 @@ export function sanitizePatchHtml(input: string): Sanitized | undefined {
     const text = lt === -1 ? rest : rest.slice(0, lt);
     if (text.length > 0) {
       if (open.length === 0 && text.trim() !== "") rootText = true;
-      out.push(escapeText(text));
+      out.push(escapeText(decodeEntities(text)));
       rest = rest.slice(text.length);
       continue;
     }
@@ -181,7 +214,7 @@ export function sanitizePatchHtml(input: string): Sanitized | undefined {
     for (const [, name = "", double, single, bare] of (match[3] ?? "").matchAll(ATTRIBUTE)) {
       const key = name.toLowerCase();
       if (seen.has(key)) continue;
-      const value = sanitizeAttribute(tag, key, double ?? single ?? bare ?? "");
+      const value = sanitizeAttribute(tag, key, decodeEntities(double ?? single ?? bare ?? ""));
       if (value === undefined) continue;
       seen.add(key);
       attributes.push(` ${key}="${escapeAttribute(value)}"`);
