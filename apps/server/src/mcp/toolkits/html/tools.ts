@@ -18,6 +18,7 @@ import { ThreadId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
+import { threadPageComponentNames } from "../../../htmlRender/threadPageAuthoring.ts";
 import * as HtmlRender from "../../../htmlRender/HtmlRender.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -159,12 +160,23 @@ const ThreadPageTool = Tool.make(THREAD_PAGE_TOOL_NAME, {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 const ThreadPageReadTool = Tool.make(THREAD_PAGE_READ_TOOL_NAME, {
-  description: `Read the HTML source of a thread's page, as ${THREAD_PAGE_TOOL_NAME} last wrote it. Request a template for the authoring guide and a themed starter, even before a page exists.`,
+  description: `Read the HTML source of a thread's page, as ${THREAD_PAGE_TOOL_NAME} last wrote it. Request a template for the authoring guide and a themed starter, even before a page exists. Optionally request components by name for reusable HTML snippets to mix with your own markup.`,
   parameters: Schema.Struct({
     threadId: Schema.optional(PageThreadId),
+    components: Schema.optional(
+      Schema.Array(Schema.Literals(threadPageComponentNames)).check(
+        Schema.isMinLength(1),
+        Schema.isMaxLength(threadPageComponentNames.length),
+      ),
+    ),
     template: Schema.optional(Schema.Literals(["status", "comparison", "review"])),
   }),
   success: Schema.Struct({
+    components: Schema.optional(
+      Schema.Array(
+        Schema.Struct({ name: Schema.Literals(threadPageComponentNames), html: Schema.String }),
+      ),
+    ),
     guide: Schema.optional(Schema.String),
     template: Schema.optional(Schema.String),
     html: Schema.optional(Schema.String),

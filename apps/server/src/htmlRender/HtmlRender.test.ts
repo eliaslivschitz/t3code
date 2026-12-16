@@ -18,7 +18,11 @@ import * as NodeURL from "node:url";
 
 import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
-import { threadPageTemplates } from "./threadPageAuthoring.ts";
+import {
+  threadPageTemplates,
+  threadPageSnippets,
+  threadPageComponentNames,
+} from "./threadPageAuthoring.ts";
 import * as HtmlRender from "./HtmlRender.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
@@ -345,6 +349,13 @@ describe("HtmlRender", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it("returns only requested snippets in order, once per component", () => {
+    const result = threadPageSnippets(["steps", "timeline", "steps"]);
+    expect(result.map((c) => c.name)).toEqual(["steps", "timeline"]);
+    expect(result[0]?.html).toContain("t3-steps");
+    expect(result[1]?.html).toContain("t3-timeline");
+  });
+
   it.effect("styles page templates while keeping the editable source compact", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -608,7 +619,14 @@ describe("HtmlRender", () => {
       if (!executable) return ctx.skip(`Set ${TEST_BROWSER_ENV} to run this test.`);
       yield* Effect.gen(function* () {
         const htmlRender = yield* HtmlRender.HtmlRender;
+        const snippets = threadPageSnippets(threadPageComponentNames)
+          .filter((c) => c.name !== "summary" && c.name !== "comparison")
+          .map((c) => c.html)
+          .join("")
+          .replaceAll("[done]", "2")
+          .replaceAll("[total]", "3");
         const html = threadPageTemplates.comparison
+          .replace("</main>", snippets + "</main>")
           .replace('lang="en" dir="auto"', 'lang="he" dir="rtl"')
           .replace("[Outcome]", "בדיקת תצוגה")
           .replace("[Constraint]", "x".repeat(120))
@@ -616,6 +634,9 @@ describe("HtmlRender", () => {
             "</body>",
             `<script>addEventListener("load", () => {
             const [a,b] = document.querySelectorAll("article");
+            const flow=document.querySelector(".t3-flow ol");
+            console.log(getComputedStyle(flow).flexDirection);
+            console.log(document.querySelector("progress").value === 2 ? "measured" : "missing");
             console.log(a.offsetTop === b.offsetTop ? "columns" : "stacked");
             console.log(document.documentElement.scrollWidth <= innerWidth ? "fits" : "overflow");
           })</script></body>`,
@@ -632,6 +653,8 @@ describe("HtmlRender", () => {
           });
           const messages = preview.consoleMessages.map((message) => message.text);
           expect(messages).toContain(layout);
+          expect(messages).toContain(layout === "columns" ? "row" : "column");
+          expect(messages).toContain("measured");
           expect(messages).toContain("fits");
         }
       }).pipe(Effect.scoped, Effect.provide(layerHtmlRender(executable)));

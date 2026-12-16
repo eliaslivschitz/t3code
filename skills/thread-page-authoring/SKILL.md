@@ -17,6 +17,16 @@ Call thread_page_read. For a new page or redesign, include one template to get t
 
 The returned html is the existing source. The template is a separate example. A missing source means Overview is the default. A failed read calls for recovery before writing.
 
+## Mix components
+
+Request only the pieces needed in the same read, for example `{"template":"status","components":["timeline","steps","flow"]}`. Use the returned HTML directly inside the template's main element. For custom documents include `<!--t3-page:v1-->` in head and wrap snippets in `<main class="t3-page">`. Preserve existing custom styles. Free HTML and inline SVG can sit between components.
+
+- Choose summary and decision for the first screen. Keep one page heading.
+- Use timeline for dated changes, flow for dependencies and comparison for before versus target.
+- Use steps for verified, blocked and upcoming work. Keep status labels visible in text.
+- Show progress only for measured counts with a known positive total. Set both numeric attributes and the visible counts.
+- Put supporting checks and references in evidence. Translate labels and replace all placeholders.
+
 ## Compose
 
 Read the user's requests in order, including later corrections. Reconcile them with actual results, linked Beads and remaining blockers. Explain uncertainty when the history is partial. Make the first screen useful to someone returning tomorrow. Choose a visual only when it answers a question, such as which dependencies block release. Keep live inventories in Overview.
