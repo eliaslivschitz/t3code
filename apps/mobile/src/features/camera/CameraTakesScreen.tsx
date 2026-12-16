@@ -35,6 +35,7 @@ import { CAMERA_COLORS } from "./CameraControls";
 import {
   cameraTakeEnvironment,
   cameraTakeEnvironmentId,
+  onCameraTakesChanged,
   uploadPendingTakes,
   type CameraUploadOutcome,
   type CameraUploadReason,
@@ -100,7 +101,11 @@ export function CameraTakesScreen() {
           [event.takeId]: event.sentBytes / Math.max(1, event.totalBytes),
         })),
       );
-      return () => subscription?.remove();
+      const unsubscribe = onCameraTakesChanged(reload);
+      return () => {
+        subscription?.remove();
+        unsubscribe();
+      };
     }),
   );
 

@@ -526,6 +526,7 @@ import {
   WhatsAppHistoryInput,
   WhatsAppSendInput,
   WhatsAppError,
+  OpenWaGatewayStatus,
 } from "./whatsapp.ts";
 import { UsagePricing, UsageReadError, UsageSummary, UsageSummaryInput } from "./usage.ts";
 import { ProjectDashboard, ProjectDashboardInput } from "./projectDashboard.ts";
@@ -798,6 +799,10 @@ export const WS_METHODS = {
   whatsappHistoryHead: "whatsapp.historyHead",
   whatsappHistory: "whatsapp.history",
   whatsappSend: "whatsapp.send",
+  whatsappGatewayStatus: "whatsapp.gatewayStatus",
+  whatsappGatewayPairingQr: "whatsapp.gatewayPairingQr",
+  whatsappGatewayPairingCode: "whatsapp.gatewayPairingCode",
+  whatsappGatewayStart: "whatsapp.gatewayStart",
   serverGetUsageSummary: "server.getUsageSummary",
   serverGetProjectDashboard: "server.getProjectDashboard",
   serverRefreshUsageRates: "server.refreshUsageRates",
@@ -1530,6 +1535,35 @@ const WsWhatsAppHistoryRpc = Rpc.make(WS_METHODS.whatsappHistory, {
 const WsWhatsAppSendRpc = Rpc.make(WS_METHODS.whatsappSend, {
   payload: WhatsAppSendInput,
   success: Schema.String,
+  error: Schema.Union([EnvironmentAuthorizationError, WhatsAppError]),
+});
+
+const WsWhatsAppGatewayStatusRpc = Rpc.make(WS_METHODS.whatsappGatewayStatus, {
+  payload: Schema.Struct({}),
+  success: OpenWaGatewayStatus,
+  error: EnvironmentAuthorizationError,
+});
+
+/**
+ * The current pairing QR as an image data URL, or null when the session is not waiting for one.
+ * Gateway actions name the account the client shows; a changed binding fails with `wrongAccount`.
+ */
+const WsWhatsAppGatewayPairingQrRpc = Rpc.make(WS_METHODS.whatsappGatewayPairingQr, {
+  payload: WhatsAppAccount,
+  success: Schema.Struct({ qrCode: Schema.NullOr(Schema.String) }),
+  error: Schema.Union([EnvironmentAuthorizationError, WhatsAppError]),
+});
+
+/** A code to enter on the configured phone, for linking without scanning a QR. */
+const WsWhatsAppGatewayPairingCodeRpc = Rpc.make(WS_METHODS.whatsappGatewayPairingCode, {
+  payload: WhatsAppAccount,
+  success: Schema.String,
+  error: Schema.Union([EnvironmentAuthorizationError, WhatsAppError]),
+});
+
+const WsWhatsAppGatewayStartRpc = Rpc.make(WS_METHODS.whatsappGatewayStart, {
+  payload: WhatsAppAccount,
+  success: Schema.Void,
   error: Schema.Union([EnvironmentAuthorizationError, WhatsAppError]),
 });
 
@@ -3299,6 +3333,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsWhatsAppHistoryHeadRpc,
   WsWhatsAppHistoryRpc,
   WsWhatsAppSendRpc,
+  WsWhatsAppGatewayStatusRpc,
+  WsWhatsAppGatewayPairingQrRpc,
+  WsWhatsAppGatewayPairingCodeRpc,
+  WsWhatsAppGatewayStartRpc,
   WsServerGetUsageSummaryRpc,
   WsServerGetProjectDashboardRpc,
   WsServerRefreshUsageRatesRpc,

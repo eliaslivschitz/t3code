@@ -10,6 +10,7 @@ import { ProjectDirectoryDom } from "@t3tools/project-dashboard-dom";
 import "@t3tools/project-dashboard-dom/style.css";
 import { projectCountLabels, projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import { useGT, useLocale, useMessages } from "gt-react";
+import { useState } from "react";
 
 import { isElectron } from "../../env";
 import { useClientSettings } from "../../hooks/useSettings";
@@ -23,8 +24,8 @@ import { useAllEnvironmentProjectSnapshotsReady, useQuietThreadShells } from "..
 import { useThreadSelectionStore } from "../../threadSelectionStore";
 import { useUiStateStore } from "../../uiStateStore";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { Input } from "../ui/input";
 import { ProjectDashboardView } from "../projects/ProjectDashboardView";
-import { UsageLimitsStrip } from "../usage/UsageLimitsStrip";
 import {
   WorkspaceBreadcrumb,
   WorkspaceBreadcrumbItem,
@@ -82,6 +83,7 @@ function directoryProject(
 /** The home pane when no thread is open: pick a project to filter the thread list. */
 export function HomeProjectPicker() {
   const gt = useGT();
+  const [query, setQuery] = useState("");
   const locale = useLocale();
   const resolve = useMessages();
   const labels = projectDashboardLabels(resolve);
@@ -129,7 +131,6 @@ export function HomeProjectPicker() {
       {isElectron ? <WorkspacePageHeader electron className="border-b border-border" /> : null}
       <div className="min-h-0 flex-1 overflow-y-auto">
         <WorkspacePageContainer width="wide">
-          <UsageLimitsStrip />
           {drilled ? (
             <>
               {showBack ? (
@@ -170,7 +171,19 @@ export function HomeProjectPicker() {
                   </button>
                 </div>
               ) : null}
+              {projects.length > 0 ? (
+                <Input
+                  type="search"
+                  size="compact"
+                  className="mb-3"
+                  aria-label={labels.projectSearch}
+                  placeholder={labels.projectSearch}
+                  value={query}
+                  onChange={(event) => setQuery(event.currentTarget.value)}
+                />
+              ) : null}
               <ProjectDirectoryDom
+                query={query}
                 sort="recent"
                 locale={locale}
                 labels={labels}

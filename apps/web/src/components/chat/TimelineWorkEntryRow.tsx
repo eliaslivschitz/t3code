@@ -1,10 +1,9 @@
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import { WorkLogDetails, WorkLogRow } from "./WorkLog";
 import {
-  getQuestionAnswerPreview,
-  getQuestionAnswerText,
-  getQuestionTextPreview,
+  getQuestionAnswerHistory,
   hasQuestionAnswer,
+  getQuestionTextPreview,
   userInputRequestQuestions,
 } from "@t3tools/client-runtime/work-log/user-input";
 import {
@@ -575,13 +574,14 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     showWarningIndicator || showDestructiveRowStyle
       ? undefined
       : (workEntry.toolIcon ?? workEntry.toolSource?.icon ?? serverIcon);
-  const answerPreview =
-    workEntry.questionAnswer && hasQuestionAnswer(workEntry.questionAnswer)
-      ? getQuestionAnswerPreview(
-          workEntry.questionAnswer,
-          userInputRequestQuestions(workEntry.structuredPayload),
-        )
-      : null;
+  const answerHistory = workEntry.questionAnswer
+    ? getQuestionAnswerHistory(
+        workEntry.questionAnswer,
+        userInputRequestQuestions(workEntry.structuredPayload),
+        m,
+      )
+    : null;
+  const answerPreview = answerHistory?.preview || null;
   const viewedImagePath = workEntryViewedImagePath(workEntry);
   const payload = workEntry.structuredPayload;
   const mcpSignIn =
@@ -918,6 +918,8 @@ function QuestionAnswerHistory({
   answer: import("@t3tools/contracts").UserInputAttachmentAnswerPayload;
   questions: ReturnType<typeof userInputRequestQuestions>;
 }) {
+  const m = useMessages();
+  const { entries } = getQuestionAnswerHistory(answer, questions, m);
   const { activeThreadEnvironmentId } = use(TimelineRowCtx);
   const attachments = Object.values(answer.attachmentsByQuestionId).flat();
   const resources = attachments.map((attachment) => ({
@@ -927,29 +929,19 @@ function QuestionAnswerHistory({
   const urls = useAssetUrls(activeThreadEnvironmentId, resources);
   return (
     <div className="ms-7.5 mt-2 space-y-2" onClick={stopRowToggle}>
-      {[
-        ...new Set([
-          ...Object.keys(answer.questionTextById ?? {}),
-          ...Object.keys(answer.answers),
-          ...Object.keys(answer.attachmentsByQuestionId),
-        ]),
-      ].map((questionId) => {
-        const answerText = getQuestionAnswerText(
-          answer.answers[questionId],
-          questions?.find((question) => question.id === questionId),
-        );
+      {entries.map((entry) => {
+        const questionId = entry.id;
+        const answerText = entry.text;
         return (
           <div key={questionId} className="space-y-1">
-            {answer.questionTextById?.[questionId] ? (
-              <p className="whitespace-pre-wrap text-sm text-muted-foreground">
-                {answer.questionTextById[questionId]}
-              </p>
+            {entry.question ? (
+              <p className="whitespace-pre-wrap text-sm text-muted-foreground">{entry.question}</p>
             ) : null}
             {answerText ? (
-              <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">{answerText}</p>
+              <p className="ms-3 whitespace-pre-wrap text-sm text-foreground">{answerText}</p>
             ) : null}
             <div className="flex flex-wrap gap-2">
-              {(answer.attachmentsByQuestionId[questionId] ?? []).map((attachment) => {
+              {entry.attachments.map((attachment) => {
                 const url = urls[attachments.indexOf(attachment)];
                 return (
                   <a

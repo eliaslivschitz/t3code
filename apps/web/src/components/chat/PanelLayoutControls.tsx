@@ -1,9 +1,11 @@
 import {
+  CircleDotIcon,
   LayoutTemplateIcon,
   PanelRightIcon,
   SquareMenuIcon,
   Maximize2Icon,
   Minimize2Icon,
+  TriangleAlertIcon,
 } from "lucide-react";
 import { useGT } from "gt-react";
 import { memo, type ReactNode, useLayoutEffect, useRef } from "react";
@@ -21,7 +23,18 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 /** Matches the right inset of `ThreadPanelHeaderControl`. */
 const THREAD_PANEL_HEADER_INSET_PX = 12;
 
+/** Beads in the thread header, present only while the project has a Beads database. */
+export interface BeadsHeaderControl {
+  readonly open: boolean;
+  readonly openCount: number;
+  /** Beads is not running, so the icon warns instead. */
+  readonly unhealthy: boolean;
+  readonly onToggle: () => void;
+}
+
 export interface PanelLayoutControlsProps {
+  beads?: BeadsHeaderControl | null;
+  showBeadsControl?: boolean;
   showThreadPanelControl?: boolean;
   showThreadPageControl?: boolean;
   showRightPanelControl?: boolean;
@@ -43,6 +56,8 @@ export interface PanelLayoutControlsProps {
 }
 
 export const PanelLayoutControls = memo(function PanelLayoutControls({
+  beads = null,
+  showBeadsControl = true,
   showThreadPanelControl = true,
   showThreadPageControl = true,
   showRightPanelControl = true,
@@ -100,6 +115,32 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
       data-panel-layout-controls
     >
       {showThreadPanelControl ? threadPanelControl : null}
+      {showBeadsControl && beads !== null ? (
+        <SharedTooltipTrigger
+          render={<span className="flex shrink-0" />}
+          label={gt`Beads`}
+          side="bottom"
+        >
+          <Toggle
+            className="relative shrink-0 [-webkit-app-region:no-drag]"
+            pressed={beads.open}
+            onPressedChange={beads.onToggle}
+            aria-label={beads.openCount > 0 ? gt`Beads, ${beads.openCount} open` : gt`Beads`}
+            data-beads-toggle
+            variant="ghost"
+            size="sm"
+          >
+            {beads.unhealthy ? (
+              <TriangleAlertIcon className="size-4 text-warning" aria-hidden />
+            ) : (
+              <CircleDotIcon className="size-4" aria-hidden />
+            )}
+            {beads.openCount > 0 ? (
+              <span className="font-mono text-xs tabular-nums">{beads.openCount}</span>
+            ) : null}
+          </Toggle>
+        </SharedTooltipTrigger>
+      ) : null}
       {showThreadPageControl ? (
         <SharedTooltipTrigger
           render={<span className="flex shrink-0" />}
@@ -220,7 +261,12 @@ export function ThreadPanelHeaderControl(props: PanelLayoutControlsProps) {
       )}
       data-workspace-titlebar-controls
     >
-      <PanelLayoutControls {...props} showThreadPageControl={false} showRightPanelControl={false} />
+      <PanelLayoutControls
+        {...props}
+        showBeadsControl={false}
+        showThreadPageControl={false}
+        showRightPanelControl={false}
+      />
     </div>
   );
 }

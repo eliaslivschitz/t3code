@@ -1,6 +1,8 @@
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useNavigation } from "@react-navigation/native";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { parseThreadLinkHref, threadLinkCandidates } from "@t3tools/shared/threadLinks";
 import {
   HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT,
   htmlRenderFileName,
@@ -8,6 +10,7 @@ import {
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
   readHtmlRenderImageRequest,
+  readHtmlRenderThreadLinkRequest,
   type HtmlRenderReference,
   type HtmlRenderTheme,
 } from "@t3tools/shared/htmlRender";
@@ -24,6 +27,7 @@ import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
+import { useOpenThreadLink } from "./useOpenThreadLink";
 
 const ROW_BOTTOM_MARGIN = 8;
 const ACTION_ROW_HEIGHT = 32;
@@ -98,10 +102,14 @@ export function HtmlRenderWebView(props: {
   readonly uri: string;
   readonly title: string;
   readonly nested: boolean;
+  /** Where `t3-thread://` links in the page resolve from; without it they do nothing. */
+  readonly environmentId?: EnvironmentId | null;
   readonly onLoadError?: () => void;
 }) {
   const theme = useHtmlRenderTheme();
   const openLink = useOpenPullRequest();
+  const environmentId = props.environmentId ?? null;
+  const openThreadLink = useOpenThreadLink(environmentId);
   const [initialTheme] = useState(theme);
   const [generation, setGeneration] = useState(0);
   const [loaded, setLoaded] = useState(false);
@@ -185,6 +193,16 @@ export function HtmlRenderWebView(props: {
           const image = imagePreviewSource(message);
           if (image !== null) {
             setPreview(image);
+            return;
+          }
+          const threadLink = readHtmlRenderThreadLinkRequest(message);
+          if (threadLink !== undefined) {
+            const link = parseThreadLinkHref(threadLink.url);
+            if (link !== null && environmentId !== null) {
+              const [ref] = threadLinkCandidates(link, environmentId);
+              if (ref !== undefined)
+                openThreadLink(scopeThreadRef(ref.environmentId, ref.threadId));
+            }
             return;
           }
           const next = props.nested ? readOverflowMessage(message) : null;
@@ -278,6 +296,7 @@ export function ThreadHtmlRender(props: {
             uri={uri}
             title={title}
             nested
+            environmentId={props.environmentId}
             onLoadError={handleLoadError}
           />
         ) : failed || asset._tag === "Failure" ? (

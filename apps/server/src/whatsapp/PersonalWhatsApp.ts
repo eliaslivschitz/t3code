@@ -33,7 +33,7 @@ const Binding = Schema.Struct({
   apiUrl: Schema.String,
   apiKey: Schema.NonEmptyString,
 });
-const FileBinding = Schema.Struct({
+export const FileBinding = Schema.Struct({
   ...Binding.fields,
   apiKey: Schema.optionalKey(Schema.NonEmptyString),
   apiKeyFile: Schema.optionalKey(Schema.NonEmptyString),
@@ -45,7 +45,17 @@ const GatewayStart = Schema.Struct({
   apiUrl: Schema.String,
   startCommand: Schema.NonEmptyArray(Schema.NonEmptyString),
 });
-const Session = Schema.Struct({
+const isGatewayStart = Schema.is(GatewayStart);
+/** The start command the gateway keeper would run, or null when the keeper ignores the binding. */
+function gatewayStartOf(binding: unknown) {
+  if (!isGatewayStart(binding)) return null;
+  // An address that can never answer would otherwise run the command forever.
+  const apiUrl = URL.parse(binding.apiUrl);
+  if (!apiUrl || (apiUrl.protocol !== "http:" && apiUrl.protocol !== "https:")) return null;
+  return { apiUrl, startCommand: binding.startCommand };
+}
+export const keepsGatewayRunning = (binding: unknown) => gatewayStartOf(binding) !== null;
+export const Session = Schema.Struct({
   id: Schema.String,
   phone: Schema.optionalKey(Schema.NullOr(Schema.String)),
   status: Schema.String,
@@ -74,15 +84,10 @@ export function makeGatewayKeeper<E>(
 ) {
   let startedAt: number | undefined;
   return Effect.gen(function* () {
-    const binding = yield* loadBinding.pipe(
-      Effect.flatMap(Schema.decodeUnknownEffect(GatewayStart)),
-      Effect.option,
-    );
-    if (binding._tag === "None") return;
-    const { startCommand } = binding.value;
-    // An address that can never answer would otherwise run the command forever.
-    const apiUrl = URL.parse(binding.value.apiUrl);
-    if (!apiUrl || (apiUrl.protocol !== "http:" && apiUrl.protocol !== "https:")) return;
+    const loaded = yield* loadBinding.pipe(Effect.option);
+    const binding = loaded._tag === "Some" ? gatewayStartOf(loaded.value) : null;
+    if (binding === null) return;
+    const { apiUrl, startCommand } = binding;
     const answers = yield* Effect.tryPromise({
       try: (signal) =>
         transport(apiUrl, {
@@ -106,6 +111,25 @@ export function makeGatewayKeeper<E>(
     });
     yield* start(startCommand);
   });
+}
+
+/** The gateway's URL for one session, or null when the API URL is not HTTPS or loopback HTTP. */
+export function sessionEndpoint(apiUrl: string, sessionId: string): string | null {
+  const base = URL.parse(apiUrl);
+  if (
+    !base ||
+    base.username ||
+    base.password ||
+    base.search ||
+    base.hash ||
+    !(
+      base.protocol === "https:" ||
+      (base.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname))
+    )
+  ) {
+    return null;
+  }
+  return base.href.replace(/\/$/, "") + "/sessions/" + sessionId;
 }
 
 export function makePersonalWhatsApp(
@@ -139,21 +163,8 @@ export function makePersonalWhatsApp(
     ) {
       return yield* fail("wrongAccount");
     }
-    const base = URL.parse(binding.apiUrl);
-    if (
-      !base ||
-      base.username ||
-      base.password ||
-      base.search ||
-      base.hash ||
-      !(
-        base.protocol === "https:" ||
-        (base.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname))
-      )
-    ) {
-      return yield* fail("unconfigured");
-    }
-    const endpoint = base.href.replace(/\/$/, "") + "/sessions/" + binding.sessionId;
+    const endpoint = sessionEndpoint(binding.apiUrl, binding.sessionId);
+    if (endpoint === null) return yield* fail("unconfigured");
     const request = (path: string, init?: RequestInit) =>
       Effect.tryPromise({
         try: async (signal) => {

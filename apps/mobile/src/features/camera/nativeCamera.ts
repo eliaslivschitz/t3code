@@ -125,6 +125,8 @@ interface T3CameraModule {
   ): Promise<LocalCameraTake>;
   stopRecording(): Promise<LocalCameraTake | null>;
   listTakes(): Promise<LocalCameraTake[]>;
+  /** Copies a video shared from another app into the library; the same `takeId` imports once. */
+  importTake(sourceUri: string, takeId: string, originalName: string): Promise<LocalCameraTake>;
   deleteTake(takeId: string): Promise<void>;
   /** Commits a group's clips in this order; only then do they upload. */
   keepGroup(groupId: string, clipIds: ReadonlyArray<string>): Promise<void>;

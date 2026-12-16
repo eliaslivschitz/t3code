@@ -360,6 +360,10 @@ function useSettingsIndexSections(): SettingsListSection[] {
       ],
     },
     {
+      title: gt`Apps`,
+      rows: [serverPage("SettingsOpenWa", "bubble.left", "OpenWA")],
+    },
+    {
       rows: [
         serverPage("SettingsEnvironmentMaintenance", "arrow.clockwise", gt`Maintenance`),
         page("SettingsLabs", "flask", gt`Labs`),

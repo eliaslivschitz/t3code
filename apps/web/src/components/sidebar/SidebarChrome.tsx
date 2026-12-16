@@ -307,10 +307,12 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               <WhatsAppIcon />
               WhatsApp
             </MenuItem>
-            <MenuItem onClick={handleProjectsClick}>
-              <FoldersIcon />
-              <T>Projects</T>
-            </MenuItem>
+            {isMobile ? (
+              <MenuItem onClick={handleProjectsClick}>
+                <FoldersIcon />
+                <T>Projects</T>
+              </MenuItem>
+            ) : null}
             <MenuItem onClick={handleBeadsClick}>
               <CircleDotIcon />
               <T>Beads</T>
@@ -352,11 +354,13 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleIssuesClick}
             />
           ) : null}
-          <SidebarUtilityItem
-            icon={<FoldersIcon />}
-            label={gt`Projects`}
-            onClick={handleProjectsClick}
-          />
+          {isMobile ? (
+            <SidebarUtilityItem
+              icon={<FoldersIcon />}
+              label={gt`Projects`}
+              onClick={handleProjectsClick}
+            />
+          ) : null}
           <SidebarUtilityItem
             icon={<WhatsAppIcon />}
             label="WhatsApp"

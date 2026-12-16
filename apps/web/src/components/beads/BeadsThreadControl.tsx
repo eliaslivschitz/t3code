@@ -1,10 +1,7 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
   beadsIsSetUp,
-  type BeadsOwnerActionInput,
   type BeadsProjectStatus,
   type BeadsThreadIssue,
   type EnvironmentId,
@@ -12,20 +9,11 @@ import {
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { CheckIcon, CircleDotIcon, CircleIcon, TriangleAlertIcon } from "lucide-react";
+import { CircleDotIcon, TriangleAlertIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { useEnvironmentSettings } from "~/hooks/useSettings";
-import { useEnvironmentQuery } from "~/state/query";
-import { serverEnvironment } from "~/state/server";
-import { useEnvironmentScope } from "~/state/session";
-import { useAtomCommand } from "~/state/use-atom-command";
 import { cn } from "~/lib/utils";
 import { ThreadDetailsControl } from "../chat/ThreadDetailsControl";
 import {
@@ -44,9 +32,13 @@ import {
   MenuSubTrigger,
   MenuTrigger,
 } from "../ui/menu";
-import { toastManager } from "../ui/toast";
-
-type BeadsOwnerAction = BeadsOwnerActionInput["action"];
+import {
+  splitBeadsTasks,
+  useBeadsTaskStatus,
+  useThreadBeadsActions,
+  useThreadBeadsStatus,
+  type BeadsOwnerAction,
+} from "./useThreadBeads";
 
 /**
  * A task as a sentence that opens the prompt it came from, with its state as quiet metadata. A
@@ -57,7 +49,6 @@ function BeadsTaskItem(props: {
   readonly threadRef: ScopedThreadRef;
   readonly onOwnerAction: ((issue: BeadsThreadIssue, action: BeadsOwnerAction) => void) | null;
 }) {
-  const gt = useGT();
   const { issue, threadRef, onOwnerAction } = props;
   const { sourceMessageId } = issue;
   const openPrompt = () => {
@@ -65,16 +56,8 @@ function BeadsTaskItem(props: {
       requestThreadMessageJump(scopedThreadKey(threadRef), sourceMessageId);
     }
   };
-  const [Icon, statusLabel] =
-    issue.status === "closed"
-      ? [CheckIcon, gt({ context: "task status" })`Done`]
-      : issue.status === "in_progress"
-        ? [CircleDotIcon, gt({ context: "task status" })`In progress`]
-        : issue.status === "blocked"
-          ? [CircleIcon, gt({ context: "task status" })`Blocked`]
-          : issue.status === "deferred"
-            ? [CircleIcon, gt({ context: "task status" })`Deferred`]
-            : [CircleIcon, gt({ context: "task status" })`Open`];
+  const [Icon, statusLabel] = useBeadsTaskStatus(issue.status);
+  const gt = useGT();
   const closed = issue.status === "closed";
   const label = (
     <>
@@ -127,31 +110,9 @@ function BeadsThreadControl(props: {
   const navigate = useNavigate();
   const { status, threadRef } = props;
   const { environmentId } = threadRef;
-  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const restart = useAtomCommand(serverEnvironment.beadsRestart, { label: "restart beads" });
-  const ownerAction = useAtomCommand(serverEnvironment.beadsOwnerAction, {
-    label: "change a bead as the owner",
-  });
-  const onOwnerAction = canOperate
-    ? (issue: BeadsThreadIssue, action: BeadsOwnerAction) =>
-        void ownerAction({
-          environmentId,
-          input: { projectId: status.projectId, issueId: issue.id, action },
-        }).then((result) => {
-          props.onOpen();
-          if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-            const error = squashAtomCommandFailure(result);
-            toastManager.add({
-              type: "error",
-              title: gt`Could not change ${{ title: issue.title }}`,
-              description: error instanceof Error ? error.message : gt`An error occurred.`,
-            });
-          }
-        })
-    : null;
+  const { onRestart, onOwnerAction } = useThreadBeadsActions(environmentId, status, props.onOpen);
   const unhealthy = status.state !== "running";
-  const openTasks = status.thread.filter((issue) => issue.status !== "closed");
-  const doneTasks = status.thread.filter((issue) => issue.status === "closed");
+  const { openTasks, doneTasks } = splitBeadsTasks(status);
   const summary = openTasks.length === 0 ? null : gt`${{ count: openTasks.length }} open`;
   const openSettings = () => void navigate({ to: "/settings/beads" });
 
@@ -225,17 +186,7 @@ function BeadsThreadControl(props: {
             </span>
           </MenuItem>
         ) : unhealthy ? (
-          <MenuItem
-            onClick={() => {
-              if (!canOperate) {
-                props.onOpen();
-                return;
-              }
-              void restart({ environmentId, input: { projectId: status.projectId } }).then(
-                props.onOpen,
-              );
-            }}
-          >
+          <MenuItem onClick={onRestart}>
             <TriangleAlertIcon aria-hidden />
             <span className="flex min-w-0 flex-1 flex-col">
               <span>
@@ -312,24 +263,15 @@ export function useBeadsPrimary(
   threadId: ThreadId,
   overview = false,
 ) {
-  const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
-  const enabled =
-    useEnvironmentSettings(environmentId, (settings) => settings.beads.enabled) && canRead;
-  const query = useEnvironmentQuery(
-    enabled && projectId !== null
-      ? serverEnvironment.beadsProjectStatus({ environmentId, input: { projectId, threadId } })
-      : null,
-  );
+  const { enabled, status, refresh } = useThreadBeadsStatus(environmentId, projectId, threadId);
   if (overview)
-    return enabled && query.data?.state === "running" && query.data.thread.length > 0 ? (
+    return enabled && status?.state === "running" && status.thread.length > 0 ? (
       <BeadsThreadControl
         overview
-        status={query.data}
-        onOpen={query.refresh}
+        status={status}
+        onOpen={refresh}
         threadRef={{ environmentId, threadId }}
       />
     ) : undefined;
-  return enabled
-    ? beadsPrimaryFor(query.data, query.refresh, { environmentId, threadId })
-    : undefined;
+  return enabled ? beadsPrimaryFor(status, refresh, { environmentId, threadId }) : undefined;
 }

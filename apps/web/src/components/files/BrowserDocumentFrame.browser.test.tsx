@@ -127,6 +127,24 @@ describe("HtmlRenderDocument", () => {
     );
   });
 
+  it("opens a clicked thread link in the app instead of a browser", async () => {
+    const html = injectHtmlRenderBootstrap(
+      `<!doctype html><html><body><a href="t3-thread://v2/local/thread-2">Other thread</a></body></html>`,
+    );
+    const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    const threadRef = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("thread"));
+    await using screen = await render(
+      <HtmlRenderDocument src={src} title="Threads" threadRef={threadRef} />,
+    );
+
+    await page.frameLocator(screen.getByTitle("Threads")).getByRole("link").click();
+
+    await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/local/thread-2"));
+    expect(links.openLink).not.toHaveBeenCalled();
+    expect(links.openIssueLink).not.toHaveBeenCalled();
+  });
+
   it("forwards Ctrl+Shift+] typed as } on a Japanese keyboard", async () => {
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     const html = injectHtmlRenderBootstrap(`<!doctype html><html><body><p>Loading</p><script>

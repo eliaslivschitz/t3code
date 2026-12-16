@@ -51,6 +51,9 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.whatsappHistoryHead]: AuthWhatsAppReadScope,
   [WS_METHODS.whatsappDraft]: AuthWhatsAppReadScope,
   [WS_METHODS.whatsappAccount]: AuthWhatsAppReadScope,
+  [WS_METHODS.whatsappGatewayStatus]: AuthWhatsAppReadScope,
+  // A query, so the client cannot guard it; the QR links a phone as the pairing code does.
+  [WS_METHODS.whatsappGatewayPairingQr]: AuthProvidersManageScope,
   [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.getNativeChildWork]: AuthOrchestrationReadScope,
@@ -378,6 +381,10 @@ const requiredScopesForRpcCall = (
 ): ReadonlyArray<AuthEnvironmentScope> => {
   if (method === WS_METHODS.serverRetryResourceTelemetry) {
     return [AuthEnvironmentMaintainScope, AuthDiagnosticsReadScope];
+  }
+  // As the client rule for the pairing code: a query, so only the server can check both scopes.
+  if (method === WS_METHODS.whatsappGatewayPairingQr) {
+    return [AuthWhatsAppReadScope, AuthProvidersManageScope];
   }
   if (method === WS_METHODS.assetsCreateUrl) {
     const { resource } = decodeAssetCreateUrlInput(payload);

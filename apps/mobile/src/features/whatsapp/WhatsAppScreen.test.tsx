@@ -112,6 +112,8 @@ vi.mock("../../state/session", () => ({ environmentSession: {}, sessionHasScope:
 vi.mock("../layout/workspace/WorkspaceTabsContext", () => ({
   useWorkspaceTabControls: () => ({ bottomClearance: 0 }),
 }));
+vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({}) }));
+vi.mock("../settings/settings-navigation", () => ({ openSettings: vi.fn() }));
 vi.mock("./WhatsAppInbox", () => ({ WhatsAppInbox: () => <input aria-label="conversation" /> }));
 
 it("retains the visited inbox and discards it when its permission or binding changes", async () => {

@@ -148,6 +148,13 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     if (isOpen && activeSurfaceId === "thread-page") close(activeThreadRef);
     else open(activeThreadRef, "thread-page");
   });
+  const toggleBeadsStable = useStableCallback(() => {
+    if (!activeThreadRef) return;
+    const { byThreadKey, open, close } = useRightPanelStore.getState();
+    const { isOpen, activeSurfaceId } = selectThreadRightPanelState(byThreadKey, activeThreadRef);
+    if (isOpen && activeSurfaceId === "beads") close(activeThreadRef);
+    else open(activeThreadRef, "beads");
+  });
   const createBrowserSurface = (profileId?: string, duplicateFrom?: PreviewSessionSnapshot) => {
     if (!activeThreadRef || !canOperatePreview) return;
     void addBrowserSurface({
@@ -405,6 +412,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     onToggleDiffStable,
     openChangesFromThreadPanelStable,
     openFileSurfaceStable,
+    toggleBeadsStable,
     toggleRightPanelMaximizedStable,
     toggleRightPanelStable,
     toggleThreadPageStable,

@@ -5,6 +5,7 @@ import {
   injectHtmlRenderBootstrap,
   readHtmlRenderImageRequest,
   readHtmlRenderLinkRequest,
+  readHtmlRenderThreadLinkRequest,
 } from "./htmlRender.ts";
 import { htmlRenderFromToolItem } from "./toolOutput.ts";
 
@@ -167,5 +168,27 @@ describe("htmlRenderFromToolItem", () => {
     ] as const) {
       expect(htmlRenderFromToolItem({ toolName, output })).toEqual(reference);
     }
+  });
+});
+
+describe("readHtmlRenderThreadLinkRequest", () => {
+  const link = (url: unknown) => ({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "ui/open-link",
+    params: { url },
+  });
+
+  it("reads only t3-thread links, which the https reader leaves alone", () => {
+    expect(readHtmlRenderThreadLinkRequest(link("t3-thread://v2/env/thread"))).toEqual({
+      id: 1,
+      url: "t3-thread://v2/env/thread",
+    });
+    expect(readHtmlRenderLinkRequest(link("t3-thread://v2/env/thread"))).toBeUndefined();
+    expect(readHtmlRenderThreadLinkRequest(link("https://example.com"))).toBeUndefined();
+    expect(readHtmlRenderThreadLinkRequest(link("t3-thread://v3/env/thread"))).toBeUndefined();
+    expect(
+      readHtmlRenderThreadLinkRequest(link(`t3-thread://v2/e/${"a".repeat(3000)}`)),
+    ).toBeUndefined();
   });
 });
