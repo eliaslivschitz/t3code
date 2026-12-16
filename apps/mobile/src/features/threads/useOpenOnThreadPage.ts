@@ -74,7 +74,7 @@ export function useOpensOnPageMenuItem(pageRef: ScopedThreadRef | null): AppBarM
     id: "opens-on-page",
     title: gt`Open thread here first`,
     subtitle: gt`Opening this thread shows this page before the chat`,
-    icon: "square.grid.2x2",
+    icon: "house",
     selected: on,
     disabled: !canOperate,
     onPress: () =>
