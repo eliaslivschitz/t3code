@@ -208,8 +208,11 @@ export function readThreadPageRequest(data: unknown): ThreadPageRequest | undefi
       };
 }
 
+/** The server's state, plus the items whose last interaction the host could not deliver. */
+export type ThreadPageShown = ThreadPageState & { readonly unsent?: ReadonlyArray<string> };
+
 /** `listening`: the host has a live microphone, so the page reports holds for speech to attach to. */
-export function threadPageStateMessage(state: ThreadPageState, listening: boolean) {
+export function threadPageStateMessage(state: ThreadPageShown, listening: boolean) {
   return { jsonrpc: "2.0", method: STATE_METHOD, params: { state, listening } } as const;
 }
 
@@ -260,8 +263,9 @@ const REACTIONS_COPY = {
     retry: "Retry sending",
     page: "Comment on the page",
     group: "Reactions",
-    busy: "Waiting for a reply",
-    failed: "No reply; it will still be sent to the agent",
+    busy: "Received, thinking…",
+    unsent: "Not sent. Try again.",
+    failed: "No reply. Your input is kept and still goes to the agent.",
     status: {
       sent: "Sent to the agent",
       handling: "The agent is on it",
@@ -281,8 +285,9 @@ const REACTIONS_COPY = {
     retry: "נסה לשלוח שוב",
     page: "הערה על הדף",
     group: "תגובות",
-    busy: "ממתין לתשובה",
-    failed: "אין תשובה; זה עדיין יישלח לסוכן",
+    busy: "התקבל, חושב…",
+    unsent: "לא נשלח. נסו שוב.",
+    failed: "אין תשובה. מה ששלחת נשמר ועדיין יועבר לסוכן.",
     status: {
       sent: "נשלח לסוכן",
       handling: "הסוכן מטפל",
@@ -307,7 +312,7 @@ var N=window.ReactNativeWebView,F=window.parent!==window;if(!N&&!F)return;
 var D=document,H=D.documentElement,ID=/^[A-Za-z0-9_.:-]{1,128}$/,PAGE=${JSON.stringify(THREAD_PAGE_WHOLE_PAGE_ITEM_ID)},MAX=${THREAD_PAGE_COMMENT_MAX_CHARS};
 var he=/^(he|iw)/i.test(H.lang||navigator.language||"");
 var T=${JSON.stringify(REACTIONS_COPY)}[he?"he":"en"],E=${JSON.stringify(REACTION_EMOJI)},G=${JSON.stringify(STATUS_GLYPHS)},CSS=${JSON.stringify(REACTIONS_CSS)};
-var bars={},base={},order="",rev="",active=false,listening=false,deadline=0,timer=0,sheet=null,seq=0,foot=null,press=null,skip=null,gestureAt=0,tabbed=[];
+var bars={},base={},order="",rev="",active=false,listening=false,deadline=0,timer=0,sheet=null,seq=0,foot=null,press=null,skip=null,gestureAt=0,tabbed=[],local={},last={},lost={},lostKey="";
 function post(method,params){var m={jsonrpc:"2.0",method:method,params:params||{}};if(F)window.parent.postMessage(m,"*");else N.postMessage(JSON.stringify(m));}
 function rid(){seq++;return "r"+Date.now().toString(36)+seq.toString(36)+Math.random().toString(36).slice(2,10);}
 function squash(s,n){return String(s||"").replace(/\s+/g," ").trim().slice(0,n);}
@@ -315,7 +320,9 @@ function nth(n){var i=1,s=n;while((s=s.previousElementSibling))if(s.tagName===n.
 function path(n){var out=[],i=0;for(;n&&n.nodeType===1&&n!==H&&i<5;n=n.parentElement,i++)out.unshift(n.tagName.toLowerCase()+(n.id?"#"+n.id:"")+(n.getAttribute("data-t3-item")?"[item="+n.getAttribute("data-t3-item")+"]":":nth-of-type("+nth(n)+")"));return out.join(">").slice(0,300);}
 function snap(n){if(!n||n.nodeType!==1||n===D.body||n===H)return undefined;var o=owner(n);if(o&&o!==n&&!squash(n.textContent,1))n=o;return {path:path(n),text:squash(n.textContent,600),html:String(n.outerHTML||"").replace(/<t3-reactions[^>]*><\/t3-reactions>/g,"").slice(0,2000)};}
 function target(id){return id===PAGE?null:D.querySelector('[data-t3-item="'+id+'"]');}
-function send(itemId,kind,value,node,heldMs){var p={id:rid(),itemId:itemId,kind:kind,value:String(value||"").slice(0,MAX)},s=snap(node||target(itemId));if(s)p.element=s;if(heldMs)p.heldMs=Math.round(heldMs);post(${JSON.stringify(INTERACT_METHOD)},p);}
+function send(itemId,kind,value,node,heldMs){var p={id:rid(),itemId:itemId,kind:kind,value:String(value||"").slice(0,MAX)},s=snap(node||target(itemId));if(s)p.element=s;if(heldMs)p.heldMs=Math.round(heldMs);post(${JSON.stringify(INTERACT_METHOD)},p);
+// Shown at once, before the host has answered: the reader sees the touch was taken.
+local[itemId]=1;delete lost[itemId];var b=itemId===PAGE?foot:bars[itemId];if(b){chipFor(b.chip,last[itemId]||{itemId:itemId});if(b.bar)b.bar.className="bar";}}
 function el(tag,cls,text){var n=D.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n;}
 function shadow(host){var r=host.attachShadow({mode:"open"});try{if(!sheet){sheet=new CSSStyleSheet();sheet.replaceSync(CSS);}r.adoptedStyleSheets=[sheet];}catch(x){r.appendChild(el("style",null,CSS));}return r;}
 function form(root,onSend){var f=el("form"),t=el("textarea"),s=el("button","primary",T.send),c=el("button","plain",T.cancel);f.hidden=true;t.dir="auto";t.maxLength=MAX;t.placeholder=T.placeholder;t.setAttribute("aria-label",T.comment);s.type="submit";c.type="button";f.appendChild(t);f.appendChild(s);f.appendChild(c);
@@ -331,7 +338,7 @@ if(t==="TR"){c=node.cells[node.cells.length-1];if(c){c.appendChild(b.host);retur
 if(/^(TABLE|THEAD|TBODY|TFOOT|UL|OL|DL|SELECT|INPUT|TEXTAREA|IMG|HR|BR|SUMMARY)$/.test(t)){node.insertAdjacentElement("afterend",b.host);return;}
 node.appendChild(b.host);}
 function mount(node){var id=node.getAttribute("data-t3-item");if(!ID.test(id)||id===PAGE||bars[id])return;
-var host=el("t3-reactions");host.style.cssText="display:none;margin-block-start:8px";
+var host=el("t3-reactions");host.style.cssText="display:none;width:100%;vertical-align:top;margin-block-start:8px";
 var root=shadow(host),bar=el("div","bar idle"),chip=el("span","chip"),notes=el("div","notes"),buttons=[],mark=el("span");
 mark.style.cssText="margin-inline-start:8px;font-size:12px;opacity:.75";
 bar.setAttribute("role","group");bar.setAttribute("aria-label",T.group);chip.setAttribute("role","status");
@@ -348,8 +355,8 @@ if(item.answer)box.appendChild(el("div",null,"✓ "+item.answer));
 (item.comments||[]).forEach(function(c){var row=el("div"),x;row.appendChild(el("span",null,"“"+c.text+"”"));
 if(!c.sent){x=el("button",null,"×");x.type="button";x.setAttribute("aria-label",T.remove);x.addEventListener("click",function(){send(id,"clear",c.id);});row.appendChild(x);}
 box.appendChild(row);});}
-function chipFor(chip,item){var st=item&&item.status||"",busy=!!(item&&item.thinking),bad=!!(item&&item.failed&&!busy),kind=st||(busy?"busy":bad?"failed":""),note=item&&item.note||"";
-var glyph=[busy?"●":"",bad?"!":"",G[st]||""].filter(Boolean).join(" "),said=[busy?T.busy:"",bad?T.failed:"",st?T.status[st]:""].filter(Boolean).join(". ");
+function chipFor(chip,item){var id=item&&item.itemId,got=!!(id&&local[id]),st=item&&item.status||"",busy=got||!!(item&&item.thinking),miss=!!(id&&lost[id]&&!busy),bad=!!(item&&item.failed&&!busy),kind=busy?"busy":bad||miss?"failed":st,note=item&&item.note||"";
+var glyph=[busy?(got?"○ ":"● ")+T.busy:"",miss?"! "+T.unsent:"",bad?"! "+T.failed:"",G[st]||""].filter(Boolean).join(" · "),said=[busy?T.busy:"",miss?T.unsent:"",bad?T.failed:"",st?T.status[st]:""].filter(Boolean).join(". ");
 chip.className="chip"+(kind?" "+kind:"");chip.textContent=glyph||note?glyph+(note?(glyph?" ":"")+note:""):"";
 if(said)chip.setAttribute("aria-label",said+(note?": "+note:""));else chip.removeAttribute("aria-label");return glyph;}
 function footer(){var host=el("t3-reactions"),root=shadow(host),wrap=el("div","foot"),panel=el("div","panel"),bar=el("div","bar"),pc=el("button",null,"💬"),go=el("button","primary"),time=el("span","timer"),chip=el("span","chip"),notes=el("div","notes");
@@ -380,11 +387,14 @@ order=ids;patches.slice(from).forEach(function(p){try{patch(p);}catch(x){}});set
 function apply(state,hears){if(!state||!Array.isArray(state.items))return;listening=hears===true;
 if(!active){active=true;Array.prototype.forEach.call(D.querySelectorAll("[data-t3-item]"),mount);foot=footer();if(D.body)D.body.style.paddingBlockEnd="72px";}
 sync(state.patches||[]);
-var by={},id,b,item,glyph,same=state.revision&&state.revision===rev;rev=state.revision||"";state.items.forEach(function(i){by[i.itemId]=i;});
+var by={},id,b,item,glyph,same=state.revision&&state.revision===rev,had=false;rev=state.revision||"";state.items.forEach(function(i){by[i.itemId]=i;});
+var gone=Array.isArray(state.unsent)?state.unsent:[],key=gone.join("|");
+for(id in local)had=true;local={};last=by;same=same&&!had&&key===lostKey;lostKey=key;lost={};gone.forEach(function(i){lost[i]=1;if(!by[i])by[i]={itemId:i,emoji:[],comments:[]};});
 deadline=(state.pending||0)&&typeof state.autoSendInMs==="number"?Date.now()+state.autoSendInMs:0;
 if(deadline&&!timer)timer=setInterval(function(){if(!D.hidden)tick();},1000);
 if(same){tick();return;}
-for(id in bars){b=bars[id];item=by[id];b.host.style.display="block";
+// Inline-block: a line-through the concierge puts on the item must not strike out the bar too.
+for(id in bars){b=bars[id];item=by[id];b.host.style.display="inline-block";
 b.buttons.forEach(function(btn,i){btn.setAttribute("aria-pressed",item&&item.emoji.indexOf(E[i])>-1?"true":"false");});
 glyph=chipFor(b.chip,item);notesFor(b.notes,id,item);
 b.bar.className="bar"+(item&&(glyph||item.note||item.reply||item.emoji.length||item.comments.length||item.answer)?"":" idle");

@@ -1,13 +1,14 @@
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useNavigation } from "@react-navigation/native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, ThreadId, ThreadPageState } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { parseThreadLinkHref, threadLinkCandidates } from "@t3tools/shared/threadLinks";
 import {
   readThreadPageRequest,
   threadPageGestureAllows,
   threadPageStateMessage,
   type ThreadPageRequest,
+  type ThreadPageShown,
 } from "@t3tools/shared/threadPage";
 import {
   HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT,
@@ -63,7 +64,7 @@ function postTheme(view: WebView<object> | null, theme: HtmlRenderTheme) {
 
 function postThreadPageState(
   view: WebView<object> | null,
-  state: ThreadPageState,
+  state: ThreadPageShown,
   listening: boolean,
 ) {
   view?.injectJavaScript(
@@ -124,7 +125,7 @@ export function HtmlRenderWebView(props: {
   /** Set only where the thread's own page is shown, so no other document can speak for the thread. */
   readonly threadPage?:
     | {
-        readonly state: ThreadPageState | null;
+        readonly state: ThreadPageShown | null;
         readonly listening: boolean;
         readonly onRequest: (request: ThreadPageRequest) => void;
       }

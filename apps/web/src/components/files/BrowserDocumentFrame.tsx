@@ -5,7 +5,6 @@ import {
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
   type ScopedThreadRef,
   THREAD_JUMP_KEYBINDING_COMMANDS,
-  type ThreadPageState,
 } from "@t3tools/contracts";
 import {
   type FilePreviewScroll,
@@ -35,6 +34,7 @@ import {
   threadPageGestureAllows,
   threadPageStateMessage,
   type ThreadPageRequest,
+  type ThreadPageShown,
 } from "@t3tools/shared/threadPage";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -337,7 +337,7 @@ export function HtmlRenderDocument(props: {
    */
   readonly threadPage?:
     | {
-        readonly state: ThreadPageState | null;
+        readonly state: ThreadPageShown | null;
         readonly listening: boolean;
         readonly onRequest: (request: ThreadPageRequest) => void;
       }

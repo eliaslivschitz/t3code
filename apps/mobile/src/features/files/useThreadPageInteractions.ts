@@ -11,7 +11,7 @@ import type {
   ThreadPageSpeech,
   ThreadPageState,
 } from "@t3tools/contracts";
-import type { ThreadPageRequest } from "@t3tools/shared/threadPage";
+import type { ThreadPageRequest, ThreadPageShown } from "@t3tools/shared/threadPage";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { serverEnvironment } from "../../state/server";
@@ -50,7 +50,19 @@ export function useThreadPageInteractions(
   const interact = useAtomCommand(serverEnvironment.threadPageInteract, quiet);
   const flush = useAtomCommand(serverEnvironment.threadPageFlush, quiet);
   // The screen shows one thread for its whole life, so replies only need ordering.
-  const [state, setState] = useState<ThreadPageState | null>(null);
+  const [served, setState] = useState<ThreadPageState | null>(null);
+  // Items whose last interaction never reached the server, so the page can say so on them.
+  const [unsent, setLost] = useState<ReadonlyArray<string>>([]);
+  const state: ThreadPageShown | null =
+    served !== null && unsent.length > 0 ? { ...served, unsent } : served;
+  const setUnsent = (itemId: string, missing: boolean) =>
+    setLost((current) =>
+      current.includes(itemId) === missing
+        ? current
+        : missing
+          ? [...current, itemId]
+          : current.filter((id) => id !== itemId),
+    );
   const order = useRef({ asked: 0, applied: 0 });
   const accept = (asked: number, next: ThreadPageState) => {
     if (asked < order.current.applied) return;
@@ -90,7 +102,10 @@ export function useThreadPageInteractions(
       flush: () => send(() => flush({ environmentId, input: { threadId } })),
       // Each send already showed the state it got back.
       onState: () => {},
-      onRejected: () => refresh(),
+      onRejected: (interaction) => {
+        if (interaction !== undefined) setUnsent(interaction.itemId, true);
+        refresh();
+      },
       newId,
       wait,
     }));
@@ -98,7 +113,10 @@ export function useThreadPageInteractions(
     if (!canOperate || request.type === "gesture") return;
     if (request.type === "ready") refresh();
     else if (request.type === "flush") void outbox().flush();
-    else void outbox().interact(request.interaction, request.heldMs);
+    else {
+      setUnsent(request.interaction.itemId, false);
+      void outbox().interact(request.interaction, request.heldMs);
+    }
   };
 
   const { active } = options;
@@ -106,7 +124,7 @@ export function useThreadPageInteractions(
   useEffect(() => {
     if (active) refresh(active);
   }, [active]);
-  const polling = state?.awaiting === true && active;
+  const polling = served?.awaiting === true && active;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the server again while the concierge or the agent still owes the page an answer
   useEffect(() => {
     if (!polling) return;

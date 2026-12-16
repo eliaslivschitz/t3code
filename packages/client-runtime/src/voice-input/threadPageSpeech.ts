@@ -113,8 +113,8 @@ export function createThreadPageOutbox(options: {
   ) => Promise<ThreadPageSendResult>;
   readonly flush: () => Promise<ThreadPageSendResult>;
   readonly onState: (state: ThreadPageState) => void;
-  /** The page drew something the server did not take; reading the stored state puts it right. */
-  readonly onRejected: () => void;
+  /** The page drew something the server did not take: that interaction, or nothing for a send. */
+  readonly onRejected: (interaction?: ThreadPageInteraction) => void;
   readonly newId: () => string;
   readonly wait: (ms: number) => Promise<void>;
 }) {
@@ -140,7 +140,7 @@ export function createThreadPageOutbox(options: {
       if (!result.retry) break;
     }
     if (speech !== undefined) options.restore(speech);
-    options.onRejected();
+    options.onRejected(interaction);
   };
   const taken = (heldMs: number | undefined) => options.take(heldMs).catch(() => undefined);
   return {

@@ -7,7 +7,7 @@ import {
   type ThreadPageSendResult,
 } from "@t3tools/client-runtime/voice-input";
 import type { ScopedThreadRef, ThreadPageSpeech, ThreadPageState } from "@t3tools/contracts";
-import type { ThreadPageRequest } from "@t3tools/shared/threadPage";
+import type { ThreadPageRequest, ThreadPageShown } from "@t3tools/shared/threadPage";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -49,7 +49,25 @@ export function useThreadPageInteractions(
     readonly threadKey: string;
     readonly state: ThreadPageState;
   } | null>(null);
-  const state = held?.threadKey === threadKey ? held.state : null;
+  // Items whose last interaction never reached the server, so the page can say so on them.
+  const [lost, setLost] = useState<{
+    readonly threadKey: string;
+    readonly itemIds: ReadonlyArray<string>;
+  } | null>(null);
+  const unsent = lost?.threadKey === threadKey ? lost.itemIds : [];
+  const served = held?.threadKey === threadKey ? held.state : null;
+  const state: ThreadPageShown | null =
+    served !== null && unsent.length > 0 ? { ...served, unsent } : served;
+  const setUnsent = useStableCallback((key: string, itemId: string, missing: boolean) =>
+    setLost((current) => {
+      const before = current?.threadKey === key ? current.itemIds : [];
+      if (before.includes(itemId) === missing) return current;
+      return {
+        threadKey: key,
+        itemIds: missing ? [...before, itemId] : before.filter((id) => id !== itemId),
+      };
+    }),
+  );
 
   // Replies can land out of order, and after the panel moved to another thread.
   const shown = useRef({ threadKey, asked: 0, applied: 0 });
@@ -104,7 +122,10 @@ export function useThreadPageInteractions(
       flush: () => send(threadKey, () => flush({ environmentId, input: { threadId } })),
       // Each send already showed the state it got back.
       onState: () => {},
-      onRejected: () => refresh(),
+      onRejected: (interaction) => {
+        if (interaction !== undefined) setUnsent(threadKey, interaction.itemId, true);
+        refresh();
+      },
       newId,
       wait,
     });
@@ -115,11 +136,14 @@ export function useThreadPageInteractions(
     if (!canOperate || request.type === "gesture") return;
     if (request.type === "ready") refresh();
     else if (request.type === "flush") void outbox().flush();
-    else void outbox().interact(request.interaction, request.heldMs);
+    else {
+      setUnsent(threadKey, request.interaction.itemId, false);
+      void outbox().interact(request.interaction, request.heldMs);
+    }
   };
 
   const { visible } = options;
-  const polling = state?.awaiting === true && visible ? threadKey : null;
+  const polling = served?.awaiting === true && visible ? threadKey : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the server again while the concierge or the agent still owes the page an answer
   useEffect(() => {
     if (polling === null) return;
@@ -131,7 +155,7 @@ export function useThreadPageInteractions(
 
   const latestRun = useThreadShell(threadRef)?.latestRun ?? null;
   const runMark =
-    state !== null && visible ? `${latestRun?.runId ?? ""}:${latestRun?.completedAt ?? ""}` : null;
+    served !== null && visible ? `${latestRun?.runId ?? ""}:${latestRun?.completedAt ?? ""}` : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an agent's acknowledgements land while its turn runs, so a turn starting or ending is when the page's state moved
   useEffect(() => {
     if (runMark !== null) refresh(runMark);
