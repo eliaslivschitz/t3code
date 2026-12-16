@@ -3,8 +3,16 @@ import type { ProjectScript, ScopedThreadRef } from "@t3tools/contracts";
 import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
 import { parseThreadPageScripts } from "@t3tools/shared/threadPage";
 import { T, useGT, useMessages } from "gt-react";
-import { LayoutTemplateIcon, PlayIcon, PlusIcon, RefreshCwIcon, TerminalIcon } from "lucide-react";
-import { Activity, useEffect, useState } from "react";
+import {
+  LayoutGridIcon,
+  LayoutTemplateIcon,
+  PlayIcon,
+  PlusIcon,
+  RefreshCwIcon,
+  TerminalIcon,
+} from "lucide-react";
+import { Activity, use, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { useThreadShell } from "../../state/entities";
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
@@ -20,6 +28,8 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "../ui/menu";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { ThreadPageToolbar } from "./threadPageToolbar";
 import { ThreadOverview } from "./ThreadOverview";
 import { useThreadPage, useThreadPageSeenStore } from "./useThreadPage";
 
@@ -34,6 +44,7 @@ export function ThreadPagePanel(props: {
   readonly terminal?: ThreadPageTerminalActions | undefined;
 }) {
   const gt = useGT();
+  const toolbar = use(ThreadPageToolbar);
   const { threadRef } = props;
   const shell = useThreadShell(threadRef);
   const [reloads, setReloads] = useState(0);
@@ -112,50 +123,53 @@ export function ThreadPagePanel(props: {
       </div>
     );
   }
+  const destination = showOverview ? gt`Thread page` : gt`Thread overview`;
   return (
-    <div className="flex size-full flex-col">
-      <div className="flex flex-wrap items-center gap-1 border-b p-2">
-        <Button
-          size="sm"
-          variant={!showOverview ? "secondary" : "ghost"}
-          aria-pressed={!showOverview}
-          onClick={() => setOverview({ key: threadKey, open: false })}
-        >{gt`Thread page`}</Button>
-        <Button
-          size="sm"
-          variant={showOverview ? "secondary" : "ghost"}
-          aria-pressed={showOverview}
-          onClick={() => setOverview({ key: threadKey, open: true })}
-        >{gt`Thread overview`}</Button>
-        <div className="ms-auto flex gap-1">
-          {terminalMenu}
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={gt`Reload thread page`}
-            onClick={reload}
-          >
-            <RefreshCwIcon />
-          </Button>
-        </div>
-      </div>
-      <div className="min-h-0 flex-1">
-        {overview?.key === threadKey && (
-          <Activity mode={showOverview ? "visible" : "hidden"}>
-            <ThreadOverview key={threadKey} threadRef={threadRef} />
-          </Activity>
+    <div className="size-full">
+      {toolbar &&
+        createPortal(
+          <>
+            <SharedTooltipTrigger
+              label={destination}
+              side="bottom"
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={gt`Switch to ${{ label: destination }}`}
+                  onClick={() => setOverview({ key: threadKey, open: !showOverview })}
+                />
+              }
+            >
+              {showOverview ? <LayoutTemplateIcon /> : <LayoutGridIcon />}
+            </SharedTooltipTrigger>
+            {terminalMenu}
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label={gt`Reload thread page`}
+              onClick={reload}
+            >
+              <RefreshCwIcon />
+            </Button>
+          </>,
+          toolbar,
         )}
-        <div className="size-full" hidden={showOverview}>
-          {/* The frame keeps the URL it mounted with, so the reader's place survives re-mints
+      {overview?.key === threadKey && (
+        <Activity mode={showOverview ? "visible" : "hidden"}>
+          <ThreadOverview key={threadKey} threadRef={threadRef} />
+        </Activity>
+      )}
+      <div className="size-full" hidden={showOverview}>
+        {/* The frame keeps the URL it mounted with, so the reader's place survives re-mints
           until the file changes or they reload, which picks up the newest URL. */}
-          <HtmlRenderDocument
-            key={`${page.revision}:${reloads}`}
-            src={page.src}
-            title={shell?.title ?? gt`Thread page`}
-            threadRef={threadRef}
-            className="block size-full"
-          />
-        </div>
+        <HtmlRenderDocument
+          key={`${page.revision}:${reloads}`}
+          src={page.src}
+          title={shell?.title ?? gt`Thread page`}
+          threadRef={threadRef}
+          className="block size-full"
+        />
       </div>
     </div>
   );
@@ -177,7 +191,7 @@ function ThreadPageTerminalMenu(props: {
   return (
     <Menu>
       <MenuTrigger
-        render={<Button variant="ghost" size="icon-sm" aria-label={gt`Terminal and scripts`} />}
+        render={<Button variant="ghost" size="icon-xs" aria-label={gt`Terminal and scripts`} />}
       >
         <TerminalIcon />
       </MenuTrigger>

@@ -48,12 +48,10 @@ export function ThreadOverview({
   threadRef,
   onBack,
   reload,
-  hasTabs,
 }: {
   threadRef: ScopedThreadRef;
   onBack: () => void;
   reload: () => void;
-  hasTabs: boolean;
 }) {
   const projection = useQuietThreadStructure(threadRef)?.projection;
   const history = useAtomValue(environmentThreadDetails.historyAtom(threadRef));
@@ -112,7 +110,7 @@ export function ThreadOverview({
       key={sectionId}
       keyboardShouldPersistTaps="handled"
       contentContainerStyle={{
-        paddingTop: hasTabs ? 8 : inset + 16,
+        paddingTop: inset + 16,
         paddingHorizontal: 16,
         paddingBottom: 64,
         gap: 14,

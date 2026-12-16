@@ -11,8 +11,6 @@ import { msg, useGT, useMessages } from "gt-react-native";
 import { Activity, useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 
-import { SegmentedControl } from "../../components/ui/SegmentedControl";
-import { useContentTopInset } from "../../components/ui/useBarInset";
 import { AppBar, type AppBarMenu } from "../../components/ui/AppBar";
 import { m } from "../../i18n/messages";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -89,7 +87,6 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
       : null;
   const pageKey = pageRef && scopedThreadKey(pageRef.environmentId, pageRef.threadId);
   const [overview, setOverview] = useState<{ key: string; open: boolean } | null>(null);
-  const topInset = useContentTopInset();
   const showOverview =
     pageKey !== null && (document.errorMissing || (overview?.key === pageKey && overview.open));
   const [pageScripts, setPageScripts] = useState<{
@@ -263,7 +260,9 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     ],
   };
   const subtitle = threadPage
-    ? gt`Thread page`
+    ? showOverview
+      ? gt`Thread overview`
+      : gt`Thread page`
     : sizeBytes > 0
       ? draftKey
         ? gt`Draft attachment · ${{ size: formatAttachmentSize(sizeBytes, messages, locale) }}`
@@ -307,21 +306,21 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
         title={params.name}
         subtitle={subtitle}
         onBack={handleBack}
+        actions={
+          pageKey && uri && !document.errorMissing
+            ? [
+                {
+                  accessibilityLabel: showOverview ? gt`Thread page` : gt`Thread overview`,
+                  icon: showOverview ? "doc.text" : "square.grid.2x2",
+                  pinned: true,
+                  separateBackground: false,
+                  onPress: () => setOverview({ key: pageKey, open: !showOverview }),
+                },
+              ]
+            : []
+        }
         menus={terminalMenu && threadPage ? [terminalMenu, fileMenu] : [fileMenu]}
       />
-      {pageKey && !document.errorMissing && (
-        <View className="px-4 pb-2" style={{ paddingTop: topInset + 8 }}>
-          <SegmentedControl
-            role="tab"
-            options={[
-              { value: "page", label: gt`Thread page` },
-              { value: "overview", label: gt`Thread overview` },
-            ]}
-            selected={showOverview ? "overview" : "page"}
-            onSelect={(value) => setOverview({ key: pageKey, open: value === "overview" })}
-          />
-        </View>
-      )}
       {pageRef && (document.errorMissing || overview?.key === pageKey) && (
         <Activity mode={showOverview ? "visible" : "hidden"}>
           <ThreadOverview
@@ -329,7 +328,6 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
             threadRef={pageRef}
             onBack={handleBack}
             reload={document.retry}
-            hasTabs={!document.errorMissing}
           />
         </Activity>
       )}
