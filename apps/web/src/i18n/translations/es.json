@@ -9950,7 +9950,11 @@
   "96049c45cbd5f0e5": "No se pudieron cargar los turnos anteriores. Vuelve a intentarlo.",
   "0014ce0aaf1bd68a": "Solo lectura",
   "10ca916def8211d4": "Introducir código",
-  "a446e3bda256c2b3": "Conectar para interactuar",
+  "aaafd37723719c64": "El entorno vinculado rechazó este mensaje.",
+  "6a76289478167f32": "Entrega sin confirmar. Vuelve a enviar el mensaje para reintentarlo.",
+  "078c8d7e8ad768ca": "Conectar directamente",
+  "e9f53146af220eef": "Conectar para interactuar",
+  "c40cfafd34538c75": "Responder…",
   "969a58ef2619f301": [
     "Leyendo desde ",
     {

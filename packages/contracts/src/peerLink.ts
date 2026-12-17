@@ -2,6 +2,10 @@ import * as Schema from "effect/Schema";
 
 import { AuthEnvironmentScope, AuthMcpClientAccess } from "./auth.ts";
 import { EnvironmentId, ThreadId, TrimmedNonEmptyString, TurnItemId } from "./baseSchemas.ts";
+import {
+  OrchestratorMcpClientRequestId,
+  OrchestratorMcpThreadSendInput,
+} from "./orchestratorMcp.ts";
 
 /**
  * A link from this environment to another one (the peer). This environment
@@ -35,12 +39,14 @@ export const PeerLinkSummary = Schema.Struct({
 export type PeerLinkSummary = typeof PeerLinkSummary.Type;
 
 /**
- * A link's name only, for a client that may read threads here but not manage access: enough to
- * name and open a linked environment's threads, without its addresses, access or health.
+ * What a client that reads threads needs to open a linked environment's threads, without
+ * its addresses, access level or health.
  */
 export const PeerLinkName = Schema.Struct({
   environmentId: EnvironmentId,
   label: Schema.String,
+  /** Omitted on older hosts. The peer still checks access to the specific thread. */
+  canSend: Schema.optionalKey(Schema.Boolean),
 });
 export type PeerLinkName = typeof PeerLinkName.Type;
 
@@ -122,6 +128,21 @@ export const PeerLinkThreadInput = Schema.Struct({
   threadId: ThreadId,
 });
 export type PeerLinkThreadInput = typeof PeerLinkThreadInput.Type;
+
+export const PeerLinkThreadSendInput = Schema.Struct({
+  ...PeerLinkThreadInput.fields,
+  message: OrchestratorMcpThreadSendInput.fields.message,
+  clientRequestId: OrchestratorMcpClientRequestId,
+});
+export type PeerLinkThreadSendInput = typeof PeerLinkThreadSendInput.Type;
+
+export class PeerLinkThreadSendError extends Schema.TaggedError<PeerLinkThreadSendError>()(
+  "PeerLinkThreadSendError",
+  {
+    reason: Schema.Literals(["refused", "unconfirmed"]),
+    message: Schema.String,
+  },
+) {}
 
 export const PeerLinkSubscribeThreadInput = Schema.Struct({
   ...PeerLinkThreadInput.fields,

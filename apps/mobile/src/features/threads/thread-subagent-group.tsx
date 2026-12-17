@@ -221,7 +221,7 @@ export function ThreadSubagentGroup(props: {
                     ? gt`Provider-managed agent`
                     : target.linked === undefined
                       ? gt`Opens this agent's thread`
-                      : gt`Opens a read-only view of this agent's thread on ${{ label: target.linked.label }}`
+                      : gt`Opens this agent's thread on ${{ label: target.linked.label }}`
                 }
                 disabled={target === null}
                 onPress={() => {

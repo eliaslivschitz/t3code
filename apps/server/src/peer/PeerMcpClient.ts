@@ -7,8 +7,10 @@ import {
   type RuntimeMode,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -27,6 +29,16 @@ const PROTOCOL_VERSION = "2025-06-18";
 
 /** A title can be any length; the header carrying it stays well under HTTP header limits. */
 const SENDER_TITLE_MAX_LENGTH = 200;
+
+/** Callers here share one session at the peer. Only a retry from the same caller may replay a receipt. */
+export const makeScopedRequestId = Effect.gen(function* () {
+  const crypto = yield* Digest.Digest;
+  return (namespace: string, clientRequestId: string) =>
+    crypto.digest(Digest.sha256, new TextEncoder().encode(`${namespace}\n${clientRequestId}`)).pipe(
+      Effect.map((digest) => `fwd:${Hex.encode(digest)}`),
+      Effect.orDie,
+    );
+});
 
 /** The limits a call carries to the peer: the calling agent's modes here. */
 export interface PeerCallLimits {

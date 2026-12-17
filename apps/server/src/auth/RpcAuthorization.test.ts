@@ -196,13 +196,14 @@ it.effect("allows issue reads but requires a source-control grant before comment
   }).pipe(Effect.scoped),
 );
 
-it.effect("reads a linked environment's thread only for a client that may read threads here", () =>
+it.effect("guards reading and sending to a linked thread with the client’s own scopes", () =>
   Effect.gen(function* () {
     const linkedThreadTags = [
       WS_METHODS.peerLinksSubscribeThread,
       WS_METHODS.peerLinksThreadHistoryPage,
       WS_METHODS.peerLinksThreadItem,
       WS_METHODS.peerLinksNames,
+      WS_METHODS.peerLinksThreadSend,
     ] as const;
     const group = WsRpcGroup.omit(
       ...[...WsRpcGroup.requests.keys()].filter(
@@ -217,6 +218,8 @@ it.effect("reads a linked environment's thread only for a client that may read t
       environmentId: EnvironmentId.make("environment-box"),
       threadId: ThreadId.make("thread:box"),
     };
+    const sent: string[] = [];
+    const reply = { ...input, message: "Follow up", clientRequestId: "send-1" };
     const handlers = group.toLayer({
       [WS_METHODS.peerLinksSubscribeThread]: ({ threadId }) =>
         Stream.sync(() => {
@@ -228,6 +231,10 @@ it.effect("reads a linked environment's thread only for a client that may read t
         Effect.sync(() => {
           read.push(threadId);
           return { item: null };
+        }),
+      [WS_METHODS.peerLinksThreadSend]: ({ message }) =>
+        Effect.sync(() => {
+          sent.push(message);
         }),
       // A thread link resolves to the linked environment by its name.
       [WS_METHODS.peerLinksNames]: () =>
@@ -278,6 +285,28 @@ it.effect("reads a linked environment's thread only for a client that may read t
     expect((yield* reader[WS_METHODS.peerLinksNames]({})).links).toEqual([
       { environmentId: input.environmentId, label: "Box" },
     ]);
+    expect(yield* reader[WS_METHODS.peerLinksThreadSend](reply).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthOrchestrationOperateScope,
+    });
+    const writer = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(
+        Layer.merge(handlers, RpcAuthorization.layer([AuthOrchestrationOperateScope])),
+      ),
+    );
+    expect(yield* writer[WS_METHODS.peerLinksThreadSend](reply).pipe(Effect.flip)).toMatchObject(
+      refused,
+    );
+    expect(sent).toEqual([]);
+    const client = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(
+        Layer.merge(
+          handlers,
+          RpcAuthorization.layer([AuthOrchestrationReadScope, AuthOrchestrationOperateScope]),
+        ),
+      ),
+    );
+    yield* client[WS_METHODS.peerLinksThreadSend](reply);
+    expect(sent).toEqual([reply.message]);
   }).pipe(Effect.scoped),
 );
 

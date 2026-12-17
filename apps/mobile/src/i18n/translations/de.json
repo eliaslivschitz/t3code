@@ -12653,10 +12653,10 @@
   "30fce0881e60f363": ["Agent ", ["label"], " stoppen"],
   "721cb639ea5ceb9c": "Vom Anbieter verwalteter Agent. Seine Arbeit erscheint im Transkript.",
   "80c7d5ba3fa1bc47": "Öffnet den Thread dieses Agenten",
-  "1d6d80b2f96bbc4e": [
-    "Öffnet eine schreibgeschützte Ansicht des Threads dieses Agenten auf ",
-    ["label"]
-  ],
+  "aaafd37723719c64": "Die verknüpfte Umgebung hat diese Nachricht abgelehnt.",
+  "6a76289478167f32": "Zustellung unbestätigt. Zum Wiederholen erneut senden.",
+  "d821c42a8ec44a29": "Direkt verbinden",
+  "b424fdeea5ac5609": ["Öffnet den Thread dieses Agenten auf ", ["label"]],
   "9f8dd2a1ed8088ef": [["title"], " neu anordnen"],
   "dc00611d101531f3": "„Nach oben“ und „Nach unten“ ordnen innerhalb dieses Bereichs neu. Andere Aktionen verschieben zwischen Bereichen.",
   "667bf02685203ecc": "Threads anordnen schließen",

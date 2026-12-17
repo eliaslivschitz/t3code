@@ -4,6 +4,7 @@ import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  AuthSessionId,
   EnvironmentId,
   managedPolicyDeniedMessage,
   type OrchestrationV2Run,
@@ -17,6 +18,7 @@ import {
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as HandoffTestkit from "./handoff/ThreadHandoff.testkit.ts";
 import * as Option from "effect/Option";
@@ -47,6 +49,7 @@ import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinks from "./PeerLinks.ts";
+import * as PeerThreadRelay from "./PeerThreadRelay.ts";
 import * as PeerLinkRequests from "./PeerLinkRequests.ts";
 import * as ThreadImportService from "../orchestration-v2/ThreadImportService.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./PeerLinks.testkit.ts";
@@ -450,6 +453,50 @@ const failureOf = (result: McpSchema.CallToolResult) => {
   const text = result.content[0];
   return result.isError === true && text?.type === "text" ? JSON.parse(text.text) : undefined;
 };
+
+it.effect("relays a client reply with the link's fence and a retry key private to the client", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const seen = yield* Ref.make<Seen>(nothingSeen);
+      const linkSession = yield* Ref.make("");
+      const b = yield* serveBox(seen, linkSession);
+      const here = yield* PeerThreadRelay.layer.pipe(
+        Layer.provideMerge(layerLinkingEnvironment(laptop)),
+        Layer.provide(FetchHttpClient.layer),
+        Layer.build,
+      );
+      const links = Context.get(here, PeerLinks.PeerLinks);
+      const relay = Context.get(here, PeerThreadRelay.PeerThreadRelay);
+      const client = AuthSessionId.make("phone");
+      const reply = {
+        environmentId: box.environmentId,
+        threadId: boxThread,
+        message: "Continue here",
+        clientRequestId: "reply-1",
+      };
+      yield* linkTo(links, b, "auto");
+      yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
+      expect((yield* links.names)[0]?.canSend).toBe(true);
+      expect(
+        yield* relay.send({ ...reply, threadId: usersThread }, client).pipe(Effect.flip),
+      ).toMatchObject({ reason: "refused" });
+      yield* relay.send(reply, client);
+      yield* relay.send(reply, client);
+      yield* relay.send(reply, AuthSessionId.make("desktop"));
+      const { sends } = yield* Ref.get(seen);
+      expect(sends).toHaveLength(3);
+      expect(sends[0]).toMatchObject({ threadId: boxThread, text: reply.message });
+      expect(sends[0]?.linkedSender).toBeUndefined();
+      expect(sends[0]?.commandId).toBe(sends[1]?.commandId);
+      expect(sends[0]?.commandId).not.toBe(sends[2]?.commandId);
+      yield* links.unlink(box.environmentId);
+      yield* linkTo(links, b, "read-only");
+      expect((yield* links.names)[0]?.canSend).toBe(false);
+      yield* relay.send(reply, client).pipe(Effect.flip);
+      expect((yield* Ref.get(seen)).sends).toHaveLength(3);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
 
 it.effect("an agent here works on a linked environment's threads within its own modes", () =>
   Effect.scoped(
