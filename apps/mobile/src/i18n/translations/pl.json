@@ -2504,7 +2504,6 @@
   "bae722e02c33e562": [["version"], " · Najnowsza ", ["latest"]],
   "02d00026151dc9b2": "Zaktualizuj tego dostawcę na maszynie środowiska.",
   "028bf979f151d2a6": ["Zaktualizuj ", ["provider"]],
-  "8a8ff278f0e01f14": "Odśwież środowiska chmurowe",
   "27c4ea0622dd8d08": "Nie połączono jeszcze żadnych środowisk.",
   "20fb17df3ae85930": "Tap + to add one.",
   "30744965b7824336": "Wyłączone",
@@ -12122,19 +12121,37 @@
   "b550d04490078bda": "Agenci tutaj będą mogli wtedy uruchamiać, wysyłać wiadomości i czekać na wątki na każdej maszynie, którą wybierzesz. Każdy pojawia się w Autoryzowanych klientach w Udostępnianiu i dostępie tej maszyny, gdzie można go cofnąć.",
   "c2553b323479499a": "Ta aplikacja nie zna innych maszyn. Najpierw dodaj je w Środowiskach.",
   "03860d65c4052ab5": "Sprawdzanie, jakie maszyny są już połączone…",
-  "78258a630e2c20fe": ["Połączono z ", ["environment"]],
-  "795a90347cecb382": "Wygasło. Połącz ją ponownie nowym kodem parowania.",
-  "5b60debdda719afc": "Nie odpowiada w tej chwili.",
-  "03620c7b7897054d": [
+  "5fb2c60272def044": [
+    "Agenci na ",
+    ["environment"],
+    " mogą korzystać z tych łączy nawet wtedy, gdy to urządzenie nie jest połączone z tymi komputerami."
+  ],
+  "6ae265d3fb660da8": "Nie udało się wczytać powiązanych środowisk",
+  "e0817800dcff657b": "Wczytywanie powiązanych środowisk…",
+  "0b6c86f601844b68": "Brak powiązanych środowisk",
+  "b3f75956c0383b83": "Wygasło",
+  "515e51144f464bb3": "Nie odpowiada",
+  "64cb46f72002c126": "Awaria",
+  "2786de6f143eba15": [
     [
-      "count",
+      "days",
       "plural",
       {
-        "one": ["Wygasa za ", ["count"], " dzień"],
-        "other": ["Wygasa za ", ["count"], " dni"]
+        "few": ["Wygasa za ", ["days"], " dni"],
+        "many": ["Wygasa za ", ["days"], " dni"],
+        "one": ["Wygasa za ", ["days"], " dzień"],
+        "other": ["Wygasa za ", ["days"], " dni"]
       }
     ]
   ],
+  "01e73558dca53712": "Dostęp",
+  "1348ec7fbac528d1": "Ostatnio osiągnięty",
+  "58e23eb01b2ad23a": "Wygasa",
+  "cad025754d337625": "Powiązany",
+  "4d0210586d9bbbb0": "Pierwsza odpowiedź",
+  "b87220db19734f3d": "Pętla zwrotna",
+  "78258a630e2c20fe": ["Połączono z ", ["environment"]],
+  "795a90347cecb382": "Wygasło. Połącz ją ponownie nowym kodem parowania.",
   "b76bd86598f18228": "Osiągalna",
   "4c6b2d924da2c94d": "Nie połączono jeszcze żadnych środowisk.",
   "28494052dfb4647a": [

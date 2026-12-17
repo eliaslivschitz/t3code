@@ -5,6 +5,7 @@ import {
   connectionRouteKind,
   connectionRouteLabelText,
   connectionRoutes,
+  peerLinkRoutes,
   routeHttpBaseUrl,
 } from "@t3tools/client-runtime/connection";
 import {
@@ -13,6 +14,7 @@ import {
   offersLinkedEnvironments,
 } from "@t3tools/client-runtime/link-request";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { peerLinkHealthLabel } from "@t3tools/client-runtime/peer-link-presentation";
 import type { PeerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
 import { AuthAccessWriteScope, type EnvironmentId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -128,7 +130,6 @@ import {
   FleetDetails,
   type FleetDetailsProps,
   HealthGlyph,
-  healthLabel,
   healthTone,
 } from "./EnvironmentsMapDetails";
 import { LinkEnvironmentDialog, type LinkEnvironmentPrefill } from "./LinkedEnvironmentsSettings";
@@ -1227,8 +1228,14 @@ function connectAvailabilityText(
   }
 }
 
-function linkSummary(edge: FleetLinkEdge, gt: GT, m: Messages): string {
-  return `${m(accessConfig[edge.link.access].label)}, ${healthLabel(edge.health, gt)}`;
+function linkStatus(edge: FleetLinkEdge, m: Messages): string {
+  return [peerLinkHealthLabel(edge.health, m), peerLinkRoutes(edge.link, m).label]
+    .filter(Boolean)
+    .join(", ");
+}
+
+function linkSummary(edge: FleetLinkEdge, m: Messages): string {
+  return `${m(accessConfig[edge.link.access].label)}, ${linkStatus(edge, m)}`;
 }
 
 /** A link in words, for the pointer and for assistive tech. A two-way link names each direction. */
@@ -1242,8 +1249,8 @@ function linkName(
   const source = labelOf(edge.from);
   const target = labelOf(edge.to);
   return back === undefined
-    ? gt`Link from ${{ source }} to ${{ target }}: ${{ summary: linkSummary(edge, gt, m) }}`
-    : gt`Two-way link between ${{ source }} and ${{ target }}, ${{ access: m(accessConfig[edge.link.access].label) }}. ${{ source }} to ${{ target }}: ${{ forward: healthLabel(edge.health, gt) }}. ${{ target }} to ${{ source }}: ${{ back: healthLabel(back.health, gt) }}`;
+    ? gt`Link from ${{ source }} to ${{ target }}: ${{ summary: linkSummary(edge, m) }}`
+    : gt`Two-way link between ${{ source }} and ${{ target }}, ${{ access: m(accessConfig[edge.link.access].label) }}. ${{ source }} to ${{ target }}: ${{ forward: linkStatus(edge, m) }}. ${{ target }} to ${{ source }}: ${{ back: linkStatus(back, m) }}`;
 }
 
 /**
@@ -2039,7 +2046,7 @@ const FleetScene = memo(function FleetScene({
                   gt`known only through a link`,
                   ...incoming.map(
                     (edge) =>
-                      gt`from ${{ source: nodeById.get(edge.from)?.label ?? "" }}: ${{ summary: linkSummary(edge, gt, m) }}`,
+                      gt`from ${{ source: nodeById.get(edge.from)?.label ?? "" }}: ${{ summary: linkSummary(edge, m) }}`,
                   ),
                 ].join(", "),
               )}
@@ -2083,8 +2090,13 @@ const FleetScene = memo(function FleetScene({
                           },
                         )}`
                       : first.health.kind === "reachable" && first.health.expiresInDays === null
-                        ? m(accessConfig[first.link.access].label)
-                        : `${m(accessConfig[first.link.access].label)} · ${healthLabel(first.health, gt)}`}
+                        ? [
+                            peerLinkRoutes(first.link, m).label,
+                            m(accessConfig[first.link.access].label),
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")
+                        : peerLinkHealthLabel(first.health, m)}
                   </span>
                 )}
               </span>

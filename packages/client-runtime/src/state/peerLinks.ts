@@ -23,6 +23,7 @@ import { request, subscribe } from "../rpc/client.ts";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
+  executeAtomQuery,
   followStreamInEnvironment,
 } from "./runtime.ts";
 
@@ -107,6 +108,11 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
   });
   return {
     list,
+    refreshList: (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
+      executeAtomQuery(registry, list({ environmentId, input: {} }), {
+        refresh: true,
+        reportFailure: false,
+      }),
     names,
     /**
      * Rereads `environmentId`'s link names when they lack one of `wanted`, however fresh they

@@ -12,7 +12,7 @@ import { EnvironmentId, ThreadId, TrimmedNonEmptyString, TurnItemId } from "./ba
 export const PeerLink = Schema.Struct({
   environmentId: EnvironmentId,
   label: Schema.String,
-  /** Addresses the peer was linked at, tried in order. */
+  /** Saved addresses for this peer. Reachability checks race them. */
   urls: Schema.Array(TrimmedNonEmptyString),
   access: AuthMcpClientAccess,
   linkedAt: Schema.DateTimeUtc,
@@ -29,6 +29,8 @@ export type PeerLinkStatus = typeof PeerLinkStatus.Type;
 export const PeerLinkSummary = Schema.Struct({
   ...PeerLink.fields,
   status: PeerLinkStatus,
+  /** First address to answer as this peer during this check. A later call can use another. */
+  respondingUrl: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type PeerLinkSummary = typeof PeerLinkSummary.Type;
 

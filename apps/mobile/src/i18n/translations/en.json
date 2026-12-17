@@ -2366,7 +2366,6 @@
   "bae722e02c33e562": [["version"], " · Latest ", ["latest"]],
   "02d00026151dc9b2": "Update this provider on the environment's machine.",
   "028bf979f151d2a6": ["Update ", ["provider"]],
-  "8a8ff278f0e01f14": "Refresh cloud environments",
   "27c4ea0622dd8d08": "No environments connected yet.",
   "20fb17df3ae85930": "Tap + to add one.",
   "30744965b7824336": "Off",
@@ -10952,19 +10951,32 @@
   "b550d04490078bda": "Agents here can then launch, message and wait on threads on each machine you pick. Each appears under Authorized clients in that machine's Sharing & access, where it can be revoked.",
   "c2553b323479499a": "This app knows no other machines. Add them under Environments first.",
   "03860d65c4052ab5": "Checking which machines are already linked…",
-  "78258a630e2c20fe": ["Linked from ", ["environment"]],
-  "795a90347cecb382": "Expired. Link it again with a new pairing code.",
-  "5b60debdda719afc": "Not answering right now.",
-  "03620c7b7897054d": [
+  "5fb2c60272def044": [
+    "Agents on ",
+    ["environment"],
+    " can use these links even when this device is disconnected from those machines."
+  ],
+  "6ae265d3fb660da8": "Could not load linked environments",
+  "e0817800dcff657b": "Loading linked environments…",
+  "0b6c86f601844b68": "No linked environments",
+  "b3f75956c0383b83": "Expired",
+  "515e51144f464bb3": "Not answering",
+  "64cb46f72002c126": "Failing",
+  "2786de6f143eba15": [
     [
-      "count",
+      "days",
       "plural",
-      {
-        "one": ["Expires in ", ["count"], " day"],
-        "other": ["Expires in ", ["count"], " days"]
-      }
+      { "one": ["Expires in ", ["days"], " day"], "other": ["Expires in ", ["days"], " days"] }
     ]
   ],
+  "01e73558dca53712": "Access",
+  "1348ec7fbac528d1": "Last reached",
+  "58e23eb01b2ad23a": "Expires",
+  "cad025754d337625": "Linked",
+  "4d0210586d9bbbb0": "First to respond",
+  "b87220db19734f3d": "Loopback",
+  "78258a630e2c20fe": ["Linked from ", ["environment"]],
+  "795a90347cecb382": "Expired. Link it again with a new pairing code.",
   "b76bd86598f18228": "Reachable",
   "4c6b2d924da2c94d": "No environments connected yet.",
   "28494052dfb4647a": [

@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { peerLinkRoutes } from "@t3tools/client-runtime/connection";
 import {
   linkBackBlockLabel,
   linkBatchFailureLabel,
@@ -25,7 +26,7 @@ import { peerLinkHealth, type PeerLinkHealth } from "@t3tools/client-runtime/sta
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
-import { PlusIcon } from "lucide-react";
+import { CheckIcon, PlusIcon, RefreshCwIcon } from "lucide-react";
 import { T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { type ReactNode, useId, useRef, useState } from "react";
 
@@ -105,7 +106,7 @@ export function LinkedEnvironmentsSettings({
   isSearchTarget,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly environmentLabel: string | null;
+  readonly environmentLabel: string;
   readonly isSearchTarget: boolean;
 }) {
   const searchableSetting = useSearchableSetting();
@@ -134,16 +135,24 @@ export function LinkedEnvironmentsSettings({
   return (
     <SettingsSection
       {...(isSearchTarget ? { id: search.id } : {})}
-      title={environmentLabel === null ? search.title : `${search.title} · ${environmentLabel}`}
+      title={`${search.title} · ${environmentLabel}`}
       headerAction={
-        canLink ? (
-          <div className="flex items-center gap-2">
-            {otherMachines > 1 ? (
-              <LinkSeveralEnvironmentsAction environmentId={environmentId} />
-            ) : null}
-            <LinkEnvironmentAction environmentId={environmentId} />
-          </div>
-        ) : null
+        <div className="flex items-center gap-2">
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label={gt`Refresh linked environments`}
+            title={gt`Refresh linked environments`}
+            disabled={links.isPending}
+            onClick={links.refresh}
+          >
+            <RefreshCwIcon />
+          </Button>
+          {canLink && otherMachines > 1 ? (
+            <LinkSeveralEnvironmentsAction environmentId={environmentId} />
+          ) : null}
+          {canLink ? <LinkEnvironmentAction environmentId={environmentId} /> : null}
+        </div>
       }
     >
       {links.error ? (
@@ -161,6 +170,7 @@ export function LinkedEnvironmentsSettings({
             key={link.environmentId}
             environmentId={environmentId}
             link={link}
+            checking={links.isPending}
           />
         ))
       )}
@@ -171,9 +181,11 @@ export function LinkedEnvironmentsSettings({
 function LinkedEnvironmentRow({
   environmentId,
   link,
+  checking,
 }: {
   readonly environmentId: EnvironmentId;
   readonly link: PeerLinkSummary;
+  readonly checking: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -181,7 +193,7 @@ function LinkedEnvironmentRow({
   const health = peerLinkHealth(link, DateTime.makeUnsafe(nowMinute));
   const canUnlink = useAtomValue(peerLinkEnvironment.unlink.permissionAtom(environmentId));
   const { busy, forget } = useForgetPeerLink(environmentId, link);
-  const status = peerLinkStatusText(health, gt);
+  const status = checking ? gt`Checking…` : peerLinkStatusText(health, gt);
   return (
     <div className={ITEM_ROW_CLASSNAME}>
       <div className={ITEM_ROW_INNER_CLASSNAME}>
@@ -190,22 +202,22 @@ function LinkedEnvironmentRow({
             <ConnectionStatusDot
               tooltipText={status}
               dotClassName={
-                health.kind === "reachable"
-                  ? health.expiresInDays === null
-                    ? "bg-success"
-                    : "bg-warning"
-                  : health.kind === "expired" || health.kind === "failing"
+                checking || health.kind === "unreachable"
+                  ? "bg-muted-foreground/30"
+                  : health.kind !== "reachable"
                     ? "bg-destructive"
-                    : "bg-muted-foreground/30"
+                    : health.expiresInDays === null
+                      ? "bg-success"
+                      : "bg-warning"
               }
               pingClassName={null}
             />
-            <h3 className="text-sm font-medium text-foreground">{link.label}</h3>
+            <h3 className="text-sm font-medium wrap-anywhere text-foreground">{link.label}</h3>
           </div>
           <p className="text-xs text-muted-foreground">
             {m(accessConfig[link.access].label)} · {status}
           </p>
-          <p className="truncate text-xs text-muted-foreground/80">{link.urls.join(", ")}</p>
+          <PeerLinkAddresses link={link} showResponse={!checking && health.kind !== "expired"} />
         </div>
         {canUnlink ? (
           <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
@@ -220,6 +232,33 @@ function LinkedEnvironmentRow({
           </div>
         ) : null}
       </div>
+    </div>
+  );
+}
+
+export function PeerLinkAddresses({
+  link,
+  showResponse,
+}: {
+  readonly link: PeerLinkSummary;
+  readonly showResponse: boolean;
+}) {
+  const gt = useGT();
+  const { addresses } = peerLinkRoutes(link, useMessages());
+  return (
+    <div className="space-y-1 text-xs text-muted-foreground">
+      {addresses.map(({ address, label, answered }) => (
+        <div key={address} className="flex flex-wrap items-baseline gap-x-2">
+          <span className="font-medium text-foreground">{label}</span>
+          <span className="font-mono text-2xs break-all select-text">{address}</span>
+          {showResponse && answered && addresses.length > 1 ? (
+            <span className="inline-flex items-center gap-1 text-foreground">
+              <CheckIcon aria-hidden="true" className="size-3 text-success" />
+              {gt`First to respond`}
+            </span>
+          ) : null}
+        </div>
+      ))}
     </div>
   );
 }
