@@ -40,6 +40,7 @@ const state = vi.hoisted(() => ({
   },
   serverConfig: null as ServerConfig | null,
   projection: null as OrchestrationV2ThreadProjection | null,
+  detailStatus: "live",
   pendingRequests: { approvals: [], userInputs: [] } as PendingThreadRequests,
   enqueue: vi.fn(async () => undefined),
   queuedEdit: null as QueuedRunEdit | null,
@@ -77,6 +78,7 @@ const state = vi.hoisted(() => ({
     interactionMode: "default",
     runtime: null,
     latestRun: null as unknown,
+    updatedAt: "2026-06-20T00:01:00.000Z",
   },
 }));
 
@@ -186,7 +188,7 @@ vi.mock("./threads", async () => {
       queueWorkflowAtom: () => Atom.make(null),
       checkpointSummariesAtom: () => Atom.make([]),
       sequenceAtom: () => Atom.make(0),
-      statusAtom: () => Atom.make("live"),
+      statusAtom: () => Atom.make(state.detailStatus),
       deletedConfirmedAtom: () => Atom.make(undefined),
       pendingRequestsAtom: () => Atom.make(state.pendingRequests),
     },
@@ -283,6 +285,7 @@ beforeEach(() => {
   state.compactModel = null;
   state.compactDueAt = "";
   state.thread.latestRun = null;
+  state.detailStatus = "live";
   state.projection = null;
   state.serverConfig = {
     providers: [{ instanceId: "codex", driver: "codex", enabled: true }],
@@ -337,6 +340,43 @@ describe("mobile task permissions", () => {
     expect(state.clearDraft).not.toHaveBeenCalled();
     composer.onChangeDraftMessage("Edited locally");
     expect(state.draft.text).toBe("Edited locally");
+  });
+
+  it("does not offer Stop for a cached run the list already saw finish", () => {
+    state.serverConfig = null;
+    state.connectionState = "reconnecting";
+    const id = RunId.make("cached-run");
+    state.detailStatus = "cached";
+    state.projection = {
+      ...v2Projection,
+      runs: [
+        {
+          id,
+          threadId: v2Projection.thread.id,
+          ordinal: 1,
+          providerInstanceId: v2Projection.thread.modelSelection.instanceId,
+          modelSelection: v2Projection.thread.modelSelection,
+          providerThreadId: null,
+          userMessageId: MessageId.make("source-message"),
+          rootNodeId: null,
+          activeAttemptId: null,
+          status: "running",
+          requestedAt: v2Now,
+          startedAt: v2Now,
+          completedAt: null,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      ],
+    };
+    state.thread.latestRun = { runId: id, status: "completed" };
+    expect(useThreadComposerState(NO_SIDE_CHATS).interruptibleRunId).toBeNull();
+    state.connectionState = "connected";
+    state.detailStatus = "live";
+    expect(useThreadComposerState(NO_SIDE_CHATS).interruptibleRunId).toBe(id);
+    state.detailStatus = "cached";
+    state.thread.latestRun = { runId: RunId.make("other"), status: "completed" };
+    expect(useThreadComposerState(NO_SIDE_CHATS).interruptibleRunId).toBe(id);
   });
 
   it("compacts a stale thread before sending unless kept or a fresh session is armed", async () => {

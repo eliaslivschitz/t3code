@@ -297,6 +297,7 @@ function hasMissingPendingQuestionCard(projection: OrchestrationV2ThreadProjecti
 }
 
 export interface ThreadShellFreshnessHint {
+  readonly showCachedImmediately?: boolean;
   readonly thread?: OrchestrationV2ThreadShell | undefined;
   readonly knownSequence?: number | undefined;
   readonly removed?: boolean | undefined;
@@ -364,9 +365,18 @@ export function isCachedThreadBehindShell(
   return false;
 }
 
+function shouldHoldCachedThread(
+  cached: Parameters<typeof isCachedThreadBehindShell>[0],
+  hint: ThreadShellFreshnessHint,
+) {
+  if (hint.showCachedImmediately && !hint.removed && hint.thread?.deletedAt == null) return false;
+  return isCachedThreadBehindShell(cached, hint);
+}
+
 function shellFreshnessHintForThread(
   shellState: EnvironmentShellState | undefined,
   threadId: ThreadIdType,
+  showCachedImmediately = false,
 ): ThreadShellFreshnessHint | undefined {
   if (
     shellState === undefined ||
@@ -379,7 +389,7 @@ function shellFreshnessHintForThread(
   const knownSequence = shellState.threadSequences?.get(threadId);
   const removed = shellState.removedAt.has(threadId);
   if (thread === undefined && knownSequence === undefined && !removed) return undefined;
-  return { thread, knownSequence, ...(removed ? { removed: true } : {}) };
+  return { thread, knownSequence, showCachedImmediately, ...(removed ? { removed: true } : {}) };
 }
 
 export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make")(function* (
@@ -452,6 +462,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     ? cachedThreadState(retained.state)
     : {
         data: cachedThread,
+        cacheRead: true,
         status: statusWithoutLiveData(cachedThread),
         error: Option.none(),
         history: Option.match(cached, {
@@ -1982,7 +1993,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     Option.isSome(initialState.data) &&
     initialState.status !== "deleted" &&
     shellHint !== undefined &&
-    isCachedThreadBehindShell(
+    shouldHoldCachedThread(
       { projection: initialState.data.value, sequence: initialSequence },
       shellHint,
     ) &&
@@ -2124,6 +2135,7 @@ export function createEnvironmentThreadStateAtoms<R, E>(
     E
   >,
   options?: {
+    readonly showCachedImmediately?: boolean;
     readonly shellStateValueAtom?: (
       environmentId: EnvironmentIdType,
     ) => Atom.Atom<EnvironmentShellState>;
@@ -2154,6 +2166,7 @@ export function createEnvironmentThreadStateAtoms<R, E>(
               : shellFreshnessHintForThread(
                   get.once(options.shellStateValueAtom(environmentId)),
                   threadId,
+                  options.showCachedImmediately,
                 );
           const live = threadStateChanges(environmentId, threadId, resume, shellHint);
           const holdRetained =
@@ -2161,7 +2174,7 @@ export function createEnvironmentThreadStateAtoms<R, E>(
             Option.isSome(resume.snapshot.state.data) &&
             resume.snapshot.state.status !== "deleted" &&
             shellHint !== undefined &&
-            isCachedThreadBehindShell(
+            shouldHoldCachedThread(
               {
                 projection: resume.snapshot.state.data.value,
                 sequence: resume.snapshot.sequence,

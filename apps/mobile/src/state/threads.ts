@@ -44,6 +44,7 @@ export const threadEnvironment = createThreadEnvironmentAtoms(
 );
 export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime, {
   shellStateValueAtom: environmentShell.stateValueAtom,
+  showCachedImmediately: true,
 });
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
   environmentThreads.stateAtom,
