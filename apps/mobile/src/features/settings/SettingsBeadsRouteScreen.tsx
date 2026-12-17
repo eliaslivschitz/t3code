@@ -74,6 +74,17 @@ function EnvironmentBeadsSection(props: {
             )
           }
         />
+        <SettingsSwitchRow
+          label={gt`Sync tasks with threads`}
+          subtitle={gt`Settling a thread closes the open tasks it made. Tasks only you close wait for you instead. When you reopen or pin the thread, the tasks settling closed reopen. Archiving or deleting a thread leaves its open tasks waiting for you.`}
+          value={settings.syncWithThreads}
+          disabled={!canWrite || busy !== null}
+          onValueChange={(syncWithThreads) =>
+            void run("settings", () =>
+              update({ environmentId, input: { patch: { beads: { syncWithThreads } } } }),
+            )
+          }
+        />
         <View className="gap-2 border-t border-border-subtle px-4 py-3">
           <Text className="text-xs text-foreground-muted">
             {gt`bd path. Leave empty to find bd on PATH. bd serve needs Dolt, so dolt must be on PATH or next to bd.`}

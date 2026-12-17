@@ -29,6 +29,13 @@ import {
   normalizeEventKey,
 } from "@t3tools/shared/keybindings";
 import { parseThreadLinkHref, threadLinkCandidates } from "@t3tools/shared/threadLinks";
+import {
+  readThreadPageRequest,
+  threadPageGestureAllows,
+  threadPageStateMessage,
+  type ThreadPageRequest,
+  type ThreadPageShown,
+} from "@t3tools/shared/threadPage";
 import { useNavigate } from "@tanstack/react-router";
 import {
   lazy,
@@ -324,6 +331,17 @@ export function HtmlRenderDocument(props: {
   readonly containScroll?: boolean | undefined;
   /** Reports fullscreen changes so virtualized rows can stay mounted. */
   readonly onFullscreenChange?: ((fullscreen: boolean) => void) | undefined;
+  /**
+   * Only a thread page gets this: it relays the page's interactions for its own thread. An
+   * inline render never does, so a page shown in the chat cannot write to a thread.
+   */
+  readonly threadPage?:
+    | {
+        readonly state: ThreadPageShown | null;
+        readonly listening: boolean;
+        readonly onRequest: (request: ThreadPageRequest) => void;
+      }
+    | undefined;
 }) {
   const theme = useHtmlRenderTheme();
   const internalFrameRef = useRef<HTMLIFrameElement>(null);
@@ -339,6 +357,17 @@ export function HtmlRenderDocument(props: {
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts the current theme to the sandboxed iframe's window
   useEffect(postTheme, [theme]);
+  const pageGestureAt = useRef(Number.NEGATIVE_INFINITY);
+  const pageState = props.threadPage?.state ?? null;
+  const pageListening = props.threadPage?.listening === true;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts the page's reaction state to the sandboxed iframe's window, which redraws in place
+  useEffect(() => {
+    if (pageState === null) return;
+    frameRef.current?.contentWindow?.postMessage(
+      threadPageStateMessage(pageState, pageListening),
+      "*",
+    );
+  }, [frameRef, pageState, pageListening]);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const environmentKeybindings = useAtomValue(
     serverEnvironment.configValueAtom(props.threadRef?.environmentId ?? null),
@@ -446,6 +475,47 @@ export function HtmlRenderDocument(props: {
     const height = readHtmlRenderContentHeight(event.data);
     if (height !== undefined) {
       props.onContentHeight?.(height);
+      return;
+    }
+    const pageRequest =
+      props.threadPage === undefined ? undefined : readThreadPageRequest(event.data);
+    // Asking for the state changes nothing, and the page asks as it loads, before any input.
+    if (pageRequest?.type === "ready") {
+      // A reloaded or rewritten page asks again, and the state it needs may not have moved since.
+      if (pageState !== null) {
+        frame.contentWindow?.postMessage(threadPageStateMessage(pageState, pageListening), "*");
+      }
+      props.threadPage?.onRequest(pageRequest);
+      return;
+    }
+    if (pageRequest !== undefined) {
+      // The browser vouches for a gesture only for a few seconds after it starts, and only while
+      // the frame has focus. A hold ends later than that, and a typed answer reports as focus
+      // leaves, so the page reports each press as it starts and this remembers the vouched ones.
+      const view = frame.ownerDocument.defaultView ?? window;
+      const focused = frame.ownerDocument.activeElement === frame;
+      const vouched = focused && view.navigator.userActivation?.isActive !== false;
+      const now = Date.now();
+      const sincePress = now - pageGestureAt.current;
+      if (pageRequest.type === "gesture") {
+        if (vouched) pageGestureAt.current = now;
+        return;
+      }
+      // A hold is checked against the press this saw even while the browser still vouches: its
+      // length decides whose speech it carries, and the page's word for it is not trusted.
+      const hold = pageRequest.type === "interact" && pageRequest.interaction.kind === "hold";
+      if (
+        (vouched && !hold) ||
+        threadPageGestureAllows(pageRequest, pageGestureAt.current, now, focused)
+      ) {
+        // One press speaks once: what follows needs the browser's word or a new press.
+        pageGestureAt.current = vouched && !hold ? now : Number.NEGATIVE_INFINITY;
+        props.threadPage?.onRequest(
+          pageRequest.type === "interact" && pageRequest.heldMs !== undefined
+            ? { ...pageRequest, heldMs: Math.min(pageRequest.heldMs, sincePress) }
+            : pageRequest,
+        );
+      }
       return;
     }
     if (frame.ownerDocument.activeElement !== frame) return;

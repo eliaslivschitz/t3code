@@ -17,6 +17,9 @@ export type ThreadActionMenuId =
   | "auto-settle"
   | "auto-settle:enabled"
   | "auto-settle:disabled"
+  | "opens-on"
+  | "opens-on:chat"
+  | "opens-on:page"
   | "snooze"
   | `snooze:${string}`
   | "unsnooze"
@@ -118,6 +121,8 @@ export interface ThreadActionMenuState {
   readonly isPinned: boolean;
   readonly isSettled: boolean;
   readonly autoSettleEnabled: boolean;
+  /** Opening the thread shows its page before the chat. */
+  readonly opensOnPage?: boolean;
   readonly isSnoozed: boolean;
   readonly canSnoozeNow: boolean;
   readonly isRegeneratingTitle: boolean;
@@ -128,6 +133,7 @@ export interface ThreadActionMenuState {
   readonly supports: {
     readonly settlement: boolean;
     readonly autoSettleOptOut: boolean;
+    readonly opensOnPage?: boolean;
     readonly snooze: boolean;
     readonly pinning: boolean;
     readonly titleRegeneration: boolean;
@@ -673,6 +679,29 @@ export function buildThreadActionMenuItems(
                 id: "auto-settle:disabled" as const,
                 label: resolve(msg({ context: "auto-settle never" })`Never`),
                 checked: !state.autoSettleEnabled,
+              },
+            ],
+          },
+        ]
+      : []),
+    ...(state.supports.opensOnPage
+      ? [
+          {
+            id: "opens-on" as const,
+            label: resolve(
+              msg({ context: "submenu: what opening this thread shows first" })`Opens on`,
+            ),
+            icon: "layout-template",
+            children: [
+              {
+                id: "opens-on:chat" as const,
+                label: resolve(msg({ context: "this thread opens on its chat" })`Chat`),
+                checked: state.opensOnPage !== true,
+              },
+              {
+                id: "opens-on:page" as const,
+                label: resolve(msg("Thread page")),
+                checked: state.opensOnPage === true,
               },
             ],
           },

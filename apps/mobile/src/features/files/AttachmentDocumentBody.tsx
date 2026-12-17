@@ -1,7 +1,8 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
-import { useState } from "react";
-import { View } from "react-native";
+import { useIsFocused } from "@react-navigation/native";
+import { useRef, useState, useSyncExternalStore } from "react";
+import { AppState, View } from "react-native";
 
 import { EmptyState } from "../../components/ui/EmptyState";
 import { useContentTopInset } from "../../components/ui/useBarInset";
@@ -13,6 +14,8 @@ import { EpubFilePreview } from "./EpubFilePreview";
 import { FileMarkdownPreview } from "./FileMarkdownPreview";
 import { FilePreviewLoading, FilePreviewNotice } from "./FilePreviewFeedback";
 import { SourceFileSurface } from "./SourceFileSurface";
+import { ThreadPageVoice, type ThreadPageVoiceHandle } from "./ThreadPageVoice";
+import { useThreadPageInteractions } from "./useThreadPageInteractions";
 import { WorkspaceFileWebPreview } from "./WorkspaceFileWebPreview";
 
 export function nativeViewerKind(kind: ReturnType<typeof useAttachmentDocument>["kind"]) {
@@ -40,6 +43,8 @@ export function AttachmentDocumentBody(props: {
   readonly environmentId: EnvironmentId | null;
   readonly htmlRender: boolean;
   readonly threadPage?: boolean;
+  /** The thread whose page this is; with it the page's reactions reach that thread. */
+  readonly threadPageOf?: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   readonly nativeViewer: "pending" | "open" | "unavailable" | null;
   readonly nativeError: string | null;
   readonly onOpenNative: () => void;
@@ -113,14 +118,24 @@ export function AttachmentDocumentBody(props: {
     return <AudioFilePreview key={document.revision} uri={document.uri} onRetry={document.retry} />;
   }
   if (document.kind === "html") {
-    return props.htmlRender ? (
+    const uri = document.uri;
+    return THREAD_PAGE_REACTIONS && props.htmlRender && props.threadPageOf ? (
+      <InteractiveThreadPage
+        key={uri}
+        uri={uri}
+        title={props.name}
+        top={headerInset + 8}
+        {...props.threadPageOf}
+        onLoadError={() => setFailedUri(uri)}
+      />
+    ) : props.htmlRender ? (
       <HtmlRenderWebView
-        key={document.uri}
-        uri={document.uri}
+        key={uri}
+        uri={uri}
         title={props.name}
         nested={false}
         environmentId={props.environmentId}
-        onLoadError={() => setFailedUri(document.uri)}
+        onLoadError={() => setFailedUri(uri)}
       />
     ) : (
       <WorkspaceFileWebPreview uri={document.uri} />
@@ -137,6 +152,57 @@ export function AttachmentDocumentBody(props: {
         actionLabel={gt`Try again`}
         onAction={props.onOpenNative}
       />
+    </View>
+  );
+}
+
+// desktop-only: thread page reactions and voice wait for a run on a real phone; until then the page stays read-only here
+const THREAD_PAGE_REACTIONS: boolean = false;
+
+const subscribeAppState = (notify: () => void) => {
+  const subscription = AppState.addEventListener("change", notify);
+  return () => subscription.remove();
+};
+const readAppActive = () => AppState.currentState === "active";
+
+function InteractiveThreadPage(props: {
+  readonly uri: string;
+  readonly title: string;
+  readonly top: number;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly onLoadError: () => void;
+}) {
+  const voice = useRef<ThreadPageVoiceHandle>(null);
+  const [listening, setListening] = useState(false);
+  const focused = useIsFocused();
+  const active = useSyncExternalStore(subscribeAppState, readAppActive, () => true) && focused;
+  const interactions = useThreadPageInteractions(props.environmentId, props.threadId, {
+    active,
+    speech: {
+      take: (heldMs) => voice.current?.take(heldMs) ?? Promise.resolve(undefined),
+      restore: (said) => voice.current?.restore(said),
+    },
+  });
+  return (
+    <View className="flex-1">
+      <HtmlRenderWebView
+        uri={props.uri}
+        title={props.title}
+        nested={false}
+        environmentId={props.environmentId}
+        onLoadError={props.onLoadError}
+        threadPage={{ state: interactions.state, listening, onRequest: interactions.onRequest }}
+      />
+      {interactions.canOperate ? (
+        <ThreadPageVoice
+          ref={voice}
+          threadKey={`${props.environmentId}:${props.threadId}`}
+          top={props.top}
+          active={active}
+          onListeningChange={setListening}
+        />
+      ) : null}
     </View>
   );
 }

@@ -710,6 +710,20 @@ export const setThreadAutoSettle = Effect.fn("EnvironmentCommands.setThreadAutoS
   });
 });
 
+export interface SetThreadOpensOnPageInput extends ThreadCommandInput {
+  readonly enabled: boolean;
+}
+export const setThreadOpensOnPage = Effect.fn("EnvironmentCommands.setThreadOpensOnPage")(
+  function* (input: SetThreadOpensOnPageInput) {
+    return yield* dispatch({
+      type: "thread.opens-on-page.set",
+      commandId: yield* allocateCommandId(input),
+      threadId: input.threadId,
+      enabled: input.enabled,
+    });
+  },
+);
+
 export const reorderPinnedThread = Effect.fn("EnvironmentCommands.reorderPinnedThread")(function* (
   input: ReorderPinnedThreadInput,
 ) {

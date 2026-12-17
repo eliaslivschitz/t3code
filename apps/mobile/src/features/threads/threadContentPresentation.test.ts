@@ -10,6 +10,7 @@ describe("thread content presentation", () => {
     expect(
       projectThreadContentPresentation({
         hasDetail: true,
+        cacheRead: true,
         detailError: null,
         detailDeleted: false,
         connectionState: "reconnecting",
@@ -17,19 +18,35 @@ describe("thread content presentation", () => {
     ).toEqual({ kind: "ready" });
   });
 
-  it("explains uncached detail while disconnected instead of loading forever", () => {
+  it.each(["error", "offline", "reconnecting"] as const)(
+    "explains uncached detail while %s",
+    (connectionState) => {
+      expect(
+        projectThreadContentPresentation({
+          hasDetail: false,
+          detailError: null,
+          detailDeleted: false,
+          cacheRead: true,
+          connectionState,
+        }),
+      ).toEqual({
+        kind: "unavailable",
+        title: "Messages not cached",
+        detail: "Reconnect this environment to load the conversation.",
+      });
+    },
+  );
+
+  it("waits for the local read before reporting a cache miss", () => {
     expect(
       projectThreadContentPresentation({
         hasDetail: false,
+        cacheRead: false,
         detailError: null,
         detailDeleted: false,
-        connectionState: "error",
+        connectionState: "reconnecting",
       }),
-    ).toEqual({
-      kind: "unavailable",
-      title: "Messages not cached",
-      detail: "Reconnect this environment to load the conversation.",
-    });
+    ).toEqual({ kind: "loading" });
   });
 
   it("withholds empty/unavailable placeholders and hides 'Loading messages…' during warm refresh", () => {
@@ -37,6 +54,7 @@ describe("thread content presentation", () => {
       hasDetail: false,
       detailError: null,
       detailDeleted: false,
+      cacheRead: true,
       warmRefresh: true,
       connectionState: "connected",
     });

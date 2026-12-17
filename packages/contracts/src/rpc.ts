@@ -253,6 +253,12 @@ import {
   StallWatchdogHistoryResult,
   StallWatchdogStatus,
 } from "./stallWatchdog.ts";
+import {
+  ThreadPageInteractInput,
+  ThreadPageInteractionError,
+  ThreadPageState,
+  ThreadPageStateInput,
+} from "./threadPage.ts";
 import { OrchestrationSearchThreadsError } from "./threadSearch.ts";
 import {
   ProviderMcpSignInCompleteInput,
@@ -945,6 +951,10 @@ export const WS_METHODS = {
   stallWatchdogHistory: "stallWatchdog.history",
   runStallWatchdogNow: "stallWatchdog.runNow",
   clearStallWatchdogHistory: "stallWatchdog.clearHistory",
+
+  threadPageState: "threadPage.state",
+  threadPageInteract: "threadPage.interact",
+  threadPageFlush: "threadPage.flush",
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -2759,6 +2769,31 @@ const WsClearStallWatchdogHistoryRpc = Rpc.make(WS_METHODS.clearStallWatchdogHis
   error: Schema.Union([StallWatchdogError, EnvironmentAuthorizationError]),
 });
 
+const threadPageRpcError = Schema.Union([
+  ThreadPageInteractionError,
+  EnvironmentAuthorizationError,
+]);
+
+const WsThreadPageStateRpc = Rpc.make(WS_METHODS.threadPageState, {
+  payload: ThreadPageStateInput,
+  success: ThreadPageState,
+  error: threadPageRpcError,
+});
+
+/** Records one interaction and wakes the page concierge; its reply arrives in a later state. */
+const WsThreadPageInteractRpc = Rpc.make(WS_METHODS.threadPageInteract, {
+  payload: ThreadPageInteractInput,
+  success: ThreadPageState,
+  error: threadPageRpcError,
+});
+
+/** Sends everything pending to the thread as one queued message. */
+const WsThreadPageFlushRpc = Rpc.make(WS_METHODS.threadPageFlush, {
+  payload: ThreadPageStateInput,
+  success: ThreadPageState,
+  error: threadPageRpcError,
+});
+
 const WsDeviceTestHostRpc = Rpc.make(WS_METHODS.deviceTestHost, {
   payload: SshDeviceHostConfig,
   success: DeviceHostSummary,
@@ -3531,6 +3566,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsStallWatchdogHistoryRpc,
   WsRunStallWatchdogNowRpc,
   WsClearStallWatchdogHistoryRpc,
+  WsThreadPageStateRpc,
+  WsThreadPageInteractRpc,
+  WsThreadPageFlushRpc,
   WsDeviceConfigureRpc,
   WsDeviceListRpc,
   WsDeviceTestHostRpc,

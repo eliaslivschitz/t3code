@@ -19,6 +19,7 @@ const THREAD_CONTENT_LOADING: ThreadContentPresentation = { kind: "loading" };
 
 export function projectThreadContentPresentation(input: {
   readonly hasDetail: boolean;
+  readonly cacheRead: boolean;
   readonly detailError: string | null;
   readonly detailDeleted: boolean;
   readonly warmRefresh?: boolean;
@@ -43,14 +44,10 @@ export function projectThreadContentPresentation(input: {
       detail: input.detailError,
     };
   }
-  if (input.warmRefresh === true) {
+  if (!input.cacheRead || input.warmRefresh === true) {
     return THREAD_CONTENT_LOADING;
   }
-  if (
-    input.connectionState === "connected" ||
-    input.connectionState === "connecting" ||
-    input.connectionState === "reconnecting"
-  ) {
+  if (input.connectionState === "connected" || input.connectionState === "connecting") {
     return THREAD_CONTENT_LOADING;
   }
   return {

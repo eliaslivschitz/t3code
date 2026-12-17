@@ -89,6 +89,7 @@ import { GitOverviewSheet } from "./git/GitOverviewSheet";
 import { ThreadAgentsSheet, useThreadHasSubagents } from "./ThreadAgentsSheet";
 import { ThreadBeadsPane } from "../beads/ThreadBeadsPane";
 import { ThreadActionsPane } from "./ThreadActionsPane";
+import { useOpenOnThreadPage } from "./useOpenOnThreadPage";
 import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSelectedThreadGitActions } from "../../state/use-selected-thread-git-actions";
@@ -1046,6 +1047,17 @@ function ThreadRouteContent(
             threadPage: "1",
           })
       : undefined;
+  useOpenOnThreadPage(
+    // The page opens over the thread itself, not over its files or a link into a preview.
+    selectedThread &&
+      !props.inspectorPresentation &&
+      props.renderInspector === undefined &&
+      previewTarget === undefined
+      ? scopedThreadKey(selectedThread.environmentId, selectedThread.id)
+      : null,
+    selectedThread,
+    handleOpenThreadPage,
+  );
 
   const threadGitControlProps = {
     environmentId: environmentIdRaw ?? "",
@@ -1285,7 +1297,7 @@ function ThreadRouteContent(
   const awaitingBootstrapTurn =
     worktreeSetup !== null
       ? worktreeSetup.phase === "running" && !worktreeSetupAgentStarted(worktreeSetup)
-      : (selectedThreadDetail?.runs.some((run) => run.status === "preparing") ?? false);
+      : composer.selectedThreadActivityRun?.status === "preparing";
   const cancelWorktreeSetup = useAtomCommand(vcsEnvironment.cancelWorktreeSetup);
   const handleCancelWorktreeSetup = () => {
     if (!selectedThread) return;
@@ -1400,6 +1412,7 @@ function ThreadRouteContent(
       ? THREAD_CONTENT_READY
       : projectThreadContentPresentation({
           hasDetail: selectedThreadDetail !== null,
+          cacheRead: selectedThreadDetailState.cacheRead === true,
           detailError: Option.getOrNull(selectedThreadDetailState.error),
           detailDeleted: selectedThreadDetailState.status === "deleted",
           warmRefresh: detailWarmRefresh,

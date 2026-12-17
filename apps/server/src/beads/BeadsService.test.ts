@@ -749,6 +749,7 @@ it.effect("reads a thread's beads in one request, with no counts or project read
         assignee: null,
         sourceMessageId,
         ownerCloses: false,
+        waitingOwner: false,
       },
     ]);
     // Not brief: brief rows drop the description, which can hold the source message.

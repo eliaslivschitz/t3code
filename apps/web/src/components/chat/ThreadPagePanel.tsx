@@ -11,7 +11,7 @@ import {
   RefreshCwIcon,
   TerminalIcon,
 } from "lucide-react";
-import { Activity, use, useEffect, useState } from "react";
+import { Activity, use, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { useThreadShell } from "../../state/entities";
@@ -29,9 +29,12 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { ThreadOpensOnPageToggle } from "./ThreadOpensOnPageToggle";
 import { ThreadPageToolbar } from "./threadPageToolbar";
 import { ThreadOverview } from "./ThreadOverview";
 import { useThreadPage, useThreadPageSeenStore } from "./useThreadPage";
+import { ThreadPageVoice, type ThreadPageVoiceHandle } from "./ThreadPageVoice";
+import { useThreadPageInteractions } from "./useThreadPageInteractions";
 
 export interface ThreadPageTerminalActions {
   readonly projectScripts: ReadonlyArray<ProjectScript>;
@@ -84,25 +87,44 @@ export function ThreadPagePanel(props: {
   const threadScripts =
     pageScripts !== null && pageScripts.src === pageSrc ? pageScripts.scripts : [];
 
+  const voice = useRef<ThreadPageVoiceHandle>(null);
+  const [listening, setListening] = useState(false);
+  const interactions = useThreadPageInteractions(threadRef, {
+    visible: pageSrc !== null && !showOverview,
+    speech: {
+      take: (heldMs) => voice.current?.take(heldMs) ?? Promise.resolve(undefined),
+      restore: (said) => voice.current?.restore(said),
+    },
+  });
+
   const reload = () => setReloads((count) => count + 1);
   const terminalMenu =
     props.terminal === undefined ? null : (
       <ThreadPageTerminalMenu terminal={props.terminal} threadScripts={threadScripts} />
     );
+  const opensOnPageToggle = <ThreadOpensOnPageToggle threadRef={threadRef} />;
   if (page._tag === "Loading") return null;
   if (page._tag === "Missing")
     return (
       <ThreadOverview
         key={scopedThreadKey(threadRef)}
         threadRef={threadRef}
-        terminalMenu={terminalMenu}
+        terminalMenu={
+          <>
+            {opensOnPageToggle}
+            {terminalMenu}
+          </>
+        }
         reload={reload}
       />
     );
   if (page._tag !== "Ready") {
     return (
       <div className="relative size-full">
-        {terminalMenu ? <div className="absolute top-2 right-2">{terminalMenu}</div> : null}
+        <div className="absolute top-2 right-2 flex gap-1">
+          {opensOnPageToggle}
+          {terminalMenu}
+        </div>
         <Empty className="h-full">
           <EmptyHeader>
             <EmptyMedia variant="icon">
@@ -129,6 +151,7 @@ export function ThreadPagePanel(props: {
       {toolbar &&
         createPortal(
           <>
+            {opensOnPageToggle}
             <SharedTooltipTrigger
               label={destination}
               side="bottom"
@@ -143,6 +166,9 @@ export function ThreadPagePanel(props: {
             >
               {showOverview ? <LayoutTemplateIcon /> : <LayoutGridIcon />}
             </SharedTooltipTrigger>
+            {interactions.canOperate && !showOverview ? (
+              <ThreadPageVoice ref={voice} threadRef={threadRef} onListeningChange={setListening} />
+            ) : null}
             {terminalMenu}
             <Button
               variant="ghost"
@@ -169,6 +195,11 @@ export function ThreadPagePanel(props: {
           title={shell?.title ?? gt`Thread page`}
           threadRef={threadRef}
           className="block size-full"
+          threadPage={{
+            state: interactions.state,
+            listening,
+            onRequest: interactions.onRequest,
+          }}
         />
       </div>
     </div>

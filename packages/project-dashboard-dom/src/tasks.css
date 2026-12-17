@@ -142,6 +142,22 @@
 .pd-task-chip[data-state="shared"] {
   --pd-state: var(--chart-1, #5973ab);
 }
+.pd-task-chip[data-state="waiting-owner"] {
+  --pd-state: var(--chart-4, #a37537);
+  margin-inline-start: auto;
+  color: var(--chart-4, #a37537);
+}
+.pd-task-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  border-bottom: 1px solid var(--pd-border);
+}
+.pd-task-head > .pd-task-row {
+  flex: 1;
+  min-width: 0;
+  border-bottom: 0;
+}
 .pd-task-reason,
 .pd-task-others {
   overflow-wrap: anywhere;

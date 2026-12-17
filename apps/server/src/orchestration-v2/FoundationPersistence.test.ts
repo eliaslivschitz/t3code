@@ -1001,7 +1001,7 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
             `.pipe(Effect.orDie),
       );
       const pull = yield* Stream.toPull(
-        sink.stream({ threadId: thread.id, eventType: "run.updated" }),
+        sink.stream({ threadId: thread.id, eventTypes: ["run.updated", "thread.settled"] }),
       );
       assert.deepEqual(
         (yield* pull).map((stored) => stored.sequence),
@@ -1019,6 +1019,13 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
       const live = yield* sink.write({
         events: [
           runEvent("event:filtered-worker:live:1", { ...run, status: "interrupted" }),
+          {
+            id: EventId.make("event:filtered-worker:live:settled"),
+            type: "thread.settled",
+            threadId: thread.id,
+            occurredAt: now,
+            payload: { ...thread, settledOverride: "settled", settledAt: now },
+          },
           runEvent("event:filtered-worker:live:2", { ...run, status: "failed" }),
         ],
       });

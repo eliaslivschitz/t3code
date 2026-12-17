@@ -671,6 +671,18 @@ export interface OrchestratorV2Shape {
     readonly eventType?: OrchestrationV2DomainEvent["type"];
   }) => Stream.Stream<OrchestrationV2StoredEvent, OrchestratorV2Error>;
   readonly streamDomainEvents: Stream.Stream<OrchestrationV2DomainEvent, OrchestratorV2Error>;
+  /** The newest stored agent event's sequence, across every thread. */
+  readonly latestEventSequence: Effect.Effect<number, OrchestratorV2Error>;
+  /**
+   * Unbounded, for server workers that must not miss an event: stored events of these types after
+   * `afterSequence`, then live ones. Other types are never decoded or queued.
+   */
+  readonly streamStoredEventsOfTypes: (input: {
+    readonly afterSequence: number;
+    /** Ends here instead of following live events. */
+    readonly throughSequence?: number;
+    readonly eventTypes: ReadonlyArray<OrchestrationV2DomainEvent["type"]>;
+  }) => Stream.Stream<OrchestrationV2StoredEvent, OrchestratorV2Error>;
   /** Unbounded like `streamDomainEvents`, replaying from `afterSequence` first. */
   readonly streamDomainEventsFrom: (
     afterSequence: number,
@@ -765,6 +777,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.snooze":
     case "thread.unsnooze":
     case "thread.auto-settle.set":
+    case "thread.opens-on-page.set":
     case "thread.pin":
     case "thread.unpin":
     case "thread.pin.reorder":
@@ -4866,6 +4879,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.snooze"
           | "thread.unsnooze"
           | "thread.auto-settle.set"
+          | "thread.opens-on-page.set"
           | "thread.pin"
           | "thread.unpin"
           | "thread.pin.reorder"
@@ -5714,6 +5728,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         case "thread.tool-overrides.set":
           return { ...thread, toolOverrides: command.toolOverrides };
+        case "thread.opens-on-page.set":
+          return { ...thread, opensOnPage: command.enabled };
         case "thread.group.set":
           return groupSnoozedUntil === null
             ? { ...thread, group: command.group }
@@ -6257,6 +6273,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return "thread.unsnoozed" as const;
         case "thread.auto-settle.set":
           return "thread.auto-settle-set" as const;
+        case "thread.opens-on-page.set":
+          return "thread.opens-on-page-set" as const;
         case "thread.pin":
           return "thread.pinned" as const;
         case "thread.unpin":
@@ -18116,6 +18134,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.snooze":
       case "thread.unsnooze":
       case "thread.auto-settle.set":
+      case "thread.opens-on-page.set":
       case "thread.pin":
       case "thread.unpin":
       case "thread.pin.reorder":
@@ -19873,6 +19892,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     ),
     streamDomainEventsFrom,
+    latestEventSequence: eventSink
+      .latestSequence()
+      .pipe(Effect.mapError((cause) => new OrchestratorDomainEventStreamError({ cause }))),
+    streamStoredEventsOfTypes: (input) =>
+      eventSink
+        .stream(input)
+        .pipe(Stream.mapError((cause) => new OrchestratorDomainEventStreamError({ cause }))),
   });
 });
 

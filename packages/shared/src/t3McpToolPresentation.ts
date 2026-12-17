@@ -94,6 +94,7 @@ export type T3McpToolSummaryAction =
   | "html-render"
   | "thread-page-update"
   | "thread-page-read"
+  | "thread-page-ack"
   | "send-to-user";
 
 export interface T3McpToolDefinition {
@@ -496,6 +497,10 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     "thread-page-update",
   ),
   thread_page_read: tool(["Read", "Reading", "Read", "the thread page"], "thread-page-read"),
+  thread_page_ack: tool(
+    ["Answer", "Answering", "Answered", "thread page reactions"],
+    "thread-page-ack",
+  ),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
 };
 

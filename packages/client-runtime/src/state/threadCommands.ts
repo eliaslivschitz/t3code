@@ -62,6 +62,7 @@ import {
   reorderPinnedThread,
   reorderActiveThread,
   setThreadAutoSettle,
+  setThreadOpensOnPage,
   settleThread,
   snoozeThread,
   startThreadTurn,
@@ -354,6 +355,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     setAutoSettle: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:set-auto-settle",
       execute: withShellReceipt(setThreadAutoSettle),
+      scheduler,
+      concurrency,
+    }),
+    setOpensOnPage: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:set-opens-on-page",
+      execute: withShellReceipt(setThreadOpensOnPage),
       scheduler,
       concurrency,
     }),
@@ -717,6 +724,10 @@ export function createThreadEnvironmentAtoms<R, E>(
     setAutoSettle: optimistic.wrap(commands.setAutoSettle, (thread, input, now) => ({
       ...thread,
       autoSettleDisabledAt: input.enabled ? null : (thread.autoSettleDisabledAt ?? now),
+    })),
+    setOpensOnPage: optimistic.wrap(commands.setOpensOnPage, (thread, input) => ({
+      ...thread,
+      opensOnPage: input.enabled,
     })),
     pin: optimistic.wrap(commands.pin, (thread, input, now) => ({
       ...thread,

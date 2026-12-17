@@ -129,6 +129,10 @@ const RPC_AGGREGATES = {
   [WS_METHODS.whatsappHistoryHead]: "server",
   [WS_METHODS.whatsappHistory]: "server",
   [WS_METHODS.whatsappSend]: "server",
+  [WS_METHODS.whatsappGatewayStatus]: "server",
+  [WS_METHODS.whatsappGatewayPairingQr]: "server",
+  [WS_METHODS.whatsappGatewayPairingCode]: "server",
+  [WS_METHODS.whatsappGatewayStart]: "server",
   [WS_METHODS.serverGetUsageSummary]: "server",
   [WS_METHODS.serverGetProjectDashboard]: "server",
   [WS_METHODS.serverRefreshUsageRates]: "server",
@@ -334,6 +338,9 @@ const RPC_AGGREGATES = {
   [WS_METHODS.stallWatchdogHistory]: "server",
   [WS_METHODS.runStallWatchdogNow]: "server",
   [WS_METHODS.clearStallWatchdogHistory]: "server",
+  [WS_METHODS.threadPageState]: "thread-page",
+  [WS_METHODS.threadPageInteract]: "thread-page",
+  [WS_METHODS.threadPageFlush]: "thread-page",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";

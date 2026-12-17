@@ -2664,6 +2664,25 @@ describe("EnvironmentThreads", () => {
           ),
         ).toBe(false);
 
+        const immediate = yield* makeHarness({
+          cached: BASE_PROJECTION,
+          completionMarker: true,
+          shellHint: { knownSequence: CACHED_SNAPSHOT_SEQUENCE + 2, showCachedImmediately: true },
+        });
+        yield* awaitSubscriptionCount(immediate, 1);
+        const beforeReplay = yield* SubscriptionRef.get(immediate.threadState);
+        expect(Option.getOrThrow(beforeReplay.data).thread.title).toBe("Cached thread");
+        expect(beforeReplay.warmRefresh).toBeUndefined();
+        yield* Queue.offerAll(immediate.inputs, [
+          titleUpdated("Fresh from replay", CACHED_SNAPSHOT_SEQUENCE + 2),
+          synchronized(),
+        ]);
+        const afterReplay = yield* awaitThreadState(
+          immediate.observed,
+          (value) => value.status === "live",
+        );
+        expect(Option.getOrThrow(afterReplay.data).thread.title).toBe("Fresh from replay");
+
         // 2. Slow cache read (5s) + progressing replay: ceiling is 15s measured from subscription start (10s after cache read).
         const slowCacheFiber = yield* makeHarness({
           completionMarker: true,

@@ -288,6 +288,22 @@ describe("rightPanelStore", () => {
     expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA)).toBe("diff");
   });
 
+  it("remembers a page-first maximize across reload until the reader changes it", async () => {
+    const store = useRightPanelStore.getState();
+    store.open(refA, "thread-page");
+    store.setMaximized(refA, true, true);
+    await reloadRightPanelStore();
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA),
+    ).toMatchObject({ maximized: true, pageFirst: true });
+
+    store.setMaximized(refA, false);
+    store.setMaximized(refA, true);
+    const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(panel.maximized).toBe(true);
+    expect(panel.pageFirst).toBeUndefined();
+  });
+
   it("does not treat resource reconciliation as a manual choice", () => {
     const store = useRightPanelStore.getState();
     store.openFile(refA, "src/app.ts");
