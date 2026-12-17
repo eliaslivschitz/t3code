@@ -133,6 +133,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.whatsappGatewayPairingQr]: "server",
   [WS_METHODS.whatsappGatewayPairingCode]: "server",
   [WS_METHODS.whatsappGatewayStart]: "server",
+  [WS_METHODS.whatsappGatewayDashboard]: "server",
   [WS_METHODS.serverGetUsageSummary]: "server",
   [WS_METHODS.serverGetProjectDashboard]: "server",
   [WS_METHODS.serverRefreshUsageRates]: "server",
