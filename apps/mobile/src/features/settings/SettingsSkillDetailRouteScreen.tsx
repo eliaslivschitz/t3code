@@ -97,9 +97,11 @@ export function SettingsSkillDetailRouteScreen({
         >
           <View className="p-4">
             {query.error ? (
-              <View className="items-start gap-3">
+              <View className="gap-3">
                 <ErrorBanner message={query.error} />
-                <Button tone="secondary" label={gt`Try again`} onPress={query.refresh} />
+                <View className="self-start">
+                  <Button tone="secondary" label={gt`Try again`} onPress={query.refresh} />
+                </View>
               </View>
             ) : data === null ? (
               <Text className="text-foreground-muted">
