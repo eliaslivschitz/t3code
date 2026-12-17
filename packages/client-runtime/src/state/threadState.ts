@@ -16,6 +16,8 @@ export interface EnvironmentThreadState {
   readonly history: ThreadHistoryMeta;
   /** The last server sequence `data` reflects, so readers can tell a write has landed without searching paged-out history. */
   readonly sequence: number;
+  /** The local lookup finished, even when no messages were saved. */
+  readonly cacheRead?: boolean;
   /** True while a known-stale cached projection is withheld awaiting live catch-up. */
   readonly warmRefresh?: boolean;
   /** False only during bounded retries of a cold 404 that may still be an in-flight thread creation. */

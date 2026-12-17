@@ -50,7 +50,10 @@ import {
   submitCodexFeedback,
   type CodexFeedbackSubmission,
 } from "@t3tools/client-runtime/state/threads";
-import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
+import {
+  resolveThreadWorkingStartedAt,
+  terminalRunStatus,
+} from "@t3tools/client-runtime/state/models";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import type { UpgradedLegacyContext } from "@t3tools/shared/composerContextLegacy";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
@@ -320,7 +323,7 @@ export function useThreadComposerState(input: {
       : environmentThreadDetails.sequenceAtom(selectedThreadDetailRef),
   );
   const selectedThreadStatus = useAtomValue(
-    selectedThreadDetailRef === null || !hasAcknowledgedMessages
+    selectedThreadDetailRef === null
       ? EMPTY_THREAD_STATUS_ATOM
       : environmentThreadDetails.statusAtom(selectedThreadDetailRef),
   );
@@ -431,12 +434,25 @@ export function useThreadComposerState(input: {
     thread: selectedThreadShell,
     projection: selectedThreadProjection?.projection,
   });
-  const selectedThreadRuntime = selectedThreadProjection
+  const detailRuntime = selectedThreadProjection
     ? deriveThreadRuntime(selectedThreadProjection.projection)
-    : (selectedThreadShell?.runtime ?? null);
-  const selectedThreadActivityRun = selectedThreadProjection
-    ? deriveThreadActivityRun(selectedThreadProjection.projection, serverConfig?.providers)
-    : (selectedThreadShell?.latestRun ?? null);
+    : null;
+  const shellRun = selectedThreadShell?.latestRun;
+  // The list can receive completion while a closed chat still has the running snapshot.
+  const shellFinishedRun =
+    selectedThreadStatus !== "live" &&
+    selectedThreadShell !== null &&
+    shellRun != null &&
+    shellRun.runId === detailRuntime?.activeRunId &&
+    terminalRunStatus(shellRun.status) &&
+    selectedThreadShell.updatedAt >= detailRuntime.updatedAt;
+  const useShellActivity = !selectedThreadProjection || shellFinishedRun;
+  const selectedThreadRuntime = useShellActivity
+    ? (selectedThreadShell?.runtime ?? null)
+    : detailRuntime;
+  const selectedThreadActivityRun = useShellActivity
+    ? (shellRun ?? null)
+    : deriveThreadActivityRun(selectedThreadProjection.projection, serverConfig?.providers);
   const selectedThreadAnnouncedRun = announcedRun(
     selectedThreadActivityRun,
     selectedThreadProjection?.projection.runs ?? [],
