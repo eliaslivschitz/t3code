@@ -1,3 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
+import { overviewRevision } from "@t3tools/client-runtime/thread-overview";
+import { environmentThreadShells } from "../../state/threads";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ProjectScript, ScopedThreadRef } from "@t3tools/contracts";
 import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
@@ -55,6 +58,19 @@ export function ThreadPagePanel(props: {
   const markSeen = useThreadPageSeenStore((state) => state.markSeen);
   const threadKey = scopedThreadKey(threadRef);
   const [overview, setOverview] = useState<{ key: string; open: boolean } | null>(null);
+  const completed = overviewRevision(
+    useAtomValue(environmentThreadShells.sideChatsAtom(threadRef)),
+  );
+  const previous = useRef({ threadKey, completed });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a completed overview side chat can replace the server attachment without a parent run
+  useEffect(() => {
+    const before = previous.current;
+    previous.current = { threadKey, completed };
+    if (before.threadKey === threadKey && before.completed !== completed) {
+      setReloads((count) => count + 1);
+      setOverview(null);
+    }
+  }, [completed, threadKey]);
   const showOverview = overview?.key === threadKey && overview.open;
   const seenRevision = !showOverview && page._tag === "Ready" ? page.revision : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records the revision on screen in the persisted seen store that drives the header's updated dot
