@@ -43,7 +43,7 @@ const unconfirmedForks = makeUnconfirmedSideChatForks(() => ({
 export type SideChatMessage = Pick<
   StartThreadTurnInput["message"],
   "text" | "attachments" | "context"
-> & { readonly titleSeed: string };
+> & { readonly titleSeed: string; readonly overviewSideChat?: true };
 
 /**
  * Forks `source` at its latest stable point into a side chat, sends `message` there, and opens
@@ -77,17 +77,20 @@ export function useStartSideChat() {
       appAtomRegistry.get(
         environmentThreadShells.threadShellAtom(scopeThreadRef(source.environmentId, threadId)),
       );
-    const reused = reuseUnconfirmed ? unconfirmedForks.readReusable(source, readShell) : null;
+    const overview = message?.overviewSideChat;
+    const reused =
+      !overview && reuseUnconfirmed ? unconfirmedForks.readReusable(source, readShell) : null;
     const { targetThreadId, commandId } = reused ?? {
       targetThreadId: ThreadId.make(uuidv4()),
       commandId: CommandId.make(uuidv4()),
     };
     // Stored before sending so an app restart while the fork is in flight still resends it.
-    unconfirmedForks.write(source, { targetThreadId, commandId });
+    if (!overview) unconfirmedForks.write(source, { targetThreadId, commandId });
     const fork = await forkSideChat({
       environmentId: source.environmentId,
       input: {
         commandId,
+        ...(overview ? { overviewSideChat: true } : {}),
         sourceThreadId: source.threadId,
         targetThreadId,
         title: m(msg("Side chat")),
@@ -97,7 +100,7 @@ export function useStartSideChat() {
     const outcomeUnknown =
       fork._tag === "Failure" &&
       (isAtomCommandOutcomeUnknown(fork) || isAtomCommandInterrupted(fork));
-    if (!outcomeUnknown) unconfirmedForks.write(source, null);
+    if (!overview && !outcomeUnknown) unconfirmedForks.write(source, null);
     if (fork._tag === "Failure") {
       alertFailure(fork, gt`Could not start a side chat.`);
       return false;
@@ -120,7 +123,11 @@ export function useStartSideChat() {
       return false;
     }
     const sideChat = readShell(targetThreadId);
-    if (sideChat === null) {
+    if (
+      sideChat === null ||
+      (overview &&
+        (!sideChat.lineage.overviewSideChat || sideChat.lineage.parentThreadId !== source.threadId))
+    ) {
       Dialog.alert(gt`Side chat not started`, gt`The side chat is no longer available.`);
       discard();
       return false;
@@ -144,7 +151,7 @@ export function useStartSideChat() {
         return false;
       }
     }
-    const { titleSeed, ...content } = message;
+    const { titleSeed, overviewSideChat: _overview, ...content } = message;
     const turn = await startTurn({
       environmentId: source.environmentId,
       input: {
@@ -165,7 +172,8 @@ export function useStartSideChat() {
       discard();
       return false;
     }
-    openLinkedThread({ environmentId: source.environmentId, threadId: targetThreadId });
+    if (!overview)
+      openLinkedThread({ environmentId: source.environmentId, threadId: targetThreadId });
     return true;
   };
   return (

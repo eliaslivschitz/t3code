@@ -15,12 +15,7 @@ import * as HtmlRender from "../../../htmlRender/HtmlRender.ts";
 import * as ThreadPageInteractions from "../../../htmlRender/ThreadPageInteractions.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import {
-  assertTargetWithinLimits,
-  loadCaller,
-  readCaller,
-  unavailable,
-} from "../../threadAccess.ts";
+import { assertTargetWithinLimits, loadCaller, unavailable } from "../../threadAccess.ts";
 import {
   HtmlPreviewToolkit,
   HtmlRenderToolkit,
@@ -81,12 +76,26 @@ const threadPageTarget = Effect.fn("HtmlToolkit.threadPageTarget")(function* (
   toolName: string,
 ) {
   const scope = yield* McpInvocationContext.McpInvocationContext;
-  if (threadId === undefined || threadId === scope.thread?.threadId) {
-    const { thread } = yield* McpInvocationContext.requireThreadScope(scope, toolName);
-    return thread.threadId;
+  const own = threadId === undefined || threadId === scope.thread?.threadId;
+  if (own) yield* McpInvocationContext.requireThreadScope(scope, toolName);
+  const context = yield* loadCaller();
+  const lineage = context.caller?.lineage;
+  const overview = lineage?.sideChat && lineage.overviewSideChat;
+  if (!overview && own && scope.thread) return scope.thread.threadId;
+  const destination = overview ? lineage.parentThreadId : threadId;
+  if (
+    !destination ||
+    !scope.capabilities.has("orchestration") ||
+    (overview && !own && threadId !== destination)
+  ) {
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: "The requested thread page is outside this caller's scope.",
+    });
   }
-  const context = yield* readCaller();
-  const target = yield* context.threads.getThreadShell(threadId).pipe(Effect.mapError(unavailable));
+  const target = yield* context.threads
+    .getThreadShell(destination)
+    .pipe(Effect.mapError(unavailable));
   if (target === null || target.deletedAt !== null) {
     return yield* new OrchestratorMcpFailure({
       code: "thread_not_found",

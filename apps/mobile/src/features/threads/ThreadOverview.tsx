@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   overviewCopy,
-  overviewDraft,
+  overviewMessage,
   toggleOverviewAction,
   overviewHistory,
   overviewPage,
@@ -15,10 +15,10 @@ import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
-import { scopedThreadKey } from "../../lib/scopedEntities";
+import { useThreadShell } from "../../state/entities";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { getComposerDraftSnapshot, setComposerDraftText } from "../../state/use-composer-drafts";
+import { useStartSideChat } from "./useStartSideChat";
 import { BeadsTaskRow } from "../beads/ThreadBeadsPane";
 import { useThreadBeads, useThreadBeadsLabels } from "../beads/useThreadBeads";
 import { useQuietThreadStructure } from "../../state/use-thread-detail";
@@ -35,6 +35,7 @@ const icons = {
 const actions = [
   "square.grid.2x2",
   "list.number",
+  "wand.and.stars",
   "checklist",
   "magnifyingglass",
   "doc.text",
@@ -73,6 +74,29 @@ export function ThreadOverview({
   const m = useMessages();
   const locale = useFormattingLocale();
   const copy = overviewCopy(m);
+  const shell = useThreadShell(threadRef);
+  const [sending, setSending] = useState(false);
+  const [sent, setSent] = useState(false);
+  const startSideChat = useStartSideChat();
+  const send = async () => {
+    const message = overviewMessage(threadRef.threadId, selected, copy.actions);
+    if (!shell || !message || sending) return;
+    setSending(true);
+
+    try {
+      const ok = await startSideChat(threadRef, message, {
+        runtimeMode: shell.runtimeMode,
+        modelSelection: shell.modelSelection,
+      });
+      if (ok) {
+        setSelected([]);
+        setSent(true);
+      }
+    } finally {
+      setSending(false);
+    }
+  };
+
   const [sectionId, setSectionId] = useState("");
   const [search, setSearch] = useState("");
   const [limit, setLimit] = useState(20);
@@ -175,20 +199,22 @@ export function ThreadOverview({
                 tintColorClassName="accent-icon"
                 type="monochrome"
               />
-              <Text className="flex-1 font-t3-bold text-base text-foreground">{copy.draft}</Text>
+              <Text className="flex-1 font-t3-bold text-base text-foreground">{copy.heading}</Text>
             </View>
             <View className="flex-row flex-wrap gap-2">
               {copy.actions.map((action, i) => {
                 const active = selected.includes(action.id);
-                if (i >= 6 && !showAll && !active) return null;
+                if (i >= 8 && !showAll && !active) return null;
                 return (
                   <Pressable
                     key={action.id}
                     accessibilityRole="checkbox"
                     accessibilityState={{ checked: active }}
-                    onPress={() =>
-                      setSelected((current) => toggleOverviewAction(current, action.id))
-                    }
+                    disabled={sending}
+                    onPress={() => {
+                      setSent(false);
+                      setSelected((current) => toggleOverviewAction(current, action.id));
+                    }}
                     className={
                       active
                         ? "min-h-12 min-w-[45%] flex-1 flex-row items-center gap-2 rounded-xl border border-primary bg-sheet p-2"
@@ -219,20 +245,14 @@ export function ThreadOverview({
               </Pressable>
               <Pressable
                 accessibilityRole="button"
-                disabled={!selected.length}
-                accessibilityState={{ disabled: !selected.length }}
+                disabled={sending || !shell || !selected.length}
+                accessibilityState={{ disabled: sending || !shell || !selected.length }}
                 className={
                   selected.length
                     ? "min-h-11 justify-center rounded-xl bg-primary px-4"
                     : "min-h-11 justify-center rounded-xl bg-sheet px-4"
                 }
-                onPress={() => {
-                  const key = scopedThreadKey(threadRef.environmentId, threadRef.threadId);
-                  const current = getComposerDraftSnapshot(key).text;
-                  const prompt = overviewDraft(current, selected, copy.actions);
-                  if (prompt !== current) setComposerDraftText(key, prompt);
-                  onBack();
-                }}
+                onPress={() => void send()}
               >
                 <Text
                   className={
@@ -241,7 +261,8 @@ export function ThreadOverview({
                       : "text-sm text-foreground-muted"
                   }
                 >
-                  {copy.add}
+                  {sent ? "✓ " : ""}
+                  {copy.send}
                   {selected.length ? " · " + selected.length : ""}
                 </Text>
               </Pressable>
