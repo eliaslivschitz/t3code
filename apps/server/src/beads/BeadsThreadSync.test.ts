@@ -37,6 +37,9 @@ interface Bead {
   readonly comments: Array<string>;
   /** The turn judge closes it right after the sync reads it. */
   judgedAfterRead?: boolean;
+  /** bd refuses to close it, as with an open blocker. */
+  refusesClose?: boolean;
+  closeReason?: string;
 }
 
 const bead = (
@@ -64,6 +67,7 @@ const fakeBeads = (beads: ReadonlyArray<Bead>) => {
               status: entry.status,
               labels: [...entry.labels],
               metadata: { t3_thread: entry.thread },
+              ...(entry.closeReason === undefined ? {} : { close_reason: entry.closeReason }),
             };
             if (entry.judgedAfterRead === true) entry.status = "closed";
             return item;
@@ -74,6 +78,7 @@ const fakeBeads = (beads: ReadonlyArray<Bead>) => {
       const target = byId.get(decodeURIComponent(id))!;
       const body = request.body as {
         readonly text?: string;
+        readonly reason?: string;
         readonly patch?: { add_labels?: Array<string>; remove_labels?: Array<string> };
       };
       writes.push(`${target.id}${action || " patch"}`);
@@ -82,8 +87,12 @@ const fakeBeads = (beads: ReadonlyArray<Bead>) => {
           if (target.labels.includes("owner-closes")) {
             return Effect.fail(new BeadsError({ message: "only the owner closes it" }));
           }
+          if (target.refusesClose === true) {
+            return Effect.fail(new BeadsError({ message: "it has an open blocker" }));
+          }
           if (target.status === "closed") return Effect.succeed({ already_closed: true });
           target.status = "closed";
+          target.closeReason = body.reason ?? "";
           break;
         case ":reopen":
           target.status = "open";
@@ -149,7 +158,9 @@ const harness = (beads: ReadonlyArray<Bead>) => {
       | "thread.unsettled"
       | "thread.pinned"
       | "thread.archived"
-      | "thread.unarchived",
+      | "thread.unarchived"
+      | "thread.deleted"
+      | "thread.guest-share-updated",
     commandId: CommandId | null,
     payload = appThread(threadId),
   ) => {
@@ -278,7 +289,7 @@ it.effect("only the owner taking the thread back reopens, and only what the sync
     expect(h.bd.byId.get("b-open")?.comments).toHaveLength(1);
     expect(h.bd.byId.get("b-owner")?.labels).toContain("waiting-owner");
 
-    h.push("thread.unsettled", OWNER);
+    h.push("thread.unsettled", OWNER, appThread(threadId, NOW));
     yield* h.run;
     expect(h.bd.byId.get("b-open")?.status).toBe("open");
     expect(h.bd.byId.get("b-done")?.status).toBe("closed");
@@ -312,9 +323,46 @@ it.effect("a bead the turn judge closed first is not the sync's to reopen", () =
   return Effect.gen(function* () {
     h.push("thread.settled", OWNER);
     yield* h.run;
-    h.push("thread.unsettled", OWNER);
+    h.push("thread.unsettled", OWNER, appThread(threadId, NOW));
     yield* h.run;
     expect(h.bd.byId.get("b-judged")?.status).toBe("closed");
+  }).pipe(Effect.provide(h.layer));
+});
+
+it.effect("reopens only what the sync itself still holds closed", () => {
+  const h = harness([bead("b-redone"), bead("b-guest"), bead("b-gone")]);
+  return Effect.gen(function* () {
+    h.push("thread.settled", OWNER);
+    yield* h.run;
+
+    // A message to an already-woken thread repeats the event without a new unsettledAt.
+    h.push("thread.unsettled", OWNER);
+    yield* h.run;
+    expect(h.bd.byId.get("b-redone")?.status).toBe("closed");
+
+    // A guest's message wakes it inside the guest-share event: noted, not reopened.
+    h.push(
+      "thread.guest-share-updated",
+      CommandId.make("server:guest-share:1"),
+      appThread(threadId, NOW),
+    );
+    yield* h.run;
+    expect(h.bd.byId.get("b-guest")?.status).toBe("closed");
+    expect(h.bd.byId.get("b-guest")?.comments).toHaveLength(1);
+
+    // An agent reopened and finished it: that close is not the sync's to undo.
+    h.bd.byId.get("b-redone")!.closeReason = "Done by the agent";
+    h.push("thread.unsettled", OWNER, appThread(threadId, NOW));
+    yield* h.run;
+    expect(h.bd.byId.get("b-redone")?.status).toBe("closed");
+    expect(h.bd.byId.get("b-guest")?.status).toBe("open");
+
+    // Deleting the thread forgets what the sync closed for it.
+    h.push("thread.settled", OWNER);
+    h.push("thread.deleted", OWNER);
+    h.push("thread.unsettled", OWNER, appThread(threadId, NOW));
+    yield* h.run;
+    expect(h.bd.byId.get("b-gone")?.status).toBe("closed");
   }).pipe(Effect.provide(h.layer));
 });
 
