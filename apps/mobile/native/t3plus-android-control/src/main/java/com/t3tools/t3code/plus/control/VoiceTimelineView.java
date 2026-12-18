@@ -12,9 +12,13 @@ import android.system.Os;
 import android.util.Base64;
 import android.view.*;
 import android.webkit.*;
+import com.facebook.react.bridge.Arguments;
 import com.facebook.react.bridge.LifecycleEventListener;
+import com.facebook.react.bridge.WritableMap;
 import com.facebook.react.modules.core.PermissionAwareActivity;
 import com.facebook.react.uimanager.ThemedReactContext;
+import com.facebook.react.uimanager.UIManagerHelper;
+import com.facebook.react.uimanager.events.Event;
 import java.io.*;
 import java.nio.*;
 import java.nio.file.*;
@@ -33,6 +37,7 @@ public final class VoiceTimelineView extends WebView implements LifecycleEventLi
     WebSettings settings = getSettings();
     settings.setJavaScriptEnabled(true);
     settings.setDomStorageEnabled(true);
+    settings.setMediaPlaybackRequiresUserGesture(false);
     settings.setAllowFileAccess(false);
     settings.setAllowContentAccess(false);
     settings.setBlockNetworkLoads(true);
@@ -48,10 +53,7 @@ public final class VoiceTimelineView extends WebView implements LifecycleEventLi
     addJavascriptInterface(engine, "FoldVoice");
     context.addLifecycleEventListener(this);
     try {
-      String html =
-          asset("index.html")
-              .replace("/*STYLE*/", asset("timeline.css"))
-              .replace("/*ENGINE*/", asset("voice.js"));
+      String html = asset("index.html").replace("/*ENGINE*/", asset("voice.js"));
       // Same private origin as the T3+ local lab, so an existing enrollment stays on the device.
       loadDataWithBaseURL(
           "https://pages.t3plus.invalid/voice-lab-f8/", html, "text/html", "UTF-8", null);
@@ -236,7 +238,47 @@ public final class VoiceTimelineView extends WebView implements LifecycleEventLi
     return s.substring(0, Math.min(320, s.length()));
   }
 
+  private static final class TimelineEvent extends Event<TimelineEvent> {
+    private final String payload;
+
+    TimelineEvent(int surfaceId, int viewId, String payload) {
+      super(surfaceId, viewId);
+      this.payload = payload;
+    }
+
+    @Override
+    public String getEventName() {
+      return "topVoiceTimeline";
+    }
+
+    @Override
+    public boolean canCoalesce() {
+      return false;
+    }
+
+    @Override
+    protected WritableMap getEventData() {
+      WritableMap data = Arguments.createMap();
+      data.putString("payload", payload);
+      return data;
+    }
+  }
+
   public final class Engine {
+    @JavascriptInterface
+    public void publishTimeline(String payload) {
+      if (disposed || payload.length() > 65536) return;
+      post(
+          () -> {
+            if (disposed || !isAttachedToWindow()) return;
+            var dispatcher = UIManagerHelper.getEventDispatcherForReactTag(context, getId());
+            if (dispatcher != null)
+              dispatcher.dispatchEvent(
+                  new TimelineEvent(
+                      UIManagerHelper.getSurfaceId(VoiceTimelineView.this), getId(), payload));
+          });
+    }
+
     @JavascriptInterface
     public String saveTimeline(String data) {
       if (!foreground || disposed || data.length() > 65536) return "";

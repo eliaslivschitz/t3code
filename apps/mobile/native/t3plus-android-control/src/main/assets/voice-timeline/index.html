@@ -23,7 +23,6 @@
       margin: auto;
       padding: 20px clamp(16px, 5vw, 36px) 44px;
     }
-    header,
     .row,
     .twins,
     .legend {
@@ -32,27 +31,12 @@
       justify-content: space-between;
       gap: 10px;
     }
-    header {
-      color: var(--sub);
-      font-size: 13px;
-    }
-    header svg {
-      width: 30px;
-      height: 26px;
-      vertical-align: middle;
-      margin-left: 6px;
-    }
     #chip {
       border: 1px solid #364949;
       border-radius: 30px;
       padding: 4px 11px;
       font: 600 12px monospace;
       color: var(--a);
-    }
-    h1 {
-      font-size: 30px;
-      letter-spacing: -1px;
-      margin: 16px 0 2px;
     }
     p {
       color: var(--sub);
@@ -74,12 +58,6 @@
       direction: ltr;
       font: 600 15px monospace;
       color: var(--a);
-    }
-    canvas {
-      width: 100%;
-      display: block;
-      height: 76px;
-      margin: 10px 0;
     }
     button,
     select {
@@ -251,136 +229,116 @@
     }
     #case {
       appearance: auto;
-    } /*STYLE*/
-    #heading {
-      font-size: 26px;
     }
-    section {
-      padding: 14px;
+    main {
+      padding: 8px 12px 24px;
+    }
+    #recorder {
+      border: 0;
+      background: none;
+      padding: 0;
+      margin: 0;
+    }
+    #recorder .row {
+      gap: 6px;
+    }
+    #go,
+    #case {
+      flex: 1;
+      min-width: 0;
+      width: auto;
+      min-height: 42px;
+      margin: 0;
+      font-size: 14px;
+      padding: 8px;
+    }
+    #step {
+      font-size: 14px;
+    }
+    #status {
+      margin: 4px 0;
+      font-size: 13px;
+    }
+    #privacy {
+      font-size: 12px;
+      color: #ced8e2;
+      margin: 4px 0;
     }
     #saveGraph {
       width: 100%;
-      margin-bottom: 4px;
     }
-    #scopePanel {
-      margin-inline: -6px;
-    }
-    #case {
-      margin-top: 9px;
+    #hint {
+      margin: 6px 0;
+      font-size: 13px;
     }
   </style>
   <main>
-    <header>
-      <span
-        ><svg viewBox="0 0 30 26" stroke="#8ef0cf" stroke-width="3" stroke-linecap="round">
-          <path d="M3 11v4 M9 6v14 M15 2v22 M21 8v10 M27 11v4" /></svg
-        >מעבדת קול</span
-      ><span id="chip" dir="ltr">Fold 8</span>
-    </header>
-    <h1 id="heading">ציר הדיבור שלי</h1>
-    <p id="hint">נתחיל ב־20 שניות של דיבור רגיל במקום שקט. אפשר לקרוא בקול או לספר על היום שלך.</p>
-    <section>
+    <section id="recorder">
       <div class="row">
-        <h2 id="step">יצירת טביעת קול</h2>
+        <h2 id="step">מנוע קול מקומי</h2>
         <span class="time" id="timer">00:20</span>
+        <span id="chip" dir="ltr">T3+</span>
       </div>
-      <select id="case" aria-label="סוג הבדיקה" hidden>
-        <option>רק אני</option>
-        <option>דובר אחר</option>
-        <option>שנינו יחד</option>
-        <option>רעש רקע</option>
-        <option>דיבור לסירוגין</option>
-      </select>
-      <div id="scopePanel" dir="rtl">
-        <div class="scopeRow">
-          <strong id="state">ממתין לשמע</strong><span id="scope">ציר הזמן</span
-          ><span id="elapsed" dir="ltr">0.0s</span>
-        </div>
-        <div class="level"><div id="volume"></div></div>
-        <canvas id="wave" role="img" dir="ltr"></canvas>
-        <div id="key">
-          <span style="color: #78ebc2">● הקול שלי</span
-          ><span style="color: #ffad77">● דיבור אחר</span
-          ><span style="color: #92b9ff">● בזיהוי</span><span style="color: #c2b1f7">● לא הוכרע</span
-          ><span style="color: #9badb8">● רקע</span>
-        </div>
-        <div id="review" hidden>
-          <input
-            id="cursor"
-            type="range"
-            min="0"
-            max="0"
-            value="0"
-            dir="ltr"
-            aria-label="בחירת זמן בהקלטה"
-          />
-          <div id="selection" hidden>
-            <div class="scopeRow">
-              <strong id="which"></strong><span id="where" dir="ltr"></span>
-            </div>
-            <div class="scopeRow">
-              <label>התחלה <input id="fromFrame" type="range" dir="ltr" min="0" max="1" /></label
-              ><label>סיום <input id="toFrame" type="range" dir="ltr" min="1" max="1" /></label>
-            </div>
-            <button id="clip" hidden>האזנה לקטע הנבחר</button>
-            <div id="tags">
-              <strong>מי דיבר כאן?</strong>
-              <div class="scopeRow">
-                <button data-tag="1">אני</button><button data-tag="2">דובר אחר</button
-                ><button data-tag="3">שנינו יחד</button><button data-tag="0">ביטול</button>
-              </div>
-              <small>הקו העליון מציג את הסימון שלך. הקו התחתון מציג את זיהוי המנוע.</small>
-            </div>
-          </div>
-          <div id="notes" role="status"></div>
-          <div id="totals"></div>
-          <div id="segments"></div>
-          <button id="saveGraph">שמירת ציר לדף השרשור ללא שמע</button>
-        </div>
+      <p id="privacy">הבדיקה תשתף עם הדף עוצמה וציוני זיהוי בלבד. השמע נשאר ב־T3+.</p>
+      <div class="row">
+        <select id="case" aria-label="סוג הבדיקה" hidden>
+          <option>רק אני</option>
+          <option>דובר אחר</option>
+          <option selected>שנינו יחד</option>
+          <option>רעש רקע</option>
+          <option>דיבור לסירוגין</option>
+        </select>
+        <button id="go" disabled>מכין את המודלים…</button>
       </div>
-      <button id="go" disabled>מכין את המודלים…</button>
       <p aria-live="polite" id="status">בדיקה מקומית ללא הקלטה</p>
-      <div class="row" id="controls">
-        <button id="probe" class="link" disabled>בדיקת מיקרופון · 2 שניות</button
-        ><button id="reset" class="link" hidden>מחיקת טביעה ודגימות</button>
-      </div>
+      <button id="saveGraph" hidden>שמירת ציר ותיוגים בלי שמע</button>
       <div class="twins" id="listen" hidden>
         <button id="raw">▶ מקור</button><button id="filtered">▶ אחרי סינון</button>
       </div>
       <button class="link" id="clearAudio" hidden>ניקוי הקלטה בלבד</button>
     </section>
-    <section id="learnCard">
-      <div class="row">
-        <label><input type="checkbox" id="learning" checked disabled /> למידה אוטומטית</label
-        ><span id="count"></span>
-      </div>
-      <p>במצב ״רק אני״, דיבור ברור של 4 שניות ומעלה יכול לעדכן את הטביעה לאחר בדיקת התאמה כפולה.</p>
-      <button class="link" id="undo" hidden>חזרה לטביעה המקורית</button>
-    </section>
-    <section id="results">
-      <div class="row">
-        <h2>זיהוי הדובר</h2>
-        <span id="verdict">ממתין לדגימה</span>
-      </div>
-      <div class="nums">
-        <div><b id="score">—</b>ציון אחרון</div>
-        <div><b id="sent">—</b>דיבור שעבר</div>
-        <div><b id="latency">—</b>זיהוי ראשון במ״ש</div>
-      </div>
-      <div class="row">
-        <label for="threshold">סף התאמה</label><span class="time" id="value">0.30</span>
-      </div>
-      <input id="threshold" type="range" min="0" max=".8" step=".01" value=".30" />
-      <div class="legend"><span>מקל</span><span>מחמיר</span></div>
-      <p id="note">
-        כתום מסמן דיבור מתחת לסף. ייתכן שזה הקול שלך. בשיחה חופפת ייתכן ששני הקולות יעברו יחד.
-      </p>
-      <div id="history"></div>
-    </section>
     <details>
-      <summary>פרטי הרצה ובדיקת התאמה</summary>
-      <div id="diag"></div>
-      <button class="link" id="restart">טעינה מחדש</button>
+      <summary>למידה, סף התאמה והגדרות קול</summary>
+      <p id="hint"></p>
+      <div id="controls" class="row">
+        <button id="probe" class="link" disabled>בדיקת מיקרופון · 2 שניות</button>
+        <button id="reset" class="link" hidden>מחיקת טביעה ודגימות</button>
+      </div>
+      <section id="learnCard">
+        <div class="row">
+          <label><input type="checkbox" id="learning" checked disabled /> למידה אוטומטית</label
+          ><span id="count"></span>
+        </div>
+        <p>
+          במצב ״רק אני״, דיבור ברור של 4 שניות ומעלה יכול לעדכן את הטביעה לאחר בדיקת התאמה כפולה.
+        </p>
+        <button class="link" id="undo" hidden>חזרה לטביעה המקורית</button>
+      </section>
+      <section id="results">
+        <div class="row">
+          <h2>זיהוי הדובר</h2>
+          <span id="verdict">ממתין לדגימה</span>
+        </div>
+        <div class="nums">
+          <div><b id="score">—</b>ציון אחרון</div>
+          <div><b id="sent">—</b>דיבור שעבר</div>
+          <div><b id="latency">—</b>זיהוי ראשון במ״ש</div>
+        </div>
+        <div class="row">
+          <label for="threshold">סף התאמה</label><span class="time" id="value">0.30</span>
+        </div>
+        <input id="threshold" type="range" min="0" max=".8" step=".01" value=".30" />
+        <div class="legend"><span>מקל</span><span>מחמיר</span></div>
+        <p id="note">
+          כתום מסמן דיבור מתחת לסף. ייתכן שזה הקול שלך. בשיחה חופפת ייתכן ששני הקולות יעברו יחד.
+        </p>
+        <div id="history"></div>
+      </section>
+      <details>
+        <summary>פרטי הרצה ובדיקת התאמה</summary>
+        <div id="diag"></div>
+        <button class="link" id="restart">טעינה מחדש</button>
+      </details>
     </details>
     <footer>
       טביעת הקול נשמרת במכשיר עד למחיקה. קטעי הבדיקה נשארים בזיכרון עד לסגירה. האודיו לא נשלח ל־Hex.

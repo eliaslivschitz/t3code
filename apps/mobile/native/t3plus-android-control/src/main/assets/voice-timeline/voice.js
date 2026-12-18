@@ -144,11 +144,13 @@ async function boot() {
     $("chip").textContent = engine;
     await initializeProfile();
     ready = true;
+    emit("ready");
     if (!profile) statusText("מוכן ליצירת טביעת קול");
     $("restart").hidden = true;
     idle();
   } catch (e) {
     diag(String(e).slice(0, 400));
+    emit("unavailable");
     $("chip").textContent = "!";
     $("restart").hidden = false;
     $("go").disabled = true;
@@ -157,234 +159,42 @@ async function boot() {
   }
 }
 
-let markStart = 0,
-  markEnd = 0;
 const labels = ["שקט / רקע", "הקול שלי", "דיבור אחר", "בזיהוי", "לא הוכרע"];
 const colors = ["#70848f", "#78ebc2", "#ffad77", "#92b9ff", "#c2b1f7"];
-const seconds = (n) => (n / 10).toFixed(1);
 let ledger = [],
-  picked = -1,
-  playing = -1,
   review = false;
-const chart = document.getElementById("wave"),
-  get = (id) => document.getElementById(id);
-function spanAt(index) {
-  const k = ledger[index]?.kind;
-  let a = index,
-    b = index + 1;
-  while (a > 0 && ledger[a - 1].kind === k) a--;
-  while (b < ledger.length && ledger[b].kind === k) b++;
-  return [a, b];
+function emit(type, data = {}) {
+  native.publishTimeline(JSON.stringify({ version: 1, type, engine, ...data }));
 }
-function viewRange() {
-  const n = ledger.length;
-  return review ? [0, Math.max(n, 1)] : [Math.max(0, n - 80), Math.max(80, n)];
+// Only level bins and classification results cross into the thread document.
+function rows(offset, end) {
+  return ledger
+    .slice(offset, end)
+    .map(({ kind, score, peaks, tag }) => [
+      kind,
+      score == null ? null : Number(score.toFixed(4)),
+      ...peaks.map((value) => Number(value.toFixed(4))),
+      tag || 0,
+    ]);
 }
-function graph() {
-  const [a, b] = viewRange(),
-    size = chart.getBoundingClientRect();
-  if (size.width < 10) return;
-  const d = Math.min(3, window.devicePixelRatio || 1),
-    w = size.width,
-    h = size.height;
-  if (chart.width !== Math.round(w * d) || chart.height !== Math.round(h * d)) {
-    chart.width = Math.round(w * d);
-    chart.height = Math.round(h * d);
-  }
-  const g = chart.getContext("2d");
-  g.setTransform(d, 0, 0, d, 0, 0);
-  g.clearRect(0, 0, w, h);
-  const x = (i) => (w * (i - a)) / (b - a),
-    inc = w / (b - a),
-    cy = (h - 26) / 2;
-  const tick = Math.max(1, Math.ceil((b - a) / 60)) * 10;
-  g.font = "11px monospace";
-  g.direction = "ltr";
-  for (let i = Math.ceil(a / tick) * tick; i < b; i += tick) {
-    g.fillStyle = "#2a3842";
-    g.fillRect(x(i), 0, 1, h - 22);
-    if (x(i) > w - 26) continue;
-    g.fillStyle = "#9eb3be";
-    g.fillText(String(i / 10) + "s", x(i) + 3, h - 5);
-  }
-  g.fillStyle = "#425260";
-  g.fillRect(0, cy, w, 1);
-  for (let i = a; i < Math.min(b, ledger.length); i++) {
-    const { kind, peaks } = ledger[i],
-      groups = inc >= 8 ? 4 : inc >= 3.1 ? 2 : 1;
-    g.fillStyle = colors[kind];
-    g.globalAlpha = kind === 0 ? 0.035 : 0.11;
-    g.fillRect(x(i), 0, inc + 0.25, h - 22);
-    g.globalAlpha = 1;
-    for (let j = 0; j < groups; j++) {
-      const peak = Math.max(...peaks.slice((j * 4) / groups, ((j + 1) * 4) / groups));
-      const y = Math.max(1, Math.min(1, Math.pow(peak, 0.55)) * (cy - 9));
-      g.fillRect(x(i) + (j * inc) / groups, cy - y, Math.max(0.85, (inc / groups) * 0.73), 2 * y);
-    }
-    g.fillRect(x(i), h - 28, inc + 0.1, 4);
-    if (ledger[i].tag) {
-      g.fillStyle = tagColors[ledger[i].tag];
-      g.fillRect(x(i), 2, inc + 0.1, 5);
-    }
-  }
-  if (picked >= 0 && picked < ledger.length) {
-    const l = markStart,
-      r = markEnd;
-    g.strokeStyle = colors[ledger[picked].kind];
-    g.lineWidth = 1.5;
-    g.strokeRect(x(l) + 0.75, 1, Math.max(1, x(r) - x(l) - 1.5), h - 24);
-  }
-  const cursor = playing >= 0 ? playing : review ? picked : ledger.length;
-  if (cursor >= 0 && ledger.length) {
-    g.fillStyle = "#fff";
-    g.fillRect(Math.max(0, Math.min(w - 2, x(cursor) - 1)), 0, 1.6, h - 21);
-  }
-  const latest = ledger[picked >= 0 ? picked : ledger.length - 1];
-  const current =
-    latest?.kind === 3 && !review
-      ? (ledger.slice(-6).findLast((v) => v.kind === 1 || v.kind === 2) ?? latest)
-      : latest;
-  const badge = get("state");
-  badge.textContent = current ? labels[current.kind] : "ממתין לשמע";
-  badge.style.color = current ? colors[current.kind] : "#b6c5cb";
-  const n = ledger.length;
-  get("elapsed").textContent = seconds(n) + "s";
-  get("volume").style.width =
-    (n ? Math.min(100, 100 * Math.pow(Math.max(...ledger[n - 1].peaks), 0.55)) : 0) + "%";
-  get("volume").style.backgroundColor = n ? colors[ledger[n - 1].kind] : colors[0];
-  get("scope").textContent = review ? "כל ההקלטה" : n ? "8 שניות אחרונות" : "ציר הזמן";
-  chart.setAttribute("aria-label", badge.textContent + " · " + seconds(n) + " שניות");
-}
-function showSelection(i) {
-  if (!review || i < 0 || i >= ledger.length) return;
-  picked = i;
-  [markStart, markEnd] = spanAt(i);
-  if (ledger[i].tag) {
-    markStart = i;
-    markEnd = i + 1;
-    while (markStart > 0 && ledger[markStart - 1].tag === ledger[i].tag) markStart--;
-    while (markEnd < ledger.length && ledger[markEnd].tag === ledger[i].tag) markEnd++;
-  }
-  describeMark();
-}
-const tagColors = ["", "#78ebc2", "#ffad77", "#d2afff"];
-const tagNames = ["", "אני", "דובר אחר", "שנינו יחד"];
-function describeMark() {
-  const a = markStart,
-    b = markEnd,
-    i = picked,
-    p = ledger[i];
-  get("fromFrame").max = ledger.length - 1;
-  get("toFrame").max = ledger.length;
-  get("fromFrame").value = a;
-  get("toFrame").value = b;
-  const tag = ledger[a].tag;
-  for (const btn of get("tags").querySelectorAll("button"))
-    btn.setAttribute(
-      "aria-pressed",
-      String(
-        !!tag &&
-          Number(btn.dataset.tag) === tag &&
-          ledger.slice(a, b).every((row) => row.tag === tag),
-      ),
-    );
-  const info = get("selection");
-  info.hidden = false;
-  get("where").textContent = seconds(a) + " – " + seconds(b) + " s";
-  get("which").textContent =
-    labels[p.kind] + (Number.isFinite(p.score) ? " · ציון " + p.score.toFixed(2) : "");
-  get("which").style.color = colors[p.kind];
-  get("cursor").value = i;
-  graph();
-}
-function summary() {
-  const tagged = ledger.filter((row) => row.tag);
-  const amount = (k) => tagged.filter((row) => row.tag === k).length;
-  const total = tagNames
-    .map((name, i) => (i && amount(i) ? name + " " + seconds(amount(i)) + " ש׳" : ""))
-    .filter(Boolean);
-  const speaker = (k) =>
-    tagged.filter((row) => row.tag === k && Number.isFinite(row.score)).map((row) => row.score);
-  const me = speaker(1),
-    other = speaker(2);
-  if (me.length >= 10 && other.length >= 10) {
-    const a = Math.min(...me),
-      b = Math.max(...other),
-      cut = Math.floor((a + b) * 50) / 100;
-    total.push(
-      a > b && cut >= 0 && cut <= 0.8 && cut >= b && cut < a
-        ? "סף מוצע לניסוי הזה " + cut.toFixed(2)
-        : "הציונים חופפים או מחוץ לטווח. נסה דוגמאות נקיות נוספות.",
-    );
-  }
-  get("notes").textContent = total.join(" · ");
-}
-get("tags").onclick = (e) => {
-  const tag = e.target.dataset.tag;
-  if (!tag || picked < 0) return;
-  for (let i = markStart; i < markEnd; i++) ledger[i].tag = Number(tag);
-  summary();
-  describeMark();
-};
-get("fromFrame").oninput = (e) => {
-  markStart = Math.min(+e.target.value, markEnd - 1);
-  picked = markStart;
-  describeMark();
-};
-get("toFrame").oninput = (e) => {
-  markEnd = Math.max(+e.target.value, markStart + 1);
-  picked = markEnd - 1;
-  describeMark();
-};
 function timelineReset() {
-  get("notes").textContent = "";
   ledger = [];
-  picked = playing = -1;
   review = false;
-  get("selection").hidden = get("review").hidden = true;
-  get("segments").replaceChildren();
-  get("totals").textContent = "";
-  graph();
+  $("saveGraph").hidden = true;
+  emit("clear");
 }
-function timelineReview() {
-  summary();
-  review = true;
-  get("review").hidden = !ledger.length;
-  get("cursor").max = Math.max(0, ledger.length - 1);
-  get("cursor").value = 0;
-  const count = (k) => ledger.filter((row) => row.kind === k).length;
-  get("totals").textContent = [1, 2, 4, 0]
-    .filter(count)
-    .map((k) => labels[k] + " " + seconds(count(k)) + " ש׳")
-    .join("  ·  ");
-  const list = get("segments");
-  list.replaceChildren();
-  for (let a = 0; a < ledger.length;) {
-    const start = a,
-      [, b] = spanAt(a),
-      kind = ledger[a].kind;
-    if (kind !== 0) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.style.color = colors[kind];
-      button.textContent = labels[kind] + " · ⁦" + seconds(a) + "–" + seconds(b) + "s⁩";
-      button.onclick = () => showSelection(start);
-      list.append(button);
-    }
-    a = b;
+window.onTimelineAction = (command) => {
+  if (!review || run || busy || !raw) return;
+  const [, type, start, stop, tag] = command.split(":");
+  const a = Number(start),
+    b = Number(stop);
+  if (!(Number.isInteger(a) && Number.isInteger(b) && a >= 0 && a < b && b <= ledger.length))
+    return;
+  if (type === "clip") void play("clip", raw.slice(a * 1600, b * 1600), a);
+  if (type === "tag" && /^[0-3]$/.test(tag)) {
+    for (let i = a; i < b; i++) ledger[i].tag = Number(tag);
   }
-  graph();
-}
-chart.onclick = (e) => {
-  if (review)
-    showSelection(
-      Math.min(ledger.length - 1, Math.floor((e.offsetX * ledger.length) / chart.clientWidth)),
-    );
 };
-get("cursor").oninput = (e) => showSelection(Number(e.target.value));
-new ResizeObserver(graph).observe(chart);
-graph();
-
 let anchor = null,
   learned = null,
   updates = 0,
@@ -588,13 +398,10 @@ function idle() {
   $("hint").textContent = profile
     ? "הצבע מתעדכן בכל חצי שנייה של דיבור. אחרי עצירה, גע בקטע כדי לשמוע אותו."
     : "נתחיל ב־20 שניות של דיבור רגיל במקום שקט. אפשר לקרוא בקול או לספר על היום שלך.";
-  graph();
 }
 function silencePlayer() {
   clearInterval(playbackClock);
-  playing = -1;
-  graph();
-  $("clip").textContent = "האזנה לקטע הנבחר";
+  if (review) emit("position", { index: -1 });
   if (player) {
     player.onended = null;
     player.stop();
@@ -622,26 +429,13 @@ async function play(id, data, offset = 0) {
   const started = ctx.currentTime;
   s.start();
   playbackClock = setInterval(() => {
-    playing = offset + 10 * (ctx.currentTime - started);
-    graph();
-  }, 70);
-  $(id).textContent = "■ עצירה";
+    if (review) emit("position", { index: offset + Math.floor(10 * (ctx.currentTime - started)) });
+  }, 100);
+  if (id !== "clip") $(id).textContent = "■ עצירה";
 }
-$("clip").hidden = false;
-$("clip").onclick = () => {
-  if (!raw || picked < 0) return;
-  const a = markStart,
-    b = markEnd;
-  void play("clip", raw.slice(a * 1600, b * 1600), a);
-};
 $("saveGraph").onclick = () => {
   if (!review || run || busy) return;
-  const entries = ledger.map(({ kind, score, peaks, tag }) => [
-    kind,
-    score ?? null,
-    ...peaks.map((value) => Number(value.toFixed(4))),
-    tag || 0,
-  ]);
+  const entries = rows(0, ledger.length);
   const name = native.saveTimeline(JSON.stringify({ version: 1, entries }));
   statusText(name ? "נשמר בהורדות · " + name : "שמירת הציר נכשלה", !name);
 };
@@ -735,7 +529,6 @@ async function processFrame(r, a, index) {
   const row = ledger[index];
   if (r.mode === "probe") {
     row.kind = 4;
-    graph();
     return;
   }
   const all = concat([r.left, a]);
@@ -763,7 +556,11 @@ async function processFrame(r, a, index) {
     if (r.pending.length >= 5 || (!voiced && r.pending.length && index - r.pending.at(-1) >= 2))
       await classify(r);
   }
-  graph();
+  if (r.mode === "test") {
+    // Re-send pending frames when a decision arrives. Each frame is 100 ms.
+    const offset = Math.max(0, index - 10);
+    emit("frames", { offset, entries: rows(offset, index + 1) });
+  }
 }
 function projectedAudio(r) {
   const result = new Float32Array(r.frames.length * 1600);
@@ -812,7 +609,9 @@ async function finish() {
     } else if (r.mode === "test") {
       await classify(r);
       clean = projectedAudio(r);
-      timelineReview();
+      review = true;
+      $("saveGraph").hidden = false;
+      emit("complete", { entries: rows(0, ledger.length), latency: r.lat, threshold });
       const label = scenario.value,
         el = document.createElement("div");
       el.textContent =
@@ -855,6 +654,7 @@ async function finish() {
         "התקבל אות מהמיקרופון · " + (raw.length / 16000).toFixed(1) + " שניות. לחץ על מקור להאזנה.",
       );
   } catch (e) {
+    if (r.mode === "test") emit("clear");
     statusText(String(e.message || e).slice(0, 130), true);
   } finally {
     $("clearAudio").hidden = $("listen").hidden = !raw;
@@ -876,7 +676,7 @@ function acceptAudio(r, a) {
     return Math.sqrt(value / 400);
   });
   ledger.push({ kind: 3, peaks, stamp });
-  graph();
+
   $("timer").textContent =
     "00:" + String(Math.ceil((r.limit - r.frames.length) / 10)).padStart(2, "0");
   r.queue = r.queue
@@ -926,6 +726,7 @@ async function start(mode) {
     openNative(r);
     if (document.hidden) throw Error("יש להישאר במסך הבדיקה");
     run = r;
+    if (mode === "test") emit("start", { threshold });
     busy = false;
     go.className = "record";
     go.textContent = "■ עצירת ההקלטה";

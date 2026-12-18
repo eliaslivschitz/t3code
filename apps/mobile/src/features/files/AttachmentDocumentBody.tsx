@@ -10,8 +10,10 @@ import {
   UIManager,
   View,
   requireNativeComponent,
+  type NativeSyntheticEvent,
   type ViewProps,
 } from "react-native";
+import type { WebView } from "react-native-webview";
 
 import { EmptyState } from "../../components/ui/EmptyState";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -176,7 +178,12 @@ export function AttachmentDocumentBody(props: {
 
 const NativeTimeline =
   Platform.OS === "android" && UIManager.hasViewManagerConfig("T3VoiceTimeline")
-    ? requireNativeComponent<ViewProps>("T3VoiceTimeline")
+    ? requireNativeComponent<
+        ViewProps & {
+          timelineAction: string;
+          onVoiceTimeline: (event: NativeSyntheticEvent<{ payload: string }>) => void;
+        }
+      >("T3VoiceTimeline")
     : null;
 
 function TimelineThreadPage(props: {
@@ -186,37 +193,63 @@ function TimelineThreadPage(props: {
   readonly onLoadError: () => void;
 }) {
   const gt = useGT();
-  const focused = useIsFocused();
-  const headerInset = useContentTopInset();
+  const ref = useRef<WebView<object>>(null);
+  const actionId = useRef(0);
+  const [action, setAction] = useState("");
   const [open, setOpen] = useState(false);
+  const publish = useCallback((payload: string) => {
+    ref.current?.injectJavaScript(
+      `window.dispatchEvent(new CustomEvent("t3-voice-timeline",{detail:JSON.parse(${JSON.stringify(payload)})}));true;`,
+    );
+  }, []);
+  const close = useCallback(() => {
+    setOpen(false);
+    setAction("");
+  }, []);
   useFocusEffect(
     useCallback(() => {
       if (!open) return;
       const event = BackHandler.addEventListener("hardwareBackPress", () => {
-        setOpen(false);
+        close();
         return true;
       });
-      return () => event.remove();
-    }, [open]),
+      return () => {
+        event.remove();
+        publish('{"version":1,"type":"closed"}');
+        close();
+      };
+    }, [open, close, publish]),
   );
 
   return (
     <View className="flex-1">
-      <HtmlRenderWebView {...props} nested={false} onOpenTimeline={() => setOpen(true)} />
-      {open && focused && NativeTimeline ? (
-        <View
-          className="absolute inset-0 bg-sheet"
-          style={{ paddingTop: headerInset }}
-          accessibilityViewIsModal
-        >
+      <HtmlRenderWebView
+        {...props}
+        nested={false}
+        timeline={{
+          ref,
+          close,
+          open: () => setOpen(true),
+          action: (value) => {
+            if (open) setAction(`${++actionId.current}:${value}`);
+          },
+        }}
+      />
+      {open && NativeTimeline ? (
+        <View className="flex-row bg-sheet" style={{ height: 196, maxHeight: "46%" }}>
+          <NativeTimeline
+            style={{ flex: 1 }}
+            timelineAction={action}
+            onVoiceTimeline={(event) => publish(event.nativeEvent.payload)}
+          />
           <Pressable
             accessibilityRole="button"
-            className="self-end px-4 py-3"
-            onPress={() => setOpen(false)}
+            accessibilityLabel={gt`Close`}
+            className="self-start px-3 py-3"
+            onPress={close}
           >
-            <Text className="text-foreground">{gt`Close`}</Text>
+            <Text className="text-foreground text-xl">×</Text>
           </Pressable>
-          <NativeTimeline style={{ flex: 1 }} />
         </View>
       ) : null}
     </View>
