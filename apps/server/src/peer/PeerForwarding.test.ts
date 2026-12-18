@@ -64,7 +64,6 @@ const laptop = descriptorOf("environment-laptop", "Laptop");
 const box = descriptorOf("environment-box", "Box");
 const boxProject = ProjectId.make("project:box");
 const boxThread = ThreadId.make("thread:box-auto");
-const usersThread = ThreadId.make("thread:box-users-own");
 const boxRun = RunId.make("run:box-auto");
 
 /** What B's thread service was asked to do. */
@@ -139,7 +138,7 @@ const layerOrchestrationCore = (name: string) => {
 
 /**
  * B's threads on real ThreadManagement + SQLite: one `auto` thread in `boxProject` that the
- * laptop's link started, and the box user's own. Every send, wait, read, and stop is recorded.
+ * laptop's link started, optionally joined by the box user's own. Every send, wait, read, and stop is recorded.
  */
 const wrapBoxThreads = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
   Layer.effect(
@@ -372,65 +371,68 @@ const wrapBoxProjects = (seen: Ref.Ref<Seen>) =>
     ),
   );
 
-const seedBoxState = Layer.effectDiscard(
-  Effect.gen(function* () {
-    const projectStore = yield* ProjectStore.ProjectStoreV2;
-    yield* projectStore.apply({
-      sequence: 1,
-      eventId: EventId.make("seed:project:box"),
-      aggregateKind: "project",
-      aggregateId: boxProject,
-      occurredAt: "2026-10-18T00:00:00.000Z",
-      commandId: null,
-      causationEventId: null,
-      correlationId: null,
-      metadata: {},
-      type: "project.created",
-      payload: {
-        projectId: boxProject,
-        title: "t3code",
-        workspaceRoot: "/box/t3code",
-        defaultModelSelection: null,
-        scripts: [],
-        createdAt: "2026-10-18T00:00:00.000Z",
-        updatedAt: "2026-10-18T00:00:00.000Z",
-      },
-    });
-    const eventSink = yield* EventSink.EventSinkV2;
-    const boxShell = {
-      ...liveThreadShell(boxThread, { runtimeMode: "auto" }),
-      projectId: boxProject,
-    };
-    const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
-      {
-        id: EventId.make("seed:thread:box"),
-        type: "thread.created",
-        threadId: boxThread,
-        occurredAt: DateTime.makeUnsafe(0),
-        payload: idleThreadProjection(boxShell).thread,
-      },
-      {
-        id: EventId.make("seed:thread:box-users-own"),
-        type: "thread.created",
-        threadId: usersThread,
-        occurredAt: DateTime.makeUnsafe(0),
-        payload: idleThreadProjection({
-          ...liveThreadShell(usersThread, { runtimeMode: "auto" }),
+const seedBoxState = (ownerThread?: ThreadId) =>
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const projectStore = yield* ProjectStore.ProjectStoreV2;
+      yield* projectStore.apply({
+        sequence: 1,
+        eventId: EventId.make("seed:project:box"),
+        aggregateKind: "project",
+        aggregateId: boxProject,
+        occurredAt: "2026-10-18T00:00:00.000Z",
+        commandId: null,
+        causationEventId: null,
+        correlationId: null,
+        metadata: {},
+        type: "project.created",
+        payload: {
           projectId: boxProject,
-        }).thread,
-      },
-      {
-        id: EventId.make("seed:run:box"),
-        type: "run.created",
-        threadId: boxThread,
-        runId: boxRun,
-        occurredAt: DateTime.makeUnsafe(0),
-        payload: makeRun(boxThread, "running"),
-      },
-    ];
-    yield* eventSink.write({ events });
-  }),
-).pipe(Layer.provide(ProjectStore.layer));
+          title: "t3code",
+          workspaceRoot: "/box/t3code",
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: "2026-10-18T00:00:00.000Z",
+          updatedAt: "2026-10-18T00:00:00.000Z",
+        },
+      });
+      const eventSink = yield* EventSink.EventSinkV2;
+      const boxShell = {
+        ...liveThreadShell(boxThread, { runtimeMode: "auto" }),
+        projectId: boxProject,
+      };
+      const events: OrchestrationV2DomainEvent[] = [
+        {
+          id: EventId.make("seed:thread:box"),
+          type: "thread.created",
+          threadId: boxThread,
+          occurredAt: DateTime.makeUnsafe(0),
+          payload: idleThreadProjection(boxShell).thread,
+        },
+        {
+          id: EventId.make("seed:run:box"),
+          type: "run.created",
+          threadId: boxThread,
+          runId: boxRun,
+          occurredAt: DateTime.makeUnsafe(0),
+          payload: makeRun(boxThread, "running"),
+        },
+      ];
+      if (ownerThread !== undefined) {
+        events.push({
+          id: EventId.make("seed:thread:box-users-own"),
+          type: "thread.created",
+          threadId: ownerThread,
+          occurredAt: DateTime.makeUnsafe(0),
+          payload: idleThreadProjection({
+            ...liveThreadShell(ownerThread, { runtimeMode: "auto" }),
+            projectId: boxProject,
+          }).thread,
+        });
+      }
+      yield* eventSink.write({ events });
+    }),
+  ).pipe(Layer.provide(ProjectStore.layer));
 
 const layerNamedProjectsRoot = Layer.effect(
   ManagedProjectFolders.ManagedProjectFolders,
@@ -463,7 +465,7 @@ const boxTopics = (seen: Ref.Ref<Seen>) => {
  * OAuth. `linkSession` is filled in once A links, so B's fixture thread reads
  * as one that link started.
  */
-const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
+const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>, ownerThread?: ThreadId) =>
   Effect.gen(function* () {
     const layerConfig = ServerConfig.layerTest(process.cwd(), {
       prefix: "t3-peer-forwarding-box-",
@@ -485,7 +487,7 @@ const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
       Layer.provide(FetchHttpClient.layer),
     );
     const layerBoxSupport = McpToolkitSupport.layerMcpToolkitSupport.pipe(
-      Layer.provideMerge(seedBoxState),
+      Layer.provideMerge(seedBoxState(ownerThread)),
       Layer.provide(layerBoxPeerLinks),
       Layer.provide(layerBoxEnv),
       Layer.provide(FetchHttpClient.layer),
@@ -666,7 +668,8 @@ it.effect("relays a client reply with the link's fence and a retry key private t
     Effect.gen(function* () {
       const seen = yield* Ref.make<Seen>(nothingSeen);
       const linkSession = yield* Ref.make("");
-      const b = yield* serveBox(seen, linkSession);
+      const usersThread = ThreadId.make("thread:box-users-own");
+      const b = yield* serveBox(seen, linkSession, usersThread);
       const here = yield* PeerThreadRelay.layer.pipe(
         Layer.provideMerge(layerLinkingEnvironment(laptop)),
         Layer.provide(FetchHttpClient.layer),
