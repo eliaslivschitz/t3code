@@ -60,6 +60,8 @@ import {
   PeerLinkSubscribeThreadInput,
   PeerLinkThreadItemInput,
   PeerLinkThreadReadError,
+  PeerLinkThreadSendInput,
+  PeerLinkThreadSendError,
 } from "./peerLink.ts";
 import {
   ChatGptReconnectProfileInput,
@@ -770,6 +772,7 @@ export const WS_METHODS = {
   peerLinksSubscribeThread: "peerLinks.subscribeThread",
   peerLinksThreadHistoryPage: "peerLinks.threadHistoryPage",
   peerLinksThreadItem: "peerLinks.threadItem",
+  peerLinksThreadSend: "peerLinks.threadSend",
   peerLinksPairClient: "peerLinks.pairClient",
   peerLinksPairLink: "peerLinks.pairLink",
   serverGetSettings: "server.getSettings",
@@ -1317,6 +1320,12 @@ const WsPeerLinksThreadItemRpc = Rpc.make(WS_METHODS.peerLinksThreadItem, {
   payload: PeerLinkThreadItemInput,
   success: OrchestrationV2RpcSchemas.getTurnItem.output,
   error: Schema.Union([PeerLinkThreadReadError, EnvironmentAuthorizationError]),
+});
+
+const WsPeerLinksThreadSendRpc = Rpc.make(WS_METHODS.peerLinksThreadSend, {
+  payload: PeerLinkThreadSendInput,
+  success: Schema.Void,
+  error: Schema.Union([PeerLinkThreadSendError, EnvironmentAuthorizationError]),
 });
 
 const WsPeerLinksPairClientRpc = Rpc.make(WS_METHODS.peerLinksPairClient, {
@@ -3342,6 +3351,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsPeerLinksSubscribeThreadRpc,
   WsPeerLinksThreadHistoryPageRpc,
   WsPeerLinksThreadItemRpc,
+  WsPeerLinksThreadSendRpc,
   WsPeerLinksPairClientRpc,
   WsPeerLinksPairLinkRpc,
   WsServerDiscoverSourceControlRpc,

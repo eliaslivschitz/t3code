@@ -10045,7 +10045,11 @@
   "96049c45cbd5f0e5": "Frühere Runden konnten nicht geladen werden. Versuche es erneut.",
   "0014ce0aaf1bd68a": "Schreibgeschützt",
   "10ca916def8211d4": "Code eingeben",
-  "a446e3bda256c2b3": "Verbinden, um zu interagieren",
+  "aaafd37723719c64": "Die verknüpfte Umgebung hat diese Nachricht abgelehnt.",
+  "6a76289478167f32": "Zustellung unbestätigt. Zum Wiederholen erneut senden.",
+  "078c8d7e8ad768ca": "Direkt verbinden",
+  "e9f53146af220eef": "Verbinden, um zu interagieren",
+  "c40cfafd34538c75": "Antworten…",
   "969a58ef2619f301": [
     "Wird von ",
     {
@@ -17554,6 +17558,10 @@
   "6601877529f4e924": "Zweizeilige Ordnerzeilen",
   "53d1365efb943e75": "Teile einen Thread mit einem Gast, der ihn live im Browser verfolgt und Nachrichten sendet, die du genehmigst. Melde dich bei T3 Connect an, um Gastlinks zu nutzen.",
   "8d64869059ad6f90": "Gastlinks",
+  "b88b311fbef74019": "Beaufsichtigt",
+  "4d0210586d9bbbb0": "Zuerst geantwortet",
+  "b87220db19734f3d": "Lokale Schleife",
+  "22509fcdb6e97eed": "Verknüpfte Umgebungen aktualisieren",
   "1c1929d5704758d3": "Verknüpfte Umgebungen",
   "612cd1682e2c6ea7": "Führe mehrstufige Workflows aus Dateien im Ordner workflows des T3-Home dieses Servers aus. Öffne sie über die Befehlspalette. Solange es aus ist, läuft nichts aus diesem Ordner; Läufe warten, bis es wieder an ist.",
   "b43641ed4dc3539a": "Workflows",

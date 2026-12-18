@@ -12,20 +12,23 @@ import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { cloudAccountAtom, relayEnvironmentDiscovery } from "../../state/cloud.ts";
 import { environmentPresentations } from "../../state/environments.ts";
+import { peerLinkEnvironment, peerLinkHostsAtom } from "../../state/peerLinks.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { CloudEnvironmentRows, ConnectionEnvironmentRow } from "./EnvironmentRows.tsx";
+import { LinkedEnvironmentsSection } from "./LinkedEnvironmentsSection.tsx";
 
-/** apps/mobile's Environments page: this device's environments, then T3 Connect's. */
 export function EnvironmentsScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const presentations = [...useAtomValue(environmentPresentations.presentationsAtom).values()];
   const signedIn = useAtomValue(cloudAccountAtom) !== null;
+  const linkHosts = useAtomValue(peerLinkHostsAtom);
+  const canRefresh = signedIn || linkHosts.length > 0;
   const [refreshing, setRefreshing] = useState(false);
   const pinned = presentations.filter((presentation) => presentation.entry.pinned === true);
   const local = presentations.filter(
@@ -59,11 +62,16 @@ export function EnvironmentsScreen() {
   );
 
   const refresh = () => {
-    if (!signedIn || refreshing) return;
+    if (!canRefresh || refreshing) return;
     setRefreshing(true);
-    void runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refresh, undefined).finally(() =>
-      setRefreshing(false),
-    );
+    void Promise.all([
+      signedIn
+        ? runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refresh, undefined)
+        : undefined,
+      ...linkHosts.map(({ environmentId }) =>
+        peerLinkEnvironment.refreshList(appAtomRegistry, environmentId),
+      ),
+    ]).finally(() => setRefreshing(false));
   };
 
   return (
@@ -72,11 +80,11 @@ export function EnvironmentsScreen() {
         itemStyle="standard"
         actions={{
           items: [
-            ...(signedIn
+            ...(canRefresh
               ? [
                   {
                     id: "refresh",
-                    title: m(msg("Refresh cloud environments")),
+                    title: m(msg("Refresh environments")),
                     systemImage: "arrow.clockwise",
                   },
                 ]
@@ -94,7 +102,7 @@ export function EnvironmentsScreen() {
         paddingBottom={24}
         paddingHorizontal={20}
         background={theme.screen}
-        {...(signedIn ? { refreshControl: { refreshing, onRefresh: refresh } } : {})}
+        {...(canRefresh ? { refreshControl: { refreshing, onRefresh: refresh } } : {})}
       >
         {pinned.length > 0 ? (
           <View key="pinned" layout={{ gap: 12, paddingBottom: local.length > 0 ? 20 : 0 }}>
@@ -161,6 +169,13 @@ export function EnvironmentsScreen() {
           )
         ) : null}
         <CloudEnvironmentRows key="cloud" connected={cloud} onOpenEnvironment={open} />
+        {linkHosts.map(({ environmentId, label }) => (
+          <LinkedEnvironmentsSection
+            key={environmentId}
+            environmentId={environmentId}
+            label={label}
+          />
+        ))}
       </ScrollPage>
     </View>
   );

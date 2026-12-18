@@ -1,6 +1,8 @@
 import {
   type EnvironmentId,
   isMovedThreadId,
+  isProviderNativeSubagentThread,
+  PeerLinkThreadSendError,
   linkOriginIsFenced,
   type OrchestrationV2ThreadShell,
   type PeerLinkSummary,
@@ -10,6 +12,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
@@ -18,12 +21,16 @@ import {
   followLinkedThread,
   keepLinkedThreadView,
   type LinkedThreadView,
+  type LinkedThreadTarget,
 } from "../linkedThread.ts";
 import { request, subscribe } from "../rpc/client.ts";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
+  executeAtomQuery,
   followStreamInEnvironment,
+  runAtomCommand,
+  squashAtomCommandFailure,
 } from "./runtime.ts";
 
 /** The environment a client reads through, and the linked environment's thread it reads. */
@@ -38,6 +45,15 @@ const threadViewKey = ({ environmentId, input }: LinkedThreadViewTarget) =>
     input: { environmentId: input.environmentId, threadId: input.threadId },
   });
 
+interface LinkedReplyDraft {
+  readonly text: string;
+  readonly sending: boolean;
+  readonly requestId?: string;
+  readonly error?: PeerLinkThreadSendError["reason"];
+}
+const isSendError = Schema.is(PeerLinkThreadSendError);
+const emptyReply: LinkedReplyDraft = { text: "", sending: false };
+
 export function createPeerLinkEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
@@ -47,7 +63,7 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
     // Listing probes every linked environment, so a list stays fresh briefly.
     staleTimeMs: 10_000,
   });
-  // Names only, for opening linked threads with thread read access; it probes nothing.
+  // Reading the link names and reply availability never probes the linked environments.
   const names = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:peer-links:names",
     tag: WS_METHODS.peerLinksNames,
@@ -105,8 +121,85 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
       (refresh) => refresh(stream),
     ).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-data:peer-links:thread-view:${key}`));
   });
+  const sendThread = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:peer-links:thread-send",
+    tag: WS_METHODS.peerLinksThreadSend,
+  });
+  const drafts = Atom.family((key: string) =>
+    Atom.make(emptyReply).pipe(
+      Atom.setIdleTTL(5 * 60_000),
+      Atom.withLabel(`environment-data:peer-links:reply-draft:${key}`),
+    ),
+  );
+  const threadReply = Atom.family((key: string) => {
+    const { environmentId, input } = JSON.parse(key) as LinkedThreadViewTarget;
+    const draft = drafts(key);
+    const allowed = Atom.make((get) => {
+      const thread = get(lastThreadView(key))?.thread.projection?.thread;
+      if (
+        thread?.id !== input.threadId ||
+        thread.archivedAt !== null ||
+        isProviderNativeSubagentThread(thread) ||
+        !get(sendThread.permissionAtom(environmentId))
+      )
+        return false;
+      const links = get(names({ environmentId, input: {} }));
+      return (
+        AsyncResult.isSuccess(links) &&
+        links.value.links.some(
+          (link) => link.environmentId === input.environmentId && link.canSend === true,
+        )
+      );
+    });
+    return Atom.make((get) => {
+      if (!get(allowed)) return null;
+      const { registry } = get;
+      const state = get(draft);
+      return {
+        ...state,
+        onChangeText: (text: string) => {
+          const current = registry.get(draft);
+          if (!current.sending && text !== current.text)
+            registry.set(draft, { text, sending: false });
+        },
+        send: async (newId: () => string) => {
+          const current = registry.get(draft);
+          const message = current.text.trim();
+          if (current.sending || !message || !registry.get(allowed)) return;
+          // A dropped reply can mean the peer already dispatched. Reuse its receipt until the user edits.
+          const clientRequestId = current.requestId ?? newId();
+          registry.set(draft, { text: current.text, sending: true, requestId: clientRequestId });
+          const result = await runAtomCommand(
+            registry,
+            sendThread,
+            {
+              environmentId,
+              input: { ...input, message, clientRequestId },
+            },
+            { reportFailure: false },
+          );
+          if (result._tag === "Success") {
+            registry.set(draft, emptyReply);
+          } else {
+            const error = squashAtomCommandFailure(result);
+            registry.set(draft, {
+              text: current.text,
+              sending: false,
+              requestId: clientRequestId,
+              error: isSendError(error) ? error.reason : "unconfirmed",
+            });
+          }
+        },
+      };
+    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-data:peer-links:reply:${key}`));
+  });
   return {
     list,
+    refreshList: (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
+      executeAtomQuery(registry, list({ environmentId, input: {} }), {
+        refresh: true,
+        reportFailure: false,
+      }),
     names,
     /**
      * Rereads `environmentId`'s link names when they lack one of `wanted`, however fresh they
@@ -141,6 +234,15 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
       onSuccess: ({ environmentId }, registry) => refreshLinks(registry, environmentId),
     }),
     threadView: (target: LinkedThreadViewTarget) => threadView(threadViewKey(target)),
+    threadReply: (
+      target: Pick<LinkedThreadTarget, "environmentId" | "viaEnvironmentId" | "threadId">,
+    ) =>
+      threadReply(
+        threadViewKey({
+          environmentId: target.viaEnvironmentId,
+          input: { environmentId: target.environmentId, threadId: target.threadId },
+        }),
+      ),
     lastThreadView: (target: LinkedThreadViewTarget) => lastThreadView(threadViewKey(target)),
     /** One item of a linked environment's thread in full, for a row the reader opened. */
     threadItem: createEnvironmentRpcQueryAtomFamily(runtime, {

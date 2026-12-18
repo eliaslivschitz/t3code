@@ -442,7 +442,9 @@ it.effect("lists a peer as reachable at another address while its first one slee
       });
 
       yield* Ref.set(b.asleep, true);
-      expect((yield* a.links.list).map((link) => link.status)).toEqual(["reachable"]);
+      expect(yield* a.links.list).toMatchObject([
+        { status: "reachable", respondingUrl: elsewhere },
+      ]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

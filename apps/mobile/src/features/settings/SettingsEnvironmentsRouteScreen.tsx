@@ -1,10 +1,10 @@
 import { T, useGT } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useNavigation } from "@react-navigation/native";
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { useRef, useState } from "react";
+import { useContext, useRef, useState } from "react";
 import { View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -13,11 +13,13 @@ import { AppText as Text } from "../../components/ui/AppText";
 
 import { SettingsScreen } from "./components/SettingsScreen";
 import { CloudEnvironmentRows } from "../connection/CloudEnvironmentRows";
+import { LinkedEnvironmentsSection } from "../connection/LinkedEnvironmentsSection";
 import { LocalEnvironmentList } from "../connection/LocalEnvironmentList";
 import { PullRequestRoutingSettings } from "../connection/PullRequestRoutingSettings";
 import { splitEnvironmentSections } from "../connection/environmentSections";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
+import { peerLinkEnvironment, usePeerLinkHosts } from "../../state/peerLinks";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
@@ -67,15 +69,22 @@ export function SettingsEnvironmentsRouteScreen() {
     relayEnvironmentDiscovery.refresh,
     "relay environment refresh",
   );
-  const [isRefreshingCloud, setIsRefreshingCloud] = useState(false);
-  const cloudRefreshPendingRef = useRef(false);
-  async function refreshCloudEnvironments() {
-    if (!relaySession || cloudRefreshPendingRef.current) return;
-    cloudRefreshPendingRef.current = true;
-    setIsRefreshingCloud(true);
-    await refreshRelayEnvironments();
-    cloudRefreshPendingRef.current = false;
-    setIsRefreshingCloud(false);
+  const registry = useContext(RegistryContext);
+  const linkHosts = usePeerLinkHosts();
+  const canRefresh = relaySession !== null || linkHosts.length > 0;
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshPending = useRef(false);
+  function refreshEnvironments() {
+    if (!canRefresh || refreshPending.current) return;
+    refreshPending.current = true;
+    setRefreshing(true);
+    void Promise.all([
+      relaySession ? refreshRelayEnvironments() : undefined,
+      ...linkHosts.map((host) => peerLinkEnvironment.refreshList(registry, host.environmentId)),
+    ]).finally(() => {
+      refreshPending.current = false;
+      setRefreshing(false);
+    });
   }
 
   const openEnvironment = (environmentId: EnvironmentId) => {
@@ -109,11 +118,11 @@ export function SettingsEnvironmentsRouteScreen() {
     <SettingsScreen
       title={gt`Environments`}
       refresh={
-        relaySession
+        canRefresh
           ? {
-              accessibilityLabel: gt`Refresh cloud environments`,
-              disabled: isRefreshingCloud,
-              onPress: () => void refreshCloudEnvironments(),
+              accessibilityLabel: gt`Refresh environments`,
+              disabled: refreshing,
+              onPress: refreshEnvironments,
             }
           : undefined
       }
@@ -136,11 +145,8 @@ export function SettingsEnvironmentsRouteScreen() {
           paddingBottom: Math.max(insets.bottom, 18) + 18,
         }}
         refreshControl={
-          relaySession ? (
-            <RefreshControl
-              refreshing={isRefreshingCloud}
-              onRefresh={() => void refreshCloudEnvironments()}
-            />
+          canRefresh ? (
+            <RefreshControl refreshing={refreshing} onRefresh={refreshEnvironments} />
           ) : undefined
         }
       >
@@ -204,6 +210,13 @@ export function SettingsEnvironmentsRouteScreen() {
               }
             : {})}
         />
+        {linkHosts.map((host) => (
+          <LinkedEnvironmentsSection
+            key={host.environmentId}
+            environmentId={host.environmentId}
+            environmentLabel={host.label}
+          />
+        ))}
         <PullRequestRoutingSettings />
       </ScrollView>
     </SettingsScreen>

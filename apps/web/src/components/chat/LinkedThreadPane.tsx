@@ -1,10 +1,22 @@
-import { isLinkedThreadWorking, linkedThreadFailure } from "@t3tools/client-runtime/linked-thread";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import {
+  isLinkedThreadWorking,
+  linkedThreadFailure,
+  linkedThreadSendError,
+} from "@t3tools/client-runtime/linked-thread";
+import { ORCHESTRATOR_MCP_PROMPT_MAX_LENGTH, type ScopedThreadRef } from "@t3tools/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { EyeIcon, PlugIcon } from "lucide-react";
+import { ArrowUpIcon, EyeIcon, PlugIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
 import { SubagentPaneHeader } from "./SideThreadPane";
 
+import { composerSubmissionIntentForKey } from "../../composer-logic";
+import { useClientSettings } from "../../hooks/useSettings";
+import { useSoftwareKeyboardOpen } from "../../hooks/useSoftwareKeyboardOpen";
+import { randomUUID } from "../../lib/utils";
+import { peerLinkEnvironment } from "../../state/peerLinks";
+import { primaryServerKeybindingsAtom } from "../../state/server";
+import { Textarea } from "../ui/textarea";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { type LinkedThreadSurface, linkedThreadTitle } from "../../linkedThreadSurface";
 import { useEnvironment } from "../../state/environments";
@@ -27,40 +39,113 @@ import { toastManager } from "../ui/toast";
 import type { MessagesTimelineHistoryControls } from "./MessagesTimeline";
 import { ReadOnlyThreadTimeline } from "./ReadOnlyThreadTimeline";
 
-/**
- * Stands where a composer would: the thread takes no messages from here. `action` is the one way
- * forward it offers, and `notice` what came of it.
- */
 function LinkedThreadComposer(props: {
-  /** The linked environment the thread is on. */
-  readonly label: string;
-  /** The environment that reads it. */
+  readonly surface: LinkedThreadSurface;
   readonly via: string;
   readonly working: boolean;
-  readonly action?: ReactNode;
+  readonly connecting: boolean;
+  readonly onConnect: () => void;
+  readonly offline: boolean;
   readonly notice?: ComposerBannerStackItem | null;
 }) {
-  const { label, via } = props;
+  const { surface, via } = props;
+  const { label } = surface;
   const gt = useGT();
+  const m = useMessages();
+  const reply = useAtomValue(peerLinkEnvironment.threadReply(surface));
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const sendShortcut = useClientSettings((settings) => settings.sendShortcut);
+  const isSoftwareKeyboardOpen = useSoftwareKeyboardOpen();
+  const status = props.working
+    ? gt`On ${{ label }} via ${{ via }} · Working`
+    : gt`On ${{ label }} via ${{ via }}`;
+  const disabled =
+    props.offline || props.connecting || reply === null || reply.sending || !reply.text.trim();
+  const connectLabel = reply === null ? gt`Connect to interact` : gt`Connect directly`;
+  const connect = (
+    <Button
+      size="sm"
+      variant={reply === null ? "outline" : "ghost"}
+      disabled={props.connecting || reply?.sending}
+      onClick={props.onConnect}
+      aria-label={connectLabel}
+    >
+      <PlugIcon aria-hidden />
+      <span className="@max-[320px]/composer-surface:sr-only">{connectLabel}</span>
+    </Button>
+  );
   return (
     <div className="chat-composer-lane flex shrink-0 flex-col gap-1 pt-1.5 pb-4 sm:pt-2 sm:pb-5">
       {props.notice ? <ComposerBannerStack items={[props.notice]} detached /> : null}
       <ComposerSurface.Shell>
         <ComposerSurface.Host>
           <div className="relative z-10">
-            <ReadOnlyComposerBar actions={props.action}>
-              <ReadOnlyComposerLead>
-                <EyeIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-                <span className="min-w-0 truncate font-medium text-foreground">
-                  <T>Read-only</T>
-                </span>
-              </ReadOnlyComposerLead>
-              <ReadOnlyComposerStatus role="status">
-                {props.working
-                  ? gt`On ${{ label }} via ${{ via }} · Working`
-                  : gt`On ${{ label }} via ${{ via }}`}
-              </ReadOnlyComposerStatus>
-            </ReadOnlyComposerBar>
+            {reply === null ? (
+              <ReadOnlyComposerBar actions={connect}>
+                <ReadOnlyComposerLead>
+                  <EyeIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 truncate font-medium text-foreground">
+                    <T>Read-only</T>
+                  </span>
+                </ReadOnlyComposerLead>
+                <ReadOnlyComposerStatus role="status">{status}</ReadOnlyComposerStatus>
+              </ReadOnlyComposerBar>
+            ) : (
+              <div className="flex flex-col gap-1 p-2">
+                <div className="flex items-center justify-between gap-2 ps-3 text-xs text-muted-foreground">
+                  <span className="min-w-0 truncate" role="status">
+                    {status}
+                  </span>
+                  {connect}
+                </div>
+                {reply.error === undefined ? null : (
+                  <p className="px-3 text-sm text-destructive" role="alert">
+                    {linkedThreadSendError(reply.error, m)}
+                  </p>
+                )}
+                <div className="flex items-end gap-2">
+                  <div className="min-w-0 flex-1">
+                    <Textarea
+                      unstyled
+                      rows={1}
+                      dir="auto"
+                      maxLength={ORCHESTRATOR_MCP_PROMPT_MAX_LENGTH}
+                      aria-label={gt`Reply…`}
+                      placeholder={gt`Reply…`}
+                      value={reply.text}
+                      readOnly={reply.sending}
+                      onChange={(event) => reply.onChangeText(event.currentTarget.value)}
+                      onKeyDown={(event) => {
+                        if (
+                          composerSubmissionIntentForKey({
+                            event: event.nativeEvent,
+                            keybindings,
+                            context: {},
+                            isSoftwareKeyboardOpen,
+                            isDraftThread: false,
+                            isRunning: props.working,
+                            sendShortcut,
+                            prompt: reply.text,
+                          }) !== "foreground"
+                        )
+                          return;
+                        event.preventDefault();
+                        event.stopPropagation();
+                        if (!disabled) void reply.send(randomUUID);
+                      }}
+                    />
+                  </div>
+                  <Button
+                    size="icon-sm-pill"
+                    aria-label={gt`Send message`}
+                    disabled={disabled}
+                    onClick={() => void reply.send(randomUUID)}
+                  >
+                    {reply.sending ? <Spinner size="sm" /> : <ArrowUpIcon aria-hidden />}
+                  </Button>
+                </div>
+              </div>
+            )}
           </div>
         </ComposerSurface.Host>
       </ComposerSurface.Shell>
@@ -77,8 +162,7 @@ const ignore = () => {};
 
 /**
  * A linked environment's thread, streamed through the environment this client is connected to
- * and drawn by the timeline every thread uses. The client never connects to the linked one, so
- * the view only reads: what would need that connection is absent. Key it by its surface id.
+ * and drawn by the usual timeline. Key it by its surface id.
  */
 export function LinkedThread(props: {
   /** The thread whose panel shows it as a tab, or null on the main screen. */
@@ -153,14 +237,6 @@ export function LinkedThread(props: {
               ),
             }
           : null;
-  const connectAction = (
-    <Button size="sm" variant="outline" disabled={connecting} onClick={() => void connect()}>
-      <PlugIcon aria-hidden />
-      <span className="@max-[320px]/composer-surface:sr-only">
-        <T>Connect to interact</T>
-      </span>
-    </Button>
-  );
   const failure = error === null ? null : linkedThreadFailure(error, { via, label }, m);
   const retryAction = failure?.retryable ? (
     <AlertAction>
@@ -218,11 +294,13 @@ export function LinkedThread(props: {
             </div>
           </div>
           <LinkedThreadComposer
-            label={label}
+            surface={surface}
             via={via}
             working={false}
             notice={connectNotice}
-            action={connectAction}
+            offline={true}
+            connecting={connecting}
+            onConnect={() => void connect()}
           />
         </>
       ) : (
@@ -253,11 +331,13 @@ export function LinkedThread(props: {
                 </div>
               )}
               <LinkedThreadComposer
-                label={label}
+                surface={surface}
                 via={via}
                 working={working}
                 notice={connectNotice}
-                action={connectAction}
+                offline={failure !== null || !props.visible}
+                connecting={connecting}
+                onConnect={() => void connect()}
               />
             </>
           )}

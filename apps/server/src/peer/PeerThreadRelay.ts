@@ -1,4 +1,6 @@
 import {
+  type AuthSessionId,
+  OrchestratorMcpThreadSendResult,
   OrchestrationV2GetTurnItemResult,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadStreamItem,
@@ -11,6 +13,8 @@ import {
   type PeerLinkThreadInput,
   type PeerLinkThreadItemInput,
   PeerLinkThreadReadError,
+  PeerLinkThreadSendError,
+  type PeerLinkThreadSendInput,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -28,7 +32,9 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as PeerLinks from "./PeerLinks.ts";
+import * as PeerMcpClient from "./PeerMcpClient.ts";
 
 /**
  * The linked environment sends a heartbeat every 20 seconds, so a stream this quiet has lost its
@@ -52,6 +58,10 @@ export class PeerThreadRelay extends Context.Service<
     readonly historyPage: (
       input: PeerLinkThreadHistoryInput,
     ) => Effect.Effect<OrchestrationV2ThreadHistoryPage, PeerLinkThreadReadError>;
+    readonly send: (
+      input: PeerLinkThreadSendInput,
+      sessionId: AuthSessionId,
+    ) => Effect.Effect<void, PeerLinkThreadSendError>;
     /** One item in full, for a row the reader opens. */
     readonly item: (
       input: PeerLinkThreadItemInput,
@@ -59,6 +69,7 @@ export class PeerThreadRelay extends Context.Service<
   }
 >()("t3/peer/PeerThreadRelay") {}
 
+const encodeRequestScope = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 const decodeStreamItem = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadStreamItem)),
 );
@@ -122,6 +133,10 @@ const fromStatus = (status: number, code: string | undefined, label: string) => 
 
 const make = Effect.gen(function* () {
   const links = yield* PeerLinks.PeerLinks;
+  const peers = yield* PeerMcpClient.PeerMcpClient;
+  const scopedRequestId = yield* PeerMcpClient.makeScopedRequestId;
+  const settings = yield* ServerSettings.ServerSettingsService;
+  const runtimeMode = settings.managedPolicy?.limits?.maxRuntimeMode ?? "full-access";
   const httpClient = yield* HttpClient.HttpClient;
 
   /**
@@ -261,8 +276,41 @@ const make = Effect.gen(function* () {
       ),
     ).pipe(Stream.withSpan("PeerThreadRelay.subscribe"));
 
+  const send: PeerThreadRelay["Service"]["send"] = Effect.fn("PeerThreadRelay.send")(
+    function* ({ environmentId, threadId, message, clientRequestId }, sessionId) {
+      const key = yield* scopedRequestId(
+        encodeRequestScope(["peerLinks.threadSend", sessionId, environmentId, threadId]),
+        clientRequestId,
+      );
+      // The peer intersects our ceiling with the link and checks the thread's origin before dispatch.
+      yield* peers.call({
+        environmentId,
+        tool: "t3_thread_send",
+        arguments: { threadId, message, clientRequestId: key },
+        limits: { runtimeMode, interactionMode: "default" },
+        success: OrchestratorMcpThreadSendResult,
+      });
+    },
+    (effect) =>
+      effect.pipe(
+        Effect.timeout(Duration.seconds(75)),
+        Effect.mapError((error) =>
+          error._tag === "TimeoutError" || error.code === "orchestration_error"
+            ? new PeerLinkThreadSendError({
+                reason: "unconfirmed",
+                message: "The linked environment did not confirm delivery.",
+              })
+            : new PeerLinkThreadSendError({
+                reason: "refused",
+                message: "The linked environment refused this message.",
+              }),
+        ),
+      ),
+  );
+
   return PeerThreadRelay.of({
     subscribe,
+    send,
     historyPage: Effect.fn("PeerThreadRelay.historyPage")((input) =>
       readJson(
         open(input, PEER_LINK_THREAD_HISTORY_ROUTE, { cursor: input.cursor, compactIds: "1" }),

@@ -5,6 +5,7 @@ import type {
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadStreamItem,
   PeerLinkClientPairingResult,
+  PeerLinkThreadSendError,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -47,8 +48,8 @@ export type LinkedThreadOpen = "direct" | "linked" | "unavailable";
 
 /**
  * How a client opens a thread on `environmentId` that a thread or link in `viaEnvironmentId`
- * points at. A connection of the client's own always wins, since it can do more than read. Without
- * one, the environment holding the link reads it. A saved environment that neither answers nor is
+ * points at. A direct connection always wins. Without one, the environment holding the link relays it.
+ * A saved environment that neither answers nor is
  * linked still opens directly, where the client says it is offline.
  */
 export function resolveLinkedThreadOpen(input: {
@@ -214,7 +215,16 @@ export function linkedThreadFailure(
 
 const WORKING_STATUSES = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 
-/** Whether the thread has work under way, for the note that stands where its composer would. */
+export function linkedThreadSendError(
+  reason: PeerLinkThreadSendError["reason"],
+  resolve: M = mFallback,
+) {
+  return reason === "refused"
+    ? resolve(msg("The linked environment refused this message."))
+    : resolve(msg("Delivery unconfirmed. Send again to retry."));
+}
+
+/** Whether the thread has work under way. */
 export function isLinkedThreadWorking(projection: OrchestrationV2ThreadProjection): boolean {
   return (
     WORKING_STATUSES.has(deriveThreadStructureRuntime(projection)?.status ?? "") ||
