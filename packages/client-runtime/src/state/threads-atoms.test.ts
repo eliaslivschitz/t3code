@@ -33,7 +33,13 @@ import * as Persistence from "../platform/persistence.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { createEnvironmentThreadDetailAtoms } from "./threadDetail.ts";
-import { v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
+import {
+  v2MessageRow,
+  v2Projection,
+  v2ThreadId,
+  v2ShellSnapshot,
+} from "./orchestrationV2TestFixtures.ts";
+import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "./shell.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import { createEnvironmentThreadStateAtoms, type EnvironmentThreadState } from "./threads.ts";
 import * as ThreadSnapshotLoader from "./threadSnapshotHttp.ts";
@@ -54,6 +60,9 @@ const SNAPSHOT: OrchestrationV2ThreadDetailSnapshot = { snapshotSequence: 7, pro
 const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?: {
   readonly snapshot?: OrchestrationV2ThreadDetailSnapshot;
   readonly socketSnapshot?: false;
+  readonly disk?: { snapshot?: OrchestrationV2ThreadDetailSnapshot };
+  readonly onSave?: (snapshot: OrchestrationV2ThreadDetailSnapshot) => void;
+  readonly fetchSnapshot?: Effect.Effect<OrchestrationV2ThreadDetailSnapshot>;
 }) {
   const subscriptions = yield* Queue.unbounded<{
     readonly afterSequence: number | undefined;
@@ -180,9 +189,13 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
           loadThread: () =>
             Effect.sync(() => {
               diskLoads += 1;
-              return Option.none();
+              return Option.fromNullishOr(options?.disk?.snapshot);
             }),
-          saveThread: () => Effect.void,
+          saveThread: (_, saved) =>
+            Effect.sync(() => {
+              if (options?.disk) options.disk.snapshot = saved;
+              options?.onSave?.(saved);
+            }),
           removeThread: () => Effect.void,
           loadServerConfig: () => Effect.succeedNone,
           saveServerConfig: () => Effect.void,
@@ -197,18 +210,19 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
         ThreadSnapshotLoader.ThreadSnapshotLoader,
         ThreadSnapshotLoader.ThreadSnapshotLoader.of({
           load: () =>
-            Effect.sync(() => {
+            Effect.gen(function* () {
               httpLoads += 1;
+              const loaded = options?.fetchSnapshot ? yield* options.fetchSnapshot : snapshot;
               return {
                 _tag: "present" as const,
-                snapshot,
-                ...(snapshot.historyCursor === undefined
+                snapshot: loaded,
+                ...(loaded.historyCursor === undefined
                   ? {}
                   : {
                       history: {
-                        historyCursor: snapshot.historyCursor,
-                        hasMoreHistory: snapshot.hasMoreHistory ?? false,
-                        latestLocalTurnOrdinal: snapshot.latestLocalTurnOrdinal ?? null,
+                        historyCursor: loaded.historyCursor,
+                        hasMoreHistory: loaded.hasMoreHistory ?? false,
+                        latestLocalTurnOrdinal: loaded.latestLocalTurnOrdinal ?? null,
                       },
                     }),
               };
@@ -217,7 +231,11 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
       ),
     ),
   );
-  const raw = createEnvironmentThreadStateAtoms(runtime);
+  const shell = Atom.make<EnvironmentShellState>(EMPTY_SHELL_STATE);
+  const raw = createEnvironmentThreadStateAtoms(runtime, {
+    shellStateValueAtom: () => shell,
+    showCachedImmediately: true,
+  });
   const details = createEnvironmentThreadDetailAtoms(raw.stateAtom);
   const ref = { environmentId: TARGET.environmentId, threadId: THREAD_ID };
   const stateAtom = details.stateAtom(ref);
@@ -231,6 +249,8 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
     registry,
     makeRegistry,
     rawAtoms: raw,
+    shell,
+    disconnect: SubscriptionRef.set(supervisor.session, Option.none()),
     stateAtom,
     details,
     ref,
@@ -262,11 +282,100 @@ function currentThread(
   return Option.getOrThrow(registry.get(atom).data);
 }
 
+function liveShell(sequence: number): EnvironmentShellState {
+  return {
+    ...EMPTY_SHELL_STATE,
+    status: "live",
+    snapshot: Option.some({ ...v2ShellSnapshot, snapshotSequence: sequence }),
+    threadSequences: new Map([[THREAD_ID, sequence]]),
+  };
+}
+
 describe("createEnvironmentThreadStateAtoms", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
+
+  it.effect("updates unopened and recently closed threads before an offline open", () =>
+    Effect.gen(function* () {
+      const saved = yield* Queue.unbounded<OrchestrationV2ThreadDetailSnapshot>();
+      let latest = SNAPSHOT;
+      const h = yield* makeHarness({
+        disk: {},
+        onSave: (snapshot) => Queue.offerUnsafe(saved, snapshot),
+        fetchSnapshot: Effect.sync(() => latest),
+      });
+      const stop = h.registry.mount(h.rawAtoms.syncCacheAtom(TARGET.environmentId));
+      h.registry.set(h.shell, liveShell(7));
+      expect((yield* Queue.take(saved)).snapshotSequence).toBe(7);
+      expect(h.counts().opened).toBe(0);
+      const leave = h.registry.mount(h.stateAtom);
+      expect(currentThread(h.registry, h.stateAtom).thread.title).toBe("Cached thread");
+      const first = yield* Queue.take(h.subscriptions);
+      expect(first.afterSequence).toBe(7);
+      yield* Queue.offer(first.events, { kind: "synchronized" });
+      yield* observeState(h.registry, h.stateAtom, (state) => state.status === "live");
+      leave();
+      yield* Deferred.await(first.closed);
+      const message = v2MessageRow("Sent from desktop", 1);
+      latest = {
+        snapshotSequence: 8,
+        projection: { ...THREAD, turnItems: [message.item], visibleTurnItems: [message] },
+        historyCursor: "older",
+        hasMoreHistory: true,
+      };
+      h.registry.set(h.shell, liveShell(8));
+      expect((yield* Queue.take(saved)).snapshotSequence).toBe(8);
+      yield* h.disconnect;
+      stop();
+      const close = h.registry.mount(h.stateAtom);
+      expect(currentThread(h.registry, h.stateAtom).visibleTurnItems).toEqual([message]);
+      expect(h.registry.get(h.stateAtom).history.historyCursor).toBe("older");
+      const restarted = yield* h.makeRegistry;
+      const offline = yield* observeState(restarted, h.stateAtom, (state) =>
+        Option.isSome(state.data),
+      );
+      expect(offline.sequence).toBe(8);
+      expect(Option.getOrThrow(offline.data).visibleTurnItems).toEqual([message]);
+      expect(h.counts().httpLoads).toBe(2);
+      close();
+    }),
+  );
+
+  it.effect("does not let a late background response overwrite a newer live visit", () =>
+    Effect.gen(function* () {
+      const fetching = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const saved = yield* Queue.unbounded<number>();
+      let requests = 0;
+      const h = yield* makeHarness({
+        snapshot: { ...SNAPSHOT, snapshotSequence: 9 },
+        disk: {},
+        onSave: (snapshot) => Queue.offerUnsafe(saved, snapshot.snapshotSequence),
+        fetchSnapshot: Effect.gen(function* () {
+          if (++requests > 1) return { ...SNAPSHOT, snapshotSequence: 10 };
+          yield* Deferred.succeed(fetching, undefined);
+          yield* Deferred.await(release);
+          return SNAPSHOT;
+        }),
+      });
+      const stop = h.registry.mount(h.rawAtoms.syncCacheAtom(TARGET.environmentId));
+      h.registry.set(h.shell, liveShell(7));
+      yield* Deferred.await(fetching);
+      const close = h.registry.mount(h.stateAtom);
+      const visit = yield* Queue.take(h.subscriptions);
+      yield* Queue.offer(visit.events, { kind: "synchronized" });
+      yield* observeState(h.registry, h.stateAtom, (state) => state.status === "live");
+      close();
+      yield* Deferred.await(visit.closed);
+      expect(yield* Queue.take(saved)).toBe(9);
+      h.registry.set(h.shell, liveShell(10));
+      yield* Deferred.succeed(release, undefined);
+      expect(yield* Queue.take(saved)).toBe(10);
+      stop();
+    }),
+  );
 
   it.effect("keeps warm data and resumes a completed cursor without loading another snapshot", () =>
     Effect.gen(function* () {

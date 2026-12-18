@@ -12,7 +12,7 @@ import {
 } from "../lib/native/android-control";
 import { appAtomRegistry } from "../state/atom-registry";
 import { refreshHotThreadKeepAliveMode } from "../state/hot-thread-keep-alive";
-import { environmentShell } from "../state/shell";
+import { environmentThreads } from "../state/threads";
 import { environmentCatalog } from "./catalog";
 
 const TASK_KEY = "T3ThreadSync";
@@ -48,11 +48,10 @@ function reconcile(): void {
   }
   for (const environmentId of wanted) {
     if (shellHolds.has(environmentId)) continue;
-    // The activity's React tree unmounts when the app is swiped away. This subscription
-    // keeps the shell stream alive in the process the sync service holds open.
+    // The service outlives the activity. Its cache worker owns the shell subscription too.
     shellHolds.set(
       environmentId,
-      appAtomRegistry.subscribe(environmentShell.stateValueAtom(environmentId), () => {}),
+      appAtomRegistry.mount(environmentThreads.syncCacheAtom(environmentId)),
     );
   }
   refreshHotThreadKeepAliveMode();

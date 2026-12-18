@@ -99,6 +99,7 @@ export class ConnectionRegistrationStore extends Context.Service<
 export class EnvironmentCacheStore extends Context.Service<
   EnvironmentCacheStore,
   {
+    readonly checkpointActiveThreads?: boolean;
     readonly loadShell: (
       environmentId: EnvironmentId,
     ) => Effect.Effect<Option.Option<CachedShellSnapshot>, ConnectionPersistenceError>;
@@ -118,6 +119,7 @@ export class EnvironmentCacheStore extends Context.Service<
     readonly saveThread: (
       environmentId: EnvironmentId,
       snapshot: OrchestrationV2ThreadDetailSnapshot,
+      onOversize?: Effect.Effect<OrchestrationV2ThreadDetailSnapshot | undefined>,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
     readonly removeThread: (
       environmentId: EnvironmentId,

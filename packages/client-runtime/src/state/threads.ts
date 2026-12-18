@@ -30,7 +30,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { HttpClient } from "effect/http";
-import { Atom } from "effect/reactivity";
+import { Atom, AtomRegistry } from "effect/reactivity";
 
 import { observeServerTime } from "../clock.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
@@ -56,6 +56,7 @@ import {
 } from "./orchestrationV2Projection.ts";
 import type { EnvironmentShellState } from "./shell.ts";
 import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
+import { syncThreadCache } from "./threadCacheSync.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import { fetchEnvironmentThreadHistoryPage } from "./threadHistoryHttp.ts";
@@ -168,14 +169,18 @@ function snapshotToPersist(
 function shouldPersistThread(
   thread: OrchestrationV2ThreadProjection,
   history: ThreadHistoryMeta,
+  checkpointActiveThreads?: boolean,
 ): boolean {
   // After the user loads older pages the in-memory timeline can grow large.
   // Keep those expanded projections out of the monolithic cache.
   if (history.expanded) {
     return false;
   }
-  return !thread.runs.some(
-    (run) => run.status === "preparing" || run.status === "starting" || run.status === "running",
+  return (
+    checkpointActiveThreads ||
+    !thread.runs.some(
+      (run) => run.status === "preparing" || run.status === "starting" || run.status === "running",
+    )
   );
 }
 
@@ -212,6 +217,7 @@ interface ThreadResumeSnapshot {
 interface ThreadResumeCache {
   snapshot: ThreadResumeSnapshot | undefined;
   owner: object | undefined;
+  mounted?: boolean;
 }
 
 function matchesThreadSnapshot(
@@ -491,6 +497,16 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       return Queue.offer(persistence, snapshot);
     });
 
+  const boundedFallback = Effect.gen(function* () {
+    if (!resumeCache?.mounted || Option.isNone(yield* SubscriptionRef.get(supervisor.session)))
+      return;
+    const prepared = yield* SubscriptionRef.get(supervisor.prepared);
+    if (Option.isNone(prepared)) return;
+    const result = yield* snapshotLoader.load(prepared.value, threadId);
+    if (result._tag === "present" && resumeCache.owner === owner) {
+      return { ...result.snapshot, ...result.history };
+    }
+  });
   const persist = Effect.fn("EnvironmentThreadState.persist")(function* (
     snapshot: OrchestrationV2ThreadDetailSnapshot,
   ) {
@@ -507,7 +523,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       )
     )
       return;
-    yield* cache.saveThread(environmentId, snapshot).pipe(
+    yield* cache.saveThread(environmentId, snapshot, boundedFallback).pipe(
       Effect.tap(() =>
         isEnvironmentRegistered.pipe(
           Effect.map((registered) => {
@@ -570,7 +586,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 
   // Each save rewrites the whole snapshot (often an IndexedDB blob file), and
   // closing the thread saves the latest state anyway, so this only bounds crash staleness.
-  yield* runCachePersistence(persistence, persist, "2 minutes").pipe(Effect.forkScoped);
+  yield* runCachePersistence(
+    persistence,
+    persist,
+    cache.checkpointActiveThreads ? "5 seconds" : "2 minutes",
+  ).pipe(Effect.forkScoped);
 
   const setConnecting = SubscriptionRef.update(state, (current) =>
     current.status === "deleted" || Option.isSome(current.error)
@@ -654,10 +674,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         sequence,
       };
     });
-    // Active projections can update many times per second and retain large tool
-    // payloads. Persist once the run settles so cache encoding stays off the
-    // streaming path. Progressive meta rides along when the window is incomplete.
-    if (shouldPersistThread(thread, next.history)) {
+    if (shouldPersistThread(thread, next.history, cache.checkpointActiveThreads)) {
       const snapshotSequence = yield* SubscriptionRef.get(lastSequence);
       yield* queuePersist(
         snapshotToPersist(
@@ -968,7 +985,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       yield* setDeleted();
       return false;
     }
-    if (result._tag === "applied" && shouldPersistThread(result.projection, result.history)) {
+    if (
+      result._tag === "applied" &&
+      shouldPersistThread(result.projection, result.history, cache.checkpointActiveThreads)
+    ) {
       const snapshotSequence = yield* SubscriptionRef.get(lastSequence);
       yield* queuePersist(
         snapshotToPersist(
@@ -2060,6 +2080,119 @@ function threadStateChanges(
   );
 }
 
+type RecentSnapshots = Map<ThreadIdType, OrchestrationV2ThreadDetailSnapshot>;
+
+function keepRecentSnapshot(
+  recent: RecentSnapshots,
+  snapshot: OrchestrationV2ThreadDetailSnapshot,
+) {
+  recent.set(snapshot.projection.thread.id, snapshot);
+  if (recent.size <= 6) return;
+  let oldest = snapshot;
+  for (const item of recent.values()) {
+    if (
+      DateTime.toEpochMillis(item.projection.updatedAt) <
+      DateTime.toEpochMillis(oldest.projection.updatedAt)
+    )
+      oldest = item;
+  }
+  recent.delete(oldest.projection.thread.id);
+}
+
+function resumeFromSnapshot(
+  snapshot: OrchestrationV2ThreadDetailSnapshot,
+  persisted: boolean,
+): ThreadResumeSnapshot {
+  return {
+    sequence: snapshot.snapshotSequence,
+    persisted,
+    acceptsBoundedSnapshots: true,
+    state: {
+      data: Option.some(snapshot.projection),
+      history: historyMetaFromSnapshot(snapshot),
+      status: "cached",
+      error: Option.none(),
+      sequence: snapshot.snapshotSequence,
+      cacheRead: true,
+    },
+  };
+}
+
+const runThreadCacheSync = Effect.fn("runThreadCacheSync")(function* (
+  environmentId: EnvironmentIdType,
+  registry: AtomRegistry.AtomRegistry,
+  shell: Atom.Atom<EnvironmentShellState>,
+  resumeFamily: (key: string) => Atom.Atom<ThreadResumeCache>,
+  recent: RecentSnapshots,
+) {
+  const cache = yield* Persistence.EnvironmentCacheStore;
+  const loader = yield* ThreadSnapshotLoader.ThreadSnapshotLoader;
+  const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+  return yield* syncThreadCache(
+    AtomRegistry.toStream(registry, shell),
+    ({ thread, knownSequence }) =>
+      Effect.gen(function* () {
+        const threadId = thread.id;
+        const atom = resumeFamily(threadKey({ environmentId, threadId }));
+        const unmount = registry.mount(atom);
+        yield* Effect.addFinalizer(() => Effect.sync(unmount));
+        const resume = registry.get(atom);
+        const owner = resume.owner;
+        // Expanded histories are too large to save. Keep their bounded window fresh separately.
+        const followsLive = () => resume.mounted && !resume.snapshot?.state.history.expanded;
+        if (followsLive()) return true;
+        const saved =
+          recent.get(threadId) ??
+          Option.getOrUndefined(yield* cache.loadThread(environmentId, threadId));
+        if (resume.owner !== owner || followsLive()) return true;
+        const fresh =
+          saved &&
+          !hasMissingPendingQuestionCard(saved.projection) &&
+          !isCachedThreadBehindShell(
+            { projection: saved.projection, sequence: saved.snapshotSequence },
+            { thread, knownSequence },
+          );
+        let snapshot: OrchestrationV2ThreadDetailSnapshot;
+        if (fresh) {
+          snapshot = saved;
+        } else {
+          const prepared = yield* SubscriptionRef.get(supervisor.prepared);
+          if (Option.isNone(prepared)) return false;
+          const result = yield* loader.load(prepared.value, threadId);
+          if (result._tag !== "present") return false;
+          snapshot = { ...result.snapshot, ...result.history };
+          if (snapshot.snapshotSequence < (knownSequence ?? 0)) return false;
+        }
+        const sequence = snapshot.snapshotSequence;
+        if (
+          resume.owner !== owner ||
+          followsLive() ||
+          sequence < (resume.snapshot?.sequence ?? 0) ||
+          sequence < (saved?.snapshotSequence ?? 0)
+        )
+          return true;
+        const current = registry.get(shell);
+        if (current.status !== "live") return false;
+        if ((current.removedAt.get(threadId) ?? -1) >= (knownSequence ?? 0)) return true;
+        if (snapshot.projection.thread.id !== threadId) return false;
+        // A recent visit leaves a resume entry that wins over disk on the next open.
+        if (!resume.mounted && resume.snapshot && (!fresh || sequence > resume.snapshot.sequence)) {
+          resume.snapshot = resumeFromSnapshot(snapshot, fresh === true);
+        }
+        if (!fresh) yield* cache.saveThread(environmentId, snapshot);
+        if (resume.owner === owner && !resume.mounted) {
+          if (!resume.snapshot) keepRecentSnapshot(recent, snapshot);
+          else if (Option.getOrNull(resume.snapshot.state.data) === snapshot.projection)
+            resume.snapshot = { ...resume.snapshot, persisted: true };
+        }
+        return true;
+      }).pipe(
+        Effect.scoped,
+        Effect.orElseSucceed(() => false),
+      ),
+  );
+});
+
 export function createEnvironmentThreadStateAtoms<R, E>(
   runtime: Atom.AtomRuntime<
     | EnvironmentRegistry.EnvironmentRegistry
@@ -2075,6 +2208,9 @@ export function createEnvironmentThreadStateAtoms<R, E>(
     ) => Atom.Atom<EnvironmentShellState>;
   },
 ) {
+  const recentFamily = Atom.family((_id: EnvironmentIdType) =>
+    Atom.make((): RecentSnapshots => new Map()).pipe(Atom.setIdleTTL(0)),
+  );
   // Cache definitions must outlive collectible live-atom definitions. The
   // registry retains these nodes without retaining environment or RPC scopes.
   const resumeFamily = Atom.family((key: string) =>
@@ -2094,6 +2230,16 @@ export function createEnvironmentThreadStateAtoms<R, E>(
         (get) => {
           get.mount(resumeAtom);
           const resume = get.once(resumeAtom);
+          if (options?.showCachedImmediately) {
+            const recent = get.once(recentFamily(environmentId));
+            const saved = recent.get(threadId);
+            if (saved && !resume.snapshot) resume.snapshot = resumeFromSnapshot(saved, true);
+            recent.delete(threadId);
+          }
+          resume.mounted = true;
+          get.addFinalizer(() => {
+            resume.mounted = false;
+          });
           const shellHint =
             options?.shellStateValueAtom === undefined
               ? undefined
@@ -2135,7 +2281,22 @@ export function createEnvironmentThreadStateAtoms<R, E>(
       .pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-state:${key}`));
   });
 
+  const syncCacheAtom = Atom.family((environmentId: EnvironmentIdType) =>
+    runtime
+      .atom((get) => {
+        const shell = options?.shellStateValueAtom?.(environmentId);
+        if (!shell) return Stream.empty;
+        const recent = get.once(recentFamily(environmentId));
+        get.mount(recentFamily(environmentId));
+        get.addFinalizer(() => recent.clear());
+        const sync = runThreadCacheSync(environmentId, get.registry, shell, resumeFamily, recent);
+        return followStreamInEnvironment(environmentId, Stream.fromEffect(Effect.scoped(sync)));
+      })
+      .pipe(Atom.setIdleTTL(0), Atom.withLabel("thread-cache-sync:" + environmentId)),
+  );
+
   return {
+    syncCacheAtom,
     stateAtom: (environmentId: EnvironmentIdType, threadId: ThreadIdType) =>
       family(threadKey({ environmentId, threadId })),
   };
