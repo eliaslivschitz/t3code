@@ -356,6 +356,49 @@ describe("HtmlRender", () => {
     expect(result[1]?.html).toContain("t3-timeline");
   });
 
+  it.effect("keeps hybrid source editable and rejects broken trees before replacing a page", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const config = yield* ServerConfig.ServerConfig;
+      const htmlRender = yield* HtmlRender.HtmlRender;
+      const threadId = ThreadId.make("hybrid-thread");
+      const block = threadPageSnippets(["surface"])[0]!.html.replace(
+        "[Result]",
+        "<em>one & two</em>",
+      );
+      const html = threadPageTemplates.status.replace(
+        "</main>",
+        block + "<footer>custom</footer></main>",
+      );
+      const { attachmentId } = yield* htmlRender.publishThreadPage({
+        localImages: false,
+        threadId,
+        html,
+      });
+      const stored = resolveAttachmentPathById({
+        attachmentsDir: config.attachmentsDir,
+        attachmentId,
+      });
+      const rendered = yield* fileSystem.readFileString(stored ?? "");
+      expect(rendered).toContain('<article data-slot="card">');
+      expect(rendered).toContain("&lt;em&gt;one &amp; two&lt;/em&gt;");
+      expect(rendered).toContain("<footer>custom</footer>");
+      expect(rendered).not.toContain("application/a2ui+json");
+      for (const child of ["root", "missing"]) {
+        const error = yield* htmlRender
+          .publishThreadPage({
+            localImages: false,
+            threadId,
+            edits: [{ oldText: '"child":"body"', newText: '"child":"' + child + '"' }],
+          })
+          .pipe(Effect.flip);
+        expect(error).toBeInstanceOf(HtmlRender.ThreadPageSurfaceError);
+      }
+      expect(yield* htmlRender.readThreadPage(threadId)).toBe(html);
+      expect(yield* fileSystem.readFileString(stored ?? "")).toBe(rendered);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("styles page templates while keeping the editable source compact", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -636,6 +679,7 @@ describe("HtmlRender", () => {
             `<script>addEventListener("load", () => {
             const [a,b] = document.querySelectorAll("article");
             const flow=document.querySelector(".t3-flow ol");
+            console.log(document.querySelector('[data-slot="card"] [data-slot="badge"]') ? "hybrid" : "absent");
             console.log(getComputedStyle(flow).flexDirection);
             console.log(document.querySelector("progress").value === 2 ? "measured" : "missing");
             console.log(a.offsetTop === b.offsetTop ? "columns" : "stacked");
@@ -656,6 +700,7 @@ describe("HtmlRender", () => {
           expect(messages).toContain(layout);
           expect(messages).toContain(layout === "columns" ? "row" : "column");
           expect(messages).toContain("measured");
+          expect(messages).toContain("hybrid");
           expect(messages).toContain("fits");
         }
       }).pipe(Effect.scoped, Effect.provide(layerHtmlRender(executable)));

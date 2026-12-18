@@ -1,3 +1,6 @@
+import { overviewRevision } from "@t3tools/client-runtime/thread-overview";
+import type { ScopedThreadRef } from "@t3tools/contracts";
+import { useSideChats } from "../../state/entities";
 import * as Dialog from "../../components/ui/Dialog";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId, ThreadId, type ProjectScript } from "@t3tools/contracts";
@@ -306,6 +309,16 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
 
   return (
     <View className="flex-1 bg-sheet">
+      {pageRef && (
+        <OverviewUpdates
+          key={pageKey}
+          threadRef={pageRef}
+          refresh={() => {
+            document.retry();
+            setOverview(null);
+          }}
+        />
+      )}
       <AppBar
         title={voiceMessageDuration({ ...params, sizeBytes }) === null ? params.name : gt`Audio`}
         subtitle={subtitle}
@@ -364,4 +377,22 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
       ) : null}
     </View>
   );
+}
+
+function OverviewUpdates({
+  threadRef,
+  refresh,
+}: {
+  threadRef: ScopedThreadRef;
+  refresh: () => void;
+}) {
+  const completed = overviewRevision(useSideChats(threadRef));
+  const previous = useRef(completed);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the side chat writes the parent attachment independently of the parent run
+  useEffect(() => {
+    if (previous.current === completed) return;
+    previous.current = completed;
+    refresh();
+  }, [completed, refresh]);
+  return null;
 }

@@ -89,6 +89,14 @@ module.exports = function withT3PlusAndroidControl(config) {
       replace: 'dependencies {\n    implementation(project(":t3plus-android-control"))',
       what: "depend on :t3plus-android-control",
     });
+    // QNN's HTP loader resolves the DSP libraries by absolute path.
+    contents = patchOnce(contents, {
+      marker: "useLegacyPackaging = true // T3+ QNN",
+      find: /useLegacyPackaging enableLegacyPackaging\.toBoolean\(\)/,
+      replace: `useLegacyPackaging = true // T3+ QNN
+            excludes += ["**/libQnnGpu*.so", "**/libQnnDsp*.so", "**/libQnnHtpV6*.so", "**/libQnnHtpV7[035]*.so"]`,
+      what: "extract the T3+ voice timeline DSP libraries",
+    });
     mod.modResults.contents = contents;
     return mod;
   });

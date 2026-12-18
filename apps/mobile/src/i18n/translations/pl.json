@@ -2504,7 +2504,6 @@
   "bae722e02c33e562": [["version"], " · Najnowsza ", ["latest"]],
   "02d00026151dc9b2": "Zaktualizuj tego dostawcę na maszynie środowiska.",
   "028bf979f151d2a6": ["Zaktualizuj ", ["provider"]],
-  "8a8ff278f0e01f14": "Odśwież środowiska chmurowe",
   "27c4ea0622dd8d08": "Nie połączono jeszcze żadnych środowisk.",
   "20fb17df3ae85930": "Tap + to add one.",
   "30744965b7824336": "Wyłączone",
@@ -12116,19 +12115,37 @@
   "b550d04490078bda": "Agenci tutaj będą mogli wtedy uruchamiać, wysyłać wiadomości i czekać na wątki na każdej maszynie, którą wybierzesz. Każdy pojawia się w Autoryzowanych klientach w Udostępnianiu i dostępie tej maszyny, gdzie można go cofnąć.",
   "c2553b323479499a": "Ta aplikacja nie zna innych maszyn. Najpierw dodaj je w Środowiskach.",
   "03860d65c4052ab5": "Sprawdzanie, jakie maszyny są już połączone…",
-  "78258a630e2c20fe": ["Połączono z ", ["environment"]],
-  "795a90347cecb382": "Wygasło. Połącz ją ponownie nowym kodem parowania.",
-  "5b60debdda719afc": "Nie odpowiada w tej chwili.",
-  "03620c7b7897054d": [
+  "5fb2c60272def044": [
+    "Agenci na ",
+    ["environment"],
+    " mogą korzystać z tych łączy nawet wtedy, gdy to urządzenie nie jest połączone z tymi komputerami."
+  ],
+  "6ae265d3fb660da8": "Nie udało się wczytać powiązanych środowisk",
+  "e0817800dcff657b": "Wczytywanie powiązanych środowisk…",
+  "0b6c86f601844b68": "Brak powiązanych środowisk",
+  "b3f75956c0383b83": "Wygasło",
+  "515e51144f464bb3": "Nie odpowiada",
+  "64cb46f72002c126": "Awaria",
+  "2786de6f143eba15": [
     [
-      "count",
+      "days",
       "plural",
       {
-        "one": ["Wygasa za ", ["count"], " dzień"],
-        "other": ["Wygasa za ", ["count"], " dni"]
+        "few": ["Wygasa za ", ["days"], " dni"],
+        "many": ["Wygasa za ", ["days"], " dni"],
+        "one": ["Wygasa za ", ["days"], " dzień"],
+        "other": ["Wygasa za ", ["days"], " dni"]
       }
     ]
   ],
+  "01e73558dca53712": "Dostęp",
+  "1348ec7fbac528d1": "Ostatnio osiągnięty",
+  "58e23eb01b2ad23a": "Wygasa",
+  "cad025754d337625": "Powiązany",
+  "4d0210586d9bbbb0": "Pierwsza odpowiedź",
+  "b87220db19734f3d": "Pętla zwrotna",
+  "78258a630e2c20fe": ["Połączono z ", ["environment"]],
+  "795a90347cecb382": "Wygasło. Połącz ją ponownie nowym kodem parowania.",
   "b76bd86598f18228": "Osiągalna",
   "4c6b2d924da2c94d": "Nie połączono jeszcze żadnych środowisk.",
   "28494052dfb4647a": [
@@ -13617,7 +13634,10 @@
   "30fce0881e60f363": ["Zatrzymaj agenta ", ["label"]],
   "721cb639ea5ceb9c": "Agent zarządzany przez dostawcę. Jego praca pojawia się w transkrypcji.",
   "80c7d5ba3fa1bc47": "Otwiera wątek tego agenta",
-  "1d6d80b2f96bbc4e": ["Otwiera widok tylko do odczytu wątku tego agenta na ", ["label"]],
+  "aaafd37723719c64": "Połączone środowisko odrzuciło tę wiadomość.",
+  "6a76289478167f32": "Brak potwierdzenia dostarczenia. Wyślij ponownie, aby spróbować jeszcze raz.",
+  "d821c42a8ec44a29": "Połącz bezpośrednio",
+  "b424fdeea5ac5609": ["Otwiera wątek tego agenta na ", ["label"]],
   "9f8dd2a1ed8088ef": ["Zmień kolejność ", ["title"]],
   "dc00611d101531f3": "Przenieś w górę i Przenieś w dół zmieniają kolejność w tej sekcji. Pozostałe działania przenoszą między sekcjami.",
   "667bf02685203ecc": "Zamknij uporządkowanie wątków",
@@ -15952,8 +15972,8 @@
   "99f1d8f98197d4a0": ["Nie udało się przenieść ", ["name"]],
   "95e0194e31cb8bf9": "Przegląd wątku",
   "0dd94cb7da15e43a": "Widać tylko wczytaną aktywność",
-  "dd419fe8e13c4023": "Przygotuj prośbę do agenta",
   "e654f5bdf58669a8": "Podsumowanie graficzne",
+  "935644a3213be7b6": "Dobierz umiejętności",
   "e5c1e1cb73b93eee": "Przegląd wymagań",
   "fb2d5977fa6e2ee3": "Następne kroki",
   "c88e416e195a76ea": "Analiza źródeł",
@@ -15964,7 +15984,7 @@
   "4a9b4bdfc8ebef01": "Odwołania do umiejętności",
   "9b88dabfcca5a580": "Nieudane działania",
   "580275b5fc9f9022": "Zadania",
-  "232dc0f8100109e8": "Dodaj do szkicu",
+  "3ffe284479376d65": "Wyślij do czatu bocznego",
   "68e56a0623cc6664": "Utwórz umiejętność",
   "8d564b14fd1c9efa": "Utwórz przepływ pracy",
   "c598f84efb5ae251": "Rejestr decyzji",

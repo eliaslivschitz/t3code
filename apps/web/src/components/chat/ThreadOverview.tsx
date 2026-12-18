@@ -1,6 +1,6 @@
 import {
   overviewCopy,
-  overviewDraft,
+  overviewMessage,
   toggleOverviewAction,
   overviewHistory,
   overviewPage,
@@ -37,9 +37,9 @@ import {
   TelescopeIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import { readComposerDraftPrompt, useComposerDraftStore } from "../../composerDraftStore";
+import { useSideChat } from "./useSideChat";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
-import { useQuietThreadProjection, useThreadHistory } from "../../state/entities";
+import { useQuietThreadProjection, useThreadHistory, useThreadShell } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useBeadsPrimary } from "../beads/BeadsThreadControl";
@@ -58,6 +58,7 @@ const icons = {
 const actions = [
   PanelsTopLeftIcon,
   RouteIcon,
+  BookOpenIcon,
   ListTodoIcon,
   TelescopeIcon,
   GraduationCapIcon,
@@ -81,7 +82,7 @@ export function ThreadOverview({
   const gt = useGT();
   const [selected, setSelected] = useState<string[]>([]);
   const [showAll, setShowAll] = useState(false);
-  const [added, setAdded] = useState(false);
+
   const beads = useBeadsPrimary(
     threadRef.environmentId,
     projection?.thread.projectId ?? null,
@@ -91,6 +92,34 @@ export function ThreadOverview({
   const m = useMessages();
   const locale = useFormattingLocale();
   const copy = overviewCopy(m);
+  const shell = useThreadShell(threadRef);
+  const [sending, setSending] = useState(false);
+  const [sent, setSent] = useState(false);
+  const [sendError, setSendError] = useState("");
+  const sideChat = useSideChat({
+    threadRef,
+    readSettings: () => ({
+      runtimeMode: shell?.runtimeMode ?? "approval-required",
+      modelSelection: shell?.modelSelection,
+    }),
+    onError: setSendError,
+  });
+  const send = async () => {
+    const message = overviewMessage(threadRef.threadId, selected, copy.actions);
+    if (!shell || !message || sending) return;
+    setSending(true);
+    setSendError("");
+    try {
+      const ok = await sideChat.open(message);
+      if (ok) {
+        setSelected([]);
+        setSent(true);
+      }
+    } finally {
+      setSending(false);
+    }
+  };
+
   const [sectionId, setSectionId] = useState("");
   const [search, setSearch] = useState("");
   const [limit, setLimit] = useState(20);
@@ -171,20 +200,21 @@ export function ThreadOverview({
             <section className="rounded-2xl bg-muted/50 p-3">
               <h3 className="mb-3 flex items-center gap-2 px-1 font-medium">
                 <BotIcon className="size-4 text-primary" />
-                {copy.draft}
+                {copy.heading}
               </h3>
               <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8.5rem),1fr))] gap-1.5">
                 {copy.actions.map((action, i) => {
                   const active = selected.includes(action.id);
-                  if (i >= 6 && !showAll && !active) return null;
+                  if (i >= 8 && !showAll && !active) return null;
                   const Icon = actions[i] ?? BotIcon;
                   return (
                     <button
                       key={action.id}
                       type="button"
                       aria-pressed={active}
+                      disabled={sending}
                       onClick={() => {
-                        setAdded(false);
+                        setSent(false);
                         setSelected((current) => toggleOverviewAction(current, action.id));
                       }}
                       className="flex min-h-11 items-center gap-2 rounded-lg border border-transparent bg-background/80 px-2.5 py-2 text-start text-xs font-medium hover:border-border aria-pressed:border-primary/40 aria-pressed:bg-primary/10 aria-pressed:text-primary"
@@ -210,21 +240,19 @@ export function ThreadOverview({
                 </Button>
                 <Button
                   size="sm"
-                  disabled={!selected.length}
-                  onClick={() => {
-                    const current = readComposerDraftPrompt(threadRef) ?? "";
-                    const prompt = overviewDraft(current, selected, copy.actions);
-                    if (prompt !== current)
-                      useComposerDraftStore.getState().setPrompt(threadRef, prompt);
-                    setSelected([]);
-                    setAdded(true);
-                  }}
+                  disabled={sending || !shell || !selected.length}
+                  onClick={() => void send()}
                 >
-                  {added ? <CheckIcon /> : <ArrowUpRightIcon />}
-                  {copy.add}
+                  {sent ? <CheckIcon /> : <ArrowUpRightIcon />}
+                  {copy.send}
                   {selected.length ? " · " + selected.length : ""}
                 </Button>
               </div>
+              {sendError && (
+                <p role="alert" className="text-sm text-destructive">
+                  {sendError}
+                </p>
+              )}
             </section>
             {beads}
             {data.previews.map((group) => {

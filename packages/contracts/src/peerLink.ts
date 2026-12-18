@@ -2,6 +2,10 @@ import * as Schema from "effect/Schema";
 
 import { AuthEnvironmentScope, AuthMcpClientAccess } from "./auth.ts";
 import { EnvironmentId, ThreadId, TrimmedNonEmptyString, TurnItemId } from "./baseSchemas.ts";
+import {
+  OrchestratorMcpClientRequestId,
+  OrchestratorMcpThreadSendInput,
+} from "./orchestratorMcp.ts";
 
 /**
  * A link from this environment to another one (the peer). This environment
@@ -12,7 +16,7 @@ import { EnvironmentId, ThreadId, TrimmedNonEmptyString, TurnItemId } from "./ba
 export const PeerLink = Schema.Struct({
   environmentId: EnvironmentId,
   label: Schema.String,
-  /** Addresses the peer was linked at, tried in order. */
+  /** Saved addresses for this peer. Reachability checks race them. */
   urls: Schema.Array(TrimmedNonEmptyString),
   access: AuthMcpClientAccess,
   linkedAt: Schema.DateTimeUtc,
@@ -29,16 +33,20 @@ export type PeerLinkStatus = typeof PeerLinkStatus.Type;
 export const PeerLinkSummary = Schema.Struct({
   ...PeerLink.fields,
   status: PeerLinkStatus,
+  /** First address to answer as this peer during this check. A later call can use another. */
+  respondingUrl: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type PeerLinkSummary = typeof PeerLinkSummary.Type;
 
 /**
- * A link's name only, for a client that may read threads here but not manage access: enough to
- * name and open a linked environment's threads, without its addresses, access or health.
+ * What a client that reads threads needs to open a linked environment's threads, without
+ * its addresses, access level or health.
  */
 export const PeerLinkName = Schema.Struct({
   environmentId: EnvironmentId,
   label: Schema.String,
+  /** Omitted on older hosts. The peer still checks access to the specific thread. */
+  canSend: Schema.optionalKey(Schema.Boolean),
 });
 export type PeerLinkName = typeof PeerLinkName.Type;
 
@@ -69,6 +77,15 @@ export const PeerLinkRemoveResult = Schema.Struct({
   endedThere: Schema.optionalKey(Schema.Boolean),
 });
 export type PeerLinkRemoveResult = typeof PeerLinkRemoveResult.Type;
+
+export const PeerLinkTailscaleInput = Schema.Struct({
+  environmentId: EnvironmentId,
+  change: Schema.Union([
+    Schema.Struct({ type: Schema.Literal("add"), nodeId: TrimmedNonEmptyString }),
+    Schema.Struct({ type: Schema.Literal("remove"), dnsName: TrimmedNonEmptyString }),
+  ]),
+});
+export type PeerLinkTailscaleInput = typeof PeerLinkTailscaleInput.Type;
 
 /** Why linking or calling a peer failed, in words a user can act on. */
 export class PeerLinkError extends Schema.TaggedError<PeerLinkError>()("PeerLinkError", {
@@ -120,6 +137,21 @@ export const PeerLinkThreadInput = Schema.Struct({
   threadId: ThreadId,
 });
 export type PeerLinkThreadInput = typeof PeerLinkThreadInput.Type;
+
+export const PeerLinkThreadSendInput = Schema.Struct({
+  ...PeerLinkThreadInput.fields,
+  message: OrchestratorMcpThreadSendInput.fields.message,
+  clientRequestId: OrchestratorMcpClientRequestId,
+});
+export type PeerLinkThreadSendInput = typeof PeerLinkThreadSendInput.Type;
+
+export class PeerLinkThreadSendError extends Schema.TaggedError<PeerLinkThreadSendError>()(
+  "PeerLinkThreadSendError",
+  {
+    reason: Schema.Literals(["refused", "unconfirmed"]),
+    message: Schema.String,
+  },
+) {}
 
 export const PeerLinkSubscribeThreadInput = Schema.Struct({
   ...PeerLinkThreadInput.fields,

@@ -250,13 +250,15 @@ export function SettingsSkillsRouteScreen() {
       }
       case "error":
         return (
-          <View className="items-start gap-3 px-5 py-4">
+          <View className="gap-3 px-5 py-4">
             <ErrorBanner message={item.text} />
-            <Button
-              tone="secondary"
-              label={gt`Try again`}
-              onPress={() => retry(item.environmentId)}
-            />
+            <View className="self-start">
+              <Button
+                tone="secondary"
+                label={gt`Try again`}
+                onPress={() => retry(item.environmentId)}
+              />
+            </View>
           </View>
         );
       case "empty":

@@ -1980,7 +1980,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             <LinkedEnvironmentsSettings
               key={environment.environmentId}
               environmentId={environment.environmentId}
-              environmentLabel={peerLinkHosts.length > 1 ? environment.label : null}
+              environmentLabel={environment.label}
               isSearchTarget={index === 0}
             />
           ))

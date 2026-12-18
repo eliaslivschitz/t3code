@@ -2404,7 +2404,6 @@
   "bae722e02c33e562": [["version"], " · Dernière ", ["latest"]],
   "02d00026151dc9b2": "Mettez à jour ce fournisseur sur la machine de l’environnement.",
   "028bf979f151d2a6": ["Mettre à jour ", ["provider"]],
-  "8a8ff278f0e01f14": "Actualiser les environnements cloud",
   "27c4ea0622dd8d08": "Aucun environnement connecté pour l’instant.",
   "20fb17df3ae85930": "Touchez + pour en ajouter une.",
   "30744965b7824336": "Désactivé",
@@ -11192,19 +11191,32 @@
   "b550d04490078bda": "Les agents d’ici pourront alors lancer des fils sur chaque machine choisie, leur envoyer des messages et les attendre. Chaque association apparaît sous Clients autorisés dans Partage et accès de la machine concernée, où elle peut être révoquée.",
   "c2553b323479499a": "Cette app ne connaît aucune autre machine. Ajoutez-les d’abord dans Environnements.",
   "03860d65c4052ab5": "Vérification des machines déjà associées…",
-  "78258a630e2c20fe": ["Associé depuis ", ["environment"]],
-  "795a90347cecb382": "Expirée. Associez-la à nouveau avec un nouveau code d’appairage.",
-  "5b60debdda719afc": "Ne répond pas pour le moment.",
-  "03620c7b7897054d": [
+  "5fb2c60272def044": [
+    "Les agents sur ",
+    ["environment"],
+    " peuvent utiliser ces liens même si cet appareil est déconnecté des machines concernées."
+  ],
+  "6ae265d3fb660da8": "Impossible de charger les environnements associés",
+  "e0817800dcff657b": "Chargement des environnements associés…",
+  "0b6c86f601844b68": "Aucun environnement associé",
+  "b3f75956c0383b83": "Expirée",
+  "515e51144f464bb3": "Ne répond pas",
+  "64cb46f72002c126": "En échec",
+  "2786de6f143eba15": [
     [
-      "count",
+      "days",
       "plural",
-      {
-        "one": ["Expire dans ", ["count"], " jour"],
-        "other": ["Expire dans ", ["count"], " jours"]
-      }
+      { "one": ["Expire dans ", ["days"], " jour"], "other": ["Expire dans ", ["days"], " jours"] }
     ]
   ],
+  "01e73558dca53712": "Accès",
+  "1348ec7fbac528d1": "Dernier contact",
+  "58e23eb01b2ad23a": "Expire",
+  "cad025754d337625": "Associé",
+  "4d0210586d9bbbb0": "Première réponse",
+  "b87220db19734f3d": "Boucle locale",
+  "78258a630e2c20fe": ["Associé depuis ", ["environment"]],
+  "795a90347cecb382": "Expirée. Associez-la à nouveau avec un nouveau code d’appairage.",
   "b76bd86598f18228": "Joignable",
   "4c6b2d924da2c94d": "Aucun environnement connecté pour l’instant.",
   "28494052dfb4647a": [
@@ -12653,7 +12665,10 @@
   "30fce0881e60f363": ["Arrêter l’agent ", ["label"]],
   "721cb639ea5ceb9c": "Agent géré par le fournisseur. Son travail apparaît dans la transcription.",
   "80c7d5ba3fa1bc47": "Ouvre le fil de cet agent",
-  "1d6d80b2f96bbc4e": ["Ouvre une vue en lecture seule du fil de cet agent sur ", ["label"]],
+  "aaafd37723719c64": "L’environnement lié a refusé ce message.",
+  "6a76289478167f32": "Livraison non confirmée. Renvoyez le message pour réessayer.",
+  "d821c42a8ec44a29": "Connexion directe",
+  "b424fdeea5ac5609": ["Ouvre le fil de cet agent sur ", ["label"]],
   "9f8dd2a1ed8088ef": ["Réordonner ", ["title"]],
   "dc00611d101531f3": "Monter et Descendre réordonnent dans cette section. Les autres actions déplacent entre les sections.",
   "667bf02685203ecc": "Fermer l’organisation des fils",
@@ -14920,8 +14935,8 @@
   "99f1d8f98197d4a0": ["Impossible de déplacer ", ["name"]],
   "95e0194e31cb8bf9": "Aperçu du fil",
   "0dd94cb7da15e43a": "Seule l’activité chargée est affichée",
-  "dd419fe8e13c4023": "Préparer une demande pour l’agent",
   "e654f5bdf58669a8": "Résumé visuel",
+  "935644a3213be7b6": "Trouver les compétences adaptées",
   "e5c1e1cb73b93eee": "Vérifier les exigences",
   "fb2d5977fa6e2ee3": "Prochaines étapes",
   "c88e416e195a76ea": "Recherche approfondie",
@@ -14932,7 +14947,7 @@
   "4a9b4bdfc8ebef01": "Références aux compétences",
   "9b88dabfcca5a580": "Actions échouées",
   "580275b5fc9f9022": "Tâches",
-  "232dc0f8100109e8": "Ajouter au brouillon",
+  "3ffe284479376d65": "Envoyer au chat latéral",
   "68e56a0623cc6664": "Créer une compétence",
   "8d564b14fd1c9efa": "Créer un flux de travail",
   "c598f84efb5ae251": "Journal des décisions",

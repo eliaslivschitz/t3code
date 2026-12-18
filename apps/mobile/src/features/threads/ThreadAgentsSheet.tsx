@@ -681,7 +681,7 @@ function AgentRowBody(props: {
           ? gt`Provider-managed agent. Its work appears in the transcript.`
           : target.linked === undefined
             ? gt`Opens this agent's thread`
-            : gt`Opens a read-only view of this agent's thread on ${{ label: target.linked.label }}`
+            : gt`Opens this agent's thread on ${{ label: target.linked.label }}`
       }
       stop={props.stop}
     />

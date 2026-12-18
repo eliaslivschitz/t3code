@@ -12,10 +12,8 @@ import {
   RuntimeMode,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
-import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -116,7 +114,7 @@ const readNewestOrRetry = Effect.fn("PeerForwarding.readNewestOrRetry")(function
 const make = Effect.gen(function* () {
   const peers = yield* PeerMcpClient.PeerMcpClient;
   const links = yield* PeerLinks.PeerLinks;
-  const crypto = yield* Digest.Digest;
+  const scopedRequestId = yield* PeerMcpClient.makeScopedRequestId;
   const threads = yield* ThreadManagement.ThreadManagementService;
 
   /**
@@ -130,17 +128,6 @@ const make = Effect.gen(function* () {
       Effect.tap((caller) => assertNotLinked(caller, "use this environment's links")),
       Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
       Effect.provideService(ThreadManagement.ThreadManagementService, threads),
-    );
-
-  /**
-   * Every caller here reaches the peer as the one link session, so a retry
-   * key is scoped to its caller before it leaves: two agents here reusing a
-   * key never collide there, and one agent retrying gets its first result.
-   */
-  const scopedRequestId = (namespace: string, clientRequestId: string) =>
-    crypto.digest(Digest.sha256, new TextEncoder().encode(`${namespace}\n${clientRequestId}`)).pipe(
-      Effect.map((digest) => `fwd:${Hex.encode(digest)}`),
-      Effect.orDie,
     );
 
   /**

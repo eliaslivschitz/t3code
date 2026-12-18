@@ -163,7 +163,7 @@ const ThreadPageTool = Tool.make(THREAD_PAGE_TOOL_NAME, {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 const ThreadPageReadTool = Tool.make(THREAD_PAGE_READ_TOOL_NAME, {
-  description: `Read the HTML source of a thread's page, as ${THREAD_PAGE_TOOL_NAME} last wrote it. Also returns what the reader did on the page (reactions, answers, comments) and where each item stands. Request a template for the authoring guide and a themed starter, even before a page exists. Optionally request components by name for reusable HTML snippets to mix with your own markup.`,
+  description: `Read the HTML source of a thread's page, as ${THREAD_PAGE_TOOL_NAME} last wrote it. Also returns what the reader did on the page (reactions, answers, comments) and where each item stands. Request a template for the authoring guide and a themed starter, even before a page exists. Optionally request components by name for reusable HTML snippets to mix with your own markup. Request surface for a static A2UI tree with themed Card, Badge and T3 components.`,
   parameters: Schema.Struct({
     threadId: Schema.optional(PageThreadId),
     components: Schema.optional(

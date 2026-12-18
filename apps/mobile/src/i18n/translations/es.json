@@ -2391,7 +2391,6 @@
   "bae722e02c33e562": [["version"], " · Última ", ["latest"]],
   "02d00026151dc9b2": "Actualiza este proveedor en la máquina del entorno.",
   "028bf979f151d2a6": ["Actualizar ", ["provider"]],
-  "8a8ff278f0e01f14": "Actualizar entornos en la nube",
   "27c4ea0622dd8d08": "Aún no hay entornos conectados.",
   "20fb17df3ae85930": "Toca + para añadir una.",
   "30744965b7824336": "Desactivado",
@@ -11141,19 +11140,32 @@
   "b550d04490078bda": "Así los agentes de aquí podrán iniciar hilos en cada máquina que elijas, enviarles mensajes y esperarlos. Cada vínculo aparece en Clientes autorizados, en Compartir y acceso de esa máquina, donde se puede revocar.",
   "c2553b323479499a": "Esta app no conoce otras máquinas. Añádelas primero en Entornos.",
   "03860d65c4052ab5": "Comprobando qué máquinas ya están vinculadas…",
-  "78258a630e2c20fe": ["Vinculado desde ", ["environment"]],
-  "795a90347cecb382": "Caducado. Vuelve a vincularlo con un código de emparejamiento nuevo.",
-  "5b60debdda719afc": "No responde en este momento.",
-  "03620c7b7897054d": [
+  "5fb2c60272def044": [
+    "Los agentes de ",
+    ["environment"],
+    " pueden usar estos enlaces aunque este dispositivo no esté conectado a esos equipos."
+  ],
+  "6ae265d3fb660da8": "No se pudieron cargar los entornos vinculados",
+  "e0817800dcff657b": "Cargando entornos vinculados…",
+  "0b6c86f601844b68": "No hay entornos vinculados",
+  "b3f75956c0383b83": "Caducado",
+  "515e51144f464bb3": "No responde",
+  "64cb46f72002c126": "Con errores",
+  "2786de6f143eba15": [
     [
-      "count",
+      "days",
       "plural",
-      {
-        "one": ["Caduca en ", ["count"], " día"],
-        "other": ["Caduca en ", ["count"], " días"]
-      }
+      { "one": ["Caduca en ", ["days"], " día"], "other": ["Caduca en ", ["days"], " días"] }
     ]
   ],
+  "01e73558dca53712": "Acceso",
+  "1348ec7fbac528d1": "Último contacto",
+  "58e23eb01b2ad23a": "Caduca",
+  "cad025754d337625": "Vinculado",
+  "4d0210586d9bbbb0": "Primera en responder",
+  "b87220db19734f3d": "Bucle local",
+  "78258a630e2c20fe": ["Vinculado desde ", ["environment"]],
+  "795a90347cecb382": "Caducado. Vuelve a vincularlo con un código de emparejamiento nuevo.",
   "b76bd86598f18228": "Accesible",
   "4c6b2d924da2c94d": "Aún no hay entornos conectados.",
   "28494052dfb4647a": [
@@ -12605,7 +12617,10 @@
   "30fce0881e60f363": ["Detener el agente ", ["label"]],
   "721cb639ea5ceb9c": "Agente gestionado por el proveedor. Su trabajo aparece en la transcripción.",
   "80c7d5ba3fa1bc47": "Abre el hilo de este agente",
-  "1d6d80b2f96bbc4e": ["Abre una vista de solo lectura del hilo de este agente en ", ["label"]],
+  "aaafd37723719c64": "El entorno vinculado rechazó este mensaje.",
+  "6a76289478167f32": "Entrega sin confirmar. Vuelve a enviar el mensaje para reintentarlo.",
+  "d821c42a8ec44a29": "Conectar directamente",
+  "b424fdeea5ac5609": ["Abre el hilo de este agente en ", ["label"]],
   "9f8dd2a1ed8088ef": ["Reordenar ", ["title"]],
   "dc00611d101531f3": "Subir y Bajar reordenan dentro de esta sección. Las demás acciones mueven entre secciones.",
   "667bf02685203ecc": "Cerrar Organizar hilos",
@@ -14869,8 +14884,8 @@
   "99f1d8f98197d4a0": ["No se pudo mover ", ["name"]],
   "95e0194e31cb8bf9": "Resumen del hilo",
   "0dd94cb7da15e43a": "Solo se muestra la actividad cargada",
-  "dd419fe8e13c4023": "Redactar una solicitud para el agente",
   "e654f5bdf58669a8": "Resumen visual",
+  "935644a3213be7b6": "Buscar habilidades relevantes",
   "e5c1e1cb73b93eee": "Revisar requisitos",
   "fb2d5977fa6e2ee3": "Próximos pasos",
   "c88e416e195a76ea": "Investigar",
@@ -14881,7 +14896,7 @@
   "4a9b4bdfc8ebef01": "Referencias a habilidades",
   "9b88dabfcca5a580": "Acciones fallidas",
   "580275b5fc9f9022": "Tareas",
-  "232dc0f8100109e8": "Añadir al borrador",
+  "3ffe284479376d65": "Enviar al chat lateral",
   "68e56a0623cc6664": "Crear una habilidad",
   "8d564b14fd1c9efa": "Crear un flujo de trabajo",
   "c598f84efb5ae251": "Registro de decisiones",

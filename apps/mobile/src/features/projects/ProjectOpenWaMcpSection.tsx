@@ -18,12 +18,14 @@ import {
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
 import * as Result from "effect/Result";
+import { useNavigation } from "@react-navigation/native";
 import { mSource as m, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 import { ScrollView, View } from "react-native";
 
 import { AppText, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListSection } from "../../components/ui/ListSection";
 import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { SecretTextInput } from "../../components/ui/SecretTextInput";
@@ -32,6 +34,7 @@ import { useEnvironments } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useSettingsEnvironmentFilter } from "../settings/settings-environment-filter";
 
 function useProjectOpenWa(environmentId: EnvironmentId, projectId: ProjectId) {
   const { environments } = useEnvironments();
@@ -224,6 +227,38 @@ function ProjectOpenWaMcpForm({
   );
 }
 
+function ProjectSettingsLink({
+  environmentId,
+  projectId,
+  onClose,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly onClose: () => void;
+}) {
+  const gt = useGT();
+  const navigation = useNavigation();
+  const { projectGroups, selectProject } = useSettingsEnvironmentFilter();
+  const group = projectGroups.find((entry) =>
+    entry.members.some(
+      (member) => member.project.environmentId === environmentId && member.project.id === projectId,
+    ),
+  );
+  return (
+    <ListSection>
+      <ListActionRow
+        label={gt`Project settings`}
+        icon="gearshape"
+        onPress={() => {
+          onClose();
+          navigation.navigate("SettingsProjectOverview");
+          selectProject(group?.key ?? null);
+        }}
+      />
+    </ListSection>
+  );
+}
+
 export function ProjectSettingsSheet({
   environmentId,
   projectId,
@@ -257,6 +292,11 @@ export function ProjectSettingsSheet({
             />
           </ListSection>
         ) : null}
+        <ProjectSettingsLink
+          environmentId={environmentId}
+          projectId={projectId}
+          onClose={onClose}
+        />
         <ProjectOpenWaMcpForm
           environmentId={environmentId}
           projectId={projectId}

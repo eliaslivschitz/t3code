@@ -1,0 +1,350 @@
+<!doctype html>
+<html dir="rtl" lang="he">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <title>הקול שלי</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #0c1115;
+      color: #f4f7f8;
+      font:
+        16px/1.45 Arial,
+        sans-serif;
+      color-scheme: dark;
+      --a: #8ef0cf;
+      --sub: #aabac5;
+    }
+    main {
+      max-width: 740px;
+      margin: auto;
+      padding: 20px clamp(16px, 5vw, 36px) 44px;
+    }
+    .row,
+    .twins,
+    .legend {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    #chip {
+      border: 1px solid #364949;
+      border-radius: 30px;
+      padding: 4px 11px;
+      font: 600 12px monospace;
+      color: var(--a);
+    }
+    p {
+      color: var(--sub);
+      font-size: 15px;
+      margin: 4px 0 14px;
+    }
+    section {
+      padding: 18px;
+      border: 1px solid #28343d;
+      background: #151e25;
+      border-radius: 22px;
+      margin: 14px 0;
+    }
+    h2 {
+      font-size: 17px;
+      margin: 0;
+    }
+    .time {
+      direction: ltr;
+      font: 600 15px monospace;
+      color: var(--a);
+    }
+    button,
+    select {
+      appearance: none;
+      border: 0;
+      border-radius: 14px;
+      background: #25343e;
+      color: inherit;
+      min-height: 46px;
+      font: 600 15px Arial;
+      padding: 10px 13px;
+      cursor: pointer;
+    }
+    button:disabled,
+    select:disabled {
+      opacity: 0.46;
+      cursor: default;
+    }
+    button:active {
+      transform: scale(0.98);
+    }
+    #go {
+      background: var(--a);
+      color: #072920;
+      width: 100%;
+      font-size: 17px;
+      min-height: 54px;
+    }
+    #go.record {
+      background: #ffb89d;
+      color: #442518;
+    }
+    #status {
+      font-size: 14px;
+      min-height: 20px;
+      margin: 10px 0 0;
+      overflow-wrap: anywhere;
+      text-align: center;
+    }
+    #status.err {
+      color: #ffbc9f;
+    }
+    #case {
+      width: 100%;
+      margin-top: 12px;
+      text-align: right;
+      background: #212f38;
+    }
+    #verdict {
+      font-weight: bold;
+      color: var(--a);
+      font-size: 15px;
+    }
+    .nums {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      text-align: center;
+      gap: 6px;
+      margin: 14px 0;
+    }
+    .nums div {
+      background: #0f171d;
+      border-radius: 13px;
+      padding: 11px 2px;
+      font-size: 12px;
+      color: var(--sub);
+    }
+    b {
+      font-size: 21px;
+      color: #fff;
+      display: block;
+      direction: ltr;
+      font-variant-numeric: tabular-nums;
+    }
+    input[type="range"] {
+      width: 100%;
+      margin: 6px 0 0;
+      accent-color: var(--a);
+      height: 32px;
+      direction: ltr;
+    }
+    .legend {
+      direction: ltr;
+      color: var(--sub);
+      font-size: 12px;
+    }
+    .twins > * {
+      flex: 1;
+    }
+    .link {
+      background: none;
+      font-weight: 400;
+      color: var(--a);
+      padding: 6px 3px;
+      font-size: 14px;
+    }
+    details,
+    footer {
+      font-size: 13px;
+      color: var(--sub);
+      overflow-wrap: anywhere;
+    }
+    summary {
+      padding: 10px 0;
+      color: #dee7ec;
+    }
+    #diag {
+      direction: ltr;
+      text-align: left;
+      white-space: pre-line;
+      font: 12px/1.55 monospace;
+    }
+    #history {
+      font-size: 14px;
+    }
+    #history div {
+      padding: 10px 0;
+      border-top: 1px solid #30414a;
+    }
+    #history span {
+      color: var(--sub);
+    }
+    [hidden] {
+      display: none !important;
+    }
+    #note {
+      font-size: 13px;
+      margin: 8px 0 0;
+    }
+    #probe {
+      padding: 10px;
+      font-size: 14px;
+    }
+    footer {
+      margin-top: 12px;
+    }
+    #controls {
+      flex-wrap: wrap;
+    }
+    button:focus-visible {
+      outline: 3px solid white;
+    }
+    #learnCard .row {
+      flex-wrap: wrap;
+    }
+    #count {
+      color: var(--a);
+      font-size: 13px;
+    }
+    #learning {
+      height: 21px;
+      width: 21px;
+      vertical-align: middle;
+      accent-color: var(--a);
+    }
+    #learnCard p {
+      font-size: 14px;
+      margin: 10px 0 0;
+    }
+    #learnCard button {
+      margin-top: 8px;
+    }
+    #transfer,
+    #accept {
+      width: 100%;
+    }
+    #learnCard label {
+      font-weight: bold;
+    }
+    #case {
+      appearance: auto;
+    }
+    main {
+      padding: 8px 12px 24px;
+    }
+    #recorder {
+      border: 0;
+      background: none;
+      padding: 0;
+      margin: 0;
+    }
+    #recorder .row {
+      gap: 6px;
+    }
+    #go,
+    #case {
+      flex: 1;
+      min-width: 0;
+      width: auto;
+      min-height: 42px;
+      margin: 0;
+      font-size: 14px;
+      padding: 8px;
+    }
+    #step {
+      font-size: 14px;
+    }
+    #status {
+      margin: 4px 0;
+      font-size: 13px;
+    }
+    #privacy {
+      font-size: 12px;
+      color: #ced8e2;
+      margin: 4px 0;
+    }
+    #saveGraph {
+      width: 100%;
+    }
+    #hint {
+      margin: 6px 0;
+      font-size: 13px;
+    }
+  </style>
+  <main>
+    <section id="recorder">
+      <div class="row">
+        <h2 id="step">מנוע קול מקומי</h2>
+        <span class="time" id="timer">00:20</span>
+        <span id="chip" dir="ltr">T3+</span>
+      </div>
+      <p id="privacy">הבדיקה תשתף עם הדף עוצמה וציוני זיהוי בלבד. השמע נשאר ב־T3+.</p>
+      <div class="row">
+        <select id="case" aria-label="סוג הבדיקה" hidden>
+          <option>רק אני</option>
+          <option>דובר אחר</option>
+          <option selected>שנינו יחד</option>
+          <option>רעש רקע</option>
+          <option>דיבור לסירוגין</option>
+        </select>
+        <button id="go" disabled>מכין את המודלים…</button>
+      </div>
+      <p aria-live="polite" id="status">בדיקה מקומית ללא הקלטה</p>
+      <button id="saveGraph" hidden>שמירת ציר ותיוגים בלי שמע</button>
+      <div class="twins" id="listen" hidden>
+        <button id="raw">▶ מקור</button><button id="filtered">▶ אחרי סינון</button>
+      </div>
+      <button class="link" id="clearAudio" hidden>ניקוי הקלטה בלבד</button>
+    </section>
+    <details>
+      <summary>למידה, סף התאמה והגדרות קול</summary>
+      <p id="hint"></p>
+      <div id="controls" class="row">
+        <button id="probe" class="link" disabled>בדיקת מיקרופון · 2 שניות</button>
+        <button id="reset" class="link" hidden>מחיקת טביעה ודגימות</button>
+      </div>
+      <section id="learnCard">
+        <div class="row">
+          <label><input type="checkbox" id="learning" checked disabled /> למידה אוטומטית</label
+          ><span id="count"></span>
+        </div>
+        <p>
+          במצב ״רק אני״, דיבור ברור של 4 שניות ומעלה יכול לעדכן את הטביעה לאחר בדיקת התאמה כפולה.
+        </p>
+        <button class="link" id="undo" hidden>חזרה לטביעה המקורית</button>
+      </section>
+      <section id="results">
+        <div class="row">
+          <h2>זיהוי הדובר</h2>
+          <span id="verdict">ממתין לדגימה</span>
+        </div>
+        <div class="nums">
+          <div><b id="score">—</b>ציון אחרון</div>
+          <div><b id="sent">—</b>דיבור שעבר</div>
+          <div><b id="latency">—</b>זיהוי ראשון במ״ש</div>
+        </div>
+        <div class="row">
+          <label for="threshold">סף התאמה</label><span class="time" id="value">0.30</span>
+        </div>
+        <input id="threshold" type="range" min="0" max=".8" step=".01" value=".30" />
+        <div class="legend"><span>מקל</span><span>מחמיר</span></div>
+        <p id="note">
+          כתום מסמן דיבור מתחת לסף. ייתכן שזה הקול שלך. בשיחה חופפת ייתכן ששני הקולות יעברו יחד.
+        </p>
+        <div id="history"></div>
+      </section>
+      <details>
+        <summary>פרטי הרצה ובדיקת התאמה</summary>
+        <div id="diag"></div>
+        <button class="link" id="restart">טעינה מחדש</button>
+      </details>
+    </details>
+    <footer>
+      טביעת הקול נשמרת במכשיר עד למחיקה. קטעי הבדיקה נשארים בזיכרון עד לסגירה. האודיו לא נשלח ל־Hex.
+    </footer>
+  </main>
+  <script type="module">
+    /*ENGINE*/
+  </script>
+</html>

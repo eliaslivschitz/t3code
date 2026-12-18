@@ -6,6 +6,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   type AuthMcpClientAccess,
+  AuthSessionId,
   EnvironmentId,
   EventId,
   managedPolicyDeniedMessage,
@@ -56,12 +57,14 @@ import * as SourceControlRepositoryService from "../sourceControl/SourceControlR
 import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
+import * as PeerThreadRelay from "./PeerThreadRelay.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./PeerLinks.testkit.ts";
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
 const box = descriptorOf("environment-box", "Box");
 const boxProject = ProjectId.make("project:box");
 const boxThread = ThreadId.make("thread:box-auto");
+const usersThread = ThreadId.make("thread:box-users-own");
 const boxRun = RunId.make("run:box-auto");
 
 /** What B's thread service was asked to do. */
@@ -407,6 +410,16 @@ const seedBoxState = Layer.effectDiscard(
         payload: idleThreadProjection(boxShell).thread,
       },
       {
+        id: EventId.make("seed:thread:box-users-own"),
+        type: "thread.created",
+        threadId: usersThread,
+        occurredAt: DateTime.makeUnsafe(0),
+        payload: idleThreadProjection({
+          ...liveThreadShell(usersThread, { runtimeMode: "auto" }),
+          projectId: boxProject,
+        }).thread,
+      },
+      {
         id: EventId.make("seed:run:box"),
         type: "run.created",
         threadId: boxThread,
@@ -647,6 +660,50 @@ const failureOf = (result: McpSchema.CallToolResult) => {
   const text = result.content[0];
   return result.isError === true && text?.type === "text" ? JSON.parse(text.text) : undefined;
 };
+
+it.effect("relays a client reply with the link's fence and a retry key private to the client", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const seen = yield* Ref.make<Seen>(nothingSeen);
+      const linkSession = yield* Ref.make("");
+      const b = yield* serveBox(seen, linkSession);
+      const here = yield* PeerThreadRelay.layer.pipe(
+        Layer.provideMerge(layerLinkingEnvironment(laptop)),
+        Layer.provide(FetchHttpClient.layer),
+        Layer.build,
+      );
+      const links = Context.get(here, PeerLinks.PeerLinks);
+      const relay = Context.get(here, PeerThreadRelay.PeerThreadRelay);
+      const client = AuthSessionId.make("phone");
+      const reply = {
+        environmentId: box.environmentId,
+        threadId: boxThread,
+        message: "Continue here",
+        clientRequestId: "reply-1",
+      };
+      yield* linkTo(links, b, "auto");
+      yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
+      expect((yield* links.names)[0]?.canSend).toBe(true);
+      expect(
+        yield* relay.send({ ...reply, threadId: usersThread }, client).pipe(Effect.flip),
+      ).toMatchObject({ reason: "refused" });
+      yield* relay.send(reply, client);
+      yield* relay.send(reply, client);
+      yield* relay.send(reply, AuthSessionId.make("desktop"));
+      const { sends } = yield* Ref.get(seen);
+      expect(sends).toHaveLength(3);
+      expect(sends[0]).toMatchObject({ threadId: boxThread, text: reply.message });
+      expect(sends[0]?.linkedSender).toBeUndefined();
+      expect(sends[0]?.commandId).toBe(sends[1]?.commandId);
+      expect(sends[0]?.commandId).not.toBe(sends[2]?.commandId);
+      yield* links.unlink(box.environmentId);
+      yield* linkTo(links, b, "read-only");
+      expect((yield* links.names)[0]?.canSend).toBe(false);
+      yield* relay.send(reply, client).pipe(Effect.flip);
+      expect((yield* Ref.get(seen)).sends).toHaveLength(3);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
 
 it.effect("an agent here works on a linked environment's threads within its own modes", () =>
   Effect.scoped(

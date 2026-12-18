@@ -98,6 +98,16 @@ describe("workspace apps menu", () => {
     ).toEqual(["whatsapp", "projects", "camera", "beads", "usage"]);
   });
 
+  it("omits Projects and Usage when those labels are not provided", () => {
+    expect(
+      buildWorkspaceAppEntries({
+        labels: { beads: "Beads", camera: "Camera" },
+        selectedTab: "threads",
+        settingsOpen: false,
+      }).map((entry) => entry.id),
+    ).toEqual(["whatsapp", "camera", "beads"]);
+  });
+
   it("computes floating dock cell anchor rect in LTR and RTL", () => {
     const tabs = ["threads", "pullRequests", "apps", "settings"];
     const frame = { x: 8, y: 780, width: 296, height: 72 };

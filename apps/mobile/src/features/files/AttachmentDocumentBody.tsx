@@ -1,10 +1,22 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
-import { useIsFocused } from "@react-navigation/native";
-import { useRef, useState, useSyncExternalStore } from "react";
-import { AppState, View } from "react-native";
+import { useFocusEffect, useIsFocused } from "@react-navigation/native";
+import { useCallback, useRef, useState, useSyncExternalStore } from "react";
+import {
+  AppState,
+  BackHandler,
+  Platform,
+  Pressable,
+  UIManager,
+  View,
+  requireNativeComponent,
+  type NativeSyntheticEvent,
+  type ViewProps,
+} from "react-native";
+import type { WebView } from "react-native-webview";
 
 import { EmptyState } from "../../components/ui/EmptyState";
+import { AppText as Text } from "../../components/ui/AppText";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import type { useAttachmentDocument } from "../../lib/attachmentDocument";
 import { HtmlRenderWebView } from "../threads/HtmlRenderWebView";
@@ -128,6 +140,14 @@ export function AttachmentDocumentBody(props: {
         {...props.threadPageOf}
         onLoadError={() => setFailedUri(uri)}
       />
+    ) : props.htmlRender && props.threadPageOf && NativeTimeline ? (
+      <TimelineThreadPage
+        key={uri}
+        uri={uri}
+        title={props.name}
+        environmentId={props.threadPageOf.environmentId}
+        onLoadError={() => setFailedUri(uri)}
+      />
     ) : props.htmlRender ? (
       <HtmlRenderWebView
         key={uri}
@@ -152,6 +172,86 @@ export function AttachmentDocumentBody(props: {
         actionLabel={gt`Try again`}
         onAction={props.onOpenNative}
       />
+    </View>
+  );
+}
+
+const NativeTimeline =
+  Platform.OS === "android" && UIManager.hasViewManagerConfig("T3VoiceTimeline")
+    ? requireNativeComponent<
+        ViewProps & {
+          timelineAction: string;
+          onVoiceTimeline: (event: NativeSyntheticEvent<{ payload: string }>) => void;
+        }
+      >("T3VoiceTimeline")
+    : null;
+
+function TimelineThreadPage(props: {
+  readonly uri: string;
+  readonly title: string;
+  readonly environmentId: EnvironmentId;
+  readonly onLoadError: () => void;
+}) {
+  const gt = useGT();
+  const ref = useRef<WebView<object>>(null);
+  const actionId = useRef(0);
+  const [action, setAction] = useState("");
+  const [open, setOpen] = useState(false);
+  const publish = useCallback((payload: string) => {
+    ref.current?.injectJavaScript(
+      `window.dispatchEvent(new CustomEvent("t3-voice-timeline",{detail:JSON.parse(${JSON.stringify(payload)})}));true;`,
+    );
+  }, []);
+  const close = useCallback(() => {
+    setOpen(false);
+    setAction("");
+  }, []);
+  useFocusEffect(
+    useCallback(() => {
+      if (!open) return;
+      const event = BackHandler.addEventListener("hardwareBackPress", () => {
+        close();
+        return true;
+      });
+      return () => {
+        event.remove();
+        publish('{"version":1,"type":"closed"}');
+        close();
+      };
+    }, [open, close, publish]),
+  );
+
+  return (
+    <View className="flex-1">
+      <HtmlRenderWebView
+        {...props}
+        nested={false}
+        timeline={{
+          ref,
+          close,
+          open: () => setOpen(true),
+          action: (value) => {
+            if (open) setAction(`${++actionId.current}:${value}`);
+          },
+        }}
+      />
+      {open && NativeTimeline ? (
+        <View className="flex-row bg-sheet" style={{ height: 196, maxHeight: "46%" }}>
+          <NativeTimeline
+            style={{ flex: 1 }}
+            timelineAction={action}
+            onVoiceTimeline={(event) => publish(event.nativeEvent.payload)}
+          />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`Close`}
+            className="self-start px-3 py-3"
+            onPress={close}
+          >
+            <Text className="text-foreground text-xl">×</Text>
+          </Pressable>
+        </View>
+      ) : null}
     </View>
   );
 }

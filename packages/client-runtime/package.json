@@ -171,6 +171,10 @@
       "types": "./src/linkRequest.ts",
       "default": "./src/linkRequest.ts"
     },
+    "./peer-link-presentation": {
+      "types": "./src/peerLinkPresentation.ts",
+      "default": "./src/peerLinkPresentation.ts"
+    },
     "./scheduled-task-destination": {
       "types": "./src/scheduledTaskDestination.ts",
       "default": "./src/scheduledTaskDestination.ts"

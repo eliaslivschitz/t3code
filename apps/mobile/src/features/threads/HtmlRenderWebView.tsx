@@ -122,6 +122,12 @@ export function HtmlRenderWebView(props: {
   /** Where `t3-thread://` links in the page resolve from; without it they do nothing. */
   readonly environmentId?: EnvironmentId | null;
   readonly onLoadError?: () => void;
+  readonly timeline?: {
+    readonly ref: React.RefObject<WebView<object> | null>;
+    readonly open: () => void;
+    readonly action: (value: string) => void;
+    readonly close: () => void;
+  };
   /** Set only where the thread's own page is shown, so no other document can speak for the thread. */
   readonly threadPage?:
     | {
@@ -140,7 +146,8 @@ export function HtmlRenderWebView(props: {
   const [loaded, setLoaded] = useState(false);
   const [overflow, setOverflow] = useState(NO_OVERFLOW);
   const [preview, setPreview] = useState<FilePreviewSource | null>(null);
-  const webView = useRef<WebView<object>>(null);
+  const localRef = useRef<WebView<object>>(null);
+  const webView = props.timeline?.ref ?? localRef;
   const crashes = useRef(0);
   const shownTheme = useRef<HtmlRenderTheme | null>(null);
   const source = { uri: props.uri + htmlRenderThemeFragment(initialTheme) };
@@ -149,7 +156,7 @@ export function HtmlRenderWebView(props: {
     if (shownTheme.current === null || shownTheme.current === theme) return;
     shownTheme.current = theme;
     postTheme(webView.current, theme);
-  }, [theme]);
+  }, [theme, webView]);
   // The page can post anything at any time, so it speaks for the reader only around a touch this
   // view saw itself. The page's own report of a gesture counts for nothing here.
   const touchedAt = useRef(Number.NEGATIVE_INFINITY);
@@ -161,7 +168,7 @@ export function HtmlRenderWebView(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts the reactions' state into the already loaded WebView
   useEffect(() => {
     if (pageState !== null) postThreadPageState(webView.current, pageState, pageListening);
-  }, [pageState, pageListening]);
+  }, [pageState, pageListening, webView]);
   const restart = () => {
     crashes.current += 1;
     if (crashes.current > 1) {
@@ -213,8 +220,14 @@ export function HtmlRenderWebView(props: {
           const url = event.nativeEvent.targetUrl;
           if (/^https?:/i.test(url)) void openLink(url);
         }}
+        onLoadStart={() => props.timeline?.close()}
         onLoadEnd={() => {
           setLoaded(true);
+          if (props.timeline) {
+            webView.current?.injectJavaScript(
+              "window.t3VoiceTimeline=1;window.dispatchEvent(new Event('t3-voice-timeline-ready'));true;",
+            );
+          }
           shownTheme.current = theme;
           if (theme !== initialTheme) postTheme(webView.current, theme);
         }}
@@ -228,6 +241,18 @@ export function HtmlRenderWebView(props: {
             : HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
         }
         onMessage={(event: WebViewMessageEvent) => {
+          // Opening the trusted view never starts capture or sends audio back to the document.
+          if (props.timeline && event.nativeEvent.data.startsWith("t3:voice-timeline:")) {
+            if (Date.now() - touchedAt.current < 1000) {
+              touchedAt.current = Number.NEGATIVE_INFINITY;
+              const action = event.nativeEvent.data.slice("t3:voice-timeline:".length);
+              if (action === "open") props.timeline.open();
+              else if (action === "close") props.timeline.close();
+              else if (/^(?:(?:clip|tag):\d{1,3}:\d{1,3}:[0-3]|preview:[01]{1,300})$/.test(action))
+                props.timeline.action(action);
+            }
+            return;
+          }
           const message = parseMessage(event.nativeEvent.data);
           const image = imagePreviewSource(message);
           if (image !== null) {

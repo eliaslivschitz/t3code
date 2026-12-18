@@ -126,6 +126,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
   if (inWorkspace) {
     const menu = props.menus?.[0];
     const icon = typeof menu?.icon === "string" ? menu.icon : menu?.icon.android;
+    const projectsAction = props.actions?.find((action) => action.icon === "folder");
     return (
       <WorkspaceAppBar
         title={props.title}
@@ -138,6 +139,14 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
                 field: searchField,
                 onOpen: openSearch,
                 onClose: closeSearch,
+              }
+            : undefined
+        }
+        projects={
+          projectsAction
+            ? {
+                accessibilityLabel: projectsAction.accessibilityLabel,
+                onPress: projectsAction.onPress,
               }
             : undefined
         }

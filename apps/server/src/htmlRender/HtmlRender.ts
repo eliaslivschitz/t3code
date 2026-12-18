@@ -40,7 +40,8 @@ import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerConfig from "../config.ts";
 import { decodeHtmlAttribute } from "../project/ProjectFaviconResolver.ts";
-import { styleThreadPage } from "./threadPageAuthoring.ts";
+import { renderThreadSurface } from "./threadPageSurface.ts";
+import { styleThreadPage, threadPageMarker } from "./threadPageAuthoring.ts";
 import * as HeadlessChrome from "./headlessChrome.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
@@ -128,6 +129,45 @@ const HTML_CSS_SOURCE = new RegExp(
   String.raw`<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<script(?=[\s/>])(${TAG_BODY})(?:>|$)([\s\S]*?)(?:<\/script\s*>|$)|<style(?=[\s/>])${TAG_BODY}(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|<[a-z](${TAG_BODY})`,
   "gi",
 );
+export class ThreadPageSurfaceError extends Schema.TaggedError<ThreadPageSurfaceError>()(
+  "ThreadPageSurfaceError",
+  { reason: Schema.String },
+) {
+  override get message() {
+    return "Invalid thread page A2UI block. " + this.reason;
+  }
+}
+
+function compileThreadPage(source: string) {
+  if (!source.includes("application/a2ui+json")) return Effect.succeed(styleThreadPage(source));
+  return Effect.try({
+    try: () => {
+      let cursor = 0;
+      const parts: string[] = [];
+      const themed = source.includes(threadPageMarker);
+      for (const match of source.matchAll(HTML_CSS_SOURCE)) {
+        const [, attributes, body] = match;
+        if (
+          !attributes ||
+          !/^\s*type\s*=\s*(?:"application\/a2ui\+json"|'application\/a2ui\+json')\s*$/.test(
+            attributes,
+          )
+        )
+          continue;
+        if (!themed || !/<\/script\s*>$/i.test(match[0]))
+          throw new Error("Include the page marker and close the script tag.");
+        parts.push(source.slice(cursor, match.index), renderThreadSurface(body ?? ""));
+        cursor = match.index + match[0].length;
+      }
+      return styleThreadPage(parts.join("") + source.slice(cursor));
+    },
+    catch: (error) =>
+      new ThreadPageSurfaceError({
+        reason: error instanceof Error ? error.message.slice(0, 360) : "Check the component tree.",
+      }),
+  });
+}
+
 // Inside a tag, skip other attributes' quoted values, such as a title that mentions style=.
 // A quote opens a value only right after `=`; an unquoted value such as `it's` or `a="b` runs to a space.
 const TAG_STYLE =
@@ -228,6 +268,7 @@ export interface ThreadPageEdit {
 export type ThreadPageSource = HtmlRenderSource | { readonly edits: ReadonlyArray<ThreadPageEdit> };
 
 export type HtmlRenderPrepareError =
+  | ThreadPageSurfaceError
   | HtmlRenderImagesNotFoundError
   | HtmlRenderLocalImagesDeniedError
   | HtmlRenderImageTooLargeError
@@ -853,7 +894,7 @@ const make = Effect.gen(function* () {
         if (sourceBytes > MAX_THREAD_PAGE_SOURCE_BYTES) {
           return yield* new ThreadPageEditError({ edit: 0, reason: "too-large" });
         }
-        const html = yield* prepare(styleThreadPage(source), input.localImages);
+        const html = yield* prepare(yield* compileThreadPage(source), input.localImages);
         // Source first: if the page swap then fails, the next write rebuilds it from the source.
         yield* replaceFile(input.threadId, `${filePath}.txt`, source).pipe(
           Effect.andThen(replaceFile(input.threadId, filePath, html)),
@@ -909,7 +950,7 @@ const make = Effect.gen(function* () {
     const appearance = input.appearance ?? viewerTheme?.appearance ?? "dark";
     const source = yield* readSource(input);
     yield* rejectViewportHeight(source);
-    const inlined = yield* inline(styleThreadPage(source), input.localImages);
+    const inlined = yield* inline(yield* compileThreadPage(source), input.localImages);
     const executable = yield* previewBrowser.executable;
     const baseTheme = htmlRenderTheme(
       appearance === "light" ? T3_CODE_LIGHT_THEME_COLORS : T3_CODE_DARK_THEME_COLORS,

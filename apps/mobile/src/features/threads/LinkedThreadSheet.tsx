@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
   StackActions,
   useIsFocused,
@@ -7,6 +8,7 @@ import {
 import {
   isLinkedThreadWorking,
   linkedThreadFailure,
+  linkedThreadSendError,
   type LinkedThreadFailure,
   type LinkedThreadTarget,
 } from "@t3tools/client-runtime/linked-thread";
@@ -20,16 +22,19 @@ import {
   transitionThreadHistoryAutoLoad,
   type ThreadHistoryAutoLoadState,
 } from "@t3tools/client-runtime/state/threads";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ORCHESTRATOR_MCP_PROMPT_MAX_LENGTH, ThreadId } from "@t3tools/contracts";
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import type * as React from "react";
 import { AppState, Pressable, ScrollView, View } from "react-native";
+import { KeyboardAvoidingView, useKeyboardState } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { AppText as Text } from "../../components/ui/AppText";
+import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { IconButton } from "../../components/ui/IconButton";
+import { uuidv4 } from "../../lib/uuid";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { useEnvironments } from "../../state/environments";
@@ -208,37 +213,93 @@ function FailureCard(props: {
   );
 }
 
-/**
- * Stands where a composer would: the thread takes no messages from here. `action` is the one way
- * forward it offers, and `notice` what came of it.
- */
 function LinkedThreadComposer(props: {
-  /** The linked environment the thread is on. */
-  readonly label: string;
-  /** The environment that reads it. */
+  readonly target: LinkedThreadTarget;
   readonly via: string;
   readonly working: boolean;
-  readonly action?: React.ReactNode;
-  readonly notice?: React.ReactNode;
+  readonly offline: boolean;
+  readonly connecting: boolean;
+  readonly onConnect: () => void;
+  readonly notice: React.ReactNode;
 }) {
-  const { label, via } = props;
+  const { target, via } = props;
+  const { label } = target;
   const gt = useGT();
+  const m = useMessages();
+  const reply = useAtomValue(peerLinkEnvironment.threadReply(target));
+  const route = (
+    <Text numberOfLines={2} className="min-w-0 shrink font-sans text-xs text-foreground-secondary">
+      {props.working
+        ? gt`On ${{ label }} via ${{ via }} · Working`
+        : gt`On ${{ label }} via ${{ via }}`}
+    </Text>
+  );
   return (
     <>
       {props.notice}
-      <ReadOnlyComposerBar>
-        <View accessible className="min-w-0 flex-1 gap-0.5">
-          <Text numberOfLines={1} className="font-t3-bold text-sm text-foreground">
-            <T>Read-only</T>
-          </Text>
-          <Text numberOfLines={1} className="font-sans text-xs text-foreground-secondary">
-            {props.working
-              ? gt`On ${{ label }} via ${{ via }} · Working`
-              : gt`On ${{ label }} via ${{ via }}`}
-          </Text>
+      {reply === null ? (
+        <ReadOnlyComposerBar>
+          <View accessible className="min-w-0 flex-1 gap-0.5">
+            <Text numberOfLines={1} className="font-t3-bold text-sm text-foreground">
+              <T>Read-only</T>
+            </Text>
+            {route}
+          </View>
+          <Button
+            tone="secondary"
+            label={gt`Connect to interact`}
+            loading={props.connecting}
+            onPress={props.onConnect}
+          />
+        </ReadOnlyComposerBar>
+      ) : (
+        <View className="gap-1 rounded-[28px] border border-border-subtle bg-card-alt px-2 pb-2 pt-1">
+          <View className="flex-row items-center justify-between gap-2 px-3">
+            {route}
+            <Pressable
+              accessibilityRole="button"
+              className="min-h-11 max-w-[45%] justify-center"
+              disabled={props.connecting || reply.sending}
+              onPress={props.onConnect}
+            >
+              <Text className="font-t3-medium text-end text-xs text-foreground-secondary">
+                <T>Connect directly</T>
+              </Text>
+            </Pressable>
+          </View>
+          {reply.error === undefined ? null : (
+            <Text accessibilityLiveRegion="polite" className="px-3 text-sm text-danger-foreground">
+              {linkedThreadSendError(reply.error, m)}
+            </Text>
+          )}
+          <View className="flex-row items-end gap-2">
+            <TextInput
+              multiline
+              maxLength={ORCHESTRATOR_MCP_PROMPT_MAX_LENGTH}
+              placeholder={gt`Reply…`}
+              accessibilityLabel={gt`Reply…`}
+              placeholderTextColorClassName="accent-foreground-muted"
+              className="max-h-36 min-h-12 min-w-0 flex-1 px-3 py-3 text-base text-foreground"
+              value={reply.text}
+              onChangeText={reply.onChangeText}
+              editable={!reply.sending}
+            />
+            {reply.sending ? (
+              <View className="size-12 items-center justify-center">
+                <AppActivityIndicator />
+              </View>
+            ) : (
+              <IconButton
+                icon="arrow.up"
+                variant="primary"
+                accessibilityLabel={gt`Send message`}
+                disabled={props.offline || props.connecting || !reply.text.trim()}
+                onPress={() => void reply.send(uuidv4)}
+              />
+            )}
+          </View>
         </View>
-        {props.action}
-      </ReadOnlyComposerBar>
+      )}
     </>
   );
 }
@@ -250,11 +311,7 @@ const subscribeAppState = (onChange: () => void) => {
 const appIsActive = () => AppState.currentState === "active";
 const nowTimestampMs = () => performance.now();
 
-/**
- * A linked environment's thread, read through the environment this app is connected to. The app
- * never connects to the linked one, so the view only reads. It shows in the inspector, where
- * `presentation` maximizes it, or as its own screen, where `presentation` closes it.
- */
+/** A linked thread in the inspector or as its own screen, relayed through the current environment. */
 export function LinkedThreadView(props: {
   readonly target: LinkedThreadTarget;
   /** Closes the screen by going back when absent. */
@@ -268,6 +325,7 @@ export function LinkedThreadView(props: {
   const presentation = props.presentation ?? { onClose: () => navigation.goBack() };
   const inInspector = "onMaximize" in presentation;
   const insets = useSafeAreaInsets();
+  const keyboardVisible = useKeyboardState((state) => state.isVisible);
   const via =
     useEnvironments().environments.find(
       (environment) => environment.environmentId === target.viaEnvironmentId,
@@ -423,7 +481,7 @@ export function LinkedThreadView(props: {
   const connect = async () => {
     const outcome = await connection.connect();
     if (outcome.type === "unreachable" || !shown.current) return;
-    // The read-only view gives way either way: the thread opens where the app is now connected,
+    // The linked view gives way either way: the thread opens where the app is now connected,
     // or the add-environment screen takes its place. In the inspector the thread replaces it there.
     if (outcome.type === "connected") {
       if (!inInspector) navigation.goBack();
@@ -436,7 +494,12 @@ export function LinkedThreadView(props: {
     }
   };
   return (
-    <View collapsable={false} className={inInspector ? "flex-1 bg-screen" : "flex-1 bg-sheet"}>
+    <KeyboardAvoidingView
+      automaticOffset
+      behavior="height"
+      collapsable={false}
+      className={inInspector ? "flex-1 bg-screen" : "flex-1 bg-sheet"}
+    >
       <ThreadInspectorHeader
         {...presentation}
         title={projection?.thread.title || target.title || gt`Thread on ${{ label }}`}
@@ -445,6 +508,8 @@ export function LinkedThreadView(props: {
         <ScrollView
           ref={scroll}
           nestedScrollEnabled
+          keyboardDismissMode="on-drag"
+          keyboardShouldPersistTaps="handled"
           className="flex-1"
           contentInsetAdjustmentBehavior="automatic"
           contentContainerClassName="gap-3 px-5 pb-3 pt-3"
@@ -590,20 +655,15 @@ export function LinkedThreadView(props: {
         </ScrollView>
         <View
           className="gap-2 px-3 pt-1.5"
-          style={{ paddingBottom: Math.max(insets.bottom, 10) + 6 }}
+          style={{ paddingBottom: keyboardVisible ? 8 : Math.max(insets.bottom, 10) + 6 }}
         >
           <LinkedThreadComposer
-            label={label}
+            target={target}
             via={via}
             working={working}
-            action={
-              <Button
-                tone="secondary"
-                label={gt`Connect to interact`}
-                loading={connectState.phase === "connecting"}
-                onPress={() => void connect()}
-              />
-            }
+            offline={failure !== null || !focused || !appActive}
+            connecting={connectState.phase === "connecting"}
+            onConnect={() => void connect()}
             notice={
               connectState.phase === "connecting" ? (
                 <Text
@@ -632,11 +692,11 @@ export function LinkedThreadView(props: {
           />
         </View>
       </ScreenContent>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
-/** The read-only view as its own screen: a sheet, or the whole screen when maximized from the inspector. */
+/** The linked view as its own screen: a sheet, or the whole screen when maximized from the inspector. */
 export function LinkedThreadSheet({ route }: StaticScreenProps<LinkedThreadRouteParams>) {
   const { viaEnvironmentId, environmentId, threadId, label, title } = route.params;
   return (

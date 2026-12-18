@@ -27,7 +27,7 @@ import { useAtomCommand } from "./use-atom-command";
 
 /**
  * How a click opens a thread `panelRef` says is on a linked environment: in place when this client
- * is connected there, else read-only through `panelRef`'s environment, in its right panel or on
+ * is connected there, else through `panelRef`'s environment, in its right panel or on
  * the main screen as the click asks. A saved environment whose link is gone opens in place.
  */
 export function useLinkedThreadOpener(
@@ -184,7 +184,7 @@ const linkedEnvironmentConnectAtom = Atom.family((key: string) =>
 /**
  * Connects this client to the environment `surface`'s thread lives in. One step when the linking
  * environment can get a pairing for this client: the thread then opens there, in place of the
- * read-only view. Otherwise the add-environment dialog opens for that machine. `panelRef` is the
+ * linked view. Otherwise the add-environment dialog opens for that machine. `panelRef` is the
  * thread whose panel shows the read, or null on the main screen.
  */
 export function useConnectLinkedEnvironment(
@@ -268,7 +268,7 @@ export function useConnectLinkedEnvironment(
       void navigate({
         to: "/$environmentId/$threadId",
         params: buildThreadRouteParams(scopeThreadRef(surface.environmentId, surface.threadId)),
-        // The read-only page has nothing left to go back to.
+        // The linked page has nothing left to go back to.
         replace: panelRef === null,
       });
       return outcome;

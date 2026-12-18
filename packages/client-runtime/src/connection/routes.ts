@@ -4,7 +4,7 @@ import {
   isSharedAddressSpaceHost,
   isTailnetHost,
 } from "@t3tools/shared/hostClassification";
-import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts";
+import type { DesktopSshEnvironmentTarget, PeerLinkSummary } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 
 import {
@@ -251,6 +251,50 @@ function routeAddressKey(route: ConnectionRoute): string | null {
 }
 
 const T3_CONNECT_NAME = "T3 Connect";
+
+/** A link's addresses belong to the source server. Its loopback is not this client. */
+function peerRouteLabel(url: URL, resolve: M): string {
+  switch (directAddressKind(url.hostname)) {
+    case "loopback":
+      return resolve(msg("Loopback"));
+    case "lan":
+      return "LAN";
+    case "tailnet":
+      return "Tailscale";
+    case "vpn":
+      return "VPN";
+    case "public":
+      return url.protocol === "https:" && url.hostname.endsWith(".t3coderelay.com")
+        ? T3_CONNECT_NAME
+        : resolve(msg("Remote link"));
+  }
+}
+
+export function peerLinkRoutes(
+  link: Pick<PeerLinkSummary, "urls" | "status" | "respondingUrl">,
+  resolve: M = mSource,
+) {
+  const addresses = link.urls.flatMap((address) => {
+    let url: URL;
+    try {
+      url = new URL(address);
+    } catch {
+      return [];
+    }
+    if (url.protocol !== "http:" && url.protocol !== "https:") return [];
+    return [
+      {
+        address: url.origin,
+        label: peerRouteLabel(url, resolve),
+        answered: link.status === "reachable" && address === link.respondingUrl,
+      },
+    ];
+  });
+  return {
+    addresses,
+    label: [...new Set(addresses.map((route) => route.label))].join(" · "),
+  };
+}
 
 /** @public */
 export function connectionRouteLabelText(route: ConnectionRoute, resolve: M = mSource): string {

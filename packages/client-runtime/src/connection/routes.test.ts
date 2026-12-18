@@ -20,6 +20,7 @@ import {
   entryWithRoutes,
   mergeLearnedRoutes,
   isDirectUploadConnection,
+  peerLinkRoutes,
   routeKeepsItsHost,
   routesAfterRemoving,
   sendsTokenInClear,
@@ -84,6 +85,23 @@ describe("connection routes", () => {
     expect(routeKeepsItsHost(LAN)).toBe(false);
     expect(routeKeepsItsHost(direct("http", "http://desk.example.com/"))).toBe(false);
     expect(routeKeepsItsHost(RELAY)).toBe(false);
+  });
+
+  it("identifies the answering peer address without guessing or exposing pairing data", () => {
+    const local = "http://127.0.0.1:13783";
+    const tailnet = "https://tablet.tail1234.ts.net";
+    const link = { status: "reachable", urls: [local, tailnet] } as const;
+    expect(peerLinkRoutes(link).addresses.some((route) => route.answered)).toBe(false);
+    expect(peerLinkRoutes({ ...link, respondingUrl: tailnet }).addresses).toEqual([
+      { label: "Loopback", address: local, answered: false },
+      { label: "Tailscale", address: tailnet, answered: true },
+    ]);
+    expect(
+      peerLinkRoutes({
+        status: "unreachable",
+        urls: ["https://user:pass@box.t3coderelay.com/pair?token=value#private", "invalid"],
+      }).addresses,
+    ).toEqual([{ label: "T3 Connect", address: "https://box.t3coderelay.com", answered: false }]);
   });
 
   it("takes large uploads only on loopback and Tailscale routes it reaches itself", () => {

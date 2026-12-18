@@ -89,6 +89,18 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
         onSubmit: () => searchHistory.remember(search.value),
         onClear: () => searchHistory.remember(search.value),
       }}
+      actions={
+        props.onOpenProjects && connectionState.hasConnections
+          ? [
+              {
+                accessibilityLabel: gt`Projects`,
+                icon: "folder",
+                onPress: props.onOpenProjects,
+                pinned: true,
+              },
+            ]
+          : undefined
+      }
       menus={
         connectionState.hasConnections
           ? [

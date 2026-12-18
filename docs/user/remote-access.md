@@ -102,9 +102,11 @@ Link two T3 Code machines so agents on one can launch, message, delegate to, and
 - **Access boundary**: Agents never get more permissions on the target than the link's access level or their own thread mode. Below Full access, linked agents can only modify threads they started and skip project setup scripts.
 - **Delegation**: Agents can target a linked machine with `delegate_task`, or ask you to link an unlinked machine via an in-thread approval card.
 
-### Read a linked machine's threads
+### Reply to a linked machine's thread
 
-Open a delegated task or thread link on a linked machine to follow it live (read-only) in the right panel without pairing your client directly. Click **Connect to interact** to pair and take action (one-click if the link has Full access and you can manage access). Files, images, and HTML renders stay on the remote machine until you connect directly.
+Open a delegated task or thread link to follow the conversation live. If you and the link can send messages to that thread, type a reply in the box below it. Your current machine forwards the text, so your phone or browser only needs to reach that machine. If delivery is uncertain, send the same draft again to retry.
+
+Use **Connect directly** to pair with the other machine for files, images, HTML renders, and other controls. In a read-only view, the button is **Connect to interact**. A full-access link can pair you in one click if you can manage access.
 
 ### Continue a thread on another machine
 

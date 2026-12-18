@@ -2361,7 +2361,6 @@
   "bae722e02c33e562": [["version"], " · Neueste ", ["latest"]],
   "02d00026151dc9b2": "Aktualisiere diesen Anbieter auf dem Rechner der Umgebung.",
   "028bf979f151d2a6": [["provider"], " aktualisieren"],
-  "8a8ff278f0e01f14": "Cloud-Umgebungen aktualisieren",
   "27c4ea0622dd8d08": "Noch keine Umgebungen verbunden.",
   "20fb17df3ae85930": "Tippe auf +, um eine hinzuzufügen.",
   "30744965b7824336": "Aus",
@@ -11168,19 +11167,32 @@
   "b550d04490078bda": "Agenten hier können dann auf jedem ausgewählten Rechner Threads starten, ihnen Nachrichten senden und auf sie warten. Jede Verknüpfung erscheint unter „Autorisierte Clients“ in „Freigabe & Zugriff“ des jeweiligen Rechners und kann dort widerrufen werden.",
   "c2553b323479499a": "Diese App kennt keine anderen Rechner. Füge sie zuerst unter „Umgebungen“ hinzu.",
   "03860d65c4052ab5": "Es wird geprüft, welche Rechner bereits verknüpft sind…",
-  "78258a630e2c20fe": ["Verknüpft von ", ["environment"]],
-  "795a90347cecb382": "Abgelaufen. Verknüpfe es erneut mit einem neuen Kopplungscode.",
-  "5b60debdda719afc": "Antwortet gerade nicht.",
-  "03620c7b7897054d": [
+  "5fb2c60272def044": [
+    "Agenten auf ",
+    ["environment"],
+    " können diese Verknüpfungen auch dann nutzen, wenn dieses Gerät keine Verbindung zu den anderen Rechnern hat."
+  ],
+  "6ae265d3fb660da8": "Verknüpfte Umgebungen konnten nicht geladen werden",
+  "e0817800dcff657b": "Verknüpfte Umgebungen werden geladen…",
+  "0b6c86f601844b68": "Keine verknüpften Umgebungen",
+  "b3f75956c0383b83": "Abgelaufen",
+  "515e51144f464bb3": "Antwortet nicht",
+  "64cb46f72002c126": "Fehlerhaft",
+  "2786de6f143eba15": [
     [
-      "count",
+      "days",
       "plural",
-      {
-        "one": ["Läuft in ", ["count"], " Tag ab"],
-        "other": ["Läuft in ", ["count"], " Tagen ab"]
-      }
+      { "one": ["Läuft in ", ["days"], " Tag ab"], "other": ["Läuft in ", ["days"], " Tagen ab"] }
     ]
   ],
+  "01e73558dca53712": "Zugriff",
+  "1348ec7fbac528d1": "Zuletzt erreicht",
+  "58e23eb01b2ad23a": "Läuft ab",
+  "cad025754d337625": "Verknüpft",
+  "4d0210586d9bbbb0": "Zuerst geantwortet",
+  "b87220db19734f3d": "Lokale Schleife",
+  "78258a630e2c20fe": ["Verknüpft von ", ["environment"]],
+  "795a90347cecb382": "Abgelaufen. Verknüpfe es erneut mit einem neuen Kopplungscode.",
   "b76bd86598f18228": "Erreichbar",
   "4c6b2d924da2c94d": "Noch keine Umgebungen verbunden.",
   "28494052dfb4647a": [
@@ -12628,10 +12640,10 @@
   "30fce0881e60f363": ["Agent ", ["label"], " stoppen"],
   "721cb639ea5ceb9c": "Vom Anbieter verwalteter Agent. Seine Arbeit erscheint im Transkript.",
   "80c7d5ba3fa1bc47": "Öffnet den Thread dieses Agenten",
-  "1d6d80b2f96bbc4e": [
-    "Öffnet eine schreibgeschützte Ansicht des Threads dieses Agenten auf ",
-    ["label"]
-  ],
+  "aaafd37723719c64": "Die verknüpfte Umgebung hat diese Nachricht abgelehnt.",
+  "6a76289478167f32": "Zustellung unbestätigt. Zum Wiederholen erneut senden.",
+  "d821c42a8ec44a29": "Direkt verbinden",
+  "b424fdeea5ac5609": ["Öffnet den Thread dieses Agenten auf ", ["label"]],
   "9f8dd2a1ed8088ef": [["title"], " neu anordnen"],
   "dc00611d101531f3": "„Nach oben“ und „Nach unten“ ordnen innerhalb dieses Bereichs neu. Andere Aktionen verschieben zwischen Bereichen.",
   "667bf02685203ecc": "Threads anordnen schließen",
@@ -14912,8 +14924,8 @@
   "99f1d8f98197d4a0": [["name"], " konnte nicht verschoben werden"],
   "95e0194e31cb8bf9": "Thread-Übersicht",
   "0dd94cb7da15e43a": "Nur geladene Aktivitäten werden angezeigt",
-  "dd419fe8e13c4023": "Anfrage an den Agenten entwerfen",
   "e654f5bdf58669a8": "Visuelle Zusammenfassung",
+  "935644a3213be7b6": "Passende Skills finden",
   "e5c1e1cb73b93eee": "Anforderungen prüfen",
   "fb2d5977fa6e2ee3": "Nächste Schritte",
   "c88e416e195a76ea": "Recherche",
@@ -14924,7 +14936,7 @@
   "4a9b4bdfc8ebef01": "Skill-Verweise",
   "9b88dabfcca5a580": "Fehlgeschlagene Aktionen",
   "580275b5fc9f9022": "Aufgaben",
-  "232dc0f8100109e8": "Zum Entwurf hinzufügen",
+  "3ffe284479376d65": "An Nebenchat senden",
   "68e56a0623cc6664": "Skill erstellen",
   "8d564b14fd1c9efa": "Workflow erstellen",
   "c598f84efb5ae251": "Entscheidungsprotokoll",

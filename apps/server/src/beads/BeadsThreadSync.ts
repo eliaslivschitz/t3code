@@ -33,6 +33,7 @@ const SYNC_EVENT_TYPES = [
   "thread.archived",
   "thread.unarchived",
   "thread.deleted",
+  "thread.guest-share-updated",
 ] as const satisfies ReadonlyArray<OrchestrationV2DomainEvent["type"]>;
 const THREAD_STATUSES = ["open", "in_progress", "blocked", "deferred", "closed"];
 const THREAD_BEADS_LIMIT = 500;
@@ -40,6 +41,7 @@ const THREAD_BEADS_LIMIT = 500;
 const ATTEMPTS = 3;
 /** Longer than BeadsService's wait before it starts a failed `bd serve` again. */
 const RETRY_SPACING = "10 seconds";
+const RESTART_AFTER_FAILURE = "1 minute";
 
 const CLIENT_COMMAND_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -55,7 +57,7 @@ export const isOwnerCommand = (commandId: CommandId | null): boolean =>
  * close: the thread settled. reopen: the owner took it back. note-wake: it woke without the
  * owner. hold: archived or deleted, so its open beads wait for the owner. release: unarchived.
  */
-type SyncStep = "close" | "reopen" | "note-wake" | "hold" | "release";
+type SyncStep = "close" | "reopen" | "note-wake" | "hold" | "release" | "retire";
 
 type SyncEvent = OrchestrationV2DomainEvent & {
   readonly type: (typeof SYNC_EVENT_TYPES)[number];
@@ -68,8 +70,16 @@ const syncStepOf = (event: SyncEvent, commandId: CommandId | null): SyncStep | n
   switch (event.type) {
     case "thread.settled":
       return "close";
-    case "thread.unsettled":
-      return isOwnerCommand(commandId) ? "reopen" : "note-wake";
+    case "thread.unsettled": {
+      if (!isOwnerCommand(commandId)) return "note-wake";
+      // A message to a thread an agent already woke repeats the event without a new
+      // `unsettledAt`; only the owner actually taking it back reopens.
+      const unsettledAt = event.payload.unsettledAt;
+      return unsettledAt != null &&
+        DateTime.toEpochMillis(unsettledAt) === DateTime.toEpochMillis(event.occurredAt)
+        ? "reopen"
+        : null;
+    }
     case "thread.pinned": {
       // Pinning a settled thread makes it active and stamps `unsettledAt` with the event's time.
       const unsettledAt = event.payload.unsettledAt;
@@ -80,8 +90,17 @@ const syncStepOf = (event: SyncEvent, commandId: CommandId | null): SyncStep | n
       return isOwnerCommand(commandId) ? "reopen" : "note-wake";
     }
     case "thread.archived":
-    case "thread.deleted":
       return "hold";
+    case "thread.deleted":
+      return "retire";
+    case "thread.guest-share-updated": {
+      // A guest's message brings a settled thread back inside this event, with no unsettle event.
+      const unsettledAt = event.payload.unsettledAt;
+      return unsettledAt != null &&
+        DateTime.toEpochMillis(unsettledAt) === DateTime.toEpochMillis(event.occurredAt)
+        ? "note-wake"
+        : null;
+    }
     case "thread.unarchived":
       // Unarchiving keeps a settled thread settled, so its beads still wait for the owner.
       return event.payload.settledAt !== null || event.payload.settledOverride === "settled"
@@ -96,7 +115,10 @@ interface ThreadBead {
   readonly ownerCloses: boolean;
   /** `waiting-owner` as this bead spells it; bd removes a label only by its exact spelling. */
   readonly waitingLabels: ReadonlyArray<string>;
+  readonly closeReason: string | null;
 }
+
+const SYNC_CLOSE_REASON = "Its thread settled:";
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null;
@@ -127,6 +149,7 @@ const threadBeadsOf = (page: unknown, threadId: ThreadId): ReadonlyArray<ThreadB
           (label): label is string =>
             typeof label === "string" && isLabel(BEADS_WAITING_OWNER_LABEL)(label),
         ),
+        closeReason: typeof record.close_reason === "string" ? record.close_reason : null,
       },
     ];
   });
@@ -234,6 +257,16 @@ const make = Effect.gen(function* () {
     const closed = new Set(
       threadBeads.filter((bead) => bead.status === "closed").map((bead) => bead.id),
     );
+    // Closed by this sync and not reopened and closed again by someone else since.
+    const closedBySyncNow = new Set(
+      threadBeads
+        .filter(
+          (bead) =>
+            bead.status === "closed" &&
+            (bead.closeReason === null || bead.closeReason.startsWith(SYNC_CLOSE_REASON)),
+        )
+        .map((bead) => bead.id),
+    );
 
     const untrack = (beadId: string) => sql`
       DELETE FROM beads_thread_sync_closed
@@ -256,11 +289,18 @@ const make = Effect.gen(function* () {
                 ON CONFLICT (thread_id, project_id, bead_id) DO UPDATE SET wake_noted = 0
               `.pipe(
                 Effect.andThen(
-                  beads.request(projectId, {
-                    method: "POST",
-                    path: issuePath(bead.id, ":close"),
-                    body: { actor: SYNC_ACTOR, reason: `Its thread settled: ${link}` },
-                  }),
+                  beads
+                    .request(projectId, {
+                      method: "POST",
+                      path: issuePath(bead.id, ":close"),
+                      body: { actor: SYNC_ACTOR, reason: `${SYNC_CLOSE_REASON} ${link}` },
+                    })
+                    .pipe(
+                      // A close that never happened is not this sync's to reopen later.
+                      Effect.catchCause((cause) =>
+                        untrack(bead.id).pipe(Effect.andThen(Effect.failCause(cause))),
+                      ),
+                    ),
                 ),
                 // The turn judge closed it first: the judge's close is not this sync's to undo.
                 Effect.flatMap((response) =>
@@ -272,7 +312,7 @@ const make = Effect.gen(function* () {
       case "reopen": {
         const rows = yield* closedBySync(threadId, projectId);
         yield* forEachBead(rows, (row) =>
-          (closed.has(row.bead_id)
+          (closedBySyncNow.has(row.bead_id)
             ? send(projectId, {
                 method: "POST",
                 path: issuePath(row.bead_id, ":reopen"),
@@ -312,6 +352,13 @@ const make = Effect.gen(function* () {
         return;
       }
       case "hold":
+      case "retire":
+        if (step === "retire") {
+          yield* sql`
+            DELETE FROM beads_thread_sync_closed
+            WHERE thread_id = ${threadId} AND project_id = ${projectId}
+          `;
+        }
         yield* forEachBead(open, (bead) =>
           holdForOwner(
             projectId,
@@ -409,7 +456,10 @@ const make = Effect.gen(function* () {
 
   const start: BeadsThreadSync["Service"]["start"] = Effect.fn("BeadsThreadSync.start")(
     function* () {
-      yield* forkParked(run());
+      // `run` logs and returns when it fails; the cursor makes starting it again safe.
+      yield* forkParked(
+        run().pipe(Effect.andThen(Effect.sleep(RESTART_AFTER_FAILURE)), Effect.forever),
+      );
     },
   );
 

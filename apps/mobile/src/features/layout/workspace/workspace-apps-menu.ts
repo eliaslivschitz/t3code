@@ -63,12 +63,13 @@ export function workspaceAppRoute(app: keyof typeof WORKSPACE_APP_ROUTES) {
 export function buildWorkspaceAppEntries(input: {
   /**
    * `camera` is set only where the native camera is built in (Android). `projects` is left out in
-   * Android split view, where the projects pane shows beside the thread list.
+   * Android split view, where the projects pane shows beside the thread list. Android omits
+   * `projects` and `usage` because those live on the thread header and dock.
    */
   readonly labels: {
     readonly projects?: string;
     readonly beads: string;
-    readonly usage: string;
+    readonly usage?: string;
     readonly camera?: string;
   };
   readonly selectedTab: WorkspaceTab;
@@ -107,12 +108,16 @@ export function buildWorkspaceAppEntries(input: {
       icon: "circle.inset.filled",
       selected: !input.settingsOpen && input.selectedTab === "beads",
     },
-    {
-      id: "usage",
-      title: input.labels.usage,
-      icon: "chart.bar.xaxis",
-      selected: !input.settingsOpen && input.selectedTab === "usage",
-    },
+    ...(input.labels.usage
+      ? [
+          {
+            id: "usage" as const,
+            title: input.labels.usage,
+            icon: "chart.bar.xaxis" as const,
+            selected: !input.settingsOpen && input.selectedTab === "usage",
+          },
+        ]
+      : []),
   ];
 }
 
@@ -120,7 +125,7 @@ export function buildWorkspaceAppMenuActions(input: {
   readonly labels: {
     readonly projects?: string;
     readonly beads: string;
-    readonly usage: string;
+    readonly usage?: string;
     readonly camera?: string;
   };
   readonly selectedTab: WorkspaceTab;

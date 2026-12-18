@@ -1,0 +1,516 @@
+package com.t3tools.t3code.plus.control;
+
+import ai.onnxruntime.*;
+import android.Manifest;
+import android.app.Activity;
+import android.content.pm.PackageManager;
+import android.media.AudioFormat;
+import android.media.AudioRecord;
+import android.media.MediaRecorder;
+import android.os.Environment;
+import android.system.Os;
+import android.util.Base64;
+import android.view.*;
+import android.webkit.*;
+import com.facebook.react.bridge.Arguments;
+import com.facebook.react.bridge.LifecycleEventListener;
+import com.facebook.react.bridge.WritableMap;
+import com.facebook.react.modules.core.PermissionAwareActivity;
+import com.facebook.react.uimanager.ThemedReactContext;
+import com.facebook.react.uimanager.UIManagerHelper;
+import com.facebook.react.uimanager.events.Event;
+import java.io.*;
+import java.nio.*;
+import java.nio.file.*;
+import java.security.MessageDigest;
+import java.util.*;
+import org.json.*;
+
+public final class VoiceTimelineView extends WebView implements LifecycleEventListener {
+  private final ThemedReactContext context;
+  private final Engine engine = new Engine();
+  private volatile boolean disposed;
+
+  public VoiceTimelineView(ThemedReactContext context) {
+    super(context);
+    this.context = context;
+    WebSettings settings = getSettings();
+    settings.setJavaScriptEnabled(true);
+    settings.setDomStorageEnabled(true);
+    settings.setMediaPlaybackRequiresUserGesture(false);
+    settings.setAllowFileAccess(false);
+    settings.setAllowContentAccess(false);
+    settings.setBlockNetworkLoads(true);
+    setBackgroundColor(0xff0c1115);
+    setWebViewClient(
+        new WebViewClient() {
+          @Override
+          public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            return true;
+          }
+        });
+    // Only packaged markup runs here. The thread document never receives this bridge or PCM.
+    addJavascriptInterface(engine, "FoldVoice");
+    context.addLifecycleEventListener(this);
+    try {
+      String html = asset("index.html").replace("/*ENGINE*/", asset("voice.js"));
+      // Same private origin as the T3+ local lab, so an existing enrollment stays on the device.
+      loadDataWithBaseURL(
+          "https://pages.t3plus.invalid/voice-lab-f8/", html, "text/html", "UTF-8", null);
+    } catch (IOException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  private String asset(String name) throws IOException {
+    try (InputStream in = context.getAssets().open("voice-timeline/" + name)) {
+      ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+      byte[] buffer = new byte[8192];
+      int n;
+      while ((n = in.read(buffer)) != -1) bytes.write(buffer, 0, n);
+      return bytes.toString("UTF-8");
+    }
+  }
+
+  private void askPermission() {
+    Activity activity = context.getCurrentActivity();
+    if (!(activity instanceof PermissionAwareActivity owner)) return;
+    owner.requestPermissions(
+        new String[] {Manifest.permission.RECORD_AUDIO},
+        9618,
+        (code, perms, grants) -> {
+          if (code != 9618) return false;
+          boolean ok = grants.length > 0 && grants[0] == PackageManager.PERMISSION_GRANTED;
+          if (!disposed) evaluateJavascript("window.onLabPermission?.(" + ok + ")", null);
+          return true;
+        });
+  }
+
+  @Override
+  public void onHostResume() {
+    if (!disposed) {
+      foreground = true;
+      onResume();
+    }
+  }
+
+  @Override
+  public void onHostPause() {
+    synchronized (micLock) {
+      foreground = false;
+      stopCapture();
+    }
+    if (!disposed) {
+      evaluateJavascript("window.dispatchEvent(new Event('pagehide'))", null);
+      onPause();
+    }
+  }
+
+  @Override
+  protected void onDetachedFromWindow() {
+    stopCapture();
+    super.onDetachedFromWindow();
+  }
+
+  @Override
+  public void onHostDestroy() {
+    dispose();
+  }
+
+  public void dispose() {
+    if (disposed) return;
+    disposed = true;
+    context.removeLifecycleEventListener(this);
+    stopCapture();
+    removeJavascriptInterface("FoldVoice");
+    destroy();
+    new Thread(engine::close, "Release speaker model").start();
+  }
+
+  private final Object micLock = new Object();
+  private volatile boolean foreground;
+  private volatile AudioRecord recorder;
+  private volatile int recordingId;
+
+  private void stopCapture() {
+    synchronized (micLock) {
+      AudioRecord old = recorder;
+      recorder = null;
+      if (old != null)
+        try {
+          old.stop();
+        } catch (IllegalStateException ignored) {
+        }
+    }
+  }
+
+  private void postFrame(int id, String base64) {
+    post(
+        () -> {
+          if (foreground && id == recordingId && !disposed)
+            evaluateJavascript("window.onLabFrame?.(" + id + ",'" + base64 + "')", null);
+        });
+  }
+
+  private void capture(AudioRecord mic, int id, int frames) {
+    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO);
+    byte[] bytes = new byte[3200];
+    try {
+      for (int i = 0; i < frames && recorder == mic; i++) {
+        int pos = 0;
+        while (pos < bytes.length && recorder == mic) {
+          int n = mic.read(bytes, pos, bytes.length - pos, AudioRecord.READ_BLOCKING);
+          if (n <= 0) throw new IllegalStateException("Audio read " + n);
+          pos += n;
+        }
+        if (pos == bytes.length && recorder == mic)
+          postFrame(id, Base64.encodeToString(bytes, Base64.NO_WRAP));
+      }
+    } catch (RuntimeException e) {
+      if (recorder == mic) postFrame(id, "");
+    } finally {
+      synchronized (micLock) {
+        if (recorder == mic) stopCapture();
+        mic.release();
+      }
+    }
+  }
+
+  private String beginCapture(int id, int frames) {
+    if (frames != 20 && frames != 200 && frames != 300) return "invalid";
+    synchronized (micLock) {
+      if (!foreground || disposed || !isAttachedToWindow()) return "paused";
+      if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+          != PackageManager.PERMISSION_GRANTED) {
+        post(
+            () -> {
+              if (foreground && !disposed) askPermission();
+            });
+        return "permission";
+      }
+      stopCapture();
+      int channel = AudioFormat.CHANNEL_IN_MONO, format = AudioFormat.ENCODING_PCM_16BIT;
+      int min = AudioRecord.getMinBufferSize(16000, channel, format);
+      if (min <= 0) return "format";
+      for (int source :
+          new int[] {MediaRecorder.AudioSource.MIC, MediaRecorder.AudioSource.VOICE_RECOGNITION}) {
+        AudioRecord mic = null;
+        try {
+          mic = new AudioRecord(source, 16000, channel, format, Math.max(min * 2, 12800));
+          if (mic.getState() != AudioRecord.STATE_INITIALIZED) continue;
+          mic.startRecording();
+          if (mic.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) continue;
+          final AudioRecord current = mic;
+          recordingId = id;
+          recorder = mic;
+          new Thread(() -> capture(current, id, frames), "Lab microphone").start();
+          return "ready";
+        } catch (SecurityException e) {
+          return "denied";
+        } catch (IllegalArgumentException | IllegalStateException e) {
+          /* Try the alternate input preset. */
+        } finally {
+          if (mic != null && recorder != mic) mic.release();
+        }
+      }
+      return "unavailable";
+    }
+  }
+
+  private static float[] decode(String s) {
+    FloatBuffer b =
+        ByteBuffer.wrap(Base64.decode(s, Base64.NO_WRAP))
+            .order(ByteOrder.LITTLE_ENDIAN)
+            .asFloatBuffer();
+    float[] f = new float[b.remaining()];
+    b.get(f);
+    return f;
+  }
+
+  private static String encode(float[] v) {
+    ByteBuffer b = ByteBuffer.allocate(v.length * 4).order(ByteOrder.LITTLE_ENDIAN);
+    b.asFloatBuffer().put(v);
+    return Base64.encodeToString(b.array(), Base64.NO_WRAP);
+  }
+
+  private static String problem(Throwable e) {
+    String s = e.toString();
+    return s.substring(0, Math.min(320, s.length()));
+  }
+
+  private static final class TimelineEvent extends Event<TimelineEvent> {
+    private final String payload;
+
+    TimelineEvent(int surfaceId, int viewId, String payload) {
+      super(surfaceId, viewId);
+      this.payload = payload;
+    }
+
+    @Override
+    public String getEventName() {
+      return "topVoiceTimeline";
+    }
+
+    @Override
+    public boolean canCoalesce() {
+      return false;
+    }
+
+    @Override
+    protected WritableMap getEventData() {
+      WritableMap data = Arguments.createMap();
+      data.putString("payload", payload);
+      return data;
+    }
+  }
+
+  public final class Engine {
+    @JavascriptInterface
+    public void publishTimeline(String payload) {
+      if (disposed || payload.length() > 65536) return;
+      post(
+          () -> {
+            if (disposed || !isAttachedToWindow()) return;
+            var dispatcher = UIManagerHelper.getEventDispatcherForReactTag(context, getId());
+            if (dispatcher != null)
+              dispatcher.dispatchEvent(
+                  new TimelineEvent(
+                      UIManagerHelper.getSurfaceId(VoiceTimelineView.this), getId(), payload));
+          });
+    }
+
+    @JavascriptInterface
+    public String saveTimeline(String data) {
+      if (!foreground || disposed || data.length() > 65536) return "";
+      try {
+        Path downloads =
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).toPath();
+        String name = "VoiceTimeline-" + System.currentTimeMillis() + ".json";
+        Files.write(
+            downloads.resolve(name),
+            data.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+            StandardOpenOption.CREATE_NEW);
+        return name;
+      } catch (IOException | SecurityException e) {
+        return "";
+      }
+    }
+
+    @JavascriptInterface
+    public String startMic(int id, int frames) {
+      return beginCapture(id, frames);
+    }
+
+    @JavascriptInterface
+    public void stopMic(int id) {
+      synchronized (micLock) {
+        if (id == recordingId) stopCapture();
+      }
+    }
+
+    private OrtEnvironment env;
+    private OrtSession vad, cpu, htp;
+    private float[] h = new float[128], c = new float[128];
+    private String details = "";
+    private boolean loaded = false;
+
+    private OrtSession session(String file, OrtSession.SessionOptions opts) throws Exception {
+
+      String expected =
+          switch (file) {
+            case "speaker.onnx" ->
+                "f1ee61be04000b50392a63442e5dd9feaea7e81dddd494d3647cf1c3d88a1498";
+            case "silero_vad.onnx" ->
+                "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6";
+            case "live.onnx" -> "3b91fbb74242cee4bdcfd7de883ef32838849401087647262efd9070b4f2bd90";
+            default -> throw new IOException("Unknown model");
+          };
+      File dir =
+          new File(
+              Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+              "VoiceLabF8");
+      File model = new File(dir, file);
+      if (!model.isFile() || model.length() > 40000000)
+        throw new IOException("Missing VoiceLabF8/" + file);
+      byte[] bytes = Files.readAllBytes(model.toPath());
+      String actual =
+          String.format(
+              Locale.ROOT,
+              "%064x",
+              new java.math.BigInteger(1, MessageDigest.getInstance("SHA-256").digest(bytes)));
+      if (!expected.equals(actual)) throw new IOException("Model checksum mismatch");
+      return env.createSession(bytes, opts);
+    }
+
+    private OnnxTensor tensor(float[] f, long... dims) throws Exception {
+      return OnnxTensor.createTensor(env, FloatBuffer.wrap(f), dims);
+    }
+
+    private float[] result(OrtSession.Result r, String name, int n) {
+      float[] out = new float[n];
+      ((OnnxTensor) r.get(name).get()).getFloatBuffer().get(out);
+      return out;
+    }
+
+    private float[] compute(OrtSession model, float[] f) throws Exception {
+      try (OnnxTensor x = tensor(f, 1, f.length / 80, 80);
+          OrtSession.Result out = model.run(Collections.singletonMap("x", x))) {
+        return result(out, "embedding", 512);
+      }
+    }
+
+    private void prepareNpu(float[] sample) throws Exception {
+      String dir = context.getApplicationInfo().nativeLibraryDir;
+      Os.setenv(
+          "ADSP_LIBRARY_PATH",
+          dir + ";/vendor/lib/rfsa/adsp;/vendor/dsp;/system/lib/rfsa/adsp;/dsp",
+          true);
+      try {
+        env.registerExecutionProviderLibrary(
+            "QNNExecutionProvider", dir + "/libonnxruntime_providers_qnn.so");
+      } catch (OrtException e) {
+        if (env.getEpDevices().stream()
+            .noneMatch(d -> d.getEpName().equals("QNNExecutionProvider"))) throw e;
+      }
+      List<OrtEpDevice> choices = new ArrayList<>();
+      for (OrtEpDevice d : env.getEpDevices()) {
+        if (d.getEpName().equals("QNNExecutionProvider")
+            && d.getDevice().getType() == OrtHardwareDevice.OrtHardwareDeviceType.NPU)
+          choices.add(d);
+      }
+      if (choices.isEmpty()) throw new Exception("QNN NPU unavailable");
+      Map<String, String> opts = new HashMap<>();
+      opts.put("backend_path", dir + "/libQnnHtp.so");
+      opts.put("enable_htp_fp16_precision", "1");
+      try (OrtSession.SessionOptions so = new OrtSession.SessionOptions()) {
+        so.setIntraOpNumThreads(2);
+        so.enableProfiling(context.getCacheDir().getPath() + "/voice-" + System.nanoTime());
+        so.addExecutionProvider(Collections.singletonList(choices.get(0)), opts);
+        htp = session("live.onnx", so);
+      }
+      float[] a = compute(cpu, sample), b = compute(htp, sample);
+      double x = 0, y = 0, z = 0;
+      for (int i = 0; i < a.length; i++) {
+        x += a[i] * b[i];
+        y += a[i] * a[i];
+        z += b[i] * b[i];
+      }
+      double corr = x / Math.sqrt(y * z);
+      Path file = Paths.get(htp.endProfiling());
+      int hits = 0;
+      try {
+        JSONArray events = new JSONArray(new String(Files.readAllBytes(file), "UTF-8"));
+        for (int i = 0; i < events.length(); i++) {
+          JSONObject args = events.getJSONObject(i).optJSONObject("args");
+          if (args != null && "QNNExecutionProvider".equals(args.optString("provider"))) hits++;
+        }
+      } finally {
+        Files.deleteIfExists(file);
+      }
+      if (hits == 0 || !(corr > .97))
+        throw new Exception("HTP verification failed: " + hits + ", " + corr);
+      details =
+          "QNN HTP · "
+              + hits
+              + " kernels · cosine "
+              + String.format(Locale.US, "%.5f", corr)
+              + "\n500 ms speaker: NPU + CPU · VAD / enrollment / other lengths: CPU";
+    }
+
+    private void fallback(Throwable e) {
+      details = problem(e);
+      if (htp != null) {
+        try {
+          htp.close();
+        } catch (Exception ignored) {
+        }
+        htp = null;
+      }
+    }
+
+    @JavascriptInterface
+    public synchronized String init(String probe) {
+      try {
+        if (disposed) throw new IllegalStateException("View closed");
+        if (!loaded) {
+          env = OrtEnvironment.getEnvironment();
+          try (OrtSession.SessionOptions so = new OrtSession.SessionOptions()) {
+            so.setIntraOpNumThreads(2);
+            vad = session("silero_vad.onnx", so);
+            cpu = session("speaker.onnx", so);
+          }
+          try {
+            prepareNpu(decode(probe));
+          } catch (Exception | LinkageError e) {
+            fallback(e);
+          }
+          loaded = true;
+        }
+        return "{\"ready\":true,\"npu\":"
+            + (htp != null)
+            + ",\"info\":"
+            + JSONObject.quote(details)
+            + "}";
+      } catch (Throwable e) {
+        close();
+        return "{\"ready\":false,\"info\":" + JSONObject.quote(problem(e)) + "}";
+      }
+    }
+
+    @JavascriptInterface
+    public synchronized void resetVad() {
+      Arrays.fill(h, 0);
+      Arrays.fill(c, 0);
+    }
+
+    @JavascriptInterface
+    public synchronized double vad(String data) {
+      try (OnnxTensor x = tensor(decode(data), 1, 512);
+          OnnxTensor th = tensor(h, 2, 1, 64);
+          OnnxTensor tc = tensor(c, 2, 1, 64)) {
+        Map<String, OnnxTensor> feed = new HashMap<>();
+        feed.put("x", x);
+        feed.put("h", th);
+        feed.put("c", tc);
+        try (OrtSession.Result out = vad.run(feed)) {
+          h = result(out, "new_h", 128);
+          c = result(out, "new_c", 128);
+          return result(out, "prob", 1)[0];
+        }
+      } catch (Exception e) {
+        return -1;
+      }
+    }
+
+    @JavascriptInterface
+    public synchronized String embed(String data) {
+      try {
+        float[] f = decode(data), v;
+        String flag = "";
+        if (htp != null && f.length == 4000) {
+          try {
+            v = compute(htp, f);
+          } catch (Exception | LinkageError e) {
+            fallback(e);
+            v = compute(cpu, f);
+            flag = ",\"fallback\":" + JSONObject.quote(details);
+          }
+        } else v = compute(cpu, f);
+        return "{\"data\":\"" + encode(v) + "\"" + flag + "}";
+      } catch (Exception e) {
+        return "{\"error\":" + JSONObject.quote(problem(e)) + "}";
+      }
+    }
+
+    synchronized void close() {
+      loaded = false;
+      for (OrtSession s : new OrtSession[] {vad, cpu, htp})
+        if (s != null)
+          try {
+            s.close();
+          } catch (Exception ignored) {
+          }
+      vad = cpu = htp = null;
+    }
+  }
+}
