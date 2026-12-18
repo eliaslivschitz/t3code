@@ -47,10 +47,10 @@ import {
   ThreadId,
   NonBlankString,
   TrimmedNonEmptyString,
+  AssetImageDimensions,
   TurnItemId,
 } from "./baseSchemas.ts";
 import { AuthMcpClientAccess } from "./auth.ts";
-import { AssetImageDimensions } from "./assets.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
 import { StoredThreadTags, ThreadTag, ThreadTopic } from "./threadTags.ts";
