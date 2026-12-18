@@ -126,7 +126,12 @@ class DesertAntAudioLabTest {
     )
     assertTrue(DesertAntAudioLab.isValidWrappedTimelineAction("7:cancel-chain"))
     assertTrue(DesertAntAudioLab.isValidWrappedTimelineAction("8:stop-play"))
+    assertTrue(DesertAntAudioLab.isValidWrappedTimelineAction("9:start-live:2:0.30"))
+    assertTrue(DesertAntAudioLab.isValidWrappedTimelineAction("10:stop-live"))
+    assertTrue(DesertAntAudioLab.isValidWrappedTimelineAction("11:clear-audio"))
 
+    assertFalse(DesertAntAudioLab.isValidWrappedTimelineAction("12:start-live:9:0.30"))
+    assertFalse(DesertAntAudioLab.isValidWrappedTimelineAction("13:start-live:0:9.99"))
     assertFalse(DesertAntAudioLab.isValidWrappedTimelineAction("9:chain:1111:invalid:100:1:balanced"))
     assertFalse(DesertAntAudioLab.isValidWrappedTimelineAction("10:clip:0:10:0');alert(1)//"))
     assertFalse(DesertAntAudioLab.isValidWrappedTimelineAction("11:preview:" + "1".repeat(301)))

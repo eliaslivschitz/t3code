@@ -161,7 +161,11 @@ async function boot() {
     ready = true;
     const daModels = desertAntState();
     updateDaStatus(daModels);
-    emit("ready", { desertAnt: { available: Boolean(daModels), models: daModels } });
+    emit("ready", {
+      hasProfile: Boolean(profile),
+      supportsLiveControl: true,
+      desertAnt: { available: Boolean(daModels), models: daModels },
+    });
     if (!profile) statusText("מוכן ליצירת טביעת קול");
     $("restart").hidden = true;
     idle();
@@ -246,6 +250,36 @@ window.onTimelineAction = (command) => {
   }
   if (body === "cancel-chain") {
     native.cancelChain?.();
+    return;
+  }
+  if (body === "stop-live") {
+    if (run) void finish();
+    return;
+  }
+  if (body === "clear-audio") {
+    if (run || busy) return;
+    silencePlayer();
+    raw = clean = null;
+    native.clearRecording?.();
+    $("clearAudio").hidden = $("listen").hidden = true;
+    clearStats();
+    statusText("ההקלטה נוקתה. טביעת הקול נשמרה.");
+    return;
+  }
+  if (body.startsWith("start-live:")) {
+    if (!ready || run || busy) return;
+    const [, caseRaw, thRaw] = body.split(":");
+    const caseId = Number(caseRaw);
+    const th = Number(thRaw);
+    if (Number.isInteger(caseId) && caseId >= 0 && caseId <= 4) {
+      scenario.selectedIndex = caseId;
+    }
+    if (Number.isFinite(th) && th >= 0 && th < 0.9) {
+      threshold = th;
+      $("threshold").value = th.toFixed(2);
+      $("value").textContent = th.toFixed(2);
+    }
+    void start(profile ? "test" : "enroll");
     return;
   }
   if (!review || run || busy || !raw) return;
@@ -579,6 +613,7 @@ reset.onclick = () =>
     $("history").replaceChildren();
     $("clearAudio").hidden = $("listen").hidden = true;
     clearStats();
+    emit("profileReady", { hasProfile: false });
     statusText("הטביעה והדגימות נמחקו");
   });
 function floats(b) {
@@ -715,6 +750,7 @@ async function finish() {
         for (let k = 0; k < 512; k++) mean[k] += v[k];
       }
       await enroll(norm(mean));
+      emit("profileReady", { hasProfile: Boolean(profile) });
       statusText("טביעת הקול מוכנה. אפשר להתחיל לבדוק.");
       raw = null;
     } else if (r.mode === "test") {
