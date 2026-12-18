@@ -100,6 +100,72 @@ describe("DecisionEngineDecideInput", () => {
     expect(() => decodeInput({ state: "x", questions: tooManyQuestions })).toThrow();
   });
 
+  it("decodes multimodal media and usage-ready score answers", () => {
+    const decoded = decodeInput({
+      media: [
+        { type: "text", text: "Invoice photo" },
+        {
+          type: "image",
+          uri: "https://example.com/invoice.jpg",
+          mime_type: "image/jpeg",
+          resolution: "low",
+        },
+      ],
+      questions: { signed: { type: "noul", instructions: "Is it signed?" } },
+    });
+    expect(decoded.media).toHaveLength(2);
+  });
+
+  it("rejects requests with neither state nor media, insecure uris, and missing media sources", () => {
+    expect(() =>
+      decodeInput({
+        questions: { q: { type: "noul", instructions: "ok?" } },
+      }),
+    ).toThrow();
+    expect(() =>
+      decodeInput({
+        media: [{ type: "image", uri: "http://example.com/a.jpg", mime_type: "image/jpeg" }],
+        questions: { q: { type: "noul", instructions: "ok?" } },
+      }),
+    ).toThrow();
+    expect(() =>
+      decodeInput({
+        media: [{ type: "audio", mime_type: "audio/wav" }],
+        questions: { q: { type: "noul", instructions: "ok?" } },
+      }),
+    ).toThrow();
+  });
+
+  it("decodes video processing and rejects empty score levels", () => {
+    const decoded = decodeInput({
+      media: [
+        {
+          type: "video",
+          uri: "https://www.youtube.com/watch?v=9hE5-98ZeCg",
+          mime_type: "video/mp4",
+          resolution: "low",
+          processing: {
+            type: "static",
+            start_offset: "1s",
+            end_offset: "8s",
+            fps: 1,
+            content_layers: ["frames", "audio"],
+          },
+        },
+      ],
+      questions: { fire: { type: "noul", instructions: "Does it show fire?" } },
+    });
+    expect(decoded.media?.[0]).toMatchObject({ type: "video", processing: { type: "static" } });
+    expect(() =>
+      decodeInput({
+        state: "x",
+        questions: {
+          s: { type: "score", instructions: "rate", criteria: ["", "Good"] },
+        },
+      }),
+    ).toThrow();
+  });
+
   it("rejects strings exceeding length limits", () => {
     expect(() =>
       decodeInput({
@@ -160,8 +226,14 @@ describe("DecisionEngineDecideInput", () => {
     }
   });
 
-  it("defaults ServerSettings.decisionEngine when omitted", () => {
+  it("defaults to Gemini with or without stored keys and respects an explicit Jev preference", () => {
     const settings = decodeSettings({});
     expect(settings.decisionEngine).toEqual(DEFAULT_DECISION_ENGINE_SETTINGS);
+    expect(settings.decisionEngine.engine).toBe("gemini");
+    const keys = { geminiKey: "gem-key", jevKey: "jev-key" };
+    expect(decodeSettings({ decisionEngine: keys }).decisionEngine.engine).toBe("gemini");
+    expect(
+      decodeSettings({ decisionEngine: { ...keys, engine: "jev" } }).decisionEngine.engine,
+    ).toBe("jev");
   });
 });

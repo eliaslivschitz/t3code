@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   createTopGitDecisionClient,
+  GEMINI_DECISION_MODEL,
   GEMINI_DECISION_URL,
   JEV_DECISION_URL,
   type DecisionFetchLike,
@@ -19,15 +20,17 @@ describe("topGitDecisionClient", () => {
     const fetchImpl: DecisionFetchLike = async (url, init) => {
       calls.push({ url, body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown> });
       return jsonResponse({
-        model: url === JEV_DECISION_URL ? "jev-latest" : "gemini-decision-1",
+        model: url === JEV_DECISION_URL ? "jev-latest" : GEMINI_DECISION_MODEL,
         answers: {
           quality: {
             type: "score",
             score: 2,
             probabilities: { "0": 0.05, "1": 0.15, "2": 0.8 },
             confidence: 0.8,
+            legend: { "0": "Low", "1": "Med", "2": "High" },
           },
         },
+        usage: { total_input_tokens: 12, total_output_tokens: 0, total_tokens: 12 },
       });
     };
 
@@ -54,16 +57,93 @@ describe("topGitDecisionClient", () => {
       score: 2,
       probabilities: { "0": 0.05, "1": 0.15, "2": 0.8 },
       confidence: 0.8,
+      legend: { "0": "Low", "1": "Med", "2": "High" },
+    });
+    expect(jevResult.usage).toEqual({
+      totalInputTokens: 12,
+      totalOutputTokens: 0,
+      totalTokens: 12,
     });
     expect(calls[0]?.url).toBe(JEV_DECISION_URL);
     expect(calls[0]?.body.questions).toEqual(req.questions);
 
-    const gemResult = await ask(req, new AbortController().signal, { engine: "gemini" });
+    const gemResult = await ask(req, new AbortController().signal);
     expect(gemResult.engine).toBe("gemini");
     expect(calls[1]?.url).toBe(GEMINI_DECISION_URL);
+    expect(calls[1]?.body.model).toBe("gemini-decision-2");
     expect(calls[1]?.body.questions).toEqual({
       quality: { type: "score", instructions: "Rate it.", criteria: ["Low", "Med", "High"] },
     });
+  });
+
+  it("sends media to Gemini Decision 2 and skips Jev for multimodal requests", async () => {
+    const urls: Array<string> = [];
+    const bodies: Array<Record<string, unknown>> = [];
+    const ask = createTopGitDecisionClient({
+      engine: "jev",
+      jevKey: "jev-k",
+      geminiKey: "gem-k",
+      fetchImpl: async (url, init) => {
+        urls.push(url);
+        bodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+        return jsonResponse({
+          answers: { fire: { type: "noul", noul: 0.99, confidence: 0.99 } },
+        });
+      },
+    });
+    const result = await ask(
+      {
+        state: "Clip A",
+        media: [
+          {
+            type: "video",
+            uri: "https://storage.googleapis.com/generativeai-downloads/videos/ForBiggerBlazes.mp4",
+            mime_type: "video/mp4",
+            resolution: "low",
+          },
+        ],
+        questions: { fire: { type: "noul", instructions: "Does it show fire?" } },
+      },
+      new AbortController().signal,
+    );
+    expect(result.engine).toBe("gemini");
+    expect(urls).toEqual([GEMINI_DECISION_URL]);
+    expect(bodies[0]?.model).toBe(GEMINI_DECISION_MODEL);
+    expect(bodies[0]?.input).toEqual([
+      { type: "text", text: "Clip A" },
+      {
+        type: "video",
+        uri: "https://storage.googleapis.com/generativeai-downloads/videos/ForBiggerBlazes.mp4",
+        mime_type: "video/mp4",
+        resolution: "low",
+      },
+    ]);
+  });
+
+  it("accepts Decision 2 noul probabilities at 0 and 1", async () => {
+    const ask = createTopGitDecisionClient({
+      engine: "gemini",
+      geminiKey: "gem-k",
+      fetchImpl: async () =>
+        jsonResponse({
+          answers: {
+            yes: { type: "noul", noul: 1, confidence: 1 },
+            no: { type: "noul", noul: 0, confidence: 1 },
+          },
+        }),
+    });
+    const result = await ask(
+      {
+        state: "x",
+        questions: {
+          yes: { type: "noul", instructions: "yes?" },
+          no: { type: "noul", instructions: "no?" },
+        },
+      },
+      new AbortController().signal,
+    );
+    expect(result.answers.yes).toEqual({ type: "noul", noul: 1, confidence: 1 });
+    expect(result.answers.no).toEqual({ type: "noul", noul: 0, confidence: 1 });
   });
 
   it("rejects out-of-range score, unknown probability level, and empty probabilities", async () => {
@@ -78,6 +158,7 @@ describe("topGitDecisionClient", () => {
       { type: "score", score: 1, probabilities: {}, confidence: 0.5 },
     ]) {
       const ask = createTopGitDecisionClient({
+        engine: "jev",
         jevKey: "jev-k",
         fetchImpl: async () => jsonResponse({ answers: { q: badAnswer } }),
       });
@@ -107,6 +188,7 @@ describe("topGitDecisionClient", () => {
       questions: { ok: { type: "noul" as const, instructions: "ok?" } },
     };
     const ask = createTopGitDecisionClient({
+      engine: "jev",
       jevKey: "jev-super-secret",
       geminiKey: "gem-super-secret",
       fetchImpl,
@@ -171,10 +253,10 @@ describe("topGitDecisionClient", () => {
     });
     await expect(
       ask(
-        { state: "a".repeat(100_001), questions: { ok: { type: "noul", instructions: "ok?" } } },
+        { state: "a".repeat(1_000_001), questions: { ok: { type: "noul", instructions: "ok?" } } },
         new AbortController().signal,
       ),
-    ).rejects.toThrow(/100000/);
+    ).rejects.toThrow(/1000000/);
     expect(called).toBe(false);
   });
 });

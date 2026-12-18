@@ -103,6 +103,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`api key`,
     "jev",
     "gemini",
+    "decision 2",
   ],
   SettingsMagicComposer: [
     msg({ context: "settings search keyword" })`magic composer`,

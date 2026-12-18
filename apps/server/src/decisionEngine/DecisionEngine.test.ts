@@ -41,7 +41,7 @@ describe("DecisionEngine", () => {
       const engine = yield* DecisionEngine.DecisionEngine;
       const result = yield* Effect.flip(engine.decide(testInput));
       expect(result._tag).toBe("DecisionEngineError");
-      expect(result.engine).toBe("jev");
+      expect(result.engine).toBe("gemini");
       expect(result.reason).toBe("not_configured");
     }).pipe(Effect.provide(layer));
   });
@@ -148,6 +148,58 @@ describe("DecisionEngine", () => {
       expect(res.engine).toBe("jev");
       const forced = yield* engine.decide({ ...testInput, engine: "jev" });
       expect(forced.engine).toBe("jev");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("answers multimodal requests with the Gemini key while Jev is primary", () => {
+    const urls: Array<string> = [];
+    const fetchImpl: DecisionFetchLike = async (url) => {
+      urls.push(url);
+      return jsonResponse({ answers: { ok: { type: "noul", noul: 0.9, confidence: 0.9 } } });
+    };
+    const settingsLayer = ServerSettings.layerTest({
+      decisionEngine: { engine: "jev", jevKey: "", geminiKey: "gem-k" },
+    });
+    const layer = DecisionEngine.makeLayer({ fetchImpl }).pipe(
+      Layer.provide(settingsLayer),
+      Layer.provide(makeResolverLayer()),
+    );
+    return Effect.gen(function* () {
+      const engine = yield* DecisionEngine.DecisionEngine;
+      const res = yield* engine.decide({
+        media: [
+          {
+            type: "image",
+            uri: "https://example.com/screen.png",
+            mime_type: "image/png",
+          },
+        ],
+        questions: { ok: { type: "noul", instructions: "Is the screen showing an error?" } },
+      });
+      expect(res.engine).toBe("gemini");
+      expect(urls).toEqual([GEMINI_DECISION_URL]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("uses Decision 2 for text when both keys are configured without a preference", () => {
+    const urls: Array<string> = [];
+    const fetchImpl: DecisionFetchLike = async (url) => {
+      urls.push(url);
+      return jsonResponse({ answers: { ok: { type: "noul", noul: 0.9, confidence: 0.9 } } });
+    };
+    const settingsLayer = ServerSettings.layerTest({
+      decisionEngine: { jevKey: "jev-k", geminiKey: "gem-k" },
+    });
+    const layer = DecisionEngine.makeLayer({ fetchImpl }).pipe(
+      Layer.provide(settingsLayer),
+      Layer.provide(makeResolverLayer()),
+    );
+    return Effect.gen(function* () {
+      const engine = yield* DecisionEngine.DecisionEngine;
+      const res = yield* engine.decide(testInput);
+      expect(res.engine).toBe("gemini");
+      expect(res.model).toBe("gemini-decision-2");
+      expect(urls).toEqual([GEMINI_DECISION_URL]);
     }).pipe(Effect.provide(layer));
   });
 

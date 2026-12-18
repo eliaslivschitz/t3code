@@ -302,8 +302,8 @@ describe("MagicComposer.assess", () => {
         `new:${T3}`,
         `thread:${T3_THREAD}`,
       ]);
-      assert.ok(requests[0]?.state.includes("Composer drafts"));
-      assert.notOk(requests[0]?.state.includes("Subagent work"));
+      assert.ok(requests[0]?.state?.includes("Composer drafts"));
+      assert.notOk(requests[0]?.state?.includes("Subagent work"));
     }).pipe(
       Effect.provide(makeTestLayer({ requests, answer: choose({ destination_0: "here" }, 0.9) })),
     );
@@ -453,8 +453,8 @@ describe("backtest", () => {
         const t3 = result.samples.find((sample) => sample.threadId === T3_THREAD);
         assert.strictEqual(t3?.match, true);
         assert.deepStrictEqual(t3?.routedProjectIds, [T3]);
-        const replayOfT3 = requests.find((request) => request.state.includes(BUG_PROMPT));
-        assert.notOk(replayOfT3?.state.includes("Composer drafts"));
+        const replayOfT3 = requests.find((request) => request.state?.includes(BUG_PROMPT));
+        assert.notOk(replayOfT3?.state?.includes("Composer drafts"));
       }).pipe(
         Effect.provide(
           makeTestLayer({ requests, answer: choose({ destination_0: `new:${T3}` }, 0.9) }),

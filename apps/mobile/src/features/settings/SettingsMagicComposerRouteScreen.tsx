@@ -31,7 +31,7 @@ import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { resolveMobileSettingsTargets } from "./settings-scoped-server";
 import { useSettingsWriter } from "./useSettingsWriter";
 
-const CONFIDENCE_PERCENT_OPTIONS = [50, 55, 60, 65, 70, 75, 80, 85, 90, 95] as const;
+const CONFIDENCE_PERCENT_OPTIONS = [50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100] as const;
 
 function formatLatencyMs(latencyMs: number): string {
   return ` · ${Math.round(latencyMs)} ms`;

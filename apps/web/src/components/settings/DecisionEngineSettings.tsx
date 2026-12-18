@@ -174,14 +174,15 @@ function DecisionEngineSettingsBody(props: { readonly environmentId: Environment
     label: "update decision engine preference",
   });
 
-  const engineLabel = settings.engine === "jev" ? gt`Jev (Gemini fallback)` : gt`Gemini`;
+  const engineLabel =
+    settings.engine === "jev" ? gt`Jev (Gemini Decision 2 fallback)` : gt`Gemini Decision 2`;
 
   return (
     <div className="grid gap-6">
       <SettingsSection id="decision-engine-engine" title={gt`Decision Engine`}>
         <SettingsRow
           title={gt`Primary engine`}
-          description={gt`Answers yes/no, multiple-choice, and scored questions for T3 Code features. Jev switches to Gemini when it runs out of quota, if both keys are set.`}
+          description={gt`Answers yes/no, multiple-choice, and scored questions for T3 Code features. Gemini uses Gemini Decision 2, including images, audio, video, and PDFs. Jev switches to Gemini Decision 2 when it runs out of quota or the request needs those features, if both keys are set.`}
           control={
             <Select
               value={settings.engine}
@@ -195,12 +196,12 @@ function DecisionEngineSettingsBody(props: { readonly environmentId: Environment
                 }
               }}
             >
-              <SelectTrigger size="sm" aria-label={gt`Primary engine`} className="w-52">
+              <SelectTrigger size="sm" aria-label={gt`Primary engine`} className="w-72">
                 <SelectValue>{engineLabel}</SelectValue>
               </SelectTrigger>
               <SelectPopup>
-                <SelectItem value="jev">{gt`Jev (Gemini fallback)`}</SelectItem>
-                <SelectItem value="gemini">{gt`Gemini`}</SelectItem>
+                <SelectItem value="jev">{gt`Jev (Gemini Decision 2 fallback)`}</SelectItem>
+                <SelectItem value="gemini">{gt`Gemini Decision 2`}</SelectItem>
               </SelectPopup>
             </Select>
           }

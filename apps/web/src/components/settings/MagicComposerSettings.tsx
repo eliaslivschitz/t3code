@@ -279,13 +279,13 @@ export function MagicComposerSettings() {
           control={
             <NumberField
               min={50}
-              max={99}
+              max={100}
               step={1}
               format={NO_GROUPING}
               value={autoPercent}
               onValueCommitted={(next) => {
                 if (typeof next !== "number" || !Number.isFinite(next)) return;
-                updateMc({ autoConfidence: Math.min(99, Math.max(50, Math.round(next))) / 100 });
+                updateMc({ autoConfidence: Math.min(100, Math.max(50, Math.round(next))) / 100 });
               }}
             >
               <NumberFieldGroup className="w-20">

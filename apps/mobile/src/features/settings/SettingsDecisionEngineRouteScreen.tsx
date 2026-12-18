@@ -194,16 +194,16 @@ export function SettingsDecisionEngineRouteScreen() {
       >
         <SettingsSection
           title={gt`Primary engine`}
-          footer={gt`Answers yes/no, multiple-choice, and scored questions for T3 Code features. Jev switches to Gemini when it runs out of quota, if both keys are set.`}
+          footer={gt`Answers yes/no, multiple-choice, and scored questions for T3 Code features. Gemini uses Gemini Decision 2, including images, audio, video, and PDFs. Jev switches to Gemini Decision 2 when it runs out of quota or the request needs those features, if both keys are set.`}
         >
           <ListChoiceRow
-            label={gt`Jev (Gemini fallback)`}
+            label={gt`Jev (Gemini Decision 2 fallback)`}
             selected={settings.engine === "jev"}
             disabled={!canWriteSettings || saving}
             onPress={() => void savePatch({ engine: "jev" })}
           />
           <ListChoiceRow
-            label={gt`Gemini`}
+            label={gt`Gemini Decision 2`}
             selected={settings.engine === "gemini"}
             disabled={!canWriteSettings || saving}
             onPress={() => void savePatch({ engine: "gemini" })}
