@@ -122,6 +122,7 @@ export function HtmlRenderWebView(props: {
   /** Where `t3-thread://` links in the page resolve from; without it they do nothing. */
   readonly environmentId?: EnvironmentId | null;
   readonly onLoadError?: () => void;
+  readonly onOpenTimeline?: () => void;
   /** Set only where the thread's own page is shown, so no other document can speak for the thread. */
   readonly threadPage?:
     | {
@@ -215,6 +216,11 @@ export function HtmlRenderWebView(props: {
         }}
         onLoadEnd={() => {
           setLoaded(true);
+          if (props.onOpenTimeline) {
+            webView.current?.injectJavaScript(
+              "window.t3VoiceTimeline=true;window.dispatchEvent(new Event('t3-voice-timeline-ready'));true;",
+            );
+          }
           shownTheme.current = theme;
           if (theme !== initialTheme) postTheme(webView.current, theme);
         }}
@@ -228,6 +234,14 @@ export function HtmlRenderWebView(props: {
             : HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
         }
         onMessage={(event: WebViewMessageEvent) => {
+          // Opening the trusted view never starts capture or sends audio back to the document.
+          if (props.onOpenTimeline && event.nativeEvent.data === "t3:voice-timeline:open") {
+            if (Date.now() - touchedAt.current < 1000) {
+              touchedAt.current = Number.NEGATIVE_INFINITY;
+              props.onOpenTimeline();
+            }
+            return;
+          }
           const message = parseMessage(event.nativeEvent.data);
           const image = imagePreviewSource(message);
           if (image !== null) {

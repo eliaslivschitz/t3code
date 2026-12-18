@@ -42,6 +42,9 @@ kotlin {
 }
 
 dependencies {
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
+    runtimeOnly("com.qualcomm.qti:onnxruntime-android-qnn:2.9.0")
+    runtimeOnly("com.qualcomm.qti:qnn-runtime:2.53.0")
     implementation(project(":expo-updates"))
     implementation("com.facebook.react:react-android")
     implementation("androidx.core:core-ktx:1.18.0")

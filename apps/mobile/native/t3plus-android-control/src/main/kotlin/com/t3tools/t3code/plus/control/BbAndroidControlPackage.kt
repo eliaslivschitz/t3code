@@ -10,5 +10,5 @@ class BbAndroidControlPackage : ReactPackage {
         listOf(BbAndroidControlModule(reactContext))
 
     override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> =
-        emptyList()
+        listOf(VoiceTimelineManager())
 }

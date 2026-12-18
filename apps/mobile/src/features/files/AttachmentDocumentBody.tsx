@@ -1,10 +1,20 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
-import { useIsFocused } from "@react-navigation/native";
-import { useRef, useState, useSyncExternalStore } from "react";
-import { AppState, View } from "react-native";
+import { useFocusEffect, useIsFocused } from "@react-navigation/native";
+import { useCallback, useRef, useState, useSyncExternalStore } from "react";
+import {
+  AppState,
+  BackHandler,
+  Platform,
+  Pressable,
+  UIManager,
+  View,
+  requireNativeComponent,
+  type ViewProps,
+} from "react-native";
 
 import { EmptyState } from "../../components/ui/EmptyState";
+import { AppText as Text } from "../../components/ui/AppText";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import type { useAttachmentDocument } from "../../lib/attachmentDocument";
 import { HtmlRenderWebView } from "../threads/HtmlRenderWebView";
@@ -128,6 +138,14 @@ export function AttachmentDocumentBody(props: {
         {...props.threadPageOf}
         onLoadError={() => setFailedUri(uri)}
       />
+    ) : props.htmlRender && props.threadPageOf && NativeTimeline ? (
+      <TimelineThreadPage
+        key={uri}
+        uri={uri}
+        title={props.name}
+        environmentId={props.threadPageOf.environmentId}
+        onLoadError={() => setFailedUri(uri)}
+      />
     ) : props.htmlRender ? (
       <HtmlRenderWebView
         key={uri}
@@ -152,6 +170,55 @@ export function AttachmentDocumentBody(props: {
         actionLabel={gt`Try again`}
         onAction={props.onOpenNative}
       />
+    </View>
+  );
+}
+
+const NativeTimeline =
+  Platform.OS === "android" && UIManager.hasViewManagerConfig("T3VoiceTimeline")
+    ? requireNativeComponent<ViewProps>("T3VoiceTimeline")
+    : null;
+
+function TimelineThreadPage(props: {
+  readonly uri: string;
+  readonly title: string;
+  readonly environmentId: EnvironmentId;
+  readonly onLoadError: () => void;
+}) {
+  const gt = useGT();
+  const focused = useIsFocused();
+  const headerInset = useContentTopInset();
+  const [open, setOpen] = useState(false);
+  useFocusEffect(
+    useCallback(() => {
+      if (!open) return;
+      const event = BackHandler.addEventListener("hardwareBackPress", () => {
+        setOpen(false);
+        return true;
+      });
+      return () => event.remove();
+    }, [open]),
+  );
+
+  return (
+    <View className="flex-1">
+      <HtmlRenderWebView {...props} nested={false} onOpenTimeline={() => setOpen(true)} />
+      {open && focused && NativeTimeline ? (
+        <View
+          className="absolute inset-0 bg-sheet"
+          style={{ paddingTop: headerInset }}
+          accessibilityViewIsModal
+        >
+          <Pressable
+            accessibilityRole="button"
+            className="self-end px-4 py-3"
+            onPress={() => setOpen(false)}
+          >
+            <Text className="text-foreground">{gt`Close`}</Text>
+          </Pressable>
+          <NativeTimeline style={{ flex: 1 }} />
+        </View>
+      ) : null}
     </View>
   );
 }
