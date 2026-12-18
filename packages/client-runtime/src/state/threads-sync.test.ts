@@ -139,6 +139,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   readonly disconnected?: true;
   readonly loadCached?: ReturnType<Persistence.EnvironmentCacheStore["Service"]["loadThread"]>;
   readonly saveThread?: Persistence.EnvironmentCacheStore["Service"]["saveThread"];
+  readonly checkpointActiveThreads?: boolean;
   readonly historyPaging?: "enabled" | "no-http" | "no-controller";
   readonly socketSnapshots?: true;
   readonly initialConfig?: Effect.Effect<object>;
@@ -236,6 +237,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     retryNow: Ref.update(retryCount, (count) => count + 1),
   } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
   const cache = Persistence.EnvironmentCacheStore.of({
+    checkpointActiveThreads: options?.checkpointActiveThreads ?? false,
     loadShell: () => Effect.succeedNone,
     saveShell: () => Effect.void,
     loadThread: (_environmentId, threadId) =>
@@ -2324,49 +2326,53 @@ describe("EnvironmentThreads", () => {
     }),
   );
 
-  it.effect("caches a running thread once when its view closes, not on each update", () =>
-    Effect.gen(function* () {
-      const scope = yield* Scope.make();
-      const harness = yield* makeHarness().pipe(Effect.provideService(Scope.Scope, scope));
-      const running: OrchestrationV2ThreadProjection = {
-        ...BASE_PROJECTION,
-        runs: [
-          {
-            id: RunId.make("run-running"),
-            threadId: THREAD_ID,
-            ordinal: 1,
-            providerInstanceId: BASE_PROJECTION.thread.providerInstanceId,
-            modelSelection: BASE_PROJECTION.thread.modelSelection,
-            providerThreadId: null,
-            userMessageId: MessageId.make("message-running"),
-            rootNodeId: null,
-            activeAttemptId: null,
-            status: "running",
-            requestedAt: v2Now,
-            startedAt: v2Now,
-            completedAt: null,
-            checkpointId: null,
-            contextHandoffId: null,
-          },
-        ],
-      };
-      yield* Queue.offer(harness.inputs, snapshot(running, 4));
-      yield* Queue.offer(harness.inputs, titleUpdated("Streaming update", 5));
-      yield* awaitThreadState(
-        harness.observed,
-        (value) =>
-          Option.isSome(value.data) && value.data.value.thread.title === "Streaming update",
-      );
-      yield* TestClock.adjust("10 seconds");
-      expect(yield* Ref.get(harness.savedThreads)).toHaveLength(0);
+  it.effect.each([false, true])(
+    "coalesces streaming writes with active checkpoints set to %s",
+    (checkpointActiveThreads) =>
+      Effect.gen(function* () {
+        const scope = yield* Scope.make();
+        const harness = yield* makeHarness({ checkpointActiveThreads }).pipe(
+          Effect.provideService(Scope.Scope, scope),
+        );
+        const running: OrchestrationV2ThreadProjection = {
+          ...BASE_PROJECTION,
+          runs: [
+            {
+              id: RunId.make("run-running"),
+              threadId: THREAD_ID,
+              ordinal: 1,
+              providerInstanceId: BASE_PROJECTION.thread.providerInstanceId,
+              modelSelection: BASE_PROJECTION.thread.modelSelection,
+              providerThreadId: null,
+              userMessageId: MessageId.make("message-running"),
+              rootNodeId: null,
+              activeAttemptId: null,
+              status: "running",
+              requestedAt: v2Now,
+              startedAt: v2Now,
+              completedAt: null,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          ],
+        };
+        yield* Queue.offer(harness.inputs, snapshot(running, 4));
+        yield* Queue.offer(harness.inputs, titleUpdated("Streaming update", 5));
+        yield* awaitThreadState(
+          harness.observed,
+          (value) =>
+            Option.isSome(value.data) && value.data.value.thread.title === "Streaming update",
+        );
+        yield* TestClock.adjust("10 seconds");
+        expect(yield* Ref.get(harness.savedThreads)).toHaveLength(checkpointActiveThreads ? 1 : 0);
 
-      yield* Scope.close(scope, Exit.void);
-      const saved = yield* Ref.get(harness.savedThreads);
-      expect(saved).toHaveLength(1);
-      expect(saved[0]?.snapshotSequence).toBe(5);
-      expect(saved[0]?.projection.thread.title).toBe("Streaming update");
-      expect(saved[0]?.projection.runs[0]?.status).toBe("running");
-    }),
+        yield* Scope.close(scope, Exit.void);
+        const saved = yield* Ref.get(harness.savedThreads);
+        expect(saved).toHaveLength(1);
+        expect(saved[0]?.snapshotSequence).toBe(5);
+        expect(saved[0]?.projection.thread.title).toBe("Streaming update");
+        expect(saved[0]?.projection.runs[0]?.status).toBe("running");
+      }),
   );
 
   it.effect("preserves data after a domain failure and resumes on a replacement session", () =>

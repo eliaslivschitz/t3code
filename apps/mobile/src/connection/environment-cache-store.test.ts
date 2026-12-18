@@ -525,6 +525,25 @@ describe("mobile SQLite environment cache store", () => {
     }),
   );
 
+  it.effect("keeps the latest bounded window when live activity outgrows the phone cache", () =>
+    Effect.gen(function* () {
+      const memory = makeDatabase();
+      const store = yield* make(() => true).pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+      );
+      const large = threadSnapshotWithManyItems(10, "x".repeat(110_000));
+      const window = {
+        ...THREAD_SNAPSHOT,
+        snapshotSequence: 10,
+        historyCursor: "older",
+        hasMoreHistory: true,
+      };
+      yield* store.saveThread(ENVIRONMENT_ID, large, Effect.succeed(window));
+      yield* store.saveThread(ENVIRONMENT_ID, { ...large, snapshotSequence: 11 }, Effect.undefined);
+      expect(Option.getOrThrow(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID))).toEqual(window);
+    }),
+  );
+
   it.effect("does not write a save that a removal, clear, or newer save overtook", () =>
     Effect.gen(function* () {
       const id = cacheId(ENVIRONMENT_ID, "thread", THREAD_ID);

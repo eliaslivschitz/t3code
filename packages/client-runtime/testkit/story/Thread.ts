@@ -25,14 +25,23 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import type { AtomRegistry } from "effect/reactivity";
+import { Atom, type AtomRegistry } from "effect/reactivity";
 
-import { v2Now, v2Projection, v2ThreadId } from "../../src/state/orchestrationV2TestFixtures.ts";
+import { TimelineHistoryGaps } from "../../src/platform/capabilities.ts";
+import { EnvironmentCacheStore } from "../../src/platform/persistence.ts";
+import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "../../src/state/shell.ts";
+import {
+  v2Now,
+  v2Projection,
+  v2ThreadId,
+  v2ShellSnapshot,
+} from "../../src/state/orchestrationV2TestFixtures.ts";
 import { createEnvironmentThreadDetailAtoms } from "../../src/state/threadDetail.ts";
 import * as ThreadHistoryController from "../../src/state/threadHistoryController.ts";
 import {
@@ -184,6 +193,10 @@ const makeBoxContext = Effect.fn("ThreadStory.makeBoxContext")(function* () {
           readonly registry: AtomRegistry.AtomRegistry;
           readonly details: ReturnType<typeof createEnvironmentThreadDetailAtoms>;
           readonly mounted: Map<ThreadId, () => void>;
+          readonly cacheSync?: {
+            readonly shell: Atom.Writable<EnvironmentShellState>;
+            readonly saves: Queue.Queue<number>;
+          };
         }
       | undefined,
     liveThreads: new Map<
@@ -847,6 +860,74 @@ export const Thread = {
         }
       }),
     ),
+
+  syncCache: (box: HostRef, sequence: number): StoryStep =>
+    doStep(`sync closed threads at sequence ${sequence} on ${box.environmentId}`, (state) =>
+      Effect.gen(function* () {
+        const ctx = boxStore.require(state, box);
+        if (!ctx.warmAtoms) {
+          const registry = yield* makeAtomRegistry({
+            defaultIdleTTL: 60_000,
+            timeoutResolution: 1,
+          });
+          const shell = Atom.make<EnvironmentShellState>(EMPTY_SHELL_STATE);
+          const saves = yield* Queue.unbounded<number>();
+          const store = Context.get(state.runtimeContext(), EnvironmentCacheStore);
+          const runtime = yield* makeAtomRuntime(
+            state,
+            Layer.merge(
+              Layer.succeed(TimelineHistoryGaps, true),
+              Layer.succeed(EnvironmentCacheStore, {
+                ...store,
+                saveThread: (id, snapshot, fallback) =>
+                  store
+                    .saveThread(id, snapshot, fallback)
+                    .pipe(Effect.tap(() => Queue.offer(saves, snapshot.snapshotSequence))),
+              }),
+            ),
+          );
+          const raw = createEnvironmentThreadStateAtoms(runtime, {
+            shellStateValueAtom: () => shell,
+            showCachedImmediately: true,
+          });
+          ctx.warmAtoms = {
+            registry,
+            details: createEnvironmentThreadDetailAtoms(raw.stateAtom),
+            mounted: new Map(),
+            cacheSync: { shell, saves },
+          };
+          registry.mount(raw.syncCacheAtom(box.environmentId));
+        }
+        const cache = requireEntry(
+          ctx.warmAtoms.cacheSync,
+          "Start cache sync before the first visit",
+        );
+        ctx.warmAtoms.registry.set(cache.shell, {
+          ...EMPTY_SHELL_STATE,
+          status: "live",
+          snapshot: Option.some({ ...v2ShellSnapshot, snapshotSequence: sequence }),
+          threadSequences: new Map([[THREAD_ID, sequence]]),
+        });
+      }),
+    ),
+
+  expectSave: (box: HostRef, sequence: number): StoryStep =>
+    expectStep(`expect next persisted thread sequence ${sequence}`, (state) =>
+      Effect.gen(function* () {
+        const cache = requireEntry(
+          boxStore.require(state, box).warmAtoms?.cacheSync,
+          "Start cache sync first",
+        );
+        expect(yield* Queue.take(cache.saves)).toBe(sequence);
+      }),
+    ),
+
+  forgetViews: (box: HostRef): StoryStep =>
+    doStep(`discard in-memory thread state on ${box.environmentId}`, (state) => {
+      const ctx = boxStore.require(state, box);
+      ctx.warmAtoms?.registry.dispose();
+      ctx.warmAtoms = undefined;
+    }),
 
   mount: (box: HostRef, threadId: ThreadId = THREAD_ID): StoryStep =>
     doStep(`mount thread ${threadId} on ${box.environmentId}`, (state) =>

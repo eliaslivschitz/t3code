@@ -1,5 +1,5 @@
 import { RunId, ThreadId } from "@t3tools/contracts";
-import { describe, it } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
 
 import * as Story from "../testkit/story/Story.ts";
 
@@ -13,6 +13,74 @@ const paginatedServerConfig = {
 } as const;
 
 describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolution", () => {
+  it.effect("updates unopened and recently closed threads before an offline open", () => {
+    const box = Thread.box("env-thread-offline", { serverConfig: paginatedServerConfig });
+    const item = Thread.workItem("from-desktop", null, 1);
+    const newer = Thread.projection({ turnItems: [item] });
+    let loads = 0;
+    return Story.make({ name: "offline-closed-thread", hosts: [box] })(
+      Thread.open(box, {
+        bounded: (url) => {
+          expect(url.searchParams.get("historyGap")).toBe("1");
+          return ++loads === 1
+            ? Thread.boundedSnapshot(7, THREAD, 0)
+            : Thread.boundedSnapshot(8, newer, 1, { historyCursor: "older", hasMoreHistory: true });
+        },
+      }),
+      Thread.syncCache(box, 7),
+      Thread.expectSave(box, 7),
+      Thread.expectHost(box, { subs: { opened: 0 } }),
+      Thread.mount(box),
+      Thread.expect(box, THREAD_ID, { title: "Cached thread" }),
+      Thread.acceptSub(box, { match: { afterSequence: 7 } }),
+      Thread.push(box, Thread.synced()),
+      Thread.await(box, THREAD_ID, { status: "live" }),
+      Thread.unmount(box),
+      Thread.awaitSubClosed(box),
+      Thread.syncCache(box, 8),
+      Thread.expectSave(box, 8),
+      Story.Network.setStatus("offline"),
+      Story.Host.dropSockets(box),
+      Story.Client.awaitPhase(box, "offline"),
+      Thread.mount(box),
+      Thread.expect(box, THREAD_ID, {
+        visibleItems: [item.id],
+        history: { historyCursor: "older" },
+      }),
+      Thread.unmount(box),
+      Thread.forgetViews(box),
+      Thread.mount(box),
+      Thread.await(box, THREAD_ID, { sequence: 8, visibleItems: [item.id] }),
+      Thread.expectHost(box, { boundedRequests: 2, subs: { opened: 1 } }),
+      Thread.unmount(box),
+    );
+  });
+
+  it.effect("does not let a late background response overwrite a newer live visit", () => {
+    const box = Thread.box("env-thread-late", { serverConfig: paginatedServerConfig });
+    let loads = 0;
+    return Story.make({ name: "offline-late-refresh", hosts: [box] })(
+      Thread.open(box, {
+        bounded: () =>
+          ++loads === 1
+            ? Thread.boundedSnapshot(7, THREAD, 0, { gate: "late" })
+            : Thread.boundedSnapshot(10, THREAD, 0),
+      }),
+      Thread.syncCache(box, 7),
+      Thread.awaitGate(box, "late"),
+      Thread.mount(box),
+      Thread.acceptSub(box),
+      Thread.push(box, Thread.snapshot(9, THREAD), Thread.synced()),
+      Thread.await(box, THREAD_ID, { status: "live", sequence: 9 }),
+      Thread.unmount(box),
+      Thread.awaitSubClosed(box),
+      Thread.expectSave(box, 9),
+      Thread.syncCache(box, 10),
+      Thread.releaseGate(box, "late"),
+      Thread.expectSave(box, 10),
+    );
+  });
+
   it.effect(
     "retains warm thread data across remounts and aborts in-flight history loads on unmount",
     () => {

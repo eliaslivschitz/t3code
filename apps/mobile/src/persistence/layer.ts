@@ -1,4 +1,5 @@
 import * as Layer from "effect/Layer";
+import { AppState } from "react-native";
 
 import * as PullRequestCacheStore from "../connection/pull-request-cache-store";
 import * as EnvironmentCacheStore from "../connection/environment-cache-store";
@@ -11,7 +12,7 @@ const layerBase = Layer.merge(MobileDatabase.layer, MobileSecureStorage.layer);
 const layerDependent = Layer.mergeAll(
   MobilePreferences.layer,
   MobileStorage.layer,
-  EnvironmentCacheStore.layer,
+  EnvironmentCacheStore.layer(() => AppState.currentState === "background"),
   PullRequestCacheStore.layer,
 ).pipe(Layer.provide(layerBase));
 
