@@ -2,6 +2,7 @@ import { ExecutionEnvironmentDescriptor } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import { isLocalLoopbackHost, normalizeHostname } from "@t3tools/shared/hostClassification";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -308,6 +309,88 @@ const readTailscaleOutput = Effect.fn("tailscale.readTailscaleOutput")(function*
 
 export const readTailscaleStatus = readTailscaleOutput("status", ["status", "--json"]).pipe(
   Effect.flatMap(parseTailscaleStatus),
+);
+
+const HostStatus = Schema.Struct({
+  BackendState: Schema.String,
+  Self: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        UserID: Schema.optional(Schema.Number),
+        Tags: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+      }),
+    ),
+  ),
+  CurrentTailnet: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        MagicDNSEnabled: Schema.Boolean,
+        MagicDNSSuffix: Schema.String,
+      }),
+    ),
+  ),
+  Peer: Schema.optional(
+    Schema.NullOr(
+      Schema.Record(
+        Schema.String,
+        Schema.NullOr(
+          Schema.Struct({
+            ID: Schema.optional(Schema.String),
+            UserID: Schema.optional(Schema.Number),
+            AltSharerUserID: Schema.optional(Schema.Number),
+            DNSName: Schema.optional(Schema.String),
+            Tags: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+            Online: Schema.optional(Schema.Boolean),
+            Expired: Schema.optional(Schema.Boolean),
+            KeyExpiry: Schema.optional(Schema.NullOr(Schema.String)),
+          }),
+        ),
+      ),
+    ),
+  ),
+});
+const decodeHostStatus = Schema.decodeEffect(Schema.fromJsonString(HostStatus));
+
+export const isT3HostName = (name: string) =>
+  /^t3host-[a-z0-9](?:[a-z0-9-]{0,54}[a-z0-9])?\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.ts\.net$/u.test(
+    name,
+  );
+
+export const parseTailscaleHostPeers = Effect.fn("tailscale.parseTailscaleHostPeers")(function* (
+  raw: string,
+) {
+  const status = yield* decodeHostStatus(raw).pipe(
+    Effect.mapError((cause) => new TailscaleStatusParseError({ cause })),
+  );
+  const peers: Array<{ nodeId: string; dnsName: string }> = [];
+  if (status.BackendState !== "Running" || !status.CurrentTailnet?.MagicDNSEnabled) return peers;
+  const suffix = normalizeHostname(status.CurrentTailnet.MagicDNSSuffix);
+  const owner = status.Self?.UserID;
+  const now = yield* DateTime.now;
+  for (const peer of Object.values(status.Peer ?? {})) {
+    if (!peer?.ID || !peer.Online || peer.Expired || peer.AltSharerUserID) continue;
+    const personal =
+      owner !== undefined &&
+      Number.isSafeInteger(owner) &&
+      owner > 0 &&
+      !status.Self?.Tags?.length &&
+      !peer.Tags?.length &&
+      peer.UserID === owner;
+    if (!personal && !peer.Tags?.includes("tag:t3host")) continue;
+    const name = peer.DNSName?.toLowerCase().replace(/\.$/u, "");
+    if (!name || !isT3HostName(name) || name.slice(name.indexOf(".") + 1) !== suffix) continue;
+    // Go uses the zero time for nodes whose keys never expire.
+    if (peer.KeyExpiry != null && peer.KeyExpiry !== "0001-01-01T00:00:00Z") {
+      const expiry = DateTime.make(peer.KeyExpiry);
+      if (Option.isNone(expiry) || DateTime.isLessThanOrEqualTo(expiry.value, now)) continue;
+    }
+    peers.push({ nodeId: peer.ID, dnsName: name });
+  }
+  return peers;
+});
+
+export const readTailscaleHostPeers = readTailscaleOutput("status", ["status", "--json"]).pipe(
+  Effect.flatMap(parseTailscaleHostPeers),
 );
 
 const TailscaleExitNodeJson = Schema.Struct({

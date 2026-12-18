@@ -6,6 +6,7 @@ import {
   peerLinkFailureKind,
   type PeerLinkSummary,
 } from "@t3tools/contracts";
+import { readTailscaleHostPeers } from "@t3tools/tailscale";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -386,6 +387,65 @@ const environmentNameCommand = Command.make("name", {
   ),
 );
 
+const environmentTailscaleCommand = Command.make("tailscale", {
+  ...authLocationFlags,
+  json: jsonFlag,
+  environmentId: Flag.String("environment-id").pipe(
+    Flag.withSchema(Schema.String.pipe(Schema.decodeTo(Schema.toType(EnvironmentId)))),
+    Flag.optional,
+  ),
+  addNode: Flag.String("add-node").pipe(
+    Flag.withDescription(
+      "Trust this Tailscale node ID for the selected link. Verify the ID on the device first.",
+    ),
+    Flag.optional,
+  ),
+  removeHost: Flag.String("remove-host").pipe(
+    Flag.withDescription("Remove a saved T3 Host MagicDNS name, even when the node is offline."),
+    Flag.optional,
+  ),
+}).pipe(
+  Command.withDescription(
+    "List personal and tagged T3 Hosts online here, or change one link's Tailscale route.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const environmentId = Option.getOrUndefined(flags.environmentId);
+      const add = Option.getOrUndefined(flags.addNode);
+      const remove = Option.getOrUndefined(flags.removeHost);
+      if (environmentId === undefined && add === undefined && remove === undefined) {
+        const hosts = yield* readTailscaleHostPeers;
+        return yield* Console.log(
+          flags.json
+            ? yield* encodeLinks(hosts)
+            : hosts.map((host) => `${host.nodeId}  ${host.dnsName}`).join("\n") ||
+                "No eligible T3 Hosts.",
+        );
+      }
+      if (environmentId === undefined || (add === undefined) === (remove === undefined)) {
+        return yield* new EnvironmentLinkUsageError({
+          detail: "Use --environment-id with exactly one of --add-node or --remove-host.",
+        });
+      }
+      const link = yield* runWithPeerLinks(
+        flags,
+        (links) =>
+          links.tailscale({
+            environmentId,
+            change:
+              add === undefined
+                ? { type: "remove", dnsName: remove! }
+                : { type: "add", nodeId: add },
+          }),
+        { quietLogs: flags.json },
+      );
+      yield* Console.log(
+        flags.json ? yield* encodeLinks([link]) : `${link.label}\n  ${link.urls.join(", ")}`,
+      );
+    }),
+  ),
+);
+
 export const environmentCommand = Command.make("environment").pipe(
   Command.withDescription(
     "Name this environment, or link other T3 Code environments so agents here can work there.",
@@ -394,6 +454,7 @@ export const environmentCommand = Command.make("environment").pipe(
     environmentNameCommand,
     environmentLinkCommand,
     environmentListCommand,
+    environmentTailscaleCommand,
     environmentUnlinkCommand,
   ]),
 );

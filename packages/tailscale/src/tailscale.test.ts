@@ -16,10 +16,12 @@ import * as NetService from "@t3tools/shared/Net";
 import {
   ensureTailscaleServe,
   manageTailscaleServe,
+  parseTailscaleHostPeers,
   parseTailscaleServeRootHolders,
   parseTailscaleServeRoutesTo,
   parseTailscaleStatus,
   probeTailscaleHttpsEndpoint,
+  readTailscaleHostPeers,
   readTailscaleStatus,
   TailscaleCommandExitError,
 } from "./tailscale.ts";
@@ -103,6 +105,71 @@ function layerMockSpawner(
 }
 
 describe("tailscale", () => {
+  it.effect(
+    "discovers only online, unexpired personal or tagged Hosts in this MagicDNS suffix",
+    () =>
+      Effect.gen(function* () {
+        const peer = {
+          ID: "n123",
+          DNSName: "T3Host-Tab.Tail.ts.net.",
+          Online: true,
+          Tags: ["tag:t3host"],
+          KeyExpiry: "0001-01-01T00:00:00Z",
+        };
+        const raw = (changes = {}) =>
+          JSON.stringify({
+            BackendState: "Running",
+            CurrentTailnet: { MagicDNSEnabled: true, MagicDNSSuffix: "tail.ts.net" },
+            Peer: { original: { ...peer, ...changes } },
+          });
+        const seen: string[] = [];
+        const layer = layerMockSpawner((command, args) => {
+          seen.push([command, ...args].join(" "));
+          return { stdout: raw() };
+        });
+        assert.deepEqual(yield* readTailscaleHostPeers.pipe(Effect.provide(layer)), [
+          { nodeId: "n123", dnsName: "t3host-tab.tail.ts.net" },
+        ]);
+        assert.deepEqual(seen, ["tailscale status --json"]);
+        const owned = { ...peer, UserID: 21, Tags: null };
+        const personal = JSON.stringify({
+          BackendState: "Running",
+          Self: { UserID: 21 },
+          CurrentTailnet: { MagicDNSEnabled: true, MagicDNSSuffix: "tail.ts.net" },
+          Peer: {
+            owned,
+            other: { ...owned, ID: "n2", UserID: 22 },
+            shared: { ...owned, ID: "n3", AltSharerUserID: 23 },
+            tagged: { ...owned, ID: "n4", Tags: ["tag:other"] },
+            stale: { ...owned, ID: "n5", DNSName: "old-phone.tail.ts.net." },
+          },
+        });
+        assert.deepEqual(yield* parseTailscaleHostPeers(personal), [
+          { nodeId: "n123", dnsName: "t3host-tab.tail.ts.net" },
+        ]);
+        for (const invalid of [
+          { ID: undefined },
+          { Tags: [] },
+          { Online: false },
+          { Expired: true },
+          { KeyExpiry: "1969-12-31T23:59:59Z" },
+          { KeyExpiry: "unknown" },
+          ...[
+            "t3host-a.other.ts.net.",
+            "not-host.tail.ts.net",
+            "t3host-a.b.tail.ts.net",
+            "t3host-a.tail.ts.net:443",
+            "100.64.0.1",
+            "[::ffff:100.64.0.1]",
+            "t3host-a@x.tail.ts.net",
+            "t3host-a.tail.ts.net/path",
+          ].map((DNSName) => ({ DNSName })),
+        ]) {
+          assert.deepEqual(yield* parseTailscaleHostPeers(raw(invalid)), []);
+        }
+      }),
+  );
+
   it.effect("does not treat another T3 server behind the Serve URL as this server", () =>
     Effect.gen(function* () {
       const answer = (environmentId: string) =>
