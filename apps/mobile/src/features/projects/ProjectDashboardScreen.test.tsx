@@ -4,7 +4,11 @@ import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { THREAD_TOPIC_MAX_LENGTH } from "@t3tools/shared/projectDashboardCopy";
 import { expect, it, vi } from "vite-plus/test";
 import type { AppBarProps } from "../../components/ui/AppBar.types";
-import { ProjectDashboardScreen, ProjectPickerDirectory } from "./ProjectDashboardScreen";
+import {
+  ProjectDirectoryScreen,
+  ProjectDashboardScreen,
+  ProjectPickerDirectory,
+} from "./ProjectDashboardScreen";
 
 // The real project atoms import the native connection runtime, which this jsdom file does not load.
 vi.mock("../../state/projects", async () => {
@@ -253,10 +257,12 @@ vi.mock("../../components/ui/ListSection", () => ({
     ),
 }));
 vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: body }));
+let fieldChange: (value: string) => void;
 vi.mock("../../components/ui/SearchField", () => ({
-  SearchField: ({ onChangeText }: { onChangeText: (value: string) => void }) => (
-    <input aria-label="Search projects" onChange={(event) => onChangeText(event.target.value)} />
-  ),
+  SearchField: ({ onChangeText }: { onChangeText: (value: string) => void }) => {
+    fieldChange = onChangeText;
+    return <input aria-label="Search projects" />;
+  },
 }));
 let directoryBar: Pick<AppBarProps, "menus" | "actions">;
 vi.mock("../settings/components/SettingsScreen", () => ({
@@ -490,6 +496,32 @@ it("preserves picker order and selects the displayed project's environment", asy
     await render(false);
     await act(() => second!.click());
     expect(onSelect).toHaveBeenCalledWith(rows[1]?.project);
+  } finally {
+    await act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("filters and orders project rows from the directory app bar", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const titles = () => Array.from(container.querySelectorAll("button"), (row) => row.textContent);
+  try {
+    await act(() => root.render(<ProjectDirectoryScreen />));
+    expect(titles()).toEqual(["Zulu", "Alpha"]);
+    const byName = directoryBar.menus?.[0]?.items.find((item) => item.id === "name");
+    if (!byName || !("onPress" in byName)) throw new Error("Missing name sort");
+    await act(byName.onPress);
+    expect(titles()).toEqual(["Alpha", "Zulu"]);
+    expect(container.querySelector("input")).toBeNull();
+    await act(() => directoryBar.actions?.[0]?.onPress());
+    expect(container.querySelector("input")).not.toBeNull();
+    await act(() => fieldChange("bee"));
+    expect(titles()).toEqual(["Zulu"]);
+    await act(() => directoryBar.actions?.[0]?.onPress());
+    expect(container.querySelector("input")).toBeNull();
+    expect(titles()).toEqual(["Alpha", "Zulu"]);
   } finally {
     await act(() => root.unmount());
     vi.unstubAllGlobals();

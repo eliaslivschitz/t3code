@@ -52,6 +52,8 @@ import {
   type ProjectPageState,
 } from "./project-page-bridge";
 
+export { ProjectDirectoryScreen } from "../layout/ProjectDirectoryRoute";
+
 const projectDirectoryIcons = Atom.make((get) => {
   const icons = new Map<string, { iconDataUrl: string | null; iconText: string | null }>();
   for (const project of get(environmentProjects.projectsAtom)) {

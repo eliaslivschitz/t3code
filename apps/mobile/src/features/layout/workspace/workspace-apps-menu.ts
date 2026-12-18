@@ -3,9 +3,14 @@ import type { MenuAction } from "@react-native-menu/menu";
 import type { VerticalHinge } from "../../../lib/layout";
 import type { WorkspaceTab } from "./workspace-tabs-state";
 
-export type WorkspaceAppId = "whatsapp" | "camera" | "beads";
+export type WorkspaceAppId = "whatsapp" | "projects" | "camera" | "beads" | "usage";
 export type WorkspaceAppAnchorMode = "floating" | "bar" | "rail";
-export type WorkspaceAppIcon = "whatsapp" | "camera" | "circle.inset.filled";
+export type WorkspaceAppIcon =
+  | "whatsapp"
+  | "folder"
+  | "camera"
+  | "circle.inset.filled"
+  | "chart.bar.xaxis";
 
 export interface WorkspaceAppsAnchorRect {
   readonly x: number;
@@ -35,10 +40,16 @@ const RAIL_BOTTOM_PADDING = 12;
 const RAIL_MENU_GAP = 8;
 
 export function isWorkspaceAppId(value: string): value is WorkspaceAppId {
-  return value === "whatsapp" || value === "camera" || value === "beads";
+  return (
+    value === "whatsapp" ||
+    value === "projects" ||
+    value === "camera" ||
+    value === "beads" ||
+    value === "usage"
+  );
 }
 
-const WORKSPACE_APP_ROUTES = { camera: "Camera" } as const;
+const WORKSPACE_APP_ROUTES = { projects: "ProjectDirectory", camera: "Camera" } as const;
 
 /** Apps that open a full-screen route instead of a workspace tab. */
 export function isWorkspaceRouteApp(app: WorkspaceAppId): app is keyof typeof WORKSPACE_APP_ROUTES {
@@ -51,11 +62,14 @@ export function workspaceAppRoute(app: keyof typeof WORKSPACE_APP_ROUTES) {
 
 export function buildWorkspaceAppEntries(input: {
   /**
-   * `camera` is set only where the native camera is built in (Android). Projects lives in the
-   * thread-list header (or the split pane); Usage is a dock tab — neither belongs in Apps.
+   * `camera` is set only where the native camera is built in (Android). `projects` is left out in
+   * Android split view, where the projects pane shows beside the thread list. Android omits
+   * `projects` and `usage` because those live on the thread header and dock.
    */
   readonly labels: {
+    readonly projects?: string;
     readonly beads: string;
+    readonly usage?: string;
     readonly camera?: string;
   };
   readonly selectedTab: WorkspaceTab;
@@ -68,6 +82,16 @@ export function buildWorkspaceAppEntries(input: {
       icon: "whatsapp",
       selected: !input.settingsOpen && input.selectedTab === "whatsapp",
     },
+    ...(input.labels.projects
+      ? [
+          {
+            id: "projects" as const,
+            title: input.labels.projects,
+            icon: "folder" as const,
+            selected: false,
+          },
+        ]
+      : []),
     ...(input.labels.camera
       ? [
           {
@@ -84,12 +108,24 @@ export function buildWorkspaceAppEntries(input: {
       icon: "circle.inset.filled",
       selected: !input.settingsOpen && input.selectedTab === "beads",
     },
+    ...(input.labels.usage
+      ? [
+          {
+            id: "usage" as const,
+            title: input.labels.usage,
+            icon: "chart.bar.xaxis" as const,
+            selected: !input.settingsOpen && input.selectedTab === "usage",
+          },
+        ]
+      : []),
   ];
 }
 
 export function buildWorkspaceAppMenuActions(input: {
   readonly labels: {
+    readonly projects?: string;
     readonly beads: string;
+    readonly usage?: string;
     readonly camera?: string;
   };
   readonly selectedTab: WorkspaceTab;

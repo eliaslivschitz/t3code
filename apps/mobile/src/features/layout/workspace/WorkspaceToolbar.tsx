@@ -1,18 +1,12 @@
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useActiveNewTask } from "../../../state/active-new-task";
 import { Toolbar } from "../../../components/ui/Toolbar";
-import {
-  useFocusEffect,
-  useIsFocused,
-  useNavigation,
-  useNavigationState,
-} from "@react-navigation/native";
+import { useFocusEffect, useIsFocused, useNavigationState } from "@react-navigation/native";
 import { use, useCallback, useEffect, useRef } from "react";
 import { isDuoDevice } from "../../../lib/device-type";
 import { useDeviceType } from "../../../native/native-layout-metrics";
 import { createNativeHeaderMenu } from "../../../components/ui/nativeHeaderMenu.ios";
 import { useSettingsEnvironmentMenu } from "../../settings/components/SettingsEnvironmentFilterHeader";
-import { useProjectsPaneBesideList } from "../adaptive-workspace-context";
 import type { SearchBarCommands } from "react-native-screens";
 
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../../native/native-glass";
@@ -44,8 +38,6 @@ export function WorkspaceToolbar(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-  const navigation = useNavigation();
-  const projectsBesideList = useProjectsPaneBesideList();
   const workspace = useWorkspaceTabs()!;
   const activeNewTask = useActiveNewTask();
   const deviceType = useDeviceType();
@@ -74,8 +66,6 @@ export function WorkspaceToolbar(props: {
     tab === "settings" ? tabActive : isListTabActive(tab);
   const foldedSearch = deviceType === "duo-folded";
   const primaryColumn = use(NativePrimaryColumnContext);
-  // Native iPad hosts the thread list in the primary column; older split keeps that list in the sidebar.
-  const listOwnsHeader = primaryColumn !== null || !layout.usesSplitView;
   // UIKit hosts integrated search outside the sidebar's sliding content.
   // Mount it after native appearance so it cannot precede the pane's reveal.
   const searchVisible = foldedSearch
@@ -264,13 +254,6 @@ export function WorkspaceToolbar(props: {
               onPress={focusSearch}
             />
           )}
-          {selectedTab === "threads" && listOwnsHeader && !projectsBesideList ? (
-            <Toolbar.Button
-              accessibilityLabel={gt`Projects`}
-              icon="folder"
-              onPress={() => navigation.navigate("ProjectDirectory")}
-            />
-          ) : null}
         </Toolbar>
       )}
       <Toolbar placement="bottom">

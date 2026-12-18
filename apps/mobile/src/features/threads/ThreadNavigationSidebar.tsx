@@ -753,6 +753,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             selectedEnvironmentId: options.selectedEnvironmentId,
             selectedProjectKey,
             onEnvironmentChange: setSelectedEnvironmentId,
+            ...(Platform.OS !== "android" && !projectsBesideList
+              ? { onOpenProjects: () => navigation.navigate("ProjectDirectory") }
+              : {}),
             onProjectChange: setSelectedProjectKey,
             ...(visibleThreads.length > 0 && !selectionMode
               ? { onSelectThreads: () => startSelection() }
@@ -762,7 +765,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         ),
       }}
       onOpenProjects={
-        projectsBesideList ? undefined : () => navigation.navigate("ProjectDirectory")
+        Platform.OS === "android" && !projectsBesideList
+          ? () => navigation.navigate("ProjectDirectory")
+          : undefined
       }
       sidebar={{
         width: props.width,

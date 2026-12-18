@@ -204,6 +204,7 @@ export function HomeRouteScreen() {
         selectedEnvironmentId,
         selectedProjectKey,
         onEnvironmentChange: setSelectedEnvironmentId,
+        ...(Platform.OS !== "android" && openProjects ? { onOpenProjects: openProjects } : {}),
         onProjectChange: setSelectedProjectKey,
         ...(hasSelectableThreads && !effectiveSelection.active
           ? { onSelectThreads: () => setSelection(enterThreadSelection()) }
@@ -235,7 +236,7 @@ export function HomeRouteScreen() {
           accessibilityLabel: gt`Search threads`,
         }}
         filter={filter}
-        onOpenProjects={openProjects}
+        onOpenProjects={Platform.OS === "android" ? openProjects : undefined}
       />
 
       <HomeScreen

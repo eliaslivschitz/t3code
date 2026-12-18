@@ -86,8 +86,10 @@ import { CameraTakesScreen } from "./features/camera/CameraTakesScreen";
 import { ConnectionsRouteScreen } from "./features/connection/ConnectionsRouteScreen";
 import { WelcomeRouteScreen } from "./features/connection/WelcomeRouteScreen";
 import { ConnectionsNewRouteScreen } from "./features/connection/ConnectionsNewRouteScreen";
-import { ProjectDirectoryScreen } from "./features/layout/ProjectDirectoryRoute";
-import { ProjectDashboardScreen } from "./features/projects/ProjectDashboardScreen";
+import {
+  ProjectDashboardScreen,
+  ProjectDirectoryScreen,
+} from "./features/projects/ProjectDashboardScreen";
 import { AddProjectDestinationRoute } from "./features/projects/AddProjectDestinationRoute";
 import {
   AddProjectLocalRoute,
