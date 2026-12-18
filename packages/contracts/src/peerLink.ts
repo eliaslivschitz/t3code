@@ -78,6 +78,15 @@ export const PeerLinkRemoveResult = Schema.Struct({
 });
 export type PeerLinkRemoveResult = typeof PeerLinkRemoveResult.Type;
 
+export const PeerLinkTailscaleInput = Schema.Struct({
+  environmentId: EnvironmentId,
+  change: Schema.Union([
+    Schema.Struct({ type: Schema.Literal("add"), nodeId: TrimmedNonEmptyString }),
+    Schema.Struct({ type: Schema.Literal("remove"), dnsName: TrimmedNonEmptyString }),
+  ]),
+});
+export type PeerLinkTailscaleInput = typeof PeerLinkTailscaleInput.Type;
+
 /** Why linking or calling a peer failed, in words a user can act on. */
 export class PeerLinkError extends Schema.TaggedError<PeerLinkError>()("PeerLinkError", {
   reason: Schema.Literals([

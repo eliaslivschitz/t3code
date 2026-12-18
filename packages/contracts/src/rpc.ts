@@ -52,6 +52,7 @@ import {
   PeerLinkName,
   PeerLinkRemoveInput,
   PeerLinkRemoveResult,
+  PeerLinkTailscaleInput,
   PeerLinkRequestAnswerInput,
   PeerLinkRequestError,
   ThreadHandoffError,
@@ -768,6 +769,7 @@ export const WS_METHODS = {
   threadHandoffAdopt: "threadHandoff.adopt",
   peerLinksLink: "peerLinks.link",
   peerLinksUnlink: "peerLinks.unlink",
+  peerLinksTailscale: "peerLinks.tailscale",
   peerLinksAnswerRequest: "peerLinks.answerRequest",
   peerLinksSubscribeThread: "peerLinks.subscribeThread",
   peerLinksThreadHistoryPage: "peerLinks.threadHistoryPage",
@@ -1299,6 +1301,12 @@ const WsPeerLinksLinkRpc = Rpc.make(WS_METHODS.peerLinksLink, {
 const WsPeerLinksUnlinkRpc = Rpc.make(WS_METHODS.peerLinksUnlink, {
   payload: PeerLinkRemoveInput,
   success: PeerLinkRemoveResult,
+  error: Schema.Union([PeerLinkError, EnvironmentAuthorizationError]),
+});
+
+const WsPeerLinksTailscaleRpc = Rpc.make(WS_METHODS.peerLinksTailscale, {
+  payload: PeerLinkTailscaleInput,
+  success: PeerLink,
   error: Schema.Union([PeerLinkError, EnvironmentAuthorizationError]),
 });
 
@@ -3347,6 +3355,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadHandoffAdoptRpc,
   WsPeerLinksLinkRpc,
   WsPeerLinksUnlinkRpc,
+  WsPeerLinksTailscaleRpc,
   WsPeerLinksAnswerRequestRpc,
   WsPeerLinksSubscribeThreadRpc,
   WsPeerLinksThreadHistoryPageRpc,

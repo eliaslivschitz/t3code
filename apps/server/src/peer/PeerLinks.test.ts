@@ -11,12 +11,16 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
+import { ChildProcessSpawner } from "effect/process";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import { Tool, Toolkit } from "effect/ai";
 import {
   FetchHttpClient,
   HttpClient,
+  HttpClientResponse,
   HttpServer,
   HttpServerRequest,
   HttpServerResponse,
@@ -31,6 +35,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import {
   descriptorOf,
   layerLinkingEnvironment,
+  linkTo,
   servePeer,
   type ServedPeer,
 } from "./PeerLinks.testkit.ts";
@@ -115,6 +120,101 @@ const serveApart = (descriptor: ExecutionEnvironmentDescriptor) =>
   Layer.build(Layer.fresh(NodeHttpServer.layerTest)).pipe(
     Effect.flatMap((server) => serveB(descriptor).pipe(Effect.provideContext(server))),
   );
+
+it.effect(
+  "only adds the selected Host to its own link and never overwrites a concurrent edit",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const b = yield* serveB(box);
+        const dnsName = "t3host-test.tail.ts.net";
+        const url = `https://${dnsName}`;
+        const status = JSON.stringify({
+          BackendState: "Running",
+          CurrentTailnet: { MagicDNSEnabled: true, MagicDNSSuffix: "tail.ts.net" },
+          Peer: { test: { ID: "n1", DNSName: dnsName, Online: true, Tags: ["tag:t3host"] } },
+        });
+        const spawner = ChildProcessSpawner.make(() =>
+          Effect.succeed(
+            ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(1),
+              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+              exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+              isRunning: Effect.succeed(false),
+              kill: () => Effect.void,
+              unref: Effect.succeed(Effect.void),
+              stdin: Sink.drain,
+              stdout: Stream.make(new TextEncoder().encode(status)),
+              stderr: Stream.empty,
+              all: Stream.empty,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            }),
+          ),
+        );
+        let answer = laptop;
+        let probes = 0;
+        const held = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        let pause = false;
+        const client = yield* HttpClient.HttpClient.pipe(Effect.provide(FetchHttpClient.layer));
+        const http = HttpClient.make((request) =>
+          request.url.startsWith(b.url + "/")
+            ? client.execute(request)
+            : Effect.gen(function* () {
+                expect(request.url).toBe(url + "/.well-known/t3/environment");
+                expect(request.headers.authorization).toBeUndefined();
+                probes++;
+                if (pause) {
+                  yield* Deferred.succeed(held, undefined);
+                  yield* Deferred.await(release);
+                }
+                return HttpClientResponse.fromWeb(request, Response.json(answer));
+              }),
+        );
+        const context = yield* layerLinkingEnvironment(
+          laptop,
+          undefined,
+          undefined,
+          undefined,
+          Layer.merge(
+            Layer.succeed(HttpClient.HttpClient, http),
+            Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          ),
+        ).pipe(Layer.build);
+        const links = Context.get(context, PeerLinks.PeerLinks);
+        const sql = Context.get(context, SqlClient.SqlClient);
+        const original = yield* linkTo(links, b);
+        const environmentId = box.environmentId;
+        const add = (nodeId: string) =>
+          links.tailscale({ environmentId, change: { type: "add", nodeId } });
+        const remove = links.tailscale({ environmentId, change: { type: "remove", dnsName } });
+        expect((yield* add("https://elsewhere.invalid").pipe(Effect.flip)).reason).toBe(
+          "pairing_rejected",
+        );
+        expect(probes).toBe(0);
+        expect((yield* add("n1").pipe(Effect.flip)).reason).toBe("pairing_rejected");
+        expect(yield* links.get(environmentId)).toEqual(Option.some(original));
+        answer = box;
+        const fallback = [b.url, "https://fallback.connect.t3.codes"];
+        yield* sql`UPDATE peer_environment_links SET urls_json = ${JSON.stringify(fallback)}`;
+        const added = yield* add("n1");
+        expect(added).toEqual({ ...original, urls: [url, ...fallback] });
+        expect(yield* add("n1")).toEqual(added);
+        expect(probes).toBe(2);
+        expect((yield* remove).urls).toEqual(fallback);
+        pause = true;
+        const pending = yield* add("n1").pipe(Effect.flip, Effect.forkChild);
+        yield* Deferred.await(held);
+        yield* sql`UPDATE peer_environment_links SET urls_json = ${JSON.stringify(original.urls)}`;
+        yield* Deferred.succeed(release, undefined);
+        expect((yield* Fiber.join(pending)).message).toContain("changed");
+        expect(yield* links.get(environmentId)).toEqual(Option.some(original));
+        yield* sql`UPDATE peer_environment_links SET urls_json = ${JSON.stringify([url])}`;
+        expect((yield* remove.pipe(Effect.flip)).reason).toBe("pairing_rejected");
+      }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+    ),
+);
 
 it.effect("links with a pairing code, and the peer holds its agents to the limits they carry", () =>
   Effect.scoped(

@@ -12,8 +12,10 @@ import {
   PeerLinkError,
   type PeerLinkName,
   type PeerLinkSummary,
+  type PeerLinkTailscaleInput,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { isT3HostName, readTailscaleHostPeers } from "@t3tools/tailscale";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -37,6 +39,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassification";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
@@ -103,6 +106,7 @@ export class PeerLinks extends Context.Service<
     /** Why links are off here, when a managed policy switches them off; links stay unlinkable. */
     readonly disabled?: string | undefined;
     readonly link: (input: PeerLinkCreateInput) => Effect.Effect<PeerLink, PeerLinkError>;
+    readonly tailscale: (input: PeerLinkTailscaleInput) => Effect.Effect<PeerLink, PeerLinkError>;
     /**
      * Links like `link`, except that a machine whose link has not expired is
      * left as it is, with its pairing code unused.
@@ -245,6 +249,7 @@ const linkLimitsHold = (peer: { readonly capabilities: ExecutionEnvironmentCapab
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
@@ -773,6 +778,76 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const tailscale: PeerLinks["Service"]["tailscale"] = Effect.fn("PeerLinks.tailscale")(function* ({
+    environmentId,
+    change,
+  }) {
+    if (disabled !== undefined && change.type === "add") {
+      return yield* new PeerLinkError({ reason: "disabled", message: disabled });
+    }
+    const stored = yield* readRow(environmentId);
+    if (Option.isNone(stored)) {
+      return yield* new PeerLinkError({
+        reason: "unknown_link",
+        message: "Link this environment first.",
+      });
+    }
+    const row = stored.value;
+    const link = yield* toLink(row);
+    const refused = (message: string) => new PeerLinkError({ reason: "pairing_rejected", message });
+    let urls: ReadonlyArray<string>;
+    if (change.type === "remove") {
+      if (!isT3HostName(change.dnsName)) return yield* refused("Expected a T3 Host MagicDNS name.");
+      urls = link.urls.filter((url) => url !== `https://${change.dnsName}`);
+      if (urls.length === link.urls.length) return link;
+      if (urls.length === 0)
+        return yield* refused("Add a fallback route or unlink the environment.");
+    } else {
+      if (DateTime.isLessThanOrEqualTo(link.expiresAt, yield* DateTime.now)) {
+        return yield* new PeerLinkError({ reason: "expired", message: "Renew this link first." });
+      }
+      const peers = yield* readTailscaleHostPeers.pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.mapError(
+          (cause) =>
+            new PeerLinkError({
+              reason: "unreachable",
+              message: "Could not read Tailscale status on this machine.",
+              cause,
+            }),
+        ),
+      );
+      const selected = peers.find((peer) => peer.nodeId === change.nodeId);
+      if (selected === undefined) {
+        return yield* refused(
+          "Choose an online T3 Host owned by this account or tagged tag:t3host in this tailnet.",
+        );
+      }
+      // Only an administrator explicitly binding this node to this link may extend its trust.
+      const origin = `https://${selected.dnsName}`;
+      if (link.urls.includes(origin)) return link;
+      const peer = yield* probe(origin);
+      if (peer.environmentId !== environmentId || !linkLimitsHold(peer)) {
+        return yield* refused(
+          "This node did not answer as the linked environment with its access limits.",
+        );
+      }
+      urls = [origin, ...link.urls];
+    }
+
+    // A probe can straddle a relink, unlink or another route edit. Never replay it onto a different link.
+    const encoded = yield* encodeUrls(urls).pipe(Effect.catch(failStorage));
+    const updated = yield* sql`
+        UPDATE peer_environment_links SET urls_json = ${encoded}
+        WHERE environment_id = ${environmentId} AND secret_name = ${row.secret_name}
+          AND urls_json = ${row.urls_json}
+        RETURNING environment_id
+      `.pipe(Effect.catch(failStorage));
+    if (updated.length === 0)
+      return yield* refused("The link changed during verification. Check it and retry.");
+    return { ...link, urls };
+  });
+
   const resolve: PeerLinks["Service"]["resolve"] = Effect.fn("PeerLinks.resolve")(
     function* (environmentId) {
       if (disabled !== undefined) {
@@ -875,6 +950,7 @@ const make = Effect.gen(function* () {
     names,
     get,
     unlink,
+    tailscale,
     resolve,
     recordOutcome,
     recordExpiry,
