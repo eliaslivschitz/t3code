@@ -12,12 +12,10 @@ import type { ProjectDirectorySort } from "@t3tools/project-dashboard-dom";
 import { projectOverview } from "@t3tools/project-dashboard-dom/overview";
 import Storage from "expo-sqlite/kv-store";
 import { useGT, useLocale, useMessages } from "gt-react-native";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
-import type { AppBarProps } from "../../components/ui/AppBar.types";
-import { useProjectDirectoryToolbar } from "./useProjectDirectoryToolbar";
 import { useProjectWork } from "./useProjectWork";
 import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -54,6 +52,8 @@ import {
   type ProjectPageState,
 } from "./project-page-bridge";
 
+export { ProjectDirectoryScreen } from "../layout/ProjectDirectoryRoute";
+
 const projectDirectoryIcons = Atom.make((get) => {
   const icons = new Map<string, { iconDataUrl: string | null; iconText: string | null }>();
   for (const project of get(environmentProjects.projectsAtom)) {
@@ -87,29 +87,6 @@ function useShowUsage() {
     setShowUsage(!showUsage);
   };
   return [showUsage, toggle] as const;
-}
-
-function ProjectWebView({
-  page,
-  title,
-  toolbar,
-  header,
-  onAction,
-}: {
-  page: ProjectPage;
-  title: string;
-  toolbar?: Pick<AppBarProps, "menus" | "search"> | undefined;
-  header?: ReactNode;
-  onAction: (action: ProjectPageAction) => void;
-}) {
-  return (
-    <SettingsScreen title={title} {...toolbar}>
-      {header}
-      <View className="flex-1">
-        <ProjectPageBody page={page} title={title} onAction={onAction} />
-      </View>
-    </SettingsScreen>
-  );
 }
 
 function ProjectPageBody({
@@ -369,30 +346,6 @@ export function ProjectDirectoryList({
       title={gt`Projects`}
       page={page}
       onAction={projectActionHandler(projects, onSelect)}
-    />
-  );
-}
-
-export function ProjectDirectoryScreen() {
-  const gt = useGT();
-  const labels = projectDashboardLabels(useMessages());
-  const { query, sort, menus, search } = useProjectDirectoryToolbar(labels);
-  const navigation = useNavigation();
-  const projects = useProjects();
-  const page = useDirectoryPage(projects, query, sort);
-  return (
-    <ProjectWebView
-      page={page}
-      title={gt`Projects`}
-      toolbar={projects.length ? { menus, search } : undefined}
-      onAction={projectActionHandler(projects, (project) =>
-        navigation.dispatch(
-          StackActions.push("ProjectDashboard", {
-            environmentId: project.environmentId,
-            projectId: project.id,
-          }),
-        ),
-      )}
     />
   );
 }

@@ -6,7 +6,6 @@ import { MenuPopup } from "../../../components/ui/MenuPopup";
 import { OverlayPortal } from "../../../components/ui/OverlayPortal";
 import { useAndroidControlSizing } from "../../../components/ui/useAndroidControlSizing";
 import { WindowHingeContext } from "../../../native/window-hinge-context";
-import { useProjectsPaneBesideList } from "../adaptive-workspace-context";
 import {
   buildWorkspaceAppMenuActions,
   deriveWorkspaceAppsMenuHorizontalPlacement,
@@ -43,7 +42,6 @@ function WorkspaceAppsMenuPortal(
   const gt = useGT();
   const { scale } = useAndroidControlSizing();
   const windowHinge = use(WindowHingeContext);
-  const projectsBesideList = useProjectsPaneBesideList();
   const overlayRef = useRef<ViewInstance>(null);
   const [overlay, setOverlay] = useState<OverlayFrame | null>(null);
 
@@ -55,9 +53,7 @@ function WorkspaceAppsMenuPortal(
 
   const actions = buildWorkspaceAppMenuActions({
     labels: {
-      projects: projectsBesideList ? undefined : gt`Projects`,
       beads: gt`Beads`,
-      usage: gt`Usage limits`,
       camera: nativeCamera ? gt`Camera` : undefined,
     },
     selectedTab: props.selectedTab,

@@ -216,9 +216,9 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   );
   const appsMenuActions = buildWorkspaceAppMenuActions({
     labels: {
-      projects: projectsBesideList ? undefined : gt`Projects`,
+      projects: Platform.OS === "android" || projectsBesideList ? undefined : gt`Projects`,
       beads: gt`Beads`,
-      usage: gt`Usage limits`,
+      usage: Platform.OS === "android" ? undefined : gt`Usage limits`,
       // desktop-only: the native camera module is Android-only; iOS has no T3Camera build yet.
       camera: Platform.OS === "android" && nativeCamera ? gt`Camera` : undefined,
     },

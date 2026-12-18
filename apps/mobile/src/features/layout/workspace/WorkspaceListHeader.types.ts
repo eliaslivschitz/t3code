@@ -16,6 +16,11 @@ export interface WorkspaceListHeaderProps {
     readonly customized: boolean;
     readonly items: ReadonlyArray<AppBarMenuItem>;
   };
+  /**
+   * Opens the projects directory (narrow) or is omitted when the projects pane already sits
+   * beside the thread list (Android split).
+   */
+  readonly onOpenProjects?: () => void;
   /** iOS: a settings button. Android reaches Settings from the workspace navigation. */
   readonly onOpenSettings?: () => void;
   /**

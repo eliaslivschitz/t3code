@@ -227,9 +227,7 @@ describe("AndroidWorkspaceNavigation Apps floating menu", () => {
     expect(container.querySelector("[data-apps-menu-popup='true']")).not.toBeNull();
     expect(mocks.lastMenuPopupProps?.actions.map((action) => action.id)).toEqual([
       "whatsapp",
-      "projects",
       "beads",
-      "usage",
     ]);
     expect(mocks.lastMenuPopupProps?.cornerRadius).toBe(16);
 
@@ -241,7 +239,7 @@ describe("AndroidWorkspaceNavigation Apps floating menu", () => {
     expect(mocks.lastNativeNavProps?.selectedTab).toBe("threads");
   });
 
-  it("selects WhatsApp, opens Projects on the root stack, and selects Beads and Usage from the floating menu", () => {
+  it("selects WhatsApp and Beads from the floating menu", () => {
     const { container } = mountFloatingDock();
 
     act(() => {
@@ -256,22 +254,6 @@ describe("AndroidWorkspaceNavigation Apps floating menu", () => {
     expect(container.querySelector("[data-apps-menu-popup='true']")).toBeNull();
     expect(mocks.dispatchTab).toHaveBeenCalledWith({ type: "select", tab: "whatsapp" });
 
-    // Reopen and pick Projects.
-    act(() => {
-      mocks.lastNativeNavProps!.onTabSelected({ nativeEvent: { tab: "apps" } });
-    });
-    triggerOverlayLayout(container);
-
-    const projectsAction = mocks.lastMenuPopupProps!.actions.find((a) => a.id === "projects")!;
-    act(() => {
-      mocks.lastMenuPopupProps!.onPress(projectsAction);
-    });
-    expect(mocks.dispatchNavigation).toHaveBeenCalledWith({
-      type: "NAVIGATE",
-      payload: { name: "ProjectDirectory" },
-      target: "root-key",
-    });
-
     // Reopen and pick Beads, which selects its tab rather than opening Settings.
     act(() => {
       mocks.lastNativeNavProps!.onTabSelected({ nativeEvent: { tab: "apps" } });
@@ -284,18 +266,6 @@ describe("AndroidWorkspaceNavigation Apps floating menu", () => {
     });
     expect(mocks.dispatchTab).toHaveBeenCalledWith({ type: "select", tab: "beads" });
     expect(mocks.openSettings).not.toHaveBeenCalled();
-
-    // Reopen and pick Usage limits.
-    act(() => {
-      mocks.lastNativeNavProps!.onTabSelected({ nativeEvent: { tab: "apps" } });
-    });
-    triggerOverlayLayout(container);
-
-    const usageAction = mocks.lastMenuPopupProps!.actions.find((a) => a.id === "usage")!;
-    act(() => {
-      mocks.lastMenuPopupProps!.onPress(usageAction);
-    });
-    expect(mocks.dispatchTab).toHaveBeenCalledWith({ type: "select", tab: "usage" });
   });
 
   it("toggles closed when tapping Apps while the menu is already open", () => {
