@@ -22040,11 +22040,8 @@
   "7a9394ce243a4ff3": "Create database",
   "bd90fd96c98e9c6f": "Restart",
   "3f1b3e4ccabefb32": ["正常 · ", ["model"], " · ", ["ms"], " ms"],
-  "b6688b7578745197": "Jev（Gemini 备用）",
-  "f81ff09cfd61f32f": "Gemini",
   "9d452f13f59e9e73": "Decision Engine",
   "2fb2e5f2f61f2eca": "首选引擎",
-  "4d44420b41a4b6ad": "为 T3 Code 功能回答是/否、单选和评分问题。如果同时设置了两个密钥，Jev 配额用尽时会自动切换到 Gemini。",
   "0a9da88de55937b9": "API 密钥",
   "4de7d68e6266afac": "存储在此环境的密钥库中，并直接发送至 Jev 或 Gemini。",
   "5d0049730d9679bb": "Jev API 密钥",
@@ -22387,7 +22384,6 @@
   "f4cc762cc583f17c": "Live voice settings",
   "4007d75191a07498": "ChatGPT Live",
   "9012092f4253cf13": "Gemini Live",
-  "adb8214d3af23226": "decision engine jev gemini noul choice score 引擎",
   "270eddb2123ee0fd": "Decision Engine API 密钥",
   "73304623ccf96847": "decision engine jev gemini api 密钥 测试",
   "ba0a62e818910f9b": "magic composer triage decision engine routing split",
@@ -22915,5 +22911,9 @@
   ],
   "1d39176684bf17b3": "无法插入技能说明。请选择完整且可读的本地技能文件。",
   "215ec8bfe5df602c": "仍在把技能说明插入这条消息。",
-  "3f03e263cdc77407": "说明出现在草稿中后请再次发送。"
+  "3f03e263cdc77407": "说明出现在草稿中后请再次发送。",
+  "a17b9b6b6283b119": "Gemini Decision 2",
+  "5098c5986f9457b4": "为 T3 Code 功能回答是/否、多项选择和评分问题。Gemini 使用 Gemini Decision 2，包括图像、音频、视频和 PDF。若两个密钥都已设置，当配额用尽或请求需要这些能力时，Jev 会切换到 Gemini Decision 2。",
+  "a1b97771110432ca": "decision engine jev gemini decision 2 noul choice score media 引擎",
+  "2a0700a065e0b5b6": "Jev（Gemini Decision 2 回退）"
 }

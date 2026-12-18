@@ -14573,9 +14573,6 @@
   "4bd6d5c945dae995": "Testen",
   "3f1b3e4ccabefb32": ["Funktioniert · ", ["model"], " · ", ["ms"], " ms"],
   "2fb2e5f2f61f2eca": "Primäre Engine",
-  "4d44420b41a4b6ad": "Beantwortet Ja/Nein-, Multiple-Choice- und Bewertungsfragen für T3 Code-Funktionen. Jev wechselt bei erschöpftem Kontingent zu Gemini, wenn beide Schlüssel gesetzt sind.",
-  "b6688b7578745197": "Jev (Gemini-Fallback)",
-  "f81ff09cfd61f32f": "Gemini",
   "0a9da88de55937b9": "API-Schlüssel",
   "4de7d68e6266afac": "Im Secret-Store dieser Umgebung gespeichert und direkt an Jev oder Gemini gesendet.",
   "5d0049730d9679bb": "Jev-API-Schlüssel",
@@ -15268,5 +15265,8 @@
     "“."
   ],
   "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
-  "184a922d82984a2b": "Diese Skill-Anweisungen würden die Nachricht zu lang zum Senden machen. Kürze den Entwurf oder wähle einen kürzeren Skill."
+  "184a922d82984a2b": "Diese Skill-Anweisungen würden die Nachricht zu lang zum Senden machen. Kürze den Entwurf oder wähle einen kürzeren Skill.",
+  "2a0700a065e0b5b6": "Jev (Gemini Decision 2 Fallback)",
+  "a17b9b6b6283b119": "Gemini Decision 2",
+  "5098c5986f9457b4": "Beantwortet Ja/Nein-, Multiple-Choice- und Bewertungsfragen für Funktionen von T3 Code. Gemini nutzt Gemini Decision 2, einschließlich Bilder, Audio, Video und PDFs. Jev wechselt zu Gemini Decision 2, wenn das Kontingent aufgebraucht ist oder die Anfrage diese Funktionen braucht, sofern beide Schlüssel gesetzt sind."
 }

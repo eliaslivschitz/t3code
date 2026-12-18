@@ -143,7 +143,7 @@ const harness = (options: HarnessOptions) => {
         }),
         ServerSettings.layerTest({
           beads: { enabled: true },
-          decisionEngine: { jevKey: "judge-key" },
+          decisionEngine: { engine: "jev", jevKey: "judge-key" },
           nudgeStalledThreads: options.enabled ?? true,
           ...(options.watchdog === undefined ? {} : { stallWatchdog: options.watchdog }),
         }),

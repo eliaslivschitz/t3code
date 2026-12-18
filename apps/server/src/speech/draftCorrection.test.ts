@@ -136,7 +136,7 @@ it.effect("skips cleanup model when Decision Engine reports no correction needed
     const layer = makeTestLayer({
       decide: (request) =>
         Effect.sync(() => {
-          seenState = request.state;
+          seenState = request.state ?? "";
           return {
             engine: "jev",
             model: "jev-latest",

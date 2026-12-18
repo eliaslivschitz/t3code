@@ -1,4 +1,5 @@
 import {
+  decisionRequestNeedsGemini,
   type DecisionEngineDecideInput,
   type DecisionEngineDecideResult,
   DecisionEngineError,
@@ -35,7 +36,7 @@ export interface DecisionEngineLayerOptions {
   readonly now?: () => number;
 }
 
-const DECIDE_TIMEOUT_MS = 10_000;
+const DECIDE_TIMEOUT_MS = 30_000;
 const isTopGitDecisionError = Schema.is(TopGitDecisionError);
 
 const make = Effect.fn("DecisionEngine.make")(function* (options?: DecisionEngineLayerOptions) {
@@ -65,21 +66,22 @@ const make = Effect.fn("DecisionEngine.make")(function* (options?: DecisionEngin
       Effect.mapError(() => new DecisionEngineError({ message: "settings unavailable" })),
     )).decisionEngine;
 
-    const target = input.engine ?? config.engine;
+    const requiredEngine: DecisionEngineName =
+      input.engine ?? (decisionRequestNeedsGemini(input) ? "gemini" : config.engine);
     const jevKey =
-      target === "jev"
+      requiredEngine === "jev"
         ? yield* readKey("jev", config.jevKey)
         : yield* readKey("jev", config.jevKey).pipe(Effect.orElseSucceed(() => ""));
     const geminiKey =
-      target === "gemini"
+      requiredEngine === "gemini"
         ? yield* readKey("gemini", config.geminiKey)
         : yield* readKey("gemini", config.geminiKey).pipe(Effect.orElseSucceed(() => ""));
 
-    if ((target === "jev" ? jevKey : geminiKey).trim() === "") {
+    if ((requiredEngine === "jev" ? jevKey : geminiKey).trim() === "") {
       return yield* new DecisionEngineError({
-        engine: target,
+        engine: requiredEngine,
         reason: "not_configured",
-        message: `Set the ${target} key in Settings -> Decision Engine`,
+        message: `Set the ${requiredEngine} key in Settings -> Decision Engine`,
       });
     }
 

@@ -738,7 +738,7 @@ const SETTINGS_SEARCH_ITEMS = [
     targetId: "decision-engine-engine",
     scope: "environment",
     environmentOnly: true,
-    searchTerms: [msg("decision engine jev gemini noul choice score")],
+    searchTerms: [msg("decision engine jev gemini decision 2 noul choice score media")],
   },
   {
     id: "decision-engine-keys",

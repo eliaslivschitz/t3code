@@ -1,4 +1,5 @@
 import {
+  DECISION_ENGINE_LIMITS,
   MAGIC_COMPOSER_MODEL_RANKING_LIMIT,
   type DecisionChoiceAnswer,
   type DecisionChoiceQuestion,
@@ -19,8 +20,8 @@ import {
 const MAX_CHOICE_OPTIONS = 100;
 const MAX_THREADS_PER_PROJECT = 40;
 const PREVIEW_CHARS = 200;
-const CRITERION_CHARS = 2_000;
-const STATE_CHARS = 100_000;
+const CRITERION_CHARS = DECISION_ENGINE_LIMITS.criterionChars;
+const STATE_CHARS = DECISION_ENGINE_LIMITS.stateChars;
 
 /** Option ids providers use for their reasoning control, besides a select marked `role: "reasoning"`. */
 const REASONING_OPTION_IDS: ReadonlySet<string> = new Set([

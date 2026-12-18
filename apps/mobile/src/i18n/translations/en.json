@@ -14311,9 +14311,6 @@
   "4bd6d5c945dae995": "Test",
   "3f1b3e4ccabefb32": ["Works · ", ["model"], " · ", ["ms"], " ms"],
   "2fb2e5f2f61f2eca": "Primary engine",
-  "4d44420b41a4b6ad": "Answers yes/no, multiple-choice, and scored questions for T3 Code features. Jev switches to Gemini when it runs out of quota, if both keys are set.",
-  "b6688b7578745197": "Jev (Gemini fallback)",
-  "f81ff09cfd61f32f": "Gemini",
   "0a9da88de55937b9": "API keys",
   "4de7d68e6266afac": "Stored in this environment's secret store and sent directly to Jev or Gemini.",
   "5d0049730d9679bb": "Jev API key",
@@ -14998,5 +14995,8 @@
     "”."
   ],
   "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
-  "184a922d82984a2b": "These skill instructions would make the message too long to send. Shorten the draft or choose a shorter skill."
+  "184a922d82984a2b": "These skill instructions would make the message too long to send. Shorten the draft or choose a shorter skill.",
+  "2a0700a065e0b5b6": "Jev (Gemini Decision 2 fallback)",
+  "a17b9b6b6283b119": "Gemini Decision 2",
+  "5098c5986f9457b4": "Answers yes/no, multiple-choice, and scored questions for T3 Code features. Gemini uses Gemini Decision 2, including images, audio, video, and PDFs. Jev switches to Gemini Decision 2 when it runs out of quota or the request needs those features, if both keys are set."
 }

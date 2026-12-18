@@ -33,7 +33,7 @@ const DEFAULT_MAGIC_COMPOSER_EFFORTS: ReadonlyArray<string> = [
 const Instructions = Schema.String.check(Schema.isMaxLength(MAGIC_COMPOSER_INSTRUCTIONS_MAX_CHARS));
 const Confidence = Schema.Finite.check(
   Schema.isGreaterThanOrEqualTo(0.5),
-  Schema.isLessThanOrEqualTo(0.99),
+  Schema.isLessThanOrEqualTo(1),
 );
 
 export const MagicComposerRotationEntry = Schema.Struct({

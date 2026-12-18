@@ -14391,9 +14391,6 @@
   "4bd6d5c945dae995": "Testa",
   "3f1b3e4ccabefb32": ["Fungerar · ", ["model"], " · ", ["ms"], " ms"],
   "2fb2e5f2f61f2eca": "Primär motor",
-  "4d44420b41a4b6ad": "Besvarar ja/nej-, flervals- och poängfrågor för funktioner i T3 Code. Jev byter till Gemini när kvoten tar slut, om båda nycklarna är angivna.",
-  "b6688b7578745197": "Jev (Gemini-reserv)",
-  "f81ff09cfd61f32f": "Gemini",
   "0a9da88de55937b9": "API-nycklar",
   "4de7d68e6266afac": "Lagras i den här miljöns hemlighetslager och skickas direkt till Jev eller Gemini.",
   "5d0049730d9679bb": "Jev API-nyckel",
@@ -15083,5 +15080,8 @@
     "”."
   ],
   "1d39176684bf17b3": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
-  "184a922d82984a2b": "Färdighetens instruktioner skulle göra meddelandet för långt att skicka. Korta ner utkastet eller välj en kortare färdighet."
+  "184a922d82984a2b": "Färdighetens instruktioner skulle göra meddelandet för långt att skicka. Korta ner utkastet eller välj en kortare färdighet.",
+  "2a0700a065e0b5b6": "Jev (Gemini Decision 2 som reserv)",
+  "a17b9b6b6283b119": "Gemini Decision 2",
+  "5098c5986f9457b4": "Besvarar ja/nej-, flervals- och poängfrågor för funktioner i T3 Code. Gemini använder Gemini Decision 2, inklusive bilder, ljud, video och PDF:er. Jev byter till Gemini Decision 2 när kvoten tar slut eller begäran behöver de funktionerna, om båda nycklarna är angivna."
 }

@@ -1,19 +1,19 @@
 import {
   DecisionEngineDecideInput,
+  decisionRequestNeedsGemini,
+  DEFAULT_DECISION_ENGINE_SETTINGS,
   type DecisionEngineAnswer,
   type DecisionEngineDecideResult,
+  type DecisionEngineMediaBlock,
   type DecisionEngineName,
   type DecisionEngineQuestion,
+  type DecisionEngineUsage,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
-/**
- * Thin client for the Decision Engine (`decide` contract: Jev primary + 60s Gemini quota fallback).
- * Reuses the exact wire protocol from `bb-plugin-decision-engine` without copying its UI or KV store.
- */
-
 export interface DecisionRequest {
-  readonly state: string;
+  readonly state?: string;
+  readonly media?: ReadonlyArray<DecisionEngineMediaBlock>;
   readonly questions: Readonly<Record<string, DecisionEngineQuestion>>;
 }
 
@@ -26,7 +26,7 @@ export type DecisionAskFn = (
 export const JEV_DECISION_URL = "https://api.typesafe.ai/v1/systemone";
 export const GEMINI_DECISION_URL = "https://generativelanguage.googleapis.com/v1beta/decisions";
 const JEV_DECISION_MODEL = "jev-latest";
-const GEMINI_DECISION_MODEL = "gemini-decision-1";
+export const GEMINI_DECISION_MODEL = "gemini-decision-2";
 
 export class TopGitDecisionError extends Schema.TaggedError<TopGitDecisionError>()(
   "TopGitDecisionError",
@@ -157,15 +157,45 @@ function readAnswers(
         }
         probabilities[key] = unit(value, `${name}.${key}`);
       }
+      const legend: Record<string, string> = {};
+      if (isRecord(raw.legend)) {
+        for (const [key, value] of Object.entries(raw.legend)) {
+          if (typeof value === "string") legend[key] = value;
+        }
+      }
       answers[name] = {
         type: "score",
         score: raw.score,
         probabilities,
         confidence: unit(raw.confidence, `${name}.confidence`),
+        ...(Object.keys(legend).length > 0 ? { legend } : {}),
       };
     }
   }
   return answers;
+}
+
+function geminiInput(request: DecisionRequest): string | ReadonlyArray<DecisionEngineMediaBlock> {
+  const media = request.media ?? [];
+  const state = request.state?.trim() ?? "";
+  if (media.length === 0) return state;
+  if (state.length === 0) return media;
+  return [{ type: "text", text: state }, ...media];
+}
+
+function readUsage(json: unknown): DecisionEngineUsage | undefined {
+  if (!isRecord(json) || !isRecord(json.usage)) return undefined;
+  const totalInputTokens = json.usage.total_input_tokens;
+  const totalOutputTokens = json.usage.total_output_tokens;
+  const totalTokens = json.usage.total_tokens;
+  if (
+    typeof totalInputTokens !== "number" ||
+    typeof totalOutputTokens !== "number" ||
+    typeof totalTokens !== "number"
+  ) {
+    return undefined;
+  }
+  return { totalInputTokens, totalOutputTokens, totalTokens };
 }
 
 function geminiQuestions(questions: Readonly<Record<string, DecisionEngineQuestion>>) {
@@ -217,7 +247,6 @@ async function postDecision(input: {
   if (input.apiKey.trim().length === 0) {
     throw new TopGitDecisionError({ message: `missing ${input.engine} api key` });
   }
-  validateRequest(input.request);
   if (input.callerSignal.aborted) {
     throw new TopGitDecisionError({ message: "decision engine request cancelled" });
   }
@@ -247,6 +276,7 @@ async function postDecision(input: {
         status: response.status,
       });
     }
+    const usage = readUsage(json);
     return {
       engine: input.engine,
       model:
@@ -255,6 +285,7 @@ async function postDecision(input: {
           : input.model,
       answers: readAnswers(json, input.request.questions),
       ms: Math.max(0, input.now() - started),
+      ...(usage === undefined ? {} : { usage }),
     };
   } catch (error) {
     if (isTopGitDecisionError(error)) throw error;
@@ -281,7 +312,7 @@ export function createTopGitDecisionClient(options: {
   readonly timeoutMs?: number;
   readonly now?: () => number;
 }): DecisionAskFn {
-  const preferredEngine: DecisionEngineName = options.engine ?? "jev";
+  const preferredEngine = options.engine ?? DEFAULT_DECISION_ENGINE_SETTINGS.engine;
   const fetchImpl = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const now = options.now ?? Date.now;
@@ -297,7 +328,11 @@ export function createTopGitDecisionClient(options: {
         authorization: `Bearer ${options.jevKey ?? ""}`,
         "content-type": "application/json",
       },
-      body: { model: JEV_DECISION_MODEL, state: request.state, questions: request.questions },
+      body: {
+        model: JEV_DECISION_MODEL,
+        state: request.state ?? "",
+        questions: request.questions,
+      },
       request,
       fetchImpl,
       timeoutMs,
@@ -317,7 +352,7 @@ export function createTopGitDecisionClient(options: {
       },
       body: {
         model: GEMINI_DECISION_MODEL,
-        input: request.state,
+        input: geminiInput(request),
         questions: geminiQuestions(request.questions),
       },
       request,
@@ -328,13 +363,25 @@ export function createTopGitDecisionClient(options: {
     });
 
   return async (request, signal, callOptions) => {
+    validateRequest(request);
+    const needsGemini = decisionRequestNeedsGemini(request);
     if (callOptions?.engine === "jev") {
+      if (needsGemini) {
+        throw new TopGitDecisionError({
+          message: "this request needs Gemini Decision 2",
+        });
+      }
       return callJev(request, signal);
     }
     if (callOptions?.engine === "gemini") {
       return callGemini(request, signal);
     }
-    if (preferredEngine === "gemini") {
+    if (needsGemini && (options.geminiKey ?? "").trim().length === 0) {
+      throw new TopGitDecisionError({
+        message: "this request needs Gemini Decision 2",
+      });
+    }
+    if (preferredEngine === "gemini" || needsGemini) {
       return callGemini(request, signal);
     }
     const hasJev = (options.jevKey ?? "").trim().length > 0;

@@ -55,6 +55,7 @@ export const IDENTICAL_ALLOWLIST: ReadonlySet<string> = new Set([
   "(detached HEAD)",
   "API token",
   "ChatGPT Live",
+  "Gemini Decision 2",
   "Gemini Live",
   "Magic Composer",
   "Top Git",

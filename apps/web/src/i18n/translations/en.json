@@ -23310,11 +23310,8 @@
   "7a9394ce243a4ff3": "Create database",
   "bd90fd96c98e9c6f": "Restart",
   "3f1b3e4ccabefb32": ["Works · ", ["model"], " · ", ["ms"], " ms"],
-  "b6688b7578745197": "Jev (Gemini fallback)",
-  "f81ff09cfd61f32f": "Gemini",
   "9d452f13f59e9e73": "Decision Engine",
   "2fb2e5f2f61f2eca": "Primary engine",
-  "4d44420b41a4b6ad": "Answers yes/no, multiple-choice, and scored questions for T3 Code features. Jev switches to Gemini when it runs out of quota, if both keys are set.",
   "0a9da88de55937b9": "API keys",
   "4de7d68e6266afac": "Stored in this environment's secret store and sent directly to Jev or Gemini.",
   "5d0049730d9679bb": "Jev API key",
@@ -23657,7 +23654,6 @@
   "f4cc762cc583f17c": "Live voice settings",
   "4007d75191a07498": "ChatGPT Live",
   "9012092f4253cf13": "Gemini Live",
-  "adb8214d3af23226": "decision engine jev gemini noul choice score",
   "270eddb2123ee0fd": "Decision Engine API keys",
   "73304623ccf96847": "decision engine jev gemini api key test",
   "ba0a62e818910f9b": "magic composer triage decision engine routing split",
@@ -24219,5 +24215,9 @@
   ],
   "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
   "215ec8bfe5df602c": "Still inserting skill instructions into this message.",
-  "3f03e263cdc77407": "Send again once they appear in the draft."
+  "3f03e263cdc77407": "Send again once they appear in the draft.",
+  "a17b9b6b6283b119": "Gemini Decision 2",
+  "5098c5986f9457b4": "Answers yes/no, multiple-choice, and scored questions for T3 Code features. Gemini uses Gemini Decision 2, including images, audio, video, and PDFs. Jev switches to Gemini Decision 2 when it runs out of quota or the request needs those features, if both keys are set.",
+  "a1b97771110432ca": "decision engine jev gemini decision 2 noul choice score media",
+  "2a0700a065e0b5b6": "Jev (Gemini Decision 2 fallback)"
 }

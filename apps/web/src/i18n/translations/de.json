@@ -23684,11 +23684,8 @@
   "7a9394ce243a4ff3": "Create database",
   "bd90fd96c98e9c6f": "Restart",
   "3f1b3e4ccabefb32": ["Funktioniert · ", ["model"], " · ", ["ms"], " ms"],
-  "b6688b7578745197": "Jev (Gemini-Fallback)",
-  "f81ff09cfd61f32f": "Gemini",
   "9d452f13f59e9e73": "Decision Engine",
   "2fb2e5f2f61f2eca": "Primäre Engine",
-  "4d44420b41a4b6ad": "Beantwortet Ja/Nein-, Multiple-Choice- und Bewertungsfragen für T3 Code-Funktionen. Jev wechselt bei erschöpftem Kontingent zu Gemini, wenn beide Schlüssel gesetzt sind.",
   "0a9da88de55937b9": "API-Schlüssel",
   "4de7d68e6266afac": "Im Secret-Store dieser Umgebung gespeichert und direkt an Jev oder Gemini gesendet.",
   "5d0049730d9679bb": "Jev-API-Schlüssel",
@@ -24031,7 +24028,6 @@
   "f4cc762cc583f17c": "Live voice settings",
   "4007d75191a07498": "ChatGPT Live",
   "9012092f4253cf13": "Gemini Live",
-  "adb8214d3af23226": "decision engine jev gemini noul choice score",
   "270eddb2123ee0fd": "Decision Engine API-Schlüssel",
   "73304623ccf96847": "decision engine jev gemini api-schlüssel test",
   "ba0a62e818910f9b": "magic composer triage decision engine routing split",
@@ -24587,5 +24583,9 @@
   ],
   "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
   "215ec8bfe5df602c": "Die Skill-Anweisungen werden noch in diese Nachricht eingefügt.",
-  "3f03e263cdc77407": "Sende erneut, sobald sie im Entwurf erscheinen."
+  "3f03e263cdc77407": "Sende erneut, sobald sie im Entwurf erscheinen.",
+  "a17b9b6b6283b119": "Gemini Decision 2",
+  "5098c5986f9457b4": "Beantwortet Ja/Nein-, Multiple-Choice- und Bewertungsfragen für Funktionen von T3 Code. Gemini nutzt Gemini Decision 2, einschließlich Bilder, Audio, Video und PDFs. Jev wechselt zu Gemini Decision 2, wenn das Kontingent aufgebraucht ist oder die Anfrage diese Funktionen braucht, sofern beide Schlüssel gesetzt sind.",
+  "a1b97771110432ca": "decision engine jev gemini decision 2 noul choice score media entscheidung",
+  "2a0700a065e0b5b6": "Jev (Gemini Decision 2 Fallback)"
 }

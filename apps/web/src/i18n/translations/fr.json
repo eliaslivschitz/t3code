@@ -23727,11 +23727,8 @@
   "7a9394ce243a4ff3": "Create database",
   "bd90fd96c98e9c6f": "Restart",
   "3f1b3e4ccabefb32": ["Fonctionne · ", ["model"], " · ", ["ms"], " ms"],
-  "b6688b7578745197": "Jev (secours Gemini)",
-  "f81ff09cfd61f32f": "Gemini",
   "9d452f13f59e9e73": "Decision Engine",
   "2fb2e5f2f61f2eca": "Moteur principal",
-  "4d44420b41a4b6ad": "Répond aux questions oui/non, à choix multiple et notées pour les fonctionnalités de T3 Code. Jev bascule sur Gemini lorsque son quota est épuisé, si les deux clés sont configurées.",
   "0a9da88de55937b9": "Clés API",
   "4de7d68e6266afac": "Stockées dans le coffre de secrets de cet environnement et envoyées directement à Jev ou Gemini.",
   "5d0049730d9679bb": "Clé API Jev",
@@ -24074,7 +24071,6 @@
   "f4cc762cc583f17c": "Live voice settings",
   "4007d75191a07498": "ChatGPT Live",
   "9012092f4253cf13": "Gemini Live",
-  "adb8214d3af23226": "decision engine jev gemini noul choice score moteur",
   "270eddb2123ee0fd": "Clés API Decision Engine",
   "73304623ccf96847": "decision engine jev gemini clé api tester",
   "ba0a62e818910f9b": "magic composer triage decision engine routing split",
@@ -24638,5 +24634,9 @@
   ],
   "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
   "215ec8bfe5df602c": "Insertion des instructions de la compétence dans ce message en cours.",
-  "3f03e263cdc77407": "Renvoyez quand elles apparaissent dans le brouillon."
+  "3f03e263cdc77407": "Renvoyez quand elles apparaissent dans le brouillon.",
+  "a17b9b6b6283b119": "Gemini Decision 2",
+  "5098c5986f9457b4": "Répond aux questions oui/non, à choix multiple et notées pour les fonctions de T3 Code. Gemini utilise Gemini Decision 2, y compris les images, l'audio, la vidéo et les PDF. Jev bascule vers Gemini Decision 2 lorsque le quota est épuisé ou que la requête a besoin de ces fonctions, si les deux clés sont définies.",
+  "a1b97771110432ca": "decision engine jev gemini decision 2 noul choice score media moteur",
+  "2a0700a065e0b5b6": "Jev (repli Gemini Decision 2)"
 }

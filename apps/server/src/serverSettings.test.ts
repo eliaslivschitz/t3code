@@ -1138,7 +1138,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           elevenlabs: SECRET_REDACTED,
         });
         assert.deepEqual(legacy.decisionEngine, {
-          engine: "jev",
+          engine: "gemini",
           jevKey: SECRET_REDACTED,
           geminiKey: SECRET_REDACTED,
         });
@@ -1189,7 +1189,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           elevenlabs: usageReference,
         });
         assert.deepEqual(echoed.decisionEngine, {
-          engine: "jev",
+          engine: "gemini",
           jevKey: usageReference,
           geminiKey: "literal-decision-fixture",
         });
