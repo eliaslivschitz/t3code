@@ -29,11 +29,16 @@ import org.json.*;
 public final class VoiceTimelineView extends WebView implements LifecycleEventListener {
   private final ThemedReactContext context;
   private final Engine engine = new Engine();
+  private final DesertAntAudioLab desertAnt;
+  private final Object captureBufferLock = new Object();
+  private final List<short[]> capturedFrames = new ArrayList<>();
+  private int capturedId;
   private volatile boolean disposed;
 
   public VoiceTimelineView(ThemedReactContext context) {
     super(context);
     this.context = context;
+    this.desertAnt = new DesertAntAudioLab(context.getApplicationContext());
     WebSettings settings = getSettings();
     settings.setJavaScriptEnabled(true);
     settings.setDomStorageEnabled(true);
@@ -100,6 +105,7 @@ public final class VoiceTimelineView extends WebView implements LifecycleEventLi
       foreground = false;
       stopCapture();
     }
+    desertAnt.stopPlayback();
     if (!disposed) {
       evaluateJavascript("window.dispatchEvent(new Event('pagehide'))", null);
       onPause();
@@ -109,6 +115,7 @@ public final class VoiceTimelineView extends WebView implements LifecycleEventLi
   @Override
   protected void onDetachedFromWindow() {
     stopCapture();
+    desertAnt.stopPlayback();
     super.onDetachedFromWindow();
   }
 
@@ -122,9 +129,16 @@ public final class VoiceTimelineView extends WebView implements LifecycleEventLi
     disposed = true;
     context.removeLifecycleEventListener(this);
     stopCapture();
+    desertAnt.stopPlayback();
     removeJavascriptInterface("FoldVoice");
     destroy();
-    new Thread(engine::close, "Release speaker model").start();
+    new Thread(
+            () -> {
+              desertAnt.close();
+              engine.close();
+            },
+            "Release speaker model")
+        .start();
   }
 
   private final Object micLock = new Object();
@@ -163,8 +177,16 @@ public final class VoiceTimelineView extends WebView implements LifecycleEventLi
           if (n <= 0) throw new IllegalStateException("Audio read " + n);
           pos += n;
         }
-        if (pos == bytes.length && recorder == mic)
+        if (pos == bytes.length && recorder == mic) {
+          short[] pcmFrame = new short[1600];
+          ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(pcmFrame);
+          synchronized (captureBufferLock) {
+            if (capturedId == id && capturedFrames.size() < 300) {
+              capturedFrames.add(pcmFrame);
+            }
+          }
           postFrame(id, Base64.encodeToString(bytes, Base64.NO_WRAP));
+        }
       }
     } catch (RuntimeException e) {
       if (recorder == mic) postFrame(id, "");
@@ -189,6 +211,12 @@ public final class VoiceTimelineView extends WebView implements LifecycleEventLi
         return "permission";
       }
       stopCapture();
+      desertAnt.cancelChain();
+      desertAnt.stopPlayback();
+      synchronized (captureBufferLock) {
+        capturedFrames.clear();
+        capturedId = id;
+      }
       int channel = AudioFormat.CHANNEL_IN_MONO, format = AudioFormat.ENCODING_PCM_16BIT;
       int min = AudioRecord.getMinBufferSize(16000, channel, format);
       if (min <= 0) return "format";
@@ -305,6 +333,130 @@ public final class VoiceTimelineView extends WebView implements LifecycleEventLi
     public void stopMic(int id) {
       synchronized (micLock) {
         if (id == recordingId) stopCapture();
+      }
+    }
+
+    @JavascriptInterface
+    public String desertAntStatus() {
+      return desertAnt.modelDownloadStatusJson();
+    }
+
+    @JavascriptInterface
+    public void setProfile(String base64) {
+      if (base64 == null || base64.isEmpty()) {
+        desertAnt.setProfile(null);
+        return;
+      }
+      try {
+        float[] vec = decode(base64);
+        desertAnt.setProfile(vec.length == 512 ? vec : null);
+      } catch (IllegalArgumentException e) {
+        desertAnt.setProfile(null);
+      }
+    }
+
+    @JavascriptInterface
+    public void finalizeRecording(int frameCount) {
+      if (frameCount <= 0) {
+        desertAnt.clearRecording();
+        return;
+      }
+      short[][] snapshot;
+      synchronized (captureBufferLock) {
+        int count = Math.min(frameCount, capturedFrames.size());
+        snapshot = new short[count][];
+        for (int i = 0; i < count; i++) snapshot[i] = capturedFrames.get(i);
+      }
+      if (snapshot.length == 0) {
+        desertAnt.clearRecording();
+        return;
+      }
+      float[] pcm = new float[snapshot.length * 1600];
+      for (int i = 0; i < snapshot.length; i++) {
+        short[] frame = snapshot[i];
+        int offset = i * 1600;
+        for (int j = 0; j < frame.length; j++) pcm[offset + j] = frame[j] / 32768f;
+      }
+      desertAnt.setRecording(pcm, snapshot.length);
+    }
+
+    @JavascriptInterface
+    public void clearRecording() {
+      synchronized (captureBufferLock) {
+        capturedFrames.clear();
+      }
+      desertAnt.clearRecording();
+    }
+
+    @JavascriptInterface
+    public boolean runChain(String spec) {
+      DesertAntAudioLab.ChainRequest req = DesertAntAudioLab.parseChainRequest(spec);
+      if (req == null) return false;
+      return desertAnt.runChain(
+          req,
+          this::embedDirect,
+          json ->
+              post(
+                  () -> {
+                    if (!disposed) {
+                      evaluateJavascript(
+                          "window.onDesertAntEvent?.(" + JSONObject.quote(json) + ")", null);
+                    }
+                  }));
+    }
+
+    @JavascriptInterface
+    public void cancelChain() {
+      desertAnt.cancelChain();
+    }
+
+    @JavascriptInterface
+    public boolean playNative(
+        String sourceId, boolean useClear, int startFrame, int endFrame, String mask) {
+      if (sourceId == null || !sourceId.matches("[a-z-]{1,24}")) return false;
+      if (mask != null && !mask.isEmpty() && !mask.matches("[01]{1,300}")) return false;
+      return desertAnt.playAudio(
+          sourceId,
+          useClear,
+          startFrame,
+          endFrame,
+          mask,
+          (id, frameIndex, ended) ->
+              post(
+                  () -> {
+                    if (!disposed) {
+                      evaluateJavascript(
+                          "window.onNativePlayback?.("
+                              + JSONObject.quote(id)
+                              + ","
+                              + frameIndex
+                              + ","
+                              + ended
+                              + ")",
+                          null);
+                    }
+                  }));
+    }
+
+    @JavascriptInterface
+    public void stopNativePlayback() {
+      desertAnt.stopPlayback();
+    }
+
+    synchronized float[] embedDirect(float[] f) {
+      if (!loaded || cpu == null) return null;
+      try {
+        if (htp != null && f.length == 4000) {
+          try {
+            return compute(htp, f);
+          } catch (Exception | LinkageError e) {
+            fallback(e);
+            return compute(cpu, f);
+          }
+        }
+        return compute(cpu, f);
+      } catch (Exception e) {
+        return null;
       }
     }
 
