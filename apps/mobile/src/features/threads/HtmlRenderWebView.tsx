@@ -248,7 +248,7 @@ export function HtmlRenderWebView(props: {
               const action = event.nativeEvent.data.slice("t3:voice-timeline:".length);
               if (action === "open") props.timeline.open();
               else if (action === "close") props.timeline.close();
-              else if (/^(clip|tag):\d{1,3}:\d{1,3}:[0-3]$/.test(action))
+              else if (/^(?:(?:clip|tag):\d{1,3}:\d{1,3}:[0-3]|preview:[01]{1,300})$/.test(action))
                 props.timeline.action(action);
             }
             return;

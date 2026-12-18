@@ -186,6 +186,14 @@ function timelineReset() {
 window.onTimelineAction = (command) => {
   if (!review || run || busy || !raw) return;
   const [, type, start, stop, tag] = command.split(":");
+  if (type === "preview") {
+    if (start.length === ledger.length && /^[01]+$/.test(start))
+      void play(
+        "preview",
+        projectedAudio(raw, (i) => start[i] === "1"),
+      );
+    return;
+  }
   const a = Number(start),
     b = Number(stop);
   if (!(Number.isInteger(a) && Number.isInteger(b) && a >= 0 && a < b && b <= ledger.length))
@@ -380,7 +388,8 @@ const go = $("go"),
   mic = $("probe"),
   reset = $("reset"),
   scenario = $("case");
-let playbackClock;
+let playbackClock,
+  playbackId = 0;
 function idle() {
   busy = false;
   lockLearning(false);
@@ -400,6 +409,7 @@ function idle() {
     : "נתחיל ב־20 שניות של דיבור רגיל במקום שקט. אפשר לקרוא בקול או לספר על היום שלך.";
 }
 function silencePlayer() {
+  playbackId++;
   clearInterval(playbackClock);
   if (review) emit("position", { index: -1 });
   if (player) {
@@ -414,8 +424,10 @@ async function play(id, data, offset = 0) {
   let prev = player?.id;
   silencePlayer();
   if (id === prev || !data?.length) return;
+  const request = playbackId;
   ctx ??= new AudioContext();
   await ctx.resume();
+  if (request !== playbackId) return;
   const b = ctx.createBuffer(1, data.length, 16000);
   b.copyToChannel(data, 0);
   let s = ctx.createBufferSource();
@@ -429,9 +441,13 @@ async function play(id, data, offset = 0) {
   const started = ctx.currentTime;
   s.start();
   playbackClock = setInterval(() => {
-    if (review) emit("position", { index: offset + Math.floor(10 * (ctx.currentTime - started)) });
+    if (review)
+      emit("position", {
+        source: id,
+        index: offset + Math.floor(10 * (ctx.currentTime - started)),
+      });
   }, 100);
-  if (id !== "clip") $(id).textContent = "■ עצירה";
+  if (id === "raw" || id === "filtered") $(id).textContent = "■ עצירה";
 }
 $("saveGraph").onclick = () => {
   if (!review || run || busy) return;
@@ -562,15 +578,15 @@ async function processFrame(r, a, index) {
     emit("frames", { offset, entries: rows(offset, index + 1) });
   }
 }
-function projectedAudio(r) {
-  const result = new Float32Array(r.frames.length * 1600);
-  for (let i = 0; i < r.frames.length; i++) {
-    if (ledger[i].kind !== 1) continue;
+function projectedAudio(input, keep) {
+  const result = new Float32Array(input.length);
+  for (let i = 0; i < ledger.length; i++) {
+    if (!keep(i)) continue;
     const offset = i * 1600;
-    result.set(r.frames[i], offset);
+    result.set(input.subarray(offset, offset + 1600), offset);
     for (let j = 0; j < 64; j++) {
-      if (ledger[i - 1]?.kind !== 1) result[offset + j] *= j / 64;
-      if (ledger[i + 1]?.kind !== 1) result[offset + 1599 - j] *= j / 64;
+      if (!keep(i - 1)) result[offset + j] *= j / 64;
+      if (!keep(i + 1)) result[offset + 1599 - j] *= j / 64;
     }
   }
   return result;
@@ -608,7 +624,7 @@ async function finish() {
       raw = null;
     } else if (r.mode === "test") {
       await classify(r);
-      clean = projectedAudio(r);
+      clean = projectedAudio(raw, (i) => ledger[i]?.kind === 1);
       review = true;
       $("saveGraph").hidden = false;
       emit("complete", { entries: rows(0, ledger.length), latency: r.lat, threshold });

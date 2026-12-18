@@ -25,7 +25,8 @@ public final class VoiceTimelineManager extends SimpleViewManager<VoiceTimelineV
 
   @ReactProp(name = "timelineAction")
   public void setTimelineAction(VoiceTimelineView view, String action) {
-    if (action != null && action.matches("[0-9]+:(clip|tag):[0-9]{1,3}:[0-9]{1,3}:[0-3]")) {
+    if (action != null
+        && action.matches("[0-9]+:((clip|tag):[0-9]{1,3}:[0-9]{1,3}:[0-3]|preview:[01]{1,300})")) {
       view.evaluateJavascript("window.onTimelineAction?.('" + action + "')", null);
     }
   }
