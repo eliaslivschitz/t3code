@@ -9950,7 +9950,11 @@
   "96049c45cbd5f0e5": "No se pudieron cargar los turnos anteriores. Vuelve a intentarlo.",
   "0014ce0aaf1bd68a": "Solo lectura",
   "10ca916def8211d4": "Introducir código",
-  "a446e3bda256c2b3": "Conectar para interactuar",
+  "aaafd37723719c64": "El entorno vinculado rechazó este mensaje.",
+  "6a76289478167f32": "Entrega sin confirmar. Vuelve a enviar el mensaje para reintentarlo.",
+  "078c8d7e8ad768ca": "Conectar directamente",
+  "e9f53146af220eef": "Conectar para interactuar",
+  "c40cfafd34538c75": "Responder…",
   "969a58ef2619f301": [
     "Leyendo desde ",
     {
@@ -17463,6 +17467,10 @@
   "6601877529f4e924": "Filas de carpeta en dos líneas",
   "53d1365efb943e75": "Comparte un hilo con un invitado que lo ve en directo en un navegador y envía mensajes que tú apruebas. Inicia sesión en T3 Connect para usar enlaces de invitado.",
   "8d64869059ad6f90": "Enlaces de invitado",
+  "b88b311fbef74019": "Supervisado",
+  "4d0210586d9bbbb0": "Primera en responder",
+  "b87220db19734f3d": "Bucle local",
+  "22509fcdb6e97eed": "Actualizar entornos vinculados",
   "1c1929d5704758d3": "Entornos vinculados",
   "612cd1682e2c6ea7": "Ejecuta flujos de trabajo de varios pasos a partir de archivos en la carpeta workflows del directorio T3 de este servidor. Ábrelos desde la paleta de comandos. Mientras está desactivado, no se ejecuta nada de esa carpeta; las ejecuciones esperan hasta que se vuelva a activar.",
   "b43641ed4dc3539a": "Flujos de trabajo",

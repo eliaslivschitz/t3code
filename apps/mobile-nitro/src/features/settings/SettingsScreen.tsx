@@ -206,6 +206,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`pair`,
             msg({ context: "settings search keyword" })`add environment`,
             msg({ context: "settings search keyword" })`remote`,
+            msg({ context: "settings search keyword" })`linked environments`,
             "tailscale",
           ],
           open: openPage("Environments"),

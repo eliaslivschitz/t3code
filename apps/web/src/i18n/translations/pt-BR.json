@@ -9990,7 +9990,11 @@
   "96049c45cbd5f0e5": "Não foi possível carregar os turnos anteriores. Tente novamente.",
   "0014ce0aaf1bd68a": "Somente leitura",
   "10ca916def8211d4": "Inserir código",
-  "a446e3bda256c2b3": "Conectar para interagir",
+  "aaafd37723719c64": "O ambiente vinculado recusou esta mensagem.",
+  "6a76289478167f32": "Entrega não confirmada. Envie novamente para tentar de novo.",
+  "078c8d7e8ad768ca": "Conectar diretamente",
+  "e9f53146af220eef": "Conectar para interagir",
+  "c40cfafd34538c75": "Responder…",
   "969a58ef2619f301": [
     "Lendo de ",
     {
@@ -17506,6 +17510,10 @@
   "6601877529f4e924": "Linhas de pasta em duas linhas",
   "53d1365efb943e75": "Compartilhe uma thread com um convidado que a acompanha ao vivo no navegador e envia mensagens que você aprova. Entre no T3 Connect para usar links de convidado.",
   "8d64869059ad6f90": "Links de convidado",
+  "b88b311fbef74019": "Supervisionado",
+  "4d0210586d9bbbb0": "Primeiro a responder",
+  "b87220db19734f3d": "Interface local",
+  "22509fcdb6e97eed": "Atualizar ambientes vinculados",
   "1c1929d5704758d3": "Ambientes vinculados",
   "612cd1682e2c6ea7": "Execute workflows de várias etapas a partir de arquivos na pasta workflows da pasta T3 deste servidor. Abra-os pela paleta de comandos. Enquanto estiver desativado, nada dessa pasta é executado; as execuções aguardam até que seja ativado novamente.",
   "b43641ed4dc3539a": "Workflows",

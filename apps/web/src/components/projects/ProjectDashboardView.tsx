@@ -1,11 +1,16 @@
 import { presentedProjectDashboard } from "@t3tools/client-runtime/state/project-board";
 import {
+  deriveLogicalProjectKeyFromSettings,
+  derivePhysicalProjectKey,
+  selectProjectGroupingSettings,
+} from "@t3tools/client-runtime/state/project-grouping";
+import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
-import { useQuietThreadShells } from "../../state/entities";
+import { useProjects, useQuietThreadShells } from "../../state/entities";
 import { Link } from "@tanstack/react-router";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
@@ -22,17 +27,19 @@ import { useRef, useState } from "react";
 import * as Schema from "effect/Schema";
 import { useOpenInSystemBrowser } from "../../browser/useOpenInSystemBrowser";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
-import { useEnvironmentSettings } from "../../hooks/useSettings";
+import { useClientSettings, useEnvironmentSettings } from "../../hooks/useSettings";
 import { useT3ProjectFileState } from "../../hooks/useT3ProjectFileScripts";
-import { useEnvironment } from "../../state/environments";
+import { useEnvironment, usePrimaryEnvironmentId } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope, useEnvironmentSessionState } from "../../state/session";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { Button } from "../ui/button";
 import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { toastManager } from "../ui/toast";
 import { ProjectOpenWaMcpSection } from "./ProjectOpenWaMcpSection";
+import { buildPhysicalToLogicalProjectKeyMap } from "../../sidebarProjectGrouping";
 import { useOpenAutomationHome } from "./useOpenAutomationHome";
 
 const WorkViewSchema = Schema.Literals(PROJECT_WORK_VIEWS);
@@ -101,12 +108,22 @@ export function ProjectDashboardView({
   // The file read needs filesystem access, so a client without it gets no links.
   const t3File = useT3ProjectFileState(environmentId, project.workspaceRoot || null);
   const settings = useEnvironmentSettings(environmentId);
+  const projects = useProjects();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   // Links open on the viewer's device, so a localhost link is never read as the environment's.
   const openInSystemBrowser = useOpenInSystemBrowser(null);
   // Every hook runs above this line: React Compiler caches a derivation only when no hook
   // call separates it from its later uses (docs/internals/10_web-ui.md).
   const presented = presentedProjectDashboard(shells, environmentId, project.id, result.data);
   const labels = projectDashboardLabels(resolve);
+  const logicalProjectKey =
+    buildPhysicalToLogicalProjectKeyMap({
+      projects,
+      settings: projectGroupingSettings,
+      primaryEnvironmentId,
+    }).get(derivePhysicalProjectKey(project)) ??
+    deriveLogicalProjectKeyFromSettings(project, projectGroupingSettings);
   const taskLabels = projectTaskLabels(resolve);
   const status = connected ? null : gt`Disconnected`;
   const tasksBusy = workView === "tasks" && (tasks.isPending || branchChanging);
@@ -220,7 +237,18 @@ export function ProjectDashboardView({
             <DialogTitle>{labels.projectSettings}</DialogTitle>
           </DialogHeader>
           <DialogPanel>
-            <ProjectOpenWaMcpSection environmentId={environmentId} projectId={project.id} />
+            <div className="flex flex-col gap-4">
+              <Button
+                variant="outline"
+                render={
+                  <Link to="/projects/$projectKey" params={{ projectKey: logicalProjectKey }} />
+                }
+                onClick={() => setSettingsOpen(false)}
+              >
+                {labels.projectSettings}
+              </Button>
+              <ProjectOpenWaMcpSection environmentId={environmentId} projectId={project.id} />
+            </div>
           </DialogPanel>
         </DialogPopup>
       </Dialog>

@@ -13,6 +13,7 @@ const mediaRoot =
   process.env.T3_CAMERA_MEDIA_DIR || NodePath.join(NodeOS.homedir(), "Videos", "T3 Camera");
 
 let ticking = false;
+let statusWrites = 0;
 
 /** Starts the tail. A second server leaves it to the one that already holds the lock. */
 export function startCameraEdit(): void {
@@ -212,9 +213,17 @@ async function writeStatus(phase: "up" | "error", error?: string): Promise<void>
     at: Date.now(),
     ...(error ? { error } : {}),
   };
-  await NodeFSP.mkdir(home, { recursive: true });
   const file = NodePath.join(home, "status.json");
-  const tmp = `${file}.tmp`;
-  await NodeFSP.writeFile(tmp, `${JSON.stringify(body)}\n`);
-  await NodeFSP.rename(tmp, file);
+  // The interval and a tick can write at once; a shared temp name made one rename throw and
+  // the unhandled rejection took the whole server down.
+  const tmp = `${file}.${process.pid}.${++statusWrites}.tmp`;
+  try {
+    await NodeFSP.mkdir(home, { recursive: true });
+    await NodeFSP.writeFile(tmp, `${JSON.stringify(body)}\n`);
+    await NodeFSP.rename(tmp, file);
+  } catch (writeError) {
+    await NodeFSP.rm(tmp, { force: true }).catch(() => undefined);
+    const message = writeError instanceof Error ? writeError.message : "status write failed";
+    console.error(`[camera-edit] ${message}`);
+  }
 }

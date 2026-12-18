@@ -10931,7 +10931,11 @@
   "96049c45cbd5f0e5": "Nie udało się wczytać wcześniejszych tur. Spróbuj ponownie.",
   "0014ce0aaf1bd68a": "Tylko do odczytu",
   "10ca916def8211d4": "Wpisz kod",
-  "a446e3bda256c2b3": "Połącz się, aby wejść w interakcję",
+  "aaafd37723719c64": "Połączone środowisko odrzuciło tę wiadomość.",
+  "6a76289478167f32": "Brak potwierdzenia dostarczenia. Wyślij ponownie, aby spróbować jeszcze raz.",
+  "078c8d7e8ad768ca": "Połącz bezpośrednio",
+  "e9f53146af220eef": "Połącz, aby wchodzić w interakcję",
+  "c40cfafd34538c75": "Odpowiedz…",
   "969a58ef2619f301": [
     "Odczytywanie z ",
     {
@@ -18892,6 +18896,10 @@
   "6601877529f4e924": "Wiersze folderów w dwóch liniach",
   "53d1365efb943e75": "Udostępnij wątek gościowi, który ogląda go na żywo w przeglądarce i wysyła wiadomości przez Ciebie zatwierdzane. Zaloguj się do T3 Connect, aby korzystać z linków gości.",
   "8d64869059ad6f90": "Linki dla gości",
+  "b88b311fbef74019": "Nadzorowany",
+  "4d0210586d9bbbb0": "Pierwsza odpowiedź",
+  "b87220db19734f3d": "Pętla zwrotna",
+  "22509fcdb6e97eed": "Odśwież powiązane środowiska",
   "1c1929d5704758d3": "Powiązane środowiska",
   "612cd1682e2c6ea7": "Uruchamiaj wieloetapowe przepływy pracy z plików w folderze workflows w katalogu domowym T3 tego serwera. Otwieraj je z palety poleceń. Gdy wyłączone, nic w tym folderze się nie uruchamia; uruchomienia czekają, aż zostanie włączone ponownie.",
   "b43641ed4dc3539a": "Przepływy pracy",

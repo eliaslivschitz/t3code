@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
+import { connectionStatusTitle, peerLinkRoutes } from "@t3tools/client-runtime/connection";
+import { peerLinkHealthLabel } from "@t3tools/client-runtime/peer-link-presentation";
 import type { PeerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
 import {
   AuthMcpClientAccess,
@@ -39,7 +40,11 @@ import {
   linkNeedsAttention,
   linkTroubleRank,
 } from "./environmentsMap.logic";
-import { peerLinkStatusText, useForgetPeerLink } from "./LinkedEnvironmentsSettings";
+import {
+  PeerLinkAddresses,
+  peerLinkStatusText,
+  useForgetPeerLink,
+} from "./LinkedEnvironmentsSettings";
 import { savedBackendStatus } from "./SavedEnvironmentRows";
 
 type GT = ReturnType<typeof useGT>;
@@ -52,27 +57,6 @@ export function healthTone(health: PeerLinkHealth): string {
   if (health.kind === "expired" || health.kind === "failing") return "text-destructive";
   if (health.kind === "unreachable") return "text-muted-foreground";
   return health.expiresInDays === null ? "text-foreground/70" : "text-warning";
-}
-
-export function healthLabel(health: PeerLinkHealth, gt: GT): string {
-  switch (health.kind) {
-    case "expired":
-      return gt({ context: "status of a link between two machines" })`Expired`;
-    case "unreachable":
-      return gt`Not answering`;
-    case "failing":
-      return gt({ context: "status of a link between two machines" })`Failing`;
-    case "reachable":
-      return health.expiresInDays === null
-        ? gt`Reachable`
-        : gt`${plural(
-            { days: health.expiresInDays },
-            {
-              one: part`Expires in ${{ days: health.expiresInDays }} day`,
-              other: part`Expires in ${{ days: health.expiresInDays }} days`,
-            },
-          )}`;
-  }
 }
 
 /** Five rising bars, filled up to the access a link grants: read only is one, full access five. */
@@ -332,8 +316,8 @@ function LinkButton({
         <span className="truncate text-foreground/80">
           {m(accessConfig[edge.link.access].label)}
         </span>
-        <span className="hidden truncate font-mono text-2xs text-muted-foreground lg:block">
-          {edge.link.urls[0]}
+        <span className="hidden truncate text-xs text-muted-foreground lg:block">
+          {peerLinkRoutes(edge.link, m).label}
         </span>
         <span
           className={cn(
@@ -343,7 +327,7 @@ function LinkButton({
         >
           <HealthGlyph health={edge.health} />
           {attention
-            ? healthLabel(edge.health, gt)
+            ? peerLinkHealthLabel(edge.health, m)
             : gt({ context: "the date a link between two machines stops working" })`Expires ${{
                 date: formatAccessTimestamp(
                   DateTime.formatIso(edge.link.expiresAt),
@@ -558,7 +542,7 @@ function MemberButton({
   readonly member: StackMember;
   readonly onSelect: (focus: FleetFocus) => void;
 }) {
-  const gt = useGT();
+  const m = useMessages();
   const { worst } = member;
   const attention = worst !== null && linkNeedsAttention(worst.health);
   return (
@@ -583,7 +567,7 @@ function MemberButton({
           )}
         >
           <HealthGlyph health={worst.health} />
-          {healthLabel(worst.health, gt)}
+          {peerLinkHealthLabel(worst.health, m)}
         </span>
       )}
     </button>
@@ -899,7 +883,7 @@ function LinkDetails({
           ) : null}
         </div>
       </div>
-      <dl className="grid max-w-2xl grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
+      <dl className="grid max-w-2xl grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5">
         <dt className={term}>{gt({ context: "access level" })`Access`}</dt>
         <dd>
           <span className="flex items-center gap-2 font-medium text-foreground">
@@ -921,12 +905,8 @@ function LinkDetails({
         <dt className={term}>{gt({ context: "label before the date a link expires" })`Expires`}</dt>
         <dd className="text-foreground">{when(link.expiresAt)}</dd>
         <dt className={term}>{gt`Addresses`}</dt>
-        <dd className="min-w-0 font-mono text-2xs break-all text-foreground">
-          {link.urls.map((url) => (
-            <span key={url} className="block">
-              {url}
-            </span>
-          ))}
+        <dd>
+          <PeerLinkAddresses link={link} showResponse={health.kind !== "expired"} />
         </dd>
         <dt className={term}>{gt({ context: "label before the date a link was made" })`Linked`}</dt>
         <dd className="text-foreground">{when(link.linkedAt)}</dd>

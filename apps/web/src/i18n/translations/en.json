@@ -9795,7 +9795,11 @@
   "96049c45cbd5f0e5": "Could not load earlier turns. Try again.",
   "0014ce0aaf1bd68a": "Read-only",
   "10ca916def8211d4": "Enter code",
-  "a446e3bda256c2b3": "Connect to interact",
+  "aaafd37723719c64": "The linked environment refused this message.",
+  "6a76289478167f32": "Delivery unconfirmed. Send again to retry.",
+  "078c8d7e8ad768ca": "Connect directly",
+  "e9f53146af220eef": "Connect to interact",
+  "c40cfafd34538c75": "Reply…",
   "969a58ef2619f301": [
     "Reading from ",
     {
@@ -17268,6 +17272,10 @@
   "6601877529f4e924": "Two-line folder rows",
   "53d1365efb943e75": "Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to T3 Connect to use guest links.",
   "8d64869059ad6f90": "Guest links",
+  "b88b311fbef74019": "Supervised",
+  "4d0210586d9bbbb0": "First to respond",
+  "b87220db19734f3d": "Loopback",
+  "22509fcdb6e97eed": "Refresh linked environments",
   "1c1929d5704758d3": "Linked environments",
   "612cd1682e2c6ea7": "Run multi-step workflows from files in the workflows folder of this server's T3 home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.",
   "b43641ed4dc3539a": "Workflows",

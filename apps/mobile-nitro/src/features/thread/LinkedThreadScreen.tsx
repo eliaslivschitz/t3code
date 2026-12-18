@@ -4,20 +4,22 @@ import {
   type LinkedThreadFailure,
   type LinkedThreadTarget,
   linkedThreadFailure,
+  linkedThreadSendError,
 } from "@t3tools/client-runtime/linked-thread";
 import {
   buildThreadFeed,
   createThreadFeedCache,
   type ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ORCHESTRATOR_MCP_PROMPT_MAX_LENGTH, ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
-import { Text, View } from "nitro-ui-renderer";
+import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { randomUUID } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
@@ -112,10 +114,62 @@ export type LinkedThreadInspectorProps = DetailRoutes["LinkedThread"] & {
   readonly onBackToAgents?: () => void;
 };
 
-/**
- * apps/mobile's LinkedThreadSheet: a linked environment's thread, read through the environment
- * this app is connected to. The app never connects to the linked one, so the view only reads.
- */
+function LinkedThreadComposer(props: {
+  readonly target: LinkedThreadTarget;
+  readonly status: string;
+  readonly offline: boolean;
+}) {
+  const m = useMessages();
+  const theme = useTheme();
+  const reply = useAtomValue(peerLinkEnvironment.threadReply(props.target));
+  const input = useRef<TextInputRef>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Nitro reads defaultValue only on mount, so clear its native buffer after delivery.
+  useEffect(() => {
+    if (reply?.text === "" && input.current?.text) input.current.setText("");
+  }, [reply?.text]);
+  return (
+    <View layout={{ gap: 4 }}>
+      {reply === null ? (
+        <Text fontSize={14} fontWeight="bold" color={theme.foreground}>
+          {m(msg("Read-only"))}
+        </Text>
+      ) : null}
+      <Text fontSize={12} color={theme.secondary} numberOfLines={2} iosRenderer="label">
+        {props.status}
+      </Text>
+      {reply?.error === undefined ? null : (
+        <Text fontSize={13} color={theme.danger}>
+          {linkedThreadSendError(reply.error, m)}
+        </Text>
+      )}
+      {reply === null ? null : (
+        <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <TextInput
+            ref={input}
+            multiline
+            defaultValue={reply.text}
+            placeholder={m(msg("Reply…"))}
+            layout={{ flex: 1, minHeight: 44, maxHeight: 144 }}
+            onTextChanged={(change) => reply.onChangeText(change.text)}
+            onBeforeTextChange={(edit) =>
+              reply.sending || edit.proposedText.length > ORCHESTRATOR_MCP_PROMPT_MAX_LENGTH ? edit.text : edit.proposedText
+            }
+          />
+          {reply.sending ? <ActivityIndicator /> : (
+            <Button
+              label={m(msg("Send"))}
+              compact
+              tone="contrast"
+              disabled={props.offline || !reply.text.trim()}
+              onPress={() => void reply.send(randomUUID)}
+            />
+          )}
+        </View>
+      )}
+    </View>
+  );
+}
+
 export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadInspectorProps }) {
   const theme = useTheme();
   const m = useMessages();
@@ -254,14 +308,13 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
           gap: 2,
         }}
       >
-        <Text fontSize={14} fontWeight="bold" color={theme.foreground}>
-          {m(msg("Read-only"))}
-        </Text>
-        <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="label">
-          {working
+        <LinkedThreadComposer
+          target={target}
+          offline={failure !== null}
+          status={working
             ? m(msg`On ${{ label: target.label }} via ${{ via }} · Working`)
             : m(msg`On ${{ label: target.label }} via ${{ via }}`)}
-        </Text>
+        />
       </GlassSurface>
     </View>
   );

@@ -43,7 +43,9 @@ side lists and revokes it in Sharing & access like any other session, and owns i
   side, so idempotency keys must be hashed with the caller's namespace before forwarding.
 - **Clients read linked threads as standard thread streams.**
   [`PeerThreadRelay`](../../apps/server/src/peer/PeerThreadRelay.ts) proxies the same stream format
-  read-only so there is no second transcript schema to maintain.
+  so there is no second transcript schema to maintain. A client reply goes through the peer's
+  existing thread-send tool, which enforces the link fence and mode ceiling. The client never
+  receives the link's credential or chooses a tool.
 
 ## Hosted web is a client
 

@@ -9910,7 +9910,11 @@
   "96049c45cbd5f0e5": "Kunde inte läsa in tidigare omgångar. Försök igen.",
   "0014ce0aaf1bd68a": "Skrivskyddad",
   "10ca916def8211d4": "Ange kod",
-  "a446e3bda256c2b3": "Anslut för att interagera",
+  "aaafd37723719c64": "Den länkade miljön avvisade meddelandet.",
+  "6a76289478167f32": "Leveransen har inte bekräftats. Skicka igen för att försöka på nytt.",
+  "078c8d7e8ad768ca": "Anslut direkt",
+  "e9f53146af220eef": "Anslut för att interagera",
+  "c40cfafd34538c75": "Svara…",
   "969a58ef2619f301": [
     "Läser från ",
     {
@@ -17379,6 +17383,10 @@
   "6601877529f4e924": "Mapprader på två rader",
   "53d1365efb943e75": "Dela en tråd med en gäst som följer den live i en webbläsare och skickar meddelanden som du godkänner. Logga in på T3 Connect för att använda gästlänkar.",
   "8d64869059ad6f90": "Gästlänkar",
+  "b88b311fbef74019": "Övervakat",
+  "4d0210586d9bbbb0": "Svarade först",
+  "b87220db19734f3d": "Lokal slinga",
+  "22509fcdb6e97eed": "Uppdatera länkade miljöer",
   "1c1929d5704758d3": "Länkade miljöer",
   "612cd1682e2c6ea7": "Kör arbetsflöden i flera steg från filer i mappen workflows i serverns T3-hemkatalog. Öppna dem från kommandopaletten. När det är av körs inget i mappen; körningar väntar tills det slås på igen.",
   "b43641ed4dc3539a": "Arbetsflöden",
