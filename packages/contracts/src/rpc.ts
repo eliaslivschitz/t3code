@@ -10,8 +10,17 @@ import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
 import {
   MagicComposerAssessInput,
   MagicComposerAssessResult,
-  MagicComposerImportBbResult,
+  MagicComposerBacktestResult,
+  MagicComposerBacktestWsInput,
+  MagicComposerCandidateInput,
+  MagicComposerCandidateResult,
+  MagicComposerDeliverInput,
+  MagicComposerDeliverResult,
+  MagicComposerHistoryInput,
+  MagicComposerHistoryResult,
   MagicComposerOperationError,
+  MagicComposerPrepareNewInput,
+  MagicComposerPrepareNewResult,
 } from "./magicComposer.ts";
 import {
   AgentMcpServers,
@@ -905,7 +914,11 @@ export const WS_METHODS = {
   topGitUnlinkThreads: "topGit.unlinkThreads",
 
   magicComposerAssess: "magicComposer.assess",
-  magicComposerImportBb: "magicComposer.importBb",
+  magicComposerDeliver: "magicComposer.deliver",
+  magicComposerCandidate: "magicComposer.candidate",
+  magicComposerPrepareNew: "magicComposer.prepareNew",
+  magicComposerBacktest: "magicComposer.backtest",
+  magicComposerHistory: "magicComposer.history",
 
   // Issue tracking methods
   issuesList: "issues.list",
@@ -3342,9 +3355,33 @@ const WsMagicComposerAssessRpc = Rpc.make(WS_METHODS.magicComposerAssess, {
   error: Schema.Union([MagicComposerOperationError, EnvironmentAuthorizationError]),
 });
 
-const WsMagicComposerImportBbRpc = Rpc.make(WS_METHODS.magicComposerImportBb, {
-  payload: Schema.Struct({}),
-  success: MagicComposerImportBbResult,
+const WsMagicComposerDeliverRpc = Rpc.make(WS_METHODS.magicComposerDeliver, {
+  payload: MagicComposerDeliverInput,
+  success: MagicComposerDeliverResult,
+  error: Schema.Union([MagicComposerOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsMagicComposerCandidateRpc = Rpc.make(WS_METHODS.magicComposerCandidate, {
+  payload: MagicComposerCandidateInput,
+  success: MagicComposerCandidateResult,
+  error: Schema.Union([MagicComposerOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsMagicComposerPrepareNewRpc = Rpc.make(WS_METHODS.magicComposerPrepareNew, {
+  payload: MagicComposerPrepareNewInput,
+  success: MagicComposerPrepareNewResult,
+  error: Schema.Union([MagicComposerOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsMagicComposerBacktestRpc = Rpc.make(WS_METHODS.magicComposerBacktest, {
+  payload: MagicComposerBacktestWsInput,
+  success: MagicComposerBacktestResult,
+  error: Schema.Union([MagicComposerOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsMagicComposerHistoryRpc = Rpc.make(WS_METHODS.magicComposerHistory, {
+  payload: MagicComposerHistoryInput,
+  success: MagicComposerHistoryResult,
   error: Schema.Union([MagicComposerOperationError, EnvironmentAuthorizationError]),
 });
 
@@ -3691,5 +3728,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
   WsMagicComposerAssessRpc,
-  WsMagicComposerImportBbRpc,
+  WsMagicComposerDeliverRpc,
+  WsMagicComposerCandidateRpc,
+  WsMagicComposerPrepareNewRpc,
+  WsMagicComposerBacktestRpc,
+  WsMagicComposerHistoryRpc,
 ).middleware(RpcScopeAuthorization);

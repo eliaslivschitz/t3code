@@ -232,6 +232,23 @@ it.effect("leaves the source message off a bead made outside any active run", ()
   }).pipe(Effect.provide(layer));
 });
 
+it.effect(
+  "marks only a bare create from an active source message for Composer deduplication",
+  () => {
+    const { sent, layer } = harness({
+      activeRunId: runId,
+      answer: () => Effect.succeed({ id: "app-a4", title: "Continue work" }),
+    });
+    return Effect.gen(function* () {
+      yield* callTool("beads_create", { title: "Continue work" });
+      expect(sent[0]?.request.dedupeMessageCreate).toBe(true);
+      expect(sent[0]?.request.body).toMatchObject({
+        metadata: { t3_thread: threadId, t3_message: sourceMessageId },
+      });
+    }).pipe(Effect.provide(layer));
+  },
+);
+
 it.effect("still creates the bead when the active run cannot be read", () => {
   const { sent, layer } = harness({
     runLookupFails: true,

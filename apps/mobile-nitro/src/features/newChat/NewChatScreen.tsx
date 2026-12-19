@@ -159,7 +159,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   // The model chip and picker read the draft's project for its default model.
   useEffect(() => {
     if (draft.projectId === null && fallbackProject !== null) {
-      updateNewChat({ projectId: fallbackProject.id });
+      updateNewChat({ projectId: fallbackProject.id }, { projectExplicit: false });
     }
   }, [draft.projectId, fallbackProject]);
 
@@ -224,7 +224,9 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     updateNewChat({
       environmentId: result.value.environmentId,
       projectId: result.value.id,
+      projectExplicit: true,
       workspaceMode: "local",
+      workspaceModeExplicit: true,
       baseBranch: null,
       repositories: null,
     });
@@ -236,6 +238,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     updateNewChat({
       environmentId: picked.environmentId,
       projectId: picked.id,
+      projectExplicit: true,
       baseBranch: null,
       repositories: null,
     });

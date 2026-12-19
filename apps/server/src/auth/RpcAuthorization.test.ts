@@ -69,6 +69,20 @@ describe("RPC authorization scopes", () => {
     );
   });
 
+  it("guards Magic Composer delivery and preparation as orchestration, backtest as settings", () => {
+    for (const method of [
+      WS_METHODS.magicComposerDeliver,
+      WS_METHODS.magicComposerCandidate,
+      WS_METHODS.magicComposerPrepareNew,
+    ]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
+    }
+    expect(requiredScopeForRpcMethod(WS_METHODS.magicComposerBacktest)).toBe(
+      AuthSettingsWriteScope,
+    );
+    expect(requiredScopeForRpcMethod(WS_METHODS.magicComposerHistory)).toBe(AuthSettingsWriteScope);
+  });
+
   it("separates passive terminal observation from operations that can change a shell", () => {
     for (const method of [WS_METHODS.terminalObserve, WS_METHODS.subscribeTerminalMetadata]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthTerminalReadScope);

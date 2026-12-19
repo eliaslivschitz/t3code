@@ -1,0 +1,59 @@
+apply plugin: 'com.android.library'
+apply plugin: 'org.jetbrains.kotlin.android'
+
+group = 'com.t3tools.imagegen'
+version = '0.0.0'
+
+def resolveQnnSdkRoot() {
+  def fromEnv = System.getenv('QNN_SDK_ROOT')
+  if (fromEnv) {
+    def dir = file(fromEnv)
+    if (new File(dir, 'include/QNN').exists()) {
+      return dir.absolutePath
+    }
+  }
+  def labFallback = file('C:/t3qnn')
+  if (new File(labFallback, 'include/QNN').exists()) {
+    return labFallback.absolutePath
+  }
+  return ''
+}
+
+def qnnSdkRoot = resolveQnnSdkRoot()
+
+android {
+  namespace 'expo.modules.t3imagegen'
+  ndkVersion rootProject.ext.ndkVersion
+  compileSdk rootProject.ext.compileSdkVersion
+
+  defaultConfig {
+    minSdkVersion rootProject.ext.minSdkVersion
+    targetSdkVersion rootProject.ext.targetSdkVersion
+
+    ndk {
+      abiFilters 'arm64-v8a'
+    }
+
+    externalNativeBuild {
+      cmake {
+        cppFlags '-std=c++17', '-fexceptions', '-frtti'
+        arguments '-DANDROID_STL=c++_shared'
+        if (qnnSdkRoot) {
+          arguments "-DQNN_SDK_ROOT=${qnnSdkRoot}"
+        }
+      }
+    }
+  }
+
+  externalNativeBuild {
+    cmake {
+      path 'src/main/cpp/CMakeLists.txt'
+      version '3.22.1'
+    }
+  }
+}
+
+dependencies {
+  implementation project(':expo-modules-core')
+  implementation 'com.qualcomm.qti:qnn-runtime:2.53.0'
+}

@@ -1,16 +1,20 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  applyMagicRoutePlan,
-  createMagicLiveFillController,
-  MAGIC_ROUTE_UNDO_MS,
-  routeTasksToApply,
-  type MagicLiveFillController,
+  mergeDraftFillWithExplicitChoices,
+  planMagicComposerDestinations,
 } from "@t3tools/client-runtime/state/magic-composer";
-import { shouldSkipMagicAssess } from "@t3tools/shared/magicComposer";
+import type { VerifiedLoadBalanceCandidate } from "@t3tools/client-runtime/load-balancing";
+import {
+  createMagicComposerSession,
+  magicComposerSessionDisplay,
+  type MagicComposerSessionIdentity,
+  type MagicComposerSessionInput,
+} from "@t3tools/client-runtime/state/magic-composer-session";
 import {
   DEFAULT_MAGIC_COMPOSER_SETTINGS,
   type EnvironmentId,
-  type MagicComposerAssessResult,
+  type HostResourcesSnapshot,
+  type MagicComposerCandidateResult,
   type MagicComposerDraftFill,
   type MagicComposerRouteTask,
   type ModelSelection,
@@ -19,15 +23,18 @@ import {
   type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
-import { useComposerDraftStore, type ComposerThreadTarget } from "../../composerDraftStore";
+import {
+  composerTargetKey,
+  getComposerDraftGeneration,
+  type ComposerThreadTarget,
+} from "../../composerDraftStore";
 import { magicComposerEnvironment } from "../../state/magicComposer";
 import { serverEnvironment } from "../../state/server";
-import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import { readMagicAssessResult, rememberMagicAssessResult } from "./magicModelRanking";
+import { useStableCallback } from "../../hooks/useStableCallback";
+import { rememberMagicAssessResult } from "./magicModelRanking";
 
 export interface MagicComposerRouteProposal {
   /** The prompt the plan was made for; an edit since then drops the plan. */
@@ -35,7 +42,7 @@ export interface MagicComposerRouteProposal {
   readonly tasks: ReadonlyArray<MagicComposerRouteTask>;
   /** Runs on its own after the undo window unless the user acts first. */
   readonly auto: boolean;
-  readonly proceedSend: () => void;
+  readonly prepared: boolean;
 }
 
 export function useMagicComposerGate(input: {
@@ -46,13 +53,39 @@ export function useMagicComposerGate(input: {
   readonly isServerThread: boolean;
   readonly isLocalDraftThread: boolean;
   /** Read when a plan runs, so it uses what the composer would send with right now. */
-  readonly readModelSelection: () => ModelSelection | null;
+  readonly modelSelection: ModelSelection | null;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
+  readonly modelExplicit: boolean;
+  readonly effortExplicit?: boolean;
+  readonly hasNonPromptContent: boolean;
+  readonly guest: boolean;
+  readonly unsupportedTarget: boolean;
+  readonly envMode?: "local" | "worktree";
+  readonly workspaceExplicit?: boolean;
+  readonly automaticEnvironmentSelection?: boolean;
+  readonly explicitEnvironment?: boolean;
+  readonly destinationEnvironments?: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId | null;
+    readonly directlyConnected: boolean;
+  }>;
+  readonly readResourceCandidates?: (ids: ReadonlyArray<EnvironmentId>) => Promise<
+    ReadonlyArray<{
+      readonly environmentId: EnvironmentId;
+      readonly resources: HostResourcesSnapshot | null;
+      readonly receivedAt: number;
+      readonly weight: number;
+      readonly alwaysOn?: boolean;
+    }>
+  >;
+  readonly selectionKey?: string;
+  readonly planDestinations?: MagicComposerSessionInput["planDestinations"];
   readonly readPromptText: () => string;
+  readonly text: string;
   readonly setPromptText: (text: string) => void;
   readonly applyDraftFill?: (fill: MagicComposerDraftFill) => void;
-  readonly openThread: (threadId: ThreadId) => void;
+  readonly openThread: (threadId: ThreadId, targetEnvironmentId?: EnvironmentId) => void;
 }) {
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(input.environmentId));
   const mcSettings = serverConfig?.settings.magicComposer ?? DEFAULT_MAGIC_COMPOSER_SETTINGS;
@@ -60,280 +93,534 @@ export function useMagicComposerGate(input: {
     magicComposerEnvironment.assess.permissionAtom(input.environmentId),
   );
   const runAssess = useAtomCommand(magicComposerEnvironment.assess);
-  const runStartTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
-    reportFailure: true,
+  const runCandidate = useAtomCommand(magicComposerEnvironment.candidate, {
+    reportFailure: false,
   });
-  const runFork = useOrchestrationCommand(threadEnvironment.forkThreadAtLatest, {
-    reportFailure: true,
+  const runPrepareNew = useAtomCommand(magicComposerEnvironment.prepareNew, {
+    reportFailure: false,
   });
-
-  const [assessing, setAssessing] = useState(false);
-  const [routing, setRouting] = useState(false);
-  const [proposal, setProposal] = useState<MagicComposerRouteProposal | null>(null);
-  const assessSeqRef = useRef(0);
-  const pendingProceedRef = useRef<(() => void) | null>(null);
-  const autoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const shownThreadRef = useRef<ThreadId | null>(null);
-  const lastDraftAnswerRef = useRef<{
-    readonly text: string;
-    readonly result: MagicComposerAssessResult;
-  } | null>(null);
-  const liveFillControllerRef = useRef<MagicLiveFillController | null>(null);
-  const getLiveFillController = () => {
-    if (liveFillControllerRef.current === null) {
-      liveFillControllerRef.current = createMagicLiveFillController();
-    }
-    return liveFillControllerRef.current;
-  };
-
-  const clearAutoTimer = () => {
-    if (autoTimerRef.current !== null) {
-      clearTimeout(autoTimerRef.current);
-      autoTimerRef.current = null;
-    }
-  };
-
-  const applyRoute = (current: MagicComposerRouteProposal) => {
-    clearAutoTimer();
-    // `input` is from the render that proposed, so a thread switch since then drops the plan.
-    if (shownThreadRef.current !== input.threadId || input.readPromptText() !== current.text) {
-      setProposal(null);
-      return;
-    }
-    const modelSelection = input.readModelSelection();
-    if (routing || modelSelection === null) return;
-    setRouting(true);
-    void applyMagicRoutePlan({
-      environmentId: input.environmentId,
-      creationSource: "web",
-      source: {
-        threadId: input.threadId,
-        modelSelection,
-        runtimeMode: input.runtimeMode,
-        interactionMode: input.interactionMode,
-      },
-      tasks: current.tasks,
-      startTurn: runStartTurn,
-      forkThread: runFork,
-    })
-      .then((result) => {
-        setProposal(null);
-        const unsent = [result.hereText, ...result.failedTasks.map((task) => task.text)]
-          .filter((text) => text.length > 0)
-          .join("\n\n");
-        input.setPromptText(unsent);
-        if (result.failedTasks.length === 0 && result.hereText.length > 0) {
-          current.proceedSend();
-        }
-        // The whole prompt went to one thread, so show it there instead of an empty composer.
-        if (result.soleDestinationThreadId !== null && unsent.length === 0) {
-          input.openThread(result.soleDestinationThreadId);
-        }
-      })
-      .finally(() => setRouting(false));
-  };
-
-  const propose = (next: MagicComposerRouteProposal) => {
-    clearAutoTimer();
-    setProposal(next);
-    if (next.auto) {
-      autoTimerRef.current = setTimeout(() => applyRoute(next), MAGIC_ROUTE_UNDO_MS);
-    }
-  };
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops a pending plan and its auto-route timer when the composer switches threads or unmounts
-  useEffect(() => {
-    shownThreadRef.current = input.threadId;
-    return () => {
-      shownThreadRef.current = null;
-      if (autoTimerRef.current !== null) clearTimeout(autoTimerRef.current);
-      autoTimerRef.current = null;
-      assessSeqRef.current += 1;
-      pendingProceedRef.current = null;
-      lastDraftAnswerRef.current = null;
-      setProposal(null);
-      setAssessing(false);
-    };
-  }, [input.threadId]);
-
-  /** A send while a plan is being made or applied is ignored; one while the card shows replaces it. */
-  const busyWithEarlierSend = (): boolean => {
-    if (assessing || routing) return true;
-    if (proposal !== null) cancelProposal();
-    return false;
-  };
-
-  const cancelAssessingAndSend = () => {
-    assessSeqRef.current += 1;
-    setAssessing(false);
-    const proceed = pendingProceedRef.current;
-    pendingProceedRef.current = null;
-    proceed?.();
-  };
-
-  const interceptExistingThreadSend = (promptText: string, proceedSend: () => void): boolean => {
-    if (
-      !input.isServerThread ||
-      !mcSettings.enabled ||
-      !canAssess ||
-      shouldSkipMagicAssess(promptText, "existing")
-    ) {
-      return false;
-    }
-    if (busyWithEarlierSend()) return true;
-
-    const proposeFrom = (result: MagicComposerAssessResult | null): boolean => {
-      const tasks = result?.outcome === "propose" ? routeTasksToApply(result.tasks, null) : null;
-      if (result === null || tasks === null) return false;
-      propose({ text: promptText, tasks, auto: result.autoApply === true, proceedSend });
-      return true;
-    };
-    const settings = serverConfig?.settings;
-    // The model picker may have assessed this exact prompt already.
-    const remembered = readMagicAssessResult(
-      input.environmentId,
-      input.draftTarget,
-      promptText,
-      settings,
-    );
-    if (remembered !== undefined) return proposeFrom(remembered);
-
-    const seq = (assessSeqRef.current += 1);
-    pendingProceedRef.current = proceedSend;
-    setAssessing(true);
-
-    void runAssess({
-      environmentId: input.environmentId,
-      input: {
-        text: promptText,
-        target: { kind: "existing", threadId: input.threadId },
-      },
-    }).then((outcome) => {
-      if (outcome._tag === "Success") {
-        rememberMagicAssessResult(
-          input.environmentId,
-          input.draftTarget,
-          promptText,
-          settings,
-          outcome.value,
-        );
-      }
-      if (assessSeqRef.current !== seq) return;
-      setAssessing(false);
-      pendingProceedRef.current = null;
-      if (!proposeFrom(outcome._tag === "Success" ? outcome.value : null)) proceedSend();
-    });
-
-    return true;
-  };
-
-  /** A draft reuses the plan its last pause produced; a send never waits on the engine. */
-  const interceptNewThreadSend = (promptText: string, proceedSend: () => void): boolean => {
-    const answer = lastDraftAnswerRef.current;
-    if (!input.isLocalDraftThread) return false;
-    if (busyWithEarlierSend()) return true;
-    if (answer === null || answer.text !== promptText || answer.result.outcome !== "propose") {
-      return false;
-    }
-    const tasks = routeTasksToApply(answer.result.tasks, input.projectId ?? null);
-    if (tasks === null) return false;
-    lastDraftAnswerRef.current = null;
-    propose({ text: promptText, tasks, auto: answer.result.autoApply === true, proceedSend });
-    return true;
-  };
-
-  const confirmSendHere = () => {
-    clearAutoTimer();
-    const current = proposal;
-    setProposal(null);
-    current?.proceedSend();
-  };
-
-  const cancelProposal = () => {
-    clearAutoTimer();
-    setProposal(null);
-  };
-
-  const confirmRoute = () => {
-    if (proposal) applyRoute(proposal);
-  };
-
-  const scheduleNewThreadLiveFill = (
-    promptText: string,
-    explicit: { readonly project?: boolean; readonly model?: boolean; readonly effort?: boolean },
+  const runDeliver = useAtomCommand(magicComposerEnvironment.deliver, { reportFailure: false });
+  const runCandidatesForPlan = async (
+    tasks: Parameters<NonNullable<MagicComposerSessionInput["planDestinations"]>>[0],
+    context: Parameters<NonNullable<MagicComposerSessionInput["planDestinations"]>>[1],
   ) => {
-    const controller = getLiveFillController();
-    if (
-      !input.isLocalDraftThread ||
-      !mcSettings.newThreadEnabled ||
-      !canAssess ||
-      !input.applyDraftFill
-    ) {
-      controller.cancel();
-      return;
+    const independentTasks = tasks.filter((task) => task.relation === "independent");
+    const heldTasks = tasks.filter((task) => task.relation !== "independent");
+    const planTasks = independentTasks.map((task) => ({
+      ...task,
+      title: "",
+      text: "",
+      confidence: 0,
+    }));
+    const heldDestinations = heldTasks.map((task) => ({
+      taskId: task.id,
+      reason: "kept-together" as const,
+    }));
+    if (planTasks.length === 0) return heldDestinations;
+    if (!input.projectId || !input.destinationEnvironments) {
+      return [
+        ...planTasks.map((task) => ({ taskId: task.id, reason: "proof-unavailable" as const })),
+        ...heldDestinations,
+      ];
     }
-
-    lastDraftAnswerRef.current = null;
-    controller.schedule({
-      environmentId: input.environmentId,
-      text: promptText,
-      projectId: input.projectId,
-      explicit,
-      assess: runAssess,
-      onApply: input.applyDraftFill,
-      onResult: (text, result) => {
-        lastDraftAnswerRef.current = { text, result };
-        rememberMagicAssessResult(
-          input.environmentId,
-          input.draftTarget,
-          text,
-          serverConfig?.settings,
-          result,
+    const projectsByEnvironment = new Map(
+      input.destinationEnvironments.map((candidate) => [candidate.environmentId, candidate]),
+    );
+    const directCandidates = input.destinationEnvironments.filter(
+      (candidate) => candidate.directlyConnected && candidate.projectId !== null,
+    );
+    const proofs: Record<
+      string,
+      | import("@t3tools/client-runtime/state/magic-composer").MagicComposerDestinationProofSet
+      | undefined
+    > = {};
+    const canAutoBalance =
+      context.enabled &&
+      input.automaticEnvironmentSelection === true &&
+      input.explicitEnvironment !== true &&
+      !context.explicitWorkspace &&
+      directCandidates.length > 1;
+    if (!canAutoBalance) {
+      return [
+        ...planTasks.map((task) => ({ taskId: task.id, reason: "proof-unavailable" as const })),
+        ...heldDestinations,
+      ];
+    }
+    const resourceResults =
+      canAutoBalance && input.readResourceCandidates
+        ? await input.readResourceCandidates(
+            directCandidates.map((candidate) => candidate.environmentId),
+          )
+        : [];
+    const resourcesByEnvironment = new Map(
+      resourceResults.map((resource) => [resource.environmentId, resource]),
+    );
+    type CandidateCall = {
+      readonly candidate: (typeof directCandidates)[number];
+      readonly proof: MagicComposerCandidateResult;
+      readonly proofReceivedAt: number;
+    };
+    const candidateCalls = new Map<string, Promise<CandidateCall | undefined>>();
+    await Promise.all(
+      independentTasks.map(async (task) => {
+        if (task.destination._tag !== "new" || task.destination.projectId !== input.projectId)
+          return;
+        const modelSelection = task.modelSelection ?? input.modelSelection;
+        if (!modelSelection) return;
+        const candidateResults = await Promise.all(
+          directCandidates.map(async (candidate) => {
+            const projectId = projectsByEnvironment.get(candidate.environmentId)?.projectId;
+            if (!projectId) return undefined;
+            const key = `${projectId}:${candidate.environmentId}:${modelSelection.instanceId}:${modelSelection.model}:${JSON.stringify(modelSelection.options ?? [])}`;
+            let pending = candidateCalls.get(key);
+            if (!pending) {
+              pending = (async () => {
+                const result = await runCandidate(
+                  {
+                    environmentId: candidate.environmentId,
+                    input: {
+                      projectId,
+                      modelSelection,
+                      ...(context.explicitEffort ? { explicitEffort: true } : {}),
+                    },
+                  },
+                  { signal: context.signal },
+                );
+                return result._tag === "Success"
+                  ? { candidate, proof: result.value, proofReceivedAt: Date.now() }
+                  : undefined;
+              })();
+              candidateCalls.set(key, pending);
+            }
+            return pending;
+          }),
         );
+        const usable = candidateResults.flatMap((result) => (result ? [result] : []));
+        const source = usable.find(
+          (result) => result.candidate.environmentId === input.environmentId,
+        );
+        if (!source || source.proof.projectId !== input.projectId) return;
+        const verified: ReadonlyArray<VerifiedLoadBalanceCandidate> = usable.map((result) => {
+          const resource = resourcesByEnvironment.get(result.candidate.environmentId);
+          return {
+            proof: result.proof,
+            proofReceivedAt: result.proofReceivedAt,
+            resourceReceivedAt: resource?.receivedAt ?? result.proofReceivedAt,
+            resources: resource?.resources ?? null,
+            weight: resource?.weight ?? 50,
+            ...(resource?.alwaysOn === undefined ? {} : { alwaysOn: resource.alwaysOn }),
+            authorized: true,
+            directlyConnected: result.candidate.directlyConnected,
+          };
+        });
+        proofs[task.id] = {
+          source: source.proof,
+          sourceProofReceivedAt: source.proofReceivedAt,
+          sourceAuthorized: true,
+          candidates: verified,
+          expectedProjectId: input.projectId,
+          expectedModelSelection: modelSelection,
+        };
+      }),
+    );
+    const planned = planMagicComposerDestinations({
+      tasks: planTasks,
+      proofs,
+      automatic: context.enabled && input.automaticEnvironmentSelection === true,
+      enabled: context.enabled,
+      ...(input.explicitEnvironment !== undefined
+        ? { explicitEnvironment: input.explicitEnvironment }
+        : {}),
+      explicitWorkspace: context.explicitWorkspace,
+      now: Date.now(),
+    }).destinations;
+    return [...planned, ...heldDestinations];
+  };
+  const proceedRef = useRef<{
+    readonly identity: MagicComposerSessionIdentity;
+    readonly proceed: (text: string) => void;
+  } | null>(null);
+  const submitLockRef = useRef(false);
+  const latestInput = useStableCallback(() => input);
+  const latestProceed = useStableCallback(() => proceedRef.current);
+  const setProceed = useStableCallback((value: typeof proceedRef.current) => {
+    proceedRef.current = value;
+  });
+  const clearProceed = useStableCallback(() => {
+    proceedRef.current = null;
+  });
+  const getSubmitLock = useStableCallback(() => submitLockRef.current);
+  const setSubmitLock = useStableCallback((value: boolean) => {
+    submitLockRef.current = value;
+  });
+  const runCandidateLatest = useStableCallback((...args: Parameters<typeof runCandidate>) =>
+    runCandidate(...args),
+  );
+  const runPrepareNewLatest = useStableCallback((...args: Parameters<typeof runPrepareNew>) =>
+    runPrepareNew(...args),
+  );
+  const runDeliverLatest = useStableCallback((...args: Parameters<typeof runDeliver>) =>
+    runDeliver(...args),
+  );
+  const [session] = useState(() =>
+    createMagicComposerSession({
+      sendHere: (_outcome, identity) => {
+        const pending = latestProceed();
+        const latest = latestInput();
+        if (
+          !pending ||
+          pending.identity.draftKey !== identity.draftKey ||
+          pending.identity.revision !== identity.revision ||
+          pending.identity.text !== identity.text ||
+          pending.identity.environmentId !== identity.environmentId ||
+          composerTargetKey(latest.draftTarget) !== identity.draftKey ||
+          latest.environmentId !== identity.environmentId ||
+          latest.readPromptText() !== identity.text
+        ) {
+          throw new Error("The draft changed before it could be sent");
+        }
+        clearProceed();
+        setSubmitLock(false);
+        pending.proceed(identity.text);
+        return "handed-off";
       },
+      transport: {
+        candidate: async (environmentId, request) => {
+          const result = await runCandidateLatest({ environmentId, input: request });
+          if (result._tag !== "Success") throw new Error("Candidate check failed");
+          return result.value;
+        },
+        prepareNew: async (environmentId, request) => {
+          const result = await runPrepareNewLatest({
+            environmentId,
+            input: request,
+          });
+          if (result._tag !== "Success") throw new Error("New thread check failed");
+          return result.value;
+        },
+        deliver: async (environmentId, request) => {
+          const result = await runDeliverLatest({ environmentId, input: request });
+          if (result._tag !== "Success") throw new Error("Delivery failed");
+          return result.value;
+        },
+      },
+    }),
+  );
+  const snapshot = useSyncExternalStore(
+    session.subscribe,
+    session.getSnapshot,
+    session.getSnapshot,
+  );
+  const sessionLifecycleGenerationRef = useRef(0);
+  const acknowledgedModelPickRef = useRef<{
+    readonly scopeKey: string;
+    readonly selectionKey: string;
+    readonly explicitEffort: boolean;
+    readonly hadText: boolean;
+  } | null>(null);
+  const [detailsOverrideState, setDetailsOverrideState] = useState<{
+    readonly key: string;
+    readonly value: boolean;
+  } | null>(null);
+  const [wandOverrideState, setWandOverrideState] = useState<{
+    readonly key: string;
+    readonly value: boolean;
+  } | null>(null);
+  const identity: MagicComposerSessionIdentity = {
+    draftKey: composerTargetKey(input.draftTarget),
+    revision: getComposerDraftGeneration(composerTargetKey(input.draftTarget)),
+    text: input.text,
+    environmentId: input.environmentId,
+  };
+  const detachedDelivery = snapshot.detachedDelivery;
+  const detachedMatchesComposer =
+    detachedDelivery?.review.draftKey === identity.draftKey &&
+    detachedDelivery.review.environmentId === identity.environmentId;
+  const { detachedDelivery: _detachedDelivery, ...snapshotWithoutDetached } = snapshot;
+  const displaySnapshot = detachedMatchesComposer
+    ? snapshot
+    : { ...snapshotWithoutDetached, detachedRemainingText: [] };
+  const display = magicComposerSessionDisplay(displaySnapshot);
+  const defaultEnabled = input.isLocalDraftThread
+    ? mcSettings.newThreadEnabled
+    : mcSettings.enabled;
+  const overrideKey = `${identity.draftKey}:${identity.environmentId}`;
+  const wandOverride = wandOverrideState?.key === overrideKey ? wandOverrideState.value : null;
+  const effectiveEnabled = wandOverride ?? defaultEnabled;
+  const detailsKey = JSON.stringify([
+    identity.draftKey,
+    identity.environmentId,
+    mcSettings.detailLevel,
+    effectiveEnabled,
+  ]);
+  const defaultDetailsOpen = effectiveEnabled && mcSettings.detailLevel === "expanded";
+  const detailsOpen =
+    detailsOverrideState?.key === detailsKey ? detailsOverrideState.value : defaultDetailsOpen;
+  const setDetailsOpen = (next: boolean | ((current: boolean) => boolean)) => {
+    setDetailsOverrideState({
+      key: detailsKey,
+      value: typeof next === "function" ? next(detailsOpen) : next,
     });
   };
-
-  const onDraftPromptChanged = useEffectEvent(
-    (
-      nextPrompt: string,
-      explicit: { readonly project?: boolean; readonly model?: boolean; readonly effort?: boolean },
-    ) => {
-      scheduleNewThreadLiveFill(nextPrompt, explicit);
+  const modelSelection = input.modelSelection;
+  const sessionInput: MagicComposerSessionInput = {
+    ...identity,
+    target: input.isServerThread
+      ? { kind: "existing", threadId: input.threadId }
+      : {
+          kind: "new",
+          ...(input.projectId ? { projectId: input.projectId } : {}),
+          ...(input.envMode ? { envMode: input.envMode } : {}),
+        },
+    settingsKey: JSON.stringify([
+      serverConfig?.settings.magicComposer ?? DEFAULT_MAGIC_COMPOSER_SETTINGS,
+      input.runtimeMode,
+      input.interactionMode,
+      input.selectionKey,
+    ]),
+    enabled: effectiveEnabled,
+    ...(wandOverride === true ? { wandOverride: true } : {}),
+    canAssess,
+    hasAttachments: input.hasNonPromptContent,
+    guest: input.guest,
+    unsupportedTarget: input.unsupportedTarget,
+    detailLevel: mcSettings.detailLevel,
+    previewEnabled: detailsOpen || input.isLocalDraftThread,
+    onPreviewResult: (previewText, result) => {
+      rememberMagicAssessResult(
+        input.environmentId,
+        input.draftTarget,
+        previewText,
+        serverConfig?.settings,
+        result,
+      );
+      if (input.isLocalDraftThread && input.applyDraftFill && result.outcome === "propose") {
+        const merged = mergeDraftFillWithExplicitChoices(result.fill, {
+          model: input.modelExplicit,
+          effort: input.effortExplicit === true,
+        });
+        if (merged) input.applyDraftFill(merged);
+      }
     },
-  );
+    ...(input.projectId ? { projectId: input.projectId } : {}),
+    ...(input.envMode ? { envMode: input.envMode } : {}),
+    ...(modelSelection ? { modelSelection } : {}),
+    explicitModel: input.modelExplicit,
+    ...(input.effortExplicit === true ? { explicitEffort: true } : {}),
+    ...(input.workspaceExplicit !== undefined
+      ? { explicitWorkspace: input.workspaceExplicit }
+      : {}),
+    ...(input.explicitEnvironment !== undefined
+      ? { explicitEnvironment: input.explicitEnvironment }
+      : {}),
+    runtimeMode: input.runtimeMode,
+    interactionMode: input.interactionMode,
+    creationSource: "web",
+    ...(input.automaticEnvironmentSelection !== undefined
+      ? { automaticEnvironmentSelection: input.automaticEnvironmentSelection }
+      : {}),
+    ...(input.selectionKey !== undefined ? { selectionKey: input.selectionKey } : {}),
+    planDestinations: input.planDestinations ?? runCandidatesForPlan,
+    assess: (request, options) => runAssess(request, options),
+  };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to external zustand draft store for pause-debounced assess
+  // Keep the session's external controller in sync with the latest draft revision after each render.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronize the active session with the composer draft store
   useEffect(() => {
-    if (!input.isLocalDraftThread || !mcSettings.newThreadEnabled || !canAssess) {
+    const scopeKey = `${sessionInput.draftKey}:${sessionInput.environmentId}`;
+    const currentSelection = sessionInput.modelSelection;
+    const currentSelectionKey = currentSelection ? JSON.stringify(currentSelection) : null;
+    let acknowledgedPick = acknowledgedModelPickRef.current;
+    if (acknowledgedPick?.scopeKey === scopeKey && acknowledgedPick.hadText && input.text === "") {
+      acknowledgedPick = null;
+    }
+    if (input.modelExplicit && currentSelection && currentSelectionKey) {
+      acknowledgedPick = {
+        scopeKey,
+        selectionKey: currentSelectionKey,
+        explicitEffort: input.effortExplicit === true,
+        hadText: input.text !== "",
+      };
+    } else if (
+      acknowledgedPick &&
+      (acknowledgedPick.scopeKey !== scopeKey ||
+        acknowledgedPick.selectionKey !== currentSelectionKey)
+    ) {
+      acknowledgedPick = null;
+    } else if (acknowledgedPick && input.text !== "" && !acknowledgedPick.hadText) {
+      acknowledgedPick = { ...acknowledgedPick, hadText: true };
+    }
+    acknowledgedModelPickRef.current = acknowledgedPick;
+
+    const synchronizedInput = {
+      ...sessionInput,
+      revision: getComposerDraftGeneration(sessionInput.draftKey),
+      ...(!input.modelExplicit && acknowledgedPick
+        ? {
+            ...(currentSelection ? { modelSelection: currentSelection } : {}),
+            explicitModel: true,
+            ...(acknowledgedPick.explicitEffort ? { explicitEffort: true } : {}),
+          }
+        : {}),
+    };
+    session.sync(synchronizedInput);
+  });
+  // The session owns a short-lived undo timer; defer cleanup one microtask so StrictMode's
+  // immediate effect replay can reattach before an actual unmount disposes it.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronize session lifetime with this mounted composer
+  useEffect(() => {
+    const generation = ++sessionLifecycleGenerationRef.current;
+    return () => {
+      queueMicrotask(() => {
+        if (sessionLifecycleGenerationRef.current === generation) session.dispose();
+      });
+    };
+  }, [session]);
+
+  const review =
+    snapshot.outcome?._tag === "review" &&
+    ["review", "holding", "sending"].includes(snapshot.status)
+      ? snapshot.outcome
+      : null;
+  const proposal: MagicComposerRouteProposal | null = review
+    ? {
+        text: review.text,
+        tasks: review.tasks,
+        auto: snapshot.status === "holding" && snapshot.undoUntil !== undefined,
+        prepared: review.assessment?.prepared !== undefined,
+      }
+    : null;
+  const submit = (promptText: string, proceedSend: (text: string) => void): boolean => {
+    if (getSubmitLock()) return true;
+    setSubmitLock(true);
+    const revision = getComposerDraftGeneration(composerTargetKey(input.draftTarget));
+    const sentInput = {
+      ...sessionInput,
+      revision,
+      text: promptText,
+      ...(!sessionInput.explicitModel &&
+      acknowledgedModelPickRef.current?.scopeKey ===
+        `${sessionInput.draftKey}:${sessionInput.environmentId}` &&
+      acknowledgedModelPickRef.current.selectionKey ===
+        (sessionInput.modelSelection ? JSON.stringify(sessionInput.modelSelection) : null)
+        ? {
+            ...(sessionInput.modelSelection ? { modelSelection: sessionInput.modelSelection } : {}),
+            explicitModel: true,
+            ...(acknowledgedModelPickRef.current.explicitEffort ? { explicitEffort: true } : {}),
+          }
+        : {}),
+    };
+    const sentIdentity = {
+      draftKey: sentInput.draftKey,
+      revision: sentInput.revision,
+      text: promptText,
+      environmentId: sentInput.environmentId,
+    };
+    setProceed({ identity: sentIdentity, proceed: proceedSend });
+    void session.submit(sentInput).then((result) => {
+      if (result._tag === "ignored" || result._tag === "stale" || result._tag === "retry") {
+        setSubmitLock(false);
+      }
+    });
+    return true;
+  };
+  const interceptSend = (promptText: string, proceedSend: (text: string) => void) =>
+    submit(promptText, proceedSend);
+  const readCurrentIdentity = (): MagicComposerSessionIdentity => {
+    const draftKey = composerTargetKey(input.draftTarget);
+    return {
+      draftKey,
+      revision: getComposerDraftGeneration(draftKey),
+      text: input.readPromptText(),
+      environmentId: input.environmentId,
+    };
+  };
+  const confirmSendHere = () => {
+    void session.sendHere(readCurrentIdentity());
+  };
+  const retrySendHere = () => {
+    void session.retrySendHere(readCurrentIdentity());
+  };
+  const retryAssessment = () => {
+    const pending = latestProceed();
+    const latest = latestInput();
+    const draftKey = composerTargetKey(latest.draftTarget);
+    const revision = getComposerDraftGeneration(draftKey);
+    const text = latest.readPromptText();
+    if (
+      !pending ||
+      pending.identity.draftKey !== draftKey ||
+      pending.identity.environmentId !== latest.environmentId ||
+      pending.identity.revision !== revision ||
+      pending.identity.text !== text
+    ) {
       return;
     }
-    let lastPrompt =
-      useComposerDraftStore.getState().getComposerDraft(input.draftTarget)?.prompt ?? "";
-    const unsubscribe = useComposerDraftStore.subscribe((state) => {
-      const draft = state.getComposerDraft(input.draftTarget);
-      const nextPrompt = draft?.prompt ?? "";
-      if (nextPrompt === lastPrompt) return;
-      lastPrompt = nextPrompt;
-      onDraftPromptChanged(nextPrompt, {
-        model: draft?.modelSelectionExplicit === true,
-      });
+    submit(text, pending.proceed);
+  };
+  const cancelProposal = () => {
+    clearProceed();
+    setSubmitLock(false);
+    session.cancel();
+  };
+  const undoRoute = () => {
+    void session.undo(readCurrentIdentity()).then(() => {
+      if (session.getSnapshot().status === "idle") {
+        clearProceed();
+        setSubmitLock(false);
+      }
     });
-    return () => {
-      unsubscribe();
-      liveFillControllerRef.current?.cancel();
-    };
-  }, [input.isLocalDraftThread, input.draftTarget, mcSettings.newThreadEnabled, canAssess]);
+  };
+  const confirmRoute = () => {
+    if (snapshot.status === "holding") undoRoute();
+    else void session.confirm();
+  };
 
   return {
-    assessing,
-    routing,
+    assessing: snapshot.status === "assessing",
+    routing: snapshot.status === "sending",
     proposal,
-    interceptExistingThreadSend,
-    interceptNewThreadSend,
-    cancelAssessingAndSend,
+    snapshot: displaySnapshot,
+    display,
+    identity,
+    detailsOpen,
+    setDetailsOpen,
+    wandOverride,
+    effectiveEnabled,
+    canRankModels:
+      effectiveEnabled &&
+      canAssess &&
+      !input.hasNonPromptContent &&
+      !input.guest &&
+      !input.unsupportedTarget &&
+      (input.isServerThread || input.isLocalDraftThread),
+    rankingDryRun: wandOverride === true && !defaultEnabled,
+    toggleWandOverride: () => {
+      if (input.hasNonPromptContent) {
+        setDetailsOpen(true);
+        return;
+      }
+      setWandOverrideState({ key: overrideKey, value: !(wandOverride ?? defaultEnabled) });
+    },
+    onDraftChanged: (text: string) => {
+      clearProceed();
+      setSubmitLock(false);
+      session.sync({
+        ...sessionInput,
+        revision: getComposerDraftGeneration(composerTargetKey(input.draftTarget)),
+        text,
+      });
+    },
+    interceptSend,
     confirmSendHere,
+    retrySendHere,
+    retryAssessment,
     confirmRoute,
+    undoRoute,
+    openThread: input.openThread,
+    confirmIndependent: () => void session.confirmIndependent(),
     cancelProposal,
+    retryDelivery: () => void session.retry(),
+    refreshStatus: () => void session.refreshStatus(),
   };
 }

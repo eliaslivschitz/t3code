@@ -13,6 +13,8 @@ import {
   resolveTextGenerationSelectionEnabled,
   textGeneratorForSelection,
   isProviderTextGenerationCapable,
+  type MagicComposerSettings,
+  type MagicComposerSettingsPatch,
   type McpServerName,
   type McpServerProjectOverride,
   type ModelSelection,
@@ -449,6 +451,7 @@ export function applyServerSettingsPatch(
     usagePriceOverrides: usagePriceOverridesPatch,
     usageModelAliases: usageModelAliasesPatch,
     mcpServers: mcpServersPatch,
+    magicComposer: magicComposerPatch,
     topGit: topGitPatch,
     removeProjectMcpServer,
     rememberCodexMcpToolApproval,
@@ -613,9 +616,9 @@ export function applyServerSettingsPatch(
       ? { providerInstances: patch.providerInstances }
       : {}),
     magicComposer:
-      patch.magicComposer === undefined
+      magicComposerPatch === undefined
         ? current.magicComposer
-        : { ...current.magicComposer, ...patch.magicComposer },
+        : mergeMagicComposerSettings(current.magicComposer, magicComposerPatch),
     topGit:
       topGitPatch === undefined
         ? current.topGit
@@ -871,6 +874,34 @@ export function modelFavoriteChanges(
     model,
     favorite,
   }));
+}
+
+function mergeMagicComposerSettings(
+  current: MagicComposerSettings,
+  patch: MagicComposerSettingsPatch,
+): MagicComposerSettings {
+  const clearableKeys = [
+    "pipeline",
+    "requireConfirmation",
+    "undoMs",
+    "useMemory",
+    "recordTasks",
+    "openDestination",
+    "allowedDestinations",
+    "undoAction",
+    "onNoDecision",
+    "onDependency",
+  ] as const;
+  const merged: Record<string, unknown> = { ...current };
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined) continue;
+    if (value === null && (clearableKeys as ReadonlyArray<string>).includes(key)) {
+      delete merged[key];
+      continue;
+    }
+    merged[key] = value;
+  }
+  return merged as MagicComposerSettings;
 }
 
 /** Empty legacy values do not claim ownership before another client can migrate its saved list. */

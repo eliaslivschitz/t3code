@@ -1,6 +1,6 @@
 import { type ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { memo } from "react";
+import { memo, type ReactNode } from "react";
 import { CheckIcon, StarIcon } from "lucide-react";
 import { getDisplayModelName } from "./providerIconUtils";
 import { ComboboxItem } from "../ui/combobox";
@@ -38,6 +38,8 @@ export const ModelListRow = memo(function ModelListRow(props: {
   /** Read after the name, for a section heading screen readers skip. */
   srDetail?: string;
   disabledReason?: string | null;
+  /** Slim quota bar shown underneath when this model has a different limit from its provider. */
+  limitBar?: ReactNode;
   onToggleFavorite: (instanceId: ProviderInstanceId, slug: string) => void;
 }) {
   const gt = useGT();
@@ -47,19 +49,8 @@ export const ModelListRow = memo(function ModelListRow(props: {
     subProvider: props.subProvider,
   };
 
-  const row = (
-    <ComboboxItem
-      hideIndicator
-      selectedFill={false}
-      index={props.index}
-      value={props.itemValue ?? modelPickerModelKey(props.instanceId, props.slug)}
-      disabled={Boolean(props.disabledReason)}
-      className={cn(
-        "group relative w-full !min-w-0 max-w-full cursor-pointer",
-        props.disabledReason &&
-          "data-disabled:pointer-events-auto data-disabled:cursor-not-allowed",
-      )}
-    >
+  const mainRow = (
+    <>
       {/* One row shape in every tab: the logo names the provider, so Favorites needs no second line. */}
       <ProviderInstanceIcon
         driverKind={props.driverKind}
@@ -146,6 +137,30 @@ export const ModelListRow = memo(function ModelListRow(props: {
         />
         {props.jumpLabel ? <Kbd>{props.jumpLabel}</Kbd> : null}
       </div>
+    </>
+  );
+
+  const row = (
+    <ComboboxItem
+      hideIndicator
+      selectedFill={false}
+      index={props.index}
+      value={props.itemValue ?? modelPickerModelKey(props.instanceId, props.slug)}
+      disabled={Boolean(props.disabledReason)}
+      className={cn(
+        "group relative w-full !min-w-0 max-w-full cursor-pointer",
+        props.disabledReason &&
+          "data-disabled:pointer-events-auto data-disabled:cursor-not-allowed",
+      )}
+    >
+      {props.limitBar ? (
+        <div className="flex min-w-0 flex-1 flex-col gap-1 py-0.5">
+          <div className="flex min-w-0 items-center gap-2">{mainRow}</div>
+          <div className="flex min-w-0">{props.limitBar}</div>
+        </div>
+      ) : (
+        mainRow
+      )}
     </ComboboxItem>
   );
 

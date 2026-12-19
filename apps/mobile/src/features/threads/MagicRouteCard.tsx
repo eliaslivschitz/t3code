@@ -1,151 +1,32 @@
-import {
-  applyMagicRoutePlan,
-  MAGIC_ROUTE_UNDO_MS,
-} from "@t3tools/client-runtime/state/magic-composer";
-import type {
-  EnvironmentId,
-  MagicComposerRouteTask,
-  ModelSelection,
-  ProviderInteractionMode,
-  RuntimeMode,
-  ThreadId,
-} from "@t3tools/contracts";
-import { part, plural, useGT } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
+import type { MagicComposerRouteTask } from "@t3tools/contracts";
+import { useGT } from "gt-react-native";
+import type { ReactNode } from "react";
 import { Text, View } from "react-native";
 
 import { Button } from "../../components/ui/Button";
 import { useProjects } from "../../state/entities";
-import { threadEnvironment } from "../../state/threads";
-import { useAtomCommand } from "../../state/use-atom-command";
 
-export interface MagicDraftRoute {
-  readonly tasks: ReadonlyArray<MagicComposerRouteTask>;
-  readonly auto: boolean;
-}
-
-export interface MagicRouteProposal<F> {
-  /** The thread and prompt the plan was made for; a switch or an edit since then drops it. */
-  readonly threadId: ThreadId;
-  readonly text: string;
-  readonly tasks: ReadonlyArray<MagicComposerRouteTask>;
-  readonly auto: boolean;
-  readonly followUp: F;
-}
-
-/** Holds a routing plan and runs it on Route or after the undo window. */
-export function useMagicRoute<F>(input: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-  readonly modelSelection: ModelSelection;
-  readonly runtimeMode: RuntimeMode;
-  readonly interactionMode: ProviderInteractionMode;
-  readonly readText: () => string;
-  /** Gets the text left in the current thread; sends it when the whole plan went through. */
-  readonly onDone: (
-    unsentText: string,
-    sendHere: boolean,
-    followUp: F,
-    soleDestinationThreadId: ThreadId | null,
-  ) => void;
-}) {
-  const startTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: true });
-  const forkThread = useAtomCommand(threadEnvironment.forkThreadAtLatest, { reportFailure: true });
-  const [proposal, setProposal] = useState<MagicRouteProposal<F> | null>(null);
-  const [routing, setRouting] = useState(false);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const shownThreadRef = useRef<ThreadId | null>(null);
-
-  const clearTimer = () => {
-    if (timerRef.current !== null) clearTimeout(timerRef.current);
-    timerRef.current = null;
-  };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops a pending plan and its auto-route timer when the composer switches threads or unmounts
-  useEffect(() => {
-    shownThreadRef.current = input.threadId;
-    return () => {
-      shownThreadRef.current = null;
-      if (timerRef.current !== null) clearTimeout(timerRef.current);
-      timerRef.current = null;
-      setProposal(null);
-    };
-  }, [input.threadId]);
-
-  const run = (tasks: ReadonlyArray<MagicComposerRouteTask>) =>
-    applyMagicRoutePlan({
-      environmentId: input.environmentId,
-      creationSource: "mobile",
-      source: {
-        threadId: input.threadId,
-        modelSelection: input.modelSelection,
-        runtimeMode: input.runtimeMode,
-        interactionMode: input.interactionMode,
-      },
-      tasks,
-      startTurn,
-      forkThread,
-    });
-
-  const apply = (current: MagicRouteProposal<F>) => {
-    clearTimer();
-    if (routing) return;
-    if (shownThreadRef.current !== current.threadId || input.readText() !== current.text) {
-      setProposal(null);
-      return;
-    }
-    setRouting(true);
-    void run(current.tasks)
-      .then((result) => {
-        setProposal(null);
-        const unsent = [result.hereText, ...result.failedTasks.map((task) => task.text)]
-          .filter((text) => text.length > 0)
-          .join("\n\n");
-        input.onDone(
-          unsent,
-          result.failedTasks.length === 0 && result.hereText.length > 0,
-          current.followUp,
-          result.soleDestinationThreadId,
-        );
-      })
-      .finally(() => setRouting(false));
-  };
-
-  return {
-    proposal,
-    routing,
-    propose: (next: MagicRouteProposal<F>) => {
-      // An assessment that finished after the composer moved on is stale.
-      if (shownThreadRef.current !== next.threadId) return;
-      clearTimer();
-      setProposal(next);
-      if (next.auto) {
-        timerRef.current = setTimeout(() => apply(next), MAGIC_ROUTE_UNDO_MS);
-      }
-    },
-    route: () => {
-      if (proposal) apply(proposal);
-    },
-    /** Undo or "Send here": drop the plan and return its follow-up for a normal send. */
-    keepHere: () => {
-      clearTimer();
-      const current = proposal;
-      setProposal(null);
-      return current;
-    },
-    cancel: () => {
-      clearTimer();
-      setProposal(null);
-    },
-  };
-}
-
+/** The reviewed plan is owned by the shared client-runtime session. */
 export function MagicRouteCard(props: {
   readonly tasks: ReadonlyArray<MagicComposerRouteTask>;
   readonly auto: boolean;
+  readonly status: string;
   readonly busy: boolean;
+  readonly needsConfirmation: boolean;
+  readonly canRoute: boolean;
+  readonly hasRemainder: boolean;
   readonly onRoute: () => void;
-  readonly onSendHere: () => void;
-  readonly onCancel: () => void;
+  readonly onIndependent?: (() => void) | undefined;
+  readonly reason?: string | undefined;
+  readonly onSendHere?: (() => void) | undefined;
+  readonly onUndo?: (() => void) | undefined;
+  readonly undoAction?: "keepDraft" | "sendHere" | undefined;
+  readonly onCancel?: (() => void) | undefined;
+  readonly onRetryAssessment?: (() => void) | undefined;
+  readonly onRetrySendHere?: (() => void) | undefined;
+  readonly onRetry?: (() => void) | undefined;
+  readonly onRefresh?: (() => void) | undefined;
+  readonly details?: ReactNode;
 }) {
   const gt = useGT();
   const projects = useProjects();
@@ -155,7 +36,9 @@ export function MagicRouteCard(props: {
       case "here":
         return gt`Stays here`;
       case "thread":
-        return gt`To "${{ title: destination.title }}"`;
+        return destination.title
+          ? gt`To "${{ title: destination.title }}"`
+          : gt`To existing thread`;
       case "fork":
         return gt`Fork of this thread`;
       case "new": {
@@ -166,52 +49,116 @@ export function MagicRouteCard(props: {
       }
     }
   };
+  const canChoose = !props.busy && ["review", "holding"].includes(props.status);
+  const staysHere =
+    props.tasks.length === 0 || props.tasks.every((task) => task.destination._tag === "here");
+  const undoPress = props.onUndo ?? props.onSendHere;
   return (
     <View className="mb-1.5 gap-1.5 rounded-xl border border-border bg-subtle px-3 py-2">
       <Text className="text-xs font-t3-medium text-foreground">
-        {props.auto
-          ? gt`Routing now. Undo to keep it all here.`
-          : gt`${plural(
-              { count: props.tasks.length },
-              {
-                one: "Send this somewhere else?",
-                other: part`Split into ${{ count: props.tasks.length }} tasks?`,
-              },
-            )}`}
+        {props.auto && !props.needsConfirmation
+          ? props.undoAction === "keepDraft"
+            ? gt`Routing now. Undo to keep the draft.`
+            : gt`Routing now. Undo to keep it here.`
+          : staysHere
+            ? gt`Keep this request here`
+            : props.tasks.length === 1
+              ? gt`Review this task`
+              : gt`Review tasks`}
       </Text>
       {props.tasks.map((task) => (
-        <Text key={task.id} numberOfLines={1} className="text-2xs text-foreground-muted">
-          <Text className="font-t3-medium text-foreground">{where(task)}</Text>
-          {` · ${task.title}`}
-        </Text>
+        <View key={task.id} className="gap-0.5">
+          <Text numberOfLines={1} className="text-2xs text-foreground-muted">
+            <Text className="font-t3-medium text-foreground">{where(task)}</Text>
+            {` · ${task.title}`}
+            {task.modelSelection
+              ? ` · ${task.modelSelection.model}${effort(task.modelSelection.options)}`
+              : ""}
+          </Text>
+          {task.workspaceStrategy !== undefined ||
+          (task.dependsOn !== undefined && task.dependsOn.length > 0) ? (
+            <Text className="text-2xs text-foreground-muted">
+              {task.workspaceStrategy !== undefined ? task.workspaceStrategy.type : ""}
+              {task.workspaceStrategy !== undefined &&
+              task.dependsOn !== undefined &&
+              task.dependsOn.length > 0
+                ? " · "
+                : ""}
+              {task.dependsOn !== undefined && task.dependsOn.length > 0
+                ? gt`Depends on ${{ ids: task.dependsOn.join(", ") }}`
+                : ""}
+            </Text>
+          ) : null}
+        </View>
       ))}
-      <View className="flex-row items-center gap-1.5">
-        {props.auto ? null : (
+      <Text accessibilityLiveRegion="polite" className="text-2xs text-foreground-muted">
+        {props.status}
+        {props.hasRemainder ? ` · ${gt`Some text remains in the draft`}` : ""}
+      </Text>
+      {props.reason ? <Text className="text-2xs text-foreground-muted">{props.reason}</Text> : null}
+      {props.details}
+      <View className="flex-row flex-wrap items-center gap-1.5">
+        {canChoose && props.onIndependent ? (
           <Button
             size="compact"
             tone="primary"
-            label={gt`Route`}
-            disabled={props.busy}
+            label={gt`Send independent tasks`}
+            disabled={!canChoose}
+            onPress={props.onIndependent}
+          />
+        ) : null}
+        {canChoose && props.canRoute && (!props.auto || props.needsConfirmation) ? (
+          <Button
+            size="compact"
+            tone="primary"
+            label={staysHere ? gt`Confirm send` : gt`Route`}
+            disabled={!canChoose}
             onPress={props.onRoute}
           />
-        )}
-        <Button
-          size="compact"
-          tone={props.auto ? "primary" : "text"}
-          label={props.auto ? gt`Undo` : gt`Send here`}
-          disabled={props.busy}
-          onPress={props.onSendHere}
-        />
-        {props.auto ? null : (
+        ) : null}
+        {props.auto && undoPress ? (
+          <Button size="compact" tone="primary" label={gt`Undo`} onPress={undoPress} />
+        ) : null}
+        {!props.auto && props.onSendHere ? (
+          <Button size="compact" tone="text" label={gt`Send here`} onPress={props.onSendHere} />
+        ) : null}
+        {props.onCancel ? (
+          <Button size="compact" tone="text" label={gt`Cancel`} onPress={props.onCancel} />
+        ) : null}
+        {props.onRetryAssessment ? (
           <Button
             size="compact"
             tone="text"
-            label={gt`Cancel`}
-            disabled={props.busy}
-            onPress={props.onCancel}
+            label={gt`Retry assessment`}
+            onPress={props.onRetryAssessment}
           />
-        )}
+        ) : null}
+        {props.onRetrySendHere ? (
+          <Button
+            size="compact"
+            tone="text"
+            label={gt`Retry send here`}
+            onPress={props.onRetrySendHere}
+          />
+        ) : null}
+        {props.onRetry ? (
+          <Button size="compact" tone="text" label={gt`Retry not sent`} onPress={props.onRetry} />
+        ) : null}
+        {props.onRefresh ? (
+          <Button size="compact" tone="text" label={gt`Check status`} onPress={props.onRefresh} />
+        ) : null}
       </View>
     </View>
   );
+}
+
+function effort(
+  options: ReadonlyArray<{ readonly id: string; readonly value: string | boolean }> | undefined,
+) {
+  const choice = options?.find((option) =>
+    ["effort", "reasoningEffort", "reasoning_effort"].includes(option.id),
+  );
+  if (!choice || typeof choice.value !== "string") return "";
+  const value = choice.value.toLowerCase();
+  return ` · ${["low", "medium", "high", "max", "xhigh"].includes(value) ? choice.value : "effort selected"}`;
 }

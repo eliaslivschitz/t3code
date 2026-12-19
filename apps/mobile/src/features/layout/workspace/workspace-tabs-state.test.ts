@@ -271,7 +271,7 @@ it("aligns split-view floating compose FAB with listPaneWidth and avoids doublin
 
   const paneWidth = 300;
   const expectedBarWidth = floatingTabsBarWidth(paneWidth, 0);
-  const expectedMetrics = floatingTabsMetrics(4, 1, 56, expectedBarWidth);
+  const expectedMetrics = floatingTabsMetrics(2, 1, 56, expectedBarWidth);
   const expectedPosition = floatingTabsComposePosition(24, expectedMetrics.height, paneWidth);
 
   let observedClearance: number | undefined;
@@ -339,7 +339,7 @@ it("hides the Android compose FAB while the soft keyboard is visible without dro
 
   const paneWidth = 300;
   const expectedBarWidth = floatingTabsBarWidth(paneWidth, 0);
-  const expectedMetrics = floatingTabsMetrics(4, 1, 56, expectedBarWidth);
+  const expectedMetrics = floatingTabsMetrics(2, 1, 56, expectedBarWidth);
   const expectedClearance = 24 + FLOATING_TABS.bottom + FLOATING_TABS.edge + expectedMetrics.height;
 
   let observedClearance: number | undefined;

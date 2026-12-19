@@ -20,6 +20,8 @@ import {
   exhaustedUsageWindow,
   paceOf,
   paceElapsedPercent,
+  pickerModelSpecificLimitWindow,
+  pickerProviderLimitWindows,
   usageLimitDisplayPercent,
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
@@ -1231,5 +1233,241 @@ describe("sameUsageLimitCommandCoverage", () => {
     ];
     expect(sameUsageLimitCommandCoverage(withCodex, withCodexLater)).toBe(true);
     expect(sameUsageLimitCommandCoverage(withCodex, [{ ...base, accounts: [] }])).toBe(false);
+  });
+});
+
+describe("model picker usage limit grouping", () => {
+  const envId = EnvironmentId.make("env-1");
+  function poolFor(
+    driver: string,
+    windows: ServerProvider["usageLimits"] extends infer L
+      ? L extends { readonly windows: infer W }
+        ? W
+        : never
+      : never,
+  ) {
+    const accounts = collectLimitAccounts(
+      new Map([
+        [
+          envId,
+          {
+            entry: { target: { label: "Local" } },
+            serverConfig: {
+              providers: [
+                provider({
+                  instanceId: ProviderInstanceId.make(driver),
+                  driver: ProviderDriverKind.make(driver),
+                  usageLimits: { checkedAt: "2026-09-03T11:00:00.000Z", windows },
+                }),
+              ],
+            },
+          },
+        ],
+      ]),
+    );
+    return collectLimitPools(accounts, now)[0]!;
+  }
+
+  it("summarizes Antigravity with Gemini's tightest window and scopes Claude/GPT windows to 3p models", () => {
+    const pool = poolFor("antigravity", [
+      {
+        id: "gemini-5h",
+        kind: "session",
+        label: "Session",
+        usedPercent: 1,
+        resetsAt: "2026-09-03T16:58:00.000Z",
+      },
+      {
+        id: "gemini-weekly",
+        kind: "weekly",
+        label: "Weekly",
+        usedPercent: 67,
+        resetsAt: "2026-09-04T12:00:00.000Z",
+      },
+      {
+        id: "3p-5h",
+        kind: "session",
+        label: "Claude and GPT session",
+        usedPercent: 0,
+      },
+      {
+        id: "3p-weekly",
+        kind: "weekly",
+        label: "Claude and GPT weekly",
+        usedPercent: 76,
+        resetsAt: "2026-09-03T23:25:00.000Z",
+      },
+    ]);
+    const limits = pickerProviderLimitWindows(pool)!;
+    expect(limits.summary.id).toBe("gemini-weekly");
+    expect(
+      pickerModelSpecificLimitWindow({
+        driver: pool.driver,
+        limits,
+        modelSlug: "gemini-4-neon",
+        modelName: "Gemini 4 Neon",
+        now,
+      }),
+    ).toBeNull();
+    expect(
+      pickerModelSpecificLimitWindow({
+        driver: pool.driver,
+        limits,
+        modelSlug: "claude-opus-5-5",
+        modelName: "Claude Opus 5.5",
+        now,
+      })?.id,
+    ).toBe("3p-weekly");
+    expect(
+      pickerModelSpecificLimitWindow({
+        driver: pool.driver,
+        limits,
+        modelSlug: "gpt-5.4",
+        modelName: "GPT-5.4",
+        now,
+      })?.id,
+    ).toBe("3p-weekly");
+  });
+
+  it("scopes Claude seven_day_<model> windows to matching models only", () => {
+    const pool = poolFor("claudeAgent", [
+      {
+        id: "five_hour",
+        kind: "session",
+        label: "Session",
+        usedPercent: 12,
+        resetsAt: "2026-09-03T15:00:00.000Z",
+      },
+      {
+        id: "seven_day",
+        kind: "weekly",
+        label: "Weekly",
+        usedPercent: 40,
+        resetsAt: "2026-09-06T12:00:00.000Z",
+      },
+      {
+        id: "seven_day_sonnet",
+        kind: "weekly",
+        label: "Sonnet",
+        usedPercent: 82,
+        resetsAt: "2026-09-05T12:00:00.000Z",
+      },
+    ]);
+    const limits = pickerProviderLimitWindows(pool)!;
+    expect(limits.summary.id).toBe("seven_day");
+    expect(
+      pickerModelSpecificLimitWindow({
+        driver: pool.driver,
+        limits,
+        modelSlug: "claude-opus-5-5",
+        now,
+      }),
+    ).toBeNull();
+    expect(
+      pickerModelSpecificLimitWindow({
+        driver: pool.driver,
+        limits,
+        modelSlug: "claude-sonnet-5-5",
+        now,
+      })?.id,
+    ).toBe("seven_day_sonnet");
+  });
+
+  it("uses Cursor Overall as summary and scopes Auto vs API buckets when different", () => {
+    const pool = poolFor("cursor", [
+      {
+        id: "totalPercentUsed",
+        kind: "monthly",
+        label: "Overall",
+        usedPercent: 45,
+        resetsAt: "2026-09-20T00:00:00.000Z",
+      },
+      {
+        id: "autoPercentUsed",
+        kind: "monthly",
+        label: "Cursor Models",
+        usedPercent: 10,
+        resetsAt: "2026-09-20T00:00:00.000Z",
+      },
+      {
+        id: "apiPercentUsed",
+        kind: "monthly",
+        label: "Other Models",
+        usedPercent: 78,
+        resetsAt: "2026-09-20T00:00:00.000Z",
+      },
+    ]);
+    const limits = pickerProviderLimitWindows(pool)!;
+    expect(limits.summary.id).toBe("totalPercentUsed");
+    expect(
+      pickerModelSpecificLimitWindow({
+        driver: pool.driver,
+        limits,
+        modelSlug: "composer-2.5",
+        now,
+      })?.id,
+    ).toBe("autoPercentUsed");
+    expect(
+      pickerModelSpecificLimitWindow({
+        driver: pool.driver,
+        limits,
+        modelSlug: "claude-opus-5-5",
+        now,
+      })?.id,
+    ).toBe("apiPercentUsed");
+  });
+
+  it("omits a scoped window when its usage and reset match the provider summary", () => {
+    const pool = poolFor("antigravity", [
+      { id: "gemini-weekly", kind: "weekly", label: "Weekly", usedPercent: 0 },
+      { id: "3p-weekly", kind: "weekly", label: "Claude and GPT weekly", usedPercent: 0 },
+    ]);
+    const limits = pickerProviderLimitWindows(pool)!;
+    expect(
+      pickerModelSpecificLimitWindow({
+        driver: pool.driver,
+        limits,
+        modelSlug: "claude-opus-5-5",
+        now,
+      }),
+    ).toBeNull();
+  });
+
+  it("matches explicit modelIds on OpenCode budgets to those models only", () => {
+    const pool = poolFor("opencode", [
+      {
+        id: "budget_all",
+        kind: "other",
+        label: "Shared Console budget for all spend",
+        usedPercent: 25,
+        resetsAt: "2026-09-30T00:00:00.000Z",
+      },
+      {
+        id: "budget_limited",
+        kind: "other",
+        label: "Big Pickle on the shared Console budget",
+        modelIds: ["opencode/big-pickle"],
+        usedPercent: 85,
+        resetsAt: "2026-09-30T00:00:00.000Z",
+      },
+    ]);
+    const limits = pickerProviderLimitWindows(pool)!;
+    expect(limits.summary.id).toBe("budget_all");
+    expect(
+      pickerModelSpecificLimitWindow({
+        driver: pool.driver,
+        limits,
+        modelSlug: "opencode/big-pickle",
+        now,
+      })?.id,
+    ).toBe("budget_limited");
+    expect(
+      pickerModelSpecificLimitWindow({
+        driver: pool.driver,
+        limits,
+        modelSlug: "opencode/other",
+        now,
+      }),
+    ).toBeNull();
   });
 });

@@ -94,7 +94,9 @@ module.exports = function withT3PlusAndroidControl(config) {
       marker: "useLegacyPackaging = true // T3+ QNN",
       find: /useLegacyPackaging enableLegacyPackaging\.toBoolean\(\)/,
       replace: `useLegacyPackaging = true // T3+ QNN
-            excludes += ["**/libQnnGpu*.so", "**/libQnnDsp*.so", "**/libQnnHtpV6*.so", "**/libQnnHtpV7[035]*.so"]`,
+            excludes += ["**/libQnnGpu*.so", "**/libQnnDsp*.so", "**/libQnnHtpV6*.so", "**/libQnnHtpV7[035]*.so"]
+            keepDebugSymbols += ["**/libQnnHtpV*Skel.so", "**/libQnnHtpV*.so"]
+            pickFirsts += ["**/libonnxruntime.so"]`,
       what: "extract the T3+ voice timeline DSP libraries",
     });
     mod.modResults.contents = contents;

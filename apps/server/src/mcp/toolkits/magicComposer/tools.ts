@@ -1,8 +1,6 @@
 import {
-  MagicComposerAssessResult,
-  MagicComposerBacktestInput,
-  MagicComposerBacktestResult,
-  MagicComposerRouteToolInput,
+  MagicComposerComposeInput,
+  MagicComposerComposeResult,
   OrchestratorMcpFailure,
 } from "@t3tools/contracts";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
@@ -11,36 +9,21 @@ import * as MagicComposer from "../../../magicComposer/MagicComposer.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
-const dependencies = [
-  McpInvocationContext.McpInvocationContext,
-  ThreadManagementService.ThreadManagementService,
-  MagicComposer.MagicComposer,
-];
-
-const MagicRouteTool = Tool.make("t3_magic_route", {
+const MagicComposeTool = Tool.make("t3_magic_compose", {
   description:
-    "Dry run of Magic Composer: split `text` into tasks and show where each would go (here, an open thread, a fork, or a new thread in this or a system project) with model and confidence. Sends nothing.",
-  parameters: MagicComposerRouteToolInput,
-  success: MagicComposerAssessResult,
+    "When the owner leaves routing open, call once with the full unmodified request in `text`, including all topics. `consultOnly: true` returns the routing decision without sending or approval; subagents must use it. Skip explicit thread sends. Approval may be needed to start or message a thread. On `continue_here`, work here. Never resend sent, pending, partial, or uncertain work through another tool.",
+  parameters: MagicComposerComposeInput,
+  success: MagicComposerComposeResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
-  dependencies,
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    MagicComposer.MagicComposer,
+  ],
 })
-  .annotate(Tool.Readonly, true)
-  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileMagicComposerOff);
 
-const MagicBacktestTool = Tool.make("t3_magic_backtest", {
-  description:
-    "Score Magic Composer on history: replay the opening message of recent user-started threads in this project and its system projects as a new draft here, and report how many land in the project they really went to. One Decision Engine call per thread.",
-  parameters: MagicComposerBacktestInput,
-  success: MagicComposerBacktestResult,
-  failure: OrchestratorMcpFailure,
-  failureMode: "return",
-  dependencies,
-})
-  .annotate(Tool.Readonly, true)
-  .annotate(Tool.Destructive, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileMagicComposerOff);
-
-export const MagicComposerToolkit = Toolkit.make(MagicRouteTool, MagicBacktestTool);
+export const MagicComposerToolkit = Toolkit.make(MagicComposeTool);

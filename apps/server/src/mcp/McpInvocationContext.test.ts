@@ -135,3 +135,38 @@ it.effect("hides t3_decide without a scope, for outside clients, or while unconf
     expect(yield* check({ ...base, decisionEngine: true })).toBe(true);
   }),
 );
+
+it.effect("shows Magic Composer to orchestration threads, including subagents", () =>
+  Effect.gen(function* () {
+    const check = (invocation: McpInvocationContext.McpInvocationScope) =>
+      Effect.sync(() => McpInvocationContext.hiddenWhileMagicComposerOff()).pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+      );
+    const base: McpInvocationContext.McpInvocationScope = {
+      environmentId: EnvironmentId.make("environment-magic"),
+      requestNamespace: "provider:magic",
+      thread: {
+        threadId: ThreadId.make("thread:magic"),
+        providerSessionId: "provider:magic",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+      },
+      client: undefined,
+      capabilities: new Set(["orchestration"]),
+      magicComposer: true,
+      issuedAt: 1,
+    };
+
+    expect(McpInvocationContext.hiddenWhileMagicComposerOff()).toBe(false);
+    expect(yield* check(base)).toBe(true);
+    expect(yield* check({ ...base, thread: undefined })).toBe(false);
+    expect(yield* check({ ...base, capabilities: new Set() })).toBe(false);
+    expect(yield* check({ ...base, magicComposer: false })).toBe(false);
+    expect(yield* check({ ...base, thread: { ...base.thread!, subagent: true } })).toBe(true);
+    expect(
+      yield* check({
+        ...base,
+        client: { sessionId: "linked", label: "Linked", access: "auto", linked: true },
+      }),
+    ).toBe(false);
+  }),
+);

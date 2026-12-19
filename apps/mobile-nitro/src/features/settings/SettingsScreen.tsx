@@ -117,6 +117,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
       return "projects";
     case "Labs":
       return "labs";
+    case "MagicComposer":
+      return "magic-composer";
     case "Skills":
     case "Skill":
       return "skills";
@@ -516,6 +518,17 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`agent feedback`,
           ],
           open: openPage("Labs"),
+        },
+        {
+          id: "magic-composer",
+          icon: "wand.and.stars",
+          title: m(msg("Magic Composer")),
+          terms: [
+            msg({ context: "settings search keyword" })`routing`,
+            msg({ context: "settings search keyword" })`decision engine`,
+            msg({ context: "settings search keyword" })`multi-task prompts`,
+          ],
+          open: openPage("MagicComposer"),
         },
         {
           id: "about",

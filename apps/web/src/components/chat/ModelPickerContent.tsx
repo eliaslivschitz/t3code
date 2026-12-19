@@ -9,6 +9,7 @@ import {
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
 import { resolveSelectableModel } from "@t3tools/shared/model";
+import { pickerModelSpecificLimitWindow } from "@t3tools/shared/usageLimits";
 import { useAtomValue } from "@effect/atom-react";
 import {
   formatProviderUpdateRequiredNotice,
@@ -31,7 +32,11 @@ import { ChevronRightIcon, WandIcon } from "lucide-react";
 import { ModelPickerInfoContext } from "./ModelInfoPopover";
 import { ModelListRow } from "./ModelListRow";
 import { ModelPickerSidebar } from "./ModelPickerSidebar";
-import { ModelPickerUsageLimits } from "./ModelPickerUsageLimits";
+import {
+  ModelPickerModelLimitBar,
+  ModelPickerUsageLimits,
+  useModelPickerUsagePools,
+} from "./ModelPickerUsageLimits";
 import { useMagicModelRecommendations, type MagicRankingSource } from "./magicModelRanking";
 import { useProviderWorkspaceSnapshotRefresh } from "./useProviderWorkspaceSnapshotRefresh";
 import { getProviderStatusMessage, hasProviderSetup } from "./ProviderStatusBanner";
@@ -392,6 +397,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   onAddProvider?: () => void;
   /** The composer's prompt, for Magic Composer's ranked models above Favorites. */
   magicRanking?: MagicRankingSource;
+  magicComposerStatus?: string;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -965,6 +971,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     keybindings,
     props.terminalOpen,
   );
+  const { now: usageNow, poolsByDriver } = useModelPickerUsagePools(props.environmentId);
   const badgedInstanceIds = new Set(
     instanceEntries
       .filter((entry) => shouldShowInstanceBadge(entry, instanceEntries))
@@ -977,6 +984,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     activeModelKey,
     selectedModelKeySet,
     magicItemKeys,
+    poolsByDriver,
+    usageNow,
   };
   const infoContext = { environmentId: props.environmentId, onRequestClose };
   const limitDrivers =
@@ -1136,6 +1145,11 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               showSidebar && "border-l border-border/70",
             )}
           >
+            {props.magicComposerStatus ? (
+              <div className="border-b border-border/70 px-3 py-2 text-xs text-muted-foreground">
+                {props.magicComposerStatus}
+              </div>
+            ) : null}
             <ComboboxSearchInput
               ref={searchInputRef}
               placeholder={gt`Search models...`}
@@ -1228,7 +1242,11 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               onMouseDown={(e) => e.stopPropagation()}
               onTouchStart={(e) => e.stopPropagation()}
             />
-            <ModelPickerUsageLimits environmentId={props.environmentId} drivers={limitDrivers} />
+            <ModelPickerUsageLimits
+              drivers={limitDrivers}
+              poolsByDriver={poolsByDriver}
+              now={usageNow}
+            />
 
             <ModelPickerList
               listRef={modelListRef}
@@ -1305,6 +1323,16 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                   getModelDisabledReason?.(model.instanceId, model.slug) ?? null;
                 const plainKey = modelPickerModelKey(model.instanceId, model.slug);
                 const isMagicRow = index < magicItemKeys.length;
+                const usagePool = poolsByDriver.get(model.driverKind);
+                const specificLimitWindow = usagePool
+                  ? pickerModelSpecificLimitWindow({
+                      driver: model.driverKind,
+                      limits: usagePool.limits,
+                      modelSlug: model.slug,
+                      modelName: model.name,
+                      now: usageNow,
+                    })
+                  : null;
                 return (
                   <ModelPickerInfoContext key={modelKey} value={infoContext}>
                     {magicItemKeys.length > 0 && index === 0 ? (
@@ -1343,6 +1371,17 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                       unavailable={model.isUnavailable === true}
                       jumpLabel={modelJumpLabelByKey.get(modelKey) ?? null}
                       disabledReason={disabledReason}
+                      {...(usagePool && specificLimitWindow
+                        ? {
+                            limitBar: (
+                              <ModelPickerModelLimitBar
+                                pool={usagePool}
+                                window={specificLimitWindow}
+                                now={usageNow}
+                              />
+                            ),
+                          }
+                        : {})}
                       onToggleFavorite={toggleFavorite}
                     />
                   </ModelPickerInfoContext>

@@ -24,6 +24,8 @@ import * as ServerSettings from "../serverSettings.ts";
 import type { BeadsMode } from "./binary.ts";
 import {
   BeadsService,
+  type BeadsHttpRequest,
+  type BeadsMagicComposerTaskInput,
   beadsChildEnv,
   IDLE_STOP_MS,
   IDLE_SWEEP_INTERVAL,
@@ -124,7 +126,7 @@ function fakeBeads(
   /** Each failing serve by its port: it refuses connections, then exits. */
   const failingPorts = new Map<number, FakeChild>();
   const changed: Array<() => boolean> = [];
-  const issues = new Map<string, Array<{ id: string; title: string }>>();
+  const issues = new Map<string, Array<Record<string, unknown>>>();
   const requests: Array<{
     readonly method: string;
     readonly path: string;
@@ -234,15 +236,37 @@ function fakeBeads(
         return json({ has_more: rows.length > limit, items: rows.slice(0, limit) });
       }
       if (path === "/issues" && url.searchParams.has("metadata_field")) {
-        return json({ has_more: false, items: options.threadIssues ?? [] });
+        const fields = url.searchParams.getAll("metadata_field").map((field) => {
+          const separator = field.indexOf("=");
+          return [field.slice(0, separator), field.slice(separator + 1)] as const;
+        });
+        const rows = [...(options.threadIssues ?? []), ...mine].filter((issue) => {
+          const metadata =
+            typeof issue === "object" && issue !== null
+              ? ((issue as Record<string, unknown>).metadata as Record<string, unknown> | undefined)
+              : undefined;
+          return fields.every(([key, value]) => metadata?.[key] === value);
+        });
+        const limit = Number(url.searchParams.get("limit"));
+        return json({ has_more: rows.length > limit, items: rows.slice(0, limit) });
       }
       if (path === "/ready:count") return json({ total: mine.length });
       if (path === "/ready" || (path === "/issues" && method === "GET")) {
         return json({ has_more: false, items: mine.map((issue) => ({ ...issue, priority: 1 })) });
       }
       if (path === "/issues" && method === "POST") {
-        const body = JSON.parse(String(init?.body)) as { title: string };
-        const issue = { id: `${root.split(/[\\/]/).at(-1)}-${mine.length + 1}`, title: body.title };
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown> & { title: string };
+        const issue = {
+          ...body,
+          id: `${root.split(/[\\/]/).at(-1)}-${mine.length + 1}`,
+          issue_type: body.issue_type ?? "task",
+          priority: body.priority ?? 2,
+          status: "open",
+          description: body.description ?? "",
+          labels: body.labels ?? [],
+          dependencies: body.dependencies ?? [],
+          metadata: body.metadata ?? {},
+        };
         mine.push(issue);
         return json(issue);
       }
@@ -342,13 +366,23 @@ const rows = new Map([
 
 const layerFor = (
   deps: BeadsRuntimeDeps,
-  beads: { readonly enabled: boolean; readonly binaryPath?: string },
+  beads: {
+    readonly enabled: boolean;
+    readonly binaryPath?: string;
+    readonly magicComposerEnabled?: boolean;
+  },
 ) =>
   Layer.effect(BeadsService, makeBeadsService(deps)).pipe(
     Layer.provideMerge(
       Layer.mergeAll(
         Layer.succeed(HostProcess.Platform, "win32"),
-        ServerSettings.layerTest({ beads: { binaryPath: "", ...beads } }),
+        ServerSettings.layerTest({
+          beads: { binaryPath: beads.binaryPath ?? "", enabled: beads.enabled },
+          magicComposer: {
+            enabled: beads.magicComposerEnabled ?? false,
+            newThreadEnabled: beads.magicComposerEnabled ?? false,
+          },
+        }),
         ServerConfig.layerTest(process.cwd(), { prefix: "t3-beads-test-" }),
         Layer.mock(ProjectStore.ProjectStoreV2)({
           get: (projectId) => Effect.succeed(Option.fromNullishOr(rows.get(projectId))),
@@ -721,6 +755,31 @@ const issueRow = (fields: {
 
 const threadId = ThreadId.make("thread:beads-owner");
 const sourceMessageId = MessageId.make("message:beads-source");
+const magicComposerInput = {
+  projectId: alpha,
+  threadId,
+  messageId: sourceMessageId,
+  title: "Fix the recording issue",
+};
+const createMagicComposerTask = (
+  beads: BeadsService["Service"],
+  input: BeadsMagicComposerTaskInput = magicComposerInput,
+) =>
+  beads.createMagicComposerTask === undefined
+    ? Effect.die("The test Beads service does not support Magic Composer task creation.")
+    : beads.createMagicComposerTask(input);
+const bareMessageCreate = (title: string): BeadsHttpRequest => ({
+  method: "POST",
+  path: "/issues",
+  dedupeMessageCreate: true,
+  body: {
+    actor: `t3:${threadId}`,
+    title,
+    issue_type: "task",
+    priority: 2,
+    metadata: { t3_thread: threadId, t3_message: sourceMessageId },
+  },
+});
 
 it.effect("reads a thread's beads in one request, with no counts or project ready list", () => {
   const fake = fakeBeads({
@@ -767,6 +826,164 @@ it.effect("reads a thread's beads in one request, with no counts or project read
     expect(reads[0]?.url.searchParams.get("limit")).toBe("30");
     expect(reads[0]?.url.searchParams.has("brief")).toBe(false);
   }).pipe(Effect.provide(layerFor(fake.deps, { enabled: true })));
+});
+
+it.effect("creates one bounded, metadata-linked task for an approved Composer message", () => {
+  const fake = fakeBeads({ modes: { [ALPHA_ROOT]: "server" } });
+  return Effect.gen(function* () {
+    const beads = yield* BeadsService;
+    const result = yield* createMagicComposerTask(beads, {
+      ...magicComposerInput,
+      title: `${"Fix the recording issue. ".repeat(10)}raw prompt must not be stored`,
+    });
+    expect(result.status).toBe("created");
+    const created = fake.requests().find(({ method }) => method === "POST")?.body as {
+      readonly title: string;
+      readonly metadata: Record<string, unknown>;
+    };
+    expect(created.title).toHaveLength(120);
+    expect(created.metadata).toEqual({
+      t3_thread: threadId,
+      t3_message: sourceMessageId,
+      t3_magic_composer: "created",
+    });
+    expect(created).not.toHaveProperty("description");
+    expect(fake.requests().filter(({ method }) => method === "POST")).toHaveLength(1);
+  }).pipe(Effect.provide(layerFor(fake.deps, { enabled: true })));
+});
+
+it.effect("reuses a task created by the agent first for the same thread and message", () => {
+  const fake = fakeBeads({ modes: { [ALPHA_ROOT]: "server" } });
+  return Effect.gen(function* () {
+    const beads = yield* BeadsService;
+    const agentIssue = yield* beads.request(alpha, bareMessageCreate("Agent wording"));
+    const composer = yield* createMagicComposerTask(beads);
+    expect(composer).toEqual({ status: "created", issueId: (agentIssue as { id: string }).id });
+    expect(fake.requests().filter(({ method }) => method === "POST")).toHaveLength(1);
+  }).pipe(Effect.provide(layerFor(fake.deps, { enabled: true, magicComposerEnabled: true })));
+});
+
+it.effect("serializes concurrent Composer and bare agent creates for one source message", () => {
+  const fake = fakeBeads({ modes: { [ALPHA_ROOT]: "server" } });
+  return Effect.gen(function* () {
+    const beads = yield* BeadsService;
+    const [composer, agent] = yield* Effect.all(
+      [createMagicComposerTask(beads), beads.request(alpha, bareMessageCreate("Agent wording"))],
+      { concurrency: "unbounded" },
+    );
+    expect(composer.status).toBe("created");
+    expect(agent).toMatchObject({ id: composer.status === "created" ? composer.issueId : "" });
+    expect(fake.requests().filter(({ method }) => method === "POST")).toHaveLength(1);
+  }).pipe(Effect.provide(layerFor(fake.deps, { enabled: true, magicComposerEnabled: true })));
+});
+
+it.effect("fails closed on incomplete message lookup and malformed created IDs", () => {
+  let phase: "missing-items" | "malformed-create" = "missing-items";
+  const fake = fakeBeads({
+    modes: { [ALPHA_ROOT]: "server" },
+    answer: (path, url) => {
+      if (path !== "/issues") return undefined;
+      if (url.searchParams.has("metadata_field")) {
+        return phase === "missing-items"
+          ? json({ has_more: false })
+          : json({ has_more: false, items: [] });
+      }
+      if (phase === "malformed-create") return json({ id: "x".repeat(129) });
+      return undefined;
+    },
+  });
+  return Effect.gen(function* () {
+    const beads = yield* BeadsService;
+    expect(yield* createMagicComposerTask(beads)).toEqual({ status: "uncertain" });
+    phase = "malformed-create";
+    expect(yield* createMagicComposerTask(beads)).toEqual({ status: "uncertain" });
+    expect(fake.requests().filter(({ method }) => method === "POST")).toHaveLength(1);
+  }).pipe(Effect.provide(layerFor(fake.deps, { enabled: true, magicComposerEnabled: true })));
+});
+
+it.effect("does not create a second task when a bare MCP lookup is paginated", () => {
+  const fake = fakeBeads({
+    modes: { [ALPHA_ROOT]: "server" },
+    answer: (path, url) =>
+      path === "/issues" && url.searchParams.has("metadata_field")
+        ? json({
+            has_more: true,
+            items: [
+              issueRow({
+                id: "automatic-task",
+                title: "Existing automatic task",
+                status: "open",
+                metadata: {
+                  t3_thread: threadId,
+                  t3_message: sourceMessageId,
+                  t3_magic_composer: "created",
+                },
+              }),
+            ],
+          })
+        : undefined,
+  });
+  return Effect.gen(function* () {
+    const beads = yield* BeadsService;
+    const result = yield* Effect.result(beads.request(alpha, bareMessageCreate("Agent wording")));
+    expect(result._tag).toBe("Failure");
+    if (result._tag === "Failure") expect(result.failure._tag).toBe("BeadsError");
+    expect(fake.requests().filter(({ method }) => method === "POST")).toHaveLength(0);
+  }).pipe(Effect.provide(layerFor(fake.deps, { enabled: true, magicComposerEnabled: true })));
+});
+
+it.effect(
+  "reuses the auto-created root for a bare agent create, while explicit tasks remain distinct",
+  () => {
+    const fake = fakeBeads({ modes: { [ALPHA_ROOT]: "server" } });
+    return Effect.gen(function* () {
+      const beads = yield* BeadsService;
+      const composer = yield* createMagicComposerTask(beads);
+      const bare = yield* beads.request(alpha, bareMessageCreate("Different agent wording"));
+      expect(bare).toMatchObject({ id: composer.status === "created" ? composer.issueId : "" });
+      const explicit = yield* beads.request(alpha, {
+        method: "POST",
+        path: "/issues",
+        body: {
+          ...(bareMessageCreate("A separate requested task").body as Record<string, unknown>),
+          priority: 1,
+          labels: ["urgent"],
+        },
+      });
+      expect(explicit).toHaveProperty("id");
+      expect(fake.requests().filter(({ method }) => method === "POST")).toHaveLength(2);
+    }).pipe(Effect.provide(layerFor(fake.deps, { enabled: true, magicComposerEnabled: true })));
+  },
+);
+
+it.effect("keeps Composer task lookup off when Beads is disabled", () => {
+  const fake = fakeBeads({ modes: { [ALPHA_ROOT]: "server" } });
+  return Effect.gen(function* () {
+    const beads = yield* BeadsService;
+    expect(yield* createMagicComposerTask(beads)).toEqual({ status: "not-created" });
+    expect(fake.requests()).toEqual([]);
+    expect(fake.serves()).toEqual([]);
+  }).pipe(Effect.provide(layerFor(fake.deps, { enabled: false, magicComposerEnabled: true })));
+});
+
+it.effect("does not initialize an unconfigured project for a Composer task", () => {
+  const fake = fakeBeads({ modes: { [ALPHA_ROOT]: "none" } });
+  return Effect.gen(function* () {
+    const beads = yield* BeadsService;
+    expect(yield* createMagicComposerTask(beads)).toEqual({ status: "not-created" });
+    expect(fake.requests()).toEqual([]);
+    expect(fake.serves()).toEqual([]);
+  }).pipe(Effect.provide(layerFor(fake.deps, { enabled: true, magicComposerEnabled: true })));
+});
+
+it.effect("does no message lookup for a bare MCP create when Magic Composer is disabled", () => {
+  const fake = fakeBeads({ modes: { [ALPHA_ROOT]: "server" } });
+  return Effect.gen(function* () {
+    const beads = yield* BeadsService;
+    yield* beads.request(alpha, bareMessageCreate("Agent wording"));
+    expect(fake.requests().filter(({ method }) => method === "POST")).toHaveLength(1);
+    expect(fake.requests().some(({ url }) => url.searchParams.has("metadata_field"))).toBe(false);
+  }).pipe(Effect.provide(layerFor(fake.deps, { enabled: true, magicComposerEnabled: false })));
 });
 
 it.effect("keeps the project's counts and ready list without a thread, and thread empty", () => {

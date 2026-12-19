@@ -79,4 +79,24 @@ describe("WebSocket RPC contracts", () => {
     expect(Exit.isSuccess(decode({ ...request, path: null }))).toBe(true);
     expect(Exit.isFailure(decode({ ...request, path: "/repo/.git/hooks" }))).toBe(true);
   });
+
+  it("registers Magic Composer client RPCs with explicit backtest project scope", () => {
+    const methods = [
+      WS_METHODS.magicComposerDeliver,
+      WS_METHODS.magicComposerCandidate,
+      WS_METHODS.magicComposerPrepareNew,
+      WS_METHODS.magicComposerBacktest,
+      WS_METHODS.magicComposerHistory,
+    ];
+    for (const method of methods) {
+      expect(WsRpcGroup.requests.has(method)).toBe(true);
+    }
+    const backtest = WsRpcGroup.requests.get(WS_METHODS.magicComposerBacktest);
+    if (backtest === undefined) throw new Error("magicComposer.backtest is not registered");
+    const decode = Schema.decodeUnknownExit(backtest.payloadSchema);
+    expect(Exit.isSuccess(decode({ projectId: "project-a", limit: 1 }))).toBe(true);
+    expect(Exit.isSuccess(decode({ projectId: "project-a", limit: 25 }))).toBe(true);
+    expect(Exit.isFailure(decode({ limit: 10 }))).toBe(true);
+    expect(Exit.isFailure(decode({ projectId: "project-a", limit: 26 }))).toBe(true);
+  });
 });

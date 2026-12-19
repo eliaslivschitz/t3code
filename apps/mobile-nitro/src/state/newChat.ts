@@ -41,8 +41,10 @@ export type NewChatDraft = {
   readonly threadId: ThreadId;
   readonly environmentId: EnvironmentId | null;
   readonly projectId: ProjectId | null;
+  readonly projectExplicit: boolean;
   /** null follows the project's default (`defaultThreadEnvMode`). */
   readonly workspaceMode: "local" | "worktree" | null;
+  readonly workspaceModeExplicit: boolean;
   /** The new worktree's base branch; null takes the checkout's current branch. */
   readonly baseBranch: string | null;
   /** null follows the project's `newWorktreesStartFromOrigin`. */
@@ -57,7 +59,9 @@ const freshDraft = (previous?: NewChatDraft): NewChatDraft => ({
   threadId: ThreadId.make(randomUUID()),
   environmentId: previous?.environmentId ?? null,
   projectId: previous?.projectId ?? null,
+  projectExplicit: false,
   workspaceMode: null,
+  workspaceModeExplicit: false,
   baseBranch: null,
   startFromOrigin: null,
   repositories: null,
@@ -108,14 +112,19 @@ export function beginNewChatFromPullRequest(input: {
     ...freshDraft(),
     environmentId: input.environmentId,
     projectId: input.projectId,
+    projectExplicit: true,
     workspaceMode: "worktree",
+    workspaceModeExplicit: true,
     pullRequestReference: input.pullRequestReference,
   };
   appAtomRegistry.set(newChatDraftAtom, draft);
   return draft;
 }
 
-export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): void {
+export function updateNewChat(
+  patch: Partial<Omit<NewChatDraft, "threadId">>,
+  options?: { readonly projectExplicit?: boolean; readonly workspaceModeExplicit?: boolean },
+): void {
   const current = appAtomRegistry.get(newChatDraftAtom);
   if (current === null) return;
   const { pullRequestReference, ...rest } = current;
@@ -127,6 +136,16 @@ export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): v
     ...rest,
     ...(sameProject && pullRequestReference !== undefined ? { pullRequestReference } : {}),
     ...patch,
+    ...(patch.projectId !== undefined && options?.projectExplicit === undefined
+      ? { projectExplicit: true }
+      : {}),
+    ...(options?.projectExplicit !== undefined ? { projectExplicit: options.projectExplicit } : {}),
+    ...(patch.workspaceMode !== undefined && options?.workspaceModeExplicit === undefined
+      ? { workspaceModeExplicit: true }
+      : {}),
+    ...(options?.workspaceModeExplicit !== undefined
+      ? { workspaceModeExplicit: options.workspaceModeExplicit }
+      : {}),
   });
 }
 

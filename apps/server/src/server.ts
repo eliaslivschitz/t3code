@@ -284,6 +284,7 @@ import * as CursorAccountReader from "@t3tools/provider-cursor/server/CursorAcco
 import * as CursorUsageAccounts from "@t3tools/provider-cursor/server/CursorUsageAccounts";
 import * as PersonalWhatsApp from "./whatsapp/PersonalWhatsApp.ts";
 import * as OpenWaGateway from "./whatsapp/OpenWaGateway.ts";
+import * as MagicComposer from "./magicComposer/MagicComposer.ts";
 import * as UsageService from "./usage/UsageService.ts";
 import * as CodexUsageHistory from "./usage/CodexUsageHistory.ts";
 import * as RuntimeLayer from "./orchestration-v2/runtimeLayer.ts";
@@ -1175,7 +1176,7 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(
     Layer.mergeAll(
       HexService.layer,
-      BeadsService.layer,
+      MagicComposer.layer.pipe(Layer.provideMerge(BeadsService.layer)),
       BeadBranchStatus.layer.pipe(
         Layer.provide(Layer.merge(BeadBranches.layer, GitVcsDriver.layer)),
       ),

@@ -79,6 +79,10 @@
       "types": "./src/composerThreadItems.ts",
       "default": "./src/composerThreadItems.ts"
     },
+    "./state/magic-composer-session": {
+      "types": "./src/state/magicComposerSession.ts",
+      "default": "./src/state/magicComposerSession.ts"
+    },
     "./composer-model-mentions": {
       "types": "./src/composerModelMentions.ts",
       "default": "./src/composerModelMentions.ts"

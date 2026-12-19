@@ -3,6 +3,7 @@ import {
   McpServerOAuthError,
   PhoneBridgeError,
   GitCommandError,
+  MagicComposerOperationError,
   OrchestrationDispatchCommandError,
 } from "@t3tools/contracts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure provider mapping.
@@ -73,6 +74,7 @@ import {
   ClientWebDeployment,
   type DiscoveredLocalServerList,
   type EditorId,
+  type EnvironmentId,
   type ExecutionEnvironmentCapabilities,
   type FileManagerRevealKind,
   type OrchestrationV2Command,
@@ -1310,6 +1312,16 @@ const TERMINAL_WS_RPC_TAGS = [
 ] as const;
 export const TerminalWsRpcGroup = pickServerWsRpcGroup(TERMINAL_WS_RPC_TAGS);
 
+const MAGIC_COMPOSER_WS_RPC_TAGS = [
+  WS_METHODS.magicComposerAssess,
+  WS_METHODS.magicComposerDeliver,
+  WS_METHODS.magicComposerCandidate,
+  WS_METHODS.magicComposerPrepareNew,
+  WS_METHODS.magicComposerBacktest,
+  WS_METHODS.magicComposerHistory,
+] as const;
+export const MagicComposerWsRpcGroup = pickServerWsRpcGroup(MAGIC_COMPOSER_WS_RPC_TAGS);
+
 const EXTRACTED_WS_RPC_TAGS = new Set<string>([
   ...SERVER_CONFIG_WS_RPC_TAGS,
   ...SERVER_LIFECYCLE_TELEMETRY_WS_RPC_TAGS,
@@ -1318,6 +1330,7 @@ const EXTRACTED_WS_RPC_TAGS = new Set<string>([
   ...ORCHESTRATION_DISPATCH_WS_RPC_TAGS,
   ...VCS_STATUS_AND_WORKSPACE_WS_RPC_TAGS,
   ...TERMINAL_WS_RPC_TAGS,
+  ...MAGIC_COMPOSER_WS_RPC_TAGS,
 ]);
 type ExtractedWsRpcTag =
   | (typeof SERVER_CONFIG_WS_RPC_TAGS)[number]
@@ -1326,7 +1339,8 @@ type ExtractedWsRpcTag =
   | (typeof ORCHESTRATION_READ_WS_RPC_TAGS)[number]
   | (typeof ORCHESTRATION_DISPATCH_WS_RPC_TAGS)[number]
   | (typeof VCS_STATUS_AND_WORKSPACE_WS_RPC_TAGS)[number]
-  | (typeof TERMINAL_WS_RPC_TAGS)[number];
+  | (typeof TERMINAL_WS_RPC_TAGS)[number]
+  | (typeof MAGIC_COMPOSER_WS_RPC_TAGS)[number];
 type RemainingWsRpc = Exclude<ServerWsRpc, { readonly _tag: ExtractedWsRpcTag }>;
 
 // RpcGroup.toLayer derives each handler's requirements by scanning every RPC in
@@ -3335,6 +3349,68 @@ export const layerTerminalWsRpc = TerminalWsRpcGroup.toLayer(
   }),
 );
 
+export const layerMagicComposerWsRpc = (currentSession: EnvironmentAuth.AuthenticatedSession) =>
+  MagicComposerWsRpcGroup.toLayer(
+    Effect.gen(function* () {
+      const magicComposer = yield* MagicComposer.MagicComposer;
+      const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+      const magicComposerCaller = (
+        environmentId: EnvironmentId,
+        creationSource: "web" | "mobile",
+      ) => ({
+        _tag: "user" as const,
+        sessionId: `${currentSession.subject ?? "unknown"}:${currentSession.sessionId}`,
+        environmentId,
+        managesProviders: currentSession.scopes.includes(AuthProvidersManageScope),
+        creationSource,
+      });
+      const withMagicComposerCaller = <A, E, R>(
+        creationSource: "web" | "mobile",
+        effect: (caller: ReturnType<typeof magicComposerCaller>) => Effect.Effect<A, E, R>,
+      ) =>
+        serverEnvironment.getEnvironmentId.pipe(
+          Effect.flatMap((id) => effect(magicComposerCaller(id, creationSource))),
+        );
+      return MagicComposerWsRpcGroup.of({
+        [WS_METHODS.magicComposerAssess]: (input) => {
+          if (input.intent?.source === "agent") {
+            return Effect.fail(
+              new MagicComposerOperationError({
+                message: "Agent proposals must be prepared by their calling thread.",
+              }),
+            );
+          }
+          if (input.intent === undefined) return magicComposer.assess(input);
+          const intent = input.intent;
+          return serverEnvironment.getEnvironmentId.pipe(
+            Effect.flatMap((environmentId) =>
+              intent.environmentId !== environmentId
+                ? Effect.fail(
+                    new MagicComposerOperationError({
+                      message: "The selected environment is no longer available.",
+                    }),
+                  )
+                : magicComposer.assess(
+                    input,
+                    magicComposerCaller(environmentId, intent.creationSource ?? "web"),
+                  ),
+            ),
+          );
+        },
+        [WS_METHODS.magicComposerDeliver]: (input) =>
+          withMagicComposerCaller("web", (caller) => magicComposer.deliver(input, caller)),
+        [WS_METHODS.magicComposerCandidate]: (input) =>
+          withMagicComposerCaller("web", (caller) => magicComposer.candidate(input, caller)),
+        [WS_METHODS.magicComposerPrepareNew]: (input) =>
+          withMagicComposerCaller(input.creationSource, (caller) =>
+            magicComposer.prepareNew(input, caller),
+          ),
+        [WS_METHODS.magicComposerBacktest]: (input) => magicComposer.backtest(input),
+        [WS_METHODS.magicComposerHistory]: (input) => magicComposer.history(input),
+      });
+    }),
+  );
+
 const layerWsRpc = (
   currentSession: EnvironmentAuth.AuthenticatedSession,
   clientAnalyticsProps: Readonly<Record<string, unknown>>,
@@ -3359,6 +3435,7 @@ const layerWsRpc = (
     }),
     layerVcsStatusAndWorkspaceWsRpc,
     layerTerminalWsRpc,
+    layerMagicComposerWsRpc(currentSession),
     Layer.effectContext(
       Effect.gen(function* () {
         const currentSessionId = currentSession.sessionId;
@@ -3376,10 +3453,6 @@ const layerWsRpc = (
         >();
         const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
         const projectStore = yield* ProjectStore.ProjectStoreV2;
-        const magicComposer = yield* Effect.flatMap(
-          MagicComposer.MagicComposer,
-          Effect.succeed,
-        ).pipe(Effect.provide(MagicComposer.layer));
         const projectService = yield* ProjectService.ProjectService;
         const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
         const threadWorkspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
@@ -4680,8 +4753,6 @@ const layerWsRpc = (
             withPullRequestViewer(input, pullRequests.labelCandidates(input)),
           [WS_METHODS.pullRequestsSetLabels]: (input) =>
             withPullRequestViewer(input, pullRequests.setLabels(input)),
-          [WS_METHODS.magicComposerAssess]: (input) => magicComposer.assess(input),
-          [WS_METHODS.magicComposerImportBb]: () => magicComposer.importFromBb(),
           [WS_METHODS.topGitGraph]: (input) =>
             TopGitGraphService.getTopGitGraph(input).pipe(
               Effect.provideService(FeatureFlags.FeatureFlags, featureFlags),
@@ -5470,6 +5541,7 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+    const magicComposer = yield* MagicComposer.MagicComposer;
     const beads = yield* BeadsService.BeadsService;
     const beadBranches = yield* BeadBranchStatus.BeadBranchStatus;
     const threadPageInteractions = yield* ThreadPageInteractions.ThreadPageInteractions;
@@ -5527,6 +5599,7 @@ export const layer = Layer.unwrap(
                 Layer.mergeAll(
                   Layer.succeed(BeadsService.BeadsService, beads),
                   Layer.succeed(BeadBranchStatus.BeadBranchStatus, beadBranches),
+                  Layer.succeed(MagicComposer.MagicComposer, magicComposer),
                   Layer.succeed(
                     ThreadPageInteractions.ThreadPageInteractions,
                     threadPageInteractions,

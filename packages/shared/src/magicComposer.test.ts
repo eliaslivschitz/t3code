@@ -1,16 +1,63 @@
 import { assert, describe, it } from "@effect/vitest";
+import { ProjectId, type MagicComposerRouteTask } from "@t3tools/contracts";
 
-import { shouldSkipMagicAssess } from "./magicComposer.ts";
+import { materializeMagicComposerTasks, shouldSkipMagicAssess } from "./magicComposer.ts";
+
+const routeTask = (
+  id: string,
+  text: string,
+  start: number,
+  end: number,
+  extra: Partial<MagicComposerRouteTask> = {},
+): MagicComposerRouteTask => ({
+  id,
+  title: id,
+  text,
+  start,
+  end,
+  destination: { _tag: "here" },
+  confidence: 1,
+  ...extra,
+});
+
+const explicitTask = (
+  id: string,
+  text: string,
+  sourceRanges: ReadonlyArray<{ readonly start: number; readonly end: number }>,
+  extra: Partial<MagicComposerRouteTask> = {},
+): MagicComposerRouteTask => ({
+  id,
+  title: id,
+  text,
+  sourceRanges,
+  destination: { _tag: "here" },
+  confidence: 1,
+  ...extra,
+});
 
 describe("shouldSkipMagicAssess", () => {
-  it("skips short, slash, bang, and control-only drafts in Hebrew and English", () => {
-    assert.isTrue(shouldSkipMagicAssess("המשך", "existing"));
-    assert.isTrue(shouldSkipMagicAssess("מאשר", "new"));
-    assert.isTrue(shouldSkipMagicAssess("continue", "existing"));
+  it("skips only blank drafts and native slash or bang commands", () => {
+    assert.isTrue(shouldSkipMagicAssess("", "existing"));
+    assert.isTrue(shouldSkipMagicAssess("  \n\t", "new"));
     assert.isTrue(shouldSkipMagicAssess("/compact", "existing"));
     assert.isTrue(shouldSkipMagicAssess("!git status", "new"));
-    assert.isTrue(shouldSkipMagicAssess("Fix typo", "existing"));
-    assert.isTrue(shouldSkipMagicAssess("Short prompt 25 chars!!", "existing"));
+    assert.isTrue(
+      shouldSkipMagicAssess(
+        "/run this long slash command with enough arguments to exceed the draft threshold",
+        "existing",
+      ),
+    );
+    assert.isTrue(
+      shouldSkipMagicAssess(
+        "!run this long bang command with enough arguments to exceed the draft threshold",
+        "new",
+      ),
+    );
+    assert.isFalse(shouldSkipMagicAssess("המשך", "existing"));
+    assert.isFalse(shouldSkipMagicAssess("מאשר", "new"));
+    assert.isFalse(shouldSkipMagicAssess("continue", "existing"));
+    assert.isFalse(shouldSkipMagicAssess("Fix typo", "existing"));
+    assert.isFalse(shouldSkipMagicAssess("Short prompt 25 chars!!", "existing"));
     assert.isFalse(shouldSkipMagicAssess("Short prompt 25 chars!!", "new"));
     assert.isFalse(
       shouldSkipMagicAssess(
@@ -19,5 +66,288 @@ describe("shouldSkipMagicAssess", () => {
       ),
     );
     assert.isFalse(shouldSkipMagicAssess("Refactor the Postgres connection pool", "new"));
+  });
+});
+
+describe("materializeMagicComposerTasks", () => {
+  it("keeps ordered task spans and includes only declared earlier shared text", () => {
+    const prefix = "🧭 בקשה משותפת.\r\n";
+    const text = `${prefix}בדוק A. בדוק B.`;
+    const split = text.indexOf("בדוק B.");
+    const tasks = [
+      routeTask("a", text.slice(0, split), 0, split, {
+        destination: { _tag: "here" },
+        relation: "sequence",
+      }),
+      routeTask("b", text.slice(split), split, text.length, {
+        destination: { _tag: "new", projectId: ProjectId.make("project-b") },
+        sharedRanges: [{ start: 0, end: prefix.length }],
+        relation: "sequence",
+      }),
+    ];
+
+    const result = materializeMagicComposerTasks(text, tasks);
+    assert.deepStrictEqual(
+      result?.map(({ task }) => task.id),
+      ["a", "b"],
+    );
+    assert.deepStrictEqual(
+      result?.map(({ text: materialized }) => materialized),
+      [text.slice(0, split), `${prefix}${text.slice(split)}`],
+    );
+  });
+
+  it("rejects noncanonical task spans, duplicate IDs, and shared ranges that overlap or point forward", () => {
+    const text = "alpha beta gamma";
+    const firstEnd = text.indexOf("beta");
+    const secondEnd = text.indexOf("gamma");
+    const first = routeTask("a", text.slice(0, firstEnd), 0, firstEnd);
+    const second = routeTask("b", text.slice(firstEnd, secondEnd), firstEnd, secondEnd);
+    const last = routeTask("c", text.slice(secondEnd), secondEnd, text.length);
+    const valid = [first, second, last];
+
+    for (const invalid of [
+      [second, first, last],
+      [first, routeTask("b", text.slice(firstEnd + 1, secondEnd), firstEnd + 1, secondEnd), last],
+      [first, routeTask("b", text.slice(firstEnd, secondEnd), firstEnd, secondEnd + 1), last],
+      [first, second, routeTask("b", text.slice(secondEnd), secondEnd, text.length)],
+      [first, routeTask("b", text.slice(firstEnd, secondEnd), firstEnd, firstEnd), last],
+      [
+        first,
+        routeTask("b", text.slice(firstEnd, secondEnd), firstEnd, secondEnd, {
+          sharedRanges: [
+            { start: 0, end: 2 },
+            { start: 1, end: 3 },
+          ],
+        }),
+        last,
+      ],
+      [
+        first,
+        routeTask("b", text.slice(firstEnd, secondEnd), firstEnd, secondEnd, {
+          sharedRanges: [
+            { start: 3, end: 4 },
+            { start: 0, end: 2 },
+          ],
+        }),
+        last,
+      ],
+      [
+        first,
+        routeTask("b", text.slice(firstEnd, secondEnd), firstEnd, secondEnd, {
+          sharedRanges: [{ start: secondEnd, end: text.length }],
+        }),
+        last,
+      ],
+      [
+        routeTask("a", text.slice(0, firstEnd), 0, firstEnd, {
+          sharedRanges: [{ start: 0, end: 1 }],
+        }),
+        second,
+        last,
+      ],
+      [
+        first,
+        routeTask("b", text.slice(firstEnd, secondEnd), firstEnd, secondEnd, {
+          sharedRanges: [{ start: 1, end: 3 }],
+        }),
+        last,
+      ],
+      [
+        first,
+        routeTask("b", text.slice(firstEnd, secondEnd), firstEnd, secondEnd, {
+          sharedRanges: [
+            { start: 0, end: 2 },
+            { start: 3, end: 4 },
+          ],
+        }),
+        last,
+      ],
+    ]) {
+      assert.isUndefined(materializeMagicComposerTasks(text, invalid));
+    }
+    assert.isDefined(materializeMagicComposerTasks(text, valid));
+    const prefixed = materializeMagicComposerTasks(text, [
+      first,
+      routeTask("b", text.slice(firstEnd, secondEnd), firstEnd, secondEnd, {
+        sharedRanges: [
+          { start: 0, end: 3 },
+          { start: 3, end: firstEnd },
+        ],
+      }),
+      last,
+    ]);
+    assert.strictEqual(
+      prefixed?.[1]?.text,
+      `${text.slice(0, firstEnd)}${text.slice(firstEnd, secondEnd)}`,
+    );
+  });
+
+  it("rejects offsets inside UTF-16 characters or CRLF pairs", () => {
+    const emoji = "A😀B";
+    assert.isUndefined(
+      materializeMagicComposerTasks(emoji, [
+        routeTask("a", emoji.slice(0, 2), 0, 2),
+        routeTask("b", emoji.slice(2), 2, emoji.length),
+      ]),
+    );
+    const crlf = "a\r\nb";
+    assert.isUndefined(
+      materializeMagicComposerTasks(crlf, [
+        routeTask("a", crlf.slice(0, 2), 0, 2),
+        routeTask("b", crlf.slice(2), 2, crlf.length),
+      ]),
+    );
+    assert.isUndefined(
+      materializeMagicComposerTasks(crlf, [
+        explicitTask("a", "a", [{ start: 0, end: 1 }]),
+        explicitTask("b", "\nb", [{ start: 2, end: crlf.length }]),
+      ]),
+    );
+    assert.isUndefined(
+      materializeMagicComposerTasks("abcd", [
+        routeTask("a", "ab", 0, 2, { sourceRanges: [{ start: 0, end: 2 }] }),
+        routeTask("b", "cd", 2, 4),
+      ]),
+    );
+  });
+
+  it("keeps a long ordered span list and rejects broken dependencies", () => {
+    const text = "abcde";
+    const tasks = [...text].map((char, index) =>
+      routeTask(
+        String(index),
+        char,
+        index,
+        index + 1,
+        index === 0 ? {} : { dependsOn: [String(index - 1)] },
+      ),
+    );
+    const result = materializeMagicComposerTasks(text, tasks);
+    assert.deepStrictEqual(
+      result?.map(({ text: materialized }) => materialized),
+      ["a", "b", "c", "d", "e"],
+    );
+
+    assert.isUndefined(
+      materializeMagicComposerTasks(text, [
+        routeTask("a", "ab", 0, 2, { dependsOn: ["missing"] }),
+        routeTask("b", "cde", 2, text.length),
+      ]),
+    );
+    assert.isUndefined(
+      materializeMagicComposerTasks(text, [
+        routeTask("a", "ab", 0, 2, { dependsOn: ["a"] }),
+        routeTask("b", "cde", 2, text.length),
+      ]),
+    );
+    assert.isUndefined(
+      materializeMagicComposerTasks(text, [
+        routeTask("a", "ab", 0, 2, { dependsOn: ["b"] }),
+        routeTask("b", "cde", 2, text.length, { dependsOn: ["a"] }),
+      ]),
+    );
+    assert.isUndefined(
+      materializeMagicComposerTasks(text, [
+        routeTask("a", "ab", 0, 2, { dependsOn: ["b"] }),
+        routeTask("b", "cde", 2, text.length),
+      ]),
+    );
+    assert.isUndefined(
+      materializeMagicComposerTasks(text, [
+        routeTask("a", "ab", 0, 2),
+        routeTask("b", "cde", 2, text.length, { dependsOn: ["a", "a"] }),
+      ]),
+    );
+
+    const many = "x".repeat(101);
+    const manyTasks = [...many].map((char, index) =>
+      routeTask(
+        String(index),
+        char,
+        index,
+        index + 1,
+        index === 0 ? {} : { dependsOn: [String(index - 1)] },
+      ),
+    );
+    const manyResult = materializeMagicComposerTasks(many, manyTasks);
+    assert.strictEqual(manyResult?.length, 101);
+    assert.strictEqual(manyResult?.map(({ text: materialized }) => materialized).join(""), many);
+  });
+
+  it("materializes interleaved slices without dropping, duplicating, or inventing text", () => {
+    const text = "AaBbCc";
+    const tasks = [
+      explicitTask("a", "AaCc", [
+        { start: 0, end: 2 },
+        { start: 4, end: 6 },
+      ]),
+      routeTask("b", "Bb", 2, 4, { dependsOn: ["a"] }),
+    ];
+    const result = materializeMagicComposerTasks(text, tasks);
+    assert.deepStrictEqual(
+      result?.map(({ text: materialized }) => materialized),
+      ["AaCc", "Bb"],
+    );
+
+    assert.isUndefined(
+      materializeMagicComposerTasks(text, [
+        explicitTask("a", "Aa", [{ start: 0, end: 2 }]),
+        explicitTask("b", "Cc", [{ start: 4, end: 6 }]),
+      ]),
+    );
+    assert.isUndefined(
+      materializeMagicComposerTasks(text, [
+        explicitTask("a", "AaBb", [{ start: 0, end: 4 }]),
+        explicitTask("b", "BbCc", [{ start: 2, end: 6 }]),
+      ]),
+    );
+    assert.isUndefined(
+      materializeMagicComposerTasks(text, [
+        explicitTask("a", "AaAa", [
+          { start: 0, end: 2 },
+          { start: 0, end: 2 },
+        ]),
+        routeTask("b", "BbCc", 2, 6),
+      ]),
+    );
+    assert.isUndefined(
+      materializeMagicComposerTasks(text, [
+        explicitTask("a", "XXXX", [
+          { start: 0, end: 2 },
+          { start: 4, end: 6 },
+        ]),
+        routeTask("b", "Bb", 2, 4),
+      ]),
+    );
+    assert.isUndefined(
+      materializeMagicComposerTasks(text, [
+        explicitTask(
+          "a",
+          "AaCc",
+          [
+            { start: 0, end: 2 },
+            { start: 4, end: 6 },
+          ],
+          { sharedRanges: [{ start: 2, end: 4 }] },
+        ),
+        routeTask("b", "Bb", 2, 4),
+      ]),
+    );
+    assert.isUndefined(
+      materializeMagicComposerTasks("abcdef", [
+        routeTask("c", "ef", 4, 6),
+        routeTask("a", "ab", 0, 2),
+        explicitTask("b", "cd", [{ start: 2, end: 4 }]),
+      ]),
+    );
+    assert.deepStrictEqual(
+      materializeMagicComposerTasks("abcdef", [
+        routeTask("a", "ab", 0, 2),
+        explicitTask("b", "cd", [{ start: 2, end: 4 }]),
+        routeTask("c", "ef", 4, 6, { dependsOn: ["a"] }),
+      ])?.map(({ text: materialized }) => materialized),
+      ["ab", "cd", "ef"],
+    );
   });
 });

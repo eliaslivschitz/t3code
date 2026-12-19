@@ -100,7 +100,6 @@ import * as VideoHandlers from "./toolkits/video/handlers.ts";
 import { BeadsToolkit } from "./toolkits/beads/tools.ts";
 import * as BeadsHandlers from "./toolkits/beads/handlers.ts";
 import * as DecisionHandlers from "./toolkits/decision/handlers.ts";
-import * as MagicComposer from "../magicComposer/MagicComposer.ts";
 import * as MagicComposerHandlers from "./toolkits/magicComposer/handlers.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
@@ -364,6 +363,13 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
           ? settings.decisionEngine.jevKey
           : settings.decisionEngine.geminiKey;
       const decisionEngine = typeof activeKey !== "string" || activeKey.length > 0;
+      const composer = settings.magicComposer;
+      const pipeline = composer.pipeline;
+      const agentOnlyPipeline =
+        pipeline !== undefined &&
+        pipeline.length > 0 &&
+        pipeline.every((stage) => stage === "agent");
+      const agentModel = composer.agentModelSelection;
       return {
         agentFeedback: settings.agentFeedback.mode,
         workflows: settings.workflowsEnabled,
@@ -372,8 +378,9 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
         decisionEngine,
         beads: settings.beads.enabled,
         magicComposer:
-          decisionEngine &&
-          (settings.magicComposer.enabled || settings.magicComposer.newThreadEnabled),
+          composer.enabled &&
+          (decisionEngine ||
+            (agentOnlyPipeline && agentModel !== undefined && agentModel !== null)),
       };
     }),
     Effect.orElseSucceed(() => ({
@@ -1673,7 +1680,7 @@ const layerDecisionToolkit = toolkitRegistration(DecisionToolkit, DecisionHandle
 const layerMagicComposerToolkit = toolkitRegistration(
   MagicComposerToolkit,
   MagicComposerHandlers.layer,
-).pipe(Layer.provide(MagicComposer.layer));
+);
 const layerBeadsToolkit = toolkitRegistration(BeadsToolkit, BeadsHandlers.layer);
 
 const layerThemeToolkit = servedToolkitRegistration(ThemeToolkit, ThemeHandlers.layer).pipe(

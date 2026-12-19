@@ -21,7 +21,11 @@ import {
   type TextSpan,
 } from "./mobileLiveDictation";
 import { normalizeVoiceInputDecibels, VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
-import { scheduleDraftCorrection } from "./scheduleDraftCorrection";
+import {
+  scheduleDraftCorrection,
+  type DraftCorrectionPreview,
+  type DraftCorrectionState,
+} from "./scheduleDraftCorrection";
 import { runSpeech } from "./voiceDestination";
 
 const VOICE_METERING_INTERVAL_MS = 80;
@@ -47,6 +51,10 @@ export type HexLiveMobileSnapshot = {
   readonly ownerKey: string | null;
   readonly label: string | null;
   readonly elapsedSeconds: number;
+  readonly correctionState?: DraftCorrectionState | null;
+  readonly correctionOwnerKey?: string;
+  readonly correctionResetGeneration?: number;
+  readonly correctionPreview?: DraftCorrectionPreview;
 };
 
 export type HexLiveMobileSessionDependencies = {
@@ -266,6 +274,10 @@ export class HexLiveMobileSession {
       ownerKey: target.ownerKey,
       label: target.label ?? null,
       elapsedSeconds: 0,
+      correctionState: null,
+      correctionOwnerKey: target.ownerKey,
+      correctionResetGeneration: run.initialResetGen,
+      correctionPreview: undefined,
     });
 
     try {
@@ -322,6 +334,10 @@ export class HexLiveMobileSession {
         ownerKey: target.ownerKey,
         label: target.label ?? null,
         elapsedSeconds: 0,
+        correctionState: null,
+        correctionOwnerKey: undefined,
+        correctionResetGeneration: undefined,
+        correctionPreview: undefined,
       });
       this.startRecordingActivity(run);
 
@@ -395,6 +411,10 @@ export class HexLiveMobileSession {
         ownerKey: target.ownerKey,
         label: target.label ?? null,
         elapsedSeconds: 0,
+        correctionState: null,
+        correctionOwnerKey: undefined,
+        correctionResetGeneration: undefined,
+        correctionPreview: undefined,
       });
     }
   }
@@ -478,28 +498,92 @@ export class HexLiveMobileSession {
         }
       }
 
-      const submit = run.pendingSubmit;
-      const shouldSubmit =
-        run.sendState === "draining" &&
-        submit !== null &&
-        writeConfirmed &&
-        run.target.readResetGeneration() === run.initialResetGen;
+      let submit = run.pendingSubmit;
+      let correctionState: DraftCorrectionState = "skipped";
 
-      if (shouldSubmit) run.sendState = "submitted";
-      run.pendingSubmit = null;
-      this.run = null;
-      this.publish({ state: IDLE_STATE, ownerKey: null, label: null, elapsedSeconds: 0 });
-
-      if (!shouldSubmit && finishedDictation && writeConfirmed) {
-        scheduleDraftCorrection({
+      if (finishedDictation && writeConfirmed) {
+        correctionState = await scheduleDraftCorrection({
           prepared: run.route.prepared,
           canSend: run.route.canSend,
           ownerKey: run.target.ownerKey,
           text: finishedDictation.nextText,
           spans: finishedDictation.ownedSpans,
           readText: () => run.target.readText(),
+          isCurrent: () =>
+            this.run === run &&
+            !isCancelled() &&
+            run.target.readResetGeneration() === run.initialResetGen,
+          commitText: (text) => {
+            if (
+              this.run !== run ||
+              isCancelled() ||
+              run.target.readResetGeneration() !== run.initialResetGen ||
+              run.target.readText() !== finishedDictation.nextText
+            )
+              return false;
+            run.target.commitDraft(text, run.target.readSelection());
+            return (
+              this.run === run &&
+              !isCancelled() &&
+              run.target.readResetGeneration() === run.initialResetGen &&
+              run.target.readText() === text
+            );
+          },
+          onState: (state) => {
+            if (this.run === run) {
+              this.publish({
+                ...this.snapshot,
+                correctionState: state,
+                correctionOwnerKey: run.target.ownerKey,
+                correctionResetGeneration: run.initialResetGen,
+              });
+            }
+          },
+          onApplied: (correctionPreview) => {
+            if (
+              this.run === run &&
+              !isCancelled() &&
+              run.target.readResetGeneration() === run.initialResetGen
+            ) {
+              this.publish({
+                ...this.snapshot,
+                correctionPreview,
+                correctionOwnerKey: run.target.ownerKey,
+                correctionResetGeneration: run.initialResetGen,
+              });
+            }
+          },
         });
+        if (correctionState === "failed" || correctionState === "cancelled") {
+          run.pendingSubmit = null;
+          run.sendState = "idle";
+        }
       }
+
+      if (this.run !== run || isCancelled()) return false;
+      const shouldSubmit =
+        correctionState !== "failed" &&
+        correctionState !== "cancelled" &&
+        run.sendState === "draining" &&
+        run.pendingSubmit !== null &&
+        writeConfirmed &&
+        run.target.readResetGeneration() === run.initialResetGen;
+      if (shouldSubmit) {
+        submit = run.pendingSubmit;
+        run.sendState = "submitted";
+      } else submit = null;
+      run.pendingSubmit = null;
+      this.run = null;
+      this.publish({
+        state: IDLE_STATE,
+        ownerKey: null,
+        label: null,
+        elapsedSeconds: 0,
+        correctionState: this.snapshot.correctionState ?? null,
+        correctionOwnerKey: this.snapshot.correctionOwnerKey,
+        correctionResetGeneration: this.snapshot.correctionResetGeneration,
+        correctionPreview: this.snapshot.correctionPreview,
+      });
       if (shouldSubmit && submit) submit();
       return writeConfirmed;
     })();
@@ -527,8 +611,21 @@ export class HexLiveMobileSession {
   cancel(ownerKey?: string | null): void {
     const run = this.run;
     if (!run) {
-      if (this.snapshot.state.phase === "error") {
-        this.publish({ state: IDLE_STATE, ownerKey: null, label: null, elapsedSeconds: 0 });
+      if (
+        this.snapshot.state.phase === "error" ||
+        ownerKey == null ||
+        this.snapshot.correctionOwnerKey === ownerKey
+      ) {
+        this.publish({
+          state: IDLE_STATE,
+          ownerKey: null,
+          label: null,
+          elapsedSeconds: 0,
+          correctionState: null,
+          correctionOwnerKey: undefined,
+          correctionResetGeneration: undefined,
+          correctionPreview: undefined,
+        });
       }
       return;
     }
@@ -556,11 +653,30 @@ export class HexLiveMobileSession {
 
     void this.releaseRunResources(run, true);
     this.run = null;
-    this.publish({ state: IDLE_STATE, ownerKey: null, label: null, elapsedSeconds: 0 });
+    this.publish({
+      state: IDLE_STATE,
+      ownerKey: null,
+      label: null,
+      elapsedSeconds: 0,
+      correctionState: null,
+      correctionOwnerKey: undefined,
+      correctionResetGeneration: undefined,
+      correctionPreview: undefined,
+    });
   }
 
   dispose(): void {
     this.cancel();
+    this.publish({
+      state: IDLE_STATE,
+      ownerKey: null,
+      label: null,
+      elapsedSeconds: 0,
+      correctionState: null,
+      correctionOwnerKey: undefined,
+      correctionResetGeneration: undefined,
+      correctionPreview: undefined,
+    });
     this.listeners.clear();
   }
 }

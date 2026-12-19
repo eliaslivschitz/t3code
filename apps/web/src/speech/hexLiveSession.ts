@@ -53,14 +53,18 @@ export type HexLiveTarget = {
     readonly draft: string;
     readonly generation: number;
     readonly apply: (replacement: string) => boolean;
-  }) => void;
+  }) => Promise<VoiceCorrectionState> | VoiceCorrectionState | void;
+  readonly onCorrectionState?: (state: VoiceCorrectionState) => void;
 };
+
+export type VoiceCorrectionState = "correcting" | "applied" | "skipped" | "cancelled" | "failed";
 
 export type HexLiveSessionSnapshot = {
   readonly state: VoiceInputState;
   readonly ownerKey: string | null;
   readonly recordingStartedAt: number | null;
   readonly statusMessage: string | null;
+  readonly correctionState?: VoiceCorrectionState | null;
 };
 
 type JournalEntry = {
@@ -198,6 +202,11 @@ export class HexLiveSession {
     return this.snapshot.state;
   }
 
+  setCorrectionState(state: VoiceCorrectionState): void {
+    if (this.disposed) return;
+    this.publish({ ...this.snapshot, correctionState: state });
+  }
+
   private publish(next: HexLiveSessionSnapshot): void {
     this.snapshot = next;
     for (const listener of this.listeners) listener();
@@ -330,6 +339,7 @@ export class HexLiveSession {
       ownerKey: run.target.ownerKey,
       recordingStartedAt: null,
       statusMessage: null,
+      correctionState: null,
     });
   }
 
@@ -573,6 +583,7 @@ export class HexLiveSession {
       const unpublished = run.committedText.slice(run.publishedCommittedLen).trim();
       let confirmedDraftText: string | null = null;
       let writeConfirmed = false;
+      let correctionState: VoiceCorrectionState = "skipped";
 
       if (generationValid) {
         const bridge = run.target.isEditorLive() ? run.target.getEditorBridge() : null;
@@ -593,17 +604,36 @@ export class HexLiveSession {
               writeConfirmed = true;
               writeJournal(run.target.ownerKey, null);
               const span = finalized.ranges?.length === 1 ? finalized.ranges[0] : null;
-              if (span && finalized.correctionId != null && run.sendState !== "draining") {
+              if (span && finalized.correctionId != null) {
                 const correctionId = finalized.correctionId;
-                run.target.correctCommittedSpan?.({
-                  span: span.text,
-                  draft: finalized.text,
-                  generation: run.generation,
-                  apply: (replacement) => {
-                    const live = run.target.isEditorLive() ? run.target.getEditorBridge() : null;
-                    return live?.applyCorrection(correctionId, replacement) ?? false;
-                  },
-                });
+                const correct = run.target.correctCommittedSpan;
+                run.target.onCorrectionState?.("correcting");
+                try {
+                  correctionState = correct
+                    ? ((await correct({
+                        span: span.text,
+                        draft: finalized.text,
+                        generation: run.generation,
+                        apply: (replacement) => {
+                          if (
+                            this.run !== run ||
+                            isCancelled() ||
+                            getComposerDraftGeneration(run.target.ownerKey) !== run.generation ||
+                            run.target.readDraftText() !== finalized.text
+                          )
+                            return false;
+                          const live = run.target.isEditorLive()
+                            ? run.target.getEditorBridge()
+                            : null;
+                          return live?.applyCorrection(correctionId, replacement) ?? false;
+                        },
+                      })) ?? "skipped")
+                    : "skipped";
+                } catch {
+                  correctionState = "failed";
+                }
+                if (this.run !== run || isCancelled()) return;
+                run.target.onCorrectionState?.(correctionState);
               }
             } else {
               // Keep journal intact when IME composition prevented committing the tail.
@@ -652,6 +682,14 @@ export class HexLiveSession {
         writeJournal(run.target.ownerKey, null);
       }
 
+      // A send requested during dictation uses the committed draft after any correction.
+      if (run.sendState === "draining" && confirmedDraftText !== null && writeConfirmed) {
+        confirmedDraftText = run.target.readDraftText();
+      }
+      if (correctionState === "failed" || correctionState === "cancelled") {
+        run.pendingSubmit = null;
+        run.sendState = "idle";
+      }
       const submit = run.pendingSubmit;
       const shouldSubmit =
         run.sendState === "draining" &&
@@ -665,7 +703,7 @@ export class HexLiveSession {
       }
       run.pendingSubmit = null;
       this.run = null;
-      this.publish(IDLE_SNAPSHOT);
+      this.publish({ ...IDLE_SNAPSHOT, correctionState: this.snapshot.correctionState ?? null });
 
       if (shouldSubmit && submit && confirmedDraftText !== null) {
         submit(confirmedDraftText);

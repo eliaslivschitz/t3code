@@ -230,6 +230,10 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
   hideCompactToggle: boolean;
   keepFullHistory: boolean;
   onToggleKeepFullHistory: () => void;
+  magicComposerEnabled?: boolean | undefined;
+  magicComposerAvailable?: boolean | undefined;
+  onToggleMagicComposerOverride?: () => void;
+  onMagicComposerDetails?: () => void;
 }) {
   return (
     <>
@@ -263,6 +267,10 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
         hideCompactToggle={props.hideCompactToggle}
         keepFullHistory={props.keepFullHistory}
         onToggleKeepFullHistory={props.onToggleKeepFullHistory}
+        magicComposerEnabled={props.magicComposerEnabled ?? false}
+        magicComposerAvailable={props.magicComposerAvailable ?? false}
+        onToggleMagicComposerOverride={props.onToggleMagicComposerOverride ?? (() => {})}
+        onMagicComposerDetails={props.onMagicComposerDetails ?? (() => {})}
       >
         {props.children}
       </ComposerPrimaryActions>

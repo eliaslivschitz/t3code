@@ -583,6 +583,195 @@ export function displayLimitWindows(pool: LimitPool) {
     .sort((left, right) => cursorUsageWindowRank(left.id) - cursorUsageWindowRank(right.id));
 }
 
+export interface PickerProviderLimitWindows {
+  /** Single provider-wide summary window for the model picker header. */
+  readonly summary: LimitPoolWindow;
+  /** Model-scoped windows that may differ from the provider-wide summary. */
+  readonly scoped: readonly LimitPoolWindow[];
+}
+
+const SUMMARY_KIND_ORDER: Record<ServerProviderUsageWindow["kind"], number> = {
+  weekly: 0,
+  session: 1,
+  monthly: 2,
+  other: 3,
+};
+
+const scopeToken = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+
+function windowScopeMeta(window: LimitPoolWindow): {
+  readonly modelIds?: ReadonlySet<string>;
+  readonly providerIds?: ReadonlySet<string>;
+} | null {
+  let hasModelIds = false;
+  let hasProviderIds = false;
+  const modelIds = new Set<string>();
+  const providerIds = new Set<string>();
+  for (const member of window.members) {
+    if (member.window.modelIds !== undefined) {
+      hasModelIds = true;
+      for (const id of member.window.modelIds) modelIds.add(id);
+    }
+    if (member.window.providerIds !== undefined) {
+      hasProviderIds = true;
+      for (const id of member.window.providerIds) providerIds.add(id);
+    }
+  }
+  if (!hasModelIds && !hasProviderIds) return null;
+  return {
+    ...(hasModelIds ? { modelIds } : {}),
+    ...(hasProviderIds ? { providerIds } : {}),
+  };
+}
+
+function isScopedPickerWindow(driver: ServerProvider["driver"], window: LimitPoolWindow): boolean {
+  if (windowScopeMeta(window) !== null) return true;
+  switch (driver) {
+    case "claudeAgent":
+      return window.id.startsWith("seven_day_");
+    case "antigravity":
+      return antigravityWindowGroup(window).rank > 0;
+    case "cursor":
+      return window.id === "autoPercentUsed" || window.id === "apiPercentUsed";
+    case "opencode":
+      return window.id.startsWith("go_");
+    default:
+      return false;
+  }
+}
+
+function pickTightestPoolWindow(windows: readonly LimitPoolWindow[]): LimitPoolWindow {
+  return [...windows].sort(
+    (left, right) =>
+      left.remainingPercent - right.remainingPercent ||
+      (left.resets.length > 0 ? 0 : 1) - (right.resets.length > 0 ? 0 : 1) ||
+      SUMMARY_KIND_ORDER[left.kind] - SUMMARY_KIND_ORDER[right.kind] ||
+      left.id.localeCompare(right.id),
+  )[0]!;
+}
+
+function modelMatchesScopedWindow(
+  driver: ServerProvider["driver"],
+  window: LimitPoolWindow,
+  modelSlug: string,
+  modelName?: string,
+): boolean {
+  const meta = windowScopeMeta(window);
+  if (meta !== null) {
+    if (meta.modelIds !== undefined && !meta.modelIds.has(modelSlug)) return false;
+    if (meta.providerIds !== undefined && !meta.providerIds.has(modelSlug.split("/")[0] ?? "")) {
+      return false;
+    }
+    return true;
+  }
+  switch (driver) {
+    case "claudeAgent": {
+      if (!window.id.startsWith("seven_day_")) return false;
+      const token = window.id.slice("seven_day_".length);
+      return (
+        token.length > 0 &&
+        (scopeToken(modelSlug).includes(token) ||
+          (modelName !== undefined && scopeToken(modelName).includes(token)))
+      );
+    }
+    case "antigravity": {
+      const group = antigravityWindowGroup(window);
+      if (group.rank === 1) {
+        return (
+          /(?:^|[-_/])(claude|gpt)(?:$|[-_/0-9])/i.test(modelSlug) ||
+          (modelName !== undefined && /\b(claude|gpt)\b/i.test(modelName))
+        );
+      }
+      if (group.rank >= 2) {
+        const token = scopeToken(group.key);
+        return (
+          token.length > 0 &&
+          (scopeToken(modelSlug).includes(token) ||
+            (modelName !== undefined && scopeToken(modelName).includes(token)))
+        );
+      }
+      return false;
+    }
+    case "cursor": {
+      const isCursorModel = /^(auto|default|grok|composer)/i.test(modelSlug);
+      if (window.id === "autoPercentUsed") return isCursorModel;
+      if (window.id === "apiPercentUsed") return !isCursorModel;
+      return false;
+    }
+    case "opencode":
+      return window.id.startsWith("go_") && modelSlug.startsWith("opencode-go/");
+    default:
+      return false;
+  }
+}
+
+/**
+ * Splits a provider's pooled limits into one header summary and any model-specific windows
+ * whose quotas differ from the rest of the provider's models.
+ */
+export function pickerProviderLimitWindows(pool: LimitPool): PickerProviderLimitWindows | null {
+  if (pool.driver === "cursor") {
+    const total = pool.windows.find((window) => window.id === "totalPercentUsed");
+    const auto = pool.windows.find((window) => window.id === "autoPercentUsed");
+    const api = pool.windows.find((window) => window.id === "apiPercentUsed");
+    if (total && !hasDuplicateCursorTotal(pool) && (auto || api)) {
+      return {
+        summary: total,
+        scoped: [auto, api].filter((window): window is LimitPoolWindow => window !== undefined),
+      };
+    }
+    if (!total && auto && api) {
+      return { summary: api, scoped: [auto] };
+    }
+  }
+  const windows = displayLimitWindows(pool);
+  if (windows.length === 0) return null;
+  const general = windows.filter((window) => !isScopedPickerWindow(pool.driver, window));
+  const scoped = windows.filter((window) => isScopedPickerWindow(pool.driver, window));
+  if (general.length > 0) {
+    return { summary: pickTightestPoolWindow(general), scoped };
+  }
+  if (pool.driver === "opencode") {
+    const goWindows = scoped.filter((window) => window.id.startsWith("go_"));
+    if (goWindows.length > 0) {
+      return {
+        summary: pickTightestPoolWindow(goWindows),
+        scoped: scoped.filter((window) => !window.id.startsWith("go_")),
+      };
+    }
+  }
+  return { summary: pickTightestPoolWindow(scoped), scoped: [] };
+}
+
+/**
+ * Returns the tightest model-specific limit window for `modelSlug` when that model has a
+ * different limit than its provider's header summary.
+ */
+export function pickerModelSpecificLimitWindow(input: {
+  readonly driver: ServerProvider["driver"];
+  readonly limits: PickerProviderLimitWindows;
+  readonly modelSlug: string;
+  readonly modelName?: string | undefined;
+  readonly now: number;
+}): LimitPoolWindow | null {
+  const { driver, limits, modelSlug, modelName, now } = input;
+  if (limits.scoped.length === 0) return null;
+  const matching = limits.scoped.filter((window) =>
+    modelMatchesScopedWindow(driver, window, modelSlug, modelName),
+  );
+  if (matching.length === 0) return null;
+  const candidate = pickTightestPoolWindow(matching);
+  const nextResetAt = (window: LimitPoolWindow) =>
+    window.resets.find((reset) => reset.at > now)?.at ?? null;
+  if (
+    candidate.remainingPercent === limits.summary.remainingPercent &&
+    nextResetAt(candidate) === nextResetAt(limits.summary)
+  ) {
+    return null;
+  }
+  return candidate;
+}
+
 const WINDOW_KIND_ORDER: Record<ServerProviderUsageWindow["kind"], number> = {
   session: 0,
   weekly: 1,

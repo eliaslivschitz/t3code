@@ -64,7 +64,7 @@ export function scoreSample(input: {
   const routedProjectIds = routedProjectsOf(input.result, input.writtenInProjectId);
   return {
     threadId: input.shell.id,
-    title: input.shell.title,
+    title: "User-created thread",
     expectedProjectId: input.shell.projectId,
     routedProjectIds,
     match:

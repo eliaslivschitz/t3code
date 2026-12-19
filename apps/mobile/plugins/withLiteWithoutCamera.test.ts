@@ -16,7 +16,7 @@ describe("withLiteWithoutCamera", () => {
   it("excludes the camera module before Expo autolinks modules", () => {
     const next = excludeLiteModules(SETTINGS);
     expect(next).toContain(
-      'expoAutolinking.exclude = ["t3-camera"]\nexpoAutolinking.useExpoModules()',
+      'expoAutolinking.exclude = ["t3-camera","t3-image-gen"]\nexpoAutolinking.useExpoModules()',
     );
     expect(excludeLiteModules(next)).toBe(next);
   });

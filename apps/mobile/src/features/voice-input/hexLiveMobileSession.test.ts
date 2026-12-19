@@ -4,6 +4,13 @@ import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
 
 import { createHexPcmRecorder, type HexPcmRecorderHandle } from "../../native/hexPcmRecorder";
 import { HexLiveMobileSession, type HexLiveMobileTarget } from "./hexLiveMobileSession";
+import { chooseDraftCorrection } from "./draftCorrectionPreference";
+import { scheduleDraftCorrection } from "./scheduleDraftCorrection";
+import {
+  composerCorrectionUndo,
+  registerComposerRangeReplacer,
+  setComposerCorrectionUndo,
+} from "./composerRangeReplace";
 
 vi.mock("expo", () => ({
   requireNativeModule: () => ({}),
@@ -17,13 +24,20 @@ vi.mock("./voiceDestination", () => ({ runSpeech: requestStreamUrl }));
 vi.mock("@t3tools/client-runtime/voice-input", async () => {
   const { openHexLiveStream } =
     await import("../../../../../packages/client-runtime/src/voice-input/hexStream");
-  return { getEnvironmentSpeechStreamUrl: vi.fn(), openHexLiveStream };
+  return {
+    getEnvironmentSpeechStreamUrl: vi.fn(),
+    openHexLiveStream,
+    correctEnvironmentDraft: vi.fn(() => ({})),
+    replacementForRange: vi.fn(() => "fixed words"),
+    acceptDraftEdits: vi.fn(() => []),
+  };
 });
 
 class TestSocket extends EventTarget {
   readyState = 0;
   readonly frameSent = Promise.withResolvers<void>();
   readonly finishSent = Promise.withResolvers<void>();
+  readonly binary: Uint8Array[] = [];
 
   open() {
     this.readyState = 1;
@@ -32,6 +46,7 @@ class TestSocket extends EventTarget {
 
   send(data: string | Uint8Array) {
     if (data instanceof Uint8Array) {
+      this.binary.push(new Uint8Array(data));
       this.frameSent.resolve();
     } else if (JSON.parse(data).type === "finish") {
       this.finishSent.resolve();
@@ -113,7 +128,16 @@ function setup(recorderOverrides: Partial<HexPcmRecorderHandle> = {}) {
     },
   };
 
-  return { session, target, recorder, releaseRecording, socketCreated: socketCreated.promise };
+  return {
+    session,
+    target,
+    setDraft: (text: string) => {
+      draft = text;
+    },
+    recorder,
+    releaseRecording,
+    socketCreated: socketCreated.promise,
+  };
 }
 
 it("starts recording and can cancel before Hex acknowledges the stream", async () => {
@@ -244,6 +268,193 @@ it("settles a queued send only after cleaning up a disconnect during the Hex fin
     cancelRecorder.resolve();
     session.dispose();
     vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("rejects a delayed correction after the draft was manually edited", async () => {
+  const correction = Promise.withResolvers<string>();
+  requestStreamUrl.mockReturnValueOnce(correction.promise);
+  chooseDraftCorrection(true);
+  let draft = "spoken words";
+  const pending = scheduleDraftCorrection({
+    prepared: {
+      environmentId: EnvironmentId.make("test-environment"),
+      label: "Test environment",
+      httpBaseUrl: "http://example.test",
+      socketUrl: "ws://example.test",
+      httpAuthorization: null,
+      target: new PrimaryConnectionTarget({
+        environmentId: EnvironmentId.make("test-environment"),
+        label: "Test environment",
+        httpBaseUrl: "http://example.test",
+        wsBaseUrl: "ws://example.test",
+      }),
+    },
+    canSend: () => true,
+    ownerKey: "composer",
+    text: "spoken words",
+    spans: [{ start: 0, end: 12 }],
+    readText: () => draft,
+    commitText: (text) => {
+      draft = text;
+      return true;
+    },
+  });
+  draft = "spoken words edited";
+  correction.resolve("done");
+  const state = await pending;
+  chooseDraftCorrection(false);
+  expect(state).toBe("cancelled");
+  expect(draft).toBe("spoken words edited");
+});
+
+it("waits for a queued send to use the corrected draft exactly once", async () => {
+  const correction = Promise.withResolvers<string>();
+  requestStreamUrl
+    .mockImplementationOnce(async () => "ws://example.test/voice")
+    .mockImplementationOnce(() => correction.promise);
+  chooseDraftCorrection(true);
+  const { session, target, setDraft, socketCreated } = setup({
+    readFrame: vi
+      .fn<HexPcmRecorderHandle["readFrame"]>()
+      .mockResolvedValueOnce(new Uint8Array([0, 0]))
+      .mockResolvedValue(null),
+  });
+  let sentText: string | null = null;
+  const submit = vi.fn(() => {
+    sentText = target.readText();
+  });
+  const correcting = Promise.withResolvers<void>();
+  const unsubscribe = session.subscribe(() => {
+    if (session.getSnapshot().correctionState === "correcting") correcting.resolve();
+  });
+  let replacements = 0;
+  registerComposerRangeReplacer("composer", async ({ start, end, expected, replacement }) => {
+    const text = target.readText() ?? "";
+    if (text.slice(start, end) !== expected) return { accepted: false, reason: "range" };
+    replacements += 1;
+    const value = `${text.slice(0, start)}${replacement}${text.slice(end)}`;
+    if (replacements > 1) setDraft(value);
+    return {
+      accepted: true,
+      value,
+      eventCount: 1,
+    };
+  });
+  try {
+    const started = session.start(target);
+    const socket = await socketCreated;
+    socket.open();
+    socket.receive({
+      type: "ready",
+      mode: "hex-live",
+      protocolVersion: HEX_LIVE_PROTOCOL_VERSION,
+      format: "pcm16le",
+      sessionId: "session",
+    });
+    await started;
+    await socket.frameSent.promise;
+    const stopped = session.stop();
+    await socket.finishSent.promise;
+    socket.receive({
+      type: "hex-update",
+      sessionId: "session",
+      seq: 1,
+      add: "",
+      tentative: "spoken words",
+      hexMs: 0,
+      soonMs: 0,
+      open: true,
+      quietMs: 0,
+    });
+    socket.receive({ type: "finished", text: "spoken words", add: "spoken words", seq: 2 });
+    await correcting.promise;
+    expect(session.queueSubmission(target.ownerKey, submit)).toBe(true);
+    expect(submit).not.toHaveBeenCalled();
+    correction.resolve("corrected");
+    await expect(stopped).resolves.toBe(true);
+    expect(target.readText()).toBe("Draftfixed words");
+    expect(sentText).toBe(target.readText());
+    expect(submit).toHaveBeenCalledOnce();
+    expect(session.getSnapshot()).toMatchObject({
+      correctionState: "applied",
+      correctionOwnerKey: "composer",
+      correctionResetGeneration: 0,
+      correctionPreview: { before: " spoken words", after: "fixed words" },
+    });
+    session.cancel("other-composer");
+    expect(session.getSnapshot().correctionOwnerKey).toBe("composer");
+    session.cancel("composer");
+    expect(session.getSnapshot().correctionState).toBeNull();
+    expect(session.getSnapshot().correctionPreview).toBeUndefined();
+    composerCorrectionUndo()?.run();
+    expect(target.readText()).toBe("Draft spoken words");
+  } finally {
+    setComposerCorrectionUndo(null);
+    unsubscribe();
+    registerComposerRangeReplacer("composer", null);
+    chooseDraftCorrection(false);
+    session.dispose();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps a failed correction editable and does not send it", async () => {
+  const correction = Promise.withResolvers<string>();
+  requestStreamUrl
+    .mockImplementationOnce(async () => "ws://example.test/voice")
+    .mockImplementationOnce(() => correction.promise);
+  chooseDraftCorrection(true);
+  const { session, target, socketCreated } = setup({
+    readFrame: vi
+      .fn<HexPcmRecorderHandle["readFrame"]>()
+      .mockResolvedValueOnce(new Uint8Array([0, 0]))
+      .mockResolvedValue(null),
+  });
+  const submit = vi.fn();
+  const correcting = Promise.withResolvers<void>();
+  const unsubscribe = session.subscribe(() => {
+    if (session.getSnapshot().correctionState === "correcting") correcting.resolve();
+  });
+  try {
+    const started = session.start(target);
+    const socket = await socketCreated;
+    socket.open();
+    socket.receive({
+      type: "ready",
+      mode: "hex-live",
+      protocolVersion: HEX_LIVE_PROTOCOL_VERSION,
+      format: "pcm16le",
+      sessionId: "session",
+    });
+    await started;
+    await socket.frameSent.promise;
+    const stopped = session.stop();
+    await socket.finishSent.promise;
+    socket.receive({
+      type: "hex-update",
+      sessionId: "session",
+      seq: 1,
+      add: "",
+      tentative: "spoken words",
+      hexMs: 0,
+      soonMs: 0,
+      open: true,
+      quietMs: 0,
+    });
+    socket.receive({ type: "finished", text: "spoken words", add: "spoken words", seq: 2 });
+    await correcting.promise;
+    expect(session.queueSubmission(target.ownerKey, submit)).toBe(true);
+    correction.reject(new Error("offline"));
+    await expect(stopped).resolves.toBe(true);
+    expect(target.readText()).toBe("Draft spoken words");
+    expect(submit).not.toHaveBeenCalled();
+    expect(session.getSnapshot().correctionState).toBe("failed");
+  } finally {
+    unsubscribe();
+    chooseDraftCorrection(false);
+    session.dispose();
     vi.unstubAllGlobals();
   }
 });

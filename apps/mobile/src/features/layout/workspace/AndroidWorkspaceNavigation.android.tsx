@@ -1,8 +1,7 @@
 import {
   NAVIGATION_TAB_LABELS,
-  selectedNavigationTab,
-  NAVIGATION_DOCK_CAPACITY,
-  visibleNavigationTabs,
+  WORKSPACE_DOCK_TABS,
+  selectedWorkspaceDockTab,
 } from "./navigation-tab-order";
 import { requireNativeView } from "expo";
 import { msg, useGT, useMessages } from "gt-react-native";
@@ -33,7 +32,6 @@ import { useAppearancePreferences } from "../../settings/appearance/AppearancePr
 import { useSoftKeyboardShowing } from "../../keyboard/useSoftKeyboardShowing";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
 import { useAndroidWorkspaceRoot } from "./AndroidWorkspaceTabsProvider";
-import { useNavigationTabOrder, useHiddenNavigationTabs } from "./navigation-tabs";
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
 import {
   FLOATING_TABS,
@@ -105,8 +103,6 @@ export function AndroidWorkspaceNavigation(props: {
   const workspace = useWorkspaceTabs()!;
   const gt = useGT();
   const m = useMessages();
-  const order = useNavigationTabOrder();
-  const hidden = useHiddenNavigationTabs();
   const root = useAndroidWorkspaceRoot();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
@@ -120,29 +116,23 @@ export function AndroidWorkspaceNavigation(props: {
   const rail = Boolean(props.rail);
   const floating = !rail && Boolean(props.floating);
   const navRef = useRef<ViewInstance>(null);
-  const appsMenu = useWorkspaceAppsMenuAnchor();
-  const dockCapacity = rail ? 5 : NAVIGATION_DOCK_CAPACITY;
-  const tabs = [...visibleNavigationTabs(order, hidden, dockCapacity), "settings" as const];
-  const { containerColor, indicatorColor, selectedColor, unselectedColor } =
-    androidWorkspaceNavigationColors(colors, rail, floating);
-  const resolvedSelectedTab = selectedNavigationTab(
-    order,
-    workspace.state.selectedTab,
-    root?.settingsOpen ?? false,
-    hidden,
-    dockCapacity,
-  );
-  if (
-    (!rail && keyboardVisible && appsMenu.anchor !== null) ||
-    (!tabs.includes("apps") && appsMenu.anchor !== null)
-  ) {
-    appsMenu.close();
-  }
-  const selectedTab =
-    appsMenu.anchor !== null && tabs.includes("apps") ? "apps" : resolvedSelectedTab;
+  const tabs = WORKSPACE_DOCK_TABS;
   // FloatingWorkspaceTabs starts the bar at the left inset, so a cutout narrows the room.
   const barWidth = floatingTabsBarWidth(props.paneWidth ?? window.width, insets.left);
   const metrics = floatingTabsMetrics(tabs.length, scale, fabSize, barWidth, props.fillWidth);
+  const appsMenu = useWorkspaceAppsMenuAnchor(
+    `${rail ? "rail" : floating ? "floating" : "bar"}:${barWidth}:${metrics.pill}:${metrics.height}`,
+  );
+  const { containerColor, indicatorColor, selectedColor, unselectedColor } =
+    androidWorkspaceNavigationColors(colors, rail, floating);
+  const resolvedSelectedTab = selectedWorkspaceDockTab(
+    workspace.state.selectedTab,
+    root?.settingsOpen ?? false,
+  );
+  if (!rail && keyboardVisible && appsMenu.anchor !== null) {
+    appsMenu.close();
+  }
+  const selectedTab = appsMenu.anchor !== null ? "apps" : resolvedSelectedTab;
   if (!rail && keyboardVisible) return null;
 
   const selectTab = (tab: AndroidWorkspaceNavigationTab) => {

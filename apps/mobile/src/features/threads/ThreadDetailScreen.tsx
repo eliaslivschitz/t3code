@@ -240,7 +240,6 @@ import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
 import type { OrchestrationV2ProviderSession } from "@t3tools/contracts";
-import type { MagicDraftRoute } from "./MagicRouteCard";
 import { McpServerIconsProvider } from "./McpServerIconsContext";
 
 export interface ThreadDetailScreenProps {
@@ -255,8 +254,16 @@ export interface ThreadDetailScreenProps {
     readonly editorRef: React.RefObject<ComposerEditorHandle | null>;
     readonly sendBlockedReason: string | null;
     readonly interactionLocked: boolean;
-    /** The routing plan the draft's last pause produced, when it still matches the text. */
-    readonly takeMagicRoute?: (text: string) => MagicDraftRoute | null;
+    readonly magicComposerChoices?: {
+      readonly project: boolean;
+      readonly environment: boolean;
+      readonly model: boolean;
+      readonly effort: boolean;
+      readonly effortValue?: string;
+      readonly workspace: boolean;
+      readonly wandOverride?: boolean;
+    };
+    readonly onMagicWandOverrideChange?: (enabled: boolean) => void;
   };
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
   readonly canOperateThread: boolean;
@@ -2109,7 +2116,8 @@ function ThreadDetailBody(
                         onLiveStop={props.canOperateThread ? props.onLiveStop : undefined}
                         liveThreadFeed={props.liveThreadFeed}
                         isDraft={Boolean(props.draftMode)}
-                        takeDraftMagicRoute={props.draftMode?.takeMagicRoute}
+                        magicComposerChoices={props.draftMode?.magicComposerChoices}
+                        onMagicWandOverrideChange={props.draftMode?.onMagicWandOverrideChange}
                         canOperateThread={props.canOperateThread}
                         reportedModelSelection={reportedModelSelection}
                         editorRef={composerEditorRef}

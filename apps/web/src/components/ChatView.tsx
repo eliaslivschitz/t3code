@@ -87,8 +87,11 @@ import { heldComposerSendBannerItem } from "./chat/ComposerHeldSendBanner";
 import {
   magicComposerAssessingBannerItem,
   magicComposerRouteBannerItem,
+  magicComposerStatusBannerItem,
 } from "./chat/ComposerMagicSplitBanner";
 import { useMagicComposerGate } from "./chat/useMagicComposerGate";
+import { MAGIC_ROUTE_UNDO_MS } from "@t3tools/client-runtime/state/magic-composer";
+import { magicComposerRemainingDraft } from "@t3tools/client-runtime/state/magic-composer-session";
 import { armFreshSession, disarmFreshSession, useFreshSessionArmed } from "./chat/freshSessionArms";
 import {
   cancelHeldComposerSend,
@@ -135,6 +138,7 @@ import {
   deriveReportedModelSelection,
   deriveResumableRunId,
   formatModelSelectionEffort,
+  readSelectedEffortValue,
   deriveRunlessWorkStartedAt,
   deriveThreadActivityRun,
   deriveLatestThreadRun,
@@ -308,6 +312,7 @@ import {
 } from "../sidebarPendingFileDropStore";
 import {
   composerDraftHasUserContent,
+  getComposerDraftGeneration,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
   type DraftThreadEnvMode,
@@ -861,12 +866,17 @@ export default function ChatView(props: ChatViewProps) {
   const composerModelSelectionExplicit = useComposerDraftStore(
     (store) => store.getComposerDraft(composerDraftTarget)?.modelSelectionExplicit === true,
   );
+  const composerDraftText = useComposerDraftStore(
+    (store) => store.getComposerDraft(composerDraftTarget)?.prompt ?? "",
+  );
   const composerSelectedModelSelection = useComposerDraftStore((store) => {
     const draft = store.getComposerDraft(composerDraftTarget);
     return draft?.activeProvider
       ? (draft.modelSelectionByProvider[draft.activeProvider] ?? null)
       : null;
   });
+  const composerEffortExplicit =
+    readSelectedEffortValue(composerSelectedModelSelection ?? undefined) !== null;
   const composerHasAttachments = useComposerDraftStore((store) => {
     const draft = store.getComposerDraft(composerDraftTarget);
     return (draft?.images.length ?? 0) > 0 || (draft?.files.length ?? 0) > 0;
@@ -3735,18 +3745,46 @@ export default function ChatView(props: ChatViewProps) {
     projectId: activeProject?.id,
     isServerThread,
     isLocalDraftThread,
-    readModelSelection: () =>
-      composerRef.current?.getSendContext().selectedModelSelection ??
-      composerSelectedModelSelection ??
+    modelExplicit: composerModelSelectionExplicit,
+    modelSelection:
+      (composerModelSelectionApplies ? composerSelectedModelSelection : null) ??
       activeThread?.modelSelection ??
+      activeProjectDefaultModelSelection ??
       null,
+    effortExplicit: composerEffortExplicit,
+    hasNonPromptContent: composerHasNonPromptContent,
+    guest: serverProjection?.thread.guestShare !== undefined,
+    unsupportedTarget: !isServerThread && !isLocalDraftThread,
+    ...(isLocalDraftThread && draftThread?.envMode ? { envMode: draftThread.envMode } : {}),
+    workspaceExplicit: draftThread?.workspaceExplicit === true,
+    automaticEnvironmentSelection: automaticEnvironment,
+    explicitEnvironment: draftThread?.environmentSelection === "manual",
+    destinationEnvironments: logicalProjectEnvironments.map((candidate) => {
+      const environment = environmentById.get(candidate.environmentId);
+      return {
+        environmentId: candidate.environmentId,
+        projectId: candidate.projectId,
+        directlyConnected:
+          environment?.connection.phase === "connected" && environment.relayManaged !== true,
+      };
+    }),
+    readResourceCandidates: loadBalancing.readCandidates,
+    selectionKey: JSON.stringify([
+      draftThread?.environmentSelection,
+      draftThread?.loadBalancedEnvironmentId,
+      composerModelSelectionExplicit,
+      activeProviderInstanceId,
+    ]),
+    text: composerDraftText,
     runtimeMode,
     interactionMode: activeThread?.interactionMode ?? "default",
     readPromptText: () => promptRef.current,
-    openThread: (routedThreadId) => {
+    openThread: (routedThreadId, targetEnvironmentId) => {
       void navigate({
         to: "/$environmentId/$threadId",
-        params: buildThreadRouteParams(scopeThreadRef(environmentId, routedThreadId)),
+        params: buildThreadRouteParams(
+          scopeThreadRef(targetEnvironmentId ?? environmentId, routedThreadId),
+        ),
       });
     },
     setPromptText: (nextText) => {
@@ -3766,30 +3804,186 @@ export default function ChatView(props: ChatViewProps) {
       }
     },
   });
+  const appliedMagicDeliveryRef = useRef<string | null>(null);
+  // A routed message bypasses the ordinary onSend path, so clear only the exact draft whose
+  // selected tasks were all accepted. The session keeps failed or uncertain work retryable.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sync the accepted server receipt to the draft store after identity checks
+  useEffect(() => {
+    const delivery = magicComposerGate.snapshot.delivery;
+    if (
+      !delivery ||
+      delivery.receipts.length === 0 ||
+      delivery.receipts.some((receipt) => receipt.status !== "accepted") ||
+      delivery.unsentText.length > 0 ||
+      delivery.unresolvedText.length > 0
+    ) {
+      return;
+    }
+    const review = delivery.review;
+    const resultKey = `${review.actionId}:${delivery.receipts.map((receipt) => receipt.taskId).join(",")}`;
+    if (appliedMagicDeliveryRef.current === resultKey) return;
+    if (
+      composerTargetKey(composerDraftTarget) !== review.draftKey ||
+      getComposerDraftGeneration(review.draftKey) !== review.revision ||
+      promptRef.current !== review.text
+    ) {
+      return;
+    }
+    const remainder = magicComposerRemainingDraft(delivery);
+    if (remainder === undefined) return;
+    appliedMagicDeliveryRef.current = resultKey;
+    promptRef.current = remainder;
+    setComposerDraftPrompt(composerDraftTarget, remainder);
+    magicComposerGate.onDraftChanged(remainder);
+    if (remainder === "" && delivery.review.assessment?.openDestination === true) {
+      const destinations = new Map<string, { environmentId: EnvironmentId; threadId: ThreadId }>();
+      for (const receipt of delivery.receipts) {
+        const destThreadId = receipt.delivery?.threadId;
+        if (!destThreadId) continue;
+        const destEnvironmentId = receipt.delivery?.environmentId ?? environmentId;
+        if (destThreadId !== threadId || destEnvironmentId !== environmentId) {
+          destinations.set(`${destEnvironmentId}:${destThreadId}`, {
+            environmentId: destEnvironmentId,
+            threadId: destThreadId,
+          });
+        }
+      }
+      if (destinations.size === 1) {
+        const destination = [...destinations.values()][0];
+        if (destination)
+          magicComposerGate.openThread(destination.threadId, destination.environmentId);
+      }
+    }
+  }, [composerDraftTarget, environmentId, magicComposerGate, setComposerDraftPrompt, threadId]);
+  const proposalTasks = magicComposerGate.proposal?.tasks ?? [];
+  const mixedProposal =
+    proposalTasks.some((task) => task.relation === "independent") &&
+    proposalTasks.some((task) => task.relation !== "independent");
+  const showComposerDetails = magicComposerGate.detailsOpen;
+  const [undoClock, setUndoClock] = useState(() => Date.now());
+  const undoUntil = magicComposerGate.snapshot.undoUntil;
+  // Keep the visible undo countdown synchronized with its deadline while the hold is active.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- interval refreshes the visible countdown clock
+  useEffect(() => {
+    if (magicComposerGate.snapshot.status !== "holding" || undoUntil === undefined) {
+      return;
+    }
+    const timer = setInterval(() => setUndoClock(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [magicComposerGate.snapshot.status, undoUntil]);
+  const configuredUndoMs =
+    magicComposerGate.snapshot.outcome?._tag === "review"
+      ? (magicComposerGate.snapshot.outcome.undoMs ?? MAGIC_ROUTE_UNDO_MS)
+      : MAGIC_ROUTE_UNDO_MS;
+  const undoCountdownSeconds =
+    magicComposerGate.snapshot.status === "holding" && undoUntil !== undefined
+      ? Math.min(
+          Math.ceil(configuredUndoMs / 1000),
+          Math.max(0, Math.ceil((undoUntil - undoClock) / 1000)),
+        )
+      : null;
+  const recoveryActions = magicComposerGate.display.actions;
+  const showMagicComposerRecovery =
+    recoveryActions.retryAssessment ||
+    recoveryActions.retrySendHere ||
+    recoveryActions.retryNotSent ||
+    recoveryActions.refreshStatus ||
+    (recoveryActions.sendHere &&
+      ((magicComposerGate.snapshot.status !== "review" &&
+        magicComposerGate.snapshot.status !== "holding") ||
+        magicComposerGate.snapshot.delivery?.preflightRefusal !== undefined));
   const magicComposerBannerItems: ReadonlyArray<ComposerBannerStackItem> =
-    magicComposerGate.proposal
+    magicComposerGate.proposal && !showMagicComposerRecovery
       ? [
           magicComposerRouteBannerItem(
             {
-              tasks: magicComposerGate.proposal.tasks,
+              tasks: proposalTasks,
               auto: magicComposerGate.proposal.auto,
               busy: magicComposerGate.routing,
+              mixed: mixedProposal,
+              prepared: magicComposerGate.proposal.prepared,
+              undoCountdownSeconds,
+              remainingText: magicComposerGate.snapshot.remainingText,
+              detailsOpen: showComposerDetails,
+              allowSendHere: magicComposerGate.display.allowSendHere,
+              undoAction: magicComposerGate.display.undoAction,
+              onDetails: () => magicComposerGate.setDetailsOpen((open) => !open),
               onRoute: magicComposerGate.confirmRoute,
+              onSendIndependent: magicComposerGate.confirmIndependent,
               onSendHere: magicComposerGate.confirmSendHere,
+              onUndo: magicComposerGate.undoRoute,
               onCancel: magicComposerGate.cancelProposal,
             },
             messages,
           ),
+          ...(showComposerDetails
+            ? [
+                magicComposerStatusBannerItem(
+                  magicComposerGate.snapshot,
+                  magicComposerGate.effectiveEnabled,
+                  isLocalDraftThread,
+                  true,
+                  () => magicComposerGate.setDetailsOpen(false),
+                  magicComposerGate.refreshStatus,
+                  messages,
+                  false,
+                  undoCountdownSeconds,
+                  composerHasNonPromptContent,
+                  {
+                    onRetryAssessment: magicComposerGate.retryAssessment,
+                    onSendHere: magicComposerGate.confirmSendHere,
+                    onCancel: magicComposerGate.cancelProposal,
+                    onRetrySendHere: magicComposerGate.retrySendHere,
+                    onRetryNotSent: magicComposerGate.retryDelivery,
+                    showActions: false,
+                  },
+                ),
+              ]
+            : []),
         ]
       : magicComposerGate.assessing
-        ? [magicComposerAssessingBannerItem(magicComposerGate.cancelAssessingAndSend, messages)]
-        : EMPTY_COMPOSER_BANNER_ITEMS;
+        ? [
+            magicComposerAssessingBannerItem(
+              magicComposerGate.confirmSendHere,
+              magicComposerGate.cancelProposal,
+              messages,
+            ),
+          ]
+        : magicComposerGate.snapshot.status === "idle" &&
+            !magicComposerGate.effectiveEnabled &&
+            !showComposerDetails
+          ? EMPTY_COMPOSER_BANNER_ITEMS
+          : [
+              magicComposerStatusBannerItem(
+                magicComposerGate.snapshot,
+                magicComposerGate.effectiveEnabled,
+                isLocalDraftThread,
+                showComposerDetails,
+                () => magicComposerGate.setDetailsOpen((open) => !open),
+                magicComposerGate.refreshStatus,
+                messages,
+                true,
+                undoCountdownSeconds,
+                composerHasNonPromptContent,
+                {
+                  onRetryAssessment: magicComposerGate.retryAssessment,
+                  onSendHere: magicComposerGate.confirmSendHere,
+                  onCancel: magicComposerGate.cancelProposal,
+                  onRetrySendHere: magicComposerGate.retrySendHere,
+                  onRetryNotSent: magicComposerGate.retryDelivery,
+                },
+              ),
+            ];
   const allComposerBannerItems =
     magicComposerBannerItems.length === 0
       ? composerBannerItems
       : [...composerBannerItems, ...magicComposerBannerItems];
   const onComposerSendStable = useStableCallback((...args: Parameters<typeof onSend>) => {
-    const proceed = () => {
+    const proceed = (approvedText: string) => {
+      if (promptRef.current !== approvedText) {
+        promptRef.current = approvedText;
+        setComposerDraftPrompt(composerDraftTarget, approvedText);
+      }
       void onSend(...args);
     };
     const sendContext = composerRef.current?.getSendContext();
@@ -3808,10 +4002,7 @@ export default function ChatView(props: ChatViewProps) {
           sendContext.environmentContexts,
         ].some((items) => items.length > 0));
     if (carriesMoreThanText) return onSend(...args);
-    if (
-      magicComposerGate.interceptExistingThreadSend(promptRef.current, proceed) ||
-      magicComposerGate.interceptNewThreadSend(promptRef.current, proceed)
-    ) {
+    if (magicComposerGate.interceptSend(promptRef.current, proceed)) {
       return;
     }
     return onSend(...args);
@@ -4739,6 +4930,37 @@ export default function ChatView(props: ChatViewProps) {
                                 onPageScrollRelease={onComposerPageScrollReleaseStable}
                                 onCompactContext={onComposerCompactContextStable}
                                 onSend={onComposerSendStable}
+                                magicComposerEnabled={magicComposerGate.effectiveEnabled}
+                                magicComposerPickerStatus={
+                                  composerHasNonPromptContent
+                                    ? "Attachments stay here; Magic Composer only checks the text"
+                                    : magicComposerGate.snapshot.status === "idle"
+                                      ? magicComposerGate.effectiveEnabled
+                                        ? isLocalDraftThread
+                                          ? "Magic Composer on · checks on pause and send"
+                                          : "Magic Composer on · checks before send"
+                                        : "Magic Composer off · tap the wand to use it for this draft"
+                                      : magicComposerGate.display.label
+                                }
+                                magicComposerAvailable={
+                                  (isServerThread || isLocalDraftThread) &&
+                                  serverProjection?.thread.guestShare === undefined &&
+                                  activePendingUserInput === null &&
+                                  !queuedRunEdit.isEditing
+                                }
+                                magicComposerCanRank={
+                                  magicComposerGate.canRankModels &&
+                                  (isServerThread || isLocalDraftThread) &&
+                                  serverProjection?.thread.guestShare === undefined &&
+                                  activePendingUserInput === null &&
+                                  !queuedRunEdit.isEditing
+                                }
+                                magicComposerRankingDryRun={magicComposerGate.rankingDryRun}
+                                onToggleMagicComposerOverride={magicComposerGate.toggleWandOverride}
+                                onMagicComposerDetails={() =>
+                                  magicComposerGate.setDetailsOpen((open) => !open)
+                                }
+                                onMagicComposerDraftChange={magicComposerGate.onDraftChanged}
                                 onSteerNextQueuedMessage={steerNextQueuedMessageStable}
                                 captureDetachedSend={captureDetachedSend}
                                 onResume={onComposerResumeStable}

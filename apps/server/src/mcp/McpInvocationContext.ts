@@ -315,11 +315,17 @@ export const hiddenWhileBeadsOff = (): boolean => {
   return scope !== undefined && scope.client === undefined && scope.beads === true;
 };
 
-/** `McpSchema.EnabledWhen` for Magic Composer tools: threads only, while it can route. */
+/** `McpSchema.EnabledWhen` for Magic Composer: any thread, including a subagent, while it can route. */
 export const hiddenWhileMagicComposerOff = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
-  return scope !== undefined && scope.client === undefined && scope.magicComposer === true;
+  return (
+    scope !== undefined &&
+    scope.client === undefined &&
+    scope.thread !== undefined &&
+    scope.capabilities.has("orchestration") &&
+    scope.magicComposer === true
+  );
 };
 
 /** `McpSchema.EnabledWhen` for `t3_decide`, hidden while the active engine has no key. */

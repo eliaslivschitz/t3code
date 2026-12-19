@@ -1,16 +1,21 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
 import { isReasoningSelect } from "@t3tools/client-runtime/model-traits";
+import { providerClients } from "@t3tools/client-runtime/provider-clients";
+import { magicRotationNote } from "@t3tools/client-runtime/state/magic-composer";
+import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import {
   DEFAULT_SERVER_SETTINGS,
   managedRuntimeModeDenial,
   type EnvironmentId,
+  type MagicComposerModelRecommendation,
   type ModelSelection,
   type ProjectId,
   type ProviderOptionDescriptor,
   type RuntimeMode,
+  type ServerProvider,
   type ThreadId,
 } from "@t3tools/contracts";
 import {
@@ -23,6 +28,17 @@ import {
   resolveModelFavoriteSlug,
   resolveModelPreferences,
 } from "@t3tools/shared/serverSettings";
+import {
+  collectLimitAccounts,
+  collectLimitPools,
+  pickerModelSpecificLimitWindow,
+  pickerProviderLimitWindows,
+  usageLimitDisplayPercent,
+  type LimitPool,
+  type LimitPoolWindow,
+  type PickerProviderLimitWindows,
+} from "@t3tools/shared/usageLimits";
+import { cursorUsageWindowDetails } from "@t3tools/shared/usageLimitsCopy";
 import { T3UIKit } from "app-t3uikit";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -35,6 +51,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import {
   ListDataSource,
@@ -49,7 +66,13 @@ import {
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useViewControllerSize } from "../../navigation/createSheetStackNavigator.tsx";
+import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import {
+  readMagicComposerPickerStatus,
+  subscribeMagicComposerPickerStatus,
+  type MagicComposerPickerStatus,
+} from "../../state/magicComposer.ts";
 import {
   defaultNewThreadModel,
   defaultNewThreadRuntimeMode,
@@ -70,6 +93,9 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { SwitchGlyph } from "../settings/controls.tsx";
+import { paceTickFraction, resetLabels } from "../usage/limitLabels.ts";
+import { useProviderColors } from "../usage/usageColors.ts";
+import { usageProviderKind } from "../usage/usageProviders.ts";
 import {
   buildModelOptions,
   findModelOption,
@@ -97,6 +123,23 @@ function isDraftTarget(target: PickerTarget | null): target is DraftModelPickerT
   return target !== null && "kind" in target && target.kind === "draft";
 }
 
+type MagicComposerPickerStatusView = MagicComposerPickerStatus & {
+  readonly alternatives?: ReadonlyArray<MagicComposerModelRecommendation>;
+  readonly modelRanking?: ReadonlyArray<MagicComposerModelRecommendation>;
+};
+
+function pickerRecommendations(
+  status: MagicComposerPickerStatusView | undefined,
+): ReadonlyArray<MagicComposerModelRecommendation> {
+  if (status === undefined) return [];
+  if (status.alternatives !== undefined && status.alternatives.length > 0) return status.alternatives;
+  return status.modelRanking ?? [];
+}
+
+function recommendationKey(recommendation: MagicComposerModelRecommendation): string {
+  return `${recommendation.modelSelection.instanceId}:${recommendation.modelSelection.model}`;
+}
+
 // apps/mobile's RUNTIME_MODE_CHOICES labels.
 export const RUNTIME_MODE_CHOICES: ReadonlyArray<{
   readonly mode: RuntimeMode;
@@ -114,6 +157,7 @@ const queryAtom = Atom.make("").pipe(Atom.keepAlive);
 /** The providers whose older models "Show more" has revealed, until the sheet opens again. */
 const expandedLegacyAtom = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(Atom.keepAlive);
 const railAtom = Atom.make<Rail | null>(null).pipe(Atom.keepAlive);
+const openedAtAtom = Atom.make(0).pipe(Atom.keepAlive);
 
 /** The thread's model and permissions as the next message uses them: the composer's picks first. */
 export function useThreadPicks(ref: ThreadRef | null) {
@@ -176,17 +220,54 @@ type RailRowMap = {
   };
 };
 
+type PickerLimitBarData = {
+  readonly label: string | null;
+  readonly fill: number;
+  readonly color: string;
+  readonly tick: number | null;
+  readonly quotaText: string;
+  readonly resetCompact: string | null;
+};
+
+const LIMIT_SPENT_COLOR = "#ef4444";
+const LIMIT_LOW_COLOR = "#f59e0b";
+const FILL = { position: "absolute", top: 0, bottom: 0, left: 0, right: 0 } as const;
+
+function limitBarEqual(
+  left: PickerLimitBarData | null,
+  right: PickerLimitBarData | null,
+): boolean {
+  if (left === right) return true;
+  if (left === null || right === null) return false;
+  return (
+    left.label === right.label &&
+    left.fill === right.fill &&
+    left.color === right.color &&
+    left.tick === right.tick &&
+    left.quotaText === right.quotaText &&
+    left.resetCompact === right.resetCompact
+  );
+}
+
 type MainRowMap = {
   header: {
     readonly title: string;
     readonly driver: string | null;
     readonly icon: string | null;
+    readonly limitBar: PickerLimitBarData | null;
+  };
+  limitStrip: {
+    readonly driver: string;
+    readonly bar: PickerLimitBarData;
   };
   model: {
     readonly option: ModelOption;
     readonly selected: boolean;
     readonly favorite: boolean;
     readonly showProvider: boolean;
+    readonly recommended: boolean;
+    readonly note: string | null;
+    readonly limitBar: PickerLimitBarData | null;
   };
   legacyToggle: {
     readonly providerKey: string;
@@ -259,8 +340,114 @@ const railRenderers: ListRenderers<RailRowMap> = {
   rail: ({ item }) => <RailItemView {...item.data} />,
 };
 
+function LimitBarView(props: {
+  readonly bar: PickerLimitBarData;
+  readonly compact?: boolean;
+}) {
+  const theme = useTheme();
+  const compact = props.compact === true;
+  const { bar } = props;
+  return (
+    <View
+      layout={{
+        flex: 1,
+        height: compact ? 24 : 28,
+        justifyContent: "center",
+        overflow: "hidden",
+      }}
+      style={{
+        background: theme.subtle,
+        cornerRadius: compact ? 6 : 8,
+        cornerCurve: "continuous",
+      }}
+    >
+      {bar.fill > 0 ? (
+        <View layout={{ ...FILL, flexDirection: "row" }} isUserInteractionEnabled={false}>
+          <View layout={{ flex: bar.fill }} style={{ background: bar.color, opacity: 0.32 }} />
+          {bar.fill < 100 ? <View layout={{ flex: 100 - bar.fill }} /> : null}
+        </View>
+      ) : null}
+      {bar.tick !== null ? (
+        <View layout={{ ...FILL, flexDirection: "row" }} isUserInteractionEnabled={false}>
+          {bar.tick > 0 ? <View layout={{ flex: bar.tick }} /> : null}
+          <View
+            layout={{ width: 1 }}
+            style={{ background: themeColorWithAlpha(theme.foreground, 0.25) }}
+          />
+          {bar.tick < 1 ? <View layout={{ flex: 1 - bar.tick }} /> : null}
+        </View>
+      ) : null}
+      <View
+        layout={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          paddingLeft: compact ? 8 : 10,
+          paddingRight: compact ? 8 : 10,
+        }}
+      >
+        {bar.label ? (
+          <Text
+            fontSize={compact ? 11 : 12}
+            fontWeight={compact ? "medium" : "semibold"}
+            color={compact ? theme.secondary : theme.foreground}
+            numberOfLines={1}
+            iosRenderer="label"
+            ellipsizeMode="tail"
+            layout={{ flex: 1 }}
+          >
+            {bar.label}
+          </Text>
+        ) : (
+          <View layout={{ flex: 1 }} />
+        )}
+        <Text
+          fontSize={compact ? 11 : 12}
+          fontWeight="semibold"
+          color={theme.foreground}
+          numberOfLines={1}
+          iosRenderer="label"
+        >
+          {bar.quotaText}
+        </Text>
+        {bar.resetCompact ? (
+          <View layout={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
+            <Icon name="arrow.clockwise" size={compact ? 9 : 10} color={theme.secondary} />
+            <Text
+              fontSize={10}
+              color={theme.secondary}
+              numberOfLines={1}
+              iosRenderer="label"
+            >
+              {bar.resetCompact}
+            </Text>
+          </View>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
 function SectionHeaderView(props: MainRowMap["header"]) {
   const theme = useTheme();
+  if (props.driver !== null && props.limitBar !== null) {
+    return (
+      <View
+        layout={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          paddingLeft: 12,
+          paddingRight: 12,
+          paddingTop: 4,
+          paddingBottom: 6,
+        }}
+      >
+        <ProviderIcon driver={props.driver} size={16} />
+        <LimitBarView bar={props.limitBar} />
+      </View>
+    );
+  }
   return (
     <View
       layout={{
@@ -288,6 +475,24 @@ function SectionHeaderView(props: MainRowMap["header"]) {
   );
 }
 
+function LimitStripRowView(props: MainRowMap["limitStrip"]) {
+  return (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        paddingLeft: 12,
+        paddingRight: 12,
+        paddingBottom: 6,
+      }}
+    >
+      <ProviderIcon driver={props.driver} size={16} />
+      <LimitBarView bar={props.bar} />
+    </View>
+  );
+}
+
 function ModelRowView(props: MainRowMap["model"]) {
   const theme = useTheme();
   const m = useMessages();
@@ -295,82 +500,119 @@ function ModelRowView(props: MainRowMap["model"]) {
   return (
     <View layout={{ paddingLeft: 8, paddingRight: 8, paddingBottom: 2 }}>
       <View
-        layout={{ flexDirection: "row", alignItems: "center", paddingRight: 4 }}
         style={{
           background: props.selected ? theme.groupedCard : theme.screenClear,
           cornerRadius: 12,
           cornerCurve: "continuous",
         }}
       >
-        <Pressable
-          onPress={() => actions?.current.selectModel(props.option.key)}
-          layout={{
-            flex: 1,
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 8,
-            paddingLeft: 12,
-            paddingRight: 8,
-            minHeight: 48,
-          }}
-        >
-          {props.showProvider ? <ProviderIcon driver={props.option.driver} size={20} /> : null}
-          <Text
-            fontSize={16}
-            fontWeight={props.selected ? "semibold" : "medium"}
-            color={theme.foreground}
-            numberOfLines={1}
-            iosRenderer="label"
-            ellipsizeMode="tail"
-            layout={{ flexShrink: 1 }}
+        <View layout={{ flexDirection: "row", alignItems: "center", paddingRight: 4 }}>
+          <Pressable
+            onPress={() => actions?.current.selectModel(props.option.key)}
+            layout={{
+              flex: 1,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 8,
+              paddingLeft: 12,
+              paddingRight: 8,
+              minHeight: 48,
+            }}
           >
-            {props.option.label}
-          </Text>
-          {props.option.isDefault ? (
-            <View
-              layout={{ paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2 }}
-              style={{
-                background: themeColorWithAlpha(
-                  theme.foreground,
-                  theme.appearance === "dark" ? 0.09 : 0.07,
-                ),
-                cornerRadius: 6,
-              }}
-            >
-              <Text fontSize={11} fontWeight="semibold" color={theme.muted}>
-                {m(msg({ context: "badge on the default model" })`Default`)}
+            {props.showProvider ? <ProviderIcon driver={props.option.driver} size={20} /> : null}
+            <View layout={{ flexShrink: 1, gap: 2 }}>
+              <Text
+                fontSize={16}
+                fontWeight={props.selected ? "semibold" : "medium"}
+                color={theme.foreground}
+                numberOfLines={1}
+                iosRenderer="label"
+                ellipsizeMode="tail"
+              >
+                {props.option.label}
               </Text>
+              {props.note ? (
+                <Text
+                  fontSize={12}
+                  color={theme.secondary}
+                  numberOfLines={1}
+                  iosRenderer="label"
+                  ellipsizeMode="tail"
+                >
+                  {props.note}
+                </Text>
+              ) : null}
             </View>
-          ) : null}
-          {props.option.isLegacy ? (
-            <View
-              layout={{ paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2 }}
-              style={{
-                background: themeColorWithAlpha(
-                  theme.foreground,
-                  theme.appearance === "dark" ? 0.08 : 0.05,
-                ),
-                cornerRadius: 6,
-              }}
-            >
-              <Text fontSize={11} fontWeight="medium" color={theme.muted}>
-                {m(msg({ context: "badge on an older model" })`Legacy`)}
-              </Text>
-            </View>
-          ) : null}
-          <View layout={{ flexGrow: 1 }} />
-          {props.selected ? <Icon name="checkmark" size={17} color={theme.icon} /> : null}
-        </Pressable>
-        <Pressable
-          onPress={() => actions?.current.toggleFavorite(props.option)}
-          layout={{ width: 44, height: 44, justifyContent: "center", alignItems: "center" }}
-        >
-          <Icon
-            name={props.favorite ? "star.fill" : "star"}
-            size={18}
-            color={props.favorite ? theme.icon : theme.iconSubtle}
-          />
-        </Pressable>
+            {props.recommended ? (
+              <View
+                layout={{ paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2 }}
+                style={{
+                  background: themeColorWithAlpha(
+                    theme.foreground,
+                    theme.appearance === "dark" ? 0.09 : 0.07,
+                  ),
+                  cornerRadius: 6,
+                }}
+              >
+                <Text fontSize={11} fontWeight="semibold" color={theme.muted}>
+                  {m(msg({ context: "badge on a Magic Composer recommended model" })`Magic`)}
+                </Text>
+              </View>
+            ) : null}
+            {props.option.isDefault ? (
+              <View
+                layout={{ paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2 }}
+                style={{
+                  background: themeColorWithAlpha(
+                    theme.foreground,
+                    theme.appearance === "dark" ? 0.09 : 0.07,
+                  ),
+                  cornerRadius: 6,
+                }}
+              >
+                <Text fontSize={11} fontWeight="semibold" color={theme.muted}>
+                  {m(msg({ context: "badge on the default model" })`Default`)}
+                </Text>
+              </View>
+            ) : null}
+            {props.option.isLegacy ? (
+              <View
+                layout={{ paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2 }}
+                style={{
+                  background: themeColorWithAlpha(
+                    theme.foreground,
+                    theme.appearance === "dark" ? 0.08 : 0.05,
+                  ),
+                  cornerRadius: 6,
+                }}
+              >
+                <Text fontSize={11} fontWeight="medium" color={theme.muted}>
+                  {m(msg({ context: "badge on an older model" })`Legacy`)}
+                </Text>
+              </View>
+            ) : null}
+            <View layout={{ flexGrow: 1 }} />
+            {props.selected ? <Icon name="checkmark" size={17} color={theme.icon} /> : null}
+          </Pressable>
+          <Pressable
+            onPress={() => actions?.current.toggleFavorite(props.option)}
+            layout={{ width: 44, height: 44, justifyContent: "center", alignItems: "center" }}
+          >
+            <Icon
+              name={props.favorite ? "star.fill" : "star"}
+              size={18}
+              color={props.favorite ? theme.icon : theme.iconSubtle}
+            />
+          </Pressable>
+        </View>
+        {props.limitBar ? (
+          <Pressable
+            onPress={() => actions?.current.selectModel(props.option.key)}
+            layout={{ paddingLeft: 12, paddingRight: 12, paddingBottom: 8 }}
+          >
+            <LimitBarView compact bar={props.limitBar} />
+          </Pressable>
+        ) : null}
       </View>
     </View>
   );
@@ -598,6 +840,7 @@ function OptionsCardView(props: { readonly state: OptionsState; readonly bottomI
 
 const mainRenderers: ListRenderers<MainRowMap> = {
   header: ({ item }) => <SectionHeaderView {...item.data} />,
+  limitStrip: ({ item }) => <LimitStripRowView {...item.data} />,
   model: ({ item }) => <ModelRowView {...item.data} />,
   legacyToggle: ({ item }) => <LegacyToggleView {...item.data} />,
   empty: ({ item }) => <EmptyView message={item.data.message} />,
@@ -624,9 +867,28 @@ function ModelPickerContent() {
   const insets = useSafeArea("top", "bottom", "left", "right");
   const sheetSize = useViewControllerSize(useRootContext());
   const target = useAtomValue(targetAtom);
+  const newChatDraft = useAtomValue(newChatDraftAtom);
+  const magicStatusKey =
+    target !== null && !isDraftTarget(target)
+      ? newChatDraft?.threadId === target.threadId
+        ? `${target.environmentId}:${newChatDraft.threadId}`
+        : `${target.environmentId}:${target.threadId}`
+      : "";
+  const magicStatus = useSyncExternalStore(
+    (listener) =>
+      magicStatusKey ? subscribeMagicComposerPickerStatus(magicStatusKey, listener) : () => {},
+    () =>
+      magicStatusKey
+        ? (readMagicComposerPickerStatus(magicStatusKey) as MagicComposerPickerStatusView | undefined)
+        : undefined,
+    () => undefined,
+  );
   const query = useAtomValue(queryAtom);
   const expandedLegacy = useAtomValue(expandedLegacyAtom);
   const railChoice = useAtomValue(railAtom);
+  const openedAt = useAtomValue(openedAtAtom) || Date.now();
+  const showUsed = useAtomValue(preferencesAtom, (preferences) => preferences.usageLimitsShowUsed);
+  const providerColors = useProviderColors();
   const threadTarget = isDraftTarget(target) ? null : target;
   const draftTarget = isDraftTarget(target) ? target : null;
   const threadPicks = useThreadPicks(threadTarget);
@@ -640,6 +902,51 @@ function ModelPickerContent() {
     ? findModelOption(draftConfig, draftOptions, draftTarget.selection)
     : null;
   const config = draftTarget ? draftConfig : threadPicks.config;
+  const isNewChatTarget =
+    threadTarget !== null &&
+    newChatDraft?.threadId === threadTarget.threadId &&
+    (newChatDraft.environmentId === null ||
+      newChatDraft.environmentId === threadTarget.environmentId);
+  const defaultMagicComposer =
+    config?.settings.magicComposer ?? DEFAULT_SERVER_SETTINGS.magicComposer;
+  const effectiveMagicStatus = magicStatusKey
+    ? (magicStatus ?? {
+        status: "idle" as const,
+        enabled: isNewChatTarget
+          ? defaultMagicComposer.newThreadEnabled
+          : defaultMagicComposer.enabled,
+      })
+    : undefined;
+  const magicStatusLabel = (() => {
+    if (effectiveMagicStatus === undefined) return "";
+    const activity = (() => {
+      switch (effectiveMagicStatus.status) {
+        case "assessing":
+          return m(msg("Checking this prompt"));
+        case "holding":
+          return m(msg("Waiting before send"));
+        case "review":
+          return m(msg("Review the routing plan"));
+        case "sending":
+          return m(msg("Sending tasks"));
+        case "accepted":
+          return m(msg("Tasks sent"));
+        case "handed-off":
+          return m(msg("Prompt handed off"));
+        case "unknown":
+          return m(msg("Delivery status is unknown"));
+        case "not-sent":
+          return m(msg("Some tasks were not sent"));
+        case "retry":
+          return m(msg("Ready to retry"));
+        case "bypassed":
+          return m(msg("Sending here"));
+        default:
+          return m(msg("Ready"));
+      }
+    })();
+    return `${m(effectiveMagicStatus.enabled ? msg("On") : msg("Off"))} · ${activity}`;
+  })();
   const options = draftTarget ? draftOptions : threadPicks.options;
   const selection = draftTarget ? draftTarget.selection : threadPicks.selection;
   const current = draftTarget ? draftCurrent : threadPicks.current;
@@ -654,6 +961,17 @@ function ModelPickerContent() {
     ),
   );
   const groups = groupByProvider(options);
+  const magicRecommendations = pickerRecommendations(effectiveMagicStatus);
+  const recommendedKeys = new Set(magicRecommendations.map(recommendationKey));
+  const recommendedOptions = magicRecommendations.flatMap((recommendation) => {
+    const option = options.find(
+      (candidate) =>
+        candidate.selection.instanceId === recommendation.modelSelection.instanceId &&
+        (candidate.selection.model === recommendation.modelSelection.model ||
+          candidate.key === recommendationKey(recommendation)),
+    );
+    return option ? [option] : [];
+  });
   const validRailChoice =
     railChoice !== null &&
     (railChoice === "favorites" || groups.some((group) => group.providerKey === railChoice))
@@ -661,10 +979,88 @@ function ModelPickerContent() {
       : null;
   const rail: Rail =
     validRailChoice ??
-    (favoriteKeys.size > 0
+    (favoriteKeys.size > 0 || recommendedOptions.length > 0
       ? "favorites"
       : (current?.providerKey ?? groups[0]?.providerKey ?? "favorites"));
   const searching = query.trim().length > 0;
+  const rotationNoteFor = (option: ModelOption) =>
+    magicRotationNote(config?.settings, option.selection.instanceId, option.selection.model);
+
+  const usagePools = new Map<
+    string,
+    {
+      readonly driver: ServerProvider["driver"];
+      readonly accentColor: string | undefined;
+      readonly pool: LimitPool;
+      readonly limits: PickerProviderLimitWindows;
+    }
+  >();
+  if (config && target !== null) {
+    const accounts = collectLimitAccounts(
+      new Map([[target.environmentId, { entry: { target: { label: "" } }, serverConfig: config }]]),
+    );
+    for (const pool of collectLimitPools(accounts, openedAt)) {
+      const limits = pickerProviderLimitWindows(pool);
+      if (!limits) continue;
+      usagePools.set(pool.driver, {
+        driver: pool.driver,
+        accentColor: pool.accounts.find((account) => account.accentColor)?.accentColor,
+        pool,
+        limits,
+      });
+    }
+  }
+  const makeLimitBar = (
+    poolEntry: {
+      readonly driver: ServerProvider["driver"];
+      readonly accentColor: string | undefined;
+      readonly pool: LimitPool;
+    },
+    window: LimitPoolWindow,
+    label: string | null,
+  ): PickerLimitBarData => {
+    const remaining = window.remainingPercent;
+    const fill = usageLimitDisplayPercent(remaining, showUsed);
+    const kind = usageProviderKind(poolEntry.driver);
+    const baseColor =
+      normalizeProviderAccentColor(poolEntry.accentColor) ??
+      (kind ? providerColors[kind] : theme.foreground);
+    const color =
+      remaining <= 10 ? LIMIT_SPENT_COLOR : remaining <= 20 ? LIMIT_LOW_COLOR : baseColor;
+    const tick = paceTickFraction(
+      window.paceRemainingPercent === null
+        ? null
+        : usageLimitDisplayPercent(window.paceRemainingPercent, showUsed),
+    );
+    const pooled = window.members.length > 1;
+    const resetWindow =
+      window.resets.find((reset) => reset.at > openedAt && (!pooled || reset.restoresPercent > 0))
+        ?.member.window ??
+      window.resets.find((reset) => reset.at > openedAt)?.member.window ??
+      window.members[0]?.window;
+    const resetCompact = resetWindow ? (resetLabels(resetWindow, openedAt, m)?.compact ?? null) : null;
+    const quotaText = showUsed
+      ? m(msg`${{ used: fill }}% used`)
+      : m(msg`${{ remaining }}% left`);
+    return { label, fill, color, tick, quotaText, resetCompact };
+  };
+  const modelLimitBarFor = (option: ModelOption): PickerLimitBarData | null => {
+    const poolEntry = usagePools.get(option.driver);
+    if (!poolEntry) return null;
+    const specific = pickerModelSpecificLimitWindow({
+      driver: poolEntry.driver,
+      limits: poolEntry.limits,
+      modelSlug: option.selection.model,
+      modelName: option.label,
+      now: openedAt,
+    });
+    if (!specific) return null;
+    const details =
+      poolEntry.driver === "cursor"
+        ? cursorUsageWindowDetails(specific.id, poolEntry.pool, m)
+        : undefined;
+    return makeLimitBar(poolEntry, specific, details ? details.label : specific.label);
+  };
   const inRail = options.filter(
     (option) =>
       searching ||
@@ -785,7 +1181,10 @@ function ModelPickerContent() {
           header: (left, right) =>
             left.data.title === right.data.title &&
             left.data.driver === right.data.driver &&
-            left.data.icon === right.data.icon,
+            left.data.icon === right.data.icon &&
+            limitBarEqual(left.data.limitBar, right.data.limitBar),
+          limitStrip: (left, right) =>
+            left.data.driver === right.data.driver && limitBarEqual(left.data.bar, right.data.bar),
           model: (left, right) =>
             left.data.option.key === right.data.option.key &&
             left.data.option.label === right.data.option.label &&
@@ -793,7 +1192,10 @@ function ModelPickerContent() {
             left.data.option.isLegacy === right.data.option.isLegacy &&
             left.data.selected === right.data.selected &&
             left.data.favorite === right.data.favorite &&
-            left.data.showProvider === right.data.showProvider,
+            left.data.showProvider === right.data.showProvider &&
+            left.data.recommended === right.data.recommended &&
+            left.data.note === right.data.note &&
+            limitBarEqual(left.data.limitBar, right.data.limitBar),
           legacyToggle: (left, right) =>
             left.data.providerKey === right.data.providerKey &&
             left.data.expanded === right.data.expanded,
@@ -852,6 +1254,11 @@ function ModelPickerContent() {
 
   const mainItems: Array<
     | { readonly type: "header"; readonly key: string; readonly data: MainRowMap["header"] }
+    | {
+        readonly type: "limitStrip";
+        readonly key: string;
+        readonly data: MainRowMap["limitStrip"];
+      }
     | { readonly type: "model"; readonly key: string; readonly data: MainRowMap["model"] }
     | {
         readonly type: "legacyToggle";
@@ -862,18 +1269,72 @@ function ModelPickerContent() {
     | { readonly type: "options"; readonly key: string; readonly data: MainRowMap["options"] }
   > = [];
 
-  if (!searching) {
-    if (rail === "favorites") {
+  const pushStripRows = (shown: ReadonlyArray<ModelOption>) => {
+    const seen = new Set<string>();
+    for (const option of shown) {
+      if (seen.has(option.driver)) continue;
+      const poolEntry = usagePools.get(option.driver);
+      if (!poolEntry) continue;
+      seen.add(option.driver);
+      const label = providerClients.get(poolEntry.driver)?.label ?? option.providerLabel;
       mainItems.push({
-        type: "header",
-        key: "header:favorites",
+        type: "limitStrip",
+        key: `limitStrip:${option.driver}`,
         data: {
-          title: m(msg({ context: "section heading for favorite models" })`Favorites`),
-          driver: null,
-          icon: "star.fill",
+          driver: option.driver,
+          bar: makeLimitBar(poolEntry, poolEntry.limits.summary, label),
         },
       });
+    }
+  };
+
+  if (!searching) {
+    if (rail === "favorites") {
+      if (recommendedOptions.length > 0) {
+        mainItems.push({
+          type: "header",
+          key: "header:magic",
+          data: {
+            title: m(msg({ context: "section heading for Magic Composer model picks" })`Magic Composer`),
+            driver: null,
+            icon: "wand.and.stars",
+            limitBar: null,
+          },
+        });
+        if (visible.length === 0) {
+          pushStripRows(recommendedOptions);
+        }
+        for (const option of recommendedOptions) {
+          mainItems.push({
+            type: "model",
+            key: `magic:${option.key}`,
+            data: {
+              option,
+              selected: option.key === current?.key,
+              favorite: favoriteKeys.has(option.key),
+              showProvider: true,
+              recommended: true,
+              note: rotationNoteFor(option),
+              limitBar: modelLimitBarFor(option),
+            },
+          });
+        }
+      }
+      if (visible.length > 0 || recommendedOptions.length === 0) {
+        mainItems.push({
+          type: "header",
+          key: "header:favorites",
+          data: {
+            title: m(msg({ context: "section heading for favorite models" })`Favorites`),
+            driver: null,
+            icon: "star.fill",
+            limitBar: null,
+          },
+        });
+        pushStripRows([...recommendedOptions, ...visible]);
+      }
     } else if (activeGroup !== null) {
+      const poolEntry = usagePools.get(activeGroup.driver);
       mainItems.push({
         type: "header",
         key: `header:${activeGroup.providerKey}`,
@@ -881,12 +1342,15 @@ function ModelPickerContent() {
           title: activeGroup.providerLabel,
           driver: activeGroup.driver,
           icon: null,
+          limitBar: poolEntry
+            ? makeLimitBar(poolEntry, poolEntry.limits.summary, activeGroup.providerLabel)
+            : null,
         },
       });
     }
   }
 
-  if (visible.length === 0 && !hasFoldedModels) {
+  if (visible.length === 0 && !hasFoldedModels && (searching || rail !== "favorites" || recommendedOptions.length === 0)) {
     mainItems.push({
       type: "empty",
       key: "empty",
@@ -908,6 +1372,9 @@ function ModelPickerContent() {
           selected: option.key === current?.key,
           favorite: favoriteKeys.has(option.key),
           showProvider: showProviderOnRow,
+          recommended: recommendedKeys.has(option.key),
+          note: rotationNoteFor(option),
+          limitBar: modelLimitBarFor(option),
         },
       });
     }
@@ -968,6 +1435,28 @@ function ModelPickerContent() {
           {/* The models scroll in their own list; the options sit under it, outside any scroll view. */}
           <View layout={{ flex: 1 }}>
             <View layout={{ flex: 1 }}>
+              {effectiveMagicStatus ? (
+                <View
+                  layout={{
+                    minHeight: 28,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 6,
+                    paddingLeft: 8,
+                  }}
+                >
+                  <Icon name="wand.and.stars" size={12} color={theme.secondary} />
+                  <Text fontSize={11} color={theme.secondary}>
+                    {`${magicStatusLabel}${effectiveMagicStatus.elapsedMs === undefined ? "" : ` · ${Math.round(effectiveMagicStatus.elapsedMs)} ms`}${
+                      magicRecommendations.length === 0
+                        ? ""
+                        : ` · ${magicRecommendations
+                            .map((recommendation) => recommendation.modelSelection.model)
+                            .join(", ")}`
+                    }`}
+                  </Text>
+                </View>
+              ) : null}
               <List
                 dataSource={mainDataSource}
                 renderers={mainRenderers}
@@ -1047,6 +1536,7 @@ function presentModelSheet(target: PickerTarget): void {
   appAtomRegistry.set(queryAtom, "");
   appAtomRegistry.set(railAtom, null);
   appAtomRegistry.set(expandedLegacyAtom, new Set<string>());
+  appAtomRegistry.set(openedAtAtom, Date.now());
   if (sheet === undefined) {
     sheet = new ViewController();
     renderRoot(

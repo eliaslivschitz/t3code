@@ -66,6 +66,7 @@ import {
   type HexLiveEditorBridge,
   type HexLiveTarget,
 } from "./hexLiveSession";
+import type { VoiceCorrectionState } from "./hexLiveSession";
 import {
   IDLE_VOICE_STATE,
   presentVoiceOwner,
@@ -278,6 +279,12 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     readonly value: EnvironmentSpeechStatus | null;
   } | null>(null);
   const [setup, setSetup] = useState(INITIAL_SETUP);
+  const [correctionPreview, setCorrectionPreview] = useState<{
+    readonly ownerKey: string;
+    readonly before: string;
+    readonly after: string | null;
+    readonly state: VoiceCorrectionState;
+  } | null>(null);
   const [previousDestination, setPreviousDestination] = useState({ prepared, grantId });
   const [previousOwner, setPreviousOwner] = useState({
     key: input.ownerKey,
@@ -466,6 +473,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
 
   const createHexTarget = useStableCallback((): HexLiveTarget => {
     const owner = latestRef.current.input.ownerKey;
+    const correctionSession = latestRef.current.hexSession;
     const persistent = latestRef.current.input.persistentDraft ?? null;
     const isEditorLive = () => mountedRef.current && latestRef.current.input.ownerKey === owner;
     return {
@@ -477,39 +485,67 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         isEditorLive()
           ? latestRef.current.input.readDraft().text
           : (persistent?.readStoredText() ?? null),
-      correctCommittedSpan: ({ span, draft, generation, apply }) => {
+      onCorrectionState: (state) => {
+        if (correctionSession?.activeOwnerKey === owner)
+          correctionSession.setCorrectionState(state);
+        setCorrectionPreview((previous) =>
+          previous?.ownerKey === owner
+            ? { ...previous, state }
+            : { ownerKey: owner, before: "", after: null, state },
+        );
+      },
+      correctCommittedSpan: async ({ span, draft, generation, apply }) => {
         const prepared = latestRef.current.cleanupPrepared;
-        if (!prepared || readDraftCorrectionGrant() === null || span.trim().length === 0) return;
+        if (!prepared || readDraftCorrectionGrant() === null || span.trim().length === 0)
+          return "skipped" as const;
+        if (isEditorLive() && latestRef.current.input.readDraft().text !== draft)
+          return "cancelled" as const;
         const at = draft.indexOf(span);
         const unique = at >= 0 && draft.indexOf(span, at + span.length) === -1;
         const before = unique ? draft.slice(Math.max(0, at - 600), at) : "";
         const after = unique ? draft.slice(at + span.length, at + span.length + 600) : "";
+        setCorrectionPreview({ ownerKey: owner, before: span, after: null, state: "correcting" });
         const terms = latestRef.current.clientSettings.speechCustomWords
           .flatMap((entry) => [entry.term, ...entry.aliases])
           .map((term) => term.trim())
           .filter((term) => term.length > 0 && term.length <= 80)
           .slice(0, 40);
-        const owner = latestRef.current.input.ownerKey;
-        void runEnvironmentSpeech(
-          correctEnvironmentDraft(
-            prepared,
-            { span: span.slice(0, 4_000), before, after, terms },
-            () =>
-              readDraftCorrectionGrant() !== null &&
-              getComposerDraftGeneration(owner) === generation,
-          ),
-        )
-          .then((result) => {
-            if (getComposerDraftGeneration(owner) !== generation) return;
-            const range = { start: 0, end: span.length };
-            const replacement = replacementForRange(
-              span,
-              range,
-              acceptDraftEdits({ text: span, range, edits: result.edits, terms }),
-            );
-            if (replacement) apply(replacement);
-          })
-          .catch(() => undefined);
+        try {
+          const result = await runEnvironmentSpeech(
+            correctEnvironmentDraft(
+              prepared,
+              { span: span.slice(0, 4_000), before, after, terms },
+              () =>
+                readDraftCorrectionGrant() !== null &&
+                getComposerDraftGeneration(owner) === generation,
+            ),
+          );
+          if (
+            getComposerDraftGeneration(owner) !== generation ||
+            !isEditorLive() ||
+            latestRef.current.input.readDraft().text !== draft
+          )
+            return "cancelled" as const;
+          const range = { start: 0, end: span.length };
+          const replacement = replacementForRange(
+            span,
+            range,
+            acceptDraftEdits({ text: span, range, edits: result.edits, terms }),
+          );
+          if (!replacement) return "skipped";
+          const applied = apply(replacement);
+          if (applied) {
+            setCorrectionPreview({
+              ownerKey: owner,
+              before: span,
+              after: replacement,
+              state: "applied",
+            });
+          }
+          return applied ? "applied" : "cancelled";
+        } catch {
+          return "failed" as const;
+        }
       },
       appendStoredTail: (tail: string, expectedTentative?: string) => {
         if (persistent?.appendStoredTail)
@@ -926,6 +962,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     hexUnrecoveredText,
     resolveHexUnrecovered,
     statusMessage: hexLiveMode && hexOwns ? hexSnapshot.statusMessage : null,
+    correctionPreview: correctionPreview?.ownerKey === input.ownerKey ? correctionPreview : null,
     setup: {
       ...setupState,
       open: setup.open && !rawAudio,

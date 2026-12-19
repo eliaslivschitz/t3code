@@ -33,8 +33,10 @@ vi.mock("./threads.ts", () => ({
 }));
 
 import {
+  beginNewChat,
   beginNewChatFromPullRequest,
   newChatDraftAtom,
+  selectNewChatProject,
   startNewChat,
   updateNewChat,
 } from "./newChat.ts";
@@ -85,4 +87,20 @@ it("drops the pull request when the project cannot take a worktree", async () =>
   await send({ isGitRepo: false });
   expect(enqueueNewChat.mock.calls[0]?.[0]).toMatchObject({ workspaceMode: "local" });
   expect(enqueueNewChat.mock.calls[0]?.[0].pullRequestReference).toBeUndefined();
+});
+
+it("tracks a chosen project and workspace without locking seeded defaults", () => {
+  beginNewChat();
+  expect(appAtomRegistry.get(newChatDraftAtom)).toMatchObject({
+    projectExplicit: false,
+    workspaceModeExplicit: false,
+  });
+
+  updateNewChat({ projectId: ProjectId.make("default") }, { projectExplicit: false });
+  expect(appAtomRegistry.get(newChatDraftAtom)?.projectExplicit).toBe(false);
+
+  selectNewChatProject(EnvironmentId.make("env"), ProjectId.make("picked"));
+  expect(appAtomRegistry.get(newChatDraftAtom)?.projectExplicit).toBe(true);
+  updateNewChat({ workspaceMode: "worktree" });
+  expect(appAtomRegistry.get(newChatDraftAtom)?.workspaceModeExplicit).toBe(true);
 });

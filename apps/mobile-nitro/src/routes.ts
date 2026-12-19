@@ -63,6 +63,7 @@ export type DetailRoutes = AddProjectRoutes & {
   NewChatRepositories: undefined;
   NewChatProject: undefined;
   NewChatEnvironment: undefined;
+  MagicComposer: undefined;
   Thread: {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
@@ -355,6 +356,7 @@ export type SettingsRoutes = {
   LicenseDetail: { readonly entryKey: string };
   Legal: undefined;
   Labs: undefined;
+  MagicComposer: undefined;
   Skills: undefined;
   /** One skill's SKILL.md and files; the name, description and `deletable` come from the list row. */
   Skill: {

@@ -2,6 +2,7 @@ import {
   memo,
   useEffect,
   useImperativeHandle,
+  useRef,
   useState,
   type MouseEventHandler,
   type PointerEventHandler,
@@ -16,6 +17,7 @@ import {
   PlayIcon,
   CornerUpRightIcon,
   ListPlusIcon,
+  WandIcon,
 } from "lucide-react";
 import { useEnvironmentIdentificationMode } from "~/hooks/useSettings";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
@@ -75,6 +77,10 @@ interface ComposerPrimaryActionsProps {
   hideCompactToggle?: boolean;
   keepFullHistory?: boolean;
   onToggleKeepFullHistory?: () => void;
+  magicComposerEnabled?: boolean;
+  magicComposerAvailable?: boolean;
+  onToggleMagicComposerOverride?: () => void;
+  onMagicComposerDetails?: () => void;
 }
 
 const formatPendingPrimaryActionLabel = (
@@ -299,6 +305,10 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   hideCompactToggle = false,
   keepFullHistory = false,
   onToggleKeepFullHistory,
+  magicComposerEnabled = false,
+  magicComposerAvailable = true,
+  onToggleMagicComposerOverride,
+  onMagicComposerDetails,
 }: ComposerPrimaryActionsProps) {
   const gt = useGT();
   const m = useMessages();
@@ -310,6 +320,19 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     onInterrupt,
     stopRef,
   });
+  const magicPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const magicLongPressRef = useRef(false);
+  const stopMagicPress = () => {
+    if (magicPressTimerRef.current !== null) clearTimeout(magicPressTimerRef.current);
+    magicPressTimerRef.current = null;
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clear the held-pointer timer while this composer action is mounted
+  useEffect(
+    () => () => {
+      if (magicPressTimerRef.current !== null) clearTimeout(magicPressTimerRef.current);
+    },
+    [],
+  );
   const pointerFocusProps = preserveComposerFocusOnPointerDown
     ? { onPointerDown: preventPointerFocus }
     : undefined;
@@ -533,6 +556,60 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     </button>
   );
 
+  const magicComposerAction =
+    onToggleMagicComposerOverride && magicComposerAvailable ? (
+      <button
+        type="button"
+        className={cn(
+          "inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
+          magicComposerEnabled && "bg-accent/70 text-foreground",
+        )}
+        aria-label={
+          magicComposerEnabled
+            ? gt`Magic Composer on for this draft`
+            : gt`Use Magic Composer for this draft`
+        }
+        aria-pressed={magicComposerEnabled}
+        aria-keyshortcuts="Shift+F10"
+        onPointerDown={() => {
+          magicLongPressRef.current = false;
+          magicPressTimerRef.current = setTimeout(() => {
+            magicLongPressRef.current = true;
+            onMagicComposerDetails?.();
+          }, 550);
+        }}
+        onPointerUp={stopMagicPress}
+        onPointerLeave={() => {
+          stopMagicPress();
+          magicLongPressRef.current = true;
+        }}
+        onPointerCancel={() => {
+          stopMagicPress();
+          magicLongPressRef.current = true;
+        }}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          stopMagicPress();
+          magicLongPressRef.current = true;
+          onMagicComposerDetails?.();
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== "F10" || !event.shiftKey) return;
+          event.preventDefault();
+          onMagicComposerDetails?.();
+        }}
+        onClick={() => {
+          stopMagicPress();
+          if (magicLongPressRef.current) {
+            magicLongPressRef.current = false;
+            return;
+          }
+          onToggleMagicComposerOverride();
+        }}
+      >
+        <WandIcon className="size-4" aria-hidden="true" />
+      </button>
+    ) : null;
   const submit = (
     <Tooltip key="submit">
       <TooltipTrigger render={<span className="inline-flex" />}>{sendButton}</TooltipTrigger>
@@ -543,6 +620,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     return withStopButton(
       <>
         {children}
+        {magicComposerAction}
         {submit}
       </>,
     );
@@ -584,6 +662,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         <span className="text-muted-foreground">{compactTokens}</span>
       </SharedTooltipTrigger>
       {children}
+      {magicComposerAction}
       {submit}
     </div>,
   );

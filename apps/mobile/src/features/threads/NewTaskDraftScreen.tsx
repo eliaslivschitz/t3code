@@ -1126,7 +1126,8 @@ export function NewTaskDraftScreen(props: {
           editorRef: promptInputRef,
           sendBlockedReason: setupBlockReason,
           interactionLocked: isComposerInteractionLocked,
-          takeMagicRoute: flow.takeMagicRoute,
+          magicComposerChoices: flow.magicComposerChoices,
+          onMagicWandOverrideChange: flow.setMagicWandOverride,
         }}
         canOperateThread={canOperate}
         selectedThread={thread}
