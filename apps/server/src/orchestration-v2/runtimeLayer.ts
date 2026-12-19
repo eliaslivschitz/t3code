@@ -157,6 +157,7 @@ const layerProviderSessionManagerProvided = ProviderSessionManager.layer.pipe(
       layerProviderEventIngestorProvided,
       ProviderInstallationGate.layer,
       ThreadCommandExecutor.layer,
+      ThreadViewers.layer,
     ),
   ),
 );
@@ -179,6 +180,7 @@ const layerRunExecutionServiceProvided = RunExecutionService.layer.pipe(
       PreviewAgentActivity.layer,
       layerCheckpointServiceProvided,
       layerEventSink,
+      ThreadViewers.layer,
       IdAllocator.layer,
       layerProviderEventIngestorProvided,
       TurnItemPositionStore.layer,
@@ -194,6 +196,7 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
       layerContextHandoffServiceProvided,
       layerEventSink,
       IdAllocator.layer,
+      ProjectStore.layer,
       layerProviderSessionManagerProvided,
       layerProviderAuthServiceProvided,
       layerRunExecutionServiceProvided,
@@ -244,6 +247,7 @@ const layerRunFinalizationServiceProvided = RunFinalizationService.layer.pipe(
 const layerOrchestratorProvided = Orchestrator.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      BackgroundCompactionService.layer,
       layerCheckpointServiceProvided,
       CommandPolicy.layer,
       layerStores,

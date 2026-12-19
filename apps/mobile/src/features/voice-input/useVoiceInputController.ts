@@ -11,9 +11,10 @@ import { rootNavigationRef } from "../../lib/rootNavigation";
 import { isNewTaskDraftKey } from "../../state/new-task-draft-key";
 import { selectedIssueKeyOf } from "../issues/issueParams";
 import { loadDraftCorrectionEnabled } from "./draftCorrectionPreference";
-import { useGlobalVoiceInput } from "./VoiceInputProvider";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { useGlobalVoiceInput, voiceInputAvailableAtom } from "./VoiceInputProvider";
 import { prewarmVoiceDestination, voicePrewarmConnectionAtom } from "./voiceDestination";
-import { createVoiceInputTarget } from "./voiceInputSession";
+import { createVoiceInputTarget, type VoiceInputTarget } from "./voiceInputSession";
 
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 
@@ -21,12 +22,15 @@ export function useVoiceInputController(input: {
   readonly ownerKey: string | null;
   readonly label: string;
   readonly readDraftMessage: () => string | null;
+  readonly waitForDraft?: VoiceInputTarget["waitForDraft"];
   readonly readResetGeneration?: () => number;
   readonly supportsLive?: boolean;
   readonly selection: ComposerEditorSelection;
+  readonly readSelection?: () => ComposerEditorSelection;
   readonly disabled?: boolean;
   readonly hidden?: boolean;
-  readonly onChangeDraftMessage: (value: string) => void;
+  readonly recordingHandler?: VoiceInputTarget["recordingHandler"];
+  readonly onChangeDraftMessage: (value: string, selection: ComposerEditorSelection) => void;
   readonly onChangeSelection: (selection: ComposerEditorSelection) => void;
 }) {
   const global = useGlobalVoiceInput();
@@ -63,7 +67,15 @@ export function useVoiceInputController(input: {
   const start = useCallback(() => {
     const captured = latestInput.current;
     const { ownerKey } = captured;
-    if (!ownerKey || captured.disabled) return;
+    if (
+      !mounted.current ||
+      !ownerKey ||
+      ownerKey !== input.ownerKey ||
+      captured.disabled ||
+      captured.hidden ||
+      !session.getSnapshot().focusedOwners.has(ownerKey)
+    )
+      return;
     const ownsDraft = () => mounted.current && latestInput.current.ownerKey === ownerKey;
     if (captured.supportsLive && global.isHexLiveAvailable) {
       void hexLiveSession.start({
@@ -73,7 +85,7 @@ export function useVoiceInputController(input: {
         readSelection: () => (ownsDraft() ? latestInput.current.selection : captured.selection),
         readResetGeneration: () => captured.readResetGeneration?.() ?? 0,
         commitDraft: (text, selection) => {
-          captured.onChangeDraftMessage(text);
+          captured.onChangeDraftMessage(text, selection);
           if (ownsDraft()) {
             latestInput.current.onChangeSelection(selection);
           }
@@ -86,14 +98,18 @@ export function useVoiceInputController(input: {
         ownerKey,
         captured.readDraftMessage,
         (text, selection) => {
-          captured.onChangeDraftMessage(text);
+          captured.onChangeDraftMessage(text, selection);
           if (ownsDraft()) {
             latestInput.current.onChangeSelection(selection);
           }
         },
-        captured.selection,
+        () =>
+          (ownsDraft() ? latestInput.current : captured).readSelection?.() ?? captured.selection,
       ),
+      readResetGeneration: captured.readResetGeneration,
+      waitForDraft: captured.waitForDraft,
       label: captured.label,
+      recordingHandler: captured.recordingHandler ?? null,
       open: () => {
         // The inspector's private stack can still report its thread after the pane closes.
         const root = rootNavigationRef.getRootState();
@@ -130,7 +146,15 @@ export function useVoiceInputController(input: {
         rootNavigationRef.dispatch(StackActions.push(route.name, params));
       },
     });
-  }, [global.isHexLiveAvailable, hexLiveSession, route.key, route.name, route.params, session]);
+  }, [
+    global.isHexLiveAvailable,
+    hexLiveSession,
+    input.ownerKey,
+    route.key,
+    route.name,
+    route.params,
+    session,
+  ]);
 
   const queueSubmission = useCallback(
     (submit: () => void): boolean => {
@@ -146,24 +170,38 @@ export function useVoiceInputController(input: {
   const state = owns && !globalNote ? global.state : IDLE_STATE;
   const isBusy = voiceInputBlocksSubmission(state);
   const isLiveMode = Boolean(input.supportsLive && owns && global.isHexLiveActive);
-  const isAvailable = global.isAvailable && (!global.isBusy || owns);
-  const micVisible = isAvailable && input.ownerKey !== null && !input.hidden;
+  const sendPending =
+    global.pendingSendOwnerKey !== null && global.pendingSendOwnerKey === input.ownerKey;
+  const isAvailable =
+    isBusy || ((global.isAvailable || !!input.recordingHandler) && !global.isBusy);
+  const micVisible =
+    isAvailable && !isBusy && input.ownerKey !== null && !input.hidden && !input.recordingHandler;
   const prewarmConnection = useAtomValue(voicePrewarmConnectionAtom);
   useFocusEffect(
     useCallback(() => {
-      if (micVisible && prewarmConnection) prewarmVoiceDestination(prewarmConnection);
+      if (micVisible && prewarmConnection) {
+        prewarmVoiceDestination(prewarmConnection, () =>
+          appAtomRegistry.get(voiceInputAvailableAtom),
+        );
+      }
     }, [micVisible, prewarmConnection]),
   );
   return {
+    dictationEdit: session.dictationEditFor(input.ownerKey),
     isAvailable,
     state,
     audioLevels: global.audioLevels,
     elapsedSeconds: global.elapsedSeconds,
     draftHadText: owns && global.draftHadText,
+    rawAudio: owns && global.rawAudio,
     isBusy,
     isLiveMode,
     // Hex Live keeps the composer visible and editable while words stream in.
-    freezesEditor: isBusy && !isLiveMode,
+    freezesEditor: isBusy && !isLiveMode && (!input.readResetGeneration || sendPending),
+    canApplySuggestion: () =>
+      !latestInput.current.disabled &&
+      latestInput.current.ownerKey === input.ownerKey &&
+      session.getSnapshot().pendingSendOwnerKey !== input.ownerKey,
     // Allow Send during Hex Live recording (draining atomically via queueSubmission).
     blocksSubmission: isLiveMode ? state.phase === "transcribing" : isBusy,
     queueSubmission,
@@ -171,8 +209,7 @@ export function useVoiceInputController(input: {
     stop: global.stop,
     cancel: global.cancel,
     discard: useCallback(() => session.cancel(input.ownerKey), [session, input.ownerKey]),
-    sendPending:
-      global.pendingSendOwnerKey !== null && global.pendingSendOwnerKey === input.ownerKey,
+    sendPending,
     /** Finishes dictation and calls `send` once the transcript is in the draft. */
     queueSend: (send: () => void) =>
       input.ownerKey !== null && session.queueSend(input.ownerKey, send),

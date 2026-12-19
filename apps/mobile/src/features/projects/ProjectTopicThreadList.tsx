@@ -28,26 +28,26 @@ import { useQueuedThreadKeys } from "../../state/use-thread-outbox";
 import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "../home/thread-swipe-actions";
 import { useThreadListActions } from "../home/useThreadListActions";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
-import { ThreadListV2Row } from "../threads/thread-list-v2-items";
+import { ThreadListRow } from "../threads/thread-list-items";
 import { useThreadRowProviderInstanceResolver } from "../threads/thread-provider-instance";
 import { useThreadRowLayout } from "../threads/thread-row-layout";
 import {
-  buildThreadListV2ListItems,
-  resolveThreadListV2WokeAt,
-  threadListV2ListItemsAreEqual,
-  threadListV2RecycleType,
-  type ThreadListV2Item,
-  type ThreadListV2ThreadListItem,
-} from "../threads/threadListV2";
+  buildThreadListRowItems,
+  resolveThreadListWokeAt,
+  threadListRowsAreEqual,
+  threadListRecycleType,
+  type ThreadListItem,
+  type ThreadListThreadRow,
+} from "../threads/threadList";
 import { useOpenThreadPullRequests } from "../threads/use-open-thread-pull-requests";
 import { useThreadListNow } from "../threads/use-thread-list-now";
-import { useThreadListV2SnoozePresets } from "../threads/useThreadListV2";
+import { useThreadListSnoozePresets } from "../threads/useThreadList";
 
 type TopicListItem =
   | { readonly type: "legend"; readonly key: string; readonly partial: boolean }
   | { readonly type: "empty"; readonly key: string }
   | { readonly type: "topic"; readonly key: string; readonly group: OverviewGroup }
-  | ThreadListV2ThreadListItem
+  | ThreadListThreadRow
   | { readonly type: "record"; readonly key: string; readonly thread: OverviewThread };
 
 const wrapTitle = (tokens: ReadonlyArray<SidebarRowToken>) =>
@@ -175,7 +175,7 @@ export function ProjectTopicThreadList(props: {
   const openSwipeableRef = useRef<SwipeableMethods | null>(null);
   const projectShells = props.shells.filter((shell) => shell.environmentId === environmentId);
   const now = useThreadListNow(projectShells);
-  const { presetsByEnvironment: resolvedSnoozePresets } = useThreadListV2SnoozePresets(
+  const { presetsByEnvironment: resolvedSnoozePresets } = useThreadListSnoozePresets(
     listEnvironments.snoozePresetsByEnvironmentId,
     now,
   );
@@ -189,8 +189,6 @@ export function ProjectTopicThreadList(props: {
   const partition = partitionThreadList({
     threads: projectShells,
     now,
-    snoozeEnvironmentIds: listEnvironments.snoozeEnvironmentIds,
-    settlementEnvironmentIds: listEnvironments.settlementEnvironmentIds,
     queuedThreadKeys,
   });
   const snoozed = new Set(partition.snoozedThreads);
@@ -203,7 +201,7 @@ export function ProjectTopicThreadList(props: {
   for (const group of groups) {
     items.push({ type: "topic", key: `topic:${group.key}`, group });
     if (!openKeys.has(group.key)) continue;
-    const rowItems: ThreadListV2Item[] = [];
+    const rowItems: ThreadListItem[] = [];
     for (const thread of group.rows) {
       const shell = shellById.get(thread.threadId);
       if (!shell) continue;
@@ -213,19 +211,19 @@ export function ProjectTopicThreadList(props: {
         variant: slim ? "slim" : "card",
         snoozed: snoozed.has(shell),
         pinned: !slim && shell.pinnedAt != null,
-        wokeAt: slim ? null : resolveThreadListV2WokeAt(shell, { now }),
+        wokeAt: slim ? null : resolveThreadListWokeAt(shell, { now }),
         isLast: false,
       });
     }
     const built = new Map(
-      buildThreadListV2ListItems({
+      buildThreadListRowItems({
         items: rowItems,
         pendingTasks: [],
         snoozeLabelNow: now,
         snoozeEnvironmentIds: listEnvironments.snoozeEnvironmentIds,
         queuedThreadKeys,
       }).flatMap((item) =>
-        item.type === "v2-thread" ? [[item.item.thread.id as string, item]] : [],
+        item.type === "list-thread" ? [[item.item.thread.id as string, item]] : [],
       ),
     );
     for (const thread of group.rows) {
@@ -291,7 +289,7 @@ export function ProjectTopicThreadList(props: {
     const permissions =
       rowPermissionsByEnvironmentId.get(thread.environmentId) ?? DEFAULT_THREAD_ROW_PERMISSIONS;
     return (
-      <ThreadListV2Row
+      <ThreadListRow
         rowLayout={rowLayout}
         thread={thread}
         variant={item.item.variant}
@@ -382,12 +380,12 @@ export function ProjectTopicThreadList(props: {
           estimatedItemSize={64}
           extraData={{ openKeys, showUsage, rowLayout, rowPermissionsByEnvironmentId }}
           getItemType={(item) =>
-            item.type === "v2-thread" ? threadListV2RecycleType(item.item.variant) : item.type
+            item.type === "list-thread" ? threadListRecycleType(item.item.variant) : item.type
           }
           itemsAreEqual={(previous, item) =>
-            previous.type === "v2-thread" &&
-            item.type === "v2-thread" &&
-            threadListV2ListItemsAreEqual(previous, item)
+            previous.type === "list-thread" &&
+            item.type === "list-thread" &&
+            threadListRowsAreEqual(previous, item)
           }
           keyExtractor={(item) => item.key}
           renderItem={renderItem}

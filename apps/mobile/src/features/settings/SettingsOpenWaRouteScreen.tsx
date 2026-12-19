@@ -20,7 +20,7 @@ import {
   type WhatsAppAccount,
 } from "@t3tools/contracts";
 import * as Clipboard from "expo-clipboard";
-import { useGT } from "gt-react-native";
+import { mSource as m, useGT } from "gt-react-native";
 import { type ReactNode, useEffect, useState } from "react";
 import { Image, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -29,7 +29,6 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
-import { m } from "../../i18n/messages";
 import { loopbackUrlForDevice } from "../browser/browserTabs";
 import { subscribeAppActive } from "../../lib/appState";
 import { useNowMinuteMs } from "../../lib/clock";

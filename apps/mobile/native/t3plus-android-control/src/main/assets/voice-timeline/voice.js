@@ -112,6 +112,21 @@ function statusText(s, err = false) {
   $("status").textContent = s;
   $("status").className = err ? "err" : "";
 }
+function desertAntState() {
+  try {
+    return native.desertAntStatus ? JSON.parse(native.desertAntStatus()) : null;
+  } catch {
+    return null;
+  }
+}
+function updateDaStatus(models) {
+  const el = $("daStatus");
+  if (!el || !models) return;
+  const cached = ["clear", "who", "ear", "uhm"].filter((id) => models[id]);
+  el.textContent = cached.length
+    ? "Desert Ant במטמון: " + cached.join(", ")
+    : "Desert Ant: יורד בהרצה הראשונה";
+}
 async function boot() {
   try {
     statusText("מכין את מעבד ה־NPU ובודק דיוק…");
@@ -144,7 +159,13 @@ async function boot() {
     $("chip").textContent = engine;
     await initializeProfile();
     ready = true;
-    emit("ready");
+    const daModels = desertAntState();
+    updateDaStatus(daModels);
+    emit("ready", {
+      hasProfile: Boolean(profile),
+      supportsLiveControl: true,
+      desertAnt: { available: Boolean(daModels), models: daModels },
+    });
     if (!profile) statusText("מוכן ליצירת טביעת קול");
     $("restart").hidden = true;
     idle();
@@ -162,7 +183,9 @@ async function boot() {
 const labels = ["שקט / רקע", "הקול שלי", "דיבור אחר", "בזיהוי", "לא הוכרע"];
 const colors = ["#70848f", "#78ebc2", "#ffad77", "#92b9ff", "#c2b1f7"];
 let ledger = [],
-  review = false;
+  review = false,
+  hasClear = false,
+  nativePlaying = null;
 function emit(type, data = {}) {
   native.publishTimeline(JSON.stringify({ version: 1, type, engine, ...data }));
 }
@@ -178,13 +201,93 @@ function rows(offset, end) {
     ]);
 }
 function timelineReset() {
+  native.cancelChain?.();
   ledger = [];
   review = false;
+  hasClear = false;
   $("saveGraph").hidden = true;
   emit("clear");
 }
+window.onDesertAntEvent = (rawJson) => {
+  let msg;
+  try {
+    msg = JSON.parse(rawJson);
+  } catch {
+    return;
+  }
+  if (msg?.version !== 1) return;
+  if (msg.type === "pipelineStatus") {
+    statusText(msg.message || "");
+  } else if (msg.type === "pipeline") {
+    if (msg.clear) hasClear = true;
+    if (msg.models) updateDaStatus(msg.models);
+    const done = ["clear", "who", "ear", "uhm"].filter((k) => msg[k]);
+    diag("Desert Ant (" + msg.source + ", " + msg.totalMs + "ms): " + done.join(" -> "));
+    statusText("ניתוח Desert Ant הושלם");
+  } else if (msg.type === "pipelineError") {
+    statusText("שגיאת שרשור: " + (msg.message || ""), true);
+  } else if (msg.type === "pipelineCancelled") {
+    statusText("השרשור בוטל");
+  }
+  emit(msg.type, msg);
+};
+window.onNativePlayback = (sourceId, index, ended) => {
+  if (ended) {
+    if (nativePlaying === sourceId) nativePlaying = null;
+    if (review) emit("position", { index: -1 });
+    return;
+  }
+  nativePlaying = sourceId;
+  if (review) emit("position", { source: sourceId, index });
+};
 window.onTimelineAction = (command) => {
+  const sep = command.indexOf(":");
+  if (sep < 0) return;
+  const body = command.slice(sep + 1);
+  if (body === "stop-play") {
+    silencePlayer();
+    return;
+  }
+  if (body === "cancel-chain") {
+    native.cancelChain?.();
+    return;
+  }
+  if (body === "stop-live") {
+    if (run) void finish();
+    return;
+  }
+  if (body === "clear-audio") {
+    if (run || busy) return;
+    silencePlayer();
+    raw = clean = null;
+    native.clearRecording?.();
+    $("clearAudio").hidden = $("listen").hidden = true;
+    clearStats();
+    statusText("ההקלטה נוקתה. טביעת הקול נשמרה.");
+    return;
+  }
+  if (body.startsWith("start-live:")) {
+    if (!ready || run || busy) return;
+    const [, caseRaw, thRaw] = body.split(":");
+    const caseId = Number(caseRaw);
+    const th = Number(thRaw);
+    if (Number.isInteger(caseId) && caseId >= 0 && caseId <= 4) {
+      scenario.selectedIndex = caseId;
+    }
+    if (Number.isFinite(th) && th >= 0 && th < 0.9) {
+      threshold = th;
+      $("threshold").value = th.toFixed(2);
+      $("value").textContent = th.toFixed(2);
+    }
+    void start(profile ? "test" : "enroll");
+    return;
+  }
   if (!review || run || busy || !raw) return;
+  if (body.startsWith("chain:")) {
+    silencePlayer();
+    if (!native.runChain?.(body)) statusText("לא ניתן להפעיל את השרשור.", true);
+    return;
+  }
   const [, type, start, stop, tag] = command.split(":");
   if (type === "preview") {
     if (start.length === ledger.length && /^[01]+$/.test(start))
@@ -194,11 +297,30 @@ window.onTimelineAction = (command) => {
       );
     return;
   }
+  if (type === "preview-clear") {
+    if (!hasClear || start.length !== ledger.length || !/^[01]+$/.test(start)) return;
+    const prev = nativePlaying;
+    silencePlayer();
+    if (prev !== "preview-clear")
+      native.playNative?.("preview-clear", true, 0, ledger.length, start);
+    return;
+  }
   const a = Number(start),
     b = Number(stop);
   if (!(Number.isInteger(a) && Number.isInteger(b) && a >= 0 && a < b && b <= ledger.length))
     return;
-  if (type === "clip") void play("clip", raw.slice(a * 1600, b * 1600), a);
+  if (type === "play-clear") {
+    if (!hasClear) return;
+    const sourceId = a === 0 && b === ledger.length ? "clear" : "clear-clip";
+    const prev = nativePlaying;
+    silencePlayer();
+    if (prev !== sourceId) native.playNative?.(sourceId, true, a, b, "");
+    return;
+  }
+  if (type === "clip") {
+    const sourceId = a === 0 && b === ledger.length ? "raw" : "clip";
+    void play(sourceId, raw.slice(a * 1600, b * 1600), a);
+  }
   if (type === "tag" && /^[0-3]$/.test(tag)) {
     for (let i = a; i < b; i++) ledger[i].tag = Number(tag);
   }
@@ -228,6 +350,9 @@ function applyProfile(data) {
   sourceCount = data?.sourceCount ?? 0;
   learning = data?.learning ?? true;
   profile = anchor ? (updates ? blend(anchor, learned, 0.32) : anchor) : null;
+  try {
+    native.setProfile?.(profile ? packVector(profile) : "");
+  } catch {}
   $("learning").checked = learning;
   $("count").textContent = profile
     ? (sourceCount ? sourceCount + " הודעות קוליות" : "דגימה אישית") +
@@ -411,6 +536,8 @@ function idle() {
 function silencePlayer() {
   playbackId++;
   clearInterval(playbackClock);
+  nativePlaying = null;
+  native.stopNativePlayback?.();
   if (review) emit("position", { index: -1 });
   if (player) {
     player.onended = null;
@@ -459,6 +586,7 @@ $("clearAudio").onclick = () => {
   if (run || busy) return;
   silencePlayer();
   raw = clean = null;
+  native.clearRecording?.();
   $("clearAudio").hidden = $("listen").hidden = true;
   clearStats();
   statusText("ההקלטה נוקתה. טביעת הקול נשמרה.");
@@ -481,9 +609,11 @@ reset.onclick = () =>
     silencePlayer();
     await saveData(null);
     raw = clean = null;
+    native.clearRecording?.();
     $("history").replaceChildren();
     $("clearAudio").hidden = $("listen").hidden = true;
     clearStats();
+    emit("profileReady", { hasProfile: false });
     statusText("הטביעה והדגימות נמחקו");
   });
 function floats(b) {
@@ -620,6 +750,7 @@ async function finish() {
         for (let k = 0; k < 512; k++) mean[k] += v[k];
       }
       await enroll(norm(mean));
+      emit("profileReady", { hasProfile: Boolean(profile) });
       statusText("טביעת הקול מוכנה. אפשר להתחיל לבדוק.");
       raw = null;
     } else if (r.mode === "test") {
@@ -627,6 +758,7 @@ async function finish() {
       clean = projectedAudio(raw, (i) => ledger[i]?.kind === 1);
       review = true;
       $("saveGraph").hidden = false;
+      native.finalizeRecording?.(r.frames.length);
       emit("complete", { entries: rows(0, ledger.length), latency: r.lat, threshold });
       const label = scenario.value,
         el = document.createElement("div");
@@ -735,6 +867,7 @@ async function start(mode) {
   go.disabled = mic.disabled = reset.disabled = scenario.disabled = $("threshold").disabled = true;
   $("clearAudio").hidden = $("listen").hidden = true;
   raw = clean = null;
+  native.clearRecording?.();
   clearStats();
   let r;
   try {

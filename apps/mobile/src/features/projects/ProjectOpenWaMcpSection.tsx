@@ -19,7 +19,7 @@ import {
 } from "@t3tools/contracts";
 import * as Result from "effect/Result";
 import { useNavigation } from "@react-navigation/native";
-import { useGT, useMessages } from "gt-react-native";
+import { mSource as m, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 import { ScrollView, View } from "react-native";
 
@@ -30,7 +30,6 @@ import { ListSection } from "../../components/ui/ListSection";
 import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { SecretTextInput } from "../../components/ui/SecretTextInput";
 import { Sheet } from "../../components/ui/Sheet";
-import { m } from "../../i18n/messages";
 import { useEnvironments } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";

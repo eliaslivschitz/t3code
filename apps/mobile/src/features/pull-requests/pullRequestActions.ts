@@ -8,10 +8,10 @@ import type {
   PullRequestMergeMethod,
   SourceControlProviderKind,
 } from "@t3tools/contracts";
-import { msg, select } from "gt-react-native";
+import { mSource, msg, select } from "gt-react-native";
 
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { PullRequestGlyph } from "./pullRequestGlyphs";
 
@@ -60,7 +60,7 @@ export function mergeMethodKind(method: PullRequestMergeMethod | undefined) {
 export function pullRequestActionLabel(
   action: PullRequestAction,
   terminology: ChangeRequestTerminology,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const term = changeRequestTermKind(terminology);
   switch (action) {
@@ -200,7 +200,7 @@ export function mergeUnavailableReason(
   pr: ActionDetail,
   connectionAllowsWrites: boolean,
   terminology: ChangeRequestTerminology,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const term = changeRequestTermKind(terminology);
   if (pr.state === "merged")
@@ -262,5 +262,5 @@ function waitingRequiredCheckCount(pr: ActionDetail): number {
 
 export const openOnProviderLabel = (
   provider: SourceControlProviderKind,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) => resolve(msg`Open on ${{ provider: sourceControlClients.get(provider).label }}`);

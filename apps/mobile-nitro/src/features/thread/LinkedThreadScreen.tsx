@@ -18,7 +18,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
 import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { useLocale, useMessages } from "../../i18n/messages.ts";
 import { randomUUID } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
@@ -171,6 +171,7 @@ function LinkedThreadComposer(props: {
 }
 
 export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadInspectorProps }) {
+  const locale = useLocale();
   const theme = useTheme();
   const m = useMessages();
   const insets = useSafeArea("bottom", "left", "right");
@@ -209,6 +210,8 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
           attempts: projection.attempts,
           nodes: projection.nodes,
           cache: feedCache,
+          resolve: m,
+          locale,
         });
   const working = projection !== null && isLinkedThreadWorking(projection);
   const showHistoryError =

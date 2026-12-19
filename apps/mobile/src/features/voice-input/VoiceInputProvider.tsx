@@ -1,3 +1,4 @@
+import { useMessages } from "gt-react-native";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
 import { AudioModule, RecordingPresets, type RecordingStatus } from "expo-audio";
@@ -20,6 +21,7 @@ import { createVoiceRecorder } from "../../native/voiceRecorder";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { getNativeShowcaseScene } from "../showcase/nativeShowcaseScene";
 import {
+  resolveVoiceInputState,
   voiceInputBlocksSubmission,
   type VoiceTranscriber,
 } from "@t3tools/client-runtime/voice-input";
@@ -28,7 +30,14 @@ import { HexLiveMobileSession } from "./hexLiveMobileSession";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { VoiceInputSession } from "./voiceInputSession";
 import { createVoiceRecordingPermission } from "./voiceRecordingPermission";
-import { voiceHexLiveRouteAtom, voiceRouteAtom } from "./voiceDestination";
+import {
+  cloudVoiceKeysAtom,
+  voiceGrantAtom,
+  voiceHexLiveRouteAtom,
+  voiceRouteAtom,
+  voiceSpeechStatusAtom,
+} from "./voiceDestination";
+import { subscribeAppActive } from "../../lib/appState";
 import { makePermissionStatusAtom } from "../../lib/permissionStatusAtom";
 import {
   acquireAudioSession,
@@ -67,7 +76,37 @@ export const localVoiceTranscriberAtom = makePermissionStatusAtom<
   read: () => getLocalVoiceTranscriber().catch(() => null),
 }).pipe(Atom.keepAlive);
 
-const voiceInputAvailableAtom = Atom.make((get) => {
+export const rawAudioChoiceAtom = Atom.make((get) => {
+  const preferences = get(mobilePreferencesAtom);
+  return AsyncResult.isSuccess(preferences) && preferences.value.dictationEnabled !== false
+    ? preferences.value.rawAudioEnabled
+    : false;
+});
+
+const dictationEnabledAtom = Atom.make((get) => {
+  const preferences = get(mobilePreferencesAtom);
+  if (!AsyncResult.isSuccess(preferences) || preferences.value.dictationEnabled === false)
+    return false;
+  const destination = get(voiceGrantAtom)?.destination;
+  if (!destination) return true;
+  if (destination.kind === "cloud") {
+    const keysAtom = cloudVoiceKeysAtom(destination.environmentId);
+    const keys = get(keysAtom);
+    if (!AsyncResult.isSuccess(keys) || keys.value?.[destination.provider]) return true;
+    if (!keys.waiting) get.addFinalizer(subscribeAppActive(() => get.refresh(keysAtom)));
+    return false;
+  }
+  const statusAtom = voiceSpeechStatusAtom(destination.environmentId);
+  const result = get(statusAtom);
+  const status = AsyncResult.getOrElse(result, () => null);
+  if (!status?.supported || status.state !== "missing-model") return status?.supported ?? true;
+  if (!result.waiting) get.addFinalizer(subscribeAppActive(() => get.refresh(statusAtom)));
+  return false;
+});
+
+export const voiceInputAvailableAtom = Atom.make((get) => {
+  if (!get(dictationEnabledAtom)) return false;
+  if (getNativeShowcaseScene() !== null) return true;
   const route = get(voiceRouteAtom);
   if (route) return route.transcriber !== null;
   const transcriber = get(localVoiceTranscriberAtom);
@@ -116,8 +155,10 @@ export const voiceInputAtom = Atom.make((get) => {
         : null;
       const builtInMicFirst =
         Platform.OS === "ios" && recordingMicrophoneOrder?.[0]?.kind === "builtIn";
+      // iOS doNotMix adds ~800 ms to AVAudioSession.setActive(true) even when idle.
       const activated = await activateAudioSession(token, {
         allowBluetoothRecording: !builtInMicFirst,
+        mixWithOthers: Platform.OS === "ios",
       });
       if (!activated) {
         await releaseAudioSession(token).catch(() => {});
@@ -145,7 +186,10 @@ export const voiceInputAtom = Atom.make((get) => {
     return preferredMicrophoneInput(inputs, order);
   };
   const recorder = createLazyVoiceRecorder({
-    getDestination: () => (registry.get(voiceRouteAtom) === null ? "local" : "environment"),
+    getDestination: () =>
+      session.getSnapshot().rawAudio || registry.get(voiceRouteAtom) !== null
+        ? "environment"
+        : "local",
     create: (destination) =>
       destination === "local"
         ? createVoiceRecorder(VOICE_RECORDING_OPTIONS)
@@ -162,6 +206,8 @@ export const voiceInputAtom = Atom.make((get) => {
   });
   const session: VoiceInputSession = new VoiceInputSession({
     recorder,
+    canStart: (rawAudio) =>
+      rawAudio ? registry.get(rawAudioChoiceAtom) === true : registry.get(voiceInputAvailableAtom),
     getTranscriber: () => {
       const route = registry.get(voiceRouteAtom);
       if (route) return route.transcriber;
@@ -197,11 +243,26 @@ export const voiceInputAtom = Atom.make((get) => {
     keepAwake: () => keepScreenAwake(`hex-live:${++keepAwakeSequence}`),
   });
   get.subscribe(voiceRouteAtom, () => {
-    session.controller.cancel();
+    if (!session.getSnapshot().rawAudio) session.controller.cancel();
     hexLiveSession.cancel();
   });
   get.subscribe(voiceHexLiveRouteAtom, (route) => {
     if (!route) hexLiveSession.cancel();
+  });
+  get.subscribe(rawAudioChoiceAtom, (enabled) => {
+    const { rawAudio, state } = session.getSnapshot();
+    if (!enabled && rawAudio && (state.phase === "preparing" || state.phase === "error")) {
+      session.controller.cancel();
+    }
+  });
+  get.subscribe(voiceInputAvailableAtom, (available) => {
+    if (
+      !available &&
+      !session.getSnapshot().rawAudio &&
+      session.controller.currentState.phase === "preparing"
+    ) {
+      session.controller.cancel();
+    }
   });
   get.addFinalizer(() => {
     permission.dispose();
@@ -225,14 +286,16 @@ export function useGlobalVoiceInput() {
   const activeElapsedSeconds = hexActive
     ? hexSnapshot.elapsedSeconds
     : batchSnapshot.elapsedSeconds;
+  const m = useMessages();
   return {
     ...batchSnapshot,
-    state: activeState,
+    state: resolveVoiceInputState(activeState, m),
     ownerKey: activeOwnerKey,
     label: activeLabel,
     elapsedSeconds: activeElapsedSeconds,
     ownerFocused: activeOwnerKey !== null && batchSnapshot.focusedOwners.has(activeOwnerKey),
-    isAvailable: isTranscriberAvailable || isHexLiveAvailable || getNativeShowcaseScene() !== null,
+    isAvailable: isTranscriberAvailable || isHexLiveAvailable,
+    canRetry: !batchSnapshot.rawAudio && isTranscriberAvailable,
     isHexLiveAvailable,
     isHexLiveActive: hexActive,
     audioLevels,

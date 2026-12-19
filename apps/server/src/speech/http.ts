@@ -1,5 +1,5 @@
 import { SpeechSynthesisError } from "@t3tools/contracts";
-import { decodeSpeechPcmRequest } from "@t3tools/shared/speech";
+import { decodeSpeechPcmRequestRaw, speechPcm16ToFloat32 } from "@t3tools/shared/speech";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
@@ -46,7 +46,7 @@ import * as SpeechService from "./SpeechService.ts";
 import * as MathSpeech from "./MathSpeech.ts";
 import * as SpeechSynthesisStreams from "./synthesisStreams.ts";
 
-const parseAudio = Option.liftThrowable(decodeSpeechPcmRequest);
+const parseAudio = Option.liftThrowable(decodeSpeechPcmRequestRaw);
 const isTextGenerationError = Schema.is(TextGenerationError);
 
 // The body is buffered in memory, so it keeps a bound: about 4.6 hours of 16 kHz Float32 PCM,
@@ -453,9 +453,10 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
           const text = yield* cloud
             .transcribe(
               args.params.provider,
-              decoded.value.pcm,
+              decoded.value.audio,
               decoded.value.options,
               args.query.model,
+              decoded.value.encoding,
             )
             .pipe(
               Effect.catchTags({
@@ -617,7 +618,12 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
           if (engine === "hex" && Option.isSome(hexOption)) {
             const principal = yield* EnvironmentAuthenticatedPrincipal;
             const text = yield* hexOption.value
-              .transcribeFloat32Pcm(decoded.value.pcm, principal.sessionId)
+              .transcribeFloat32Pcm(
+                decoded.value.encoding === "pcm16"
+                  ? speechPcm16ToFloat32(decoded.value.audio)
+                  : decoded.value.audio,
+                principal.sessionId,
+              )
               .pipe(
                 Effect.catchTags({
                   SpeechInvalidAudioError: () => failEnvironmentInvalidRequest("invalid_audio"),
@@ -628,7 +634,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
             return { text };
           }
           const text = yield* speech
-            .transcribe(decoded.value.pcm, decoded.value.options)
+            .transcribe(decoded.value.audio, decoded.value.options, decoded.value.encoding)
             .pipe(mapSpeechError);
           return { text };
         }),

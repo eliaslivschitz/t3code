@@ -1,4 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { LiveCallEvent } from "./geminiLive.ts";
 import { liveThreadBusy, type LiveThreadState } from "./liveThreadFeed.ts";
@@ -101,7 +101,7 @@ export function liveCaptionStatus(captions: LiveCaptions): LiveCaptionStatus | n
 
 export function liveCaptionStatusText(
   status: LiveCaptionStatus | null,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   if (!status) return null;
   switch (status.kind) {

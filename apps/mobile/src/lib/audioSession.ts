@@ -80,6 +80,7 @@ export async function activateAudioSession(
     readonly nativePlayback?: boolean;
     readonly allowBluetoothRecording?: boolean;
     readonly backgroundPlayback?: boolean;
+    readonly mixWithOthers?: boolean;
   } = {},
 ): Promise<boolean> {
   // Dictation stops the native microphone asynchronously after cancellation. Its release
@@ -94,7 +95,7 @@ export async function activateAudioSession(
       ...(token.kind === "recording" && options.allowBluetoothRecording === false
         ? { allowBluetoothRecording: false }
         : {}),
-      interruptionMode: "doNotMix",
+      interruptionMode: options.mixWithOthers ? "mixWithOthers" : "doNotMix",
       playsInSilentMode: true,
       shouldPlayInBackground: options.backgroundPlayback ?? false,
     });

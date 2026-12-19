@@ -20,7 +20,7 @@ import {
   type OpenWaGatewayStatus,
   type WhatsAppAccount,
 } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { mSource, T, useGT } from "gt-react";
 import { useState } from "react";
 
 import { openUrlInPreview } from "../../browser/openFileInPreview";
@@ -30,7 +30,6 @@ import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useLiveRefresh } from "../../hooks/useLiveRefresh";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useScratchProject } from "../../hooks/useScratchProject";
-import { m } from "../../i18n/messages";
 import { usePrimaryEnvironment } from "../../state/environments";
 import { previewEnvironment } from "../../state/preview";
 import { useEnvironmentQuery } from "../../state/query";
@@ -106,7 +105,7 @@ function useFailureText() {
       case "wrongAccount":
         return gt`openwa.json now names a different account. Refresh and try again.`;
       case null:
-        return thrownErrorMessage(error, m) || gt`Something went wrong.`;
+        return thrownErrorMessage(error, mSource) || gt`Something went wrong.`;
       default:
         return gt`OpenWA did not complete the request. Check the dashboard for details.`;
     }
@@ -314,7 +313,9 @@ function ConnectionDetails(props: {
       .map((part) => `\u2068${part}\u2069`)
       .join(" · ");
     if (who) lines.push(who);
-    const when = session.lastActive ? formatRelativeTimeLabel(session.lastActive, nowMs, m) : "";
+    const when = session.lastActive
+      ? formatRelativeTimeLabel(session.lastActive, nowMs, mSource)
+      : "";
     if (when) lines.push(gt`Last active ${{ when }}`);
     if (session.lastError) lines.push(session.lastError);
   }
@@ -554,7 +555,7 @@ function DashboardSection(props: {
     }
     const result = await openUrlInPreview({ threadRef, url: session.value.url, openPreview });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result))
-      reportFailure(thrownErrorMessage(squashAtomCommandFailure(result), m) ?? undefined);
+      reportFailure(thrownErrorMessage(squashAtomCommandFailure(result), mSource) ?? undefined);
   };
   const open = () => {
     setOpening(true);

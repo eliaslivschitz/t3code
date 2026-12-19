@@ -14,7 +14,7 @@ import {
 import "@t3tools/project-dashboard-dom/style.css";
 import { projectCountLabels, projectDashboardLabels } from "@t3tools/shared/projectDashboardCopy";
 import { projectTaskLabels } from "@t3tools/shared/projectTasksCopy";
-import { mFallback } from "gt-react";
+import { mSource } from "gt-react";
 import { expect, it, vi } from "vite-plus/test";
 import { useState, type ComponentProps } from "react";
 import { ProjectDirectoryActions } from "./ProjectDirectoryActions";
@@ -69,7 +69,7 @@ function dashboard(threads: ProjectDashboard["threads"], extras: Partial<Props> 
       status={null}
       error={null}
       locale="en"
-      labels={projectDashboardLabels(mFallback)}
+      labels={projectDashboardLabels(mSource)}
       refreshDisabled={false}
       onRefresh={vi.fn()}
       showUsage
@@ -222,8 +222,8 @@ it("opens projects by recent activity and searches folder names without exposing
   function Directory() {
     const [query, setQuery] = useState<string | null>(null);
     const [sort, setSort] = useState<ProjectDirectorySort>("recent");
-    const labels = projectDashboardLabels(mFallback);
-    const counts = projectCountLabels(mFallback);
+    const labels = projectDashboardLabels(mSource);
+    const counts = projectCountLabels(mSource);
     return (
       <>
         <ProjectDirectoryActions
@@ -264,7 +264,7 @@ it("opens projects by recent activity and searches folder names without exposing
             },
           ]}
           locale="en-US"
-          labels={projectDashboardLabels(mFallback)}
+          labels={projectDashboardLabels(mSource)}
           renderLink={(target, children, className) => (
             <a href={"#" + target.projectId} className={className}>
               {children}
@@ -306,7 +306,7 @@ it("keeps a narrow RTL page inside its column when titles and topics are long", 
     "סידור מחדש של לוח הפרויקטים כדי שאפשר יהיה לקרוא נושאים ארוכים בלי שהשורה תברח מהמסך";
   const packed = "https://reviews.example.com/projects/dashboard/" + "segment-".repeat(6);
   const threads = [dashboardThread("he", hebrew, hebrew), dashboardThread("url", packed, "Notes")];
-  const labels = projectDashboardLabels(mFallback);
+  const labels = projectDashboardLabels(mSource);
   await using screen = await render(
     <div dir="rtl" style={{ width: 320 }}>
       {dashboard(threads, {
@@ -361,7 +361,7 @@ it("matches project names the way the reader's language folds case", async () =>
         },
       ]}
       locale="tr"
-      labels={projectDashboardLabels(mFallback)}
+      labels={projectDashboardLabels(mSource)}
       renderLink={(target, children, className) => (
         <a href={"#" + target.projectId} className={className}>
           {children}
@@ -373,7 +373,7 @@ it("matches project names the way the reader's language folds case", async () =>
   await expect.element(screen.getByRole("link", { name: /Ankara/ })).not.toBeInTheDocument();
 });
 
-const taskLabels = projectTaskLabels(mFallback);
+const taskLabels = projectTaskLabels(mSource);
 
 function projectTasks(fields: Partial<BeadsProjectTasks> = {}): BeadsProjectTasks {
   const task = (id: string, title: string, status: string) => ({

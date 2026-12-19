@@ -123,9 +123,11 @@ export function makeThreadPullRequests(
     fallbackHost?: string,
   ): ThreadPullRequestKey {
     const parsed = linked.url === undefined ? null : parse(linked.url);
-    if (parsed !== null && parsed.number === linked.number) {
+    if (linked.url !== undefined && parsed !== null && parsed.number === linked.number) {
+      // A host whose pages live on another hostname, like Cursor Origin, names the repository's.
       if (
         parsed.authority !== undefined ||
+        parsed.host !== new URL(linked.url).hostname.toLowerCase() ||
         registry.findByRepositoryKey(`${parsed.host}/${parsed.repository}`) !== undefined
       ) {
         return normalizeThreadPullRequestKey(parsed);

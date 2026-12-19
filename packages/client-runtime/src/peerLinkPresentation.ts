@@ -1,11 +1,11 @@
 import type { PeerLinkSummary } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { type M, mFallback, msg, part, plural } from "gt-i18n";
+import { type M, mSource, msg, part, plural } from "gt-i18n";
 
 import { peerLinkRoutes } from "./connection/routes.ts";
 import { peerLinkHealth, type PeerLinkHealth } from "./state/peerLinks.ts";
 
-export function peerLinkHealthLabel(health: PeerLinkHealth, resolve: M = mFallback): string {
+export function peerLinkHealthLabel(health: PeerLinkHealth, resolve: M = mSource): string {
   switch (health.kind) {
     case "expired":
       return resolve(msg({ context: "status of a link between two machines" })`Expired`);
@@ -36,7 +36,7 @@ const accessLabels = {
   "full-access": msg("Full access"),
 } satisfies Record<PeerLinkSummary["access"], string>;
 
-export function peerLinkMetadata(link: PeerLinkSummary, resolve: M = mFallback) {
+export function peerLinkMetadata(link: PeerLinkSummary, resolve: M = mSource) {
   const when = (value: DateTime.Utc) =>
     DateTime.toDateUtc(value).toLocaleString(undefined, {
       dateStyle: "medium",
@@ -65,7 +65,7 @@ export function peerLinkRow(
   link: PeerLinkSummary,
   nowMs: number,
   checking: boolean,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   const health = peerLinkHealth(link, DateTime.makeUnsafe(nowMs));
   const routes = peerLinkRoutes(link, resolve);

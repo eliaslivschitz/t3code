@@ -24,7 +24,6 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
-import { buildTemporaryWorktreeBranchName } from "@t3tools/shared/git";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -35,7 +34,6 @@ import { m as mNow } from "../i18n/messages.ts";
 import { t3Platform } from "../platform/native.ts";
 import { discardAttachmentFiles, uploadAttachmentsForSend } from "./composerAttachments.ts";
 import { environmentShell } from "./environments.ts";
-import { forgetNitroHotThread, recordNitroHotThreadSent } from "./hotThreadTracker.ts";
 import { alert } from "../ui/uikit.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentSession, sessionHasScope } from "./server.ts";
@@ -43,7 +41,6 @@ import { workspaceConnections } from "./threadList.ts";
 import {
   environmentThreadShells,
   releaseSavedModelPick,
-  retainAcknowledgedThreadMessage,
   threadEnvironment,
   undeliveredThreadKeysAtom,
 } from "./threads.ts";
@@ -239,50 +236,71 @@ function replaceChat(messageId: MessageId, change: (chat: QueuedNewChat) => Queu
 const attempts = new Map<MessageId, number>();
 const inFlight = new Set<MessageId>();
 
-export type PendingThreadMessage = Pick<
-  QueuedNewChat,
-  "environmentId" | "threadId" | "messageId" | "text" | "createdAt"
-> & { readonly attachments: ReadonlyArray<{ readonly name: string }> };
-
 /**
- * The first message of a new thread while it is still queued in the outbox. Once delivered,
- * the prompt moves into `nitroAcknowledgedMessages` so it survives navigation until detail catches up.
+ * A delivered chat's first message, shown on its thread until the server's projection lists it,
+ * as apps/mobile keeps acknowledged messages: worktree setup runs before the message lands.
  */
-export const threadPendingMessageAtom = Atom.family((key: string) =>
-  Atom.make((get): PendingThreadMessage | null =>
-    get(threadOutboxAtom).find((chat) => chatThreadKey(chat) === key) ?? null,
-  ),
+type DeliveredChat = Pick<
+  QueuedNewChat,
+  "environmentId" | "threadId" | "messageId" | "text" | "createdAt" | "failure"
+> & {
+  readonly attachments: QueuedNewChat["attachments"] | ReadonlyArray<ChatAttachment>;
+};
+const deliveredChatsAtom = Atom.make<ReadonlyArray<DeliveredChat>>([]).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:thread-outbox:delivered"),
 );
 
-function finish(
-  chat: QueuedNewChat,
-  delivered?: {
-    readonly sequence?: number;
-    readonly attachments?: ReadonlyArray<ChatAttachment>;
-  },
-) {
+export type PendingThreadMessage = DeliveredChat;
+
+/**
+ * The first message of a new thread whose thread shows nothing yet: still in the outbox, or
+ * delivered while the server prepares its worktree before listing the message.
+ */
+export const threadPendingMessageAtom = Atom.family((key: string) =>
+  Atom.make((get): PendingThreadMessage | null => {
+    const matches = (chat: DeliveredChat) => chatThreadKey(chat) === key;
+    const queued = get(threadOutboxAtom).find(matches);
+    if (queued !== undefined) return queued;
+    return get(deliveredChatsAtom).find(matches) ?? null;
+  }),
+);
+
+let stopPruningDelivered: (() => void) | null = null;
+
+/** Retires delivered stand-ins once their thread lists anything, so a rollback can't revive one. */
+function pruneDelivered() {
+  const shells = appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
+  const listed = new Set(
+    shells.flatMap((shell) =>
+      shell.visibleItemCount > 0
+        ? [scopedThreadKey({ environmentId: shell.environmentId, threadId: shell.id })]
+        : [],
+    ),
+  );
+  const delivered = appAtomRegistry.get(deliveredChatsAtom);
+  const pending = delivered.filter((chat) => !listed.has(chatThreadKey(chat)));
+  if (pending.length !== delivered.length) appAtomRegistry.set(deliveredChatsAtom, pending);
+  if (pending.length === 0) {
+    stopPruningDelivered?.();
+    stopPruningDelivered = null;
+  }
+}
+
+function finish(chat: QueuedNewChat, attachments: DeliveredChat["attachments"] = chat.attachments) {
   attempts.delete(chat.messageId);
   discardAttachmentFiles(chat.attachments);
   releaseSavedModelPick(chat, chat.modelSelection);
-  const attachments = delivered?.attachments ?? [];
-  const text =
-    chat.text.trim().length > 0
-      ? chat.text
-      : attachments.length > 0
-        ? restoreAttachmentOnlyBootstrapPrompt(chat.text, true)
-        : chat.attachments.map((attachment) => attachment.name).join(", ");
-  retainAcknowledgedThreadMessage(
-    {
-      environmentId: chat.environmentId,
-      threadId: chat.threadId,
-      messageId: chat.messageId,
-      text,
-      attachments,
-      ...(chat.context === undefined ? {} : { context: chat.context }),
-      createdAt: chat.createdAt,
-    },
-    delivered?.sequence,
+  const { environmentId, threadId, messageId, text, createdAt } = chat;
+  appAtomRegistry.set(deliveredChatsAtom, [
+    ...appAtomRegistry.get(deliveredChatsAtom),
+    { environmentId, threadId, messageId, text, createdAt, attachments },
+  ]);
+  stopPruningDelivered ??= appAtomRegistry.subscribe(
+    environmentThreadShells.threadShellsAtom,
+    pruneDelivered,
   );
+  pruneDelivered();
   return replaceChat(chat.messageId, () => null);
 }
 
@@ -300,11 +318,6 @@ function fail(chat: QueuedNewChat, message: string) {
   return replaceChat(chat.messageId, (current) => ({ ...current, failure: message }));
 }
 
-const randomHex = (byteLength: number) =>
-  Array.from(new Uint8Array(t3Platform().randomBytes(byteLength)), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
-
 /**
  * One `startTurn` whose bootstrap creates the thread and, for a new worktree, prepares it first,
  * as apps/mobile's outbox delivers a new task. A thread the server already has was delivered.
@@ -321,8 +334,8 @@ async function deliver(chat: QueuedNewChat) {
     }
     const uploaded = await uploadAttachmentsForSend(chat.environmentId, chat.attachments);
     if (uploaded._tag === "Failed") {
-      if (readEnvironmentReady(chat.environmentId)) await fail(chat, uploaded.message);
-      else scheduleRetry(chat);
+      if (uploaded.temporary || !readEnvironmentReady(chat.environmentId)) scheduleRetry(chat);
+      else await fail(chat, uploaded.message);
       return;
     }
     const workspace = await pullRequestWorkspace(chat);
@@ -364,7 +377,6 @@ async function deliver(chat: QueuedNewChat) {
                   prepareWorktree: {
                     projectCwd: chat.projectCwd,
                     baseBranch: chat.branch ?? "HEAD",
-                    branch: buildTemporaryWorktreeBranchName(randomHex),
                     ...(chat.startFromOrigin ? { startFromOrigin: true } : {}),
                     ...(chat.repositories === undefined
                       ? {}
@@ -380,11 +392,7 @@ async function deliver(chat: QueuedNewChat) {
       { reportFailure: false },
     );
     if (result._tag === "Success") {
-      await finish(chat, {
-        sequence: result.value.sequence,
-        attachments: uploaded.references,
-      });
-      recordNitroHotThreadSent({ environmentId: chat.environmentId, threadId: chat.threadId });
+      await finish(chat, uploaded.references);
       return;
     }
     await retryOrFail(chat, result.cause, mNow(msg("The thread could not be started.")));
@@ -507,7 +515,6 @@ export async function removeQueuedChat(messageId: MessageId): Promise<boolean> {
   if (chat === undefined) return true;
   attempts.delete(messageId);
   await replaceChat(messageId, () => null);
-  forgetNitroHotThread({ environmentId: chat.environmentId, threadId: chat.threadId });
   discardAttachmentFiles(chat.attachments);
   return true;
 }

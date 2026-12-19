@@ -1,7 +1,7 @@
-import type { ProviderAdapterV2TurnInput } from "./ProviderAdapter.ts";
+import type { ProviderAdapterTurnInput } from "./ProviderAdapter.ts";
 
-export type ProviderAdapterV2AppContextEntry = NonNullable<
-  ProviderAdapterV2TurnInput["appContext"]
+export type ProviderAdapterAppContextEntry = NonNullable<
+  ProviderAdapterTurnInput["appContext"]
 >[number];
 
 const sanitizeTagName = (key: string): string => {
@@ -9,7 +9,7 @@ const sanitizeTagName = (key: string): string => {
   return cleaned.length > 0 ? cleaned : "context";
 };
 
-const formatEntryBlock = (entry: ProviderAdapterV2AppContextEntry): string => {
+const formatEntryBlock = (entry: ProviderAdapterAppContextEntry): string => {
   const tag = `external_${sanitizeTagName(entry.key)}`;
   return `<${tag} updated_at="${entry.updatedAt}">\n${entry.text}\n</${tag}>`;
 };
@@ -20,7 +20,7 @@ const formatEntryBlock = (entry: ProviderAdapterV2AppContextEntry): string => {
  */
 export const prependAppContext = (
   text: string,
-  appContext: ReadonlyArray<ProviderAdapterV2AppContextEntry> | undefined,
+  appContext: ReadonlyArray<ProviderAdapterAppContextEntry> | undefined,
 ): string => {
   if (appContext === undefined || appContext.length === 0) return text;
   const trimmed = text.trimStart();

@@ -1,6 +1,6 @@
 import { ThreadTopic } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 import { expect, it } from "vite-plus/test";
 import {
   fillLabel,
@@ -26,7 +26,7 @@ it("accepts exactly the topic names the server's schema accepts", () => {
 });
 
 it("counts in whole messages so each language can pluralize", () => {
-  const counts = projectCountLabels(mFallback);
+  const counts = projectCountLabels(mSource);
   expect(counts.threads(1)).toBe("1 thread");
   expect(counts.threads(3)).toBe("3 threads");
   expect(counts.needsYou(1)).toBe("1 needs you");
@@ -35,7 +35,7 @@ it("counts in whole messages so each language can pluralize", () => {
 });
 
 it("isolates user text inside a filled accessible name", () => {
-  const labels = projectDashboardLabels(mFallback);
+  const labels = projectDashboardLabels(mSource);
   expect(fillLabel(labels.renameTopicLabel, "{topic}", "חיפוש")).toBe(
     "Rename topic \u2068חיפוש\u2069",
   );

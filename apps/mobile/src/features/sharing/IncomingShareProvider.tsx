@@ -1,6 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Dialog from "../../components/ui/Dialog";
-import { m } from "../../i18n/messages";
 import Constants from "expo-constants";
 import * as Crypto from "expo-crypto";
 import { EnvironmentId, PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts";
@@ -11,7 +10,7 @@ import {
   type ResolvedSharePayload,
   type SharePayload,
 } from "expo-sharing";
-import { msg } from "gt-react-native";
+import { type M, getMessages, msg } from "gt-react-native";
 import { Atom } from "effect/reactivity";
 import { useSyncExternalStore } from "react";
 import { Platform } from "react-native";
@@ -285,15 +284,17 @@ function getIncomingShareSnapshot() {
   return snapshot;
 }
 
-function reportRefreshFailure(cause: unknown) {
+function reportRefreshFailure(cause: unknown, m: M) {
   console.warn(
     "[incoming-share] refresh failed",
     cause,
     cause instanceof Error ? cause.cause : null,
   );
-  const error =
-    cause instanceof Error ? cause : new Error(m(msg("Could not import shared content.")));
-  Dialog.alert(m(msg("Could not import shared content")), error.message, [
+  const message =
+    cause instanceof Error
+      ? (errorDisplayMessage(cause, m) ?? cause.message)
+      : m(msg("Could not import shared content."));
+  Dialog.alert(m(msg("Could not import shared content")), message, [
     { text: m(msg("Dismiss")), style: "cancel" },
     { text: m(msg("Retry")), onPress: () => void refreshIncomingShares() },
   ]);
@@ -304,7 +305,7 @@ function reportRefreshFailure(cause: unknown) {
 const shareDestinations = new Map<string, "chat" | "camera" | "failed">();
 let askingShareId: string | null = null;
 
-function askShareDestination(shareId: string, count: number) {
+function askShareDestination(shareId: string, count: number, m: M) {
   if (askingShareId === shareId) return;
   askingShareId = shareId;
   const answer = (destination?: "chat" | "camera") => {
@@ -333,7 +334,7 @@ function clearNativeShare() {
   }
 }
 
-function reportCameraImportFailure(shareId: string, cause: unknown) {
+function reportCameraImportFailure(shareId: string, cause: unknown, m: M) {
   shareDestinations.set(shareId, "failed");
   Dialog.alert(
     m(msg("Could not add the video to the camera library")),
@@ -372,7 +373,7 @@ async function routeSharedVideosToCamera(): Promise<boolean> {
   const shareId = await incomingShareIdForPayloads(payloads);
   const destination = shareDestinations.get(shareId);
   if (destination === undefined) {
-    askShareDestination(shareId, payloads.length);
+    askShareDestination(shareId, payloads.length, await getMessages());
     return true;
   }
   if (destination === "failed") return true;
@@ -387,7 +388,7 @@ async function routeSharedVideosToCamera(): Promise<boolean> {
       );
     }
   } catch (cause) {
-    reportCameraImportFailure(shareId, cause);
+    reportCameraImportFailure(shareId, cause, await getMessages());
     return true;
   }
   // A newer share that arrived during the copy replaced this one; leave it for the next refresh.
@@ -417,7 +418,7 @@ const refreshIncomingShares = coalescedRun(async () => {
   } catch (cause) {
     const persisted = await incomingShareInbox.refresh({ ingestNative: false }).catch(() => null);
     publish(persisted ?? snapshot.drafts);
-    reportRefreshFailure(cause);
+    reportRefreshFailure(cause, await getMessages());
   }
 });
 
@@ -478,18 +479,23 @@ export const incomingShareImports = makeIncomingShareImports({
   readDraft: getComposerDraftSnapshot,
   undoMerge: undoComposerDraftMerge,
   mergeIntoDraft: mergeComposerDraftContent,
-  selectAttachments: (share, environmentId) =>
-    selectIncomingShareAttachmentsForServer({
-      attachments: share.attachments,
-      serverConfig: appAtomRegistry.get(
-        serverEnvironment.configValueAtom(EnvironmentId.make(environmentId)),
-      ),
-    }),
+  selectAttachments: (share, environmentId, m) =>
+    selectIncomingShareAttachmentsForServer(
+      {
+        attachments: share.attachments,
+        serverConfig: appAtomRegistry.get(
+          serverEnvironment.configValueAtom(EnvironmentId.make(environmentId)),
+        ),
+      },
+      m,
+    ),
   releaseUnusedAttachments: scheduleUnusedComposerAttachmentCleanup,
-  onWarnings: (warnings) => {
+  onWarnings: async (warnings) => {
+    const m = await getMessages();
     Dialog.alert(m(msg("Some shared content was skipped")), warnings.join("\n"));
   },
-  onImportFailure: (target, error) => {
+  onImportFailure: async (target, error) => {
+    const m = await getMessages();
     Dialog.alert(
       m(msg("Could not import shared content")),
       error instanceof Error
@@ -506,7 +512,8 @@ export const incomingShareImports = makeIncomingShareImports({
       { cancelable: false },
     );
   },
-  onCancelFailure: (target, error) => {
+  onCancelFailure: async (target, error) => {
+    const m = await getMessages();
     Dialog.alert(
       m(msg("Could not cancel import")),
       error instanceof Error

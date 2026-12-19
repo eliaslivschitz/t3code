@@ -66,6 +66,7 @@ function setup() {
     getTranscriber: () => ({
       prepare: async () => ({ locale: "en-US", transcribe: async () => "" }),
     }),
+    canStart: () => true,
     requestPermission: async () => ({ granted: true, canAskAgain: true }),
     configureRecording: async () => {},
     releaseRecording: async () => {},

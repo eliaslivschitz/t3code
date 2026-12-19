@@ -15,8 +15,9 @@ import { Activity, useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 
 import { AppBar, type AppBarMenu } from "../../components/ui/AppBar";
-import { m } from "../../i18n/messages";
+
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { useAttachmentDocument } from "../../lib/attachmentDocument";
 import { nativeViewerErrorMessage } from "../../lib/attachmentDownload";
 import { isFileBackedComposerAttachment } from "../../lib/composerImages";
@@ -134,14 +135,14 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     return uri ? { ...base, uri } : null;
   })();
   const handleNativeOpenError = (error: unknown) => {
-    pendingNativeError.current = nativeViewerErrorMessage(error);
+    pendingNativeError.current = nativeViewerErrorMessage(error, messages);
   };
   const handleNativeClose = () => {
     setNativeOpen(false);
     const message = pendingNativeError.current;
     pendingNativeError.current = null;
     if (nativeViewer === null) {
-      if (message) Dialog.alert(m(msg("Could not open document")), message);
+      if (message) Dialog.alert(messages(msg("Could not open document")), message);
       return;
     }
     if (message) {
@@ -319,7 +320,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
         />
       )}
       <AppBar
-        title={params.name}
+        title={voiceMessageDuration({ ...params, sizeBytes }) === null ? params.name : gt`Audio`}
         subtitle={subtitle}
         onBack={handleBack}
         actions={

@@ -218,42 +218,45 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
     saveThread: Effect.fn("MobileEnvironmentCache.saveThread")(
       function* (environmentId, snapshot, onOversize) {
         const threadId = snapshot.projection.thread.id;
-        const isLatest = threadWriteOrder.beginSave(environmentId, threadId);
-        yield* idle;
-        if (!isLatest()) return;
-        let payload = yield* encodeStoredThreadSnapshot({
-          environmentId,
-          threadId,
-          snapshot,
-        }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
-        if (!isLatest()) return;
-        if (Option.isNone(payload) && onOversize) {
-          const bounded = yield* onOversize;
-          if (
-            !isLatest() ||
-            !bounded ||
-            bounded.projection.thread.id !== threadId ||
-            bounded.snapshotSequence < snapshot.snapshotSequence
-          )
-            return;
-          payload = yield* encodeStoredThreadSnapshot({
-            environmentId,
-            threadId,
-            snapshot: bounded,
-          }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
-        }
-        yield* idle;
-        // Keep the last readable window if even the bounded response exceeds the budget.
-        if (!isLatest() || Option.isNone(payload)) return;
-        yield* database
-          .saveCache(
-            environmentId,
-            "thread",
-            threadId,
-            COMPACT_THREAD_CACHE_SCHEMA_VERSION,
-            payload.value,
-          )
-          .pipe(Effect.mapError(mapDatabaseError("save-thread")));
+        yield* threadWriteOrder.save(environmentId, threadId, (isLatest) =>
+          Effect.gen(function* () {
+            yield* idle;
+            if (!isLatest()) return;
+            let payload = yield* encodeStoredThreadSnapshot({
+              environmentId,
+              threadId,
+              snapshot,
+            }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
+            if (!isLatest()) return;
+            if (Option.isNone(payload) && onOversize) {
+              const bounded = yield* onOversize;
+              if (
+                !isLatest() ||
+                !bounded ||
+                bounded.projection.thread.id !== threadId ||
+                bounded.snapshotSequence < snapshot.snapshotSequence
+              )
+                return;
+              payload = yield* encodeStoredThreadSnapshot({
+                environmentId,
+                threadId,
+                snapshot: bounded,
+              }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
+            }
+            yield* idle;
+            // Keep the last readable window if even the bounded response exceeds the budget.
+            if (!isLatest() || Option.isNone(payload)) return;
+            yield* database
+              .saveCache(
+                environmentId,
+                "thread",
+                threadId,
+                COMPACT_THREAD_CACHE_SCHEMA_VERSION,
+                payload.value,
+              )
+              .pipe(Effect.mapError(mapDatabaseError("save-thread")));
+          }),
+        );
       },
     ),
     removeThread: Effect.fn("MobileEnvironmentCache.removeThread")((environmentId, threadId) => {

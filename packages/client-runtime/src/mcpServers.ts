@@ -18,7 +18,7 @@ import {
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 const decodeMcpServerName = Schema.decodeOption(McpServerName);
@@ -268,7 +268,7 @@ export function mcpServerFromDraft(
   draft: McpServerDraft,
   existingNames: ReadonlySet<string>,
   target: McpServerTarget,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): Result.Result<
   { readonly name: McpServerName; readonly config: McpServerConfig },
   McpServerDraftIssues
@@ -681,7 +681,7 @@ export function buildProjectOpenWaSavePatch(
   settings: Pick<ServerSettings, "projectSettingsOverrides">,
   projectId: ProjectId,
   input: { readonly url: string; readonly key: string },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): Result.Result<ServerSettingsPatch, ProjectOpenWaIssues> {
   const url = parseHttpUrl(input.url);
   const urlIssue =

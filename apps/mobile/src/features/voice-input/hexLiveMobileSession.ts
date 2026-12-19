@@ -5,9 +5,8 @@ import {
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
-import { msg } from "gt-react-native";
+import { mSource as m, msg } from "gt-react-native";
 
-import { m } from "../../i18n/messages";
 import {
   createHexPcmRecorder,
   type HexPcmRecorderHandle,
