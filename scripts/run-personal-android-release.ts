@@ -149,6 +149,8 @@ export const syncReleaseObservations = Effect.fn("syncReleaseObservations")(func
 export const DEFAULT_ESCALATION_THREAD_ID =
   "mcp:launch:ce0609857a22ed79f3ba196fdbaa9068879802d8da941cacb59cca69d89738ba";
 const MAX_LOG_TAIL_CHARS = 4_000;
+// The planner prints one JSON line listing every changed file; an upstream merge made it 3.6MB.
+const MAX_CAPTURED_STDOUT_CHARS = 64_000_000;
 
 export class PipelineError extends Schema.TaggedError<PipelineError>()("PipelineError", {
   stage: Schema.String,
@@ -1555,7 +1557,9 @@ export function runLoggedCommand(input: {
       }
     };
     const takeStdout = (chunk: Buffer, flush: boolean) => {
-      stdout = (stdout + decoder.decode(chunk, { stream: !flush })).slice(-1_000_000);
+      stdout = (stdout + decoder.decode(chunk, { stream: !flush })).slice(
+        -MAX_CAPTURED_STDOUT_CHARS,
+      );
     };
     child.stdout?.on("data", (chunk: Buffer) => {
       takeStdout(chunk, false);
