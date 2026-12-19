@@ -337,6 +337,7 @@ export type SettingsRoutes = {
     readonly accountId?: string;
   };
   ScheduledTasks: undefined;
+  Hooks: undefined;
   ScheduledTask: { readonly environmentId: EnvironmentId; readonly taskId: string | null };
   ScheduledTaskBranch: undefined;
   ScheduledTaskThread: undefined;

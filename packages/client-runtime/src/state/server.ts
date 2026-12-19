@@ -2909,6 +2909,20 @@ export function createServerEnvironmentAtoms<R, E>(
         key: ({ environmentId }) => environmentId,
       },
     }),
+    lifecycleHookRuns: createEnvironmentRpcQueryAtomFamily(runtime, {
+      idleTtlMs: 0,
+      refreshIntervalMs: 15_000,
+      label: "environment-data:lifecycle-hooks:runs",
+      tag: WS_METHODS.lifecycleHooksListRuns,
+    }),
+    lifecycleHooksCancelRun: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:lifecycle-hooks:cancel-run",
+      tag: WS_METHODS.lifecycleHooksCancelRun,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => `${environmentId}:${input.hookRunId}`,
+      },
+    }),
     whatsappGatewayDashboard: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:whatsapp:gateway-dashboard",
       tag: WS_METHODS.whatsappGatewayDashboard,

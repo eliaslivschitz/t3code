@@ -109,6 +109,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "ScheduledTasks":
     case "ScheduledTask":
       return "scheduled-tasks";
+    case "Hooks":
+      return "hooks";
     case "Projects":
     case "Project":
       return "projects";
@@ -408,6 +410,23 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`webhook`,
           ],
           open: openPage("ScheduledTasks"),
+        },
+        {
+          id: "hooks",
+          icon: "bolt.circle",
+          title: m(msg("Hooks")),
+          disabled: noServer,
+          terms: [
+            msg({ context: "settings search keyword" })`lifecycle hooks`,
+            msg({ context: "settings search keyword" })`run settled`,
+            msg({ context: "settings search keyword" })`reviewers`,
+            msg({ context: "settings search keyword" })`review agents`,
+            msg({ context: "settings search keyword" })`after a run`,
+            msg({ context: "settings search keyword" })`script`,
+            msg({ context: "settings search keyword" })`workflow`,
+            msg({ context: "settings search keyword" })`automation`,
+          ],
+          open: openPage("Hooks"),
         },
       ],
     },

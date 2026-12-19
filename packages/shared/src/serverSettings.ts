@@ -423,6 +423,8 @@ export function applyServerSettingsPatch(
     usageModelAliases: usageModelAliasesPatch,
     mcpServers: mcpServersPatch,
     topGit: topGitPatch,
+    // Rules replace as a whole; deepMerge would merge arrays by index.
+    lifecycleHooks: lifecycleHooksPatch,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
     projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
@@ -560,6 +562,19 @@ export function applyServerSettingsPatch(
     ...(patch.providerInstances !== undefined
       ? { providerInstances: patch.providerInstances }
       : {}),
+    ...(lifecycleHooksPatch === undefined
+      ? {}
+      : {
+          lifecycleHooks: {
+            ...current.lifecycleHooks,
+            ...(lifecycleHooksPatch.rules === undefined
+              ? {}
+              : { rules: lifecycleHooksPatch.rules }),
+            ...(lifecycleHooksPatch.maxActiveRunsPerThread === undefined
+              ? {}
+              : { maxActiveRunsPerThread: lifecycleHooksPatch.maxActiveRunsPerThread }),
+          },
+        }),
     magicComposer:
       patch.magicComposer === undefined
         ? current.magicComposer

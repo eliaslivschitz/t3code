@@ -103,6 +103,26 @@ describe("serverSettings helpers", () => {
     expect(() => decodeServerSettingsPatch({ stallWatchdog: { tickMinutes: 0 } })).toThrow();
   });
 
+  it("replaces hook rules as a whole array", () => {
+    const rule = (id: string) =>
+      ({
+        id,
+        name: id,
+        enabled: true,
+        scope: { type: "global" },
+        on: "run_settled",
+        outcomes: ["completed"],
+        action: "off",
+      }) as const;
+    const two = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      lifecycleHooks: { rules: [rule("a"), rule("b")] },
+    });
+    const one = applyServerSettingsPatch(two, { lifecycleHooks: { rules: [rule("c")] } });
+    expect(one.lifecycleHooks.rules.map((entry) => entry.id)).toEqual(["c"]);
+    const tuned = applyServerSettingsPatch(one, { lifecycleHooks: { maxActiveRunsPerThread: 5 } });
+    expect(tuned.lifecycleHooks.rules).toHaveLength(1);
+  });
+
   it("changes a cleanup rule without replacing the machine's other rules", () => {
     const enabled = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
       storageCleanup: { worktreeAfterDays: 8, worktreeOnMerge: true, logsAfterDays: 30 },

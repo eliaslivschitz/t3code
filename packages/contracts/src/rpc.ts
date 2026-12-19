@@ -251,6 +251,13 @@ import {
   BeadsTasksInput,
 } from "./beads.ts";
 import {
+  LifecycleHooksCancelRunInput,
+  LifecycleHooksCancelRunResult,
+  LifecycleHooksError,
+  LifecycleHooksListRunsInput,
+  LifecycleHooksListRunsResult,
+} from "./lifecycleHooks.ts";
+import {
   StallWatchdogError,
   StallWatchdogHistoryInput,
   StallWatchdogHistoryResult,
@@ -814,6 +821,8 @@ export const WS_METHODS = {
   whatsappGatewayPairingQr: "whatsapp.gatewayPairingQr",
   whatsappGatewayPairingCode: "whatsapp.gatewayPairingCode",
   whatsappGatewayStart: "whatsapp.gatewayStart",
+  lifecycleHooksListRuns: "lifecycleHooks.listRuns",
+  lifecycleHooksCancelRun: "lifecycleHooks.cancelRun",
   whatsappGatewayDashboard: "whatsapp.gatewayDashboard",
   serverGetUsageSummary: "server.getUsageSummary",
   serverGetProjectDashboard: "server.getProjectDashboard",
@@ -1593,6 +1602,16 @@ const WsWhatsAppGatewayStartRpc = Rpc.make(WS_METHODS.whatsappGatewayStart, {
   payload: WhatsAppAccount,
   success: Schema.Void,
   error: Schema.Union([EnvironmentAuthorizationError, WhatsAppError]),
+});
+const WsLifecycleHooksListRunsRpc = Rpc.make(WS_METHODS.lifecycleHooksListRuns, {
+  payload: LifecycleHooksListRunsInput,
+  success: LifecycleHooksListRunsResult,
+  error: Schema.Union([EnvironmentAuthorizationError, LifecycleHooksError]),
+});
+const WsLifecycleHooksCancelRunRpc = Rpc.make(WS_METHODS.lifecycleHooksCancelRun, {
+  payload: LifecycleHooksCancelRunInput,
+  success: LifecycleHooksCancelRunResult,
+  error: Schema.Union([EnvironmentAuthorizationError, LifecycleHooksError]),
 });
 const WsWhatsAppGatewayDashboardRpc = Rpc.make(WS_METHODS.whatsappGatewayDashboard, {
   payload: WhatsAppAccount,
@@ -3397,6 +3416,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsWhatsAppGatewayPairingQrRpc,
   WsWhatsAppGatewayPairingCodeRpc,
   WsWhatsAppGatewayStartRpc,
+  WsLifecycleHooksListRunsRpc,
+  WsLifecycleHooksCancelRunRpc,
   WsWhatsAppGatewayDashboardRpc,
   WsServerGetUsageSummaryRpc,
   WsServerGetProjectDashboardRpc,

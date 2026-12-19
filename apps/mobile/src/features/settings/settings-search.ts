@@ -176,6 +176,16 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`judge`,
     msg({ context: "settings search keyword" })`history`,
   ],
+  SettingsHooks: [
+    msg({ context: "settings search keyword" })`hooks`,
+    msg({ context: "settings search keyword" })`lifecycle`,
+    msg({ context: "settings search keyword" })`after a run`,
+    msg({ context: "settings search keyword" })`reviewers`,
+    msg({ context: "settings search keyword" })`review panel`,
+    msg({ context: "settings search keyword" })`script`,
+    msg({ context: "settings search keyword" })`workflow`,
+    msg({ context: "settings search keyword" })`wake`,
+  ],
   SettingsMcpServers: [
     "mcp",
     msg({ context: "settings search keyword" })`tools`,

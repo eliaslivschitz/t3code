@@ -103,6 +103,7 @@ export function withCreationProvenance(
         delegatedFrom: _delegatedFrom,
         initialMessage: _initialMessage,
         workflowRun: _workflowRun,
+        hookRun: _hookRun,
         ...rest
       } = command;
       return { ...rest, ...provenance };

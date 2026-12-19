@@ -1043,6 +1043,7 @@ export function notificationChildThreadId(
     case "monitor":
     case "background_task":
     case "system":
+    case "hook":
       return undefined;
     default:
       source satisfies never;

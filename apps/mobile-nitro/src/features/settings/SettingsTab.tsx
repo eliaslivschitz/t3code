@@ -29,6 +29,7 @@ import { ArchiveScreen } from "./ArchiveScreen.tsx";
 import { ConnectOnboardingScreen } from "./ConnectOnboardingScreen.tsx";
 import { EnvironmentScreen } from "./EnvironmentScreen.tsx";
 import { EnvironmentsScreen } from "./EnvironmentsScreen.tsx";
+import { HooksScreen } from "./HooksScreen.tsx";
 import { LabsScreen } from "./LabsScreen.tsx";
 import { NavigationTabsScreen } from "./NavigationTabsScreen.tsx";
 import { NotificationsScreen } from "./NotificationsScreen.tsx";
@@ -83,6 +84,7 @@ const StandardSourceControlProviderScreen = standardSettings(SourceControlProvid
 const StandardIssueTrackerScreen = standardSettings(IssueTrackerScreen);
 const StandardScheduledTasksScreen = standardSettings(ScheduledTasksScreen);
 const StandardScheduledTaskScreen = standardSettings(ScheduledTaskScreen);
+const StandardHooksScreen = standardSettings(HooksScreen);
 const StandardProjectsScreen = standardSettings(ProjectsScreen);
 const StandardProjectScreen = standardSettings(ProjectScreen);
 const StandardAboutScreen = standardSettings(AboutScreen);
@@ -224,6 +226,12 @@ export function SettingsTab() {
         component={StandardScheduledTasksScreen}
         getId={() => "ScheduledTasks"}
         options={{ title: m(msg("Scheduled tasks")) }}
+      />
+      <SettingsStack.Screen
+        name="Hooks"
+        component={StandardHooksScreen}
+        getId={() => "Hooks"}
+        options={{ title: m(msg("Hooks")) }}
       />
       <SettingsStack.Screen
         name="ScheduledTask"

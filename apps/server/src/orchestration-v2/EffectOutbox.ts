@@ -148,6 +148,10 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     type: Schema.Literal("memory.extract"),
     messageId: MessageId,
   }),
+  Schema.Struct({
+    type: Schema.Literal("lifecycle-hooks.dispatch"),
+    runId: RunId,
+  }),
 ]);
 export type OrchestrationEffectRequestV2 = typeof OrchestrationEffectRequestV2.Type;
 
@@ -164,6 +168,7 @@ export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   "thread-title.generate",
   "delegated-tasks.stop",
   "memory.extract",
+  "lifecycle-hooks.dispatch",
 ] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
 
 export const PROCESS_BOUND_EFFECT_TYPES = [
@@ -399,8 +404,21 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               )
               OR
               (
-                candidate.effect_type NOT IN ('thread-title.generate', 'memory.extract')
-                AND active.effect_type NOT IN ('thread-title.generate', 'memory.extract')
+                candidate.effect_type = 'lifecycle-hooks.dispatch'
+                AND active.effect_type = 'lifecycle-hooks.dispatch'
+              )
+              OR
+              (
+                candidate.effect_type NOT IN (
+                  'thread-title.generate',
+                  'memory.extract',
+                  'lifecycle-hooks.dispatch'
+                )
+                AND active.effect_type NOT IN (
+                  'thread-title.generate',
+                  'memory.extract',
+                  'lifecycle-hooks.dispatch'
+                )
               )
             )
             -- A conversation-only rewind touches no files, and a capture that commits after it

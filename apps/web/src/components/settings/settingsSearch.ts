@@ -34,6 +34,7 @@ export type SettingsPath =
   | "/settings/memory"
   | "/settings/beads"
   | "/settings/stall-watchdog"
+  | "/settings/hooks"
   | "/settings/openwa"
   | "/settings/mcp"
   | "/settings/tools"
@@ -124,6 +125,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/memory": msg("Memory"),
   "/settings/beads": msg("Beads"),
   "/settings/stall-watchdog": msg("Stall watchdog"),
+  "/settings/hooks": msg("Hooks"),
   "/settings/openwa": "OpenWA",
   "/settings/mcp": msg("MCP servers"),
   "/settings/threads": msg("Threads"),
@@ -181,6 +183,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/memory",
       "/settings/beads",
       "/settings/stall-watchdog",
+      "/settings/hooks",
       "/settings/mcp",
       "/settings/magic-composer",
       "/settings/decision-engine",
@@ -1985,6 +1988,34 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("stall watchdog history log verdicts nudges beads skipped errors clear")],
   },
   {
+    id: "lifecycle-hooks-status",
+    title: msg("Hooks status"),
+    to: "/settings/hooks",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: [msg("hooks lifecycle active runs limit per thread when an agent finishes")],
+  },
+  {
+    id: "lifecycle-hooks-rules",
+    title: msg("Hook rules"),
+    to: "/settings/hooks",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: [
+      msg(
+        "hook rules lifecycle run settled finish script agents reviewers workflow notice wake outcomes subagent",
+      ),
+    ],
+  },
+  {
+    id: "lifecycle-hooks-runs",
+    title: msg("Recent hook runs"),
+    to: "/settings/hooks",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: [msg("hook runs history results reviewer cancel exit code output")],
+  },
+  {
     id: "memory-engines",
     title: msg("Memory engines"),
     to: "/settings/memory",
@@ -2053,6 +2084,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/memory": "environment",
   "/settings/beads": "environment",
   "/settings/stall-watchdog": "environment",
+  "/settings/hooks": "environment",
   "/settings/openwa": "environment",
   "/settings/mcp": null,
   "/settings/threads": null,

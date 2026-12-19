@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
-import { AuthProvidersManageScope, AuthSettingsWriteScope } from "./auth.ts";
+import {
+  AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
+  AuthSettingsWriteScope,
+} from "./auth.ts";
 import { DEFAULT_READ_ALOUD_SETTINGS } from "./readAloud.ts";
 import { type CommandId, ProjectId } from "./baseSchemas.ts";
 import { DEFAULT_MAGIC_COMPOSER_SETTINGS } from "./magicComposer.ts";
@@ -430,6 +434,48 @@ describe("Magic Composer server settings", () => {
       requiredScopesForServerSettingsPatch({
         magicComposer: { enabled: true },
       }),
+    ).toEqual([AuthSettingsWriteScope]);
+  });
+
+  it("decodes hook rules with completed outcomes and gates hook actions on operate scope", () => {
+    const rule = {
+      id: "r1",
+      name: "Run tests",
+      enabled: true,
+      scope: { type: "global" },
+      on: "run_settled",
+      action: "script",
+      script: { scriptId: "test" },
+    } as const;
+    const decoded = decodeServerSettings({ lifecycleHooks: { rules: [rule] } }).lifecycleHooks;
+    expect(decoded.rules[0]?.outcomes).toEqual(["completed"]);
+    expect(decoded.maxActiveRunsPerThread).toBe(3);
+    const patch = decodeServerSettingsPatch({
+      lifecycleHooks: { rules: [rule] },
+    });
+    expect(requiredScopesForServerSettingsPatch(patch)).toEqual([
+      AuthSettingsWriteScope,
+      AuthOrchestrationOperateScope,
+    ]);
+    const agentsRule = {
+      id: "r2",
+      name: "Review",
+      enabled: true,
+      scope: { type: "global" },
+      on: "run_settled",
+      action: "off",
+      agents: { prompt: "Review", reviewers: [{}], runtimeMode: "full-access" },
+    } as const;
+    expect(
+      requiredScopesForServerSettingsPatch(
+        decodeServerSettingsPatch({ lifecycleHooks: { rules: [agentsRule] } }),
+      ),
+    ).toEqual([AuthSettingsWriteScope, AuthOrchestrationOperateScope]);
+    expect(() =>
+      decodeServerSettings({ lifecycleHooks: { rules: [rule, { ...rule, name: "Again" }] } }),
+    ).toThrow();
+    expect(
+      requiredScopesForServerSettingsPatch({ lifecycleHooks: { maxActiveRunsPerThread: 2 } }),
     ).toEqual([AuthSettingsWriteScope]);
   });
 

@@ -60,6 +60,7 @@ import { UsageService } from "../usage/UsageService.ts";
 import { SecretRequests } from "../secrets/SecretRequests.ts";
 import { FeedbackStore } from "../feedback/FeedbackStore.ts";
 import { DecisionEngine } from "../decisionEngine/DecisionEngine.ts";
+import { LifecycleHooks } from "../lifecycleHooks/LifecycleHooks.ts";
 import { BeadBranchStatus } from "../beads/BeadBranchStatus.ts";
 import { BeadsService } from "../beads/BeadsService.ts";
 import { AnalyticsService } from "../telemetry/AnalyticsService.ts";
@@ -117,6 +118,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(SecretRequests)({}),
   Layer.mock(FeedbackStore)({}),
   Layer.mock(DecisionEngine)({}),
+  Layer.mock(LifecycleHooks)({}),
   Layer.mock(BeadsService)({}),
   Layer.mock(BeadBranchStatus)({}),
   NodeSqliteClient.layer({ filename: ":memory:" }),

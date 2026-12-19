@@ -38,6 +38,7 @@ import {
   isDelegatedAppThread,
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
+  LIFECYCLE_HOOK_REVIEWER_ID_PREFIX,
   MessageId,
   type NodeId,
   type ModelSelection,
@@ -4544,11 +4545,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? {}
         : { delegatedFrom: command.delegatedFrom }),
       ...(command.workflowRun === undefined ? {} : { workflowRun: command.workflowRun }),
+      ...(command.hookRun === undefined ? {} : { hookRun: command.hookRun }),
       lineage: {
         parentThreadId: null,
         relationshipToParent: null,
         rootThreadId: command.threadId,
-        ...(command.workflowRun === undefined ? {} : { workflowStep: true }),
+        // A hook's reviewer is reached from its hook run, so it stays out of thread lists too.
+        ...(command.workflowRun === undefined && command.hookRun === undefined
+          ? {}
+          : { workflowStep: true }),
       },
       forkedFrom: null,
       createdAt: now,
@@ -19097,6 +19102,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
   });
+  // The one durable signal lifecycle hooks consume. The effect id makes the repeats of a
+  // settled run's update (after capture, after a failed capture) enqueue it only once.
+  const enqueueLifecycleHooks = Effect.fn("Orchestrator.enqueueLifecycleHooks")(function* (
+    threadId: ThreadId,
+    runId: RunId,
+  ) {
+    const settings = yield* serverSettings.getSettings;
+    const hasRule = settings.lifecycleHooks.rules.some(
+      (rule) => rule.enabled && rule.action !== "off",
+    );
+    // A reviewer's settled run still reports back after its rule is gone. Its id says so with no read.
+    if (!hasRule && !threadId.startsWith(LIFECYCLE_HOOK_REVIEWER_ID_PREFIX)) return;
+    yield* effectOutbox.enqueue([
+      {
+        id: `effect:lifecycle-hooks.dispatch:${runId}`,
+        commandId: CommandId.make(`command:lifecycle-hooks.dispatch:${runId}`),
+        threadId,
+        request: { type: "lifecycle-hooks.dispatch", runId },
+      },
+    ]);
+    yield* effectOutbox.notifyAvailable(1);
+  });
   const handleRunUpdate = Effect.fn("Orchestrator.handleRunUpdate")(
     function* (stored: OrchestrationV2StoredEvent, afterCaptureFailure = false) {
       if (stored.event.type !== "run.updated") return;
@@ -19127,6 +19154,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // The retry takes over what the run's load kept running.
           if (!retries) yield* endRestartLoad(threadId, run.id);
         }
+        // After the continuation above is queued: a reviewer's collection reads whether one is owed.
+        yield* enqueueLifecycleHooks(threadId, run.id).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Failed to enqueue lifecycle hooks for a settled run", {
+              threadId,
+              runId: run.id,
+              cause,
+            }),
+          ),
+        );
         yield* threadDispatch
           .withLock(
             threadId,

@@ -162,6 +162,7 @@ import ForkMigration0131 from "./Migrations/131_DropWorkItems.ts";
 import ForkMigration0132 from "./Migrations/132_BeadBranches.ts";
 import ForkMigration0133 from "./Migrations/133_StallWatchdogHistory.ts";
 import ForkMigration0134 from "./Migrations/134_BeadsThreadSync.ts";
+import ForkMigration0135 from "./Migrations/135_LifecycleHookRuns.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -312,6 +313,7 @@ const forkMigrationEffects = {
   132: ForkMigration0132,
   133: ForkMigration0133,
   134: ForkMigration0134,
+  135: ForkMigration0135,
 };
 
 // Fork-only migrations live in their own ledger table; see forkMigrationLedger.ts.
