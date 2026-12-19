@@ -54,6 +54,10 @@ import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
 import type { PdfViewState } from "./PdfViewer";
 
 import { useOpenLink } from "~/browser/useOpenLink";
+import {
+  WEB_VOICE_TIMELINE_ACTION_REGEX,
+  useWebVoiceTimeline,
+} from "~/components/chat/useWebVoiceTimeline";
 import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
 import type { ExpandedImagePreview } from "~/components/chat/ExpandedImagePreview";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
@@ -385,6 +389,12 @@ export function HtmlRenderDocument(props: {
   const theme = useHtmlRenderTheme();
   const internalFrameRef = useRef<HTMLIFrameElement>(null);
   const frameRef = props.frameRef ?? internalFrameRef;
+  const webVoiceTimeline = useWebVoiceTimeline({
+    enabled: props.threadPage !== undefined,
+    postMessage: (message) => {
+      frameRef.current?.contentWindow?.postMessage(message, "*");
+    },
+  });
   const [src] = useState(
     () =>
       `${props.src.split("#", 1)[0]}${htmlRenderThemeFragment(theme)}${props.containScroll ? HTML_RENDER_CONTAIN_SCROLL_FRAGMENT : ""}`,
@@ -515,6 +525,21 @@ export function HtmlRenderDocument(props: {
   // focus by script, so this blocks opens on load, though not a page that waits for the
   // reader's next input.
   const onFrameMessage = useEffectEvent((frame: HTMLIFrameElement, event: MessageEvent) => {
+    if (
+      props.threadPage !== undefined &&
+      typeof event.data === "string" &&
+      event.data.startsWith("t3:voice-timeline:")
+    ) {
+      const view = frame.ownerDocument.defaultView ?? window;
+      const focused = frame.ownerDocument.activeElement === frame;
+      const vouched = focused && view.navigator.userActivation?.isActive !== false;
+      if (vouched) {
+        const action = event.data.slice("t3:voice-timeline:".length);
+        if (action === "open" || action === "close" || WEB_VOICE_TIMELINE_ACTION_REGEX.test(action))
+          webVoiceTimeline.handleAction(action);
+      }
+      return;
+    }
     const height = readHtmlRenderContentHeight(event.data);
     if (height !== undefined) {
       props.onContentHeight?.(height);
@@ -632,6 +657,9 @@ export function HtmlRenderDocument(props: {
           // Covers a theme change that landed while the page was loading.
           postTheme();
           postShortcuts();
+          if (props.threadPage !== undefined) {
+            frame.contentWindow?.postMessage({ type: "t3-voice-timeline-ready", host: "web" }, "*");
+          }
         }}
         // Match the blank document's scheme to avoid dark-mode white flashes, then follow the app after load.
         className={cn("border-0 scheme-light", props.className)}

@@ -249,7 +249,7 @@ export function HtmlRenderWebView(props: {
               if (action === "open") props.timeline.open();
               else if (action === "close") props.timeline.close();
               else if (
-                /^(?:(?:clip|tag):\d{1,3}:\d{1,3}:[0-3]|preview(?:-clear)?:[01]{1,300}|play-clear:\d{1,3}:\d{1,3}|chain:[01]{4}:(?:podcasts|spotify|youtube|broadcast|bypass):(?:40|70|100):[01]:(?:balanced|precision|recall)|cancel-chain|stop-play)$/.test(
+                /^(?:(?:clip|tag):\d{1,3}:\d{1,3}:[0-3]|preview(?:-clear)?:[01]{1,300}|play-clear:\d{1,3}:\d{1,3}|chain:[01]{4}:(?:podcasts|spotify|youtube|broadcast|bypass):(?:40|70|100):[01]:(?:balanced|precision|recall)|start-live:[0-4]:0\.[0-8][0-9]|stop-live|clear-audio|cancel-chain|stop-play)$/.test(
                   action,
                 )
               )

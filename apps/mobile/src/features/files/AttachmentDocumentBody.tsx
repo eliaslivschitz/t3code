@@ -195,6 +195,8 @@ function TimelineThreadPage(props: {
   const gt = useGT();
   const ref = useRef<WebView<object>>(null);
   const actionId = useRef(0);
+  const readyRef = useRef(false);
+  const pendingAction = useRef<string | null>(null);
   const [action, setAction] = useState("");
   const [open, setOpen] = useState(false);
   const publish = useCallback((payload: string) => {
@@ -203,6 +205,8 @@ function TimelineThreadPage(props: {
     );
   }, []);
   const close = useCallback(() => {
+    readyRef.current = false;
+    pendingAction.current = null;
     setOpen(false);
     setAction("");
   }, []);
@@ -231,16 +235,46 @@ function TimelineThreadPage(props: {
           close,
           open: () => setOpen(true),
           action: (value) => {
-            if (open) setAction(`${++actionId.current}:${value}`);
+            if (value.startsWith("start-live:")) {
+              if (!open) {
+                pendingAction.current = value;
+                setOpen(true);
+              } else if (!readyRef.current) {
+                pendingAction.current = value;
+              } else {
+                setAction(`${++actionId.current}:${value}`);
+              }
+            } else if (open) {
+              setAction(`${++actionId.current}:${value}`);
+            }
           },
         }}
       />
       {open && NativeTimeline ? (
-        <View className="flex-row bg-sheet" style={{ height: 196, maxHeight: "46%" }}>
+        <View className="flex-row bg-sheet" style={{ height: 112, maxHeight: "34%" }}>
           <NativeTimeline
             style={{ flex: 1 }}
             timelineAction={action}
-            onVoiceTimeline={(event) => publish(event.nativeEvent.payload)}
+            onVoiceTimeline={(event) => {
+              const payload = event.nativeEvent.payload;
+              publish(payload);
+              try {
+                const parsed = JSON.parse(payload) as { type?: unknown };
+                if (parsed.type === "ready") {
+                  readyRef.current = true;
+                  const queued = pendingAction.current;
+                  if (queued !== null) {
+                    pendingAction.current = null;
+                    setAction(`${++actionId.current}:${queued}`);
+                  }
+                } else if (parsed.type === "unavailable") {
+                  readyRef.current = false;
+                  pendingAction.current = null;
+                }
+              } catch {
+                // Ignore malformed event payloads.
+              }
+            }}
           />
           <Pressable
             accessibilityRole="button"

@@ -89,6 +89,9 @@ class DesertAntAudioLab(private val context: Context) {
         "|preview(?:-clear)?:[01]{1,300}" +
         "|play-clear:\\d{1,3}:\\d{1,3}" +
         "|chain:[01]{4}:(?:podcasts|spotify|youtube|broadcast|bypass):(?:40|70|100):[01]:(?:balanced|precision|recall)" +
+        "|start-live:[0-4]:0\\.[0-8][0-9]" +
+        "|stop-live" +
+        "|clear-audio" +
         "|cancel-chain" +
         "|stop-play)"
 
