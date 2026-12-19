@@ -53,6 +53,8 @@ interface NativeT3PlusAndroidControl {
   setThreadSyncEnabled?(enabled: boolean): Promise<boolean>;
   isThreadSyncEnabled?(): boolean;
   isThreadSyncHolding?(): boolean;
+  checkRecentUserInteraction?(windowMs: number, consume: boolean): boolean;
+  dispatchVoiceTimelineAction?(action: string): boolean;
 }
 
 export interface AndroidMailboxStagedApk {
@@ -178,6 +180,27 @@ export function isThreadSyncHolding(): boolean {
   if (typeof read !== "function") return false;
   try {
     return read() === true;
+  } catch {
+    return false;
+  }
+}
+
+export function checkRecentAndroidUserInteraction(windowMs: number, consume: boolean): boolean {
+  const mod = getNativeModule();
+  if (!mod?.checkRecentUserInteraction) return false;
+  try {
+    return mod.checkRecentUserInteraction(windowMs, consume) === true;
+  } catch {
+    return false;
+  }
+}
+
+/** `null` when this native build predates direct dispatch; callers then use the view prop. */
+export function dispatchAndroidVoiceTimelineAction(wrappedAction: string): boolean | null {
+  const mod = getNativeModule();
+  if (!mod?.dispatchVoiceTimelineAction) return null;
+  try {
+    return mod.dispatchVoiceTimelineAction(wrappedAction) === true;
   } catch {
     return false;
   }

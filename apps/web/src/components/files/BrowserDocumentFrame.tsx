@@ -533,11 +533,13 @@ export function HtmlRenderDocument(props: {
       const view = frame.ownerDocument.defaultView ?? window;
       const focused = frame.ownerDocument.activeElement === frame;
       const vouched = focused && view.navigator.userActivation?.isActive !== false;
-      if (vouched) {
-        const action = event.data.slice("t3:voice-timeline:".length);
-        if (action === "open" || action === "close" || WEB_VOICE_TIMELINE_ACTION_REGEX.test(action))
-          webVoiceTimeline.handleAction(action);
-      }
+      const action = event.data.slice("t3:voice-timeline:".length);
+      // Opening only reads status and never starts the mic, so it needs no recent activity.
+      if (
+        action === "open" ||
+        (vouched && (action === "close" || WEB_VOICE_TIMELINE_ACTION_REGEX.test(action)))
+      )
+        webVoiceTimeline.handleAction(action);
       return;
     }
     const height = readHtmlRenderContentHeight(event.data);

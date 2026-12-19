@@ -80,7 +80,7 @@ class DesertAntAudioLab(private val context: Context) {
     private const val MAX_TURNS = 200
     private const val MAX_OVERLAPS = 100
     private const val MAX_FILLERS = 200
-    private const val EMBED_DIM = 512
+    private const val MIN_EMBED_DIM = 64
     private const val NPU_WINDOW_SAMPLES = 8_000
     private const val MIN_CPU_EMBED_SAMPLES = 6_400
 
@@ -93,7 +93,15 @@ class DesertAntAudioLab(private val context: Context) {
         "|stop-live" +
         "|clear-audio" +
         "|cancel-chain" +
-        "|stop-play)"
+        "|stop-play" +
+        "|enroll" +
+        "|enroll-mask:[01]{1,300}" +
+        "|reset-profile" +
+        "|set-learning:[01]" +
+        "|set-auto-who:[01]" +
+        "|undo-learning" +
+        "|set-model:(?:base|v2|large)" +
+        "|export-timeline)"
 
     private val WRAPPED_ACTION_REGEX = Regex("^[0-9]+:$ACTION_BODY_PATTERN$")
     private val CHAIN_REGEX =
@@ -527,7 +535,7 @@ class DesertAntAudioLab(private val context: Context) {
     synchronized(stateLock) {
       profile =
         if (vector == null) null
-        else if (vector.size == EMBED_DIM) normalize(vector)
+        else if (vector.size >= MIN_EMBED_DIM) normalize(vector)
         else null
     }
   }
@@ -620,14 +628,15 @@ class DesertAntAudioLab(private val context: Context) {
     if (trimmed.size >= NPU_WINDOW_SAMPLES) {
       val maxStart = trimmed.size - NPU_WINDOW_SAMPLES
       val windowCount = min(8, 1 + maxStart / 4_000)
-      val mean = FloatArray(EMBED_DIM)
+      val mean = FloatArray(enrolledProfile.size)
       var accepted = 0
       for (i in 0 until windowCount) {
         val start = if (windowCount == 1) 0 else (i.toLong() * maxStart / (windowCount - 1)).toInt()
         val window = trimmed.copyOfRange(start, start + NPU_WINDOW_SAMPLES)
         val fbank = extractKaldiFbank(window)
         val emb = embedder.embed(fbank)?.let(::normalize) ?: continue
-        for (j in 0 until EMBED_DIM) mean[j] += emb[j]
+        if (emb.size != enrolledProfile.size) continue
+        for (j in mean.indices) mean[j] += emb[j]
         accepted++
       }
       if (accepted == 0) return null
@@ -637,6 +646,7 @@ class DesertAntAudioLab(private val context: Context) {
     }
     val fbank = extractKaldiFbank(trimmed)
     val emb = embedder.embed(fbank)?.let(::normalize) ?: return null
+    if (emb.size != enrolledProfile.size) return null
     val score = dot(emb, enrolledProfile)
     return if (score.isFinite()) round3(score) else null
   }

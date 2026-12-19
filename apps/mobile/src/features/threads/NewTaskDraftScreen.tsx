@@ -3,6 +3,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { DraftEnvironmentControl } from "./DraftEnvironmentControl";
 import { NativeScrollEdgeEffectsContext } from "../../native/NativeScrollViewMarker";
 import { DraftThreadHeader } from "./DraftThreadHeader";
+import { InlineNewTaskProjectPicker } from "./InlineNewTaskProjectPicker";
 import { useComposerAttachmentActions } from "../../state/use-composer-attachment-actions";
 import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import { submittedThreadParams } from "./thread-route-state";
@@ -30,7 +31,7 @@ import {
   useRoute,
 } from "@react-navigation/native";
 import { useEffect, useRef, useState } from "react";
-import { Platform, Pressable, View } from "react-native";
+import { BackHandler, Platform, Pressable, View } from "react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { KeyboardController, KeyboardStickyView } from "react-native-keyboard-controller";
 
@@ -284,6 +285,7 @@ export function NewTaskDraftScreen(props: {
   const queuesInsteadOfStarting = !environmentConnected || attachmentsUploading;
   const promptInputRef = useRef<ComposerEditorHandle>(null);
   const loadedBranchesProjectKeyRef = useRef<string | null>(null);
+  const [projectPickerOpen, setProjectPickerOpen] = useState(false);
   const [isReturningToProjectPicker, setIsReturningToProjectPicker] = useState(false);
   const incomingShare = props.incomingShareId ? getShare(props.incomingShareId) : null;
   const requestedInitialProjectAvailable = Boolean(
@@ -440,6 +442,16 @@ export function NewTaskDraftScreen(props: {
     props.incomingShareId,
     requestedInitialProjectAvailable,
   ]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the inline project picker on Android hardware back
+  useEffect(() => {
+    if (!projectPickerOpen) return;
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      setProjectPickerOpen(false);
+      return true;
+    });
+    return () => subscription.remove();
+  }, [projectPickerOpen]);
 
   const lastInitialProjectRefRef = useRef(props.initialProjectRef);
   const initialPickerRef = useRef<"open" | "dismissed" | null>(null);
@@ -705,6 +717,7 @@ export function NewTaskDraftScreen(props: {
     if (!message) {
       return null;
     }
+    setProjectPickerOpen(false);
     // Persist locally before clearing or leaving the draft; server setup runs on the thread.
     flow.setSubmitting(true);
     const queued = await settlePromise(() => enqueueThreadOutboxMessage(message));
@@ -759,7 +772,7 @@ export function NewTaskDraftScreen(props: {
     }
     promptInputRef.current?.blur();
     void KeyboardController.dismiss({ animated: true });
-    navigation.navigate("NewTaskProject", { incomingShareId: props.incomingShareId });
+    setProjectPickerOpen((open) => !open);
   };
   const openContextPicker = (
     routeName: "NewTaskBranch" | "NewTaskEnvironment" | "NewTaskRepositories",
@@ -850,7 +863,29 @@ export function NewTaskDraftScreen(props: {
   );
   // The nested hero scroll view does not receive UIKit's automatic navigation inset in split columns.
   const heroViewport = (headerInset: number, bottomInset: number, viewportHeight: number) =>
-    viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? null : (
+    projectPickerOpen ? (
+      <NativeScrollEdgeEffectsContext
+        value={{ top: "hidden", bottom: "hidden", left: "hidden", right: "hidden" }}
+      >
+        <View
+          collapsable={false}
+          style={{
+            position: "absolute",
+            top: headerInset,
+            bottom: bottomInset,
+            left: 0,
+            right: 0,
+            overflow: "hidden",
+          }}
+        >
+          <InlineNewTaskProjectPicker
+            incomingShareId={props.incomingShareId}
+            onSelectProject={setProject}
+            onClose={() => setProjectPickerOpen(false)}
+          />
+        </View>
+      </NativeScrollEdgeEffectsContext>
+    ) : viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? null : (
       <NativeScrollEdgeEffectsContext
         value={{ top: "hidden", bottom: "hidden", left: "hidden", right: "hidden" }}
       >
@@ -1138,7 +1173,10 @@ export function NewTaskDraftScreen(props: {
         serverConfig={selectedEnvironmentServerConfig}
         usesAutomaticContentInsets
         onOpenConnectionEditor={() => navigation.navigate("Connections")}
-        onChangeDraftMessage={flow.setPrompt}
+        onChangeDraftMessage={(text) => {
+          if (projectPickerOpen) setProjectPickerOpen(false);
+          flow.setPrompt(text);
+        }}
         onPickDraftMedia={handlePickMedia}
         onPickDraftFiles={handlePickFiles}
         onNativePasteImages={handleNativePasteImages}

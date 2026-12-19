@@ -290,6 +290,14 @@ class BbAndroidControlModule(private val reactContext: ReactApplicationContext) 
     @ReactMethod(isBlockingSynchronousMethod = true)
     fun isThreadSyncHolding(): Boolean = ThreadSyncService.isHolding()
 
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun checkRecentUserInteraction(windowMs: Double, consume: Boolean): Boolean =
+        BbBridgeCoordinator.checkRecentUserInteraction(windowMs.toLong().coerceIn(0L, 10_000L), consume)
+
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun dispatchVoiceTimelineAction(action: String): Boolean =
+        VoiceTimelineView.dispatchActiveAction(action)
+
     @ReactMethod
     fun addListener(@Suppress("UNUSED_PARAMETER") eventName: String) = Unit
 

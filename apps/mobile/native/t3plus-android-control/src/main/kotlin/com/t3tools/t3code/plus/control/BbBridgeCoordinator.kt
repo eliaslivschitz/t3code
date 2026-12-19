@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.modules.core.DeviceEventManagerModule
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +33,22 @@ object BbBridgeCoordinator {
 
     @Volatile
     private var pendingNavigationPath: String? = null
+
+    @Volatile
+    private var lastUserInteractionUptimeMs: Long = -1L
+
+    fun recordUserInteraction() {
+        lastUserInteractionUptimeMs = SystemClock.uptimeMillis()
+    }
+
+    fun checkRecentUserInteraction(windowMs: Long, consume: Boolean): Boolean {
+        val ts = lastUserInteractionUptimeMs
+        if (ts < 0L) return false
+        val age = SystemClock.uptimeMillis() - ts
+        val fresh = age in 0L..windowMs
+        if (fresh && consume) lastUserInteractionUptimeMs = -1L
+        return fresh
+    }
 
     fun getActiveServerUrl(context: Context): String? {
         activeServerUrl?.let { return it }
