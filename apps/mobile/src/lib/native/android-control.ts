@@ -1,4 +1,8 @@
-import type { PhoneBridgeMailboxEnrollResult, PhoneBridgePublicJwk } from "@t3tools/contracts";
+import type {
+  PhoneBridgeMailboxEnrollResult,
+  PhoneBridgePublicJwk,
+  PhoneBridgeRequestCaller,
+} from "@t3tools/contracts";
 import { NativeModules, Platform } from "react-native";
 
 export type AndroidControlScreen = "roles" | "permissions" | "apps" | "webapps";
@@ -283,6 +287,7 @@ let bridgeSeq = 0;
 export async function dispatchAndroidBridge(
   method: string,
   params?: Record<string, unknown>,
+  caller?: PhoneBridgeRequestCaller,
 ): Promise<AndroidBridgeDispatchReply> {
   const mod = getNativeModule();
   if (!mod) {
@@ -318,6 +323,7 @@ export async function dispatchAndroidBridge(
     id,
     method,
     ...(params !== undefined ? { params } : {}),
+    ...(caller !== undefined ? { caller } : {}),
   });
   try {
     const raw = await mod.dispatchBridge(wire);

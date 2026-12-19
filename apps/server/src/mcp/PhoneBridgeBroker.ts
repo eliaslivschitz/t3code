@@ -10,6 +10,7 @@ import {
   type PhoneBridgeConnectInput,
   type PhoneBridgeDeviceSummary,
   PhoneBridgeError,
+  type PhoneBridgeRequestCaller,
   type PhoneBridgeResponseInput,
   type PhoneBridgeStreamEvent,
 } from "@t3tools/contracts";
@@ -55,6 +56,7 @@ export interface PhoneBridgeInvokeInput {
   readonly method: string;
   readonly params?: Record<string, unknown> | undefined;
   readonly timeoutMs?: number | undefined;
+  readonly caller?: PhoneBridgeRequestCaller | undefined;
 }
 
 /** The auth session a phone connects with. Its DPoP key, proven at socket upgrade, is what an enrollment binds. */
@@ -224,11 +226,13 @@ function encodeLocalDoorPayload(
   requestId: string,
   method: string,
   params: Record<string, unknown> | undefined,
+  caller: PhoneBridgeRequestCaller | undefined,
 ): string {
   return JSON.stringify({
     id: requestId,
     method,
     ...(params !== undefined ? { params } : {}),
+    ...(caller !== undefined ? { caller } : {}),
   });
 }
 
@@ -657,7 +661,7 @@ const make = Effect.gen(function* PhoneBridgeBrokerMake() {
     if (input.method === "importExpoUpdate") return yield* upgradeApkError();
     const requestId = yield* random.uuidV4();
     const wire = yield* Effect.try({
-      try: () => encodeLocalDoorPayload(requestId, input.method, input.params),
+      try: () => encodeLocalDoorPayload(requestId, input.method, input.params, input.caller),
       catch: (cause) =>
         new PhoneBridgeError({
           code: "bridge_error",
@@ -769,6 +773,7 @@ const make = Effect.gen(function* PhoneBridgeBrokerMake() {
         requestId,
         method: input.method,
         ...(input.params !== undefined ? { params: input.params } : {}),
+        ...(input.caller !== undefined ? { caller: input.caller } : {}),
       });
 
       if (!offered) {

@@ -154,6 +154,11 @@ const AndroidActTool = Tool.make("android_act", {
     method: AndroidActMethod,
     params: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
     timeoutMs: OptionalTimeoutMs,
+    reason: Schema.optionalKey(
+      Schema.String.annotate({
+        description: "Short plain-language reason shown on the phone overlay.",
+      }),
+    ),
   }),
   success: Schema.Struct({
     method: Schema.String,

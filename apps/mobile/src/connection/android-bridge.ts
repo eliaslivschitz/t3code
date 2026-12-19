@@ -1,6 +1,6 @@
 import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
 import { request, subscribe } from "@t3tools/client-runtime/rpc";
-import { type EnvironmentId, WS_METHODS } from "@t3tools/contracts";
+import { type EnvironmentId, type PhoneBridgeRequestCaller, WS_METHODS } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -110,6 +110,21 @@ function resolveDeviceName(): string {
     return parts[1]!;
   }
   return parts.join(" ");
+}
+
+// The server knows the caller's thread; this app knows which environment the request came over.
+function withEnvironmentFallback(
+  caller: PhoneBridgeRequestCaller | undefined,
+  environmentId: EnvironmentId,
+  label: string | undefined,
+): PhoneBridgeRequestCaller {
+  return {
+    ...caller,
+    environmentId: caller?.environmentId ?? environmentId,
+    ...(caller?.environmentName === undefined && label !== undefined && label !== ""
+      ? { environmentName: label }
+      : {}),
+  };
 }
 
 export const layerAndroidBridge = Layer.effectDiscard(
@@ -234,7 +249,20 @@ export const layerAndroidBridge = Layer.effectDiscard(
                 Effect.asVoid,
               );
             }
-            return Effect.promise(() => dispatchAndroidBridge(event.method, event.params)).pipe(
+            return SubscriptionRef.get(registry.entries).pipe(
+              Effect.flatMap((entries) =>
+                Effect.promise(() =>
+                  dispatchAndroidBridge(
+                    event.method,
+                    event.params,
+                    withEnvironmentFallback(
+                      event.caller,
+                      environmentId,
+                      entries.get(environmentId)?.target?.label,
+                    ),
+                  ),
+                ),
+              ),
               Effect.flatMap((reply) =>
                 registry
                   .run(

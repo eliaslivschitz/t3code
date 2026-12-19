@@ -11,9 +11,11 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { liveThreadShell } from "../../McpToolAccess.testkit.ts";
 import * as PhoneBridgeBroker from "../../PhoneBridgeBroker.ts";
 import * as AndroidHandlers from "./handlers.ts";
 import { AndroidToolkit } from "./tools.ts";
@@ -54,6 +56,136 @@ const layerAndroid = (
       ),
     ),
   );
+
+const layerAndroidCaller = (
+  scope: McpInvocationContext.McpInvocationScope,
+  sent: Array<PhoneBridgeBroker.PhoneBridgeInvokeInput>,
+  shell: ReturnType<typeof liveThreadShell> | null,
+) =>
+  McpToolAccess.HandlersLayer.layer(AndroidHandlers.layer).pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        Layer.succeed(McpInvocationContext.McpInvocationContext, scope),
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          getThreadShell: () => Effect.succeed(shell),
+        }),
+        Layer.mock(Environment.ServerEnvironment)({
+          getDescriptor: Effect.succeed({
+            environmentId: EnvironmentId.make("environment:local"),
+            label: "Desk\n Box",
+            platform: { os: "linux", arch: "x64" },
+            serverVersion: "0.0.0",
+            capabilities: { repositoryIdentity: false },
+          }),
+        }),
+        Layer.mock(PhoneBridgeBroker.PhoneBridgeBroker)({
+          invoke: (input) =>
+            Effect.sync(() => {
+              sent.push(input);
+              return { ok: true };
+            }),
+        }),
+      ),
+    ),
+  );
+
+it.effect("android_act sends who is driving the phone and why", () =>
+  Effect.gen(function* () {
+    const sent: Array<PhoneBridgeBroker.PhoneBridgeInvokeInput> = [];
+    const threadId = ThreadId.make("thread:android-act");
+    const scope: McpInvocationContext.McpInvocationScope = {
+      environmentId: EnvironmentId.make("environment:android"),
+      requestNamespace: "thread:android-act",
+      thread: {
+        threadId,
+        providerSessionId: "provider:android",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        subagent: true,
+      },
+      client: undefined,
+      capabilities: new Set<McpInvocationContext.McpCapability>(["orchestration"]),
+      issuedAt: 0,
+    };
+    const shell = {
+      ...liveThreadShell(threadId),
+      title: "  Fix\tthe   build\n",
+      goal: { objective: "Ship the release", status: "active" as const },
+    };
+    yield* Effect.gen(function* () {
+      const toolkit = yield* AndroidToolkit;
+      yield* toolkit
+        .handle("android_act", { method: "open", params: { uri: "https://example.invalid" } })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      yield* toolkit
+        .handle("android_act", {
+          method: "open",
+          params: { uri: "https://example.invalid" },
+          reason: "Open the\nsettings page",
+        })
+        .pipe(Stream.unwrap, Stream.runCollect);
+    }).pipe(Effect.provide(layerAndroidCaller(scope, sent, shell)));
+    expect(sent.map((call) => call.caller)).toEqual([
+      {
+        threadId,
+        threadTitle: "Fix the build",
+        environmentId: "environment:android",
+        environmentName: "Desk Box",
+        provider: "codex",
+        model: "gpt-5",
+        subagent: true,
+        reason: "Ship the release",
+      },
+      {
+        threadId,
+        threadTitle: "Fix the build",
+        environmentId: "environment:android",
+        environmentName: "Desk Box",
+        provider: "codex",
+        model: "gpt-5",
+        subagent: true,
+        reason: "Open the settings page",
+      },
+    ]);
+  }),
+);
+
+it.effect("android_act tags an external linked client's call with its sender thread", () =>
+  Effect.gen(function* () {
+    const sent: Array<PhoneBridgeBroker.PhoneBridgeInvokeInput> = [];
+    const senderThreadId = ThreadId.make("thread:linked-sender");
+    const scope: McpInvocationContext.McpInvocationScope = {
+      environmentId: EnvironmentId.make("environment:android"),
+      requestNamespace: "client:linked",
+      thread: undefined,
+      client: {
+        sessionId: "session:linked",
+        label: "Linked Mac",
+        access: "full-access",
+        linked: true,
+        senderThread: {
+          environmentId: EnvironmentId.make("environment:remote"),
+          threadId: senderThreadId,
+          title: "Remote planning",
+        },
+      },
+      capabilities: new Set<McpInvocationContext.McpCapability>(["orchestration"]),
+      issuedAt: 0,
+    };
+    yield* Effect.gen(function* () {
+      const toolkit = yield* AndroidToolkit;
+      yield* toolkit
+        .handle("android_act", { method: "open", params: { uri: "https://example.invalid" } })
+        .pipe(Stream.unwrap, Stream.runCollect);
+    }).pipe(Effect.provide(layerAndroidCaller(scope, sent, null)));
+    expect(sent[0]?.caller).toEqual({
+      threadId: senderThreadId,
+      threadTitle: "Remote planning",
+      environmentId: "environment:remote",
+      environmentName: "Linked Mac",
+      clientLabel: "Linked Mac",
+    });
+  }),
+);
 
 const decodeAndroidRead = Schema.decodeUnknownExit(
   AndroidToolkit.tools.android_read.parametersSchema,

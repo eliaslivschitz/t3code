@@ -2,12 +2,16 @@ import {
   OrchestratorMcpFailure,
   PhoneBridgeError,
   type PhoneBridgeDeviceSummary,
+  type PhoneBridgeRequestCaller,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
+import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import { readAndroidApkTarget } from "../../androidApkTarget.ts";
 import * as AndroidUpdateMailbox from "../../AndroidUpdateMailbox.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as PhoneBridgeBroker from "../../PhoneBridgeBroker.ts";
 import { AndroidToolkit } from "./tools.ts";
@@ -214,12 +218,56 @@ export const pushAndroidFileOrQueueMailbox = Effect.fn("android.pushFileOrQueueM
   return yield* PhoneBridgeBroker.pushFile(input);
 });
 
+// Caller text reaches the phone's overlay, so it is flattened to one short line.
+const callerText = (value: string | null | undefined, max: number) => {
+  const text = value
+    ?.replace(/[\s\u0000-\u001F\u007F]+/g, " ")
+    .trim()
+    .slice(0, max)
+    .trim();
+  return text ? text : undefined;
+};
+
+/** Who is driving this phone request, and why, for the phone's control overlay. */
+const resolvePhoneBridgeCaller = Effect.fn("android.resolveCaller")(function* (
+  reason?: string | undefined,
+) {
+  const scope = yield* McpInvocationContext.McpInvocationContext;
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const environment = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
+  const shell =
+    scope.thread === undefined
+      ? null
+      : yield* threads
+          .getThreadShell(scope.thread.threadId)
+          .pipe(Effect.catchCause(() => Effect.succeed(null)));
+  const descriptor = Option.isSome(environment)
+    ? yield* environment.value.getDescriptor.pipe(Effect.catchCause(() => Effect.succeed(null)))
+    : null;
+  const caller: PhoneBridgeRequestCaller = {
+    threadId: scope.thread?.threadId ?? scope.client?.senderThread?.threadId,
+    threadTitle: callerText(shell?.title ?? scope.client?.senderThread?.title, 100),
+    environmentId: scope.client?.senderThread?.environmentId ?? scope.environmentId,
+    environmentName:
+      scope.client?.senderThread !== undefined
+        ? (callerText(scope.client.label, 80) ?? callerText(descriptor?.label, 80))
+        : callerText(descriptor?.label, 80),
+    provider: callerText(shell?.modelSelection.instanceId ?? scope.thread?.providerInstanceId, 80),
+    model: callerText(shell?.modelSelection.model, 80),
+    clientLabel: callerText(scope.client?.label, 80),
+    subagent: scope.thread?.subagent === true ? true : undefined,
+    reason: callerText(reason, 160) ?? callerText(shell?.goal?.objective, 160),
+  };
+  return Object.values(caller).some((value) => value !== undefined) ? caller : undefined;
+});
+
 export const layer = McpToolAccess.toLayer(AndroidToolkit, {
   android_devices: McpToolAccess.reads(() => listAndroidDevicesWithMailbox()),
   android_status: McpToolAccess.reads(({ clientId }) =>
     Effect.gen(function* () {
       const broker = yield* PhoneBridgeBroker.PhoneBridgeBroker;
-      const status = yield* broker.invoke({ clientId, method: "status" });
+      const caller = yield* resolvePhoneBridgeCaller();
+      const status = yield* broker.invoke({ clientId, method: "status", caller });
       const activity = yield* broker
         .invoke({ clientId, method: "activity", timeoutMs: 5_000 })
         .pipe(Effect.orElseSucceed(() => undefined));
@@ -233,22 +281,25 @@ export const layer = McpToolAccess.toLayer(AndroidToolkit, {
     Effect.gen(function* () {
       yield* requireReadOnlyAndroidCall(method, params);
       const broker = yield* PhoneBridgeBroker.PhoneBridgeBroker;
-      const result = yield* broker.invoke({ clientId, method, params, timeoutMs });
+      const caller = yield* resolvePhoneBridgeCaller();
+      const result = yield* broker.invoke({ clientId, method, params, timeoutMs, caller });
       return { method, result };
     }),
   ),
   android_read_private: McpToolAccess.readsPrivate(({ clientId, method, params, timeoutMs }) =>
     Effect.gen(function* () {
       const broker = yield* PhoneBridgeBroker.PhoneBridgeBroker;
-      const result = yield* broker.invoke({ clientId, method, params, timeoutMs });
+      const caller = yield* resolvePhoneBridgeCaller();
+      const result = yield* broker.invoke({ clientId, method, params, timeoutMs, caller });
       return { method, result };
     }),
   ),
   android_act: McpToolAccess.writes(
-    ({ clientId, method, params, timeoutMs }) =>
+    ({ clientId, method, params, timeoutMs, reason }) =>
       Effect.gen(function* () {
         const broker = yield* PhoneBridgeBroker.PhoneBridgeBroker;
-        const result = yield* broker.invoke({ clientId, method, params, timeoutMs });
+        const caller = yield* resolvePhoneBridgeCaller(reason);
+        const result = yield* broker.invoke({ clientId, method, params, timeoutMs, caller });
         return { method, result };
       }),
     { linkedCallers: "allowed" },

@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
-import { PhoneBridgeError } from "@t3tools/contracts";
+import { type PhoneBridgeRequestEvent, PhoneBridgeError } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -98,6 +98,51 @@ describe("PhoneBridgeBroker", () => {
 
       const afterDisconnect = yield* broker.listDevices;
       expect(afterDisconnect.some((d) => d.clientId === "mobile-pixel-test")).toBe(false);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect("hands the phone the caller who is driving a request and why", () =>
+    Effect.gen(function* () {
+      const broker = yield* PhoneBridgeBroker.PhoneBridgeBroker;
+      const connected = yield* Deferred.make<void>();
+      const received = yield* Deferred.make<PhoneBridgeRequestEvent>();
+      const streamFiber = yield* broker
+        .connect(
+          {
+            clientId: "mobile-caller",
+            deviceName: "Caller phone",
+            appVariant: "plus",
+            platform: "android",
+            appVersion: "2.4.0",
+          },
+          { sessionId: PHONE_SESSION },
+        )
+        .pipe(
+          Stream.runForEach((event) =>
+            event._tag === "connected"
+              ? Deferred.succeed(connected, undefined).pipe(Effect.asVoid)
+              : Deferred.succeed(received, event).pipe(Effect.asVoid),
+          ),
+          Effect.forkChild,
+        );
+      yield* Deferred.await(connected);
+
+      const caller = {
+        threadTitle: "Fix the build",
+        provider: "codex",
+        model: "gpt-5",
+        subagent: true,
+        reason: "Open the settings page",
+      };
+      const call = yield* broker
+        .invoke({ clientId: "mobile-caller", method: "screenAction", caller })
+        .pipe(Effect.forkChild);
+      const event = yield* Deferred.await(received);
+      expect(event).toMatchObject({ method: "screenAction", caller });
+      yield* broker.respond({ requestId: event.requestId, ok: true, result: {} }, PHONE_SESSION);
+      yield* Fiber.join(call);
+
+      yield* Fiber.interrupt(streamFiber);
     }).pipe(Effect.provide(testLayer)),
   );
 

@@ -11,6 +11,7 @@ import { beforeEach, vi } from "vite-plus/test";
 const {
   subscribe,
   request,
+  dispatchAndroidBridge,
   getAndroidMailboxPublicJwk,
   getAndroidMailboxStatus,
   removeAndroidMailboxEnrollment,
@@ -19,6 +20,7 @@ const {
 } = vi.hoisted(() => ({
   subscribe: vi.fn(),
   request: vi.fn((method: string, payload: unknown) => ({ method, payload })),
+  dispatchAndroidBridge: vi.fn(),
   getAndroidMailboxPublicJwk: vi.fn(),
   getAndroidMailboxStatus: vi.fn(),
   removeAndroidMailboxEnrollment: vi.fn(),
@@ -36,7 +38,7 @@ vi.mock("expo-device", () => ({ manufacturer: null, modelName: "Test phone" }));
 vi.mock("expo-secure-store", () => ({}));
 vi.mock("../lib/native/android-control", () => ({
   ANDROID_BRIDGE_CAPABILITIES: [],
-  dispatchAndroidBridge: vi.fn(),
+  dispatchAndroidBridge,
   isAndroidControlAvailable: () => true,
   isAndroidUpdateMailboxAvailable: () => true,
   getAndroidMailboxPublicJwk,
@@ -132,6 +134,64 @@ describe("mobile Android bridge", () => {
         }),
       ),
     ),
+  );
+
+  it.live("hands each request's caller to the native bridge, filling in its environment", () =>
+    Effect.gen(function* () {
+      const environmentId = EnvironmentId.make("android-caller-env");
+      const entries = yield* SubscriptionRef.make(
+        new Map([[environmentId, { target: { label: "Desk Box" } }]]),
+      );
+      const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+        entries,
+        followStream: () =>
+          Stream.concat(
+            Stream.succeed({ _tag: "connected" }),
+            Stream.concat(
+              Stream.fromIterable([
+                {
+                  _tag: "request",
+                  requestId: "req-titled",
+                  method: "status",
+                  caller: { threadTitle: "Fix the build", environmentName: "Phone name" },
+                },
+                { _tag: "request", requestId: "req-bare", method: "location" },
+              ]),
+              Stream.never,
+            ),
+          ),
+        run: () => Effect.succeed({ ok: true }),
+      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+      const secureStorage = MobileSecureStorage.MobileSecureStorage.of({
+        getItem: () => Effect.succeed("fold-caller"),
+        setItem: () => Effect.void,
+        removeItem: () => Effect.void,
+      });
+      dispatchAndroidBridge.mockResolvedValue({ ok: true, result: {} });
+
+      yield* Layer.build(
+        layerAndroidBridge.pipe(
+          Layer.provide(MobileStorage.layer),
+          Layer.provide(Layer.succeed(MobileSecureStorage.MobileSecureStorage, secureStorage)),
+          Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry)),
+        ),
+      );
+
+      yield* Effect.promise(() =>
+        vi.waitFor(() => {
+          expect(dispatchAndroidBridge).toHaveBeenCalledTimes(2);
+        }),
+      );
+      expect(dispatchAndroidBridge).toHaveBeenCalledWith("status", undefined, {
+        threadTitle: "Fix the build",
+        environmentId,
+        environmentName: "Phone name",
+      });
+      expect(dispatchAndroidBridge).toHaveBeenCalledWith("location", undefined, {
+        environmentId,
+        environmentName: "Desk Box",
+      });
+    }).pipe(Effect.scoped),
   );
 
   it.live("enrolls mailbox on connect, revokes on disable, and clears removed environments", () =>

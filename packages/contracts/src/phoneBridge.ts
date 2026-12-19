@@ -133,10 +133,25 @@ export const PhoneBridgeConnectedEvent = Schema.TaggedStruct("connected", {
 });
 export type PhoneBridgeConnectedEvent = typeof PhoneBridgeConnectedEvent.Type;
 
+/** Who is driving a phone request and why, shown on the phone's control overlay. */
+export const PhoneBridgeRequestCaller = Schema.Struct({
+  threadId: Schema.optional(Schema.String),
+  threadTitle: Schema.optional(Schema.String),
+  environmentId: Schema.optional(Schema.String),
+  environmentName: Schema.optional(Schema.String),
+  provider: Schema.optional(Schema.String),
+  model: Schema.optional(Schema.String),
+  clientLabel: Schema.optional(Schema.String),
+  subagent: Schema.optional(Schema.Boolean),
+  reason: Schema.optional(Schema.String),
+});
+export type PhoneBridgeRequestCaller = typeof PhoneBridgeRequestCaller.Type;
+
 export const PhoneBridgeRequestEvent = Schema.TaggedStruct("request", {
   requestId: Schema.String,
   method: Schema.String,
   params: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+  caller: Schema.optional(PhoneBridgeRequestCaller),
 });
 export type PhoneBridgeRequestEvent = typeof PhoneBridgeRequestEvent.Type;
 

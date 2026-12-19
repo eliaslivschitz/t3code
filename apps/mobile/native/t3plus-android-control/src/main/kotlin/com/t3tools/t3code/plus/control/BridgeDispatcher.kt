@@ -41,18 +41,41 @@ object BridgeDispatcher {
                 reply(AndroidBridge.error(e.id, e.message.orEmpty()))
                 return@launch
             }
+            val caller = extractCaller(message, fromAgent)
+            var actionId: Long? = null
+            var ok = false
             val answer = try {
                 val ownerGesture = !fromAgent && ownerMayOpen(request) && ControlConsent.ownerJustTouched()
-                val refusal = if (ownerGesture) null else controlDescription(appCtx, request)?.let { ControlConsent.require(it) }
+                val action = if (ownerGesture) null else controlAction(appCtx, request, fromAgent)
+                val acquired = when {
+                    action == null -> ControlConsent.AcquireResult(null)
+                    action.requiresConsent -> ControlConsent.requireAction(action.what, caller)
+                    action.pauseable -> ControlConsent.awaitIfPaused(action.what, caller)
+                    fromAgent && ControlConsent.isActiveFor(caller) ->
+                        ControlConsent.AcquireResult(null, ControlConsent.noteActivity(action.what, caller))
+                    else -> ControlConsent.AcquireResult(null)
+                }
+                actionId = acquired.actionId
                 val live = (context as? android.app.Activity)?.takeIf { it.isFinishing || it.isDestroyed }?.let { appCtx } ?: context
-                refusal?.let { AndroidBridge.error(request.id, it) } ?: route(live, appCtx, request)
+                val result = acquired.refusal?.let { AndroidBridge.error(request.id, it) } ?: route(live, appCtx, request)
+                ok = acquired.refusal == null && runCatching { JSONObject(result).optBoolean("ok", false) }.getOrDefault(false)
+                result
             } catch (e: CancellationException) {
+                ControlConsent.finishAction(actionId, false)
                 throw e
             } catch (e: Throwable) {
                 failure(request.id, e)
             }
+            ControlConsent.finishAction(actionId, ok)
             reply(answer)
         }
+    }
+
+    // Only the agent channel may name a caller; a local page can never claim an agent or thread identity.
+    internal fun extractCaller(message: String, fromAgent: Boolean): ControlConsent.CallerInfo? = if (fromAgent) {
+        runCatching { JSONObject(message).optJSONObject("caller") }.getOrNull()?.let(ControlConsent.CallerInfo::fromJson)
+    } else {
+        ControlConsent.CallerInfo(isLocalPage = true)
     }
 
     private fun ownerMayOpen(r: AndroidBridge.Request) =
@@ -68,22 +91,98 @@ object BridgeDispatcher {
         }
     }
 
-    /** What the person is asked to approve, or null when the request does not drive the screen. */
-    private fun controlDescription(appCtx: Context, r: AndroidBridge.Request): String? = when (r) {
-        is AndroidBridge.Launch -> appCtx.getString(R.string.control_what_launch, appLabel(appCtx, r.pkg))
-        is AndroidBridge.Open -> appCtx.getString(R.string.control_what_open, r.uri.take(80))
-        is AndroidBridge.OpenHost -> appCtx.getString(R.string.control_what_t3_screen)
-        is AndroidBridge.StartIntent -> r.params.optString("package").ifEmpty { null }
-            ?.let { appCtx.getString(R.string.control_what_launch, appLabel(appCtx, it)) }
-            ?: appCtx.getString(R.string.control_what_intent)
+    /** What a request does to the phone: asked of the person, shown live, or null when it is not worth showing. */
+    data class ControlAction(val what: String, val requiresConsent: Boolean, val pauseable: Boolean = requiresConsent)
+
+    private fun controlAction(appCtx: Context, r: AndroidBridge.Request, fromAgent: Boolean): ControlAction? = when (r) {
+        is AndroidBridge.Launch -> ControlAction(appCtx.getString(R.string.control_what_launch, appLabel(appCtx, r.pkg)), true)
+        is AndroidBridge.Open -> ControlAction(appCtx.getString(R.string.control_what_open, r.uri.take(80)), true)
+        is AndroidBridge.OpenHost -> ControlAction(
+            r.screen.takeIf { it.isNotBlank() }?.let { appCtx.getString(R.string.control_what_t3_screen, it.take(40)) }
+                ?: appCtx.getString(R.string.control_what_t3_screen_generic),
+            true,
+        )
+        is AndroidBridge.StartIntent -> ControlAction(
+            r.params.optString("package").ifEmpty { null }
+                ?.let { appCtx.getString(R.string.control_what_launch, appLabel(appCtx, it)) }
+                ?: appCtx.getString(R.string.control_what_intent),
+            true,
+        )
         is AndroidBridge.DeviceAction -> when {
-            r.action == "call" -> appCtx.getString(R.string.control_what_call, r.params.optString("number"))
-            r.action in setOf("set_alarm", "set_timer") && !r.params.optBoolean("skipUi", true) -> appCtx.getString(R.string.control_what_clock)
-            else -> null
+            r.action == "call" ->
+                ControlAction(appCtx.getString(R.string.control_what_call, ControlConsent.CallerInfo.sanitize(r.params.optString("number"), 40).orEmpty()), true)
+            r.action in setOf("set_alarm", "set_timer") && !r.params.optBoolean("skipUi", true) ->
+                ControlAction(appCtx.getString(R.string.control_what_clock), true)
+            else -> if (fromAgent) ControlAction(deviceActionText(appCtx, r), requiresConsent = false, pauseable = true) else null
         }
-        is AndroidBridge.ScreenAction -> if (r.action == "ui_tree") null else appCtx.getString(R.string.control_what_screen)
+        is AndroidBridge.ScreenAction -> screenActionText(appCtx, r)?.let { ControlAction(it, requiresConsent = r.action != "ui_tree", pauseable = true) }
+        is AndroidBridge.Apps -> passive(fromAgent, appCtx, R.string.control_what_read_apps)
+        is AndroidBridge.Notifications -> passive(fromAgent, appCtx, R.string.control_what_read_notifications)
+        is AndroidBridge.Files -> passive(fromAgent, appCtx, R.string.control_what_files)
+        is AndroidBridge.Location -> passive(fromAgent, appCtx, R.string.control_what_location)
+        is AndroidBridge.Query -> passive(fromAgent, appCtx, R.string.control_what_query)
+        is AndroidBridge.Health -> passive(fromAgent, appCtx, R.string.control_what_health)
+        is AndroidBridge.Activity -> passive(fromAgent, appCtx, R.string.control_what_activity)
         else -> null
     }
+
+    private fun passive(fromAgent: Boolean, appCtx: Context, res: Int) =
+        if (fromAgent) ControlAction(appCtx.getString(res), requiresConsent = false, pauseable = false) else null
+
+    private fun deviceActionText(appCtx: Context, r: AndroidBridge.DeviceAction): String = when (r.action) {
+        "set_volume" -> appCtx.getString(R.string.control_what_set_volume)
+        "set_brightness" -> appCtx.getString(R.string.control_what_set_brightness)
+        "flashlight" -> appCtx.getString(R.string.control_what_flashlight)
+        "clipboard_read" -> appCtx.getString(R.string.control_what_clipboard_read)
+        "clipboard_write" -> appCtx.getString(R.string.control_what_clipboard_write)
+        "create_calendar_event" -> appCtx.getString(R.string.control_what_calendar_event)
+        "set_alarm" -> appCtx.getString(R.string.control_what_alarm_silent)
+        "set_timer" -> appCtx.getString(R.string.control_what_timer_silent)
+        else -> appCtx.getString(R.string.control_what_device_action, r.action.take(40))
+    }
+
+    private fun screenActionText(appCtx: Context, r: AndroidBridge.ScreenAction): String? {
+        val p = r.params
+        return when (r.action) {
+            "tap" -> {
+                val hasPct = p.has("xPct") && !p.isNull("xPct") && p.has("yPct") && !p.isNull("yPct")
+                if (hasPct) {
+                    appCtx.getString(R.string.control_what_tap_pct, p.optDouble("xPct").toInt(), p.optDouble("yPct").toInt())
+                } else {
+                    appCtx.getString(R.string.control_what_tap)
+                }
+            }
+            "click_text" -> ControlConsent.CallerInfo.sanitize(p.optString("text"), 40)
+                ?.let { appCtx.getString(R.string.control_what_click_text, it) } ?: appCtx.getString(R.string.control_what_tap)
+            "type_text" -> ControlConsent.CallerInfo.sanitize(p.optString("text"), 40)
+                ?.let { appCtx.getString(R.string.control_what_type_text, it) } ?: appCtx.getString(R.string.control_what_type_empty)
+            "swipe" -> {
+                val dm = appCtx.resources.displayMetrics
+                val w = dm.widthPixels.coerceAtLeast(1)
+                val h = dm.heightPixels.coerceAtLeast(1)
+                val dx = swipePct(p, "x2Pct", "x2", w) - swipePct(p, "x1Pct", "x1", w)
+                val dy = swipePct(p, "y2Pct", "y2", h) - swipePct(p, "y1Pct", "y1", h)
+                when {
+                    kotlin.math.abs(dy) >= kotlin.math.abs(dx) && kotlin.math.abs(dy) > 1 ->
+                        appCtx.getString(if (dy < 0) R.string.control_what_swipe_up else R.string.control_what_swipe_down)
+                    kotlin.math.abs(dx) > 1 ->
+                        appCtx.getString(if (dx < 0) R.string.control_what_swipe_left else R.string.control_what_swipe_right)
+                    else -> appCtx.getString(R.string.control_what_swipe)
+                }
+            }
+            "back" -> appCtx.getString(R.string.control_what_back)
+            "home" -> appCtx.getString(R.string.control_what_home)
+            "recents" -> appCtx.getString(R.string.control_what_recents)
+            "notifications" -> appCtx.getString(R.string.control_what_notifications)
+            "quick_settings" -> appCtx.getString(R.string.control_what_quick_settings)
+            "ui_tree" -> appCtx.getString(R.string.control_what_ui_tree)
+            else -> appCtx.getString(R.string.control_what_tap)
+        }
+    }
+
+    /** A swipe coordinate as a percentage of the screen, whichever of percent or pixels the agent sent. */
+    private fun swipePct(p: JSONObject, pctKey: String, pxKey: String, maxPx: Int): Double =
+        if (p.has(pctKey) && !p.isNull(pctKey)) p.optDouble(pctKey, 50.0) else p.optDouble(pxKey, maxPx * 0.5) / maxPx * 100.0
 
     private fun appLabel(appCtx: Context, pkg: String): String = runCatching {
         val pm = appCtx.packageManager
