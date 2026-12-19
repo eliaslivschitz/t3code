@@ -268,130 +268,134 @@ window.onNativePlayback = (sourceId, index, ended) => {
   if (review) emit("position", { source: sourceId, index });
 };
 window.onTimelineAction = (command) => {
-  const sep = command.indexOf(":");
-  if (sep < 0) return;
-  const body = command.slice(sep + 1);
-  if (body === "stop-play") {
-    silencePlayer();
-    return;
-  }
-  if (body === "cancel-chain") {
-    native.cancelChain?.();
-    return;
-  }
-  if (body === "stop-live") {
-    if (run) void finish();
-    return;
-  }
-  if (body === "clear-audio") {
-    if (run || busy) return;
-    silencePlayer();
-    raw = clean = null;
-    native.clearRecording?.();
-    $("clearAudio").hidden = $("listen").hidden = true;
-    clearStats();
-    statusText("ההקלטה נוקתה. טביעת הקול נשמרה.");
-    return;
-  }
-  if (body === "enroll") {
-    if (ready && !run && !busy) void start("enroll");
-    return;
-  }
-  if (body === "reset-profile") {
-    resetProfile();
-    return;
-  }
-  if (body === "set-learning:0" || body === "set-learning:1") {
-    setLearning(body.endsWith("1"));
-    return;
-  }
-  if (body === "undo-learning") {
-    undoLearning();
-    return;
-  }
-  if (body === "set-auto-who:0" || body === "set-auto-who:1") {
-    autoWho = body.endsWith("1");
-    emitProfileState();
-    return;
-  }
-  if (body.startsWith("set-model:")) {
-    void switchModel(body.slice("set-model:".length));
-    return;
-  }
-  if (body === "export-timeline") {
-    exportTimeline();
-    return;
-  }
-  if (body.startsWith("start-live:")) {
-    if (!ready) {
-      statusText("מנוע הקול עדיין נטען — נסה שוב בעוד רגע", false);
+  try {
+    const sep = command.indexOf(":");
+    if (sep < 0) return;
+    const body = command.slice(sep + 1);
+    if (body === "stop-play") {
+      silencePlayer();
       return;
     }
-    if (busy) {
-      statusText("מנוע הקול עסוק בעיבוד — המתן רגע", false);
+    if (body === "cancel-chain") {
+      native.cancelChain?.();
       return;
     }
-    if (run) return;
-    const [, caseRaw, thRaw] = body.split(":");
-    const caseId = Number(caseRaw);
-    const th = Number(thRaw);
-    if (Number.isInteger(caseId) && caseId >= 0 && caseId <= 4) {
-      scenario.selectedIndex = caseId;
+    if (body === "stop-live") {
+      if (run) void finish();
+      return;
     }
-    if (Number.isFinite(th) && th >= 0 && th < 0.9) {
-      threshold = th;
-      $("threshold").value = th.toFixed(2);
-      $("value").textContent = th.toFixed(2);
+    if (body === "clear-audio") {
+      if (run || busy) return;
+      silencePlayer();
+      raw = clean = null;
+      native.clearRecording?.();
+      $("clearAudio").hidden = $("listen").hidden = true;
+      clearStats();
+      statusText("ההקלטה נוקתה. טביעת הקול נשמרה.");
+      return;
     }
-    void start("test");
-    return;
-  }
-  if (!review || run || busy || !raw) return;
-  if (body.startsWith("chain:")) {
-    silencePlayer();
-    if (!native.runChain?.(body)) statusText("לא ניתן להפעיל את השרשור.", true);
-    return;
-  }
-  if (body.startsWith("enroll-mask:")) {
-    const bits = body.slice("enroll-mask:".length);
-    if (bits.length === ledger.length && /^[01]+$/.test(bits)) void enrollFromMask(bits);
-    return;
-  }
-  const [, type, start, stop, tag] = command.split(":");
-  if (type === "preview") {
-    if (start.length === ledger.length && /^[01]+$/.test(start))
-      void play(
-        "preview",
-        projectedAudio(raw, (i) => start[i] === "1"),
-      );
-    return;
-  }
-  if (type === "preview-clear") {
-    if (!hasClear || start.length !== ledger.length || !/^[01]+$/.test(start)) return;
-    const prev = nativePlaying;
-    silencePlayer();
-    if (prev !== "preview-clear")
-      native.playNative?.("preview-clear", true, 0, ledger.length, start);
-    return;
-  }
-  const a = Number(start),
-    b = Number(stop);
-  if (!(Number.isInteger(a) && Number.isInteger(b) && a >= 0 && a < b && b <= ledger.length))
-    return;
-  if (type === "play-clear") {
-    if (!hasClear) return;
-    const sourceId = a === 0 && b === ledger.length ? "clear" : "clear-clip";
-    const prev = nativePlaying;
-    silencePlayer();
-    if (prev !== sourceId) native.playNative?.(sourceId, true, a, b, "");
-    return;
-  }
-  if (type === "clip") {
-    const sourceId = a === 0 && b === ledger.length ? "raw" : "clip";
-    void play(sourceId, raw.slice(a * 1600, b * 1600), a);
-  }
-  if (type === "tag" && /^[0-3]$/.test(tag)) {
-    for (let i = a; i < b; i++) ledger[i].tag = Number(tag);
+    if (body === "enroll") {
+      if (ready && !run && !busy) void start("enroll");
+      return;
+    }
+    if (body === "reset-profile") {
+      resetProfile();
+      return;
+    }
+    if (body === "set-learning:0" || body === "set-learning:1") {
+      setLearning(body.endsWith("1"));
+      return;
+    }
+    if (body === "undo-learning") {
+      undoLearning();
+      return;
+    }
+    if (body === "set-auto-who:0" || body === "set-auto-who:1") {
+      autoWho = body.endsWith("1");
+      emitProfileState();
+      return;
+    }
+    if (body.startsWith("set-model:")) {
+      void switchModel(body.slice("set-model:".length));
+      return;
+    }
+    if (body === "export-timeline") {
+      exportTimeline();
+      return;
+    }
+    if (body.startsWith("start-live:")) {
+      if (!ready) {
+        statusText("מנוע הקול עדיין נטען — נסה שוב בעוד רגע", false);
+        return;
+      }
+      if (busy) {
+        statusText("מנוע הקול עסוק בעיבוד — המתן רגע", false);
+        return;
+      }
+      if (run) return;
+      const [, caseRaw, thRaw] = body.split(":");
+      const caseId = Number(caseRaw);
+      const th = Number(thRaw);
+      if (Number.isInteger(caseId) && caseId >= 0 && caseId <= 4) {
+        scenario.selectedIndex = caseId;
+      }
+      if (Number.isFinite(th) && th >= 0 && th < 0.9) {
+        threshold = th;
+        $("threshold").value = th.toFixed(2);
+        $("value").textContent = th.toFixed(2);
+      }
+      void start("test");
+      return;
+    }
+    if (!review || run || busy || !raw) return;
+    if (body.startsWith("chain:")) {
+      silencePlayer();
+      if (!native.runChain?.(body)) statusText("לא ניתן להפעיל את השרשור.", true);
+      return;
+    }
+    if (body.startsWith("enroll-mask:")) {
+      const bits = body.slice("enroll-mask:".length);
+      if (bits.length === ledger.length && /^[01]+$/.test(bits)) void enrollFromMask(bits);
+      return;
+    }
+    const [, type, rangeStart, rangeStop, tag] = command.split(":");
+    if (type === "preview") {
+      if (rangeStart.length === ledger.length && /^[01]+$/.test(rangeStart))
+        void play(
+          "preview",
+          projectedAudio(raw, (i) => rangeStart[i] === "1"),
+        );
+      return;
+    }
+    if (type === "preview-clear") {
+      if (!hasClear || rangeStart.length !== ledger.length || !/^[01]+$/.test(rangeStart)) return;
+      const prev = nativePlaying;
+      silencePlayer();
+      if (prev !== "preview-clear")
+        native.playNative?.("preview-clear", true, 0, ledger.length, rangeStart);
+      return;
+    }
+    const a = Number(rangeStart),
+      b = Number(rangeStop);
+    if (!(Number.isInteger(a) && Number.isInteger(b) && a >= 0 && a < b && b <= ledger.length))
+      return;
+    if (type === "play-clear") {
+      if (!hasClear) return;
+      const sourceId = a === 0 && b === ledger.length ? "clear" : "clear-clip";
+      const prev = nativePlaying;
+      silencePlayer();
+      if (prev !== sourceId) native.playNative?.(sourceId, true, a, b, "");
+      return;
+    }
+    if (type === "clip") {
+      const sourceId = a === 0 && b === ledger.length ? "raw" : "clip";
+      void play(sourceId, raw.slice(a * 1600, b * 1600), a);
+    }
+    if (type === "tag" && /^[0-3]$/.test(tag)) {
+      for (let i = a; i < b; i++) ledger[i].tag = Number(tag);
+    }
+  } catch (e) {
+    statusText("שגיאת פעולה: " + String(e?.message || e).slice(0, 120), true);
   }
 };
 let anchor = null,
