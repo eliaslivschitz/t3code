@@ -17,6 +17,10 @@ export function createCameraTakeEnvironmentAtoms<R, E>(
       label: "environment-command:camera-takes:create-upload-url",
       tag: WS_METHODS.cameraTakesCreateUploadUrl,
     }),
+    retranscribe: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:camera-takes:retranscribe",
+      tag: WS_METHODS.cameraTakesRetranscribe,
+    }),
     readEdit: createEnvironmentRpcCommand(runtime, {
       label: "environment-command:camera-takes:read-edit",
       tag: WS_METHODS.cameraTakesReadEdit,

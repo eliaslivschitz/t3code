@@ -74,6 +74,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.threadPageFlush]: AuthOrchestrationOperateScope,
   [WS_METHODS.cameraTakesCreateUploadUrl]: AuthOrchestrationOperateScope,
   [WS_METHODS.cameraTakesReadEdit]: AuthOrchestrationOperateScope,
+  [WS_METHODS.cameraTakesRetranscribe]: AuthOrchestrationOperateScope,
   [WS_METHODS.cameraTakesDeliverEdit]: AuthOrchestrationOperateScope,
   [WS_METHODS.magicComposerAssess]: AuthOrchestrationOperateScope,
   [WS_METHODS.magicComposerImportBb]: AuthSettingsWriteScope,

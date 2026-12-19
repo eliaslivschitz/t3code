@@ -1,3 +1,4 @@
+import { isCameraThread } from "@t3tools/contracts";
 import {
   EnvironmentId,
   type OrchestrationV2ArchivedShellSnapshot,
@@ -100,7 +101,7 @@ export function createArchivedThreadSnapshotsAtomFamily<E>(options: {
       // unarchives a thread; the thread is live again and no longer belongs here.
       const shown = (environmentId: EnvironmentId, thread: { readonly id: ThreadId }) => {
         const key = threadKey({ environmentId, threadId: thread.id });
-        return !hidden.has(key) && !live.has(key);
+        return !isCameraThread(thread.id) && !hidden.has(key) && !live.has(key);
       };
       if (
         snapshots.every(({ environmentId, snapshot }) =>

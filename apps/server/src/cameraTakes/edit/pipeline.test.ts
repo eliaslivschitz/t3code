@@ -4,12 +4,13 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import type { CameraTakeRecord } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
-import { edgeTrim, joinClips, parseSilencedetect, planGroup } from "./join.ts";
-import { isSettled, processEdit, processTake, shouldProcess } from "./pipeline.ts";
-import { readSidecar, writeSidecar, type EditSidecar, type JournalTake } from "./sidecar.ts";
-import { CAPTION_STYLE_PRESETS } from "./textStyle.ts";
+import { edgeTrim, joinClips, parseSilencedetect } from "./join.ts";
+import { isSettled, processTake, shouldProcess } from "./pipeline.ts";
+import { readSidecar, type EditSidecar, type JournalTake } from "./sidecar.ts";
+import { displayCues, runVideo, timedCues } from "./video.ts";
 
 const base = {
   version: 1 as const,
@@ -49,34 +50,6 @@ const clip = (directory: string, index: number, receivedAt = 10_000) =>
     receivedAt,
   });
 
-function fakeDeps() {
-  const calls = {
-    join: [] as Array<{ clips: ReadonlyArray<string>; output: string }>,
-    burn: [] as Array<{ input: string; output: string; posY: number; color: string }>,
-  };
-  return {
-    calls,
-    deps: {
-      transcribe: async () => "1\n00:00:00,000 --> 00:00:01,000\nשלום\n",
-      ideas: async () => ({ hooks: ["Hook"], caption: "Caption" }),
-      join: async (clips: ReadonlyArray<string>, output: string) => {
-        calls.join.push({ clips, output });
-      },
-      burn: async (
-        input: string,
-        output: string,
-        _srt: string,
-        _hook: string | null,
-        style: { posY: number; color: string },
-      ) => {
-        calls.burn.push({ input, output, posY: style.posY, color: style.color });
-      },
-      now: () => 5_000,
-      log: () => {},
-    },
-  };
-}
-
 describe("camera edit queue", () => {
   it("retries a failed take once and keeps a fresh transcription in place", () => {
     expect(shouldProcess(null)).toBe(true);
@@ -90,26 +63,6 @@ describe("camera edit queue", () => {
     const now = 1_000 + 31 * 60_000;
     expect(shouldProcess(sidecar({ status: "transcribing", updatedAt: 1_000 }), 1_000)).toBe(false);
     expect(shouldProcess(sidecar({ status: "transcribing", updatedAt: 1_000 }), now)).toBe(true);
-  });
-
-  it("joins a group in clip order, and without a missing clip only after the wait", () => {
-    const directory = "C:/Videos";
-    const arrived = [clip(directory, 2), clip(directory, 0), clip(directory, 1)];
-    const ready = planGroup(arrived, 10_000, 60_000);
-    expect(ready.kind === "ready" && ready.clips.map((item) => item.takeId)).toEqual([
-      "clip-0",
-      "clip-1",
-      "clip-2",
-    ]);
-
-    const partial = [clip(directory, 2, 10_000), clip(directory, 0, 20_000)];
-    expect(planGroup(partial, 79_999, 60_000)).toEqual({ kind: "wait" });
-    const late = planGroup(partial, 80_000, 60_000);
-    expect(late.kind === "ready" && late.missing).toEqual([1]);
-    expect(late.kind === "ready" && late.clips.map((item) => item.takeId)).toEqual([
-      "clip-0",
-      "clip-2",
-    ]);
   });
 
   it("cuts silence only where it touches a clip's start or end", () => {
@@ -129,68 +82,38 @@ describe("camera edit queue", () => {
     expect(edgeTrim([{ start: 0, end: 8 }], 8)).toEqual({ start: 0, end: 8 });
   });
 
-  it("edits a single take on its own file with the classic captions, as before", async () => {
-    const directory = folder();
-    const { calls, deps } = fakeDeps();
-    const single = take(directory, "take-1");
-    const result = await processTake(single, deps);
-    expect(calls.join).toEqual([]);
-    expect(calls.burn).toEqual([
-      {
-        input: single.path,
-        output: NodePath.join(directory, "take-1.captioned.mp4"),
-        posY: 0.72,
-        color: "#FFFFFF",
-      },
+  it("splits long automatic captions without losing words or changing the cue boundaries", () => {
+    const text = "A quick test with a few more words this time";
+    const parts = displayCues(`1\n00:00:02,000 --> 00:00:07,000\n${text}\n`);
+    expect(parts.map((part) => part.text).join(" ")).toBe(text);
+    expect(parts.map(({ start, end }) => [start, end])).toEqual([
+      [2, 4.5],
+      [4.5, 7],
     ]);
-    expect(result).toMatchObject({ status: "ready", attempt: 1 });
-    const written = JSON.parse(NodeFS.readFileSync(`${single.path}.t3edit.json`, "utf8"));
-    expect(Object.keys(written).toSorted()).toEqual(
-      [
-        "attempt",
-        "caption",
-        "error",
-        "hook",
-        "outputPath",
-        "status",
-        "takeId",
-        "updatedAt",
-        "version",
-      ].toSorted(),
-    );
   });
 
-  it("burns a group's joined file once and shows the edit on every clip", async () => {
+  it("saves only a transcript per clip and leaves the original untouched", async () => {
     const directory = folder();
-    const { calls, deps } = fakeDeps();
-    const clips = [clip(directory, 0), clip(directory, 2)];
-    await writeSidecar(clips[1]!.path, {
-      ...sidecar({ takeId: "clip-2", status: "failed", attempt: 1 }),
-      captionStyle: "tiktok",
-      captionPosY: 0.6,
+    const single = clip(directory, 0);
+    NodeFS.writeFileSync(single.path, "original");
+    const srt = "1\n00:00:00,000 --> 00:00:01,000\nHello\n";
+    const result = await processTake(single, async () => srt);
+    expect(result).toMatchObject({ status: "transcribed", outputPath: null, attempt: 1 });
+    expect(isSettled(await readSidecar(single.path))).toBe(true);
+    expect(NodeFS.readFileSync(single.path, "utf8")).toBe("original");
+    expect(NodeFS.readFileSync(`${single.path}.srt`, "utf8")).toBe(srt);
+    expect(NodeFS.readdirSync(directory)).toHaveLength(3);
+    const other = clip(directory, 1);
+    expect((await processTake(other, async () => "")).status).toBe("failed");
+    expect(isSettled(await readSidecar(other.path))).toBe(false);
+    await processTake(other, async () => "");
+    expect(shouldProcess(await readSidecar(other.path))).toBe(false);
+    expect(await processTake(other, async () => srt)).toMatchObject({
+      status: "transcribed",
+      attempt: 3,
+      error: null,
     });
-    await processEdit({ clips, groupId: "group-1", missing: [1] }, deps);
-    const joined = NodePath.join(directory, "clip-0.joined.mp4");
-    expect(calls.join).toEqual([{ clips: [clips[0]!.path, clips[1]!.path], output: joined }]);
-    expect(calls.burn).toEqual([
-      {
-        input: joined,
-        output: NodePath.join(directory, "clip-0.joined.captioned.mp4"),
-        posY: 0.6,
-        color: CAPTION_STYLE_PRESETS.tiktok.color,
-      },
-    ]);
-    for (const item of clips) {
-      expect(await readSidecar(item.path)).toMatchObject({
-        takeId: item.takeId,
-        status: "ready",
-        groupId: "group-1",
-        missingClips: [1],
-        captionStyle: "tiktok",
-        outputPath: NodePath.join(directory, "clip-0.joined.captioned.mp4"),
-        attempt: 1,
-      });
-    }
+    expect(NodeFS.readFileSync(`${other.path}.srt`, "utf8")).toBe(srt);
   });
 });
 
@@ -259,6 +182,28 @@ function durationOf(file: string): number {
 
 describe("camera clip join", () => {
   it.skipIf(!ffmpegReady)(
+    "cuts only the chosen silences and burns a new subtitle file on the resulting timeline",
+    async () => {
+      const directory = folder();
+      const source = fixture(directory, "original.mp4", 4, "between(t,1,1.7)+between(t,2.5,3.2)");
+      const detected = await runVideo({ op: "silence", source, thresholdDb: -35, pad: 0.05 });
+      if (!("keep" in detected) || !detected.keep) throw new Error("Missing cut plan");
+      expect(detected.keep).toHaveLength(2);
+      const cut = await runVideo({ op: "cut", source, keep: detected.keep });
+      if (!("timeline" in cut) || !cut.timeline) throw new Error("Missing timeline");
+      expect(cut.timeline[1]?.outputStart).toBeCloseTo(0.8, 1);
+      expect(durationOf(cut.output)).toBeCloseTo(1.6, 1);
+      const cues = [{ start: 0.1, end: 0.7, text: "Hello" }];
+      const saved = await runVideo({ op: "subtitles", source: cut.output, cues });
+      if (!("subtitles" in saved) || !saved.subtitles) throw new Error("Missing SRT");
+      expect(timedCues(NodeFS.readFileSync(saved.subtitles, "utf8"))).toEqual(cues);
+      const burn = await runVideo({ op: "burn", source: cut.output, subtitles: saved.subtitles });
+      if (!("output" in burn) || !burn.output) throw new Error("Missing export");
+      expect(durationOf(burn.output)).toBeCloseTo(1.6, 1);
+      expect(durationOf(source)).toBeCloseTo(4, 1);
+    },
+  );
+  it.skipIf(!ffmpegReady)(
     "trims each clip's edges, keeps the pause inside, joins in order",
     async () => {
       const directory = folder();
@@ -273,6 +218,62 @@ describe("camera clip join", () => {
       expect(rest).toEqual([]);
       expect(pause?.start).toBeCloseTo(0.75, 1);
       expect(pause?.end).toBeCloseTo(1.55, 1);
+    },
+  );
+
+  it.skipIf(!ffmpegReady)(
+    "renders a saved plan in one pass and leaves the gallery download alone for a preview",
+    async () => {
+      const directory = folder();
+      const source = fixture(directory, "original.mp4", 4, "between(t,1,1.7)+between(t,2.5,3.2)");
+      const subtitles = NodePath.join(directory, "original.srt");
+      NodeFS.writeFileSync(
+        subtitles,
+        [
+          "1",
+          "00:00:01,100 --> 00:00:01,600",
+          "Hello",
+          "",
+          "2",
+          "00:00:02,000 --> 00:00:02,300",
+          "Gone",
+          "",
+        ].join("\n"),
+      );
+      const keep = [
+        { start: 1, end: 1.8 },
+        { start: 2.5, end: 3.3 },
+      ];
+      const take = { takeId: "take-1", path: source } as CameraTakeRecord;
+      await runVideo({
+        op: "plan",
+        source,
+        keep,
+        subtitles,
+        denoise: false,
+        loudness: false,
+      });
+      await runVideo({ op: "plan", source, keep: [{ start: 0, end: 4 }] });
+      const restored = await runVideo({ op: "plan", source, rollback: true });
+      expect(restored).toMatchObject({ plan: { keep, undo: 0 } });
+      const rendered = await runVideo({ op: "render", source }, take);
+      if (!("output" in rendered)) throw new Error("Missing render");
+      expect(durationOf(rendered.output)).toBeCloseTo(1.6, 1);
+      const download = JSON.parse(NodeFS.readFileSync(`${source}.t3export.json`, "utf8")) as {
+        outputPath: string;
+      };
+      expect(download.outputPath).toBe(rendered.output);
+      const preview = await runVideo({ op: "preview", source }, take);
+      if (!("output" in preview) || !("preview" in preview)) throw new Error("Missing preview");
+      expect(preview.preview).toBe(true);
+      expect(durationOf(preview.output)).toBeCloseTo(1.6, 1);
+      expect(JSON.parse(NodeFS.readFileSync(`${source}.t3export.json`, "utf8"))).toMatchObject({
+        outputPath: rendered.output,
+      });
+      const frames = await runVideo({ op: "frames", source, count: 2 });
+      if (!("frames" in frames)) throw new Error("Missing frames");
+      expect(frames.frames).toHaveLength(2);
+      expect(frames.frames.every((frame) => NodeFS.existsSync(frame.file))).toBe(true);
     },
   );
 });

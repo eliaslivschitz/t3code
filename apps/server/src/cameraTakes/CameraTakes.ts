@@ -5,6 +5,9 @@ import { Server as TusServer } from "@tus/server";
 import {
   CAMERA_TAKE_TUS_ROUTE_PREFIX,
   CAMERA_TAKE_UPLOAD_MAX_CHUNK_BYTES,
+  CAMERA_THREAD_PREFIX,
+  isCameraThread,
+  type ThreadId,
   CAMERA_TAKE_UPLOAD_ROUTE_PREFIX,
   CAMERA_TAKE_UPLOAD_URL_TTL_MS,
   CameraTakeCapture,
@@ -28,6 +31,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -35,6 +39,8 @@ import * as Stream from "effect/Stream";
 
 import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
 import * as AssetSigner from "../assets/AssetSigner.ts";
+import { runVideo, type VideoRequest } from "./edit/video.ts";
+import { parseSrt } from "./edit/srt.ts";
 import { editedDownloadName, isInsideDirectory, parseEditSidecar } from "./editSidecar.ts";
 
 type TakeId = typeof CameraTakeId.Type;
@@ -140,10 +146,27 @@ function decodeClaims(encodedPayload: string): CameraTakeUploadClaims | null {
   }
 }
 
+export class VideoError extends Schema.TaggedError<VideoError>()("VideoError", {
+  operation: Schema.String,
+  cause: Schema.Defect(),
+}) {
+  override get message() {
+    return `Video ${this.operation} failed. Check the source file, time ranges and local media tools.`;
+  }
+}
+
 export class CameraTakes extends Context.Service<
   CameraTakes,
   {
     readonly mediaRoot: string;
+    readonly video: (
+      threadId: ThreadId,
+      request: VideoRequest,
+    ) => Effect.Effect<Awaited<ReturnType<typeof runVideo>>, VideoError | CameraTakeStorageError>;
+    readonly nextUpload: Effect.Effect<CameraTakeRecord>;
+    readonly findTake: (
+      takeId: TakeId,
+    ) => Effect.Effect<CameraTakeRecord | undefined, CameraTakeStorageError>;
     readonly createUploadUrl: (
       input: CameraTakeCreateUploadUrlInput,
     ) => Effect.Effect<CameraTakeCreateUploadUrlResult, CameraTakeStorageError>;
@@ -158,7 +181,10 @@ export class CameraTakes extends Context.Service<
     ) => Effect.Effect<CameraTakeAppendResult>;
     /** A tus 1.0 request to `CAMERA_TAKE_TUS_ROUTE_PREFIX/<token>`; the token names the take. */
     readonly handleTusRequest: (request: Request) => Effect.Effect<Response>;
-    readonly readEdit: (takeId: TakeId) => Effect.Effect<CameraTakeEdit, CameraTakeStorageError>;
+    readonly readEdit: (
+      takeId: TakeId,
+      known?: CameraTakeRecord,
+    ) => Effect.Effect<CameraTakeEdit, CameraTakeStorageError>;
     readonly editedFile: (
       takeId: TakeId,
     ) => Effect.Effect<
@@ -179,6 +205,7 @@ const make = Effect.gen(function* () {
   const incomingDir = path.join(mediaRoot, INCOMING_DIR);
   // One phone uploads one chunk at a time; a single lock keeps append, verify and publish atomic.
   const lock = yield* Semaphore.make(1);
+  const uploads = yield* Queue.unbounded<CameraTakeRecord>();
 
   const partPath = (takeId: string) => path.join(incomingDir, `${takeId}.part`);
   // @tus/file-store keeps the bytes at `<id>` and the upload info at `<id>.json`.
@@ -279,6 +306,7 @@ const make = Effect.gen(function* () {
     const line = encodeRecordJson(record);
     yield* fileSystem.writeFileString(`${finalPath}.t3take.json`, `${line}\n`);
     yield* fileSystem.writeFileString(journalPath, `${line}\n`, { flag: "a" });
+    yield* Queue.offer(uploads, record);
     return {
       ok: true,
       state: {
@@ -591,7 +619,15 @@ const make = Effect.gen(function* () {
     return found;
   });
 
-  const readEdit = Effect.fn("CameraTakes.readEdit")(function* (takeId: TakeId) {
+  const editFile = Effect.fn("CameraTakes.editFile")(function* (source: string) {
+    const published = `${source}.t3export.json`;
+    return (yield* fileSystem.exists(published)) ? published : `${source}.t3edit.json`;
+  });
+
+  const readEdit = Effect.fn("CameraTakes.readEdit")(function* (
+    takeId: TakeId,
+    known?: CameraTakeRecord,
+  ) {
     const empty = {
       takeId,
       status: "waiting" as const,
@@ -599,16 +635,25 @@ const make = Effect.gen(function* () {
       caption: null,
       error: null,
     } satisfies CameraTakeEdit;
-    const record = yield* recordFor(takeId);
+    const record = known ?? (yield* recordFor(takeId));
     if (!record) return empty;
-    const file = `${record.path}.t3edit.json`;
+    const file = yield* editFile(record.path);
     if (!(yield* fileSystem.exists(file))) return empty;
     const text = yield* fileSystem.readFileString(file);
     const parsed = parseEditSidecar(text);
     if (!parsed || parsed.takeId !== takeId) return empty;
+    const srt = `${record.path}.srt`;
+    const transcript = (yield* fileSystem.exists(srt))
+      ? parseSrt(yield* fileSystem.readFileString(srt))
+          .map((cue) => cue.text)
+          .join(" ")
+          .slice(0, 8000)
+      : undefined;
     return {
       takeId,
       status: parsed.status,
+      ...(transcript ? { transcript } : {}),
+      ...(parsed.outputPath ? { revision: path.basename(parsed.outputPath) } : {}),
       hook: parsed.hook,
       caption: parsed.caption,
       error: parsed.error ? parsed.error.slice(0, 500) : null,
@@ -623,7 +668,7 @@ const make = Effect.gen(function* () {
         detail: "This take is not on the computer.",
       });
     }
-    const file = `${record.path}.t3edit.json`;
+    const file = yield* editFile(record.path);
     if (!(yield* fileSystem.exists(file))) {
       return yield* new CameraTakeEditError({
         reason: "not-ready",
@@ -663,8 +708,28 @@ const make = Effect.gen(function* () {
     };
   }, keepEditError);
 
+  const mediaLock = yield* Semaphore.make(1);
+  const findTake = Effect.fn("CameraTakes.findTake")(recordFor, loggedStorageError);
+  const video = Effect.fn("CameraTakes.video")(function* (
+    threadId: ThreadId,
+    request: VideoRequest,
+  ) {
+    const take = isCameraThread(threadId)
+      ? yield* findTake(threadId.slice(CAMERA_THREAD_PREFIX.length))
+      : undefined;
+    if (isCameraThread(threadId) && !take)
+      return yield* new VideoError({ operation: "lookup", cause: "missing take" });
+    return yield* Effect.tryPromise({
+      try: () => runVideo(request, take),
+      catch: (cause) => new VideoError({ operation: request.op, cause }),
+    }).pipe(mediaLock.withPermits(1));
+  });
+
   return CameraTakes.of({
+    video,
     mediaRoot,
+    nextUpload: Queue.take(uploads),
+    findTake,
     createUploadUrl,
     validateToken,
     status,

@@ -5,6 +5,7 @@ import * as Random from "effect/Random";
 import * as EnvironmentKeys from "./cloud/environmentKeys.ts";
 import * as CameraEdit from "./cameraTakes/CameraEdit.ts";
 import * as CameraTakes from "./cameraTakes/CameraTakes.ts";
+import * as CameraThreads from "./cameraTakes/CameraThreads.ts";
 import * as CameraTakesHttp from "./cameraTakes/CameraTakesHttp.ts";
 import * as AssetSigner from "./assets/AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "./assets/WorkspacePreviewRevisions.ts";
@@ -1066,6 +1067,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerAssetRoute,
     ServerHttp.layerAttachmentUploadRoute,
     CameraTakesHttp.layer,
+    CameraThreads.layer,
     GuestHttp.layer,
     LinkThreadHttp.layer,
     PhoneBridgeFileHttp.layer,

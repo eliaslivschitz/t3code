@@ -1,3 +1,4 @@
+import { cameraThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import {
   workspaceSelectionsIn,
@@ -22,6 +23,12 @@ const names = (state: { routes: readonly { name: string }[] }) =>
   state.routes.map((route) => route.name);
 
 describe("workspace tab selections", () => {
+  it("keeps the previous chat when a video opens its own gallery thread", () => {
+    const previous = workspaceSelectionsIn([home, thread], {});
+    const take = { ...thread, params: { ...thread.params, threadId: cameraThreadId("take-0001") } };
+    expect(workspaceSelectionsIn([home, take], previous)).toBe(previous);
+  });
+
   it("remembers the chat, pull request and Settings page each tab showed", () => {
     const afterThread = workspaceSelectionsIn([home, thread], {});
     const afterPullRequest = workspaceSelectionsIn([home, pullRequest], afterThread);

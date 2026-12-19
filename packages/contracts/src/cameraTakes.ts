@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { NonNegativeInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NonNegativeInt, ProjectId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 export const CAMERA_TAKE_UPLOAD_ROUTE_PREFIX = "/api/camera-takes/upload";
 /** tus 1.0 endpoint; the upload URL is this prefix plus the token from `relativeUrl`. */
@@ -15,6 +15,10 @@ export const CameraTakeId = TrimmedNonEmptyString.check(
   Schema.isMaxLength(64),
   Schema.isPattern(/^[A-Za-z0-9-]{8,64}$/u),
 );
+
+export const CAMERA_THREAD_PREFIX = "camera:take:";
+export const cameraThreadId = (takeId: string) => ThreadId.make(`${CAMERA_THREAD_PREFIX}${takeId}`);
+export const isCameraThread = (id: string) => id.startsWith(CAMERA_THREAD_PREFIX);
 
 export const CameraTakeCapture = Schema.Struct({
   lens: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
@@ -31,7 +35,7 @@ export const CameraTakeCapture = Schema.Struct({
 });
 export type CameraTakeCapture = typeof CameraTakeCapture.Type;
 
-/** Set on a clip of a kept take group; the computer joins the group's clips in `clipIndex` order. */
+/** Set on a clip of a kept take group; the agent can join the clips in `clipIndex` order. */
 export const CameraTakeGroupFields = {
   groupId: Schema.optional(CameraTakeId),
   clipIndex: Schema.optional(NonNegativeInt),
@@ -94,6 +98,7 @@ export const CameraTakeEditStatus = Schema.Literals([
   "waiting",
   "queued",
   "transcribing",
+  "transcribed",
   "rendering",
   "ready",
   "failed",
@@ -103,6 +108,9 @@ export type CameraTakeEditStatus = typeof CameraTakeEditStatus.Type;
 export const CameraTakeEdit = Schema.Struct({
   takeId: CameraTakeId,
   status: CameraTakeEditStatus,
+  threadId: Schema.optionalKey(ThreadId),
+  transcript: Schema.optionalKey(Schema.String),
+  revision: Schema.optionalKey(Schema.String),
   hook: Schema.NullOr(Schema.String),
   caption: Schema.NullOr(Schema.String),
   error: Schema.NullOr(Schema.String),
@@ -128,7 +136,13 @@ export type CameraTakeDeliverEditResult = typeof CameraTakeDeliverEditResult.Typ
 export class CameraTakeEditError extends Schema.TaggedError<CameraTakeEditError>()(
   "CameraTakeEditError",
   {
-    reason: Schema.Literals(["missing", "not-ready", "unsafe-path", "delivery-failed"]),
+    reason: Schema.Literals([
+      "missing",
+      "not-ready",
+      "unsafe-path",
+      "delivery-failed",
+      "transcription-failed",
+    ]),
     detail: Schema.String,
   },
 ) {

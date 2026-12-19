@@ -13,7 +13,7 @@ export function srtTimeToSeconds(timeStr: string): number {
   const minutes = parseInt(parts[1] ?? "0", 10) || 0;
   const secParts = (parts[2] ?? "0").replace(".", ",").split(",");
   const seconds = parseInt(secParts[0] ?? "0", 10) || 0;
-  const ms = parseInt(secParts[1] ?? "0", 10) || 0;
+  const ms = parseInt((secParts[1] ?? "0").padEnd(3, "0"), 10) || 0;
   return hours * 3600 + minutes * 60 + seconds + ms / 1000;
 }
 

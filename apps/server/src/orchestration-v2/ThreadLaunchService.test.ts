@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
+  cameraThreadId,
   CommandId,
   MessageId,
   ProjectId,
@@ -22,6 +23,8 @@ import * as Stream from "effect/Stream";
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as CameraTakes from "../cameraTakes/CameraTakes.ts";
+import * as CameraThreads from "../cameraTakes/CameraThreads.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
@@ -60,6 +63,7 @@ interface LaunchFixtureOptions {
   readonly workspaceRoot: string;
   readonly runSetup?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]["runForThread"];
   readonly taskFolders?: Layer.Layer<TaskFolders.TaskFolders>;
+  readonly managedFolders?: Layer.Layer<ManagedProjectFolders.ManagedProjectFolders>;
   readonly generateBranchName?: TextGeneration.TextGeneration["Service"]["generateBranchName"];
   readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
 }
@@ -127,19 +131,20 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
         trackedFolders: [],
         thread: null,
       }).pipe(Layer.orDie),
-    Layer.effect(
-      ManagedProjectFolders.ManagedProjectFolders,
-      Effect.map(ManagedProjectFolders.ManagedProjectFolders, (service) =>
-        ManagedProjectFolders.ManagedProjectFolders.of({
-          ...service,
-          scratchRoot: Effect.succeedNone,
-          settledScratchRoot: Effect.succeedNone,
-          isScratchProject: () => Effect.succeed(false),
-          folderForThread: () => Effect.succeedNone,
-          namedProjectsRoot: "/projects",
-        }),
+    options.managedFolders ??
+      Layer.effect(
+        ManagedProjectFolders.ManagedProjectFolders,
+        Effect.map(ManagedProjectFolders.ManagedProjectFolders, (service) =>
+          ManagedProjectFolders.ManagedProjectFolders.of({
+            ...service,
+            scratchRoot: Effect.succeedNone,
+            settledScratchRoot: Effect.succeedNone,
+            isScratchProject: () => Effect.succeed(false),
+            folderForThread: () => Effect.succeedNone,
+            namedProjectsRoot: "/projects",
+          }),
+        ),
       ),
-    ),
   ).pipe(Layer.provideMerge(base));
   const layerLaunch = Layer.fresh(ThreadLaunch.layer).pipe(Layer.provideMerge(overrides));
   return {
@@ -696,5 +701,72 @@ it.live("refuses a new worktree whose explicit branch already exists", () =>
         ]);
       }).pipe(Effect.provide(fixture.layer));
     }),
+  ),
+);
+
+it.live("reopens one idle gallery thread per upload outside the project list", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const workspaceRoot = yield* fs.realPath(
+        yield* fs.makeTempDirectoryScoped({ prefix: "t3-camera-launch-test-" }),
+      );
+      const fixture = makeLaunchFixture({
+        workspaceRoot,
+        serverSettings: { defaultModelSelection: modelSelection },
+        managedFolders: Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: "/projects",
+          ensureScratchProject: Effect.succeed({ projectId }),
+          isScratchProject: () => Effect.succeed(true),
+          folderForThread: () => Effect.succeedSome("/scratch/take"),
+        }),
+      });
+      const takes = Layer.mock(CameraTakes.CameraTakes)({
+        mediaRoot: "/camera",
+        readEdit: (takeId) =>
+          Effect.succeed({ takeId, status: "waiting", hook: null, caption: null, error: null }),
+        findTake: (takeId) =>
+          Effect.succeed({
+            takeId,
+            projectId,
+            projectTitle: "Inbox",
+            fileName: `${takeId}.mp4`,
+            path: `/camera/${takeId}.mp4`,
+            sizeBytes: 1,
+            sha256: "0".repeat(64),
+            capturedAt: 0,
+            receivedAt: 0,
+            capture: {
+              lens: "front",
+              width: 720,
+              height: 1280,
+              fps: 30,
+              videoCodec: "h264",
+              videoBitrate: 1,
+              dynamicRange: "sdr",
+              audioDevice: "phone",
+              audioSampleRate: 48000,
+              audioChannels: 1,
+              durationMs: 1000,
+            },
+          }),
+      });
+      yield* Effect.gen(function* () {
+        const gallery = yield* CameraThreads.make;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        for (const takeId of ["take-0001", "take-0002", "take-0001"]) {
+          const opened = yield* gallery.read(takeId);
+          const id = cameraThreadId(takeId);
+          assert.deepInclude(opened, { threadId: id });
+          const thread = yield* threads.getThreadShell(id);
+          assert.equal(thread?.title, `${takeId}.mp4`);
+          assert.equal(thread?.latestRunId, null);
+        }
+        assert.deepEqual(
+          yield* threads.listProjectThreads({ projectId, includeSubagents: true }),
+          [],
+        );
+      }).pipe(Effect.provide(Layer.mergeAll(takes, fixture.layer)));
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   ),
 );

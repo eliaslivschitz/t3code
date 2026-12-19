@@ -95,6 +95,8 @@ import { ContinuityMemoryToolkit } from "./toolkits/memory/tools.ts";
 import * as ContinuityMemoryHandlers from "./toolkits/memory/handlers.ts";
 import { DecisionToolkit } from "./toolkits/decision/tools.ts";
 import { MagicComposerToolkit } from "./toolkits/magicComposer/tools.ts";
+import { VideoToolkit } from "./toolkits/video/tools.ts";
+import * as VideoHandlers from "./toolkits/video/handlers.ts";
 import { BeadsToolkit } from "./toolkits/beads/tools.ts";
 import * as BeadsHandlers from "./toolkits/beads/handlers.ts";
 import * as DecisionHandlers from "./toolkits/decision/handlers.ts";
@@ -1782,6 +1784,7 @@ export const layerTools = Layer.mergeAll(
   layerDecisionToolkit,
   layerMagicComposerToolkit,
   layerBeadsToolkit,
+  toolkitRegistration(VideoToolkit, VideoHandlers.layer),
   layerThemeToolkit,
   layerAndroidToolkit,
   layerHomeWidgetToolkit,

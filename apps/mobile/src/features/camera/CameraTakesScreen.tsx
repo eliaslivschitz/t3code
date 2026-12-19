@@ -1,7 +1,10 @@
-import { useFocusEffect, useNavigation } from "@react-navigation/native";
-import type { CameraTakeEdit } from "@t3tools/contracts";
+import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
+import type { CameraTakeEdit, EnvironmentId } from "@t3tools/contracts";
 import { isUnkeptClip, type LocalCameraTake } from "@t3tools/client-runtime/state/camera-takes";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { randomUUID } from "expo-crypto";
+import { launchImageLibraryAsync } from "expo-image-picker";
+import { cameraImportTakeId, isCameraVideoMimeType } from "../sharing/share-videos-to-camera";
 import { Image } from "expo-image";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { LegendList } from "@legendapp/list/react-native";
@@ -35,6 +38,7 @@ import { CAMERA_COLORS } from "./CameraControls";
 import {
   cameraTakeEnvironment,
   cameraTakeEnvironmentId,
+  notifyCameraTakesChanged,
   onCameraTakesChanged,
   uploadPendingTakes,
   type CameraUploadOutcome,
@@ -42,6 +46,7 @@ import {
 } from "./cameraUploads";
 import { getAndroidBridgeSnapshot } from "../../connection/android-bridge";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { useOpenThread } from "../threads/thread-inspector-navigation";
 import { nativeCamera } from "./nativeCamera";
 import { forgetThumbnail, useTakeThumbnail } from "./takeThumbnails";
 import { ActionButton, SpecChips, TakeEditSection } from "./TakeEditPanel";
@@ -84,11 +89,40 @@ export function CameraTakesScreen() {
     setSyncing(true);
     setError(null);
     void uploadPendingTakes()
-      .then(setLastSync)
+      .then(setLastSync, showError)
       .finally(() => {
         setSyncing(false);
         reload();
       });
+  };
+
+  const [importing, setImporting] = useState(false);
+  const importVideo = async () => {
+    if (!nativeCamera || importing) return;
+    setImporting(true);
+    setError(null);
+    try {
+      const picked = await launchImageLibraryAsync({ mediaTypes: ["videos"], quality: 1 });
+      if (picked.canceled) return;
+      const asset = picked.assets[0];
+      if (!asset || (asset.mimeType && !isCameraVideoMimeType(asset.mimeType))) {
+        setError(gt`Choose an MP4, MOV, M4V or 3GP video.`);
+        return;
+      }
+      const imported = await nativeCamera.importTake(
+        asset.uri,
+        cameraImportTakeId(randomUUID(), 0),
+        asset.fileName ?? "video.mp4",
+      );
+      notifyCameraTakesChanged();
+      await reload();
+      setViewing(imported.takeId);
+      sync();
+    } catch (cause) {
+      showError(cause);
+    } finally {
+      setImporting(false);
+    }
   };
 
   // Stable so progress events re-render the grid without listing the takes again.
@@ -198,6 +232,14 @@ export function CameraTakesScreen() {
         </Pressable>
       </View>
 
+      <View className="mx-3 mb-3 flex-row">
+        <ActionButton
+          icon="plus"
+          label={gt`Import video`}
+          busy={importing}
+          onPress={() => void importVideo()}
+        />
+      </View>
       {error || failures.length > 0 ? (
         <View
           className="mx-3 mb-2 rounded-2xl px-3 py-2.5"
@@ -362,15 +404,18 @@ function TakeViewer(props: {
   const take = props.current;
   const status = uploadStatus(take, props.progress, gt);
   const capture = take.capture;
+  const openThread = useOpenThread();
+  const focused = useIsFocused();
   const close = useEffectEvent(() => props.onClose());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Android back closes the viewer before it leaves the gallery
   useEffect(() => {
+    if (!focused) return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
       close();
       return true;
     });
     return () => subscription.remove();
-  }, []);
+  }, [focused]);
 
   const [stage, setStage] = useState({
     width: window.width,
@@ -384,11 +429,20 @@ function TakeViewer(props: {
     formatBytes(take.sizeBytes),
   ].filter((part) => part !== null);
   const mic = micLabel(capture.audioKind, capture.audioDevice, gt);
-  const [edit, setEdit] = useState<CameraTakeEdit | null>(null);
-  const [delivered, setDelivered] = useState<{ takeId: string; phonePath: string } | null>(null);
+  const [edit, setEdit] = useState<(CameraTakeEdit & { environmentId: EnvironmentId }) | null>(
+    null,
+  );
+  const [delivered, setDelivered] = useState<{
+    takeId: string;
+    phonePath: string;
+    revision: string | undefined;
+  } | null>(null);
   const [delivering, setDelivering] = useState(false);
   const [editError, setEditError] = useState<{ takeId: string; message: string } | null>(null);
-  const phonePath = delivered?.takeId === take.takeId ? delivered.phonePath : null;
+  const phonePath =
+    delivered?.takeId === take.takeId && delivered.revision === edit?.revision
+      ? delivered.phonePath
+      : null;
   const shownError = editError?.takeId === take.takeId ? editError.message : null;
   const shownEdit = edit?.takeId === take.takeId ? edit : null;
   const verified = take.upload.state === "verified";
@@ -397,21 +451,25 @@ function TakeViewer(props: {
   const pollGeneration = useRef(0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the computer finishes the edit after this screen opens, so the status is polled while it is open
   useEffect(() => {
-    if (!verified) return;
+    if (!verified || !focused) return;
     const environmentId = cameraTakeEnvironmentId({ projectId });
     if (!environmentId) return;
     const generation = pollGeneration.current + 1;
     pollGeneration.current = generation;
+    let pending = false;
     const load = () => {
+      if (pending) return;
+      pending = true;
       void runAtomCommand(
         appAtomRegistry,
         cameraTakeEnvironment.readEdit,
         { environmentId, input: { takeId } },
         { reportFailure: false },
       ).then((result) => {
+        pending = false;
         if (pollGeneration.current !== generation) return;
         if (result._tag === "Failure") return;
-        setEdit(result.value);
+        setEdit({ ...result.value, environmentId });
       });
     };
     load();
@@ -420,10 +478,35 @@ function TakeViewer(props: {
       pollGeneration.current += 1;
       clearInterval(timer);
     };
-  }, [projectId, takeId, verified]);
+  }, [projectId, takeId, verified, focused]);
+
+  const [retrying, setRetrying] = useState(false);
+  const retranscribe = async () => {
+    if (!shownEdit || retrying) return;
+    const { environmentId } = shownEdit;
+    setRetrying(true);
+    setEditError(null);
+    try {
+      const result = await runAtomCommand(
+        appAtomRegistry,
+        cameraTakeEnvironment.retranscribe,
+        { environmentId, input: { takeId } },
+        { reportFailure: false },
+      );
+      if (result._tag === "Failure") {
+        setEditError({ takeId, message: gt`Vibe could not transcribe this video.` });
+      } else {
+        setEdit((current) =>
+          current?.takeId === takeId ? { ...result.value, environmentId } : current,
+        );
+      }
+    } finally {
+      setRetrying(false);
+    }
+  };
 
   const download = () => {
-    const environmentId = cameraTakeEnvironmentId(take);
+    const environmentId = shownEdit?.environmentId;
     if (!environmentId) {
       setEditError({ takeId: take.takeId, message: gt`Not connected to the computer.` });
       return;
@@ -452,7 +535,11 @@ function TakeViewer(props: {
           });
           return;
         }
-        setDelivered({ takeId: take.takeId, phonePath: result.value.phonePath });
+        setDelivered({
+          takeId: take.takeId,
+          phonePath: result.value.phonePath,
+          revision: shownEdit?.revision,
+        });
       })
       .finally(() => setDelivering(false));
   };
@@ -521,7 +608,7 @@ function TakeViewer(props: {
               style={{ width: stage.width, height: stage.height }}
               className="items-center justify-center"
             >
-              {item.takeId === take.takeId && item.uri && !item.videoRemoved ? (
+              {focused && item.takeId === take.takeId && item.uri && !item.videoRemoved ? (
                 <TakePlayer uri={item.uri} width={stage.width} height={stage.height} />
               ) : (
                 <PosterFrame take={item} />
@@ -555,7 +642,38 @@ function TakeViewer(props: {
               ]}
             />
           </View>
-          {verified && shownEdit ? <TakeEditSection edit={shownEdit} /> : null}
+          {verified && shownEdit?.threadId ? (
+            <View className="flex-row">
+              <ActionButton
+                icon="bubble.left.and.bubble.right"
+                label={gt`Open thread`}
+                onPress={() => {
+                  const environmentId = shownEdit?.environmentId;
+                  if (!environmentId || !shownEdit.threadId) {
+                    setEditError({ takeId, message: gt`Not connected to the computer.` });
+                    return;
+                  }
+                  openThread({ environmentId, threadId: shownEdit.threadId });
+                }}
+              />
+            </View>
+          ) : null}
+          {verified &&
+          shownEdit &&
+          (shownEdit.status === "failed" ||
+            shownEdit.status === "ready" ||
+            shownEdit.status === "transcribed" ||
+            retrying) ? (
+            <View className="flex-row">
+              <ActionButton
+                icon="arrow.clockwise"
+                label={gt`Transcribe again with Vibe`}
+                busy={retrying}
+                onPress={() => void retranscribe()}
+              />
+            </View>
+          ) : null}
+          {verified && shownEdit ? <TakeEditSection key={takeId} edit={shownEdit} /> : null}
         </ScrollView>
         {shownError || delivering || phonePath ? (
           <View className="gap-2 px-3 pb-3">

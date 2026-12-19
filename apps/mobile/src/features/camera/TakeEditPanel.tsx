@@ -22,10 +22,12 @@ export function editStatusText(status: CameraTakeEdit["status"], gt: GT): string
       return gt`Queued on the computer`;
     case "transcribing":
       return gt`Transcribing`;
+    case "transcribed":
+      return gt`Ready`;
     case "rendering":
       return gt`Adding subtitles`;
     case "ready":
-      return gt`Subtitles are ready`;
+      return gt`Ready`;
     case "failed":
       return gt`Editing failed`;
   }
@@ -53,20 +55,20 @@ export function SpecChips(props: { readonly parts: ReadonlyArray<string> }) {
 /** One line for where the editing stands: spinner while the computer works, a mark when it is done. */
 function EditStatusRow(props: { readonly status: CameraTakeEdit["status"] }) {
   const gt = useGT();
-  const working = props.status !== "ready" && props.status !== "failed";
-  const color =
-    props.status === "ready"
-      ? CAMERA_COLORS.ok
-      : props.status === "failed"
-        ? CAMERA_COLORS.record
-        : MUTED;
+  const finished = props.status === "ready" || props.status === "transcribed";
+  const working = !finished && props.status !== "failed";
+  const color = finished
+    ? CAMERA_COLORS.ok
+    : props.status === "failed"
+      ? CAMERA_COLORS.record
+      : MUTED;
   return (
     <View className="flex-row items-center gap-2">
       {working ? (
         <ActivityIndicator size="small" color={MUTED} />
       ) : (
         <AppSymbol
-          name={props.status === "ready" ? "checkmark" : "exclamationmark.triangle"}
+          name={finished ? "checkmark" : "exclamationmark.triangle"}
           size={16}
           tintColor={color}
         />
@@ -86,6 +88,8 @@ function CopyCard(props: {
   readonly onCopy: () => void;
 }) {
   const gt = useGT();
+  const [expanded, setExpanded] = useState(false);
+  const collapsible = props.text.length > 240;
   return (
     <View className="gap-2 rounded-xl p-3" style={{ backgroundColor: CARD }}>
       <View className="flex-row items-center justify-between">
@@ -115,9 +119,20 @@ function CopyCard(props: {
           </AppText>
         </Pressable>
       </View>
-      <AppText selectable className="text-base leading-6 text-white">
+      <AppText
+        selectable
+        className="text-base leading-6 text-white"
+        numberOfLines={collapsible && !expanded ? 4 : undefined}
+      >
         {props.text}
       </AppText>
+      {collapsible ? (
+        <Pressable accessibilityRole="button" onPress={() => setExpanded(!expanded)} hitSlop={6}>
+          <AppText className="text-sm font-semibold text-white/70">
+            {expanded ? gt`Show less` : gt`Show more`}
+          </AppText>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
@@ -125,11 +140,11 @@ function CopyCard(props: {
 /** The computer's edit of a take: how far it got, then the hook and caption ready to copy. */
 export function TakeEditSection(props: { readonly edit: CameraTakeEdit }) {
   const gt = useGT();
-  const [copied, setCopied] = useState<"hook" | "caption" | null>(null);
+  const [copied, setCopied] = useState<"hook" | "caption" | "transcript" | null>(null);
   const resetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { edit } = props;
 
-  const copy = (which: "hook" | "caption", text: string) => {
+  const copy = (which: "hook" | "caption" | "transcript", text: string) => {
     void Clipboard.setStringAsync(text).then(() => {
       setCopied(which);
       if (resetTimer.current) clearTimeout(resetTimer.current);
@@ -141,6 +156,14 @@ export function TakeEditSection(props: { readonly edit: CameraTakeEdit }) {
     <View className="gap-3">
       <EditStatusRow status={edit.status} />
       {edit.error ? <AppText className="text-sm text-white/70">{edit.error}</AppText> : null}
+      {edit.transcript ? (
+        <CopyCard
+          label={gt`Transcript`}
+          text={edit.transcript}
+          copied={copied === "transcript"}
+          onCopy={() => copy("transcript", edit.transcript ?? "")}
+        />
+      ) : null}
       {edit.hook ? (
         <CopyCard
           label={gt`Hook`}

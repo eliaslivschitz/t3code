@@ -1,4 +1,11 @@
-const EDIT_STATUSES = ["queued", "transcribing", "rendering", "ready", "failed"] as const;
+const EDIT_STATUSES = [
+  "queued",
+  "transcribing",
+  "transcribed",
+  "rendering",
+  "ready",
+  "failed",
+] as const;
 
 type EditSidecarStatus = (typeof EDIT_STATUSES)[number];
 

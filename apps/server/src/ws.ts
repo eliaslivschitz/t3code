@@ -374,6 +374,7 @@ import {
 } from "@t3tools/shared/usageLimits";
 import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
 import * as CameraTakes from "./cameraTakes/CameraTakes.ts";
+import * as CameraThreads from "./cameraTakes/CameraThreads.ts";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import { requestUrl } from "./requestUrl.ts";
@@ -3503,6 +3504,7 @@ const layerWsRpc = (
         const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
         const taskFolders = yield* TaskFolders.TaskFolders;
         const cameraTakes = yield* CameraTakes.CameraTakes;
+        const cameraThreads = yield* CameraThreads.make;
         const layoutCommandApprovalWrites =
           yield* LayoutCommandApprovalWrites.LayoutCommandApprovalWrites;
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
@@ -4901,7 +4903,8 @@ const layerWsRpc = (
           [WS_METHODS.attachmentsCreateUploadUrl]: (input) => issueAttachmentUploadUrl(input),
           [WS_METHODS.attachmentsDelete]: (input) => deletePendingAttachment(input.attachmentId),
           [WS_METHODS.cameraTakesCreateUploadUrl]: (input) => cameraTakes.createUploadUrl(input),
-          [WS_METHODS.cameraTakesReadEdit]: (input) => cameraTakes.readEdit(input.takeId),
+          [WS_METHODS.cameraTakesReadEdit]: (input) => cameraThreads.read(input.takeId),
+          [WS_METHODS.cameraTakesRetranscribe]: (input) => cameraThreads.retranscribe(input.takeId),
           [WS_METHODS.cameraTakesDeliverEdit]: Effect.fn("CameraTakes.deliverEdit")(
             function* (input) {
               const file = yield* cameraTakes.editedFile(input.takeId).pipe(

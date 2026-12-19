@@ -1,11 +1,12 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- the edit note sits beside the uploaded mp4, outside the server database.
+import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 export interface EditSidecar {
   readonly version: 1;
   readonly takeId: string;
-  readonly status: "queued" | "transcribing" | "rendering" | "ready" | "failed";
+  readonly status: "queued" | "transcribing" | "transcribed" | "rendering" | "ready" | "failed";
   readonly hook: string | null;
   readonly caption: string | null;
   readonly outputPath: string | null;
@@ -42,6 +43,7 @@ export interface JournalTake {
 const STATUSES = new Set<EditSidecar["status"]>([
   "queued",
   "transcribing",
+  "transcribed",
   "rendering",
   "ready",
   "failed",
@@ -49,21 +51,6 @@ const STATUSES = new Set<EditSidecar["status"]>([
 
 function sidecarPath(videoPath: string): string {
   return `${videoPath}.t3edit.json`;
-}
-
-function siblingPath(videoPath: string, suffix: string): string {
-  const directory = NodePath.dirname(videoPath);
-  const stem = NodePath.basename(videoPath, NodePath.extname(videoPath)) || "take";
-  return NodePath.join(directory, `${stem}.${suffix}.mp4`);
-}
-
-export function captionedPath(videoPath: string): string {
-  return siblingPath(videoPath, "captioned");
-}
-
-/** A group's clips are joined beside its first clip, in that clip's project and date folder. */
-export function joinedPath(firstClipPath: string): string {
-  return siblingPath(firstClipPath, "joined");
 }
 
 const isCount = (value: unknown): value is number =>
@@ -144,10 +131,14 @@ function parseSidecar(text: string): EditSidecar | null {
   };
 }
 
-export async function writeSidecar(videoPath: string, body: EditSidecar): Promise<void> {
-  const file = sidecarPath(videoPath);
+export async function writeSidecar(
+  videoPath: string,
+  body: EditSidecar,
+  exported = false,
+): Promise<void> {
+  const file = exported ? `${videoPath}.t3export.json` : sidecarPath(videoPath);
   await NodeFSP.mkdir(NodePath.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp`;
+  const tmp = `${file}.${NodeCrypto.randomBytes(16).toString("hex")}.tmp`;
   await NodeFSP.writeFile(tmp, `${JSON.stringify(body)}\n`);
   await NodeFSP.rename(tmp, file);
 }

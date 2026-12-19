@@ -1,0 +1,100 @@
+import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { McpSchema, Tool, Toolkit } from "effect/ai";
+
+import * as CameraTakes from "../../../cameraTakes/CameraTakes.ts";
+import * as Video from "../../../cameraTakes/edit/video.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+
+const videoTool = <const Name extends string, P extends Schema.Struct.Fields>(
+  name: Name,
+  parameters: Schema.Struct<P>,
+  description: string,
+  readOnly = false,
+) =>
+  Tool.make(name, {
+    description,
+    parameters,
+    success: Schema.Unknown,
+    failure: OrchestratorMcpFailure,
+    failureMode: "return",
+    dependencies: [
+      McpInvocationContext.McpInvocationContext,
+      ThreadManagementService.ThreadManagementService,
+      CameraTakes.CameraTakes,
+    ],
+  })
+    .annotate(Tool.Readonly, readOnly)
+    .annotate(Tool.Destructive, false)
+    .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+export const VideoToolkit = Toolkit.make(
+  videoTool(
+    "video_probe",
+    Video.Probe,
+    "Inspect media streams, dimensions and duration. Omit source for this gallery thread's original, otherwise pass an absolute local path.",
+    true,
+  ),
+  videoTool(
+    "video_transcribe",
+    Video.Transcribe,
+    "Read the gallery transcript or transcribe local audio/video with Whisper. Omit source here for the original. Seconds per cue, word times estimated. Page via offset and returned subtitles path. Refresh to retry.",
+  ),
+  videoTool(
+    "video_silence",
+    Video.Silence,
+    "Detect pauses in source (defaults to this take). Returns silences and suggested keep ranges for video_cut, in seconds. Defaults: minSeconds 0.5, adaptive thresholdDb, pad 0.1.",
+    true,
+  ),
+  videoTool(
+    "video_cut",
+    Video.Cut,
+    "Keep the supplied ranges in playback order (seconds). Returns a new MP4 and time map. In a gallery thread the result becomes downloadable. Omit source for the original.",
+  ),
+  videoTool(
+    "video_subtitles",
+    Video.Subtitles,
+    "Write a new SRT from timed cues in seconds or this source's saved transcript. Omit source for the gallery original.",
+  ),
+  videoTool(
+    "video_burn",
+    Video.Burn,
+    "Burn SRT subtitles and optional hook into a new MP4. Defaults to this take and its transcript, classic at 0.72 height. For a cut, pass its output as source and retimed subtitles. Updates gallery download.",
+  ),
+  videoTool(
+    "video_join",
+    Video.Join,
+    "Join local clips in order, trimming silent edges. Returns a new MP4 and updates this gallery thread's download.",
+  ),
+  videoTool(
+    "video_retime",
+    Video.Retime,
+    "Move an SRT and hooks from the source timeline onto keep ranges, in seconds. Cues inside a cut are dropped. Writes a new SRT and does not encode.",
+  ),
+  videoTool(
+    "video_audio_enhance",
+    Video.AudioEnhance,
+    "Write a new MP4 with cleaned speech. Video is copied. denoise uses ffmpeg afftdn, loudness uses EBU R128. Both default on. Updates the gallery download.",
+  ),
+  videoTool(
+    "video_preview",
+    Video.Preview,
+    "Make a low-resolution preview of the saved edit plan, or of the source when there is no plan. Does not replace the gallery download.",
+  ),
+  videoTool(
+    "video_frames",
+    Video.Frames,
+    "Grab up to 12 JPEG frames so you can see the picture. Pass times in seconds, or count for even spacing. Returns file paths.",
+  ),
+  videoTool(
+    "video_render",
+    Video.Render,
+    "Encode the saved edit plan in one pass: cuts, source-timeline subtitles retimed through those cuts, hooks, and optional denoise or loudness. Updates the gallery download.",
+  ),
+  videoTool(
+    "video_plan",
+    Video.Plan,
+    "Read or save this take's edit plan. Pass fields to store a new revision. rollback restores the previous one and ignores other fields. Subtitle times stay on the source timeline unless timed is output. clearSubtitles drops them.",
+  ),
+);

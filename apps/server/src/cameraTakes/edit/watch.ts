@@ -1,10 +1,9 @@
-// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, effecttsgo/global-console, effecttsgo/global-date -- one tail of the camera journal, owned by this server process.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, effecttsgo/global-console, effecttsgo/global-date -- one tail of the camera journal, run in a child of this server.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { planGroup } from "./join.ts";
-import { groupSidecar, isSettled, processEdit, processTake, shouldProcess } from "./pipeline.ts";
+import { isSettled, processTake, shouldProcess } from "./pipeline.ts";
 import { parseJournalTake, readSidecar, type JournalTake } from "./sidecar.ts";
 
 const home =
@@ -15,53 +14,50 @@ const mediaRoot =
 let ticking = false;
 let statusWrites = 0;
 
-/** Starts the tail. A second server leaves it to the one that already holds the lock. */
-export function startCameraEdit(): void {
-  void run().catch((error: unknown) => {
+/** Child-process entry. A second editor leaves the journal to the one that already holds the lock. */
+export async function runCameraEditWorker(): Promise<void> {
+  try {
+    if (!(await run())) return;
+  } catch (error) {
     const message = error instanceof Error ? error.message : "camera edit did not start";
     console.error(`[camera-edit] ${message}`);
-  });
+    process.exitCode = 1;
+    return;
+  }
+  // run() returns after installing the tail; stay up until the server stops this process.
+  await new Promise(() => undefined);
 }
 
-async function run(): Promise<void> {
+async function run(): Promise<boolean> {
   await NodeFSP.mkdir(home, { recursive: true });
   if (!(await takeLock(NodePath.join(home, "watch.lock")))) {
     console.error("[camera-edit] already running");
-    return;
+    return false;
   }
   await ensureOffset();
   console.log("[camera-edit] listening");
   await tick();
   setInterval(() => {
-    void tick();
+    void tick().catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : "camera edit tick failed";
+      console.error(`[camera-edit] ${message}`);
+    });
   }, 5_000);
   setInterval(() => {
     void writeStatus("up");
   }, 15_000);
+  return true;
 }
 
-/**
- * The offset only moves past settled lines. A group still waiting for clips holds the offset but
- * not the queue: later takes are edited meanwhile and skipped as settled once it moves.
- */
+// A retry holds the cursor, while later videos can still finish independently.
 async function tick(): Promise<void> {
   if (ticking) return;
   ticking = true;
   try {
     const offsetFile = NodePath.join(home, "journal.offset");
     let advance = true;
-    let journal: Promise<Array<JournalTake>> | null = null;
     for (const line of await pendingLines()) {
-      if (line.take) {
-        const outcome = line.take.group
-          ? await editGroup(line.take.group.id, await (journal ??= journalTakes()))
-          : await editTake(line.take);
-        if (outcome === "blocked") break;
-        if (outcome === "waiting") {
-          advance = false;
-          continue;
-        }
-      }
+      if (line.take && !(await editTake(line.take))) advance = false;
       if (advance) await NodeFSP.writeFile(offsetFile, String(line.end));
     }
     await writeStatus("up");
@@ -74,41 +70,10 @@ async function tick(): Promise<void> {
   }
 }
 
-type Outcome = "settled" | "waiting" | "blocked";
-
-async function editTake(take: JournalTake): Promise<Outcome> {
+async function editTake(take: JournalTake): Promise<boolean> {
   const sidecar = await readSidecar(take.path);
-  if (isSettled(sidecar)) return "settled";
-  if (!shouldProcess(sidecar)) return "blocked";
-  await processTake(take);
-  return isSettled(await readSidecar(take.path)) ? "settled" : "blocked";
-}
-
-async function editGroup(groupId: string, journal: ReadonlyArray<JournalTake>): Promise<Outcome> {
-  const members = journal.filter((take) => take.group?.id === groupId);
-  const sidecar = groupSidecar(await Promise.all(members.map((take) => readSidecar(take.path))));
-  if (isSettled(sidecar)) return "settled";
-  const plan = planGroup(members, Date.now());
-  if (plan.kind === "wait") return "waiting";
-  if (!shouldProcess(sidecar)) return "blocked";
-  const settled = await processEdit({ clips: plan.clips, groupId, missing: plan.missing });
-  return isSettled(settled) ? "settled" : "blocked";
-}
-
-/** Every take in the journal; a group's earlier clips can sit before the offset. */
-async function journalTakes(): Promise<Array<JournalTake>> {
-  let text = "";
-  try {
-    text = await NodeFSP.readFile(NodePath.join(mediaRoot, "journal.jsonl"), "utf8");
-  } catch {
-    return [];
-  }
-  const takes: Array<JournalTake> = [];
-  for (const line of text.split("\n")) {
-    const take = parseJournalTake(line);
-    if (take) takes.push(take);
-  }
-  return takes;
+  if (!shouldProcess(sidecar)) return isSettled(sidecar);
+  return isSettled(await processTake(take));
 }
 
 async function ensureOffset(): Promise<void> {
@@ -119,13 +84,7 @@ async function ensureOffset(): Promise<void> {
   } catch {
     // First launch.
   }
-  let size = 0;
-  try {
-    size = (await NodeFSP.stat(NodePath.join(mediaRoot, "journal.jsonl"))).size;
-  } catch {
-    size = 0;
-  }
-  const offset = process.env.T3_CAMERA_EDIT_FROM_START === "1" ? 0 : size;
+  const offset = 0;
   await NodeFSP.writeFile(offsetFile, String(offset));
 }
 

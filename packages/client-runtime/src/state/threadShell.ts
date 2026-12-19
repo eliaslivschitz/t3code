@@ -1,3 +1,4 @@
+import { isCameraThread } from "@t3tools/contracts";
 import { mSource, msg, select, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type {
@@ -515,7 +516,7 @@ export function createEnvironmentThreadShellAtoms(input: {
 
   // One copy for each thread, so rows keep their identity between snapshots.
   const ungrouped = new WeakMap<OrchestrationV2ThreadShell, OrchestrationV2ThreadShell>();
-  const environmentThreadsAtom = Atom.family((environmentId: EnvironmentId) =>
+  const allThreadsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get): ReadonlyArray<OrchestrationV2ThreadShell> => {
       let threads = get(input.snapshotAtom(environmentId))?.threads ?? EMPTY_THREADS;
       if (
@@ -534,6 +535,16 @@ export function createEnvironmentThreadShellAtoms(input: {
       Atom.batch(() => get.setSelf(threads));
       return threads;
     }).pipe(Atom.withLabel(`environment-threads:${environmentId}`)),
+  );
+
+  // Keep direct lookups for the gallery while omitting its conversations from discovery.
+  const environmentThreadsAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const all = get(allThreadsAtom(environmentId));
+      return all.some((thread) => isCameraThread(thread.id))
+        ? all.filter((thread) => !isCameraThread(thread.id))
+        : all;
+    }),
   );
 
   // Parents with a task at work on another connected environment.
@@ -566,7 +577,7 @@ export function createEnvironmentThreadShellAtoms(input: {
 
   const environmentThreadIndexAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get): ReadonlyMap<ThreadId, OrchestrationV2ThreadShell> => {
-      const threads = get(environmentThreadsAtom(environmentId));
+      const threads = get(allThreadsAtom(environmentId));
       if (threads.length === 0) {
         return EMPTY_THREAD_INDEX;
       }

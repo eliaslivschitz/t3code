@@ -47,6 +47,9 @@ export async function runCliCommand() {
   } else if (command === "__shell-open") {
     const { runWindowsShellOpenWorker } = await import("./process/windowsShellOpenWorker.ts");
     runWindowsShellOpenWorker();
+  } else if (command === "__camera-edit") {
+    const { runCameraEditWorker } = await import("./cameraTakes/edit/watch.ts");
+    await runCameraEditWorker();
   } else if (command === "__peer-name-lookup") {
     const { runPeerNameLookupWorker } = await import("./peer/peerNameLookupWorker.ts");
     runPeerNameLookupWorker();

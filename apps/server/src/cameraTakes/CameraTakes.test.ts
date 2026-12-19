@@ -10,6 +10,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   CAMERA_TAKE_TUS_ROUTE_PREFIX,
   CameraTakeUploadState,
+  cameraThreadId,
   ProjectId,
   type CameraTakeCreateUploadUrlInput,
 } from "@t3tools/contracts";
@@ -439,6 +440,13 @@ describe("CameraTakes", () => {
       const source = stored.ok ? stored.state.path! : "";
       expect((yield* cameraTakes.readEdit("take-0005-abcd")).status).toBe("waiting");
 
+      NodeFS.writeFileSync(`${source}.srt`, "1\n00:00:00,000 --> 00:00:01,000\nHello there\n");
+      expect(
+        yield* cameraTakes.video(cameraThreadId("take-0005-abcd"), { op: "transcribe" }),
+      ).toMatchObject({
+        source,
+        cues: [{ start: 0, end: 1, text: "Hello there" }],
+      });
       const captioned = source.replace(/\.mp4$/u, ".captioned.mp4");
       NodeFS.writeFileSync(captioned, bytes);
       NodeFS.writeFileSync(
@@ -457,6 +465,7 @@ describe("CameraTakes", () => {
       );
       expect(yield* cameraTakes.readEdit("take-0005-abcd")).toMatchObject({
         status: "ready",
+        transcript: "Hello there",
         hook: "Stop scrolling",
         caption: "A short caption",
       });

@@ -34,6 +34,7 @@ import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
 import * as ContinuityMemoryService from "../continuityMemory/ContinuityMemoryService.ts";
 import * as BeadBranchStatus from "../beads/BeadBranchStatus.ts";
 import * as BeadsService from "../beads/BeadsService.ts";
+import * as CameraTakes from "../cameraTakes/CameraTakes.ts";
 import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -189,6 +190,7 @@ const layerRoot = Layer.mergeAll(
   Layer.mock(ProjectTopics.ProjectTopics)({}),
   Layer.mock(UsageService.UsageService)({}),
   Layer.mock(DecisionEngine.DecisionEngine)({}),
+  Layer.mock(CameraTakes.CameraTakes)({ mediaRoot: "/camera" }),
   Layer.mock(BeadsService.BeadsService)({}),
   Layer.mock(BeadBranchStatus.BeadBranchStatus)({}),
   NativeTelemetryClient.layerTest(),

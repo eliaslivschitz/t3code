@@ -1,4 +1,5 @@
-// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- ffmpeg burns the captions. Effect has no video API.
+// oxlint-disable effecttsgo/node-builtin-import -- ffmpeg burns the captions. Effect has no video API.
+import * as NodeCrypto from "node:crypto";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -18,7 +19,10 @@ export async function burnCaptioned(
 ): Promise<void> {
   const directory = NodePath.dirname(output);
   await NodeFSP.mkdir(directory, { recursive: true });
-  const stamped = NodePath.join(directory, `._caption_${Date.now()}.mp4`);
+  const stamped = NodePath.join(
+    directory,
+    `._caption_${NodeCrypto.randomBytes(16).toString("hex")}.mp4`,
+  );
   try {
     await burnSrt(input, stamped, captionsSrt, captionStyle);
     const hook = hookText?.trim();
@@ -48,7 +52,7 @@ async function burnSrt(
       end: srtTimeToSeconds(entry.endTime),
       text: entry.text,
     }));
-  const assName = `._burn_${Date.now()}.ass`;
+  const assName = `._burn_${NodeCrypto.randomBytes(16).toString("hex")}.ass`;
   await NodeFSP.writeFile(
     NodePath.join(directory, assName),
     styleToAss({ style, dims, events }),

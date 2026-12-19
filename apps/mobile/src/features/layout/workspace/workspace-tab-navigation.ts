@@ -1,3 +1,4 @@
+import { isCameraThread } from "@t3tools/contracts";
 import type { WorkspaceSelections } from "../../../persistence/mobile-preferences";
 import {
   SETTINGS_PAGE_TARGETS,
@@ -168,6 +169,7 @@ export function workspaceSelectionsIn(
   if (
     environmentId &&
     threadId &&
+    !isCameraThread(threadId) &&
     (next.threads?.environmentId !== environmentId ||
       next.threads.threadId !== threadId ||
       next.threads.key !== thread?.key ||

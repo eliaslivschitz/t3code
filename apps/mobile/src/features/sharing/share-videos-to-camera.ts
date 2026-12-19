@@ -8,6 +8,10 @@ const CAMERA_VIDEO_MIME_TYPES = new Set([
   "video/x-m4v",
 ]);
 
+export function isCameraVideoMimeType(mimeType: string) {
+  return CAMERA_VIDEO_MIME_TYPES.has(mimeType.toLowerCase());
+}
+
 /** Only a share made of nothing but MP4-family videos may go to the camera library. */
 export function isCameraImportableShare(payloads: ReadonlyArray<SharePayload>): boolean {
   return (
@@ -16,7 +20,7 @@ export function isCameraImportableShare(payloads: ReadonlyArray<SharePayload>): 
       (payload) =>
         payload.shareType !== "text" &&
         payload.shareType !== "url" &&
-        CAMERA_VIDEO_MIME_TYPES.has(payload.mimeType?.toLowerCase() ?? ""),
+        isCameraVideoMimeType(payload.mimeType ?? ""),
     )
   );
 }

@@ -672,6 +672,7 @@ export const WS_METHODS = {
   attachmentsCreateUploadUrl: "attachments.createUploadUrl",
   attachmentsDelete: "attachments.delete",
   cameraTakesCreateUploadUrl: "cameraTakes.createUploadUrl",
+  cameraTakesRetranscribe: "cameraTakes.retranscribe",
   cameraTakesReadEdit: "cameraTakes.readEdit",
   cameraTakesDeliverEdit: "cameraTakes.deliverEdit",
 
@@ -2287,6 +2288,12 @@ const WsCameraTakesReadEditRpc = Rpc.make(WS_METHODS.cameraTakesReadEdit, {
   error: Schema.Union([CameraTakeStorageError, EnvironmentAuthorizationError]),
 });
 
+const WsCameraTakesRetranscribeRpc = Rpc.make(WS_METHODS.cameraTakesRetranscribe, {
+  payload: CameraTakeReadEditInput,
+  success: CameraTakeEdit,
+  error: Schema.Union([CameraTakeStorageError, CameraTakeEditError, EnvironmentAuthorizationError]),
+});
+
 const WsCameraTakesDeliverEditRpc = Rpc.make(WS_METHODS.cameraTakesDeliverEdit, {
   payload: CameraTakeDeliverEditInput,
   success: CameraTakeDeliverEditResult,
@@ -3563,6 +3570,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsAttachmentsDeleteRpc,
   WsCameraTakesCreateUploadUrlRpc,
   WsCameraTakesReadEditRpc,
+  WsCameraTakesRetranscribeRpc,
   WsCameraTakesDeliverEditRpc,
   WsMcpAppsCallToolRpc,
   WsMcpAppsToolInfoRpc,

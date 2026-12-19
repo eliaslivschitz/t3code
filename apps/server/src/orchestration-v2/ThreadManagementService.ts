@@ -13,6 +13,7 @@ import {
   canonicalJsonDigest,
   type ChatAttachment,
   CommandId,
+  isCameraThread,
   isDelegatedAppThread,
   isListedThreadLineage,
   isOrchestrationV2WorkActive,
@@ -960,6 +961,7 @@ const make = Effect.gen(function* () {
       ),
       Effect.map((threads) =>
         threads
+          .filter((thread) => !isCameraThread(thread.id))
           .filter((thread) =>
             input.includeSubagents
               ? thread.lineage.sideChat !== true
