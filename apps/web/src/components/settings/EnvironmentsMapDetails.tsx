@@ -40,7 +40,7 @@ import {
   isLinkEdge,
   linkNeedsAttention,
   linkTroubleRank,
-} from "./environmentsMap.logic";
+} from "@t3tools/client-runtime/environments-map";
 import {
   PeerLinkAddresses,
   peerLinkStatusText,

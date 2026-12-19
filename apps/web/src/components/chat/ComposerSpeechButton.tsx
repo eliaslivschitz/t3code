@@ -15,7 +15,7 @@ import {
 
 import { VoiceInputErrorPill } from "./VoiceInputErrorPill";
 import { VoiceLevelLine } from "./VoiceLevelLine";
-import { VoiceInputPill } from "./VoiceInputPill";
+import { VOICE_LEVEL_PILL_METER, VOICE_LEVEL_PILL_SURFACE, VoiceInputPill } from "./VoiceInputPill";
 import { useUpdateEnvironmentSettings } from "~/hooks/useSettings";
 import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
@@ -422,7 +422,10 @@ function ComposerSpeechDownload(props: {
 export function ComposerDictationLevel(props: {
   ownerKey: string;
   live: boolean;
-  /** `row` fills an empty draft; `pill` is the short meter that floats above the editor. `compact` shares the controls row. */
+  /**
+   * `row` fills an empty draft; `pill` is the capsule's meter that floats above the editor.
+   * `compact` shares the controls row.
+   */
   size?: "row" | "pill" | "compact";
   level?: number | undefined;
 }) {
@@ -437,7 +440,7 @@ function dictationLevelClassName(size: "row" | "pill" | "compact" | undefined, l
   return cn(
     "text-foreground",
     size === "pill"
-      ? "h-5 w-40 shrink-0"
+      ? cn(VOICE_LEVEL_PILL_METER, "mx-0.5 w-48")
       : size === "compact"
         ? "h-5 min-w-6 flex-1"
         : "h-8 w-full",
@@ -458,7 +461,7 @@ function SessionDictationLevel(props: {
     <VoiceLevelLine
       subscribe={owns ? session.subscribeLevel : undefined}
       history={session?.getLevelHistory() ?? SILENT_LEVEL_HISTORY}
-      fadeEdges
+      fadeEdges={props.size === "pill" ? "symmetric" : true}
       className={dictationLevelClassName(props.size, props.live)}
     />
   );
@@ -487,7 +490,7 @@ function LiveLevelLine(props: {
   return (
     <VoiceLevelLine
       history={current.history}
-      fadeEdges
+      fadeEdges={props.size === "pill" ? "symmetric" : true}
       className={dictationLevelClassName(props.size, props.live)}
     />
   );
@@ -500,18 +503,20 @@ export function ComposerDictationLevelPill(props: {
   level?: number | undefined;
 }) {
   return (
-    // The capsule is translucent; this backs it so the conversation under it does not show through.
-    <div className="rounded-full bg-popover shadow-lg">
-      <VoiceInputPill>
-        <span className="flex items-center px-3">
-          <ComposerDictationLevel
-            size="pill"
-            ownerKey={props.ownerKey}
-            live={props.live}
-            level={props.level}
-          />
-        </span>
-      </VoiceInputPill>
+    <div
+      className={cn(
+        VOICE_LEVEL_PILL_SURFACE,
+        "flex h-8 items-center rounded-full px-0.75",
+        // Rises into place from the composer below it.
+        "origin-bottom transition-[opacity,translate,scale] duration-260 ease-out starting:translate-y-[3px] starting:scale-94 starting:opacity-0 motion-reduce:transition-none",
+      )}
+    >
+      <ComposerDictationLevel
+        size="pill"
+        ownerKey={props.ownerKey}
+        live={props.live}
+        level={props.level}
+      />
     </div>
   );
 }

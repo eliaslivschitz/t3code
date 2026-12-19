@@ -304,7 +304,9 @@ const make = Effect.gen(function* () {
                 ),
                 // The turn judge closed it first: the judge's close is not this sync's to undo.
                 Effect.flatMap((response) =>
-                  asRecord(response)?.already_closed === true ? untrack(bead.id) : Effect.void,
+                  asRecord(response)?.already_closed === true
+                    ? Effect.asVoid(untrack(bead.id))
+                    : Effect.void,
                 ),
               ),
         );

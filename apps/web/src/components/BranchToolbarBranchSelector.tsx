@@ -30,7 +30,11 @@ import {
   type Ref,
 } from "react";
 
-import { useComposerDraftStore, type DraftId } from "../composerDraftStore";
+import {
+  useComposerDraftStore,
+  type ComposerThreadTarget,
+  type DraftId,
+} from "../composerDraftStore";
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { readLocalApi } from "../localApi";
 import { useOpenPrLink } from "../lib/openPullRequestLink";
@@ -39,7 +43,7 @@ import { useProjectClone } from "../state/projectClones";
 import { readThreadShell, useProject, useQuietThreadShell } from "../state/entities";
 import { useEnvironmentQuery } from "../state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
-import { threadEnvironment } from "../state/threads";
+import { threadEnvironment, useBranchPullRequestLinkedElsewhere } from "../state/threads";
 import { useAtomValue } from "@effect/atom-react";
 import { primaryServerSettingsAtom } from "~/state/server";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -105,6 +109,7 @@ interface BranchToolbarBranchSelectorProps {
   onStartFromOriginChange: (startFromOrigin: boolean) => void;
   onCheckoutPullRequestRequest?: (reference: string) => void;
   onComposerFocusRequest?: () => void;
+  composerTarget?: ComposerThreadTarget | undefined;
 }
 
 const WORKTREE_CHANGE_BLOCKED_MESSAGE = msg("Stop the current turn to switch worktrees.");
@@ -134,6 +139,7 @@ export function BranchToolbarBranchSelector({
   onStartFromOriginChange,
   onCheckoutPullRequestRequest,
   onComposerFocusRequest,
+  composerTarget,
 }: BranchToolbarBranchSelectorProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -415,19 +421,15 @@ export function BranchToolbarBranchSelector({
         : null;
   const [isBranchActionPending, startBranchActionTransition] = useTransition();
   const totalBranchCount = branchRefState.data?.totalCount ?? 0;
-  const branchStatusText = branchRefState.isLoadingFirstPage
-    ? gt`Loading refs...`
-    : isFetchingNextPage
-      ? gt`Loading more refs...`
-      : hasNextPage
-        ? gt`${plural(
-            { total: totalBranchCount },
-            {
-              one: part`Showing ${{ shown: refs.length }} of ${{ total: totalBranchCount }} refs`,
-              other: part`Showing ${{ shown: refs.length }} of ${{ total: totalBranchCount }} refs`,
-            },
-          )}`
-        : null;
+  const branchStatusText = hasNextPage
+    ? gt`${plural(
+        { total: totalBranchCount },
+        {
+          one: part`Showing ${{ shown: refs.length }} of ${{ total: totalBranchCount }} refs`,
+          other: part`Showing ${{ shown: refs.length }} of ${{ total: totalBranchCount }} refs`,
+        },
+      )}`
+    : null;
 
   const copyBranchName = (branchName: string) => {
     void writeTextToClipboard(branchName, {
@@ -795,12 +797,22 @@ export function BranchToolbarBranchSelector({
     activeThreadBranch,
     resolvedActiveBranch,
   });
-  const branchPr = resolveDisplayedThreadPr({
+  const detectedBranchPr = resolveDisplayedThreadPr({
     threadBranch: branchPrBranch,
     gitStatus: branchStatusQuery.data,
     pullRequests: serverThread?.pullRequests,
     personalView,
   });
+  const branchPr = useBranchPullRequestLinkedElsewhere(
+    environmentId,
+    serverThread ??
+      (draftThread
+        ? { projectId: draftThread.projectId, worktreePath: activeWorktreePath, pullRequests: [] }
+        : null),
+    detectedBranchPr,
+  )
+    ? null
+    : detectedBranchPr;
   const {
     badge: prBadge,
     number: prNumber,
@@ -1023,6 +1035,7 @@ export function BranchToolbarBranchSelector({
             branchPr={branchPr}
             branchSourceControlProvider={branchStatusQuery.data?.sourceControlProvider}
             onActed={() => branchStatusQuery.refresh()}
+            composerTarget={composerTarget}
           />
         ) : null}
         {displayMode === "panel" ? <ThreadDetailsThreadIssueRows threadRef={threadRef} /> : null}

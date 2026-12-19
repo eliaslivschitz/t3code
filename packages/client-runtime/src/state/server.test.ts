@@ -26,6 +26,7 @@ import * as Socket from "effect/socket/Socket";
 
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as Persistence from "../platform/persistence.ts";
+import * as EnvironmentServers from "./environmentServers.ts";
 import {
   createServerEnvironmentAtoms,
   diagnosticsHistorySinceTimestamp,
@@ -34,14 +35,16 @@ import {
   matchesServerUpdateReadyEvent,
   mergeIncrementalDiagnosticsBuckets,
   nudgeReconnectDuringUpdateRestart,
-  recordFetchedWorkspaceSnapshot,
-  resolveServerConfigValue,
   resolveServerUpdateProgressResult,
   serverUpdateStateAtom,
   validateServerUpdateReadyEvent,
   waitForDesktopUpdateTarget,
-  withFetchedWorkspaceSnapshots,
 } from "./server.ts";
+import {
+  recordFetchedWorkspaceSnapshot,
+  resolveServerConfigValue,
+  withFetchedWorkspaceSnapshots,
+} from "./environmentServers.ts";
 
 const CONFIG = {
   availableEditors: [],
@@ -402,9 +405,10 @@ describe("server state projection", () => {
 
 it("keeps project dashboard caches separate when the authenticated device or its permissions change", () => {
   const runtime = Atom.runtime(
-    Layer.merge(
+    Layer.mergeAll(
       Layer.effect(EnvironmentRegistry.EnvironmentRegistry, Effect.die("Unexpected RPC")),
       Layer.effect(Persistence.EnvironmentCacheStore, Effect.die("Unexpected disk read")),
+      Layer.effect(EnvironmentServers.EnvironmentServers, Effect.die("Unexpected servers read")),
     ),
   );
   const { projectDashboard } = createServerEnvironmentAtoms(runtime, {

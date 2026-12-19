@@ -550,7 +550,13 @@ function readMcpServerSnippet(entry: unknown): unknown {
           ...(sensitive && { sensitive }),
         }))
       : values;
-  const enabled = "enabled" in entry ? { enabled: entry.enabled } : {};
+  // Other agents' configs write `disabled`; an explicit `enabled` still wins.
+  const enabled =
+    "enabled" in entry
+      ? { enabled: entry.enabled }
+      : entry.disabled === true
+        ? { enabled: false }
+        : {};
   const onDemand = "onDemand" in entry ? { onDemand: entry.onDemand } : {};
   const settingsUrl = "settingsUrl" in entry ? { settingsUrl: entry.settingsUrl } : {};
   if (typeof entry.command === "string") {

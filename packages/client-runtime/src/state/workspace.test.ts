@@ -10,12 +10,15 @@ import {
   createEnvironmentShellSummaryAtom,
   EMPTY_SHELL_STATE,
   type EnvironmentShellState,
+  ShellSyncError,
 } from "./shell.ts";
 import {
   createWorkspaceConnectionAtoms,
   deriveHomeEmptyState,
+  leftOutEnvironmentIds,
   projectWorkspaceState,
   workspaceConnectionStatusPresentation,
+  type WorkspaceEnvironment,
 } from "./workspace.ts";
 
 const ENV_A = EnvironmentId.make("env-a");
@@ -259,7 +262,7 @@ describe("multi-environment workspace initial shell loading", () => {
           {
             ...EMPTY_SHELL_STATE,
             status: "empty",
-            error: Option.some("Could not synchronize environment data."),
+            error: Option.some(new ShellSyncError({ cause: new Error("shell stream failed") })),
           },
         ],
       ]),
@@ -285,7 +288,7 @@ describe("multi-environment workspace initial shell loading", () => {
       registry.set(h.shellByEnv.get(ENV_A)!, {
         ...emptyLiveShell(),
         status: "cached",
-        error: Option.some("Could not synchronize environment data."),
+        error: Option.some(new ShellSyncError({ cause: new Error("shell stream failed") })),
       });
       const cachedWithError = registry.get(h.workspaceAtom);
       expect(cachedWithError.hasLoadedShellSnapshot).toBe(true);
@@ -293,5 +296,35 @@ describe("multi-environment workspace initial shell loading", () => {
     } finally {
       registry.dispose();
     }
+  });
+});
+
+function machine(id: string, overrides: Partial<WorkspaceEnvironment>): WorkspaceEnvironment {
+  return {
+    environmentId: id as EnvironmentId,
+    environmentLabel: id,
+    displayUrl: id,
+    isRelayManaged: false,
+    isEnabled: true,
+    isPinned: false,
+    connectionState: "connecting",
+    connectionError: null,
+    connectionErrorTraceId: null,
+    ...overrides,
+  };
+}
+
+describe("leftOutEnvironmentIds", () => {
+  const laptop = machine("laptop", { isExpectedOffline: true });
+
+  it("leaves out an expected-offline machine next to one that can connect", () => {
+    expect(
+      leftOutEnvironmentIds([laptop, machine("server", { connectionState: "connected" })]),
+    ).toEqual(new Set([laptop.environmentId]));
+  });
+
+  it("keeps an expected-offline machine when the other one awaits approval", () => {
+    const pending = machine("server", { connectionState: "reconnecting", awaitingApproval: true });
+    expect(leftOutEnvironmentIds([laptop, pending])).toEqual(new Set());
   });
 });

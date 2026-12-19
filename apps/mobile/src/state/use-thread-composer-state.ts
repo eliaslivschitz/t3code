@@ -28,7 +28,7 @@ import {
   deriveLatestThreadRun,
   deriveRunlessWorkStartedAt,
   deriveThreadActivityRun,
-  deriveThreadRuntime,
+  deriveThreadStructureRuntime,
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { useEffect, useRef, useState } from "react";
@@ -81,21 +81,13 @@ import {
 import { retainComposerAttachmentFileForPreview } from "../lib/composerAttachmentPreviewRetention";
 import { scopedThreadKey } from "../lib/scopedEntities";
 import {
-  buildThreadFeed,
-  createThreadFeedCache,
-} from "@t3tools/client-runtime/work-log/thread-feed";
-import {
   acknowledgedThreadMessagesForThreadAtom,
   pruneCaughtUpAcknowledgedThreadMessages,
 } from "./acknowledged-thread-messages";
 import type { AcknowledgedThreadMessage } from "./thread-outbox-model";
-import {
-  appendAcceptedThreadMessages,
-  selectPendingAcknowledgedMessages,
-} from "../features/threads/pending-thread-feed";
+import { selectPendingAcknowledgedMessages } from "../features/threads/pending-thread-feed";
 import { threadAllowsProviderSwitch } from "./thread-provider-switching";
 import { appAtomRegistry } from "./atom-registry";
-import { pendingThreadCreationMessage } from "./pending-thread-creation";
 import type { SideChatMessage } from "../features/threads/useStartSideChat";
 import {
   composerAttachmentUploadBlockReason,
@@ -143,12 +135,12 @@ import {
   startQueuedRunEditSave,
   useQueuedRunEdit,
 } from "./queued-run-edit";
-import { type M, getMessages, msg, useLocale, useMessages, plural, part } from "gt-react-native";
+import { type M, getMessages, msg, useMessages, plural, part } from "gt-react-native";
 import { setPendingConnectionError } from "./use-remote-environment-registry";
 import { clearThreadComposerError, setThreadComposerError } from "./thread-composer-error";
 import {
-  useSelectedThreadProjection,
-  useSelectedThreadVisibleTurnItems,
+  useSelectedQuietThreadStructure,
+  useSelectedQuietVisibleTurnItems,
 } from "./use-thread-detail";
 import { useThreadSelection } from "./use-thread-selection";
 import { enqueueThreadOutboxMessage } from "./thread-outbox";
@@ -262,9 +254,8 @@ export function useThreadComposerState(input: {
     selectedEnvironmentRuntime,
   } = useThreadSelection();
   const resolve = useMessages();
-  const locale = useLocale();
-  const selectedThreadProjection = useSelectedThreadProjection();
-  const selectedThreadVisibleTurnItems = useSelectedThreadVisibleTurnItems();
+  const selectedThreadProjection = useSelectedQuietThreadStructure();
+  const selectedThreadVisibleTurnItems = useSelectedQuietVisibleTurnItems();
   const selectedThreadAckRef =
     selectedThreadDetailRef ??
     (selectedThreadShell
@@ -316,8 +307,6 @@ export function useThreadComposerState(input: {
   };
   const selectedThreadMessages = selectedThreadProjection?.projection.messages;
   const selectedThreadRuns = selectedThreadProjection?.projection.runs;
-  const selectedThreadAttempts = selectedThreadProjection?.projection.attempts;
-  const selectedThreadNodes = selectedThreadProjection?.projection.nodes;
   // Only observe thread sequence/status while acknowledgments are pending so streaming does not re-render composer state.
   const selectedThreadSequence = useAtomValue(
     selectedThreadDetailRef === null || !hasAcknowledgedMessages
@@ -334,9 +323,24 @@ export function useThreadComposerState(input: {
       ? EMPTY_THREAD_DELETED_CONFIRMED_ATOM
       : environmentThreadDetails.deletedConfirmedAtom(selectedThreadDetailRef),
   );
+  const selectedThreadPendingAcknowledgedMessages = selectPendingAcknowledgedMessages(
+    acknowledgedMessages,
+    {
+      threadKey: selectedThreadKey,
+      queuedMessages: selectedThreadQueuedMessages,
+      sequence: selectedThreadSequence,
+      status: selectedThreadStatus,
+      ...(selectedThreadDeletedConfirmed === undefined
+        ? {}
+        : { deletedConfirmed: selectedThreadDeletedConfirmed }),
+      visibleTurnItems: selectedThreadVisibleTurnItems,
+      runs: selectedThreadRuns,
+      messages: selectedThreadMessages,
+    },
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prunes the app-wide acknowledged atom when the mounted thread catches up
   useEffect(() => {
-    if (selectedThreadKey === null || acknowledgedMessages.length === 0) return;
+    if (selectedThreadKey === null || !hasAcknowledgedMessages) return;
     pruneCaughtUpAcknowledgedThreadMessages(selectedThreadKey, {
       sequence: selectedThreadSequence,
       status: selectedThreadStatus,
@@ -348,7 +352,7 @@ export function useThreadComposerState(input: {
       messages: selectedThreadMessages,
     });
   }, [
-    acknowledgedMessages,
+    hasAcknowledgedMessages,
     selectedThreadDeletedConfirmed,
     selectedThreadKey,
     selectedThreadSequence,
@@ -357,44 +361,6 @@ export function useThreadComposerState(input: {
     selectedThreadRuns,
     selectedThreadMessages,
   ]);
-  // A thread whose creation has not delivered its turn yet: the prompt only
-  // exists in the outbox, so it is appended to whatever the server has. The
-  // detail is usually present but empty during a worktree checkout, so this
-  // cannot be an either/or with the loaded messages.
-  const pendingCreationMessage = selectedThreadCreation?.message ?? null;
-  const [feedCache] = useState(createThreadFeedCache);
-  const pendingAcknowledgments = selectPendingAcknowledgedMessages(acknowledgedMessages, {
-    threadKey: selectedThreadKey,
-    queuedMessages: selectedThreadQueuedMessages,
-    sequence: selectedThreadSequence,
-    status: selectedThreadStatus,
-    ...(selectedThreadDeletedConfirmed === undefined
-      ? {}
-      : { deletedConfirmed: selectedThreadDeletedConfirmed }),
-    visibleTurnItems: selectedThreadVisibleTurnItems,
-    runs: selectedThreadRuns,
-    messages: selectedThreadMessages,
-  });
-  const selectedThreadFeed = (() => {
-    const pendingCreation =
-      pendingCreationMessage !== null &&
-      !selectedThreadMessages?.some((message) => message.id === pendingCreationMessage.messageId)
-        ? [pendingThreadCreationMessage(pendingCreationMessage)]
-        : [];
-    const feed = buildThreadFeed(selectedThreadVisibleTurnItems, {
-      anchoredMessages: pendingCreation,
-      attempts: selectedThreadAttempts,
-      nodes: selectedThreadNodes,
-      cache: feedCache,
-      resolve,
-      locale,
-    });
-    return appendAcceptedThreadMessages(
-      feed,
-      pendingAcknowledgments,
-      pendingCreation.length > 0 ? pendingCreationMessage : null,
-    );
-  })();
 
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const followUpBehavior = AsyncResult.isSuccess(preferencesResult)
@@ -437,17 +403,17 @@ export function useThreadComposerState(input: {
     projection: selectedThreadProjection?.projection,
   });
   const detailRuntime = selectedThreadProjection
-    ? deriveThreadRuntime(selectedThreadProjection.projection)
+    ? deriveThreadStructureRuntime(selectedThreadProjection.projection)
     : null;
   const shellRun = selectedThreadShell?.latestRun;
-  // The list can receive completion while a closed chat still has the running snapshot.
+  // The list can receive completion while a closed chat still has the running snapshot. A run
+  // never leaves a terminal status, so the shell's word on the same run needs no timestamp check.
   const shellFinishedRun =
     selectedThreadStatus !== "live" &&
     selectedThreadShell !== null &&
     shellRun != null &&
     shellRun.runId === detailRuntime?.activeRunId &&
-    terminalRunStatus(shellRun.status) &&
-    selectedThreadShell.updatedAt >= detailRuntime.updatedAt;
+    terminalRunStatus(shellRun.status);
   const useShellActivity = !selectedThreadProjection || shellFinishedRun;
   const selectedThreadRuntime = useShellActivity
     ? (selectedThreadShell?.runtime ?? null)
@@ -579,7 +545,7 @@ export function useThreadComposerState(input: {
   const promptSuggestion =
     activeThreadBusy ||
     selectedThreadQueuedMessages.length > 0 ||
-    pendingAcknowledgments.length > 0 ||
+    selectedThreadPendingAcknowledgedMessages.length > 0 ||
     isCompacting ||
     queuedRunEdit !== null ||
     selectedDraft.freshContext === true
@@ -1174,12 +1140,12 @@ export function useThreadComposerState(input: {
     promptSuggestion,
     feedbackSubmissions,
     dismissFeedback,
-    selectedThreadFeed,
     selectedThreadActivityRun,
     selectedThreadAnnouncedRun,
     selectedThreadDetailBehindShell,
     selectedThreadQueueCount,
     selectedThreadQueuedMessages,
+    selectedThreadPendingAcknowledgedMessages,
     dispatchingQueuedMessageId,
     activeWorkStartedAt,
     runlessWorkActive,

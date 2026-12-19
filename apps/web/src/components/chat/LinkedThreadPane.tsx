@@ -12,7 +12,10 @@ import { SubagentPaneHeader } from "./SideThreadPane";
 
 import { composerSubmissionIntentForKey } from "../../composer-logic";
 import { useClientSettings } from "../../hooks/useSettings";
-import { useSoftwareKeyboardOpen } from "../../hooks/useSoftwareKeyboardOpen";
+import {
+  useHasSoftwareKeyboard,
+  useSoftwareKeyboardOpen,
+} from "../../hooks/useSoftwareKeyboardOpen";
 import { randomUUID } from "../../lib/utils";
 import { peerLinkEnvironment } from "../../state/peerLinks";
 import { primaryServerKeybindingsAtom } from "../../state/server";
@@ -56,6 +59,7 @@ function LinkedThreadComposer(props: {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const sendShortcut = useClientSettings((settings) => settings.sendShortcut);
   const isSoftwareKeyboardOpen = useSoftwareKeyboardOpen();
+  const hasSoftwareKeyboard = useHasSoftwareKeyboard();
   const status = props.working
     ? gt`On ${{ label }} via ${{ via }} · Working`
     : gt`On ${{ label }} via ${{ via }}`;
@@ -122,6 +126,7 @@ function LinkedThreadComposer(props: {
                             keybindings,
                             context: {},
                             isSoftwareKeyboardOpen,
+                            hasSoftwareKeyboard,
                             isDraftThread: false,
                             isRunning: props.working,
                             sendShortcut,

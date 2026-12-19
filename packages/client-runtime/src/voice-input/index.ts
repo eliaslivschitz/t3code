@@ -71,6 +71,15 @@ export {
 } from "./threadPageSpeech.ts";
 // desktop-only: the mobile recorder shows no live text to time words by, so it splits by elapsed time
 export { trackHeardWords } from "./threadPageSpeech.ts";
+export {
+  activeAudioChoice,
+  AudioChoice,
+  AudioDestination,
+  AudioGrant,
+  pendingAudioGrant,
+  VOICE_AUDIO_GRANT_STORAGE_KEY,
+  voiceAudioGrantSavedKey,
+} from "./destination.ts";
 export { openSpeechStream } from "./stream.ts";
 export {
   VoiceTranscriptionError,
@@ -102,6 +111,7 @@ export {
   getSpeechSynthesisModels,
   getSpeechSynthesisTimings,
   isSpeechModelBusyError,
+  speechModelDownloadErrorDetail,
   speakSpeechMath,
   linkSpeechSynthesisModels,
   prepareSpeechSynthesis,

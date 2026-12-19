@@ -13,6 +13,7 @@ import {
   type AuthEnvironmentScope,
   CloudSpeechError,
   TextGenerationError,
+  EnvironmentInternalError,
   SpeechSynthesisError,
   EMPTY_SPEECH_SYNTHESIS_CATALOG,
   type SpeechSynthesisCatalog,
@@ -25,10 +26,13 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as PlatformError from "effect/PlatformError";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 import * as HttpApi from "effect/http-api/HttpApi";
@@ -37,6 +41,8 @@ import type * as NetAddress from "effect/net/NetAddress";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as SpeechCleanupTagger from "./cleanup/CleanupTagger.ts";
+import * as SpeechModelStore from "./SpeechModelStore.ts";
 import * as SpeechService from "./SpeechService.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
 import * as DecisionEngine from "../decisionEngine/DecisionEngine.ts";
@@ -57,6 +63,7 @@ import * as OpenRouterSignIn from "./OpenRouterSignIn.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 
 const decodeSessionId = Schema.decodeUnknownSync(AuthSessionId);
+const decodeInternalError = Schema.decodeUnknownEffect(EnvironmentInternalError);
 
 const principalWith = (scopes: ReadonlySet<AuthEnvironmentScope>) =>
   Layer.succeed(EnvironmentAuthenticatedAuth, (effect) =>
@@ -77,12 +84,13 @@ const makeCloudSpeech = (overrides: Partial<CloudSpeech.CloudSpeech["Service"]> 
     CloudSpeech.CloudSpeech.of({
       synthesisModels: () => Effect.succeed(EMPTY_SPEECH_SYNTHESIS_CATALOG),
       stream: () => Stream.empty,
-      configured: Effect.succeed({
-        openai: false,
-        xai: false,
-        openrouter: false,
-        elevenlabs: false,
-      }),
+      configured: () =>
+        Effect.succeed({
+          openai: false,
+          xai: false,
+          openrouter: false,
+          elevenlabs: false,
+        }),
       models: Effect.succeed([]),
       setKey: () => Effect.void,
       transcribe: () => Effect.succeed(""),
@@ -187,6 +195,7 @@ const makeVoiceRoutes = (options: {
   readonly speech?: Partial<SpeechService.SpeechService["Service"]>;
   readonly liveThreadAsk?: Layer.Layer<LiveThreadAsk.LiveThreadAsk>;
   readonly textGeneration?: Layer.Layer<TextGeneration.TextGeneration>;
+  readonly speechLayer?: Layer.Layer<SpeechService.SpeechService>;
 }) => {
   const cloudLayer = makeCloudSpeech(options.cloud);
   return HttpApiBuilder.layer(HttpApi.make("environment").add(EnvironmentVoiceHttpApi)).pipe(
@@ -201,7 +210,7 @@ const makeVoiceRoutes = (options: {
     Layer.provide(cloudLayer),
     Layer.provide(makeLocalSpeechSynthesis(options.local)),
     Layer.provide(makeSpeechSynthesisStreams(options.streams)),
-    Layer.provide(makeSpeechService(options.speech)),
+    Layer.provide(options.speechLayer ?? makeSpeechService(options.speech)),
     Layer.provide(options.auth),
     Layer.provide(options.liveThreadAsk ?? Layer.empty),
     Layer.provide(options.textGeneration ?? Layer.empty),
@@ -375,6 +384,7 @@ effectIt.effect(
         AuthOrchestrationOperateScope,
         AuthSettingsWriteScope,
       ]);
+      const configured = vi.fn();
       const save = vi.fn();
       const transcribe = vi.fn();
       const linkSynthesis = vi.fn();
@@ -398,7 +408,11 @@ effectIt.effect(
         makeVoiceRoutes({
           auth: principalWith(scopes),
           cloud: {
-            configured: Effect.sync(() => ({ openai: stored, xai: false })),
+            configured: (warm) =>
+              Effect.sync(() => {
+                configured(warm);
+                return { openai: stored, xai: false };
+              }),
             models: Effect.succeed([{ id: "acme/transcribe-1", name: "Acme Transcribe" }]),
             setKey: (provider, key) =>
               Effect.sync(() => {
@@ -469,6 +483,10 @@ effectIt.effect(
         openai: true,
         xai: false,
       });
+      expect(configured).toHaveBeenLastCalledWith(undefined);
+      const warmKeys = yield* call("keys?warm=openrouter");
+      expect(warmKeys.status).toBe(200);
+      expect(configured).toHaveBeenLastCalledWith("openrouter");
       const setReference = (key: unknown) =>
         call("xai/key", {
           method: "POST",
@@ -703,4 +721,101 @@ effectIt.effect("answers a thread question only for a caller who can operate", (
     });
     expect(seen).toMatchObject([{ threadId: "thread-ask", question: "What did we decide?" }]);
   }),
+);
+
+effectIt.effect(
+  "surfaces safe download failure detail on /api/voice/models/download and omits raw defects",
+  () =>
+    Effect.gen(function* () {
+      const tlsCause = new HttpClientError.HttpClientError({
+        reason: new HttpClientError.TransportError({
+          request: HttpClientRequest.get("https://huggingface.co/secret-org/model?token=secret"),
+          cause: new TypeError("fetch failed", {
+            cause: Object.assign(new Error("self signed certificate in certificate chain"), {
+              code: "SELF_SIGNED_CERT_IN_CHAIN",
+            }),
+          }),
+        }),
+      });
+      let nextFailure: "tls" | "defect" = "tls";
+      const speechLayer = SpeechService.layer.pipe(
+        Layer.provide(
+          Layer.succeed(
+            SpeechModelStore.SpeechModelStore,
+            SpeechModelStore.SpeechModelStore.of({
+              isReady: () => Effect.succeed(false),
+              installedPath: () => Effect.undefined,
+              download: () =>
+                nextFailure === "tls"
+                  ? Effect.fail(tlsCause)
+                  : Effect.fail(
+                      PlatformError.systemError({
+                        _tag: "Unknown",
+                        module: "FileSystem",
+                        method: "writeFile",
+                        cause: new Error("raw /secret/path defect"),
+                      }),
+                    ),
+              link: () => Effect.succeed([]),
+              linkedFrom: () => Effect.undefined,
+              remove: () => Effect.void,
+            }),
+          ),
+        ),
+        Layer.provide(
+          Layer.succeed(
+            SpeechCleanupTagger.SpeechCleanupTagger,
+            SpeechCleanupTagger.SpeechCleanupTagger.of({
+              clean: () => Effect.undefined,
+              release: Effect.void,
+            }),
+          ),
+        ),
+        Layer.provide(serverSettingsLayer),
+        Layer.provide(NodeServices.layer),
+        Layer.orDie,
+      );
+      const { handler, dispose } = HttpRouter.toWebHandler(
+        makeVoiceRoutes({
+          auth: principal(AuthSettingsWriteScope),
+          speechLayer,
+        }).pipe(Layer.provide(HttpServer.layerServices), Layer.provide(NodeServices.layer)),
+        { disableLogger: true },
+      );
+      yield* Effect.addFinalizer(() => Effect.promise(dispose));
+      const context = yield* Layer.build(NodeServices.layer);
+      const post = () =>
+        Effect.promise(() =>
+          handler(
+            new Request("http://localhost/api/voice/models/download", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ modelId: "handy-computer/parakeet-unified-en-0.6b-gguf" }),
+            }),
+            context,
+          ),
+        );
+
+      const tlsResponse = yield* post();
+      expect(tlsResponse.status).toBe(500);
+      const tlsDecoded = yield* decodeInternalError(
+        yield* Effect.promise(() => tlsResponse.json()),
+      );
+      expect(tlsDecoded.detail).toContain("SELF_SIGNED_CERT_IN_CHAIN");
+      expect(tlsDecoded.detail).toContain("NODE_USE_SYSTEM_CA=1");
+      expect(tlsDecoded.detail).toContain("NODE_EXTRA_CA_CERTS");
+      expect(tlsDecoded.detail).not.toContain("token=secret");
+      expect(tlsDecoded.message).toBe(tlsDecoded.detail);
+
+      nextFailure = "defect";
+      const rawResponse = yield* post();
+      expect(rawResponse.status).toBe(500);
+      const rawDecoded = yield* decodeInternalError(
+        yield* Effect.promise(() => rawResponse.json()),
+      );
+      expect(rawDecoded.detail).toBeUndefined();
+      expect(rawDecoded.message).toBe(
+        "The environment failed to answer this request (internal_error).",
+      );
+    }),
 );

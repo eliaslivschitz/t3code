@@ -31,6 +31,7 @@ import {
   type ReactNode,
 } from "react";
 import { msg, useGT, useMessages } from "gt-react-native";
+import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { useAtomValue } from "@effect/atom-react";
@@ -68,7 +69,7 @@ import { useDelayedStatus } from "../../lib/useDelayedStatus";
 import { useStableCallback } from "../../lib/useStableCallback";
 import { connectionRetryLabel } from "./floating-working-status";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { useThreadShell } from "../../state/entities";
+import { useQuietThreadShell, useThreadShell } from "../../state/entities";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { connectionTone } from "../connection/connectionTone";
 import { runtimeConnectionErrorText } from "../connection/environmentStatusText";
@@ -81,7 +82,14 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
-import { useSelectedThreadDetailState } from "../../state/use-thread-detail";
+import {
+  useSelectedQuietThreadStructure,
+  useSelectedThreadDetailCacheRead,
+  useSelectedThreadDetailError,
+  useSelectedThreadDetailHistory,
+  useSelectedThreadDetailStatus,
+  useSelectedThreadDetailWarmRefresh,
+} from "../../state/use-thread-detail";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { GitActionProgressOverlay } from "./GitActionProgressOverlay";
 import type { ThreadDetailScreenProps } from "./ThreadDetailScreen";
@@ -108,7 +116,7 @@ import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { liveRunReceipt, liveThreadFeed } from "@t3tools/client-runtime/voice-input";
-import { threadErrorText } from "@t3tools/client-runtime/state/threads";
+import { threadErrorText, type ThreadSyncError } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { useProjects, useSideChats } from "../../state/entities";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
@@ -520,10 +528,10 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
     selectedThread === null
       ? null
       : scopedThreadKey(selectedThread.environmentId, selectedThread.id);
-  const selectedThreadDetailState = useSelectedThreadDetailState();
-  const detailError = selectedThreadDetailState.error;
+  const detailStatus = useSelectedThreadDetailStatus();
+  const detailError = useSelectedThreadDetailError();
   const [errorBeforeConnected, setErrorBeforeConnected] = useState(() =>
-    routeConnectionState === "connected" ? Option.none<string>() : detailError,
+    routeConnectionState === "connected" ? Option.none<ThreadSyncError>() : detailError,
   );
   if (routeConnectionState !== "connected" && errorBeforeConnected !== detailError) {
     setErrorBeforeConnected(detailError);
@@ -567,7 +575,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
         environmentActive:
           routeEnvironmentRuntime !== null && routeEnvironmentPresentation?.entry.enabled === true,
         connectionState: routeConnectionState,
-        detailStatus: selectedThreadDetailState.status,
+        detailStatus,
       });
   // A failed attempt holds for a moment before it replaces the loading screen, so a cached thread's
   // local read or a quick reconnect never flashes the waiting screen.
@@ -618,7 +626,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
         isLoadingConnections: !connectionsReady,
         environmentRegistered: routeEnvironmentRuntime !== null,
         connectionState: routeConnectionState,
-        detailStatus: selectedThreadDetailState.status,
+        detailStatus,
         detailHasError,
         thread: routeThreadShown ? selectedThread : null,
       })
@@ -634,7 +642,11 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
     // ThreadRouteContent draws its own inspector header so it can show the sync status.
     return (
       <InspectorHeaderShownContext value={props.inspectorPresentation !== undefined}>
-        <ThreadRouteContent {...props} selectedThreadDetailState={selectedThreadDetailState} />
+        <ThreadRouteContent
+          {...props}
+          detailStatus={detailStatus}
+          detailError={Option.getOrNull(detailError)}
+        />
       </InspectorHeaderShownContext>
     );
   }
@@ -646,7 +658,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
     connectionState: routeConnectionState,
     shellStatus: routeEnvironmentShellState.status,
     shellHasError: routeEnvironmentShellState.hasError,
-    detailStatus: selectedThreadDetailState.status,
+    detailStatus,
     detailHasError,
   });
 
@@ -677,7 +689,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
     !props.inspectorPresentation &&
     navigation.getState()?.routeNames.includes("Home") &&
     threadRouteOpensDraft({
-      detailStatus: selectedThreadDetailState.status,
+      detailStatus,
       threadWasShown: shownThreadKey === routeThreadKey,
     })
   ) {
@@ -732,7 +744,8 @@ function ThreadRouteHeader(
 
 function ThreadRouteContent(
   props: ThreadRouteScreenProps & {
-    readonly selectedThreadDetailState: ReturnType<typeof useSelectedThreadDetailState>;
+    readonly detailStatus: ReturnType<typeof useSelectedThreadDetailStatus>;
+    readonly detailError: ThreadSyncError | null;
   },
 ) {
   const gt = useGT();
@@ -752,8 +765,10 @@ function ThreadRouteContent(
     selectedThread?.environmentId ?? null,
     AuthOrchestrationOperateScope,
   );
-  const selectedThreadDetailState = props.selectedThreadDetailState;
-  const selectedThreadDetail = Option.getOrNull(selectedThreadDetailState.data);
+  const selectedThreadDetail = useSelectedQuietThreadStructure()?.projection ?? null;
+  const detailHistory = useSelectedThreadDetailHistory();
+  const detailWarmRefresh = useSelectedThreadDetailWarmRefresh();
+  const detailCacheRead = useSelectedThreadDetailCacheRead();
   const { selectedThreadCwd, selectedThreadWorktreePath } = useSelectedThreadWorktree();
   const startSideChat = useStartSideChat();
   const missingWorkspace = useMissingWorkspace(selectedThread);
@@ -808,7 +823,7 @@ function ThreadRouteContent(
       (row) => row.item.deferredWork?.deferredTurn === true,
     ) === true;
   const historyControls = (() => {
-    const history = selectedThreadDetailState.history;
+    const history = detailHistory;
     if (!selectedThread) {
       return undefined;
     }
@@ -939,7 +954,7 @@ function ThreadRouteContent(
       ? null
       : scopeThreadRef(delegatedFrom.environmentId, delegatedFrom.threadId);
   // The title it had at delegation, until this client sees the parent itself.
-  const delegatedFromThread = useThreadShell(delegatedFromRef);
+  const delegatedFromThread = useQuietThreadShell(delegatedFromRef);
   // A linked environment's delegated task names its parent; other linked work its origin.
   const headerOriginLabel =
     delegatedFrom !== null
@@ -1295,9 +1310,26 @@ function ThreadRouteContent(
         .size > 0,
     runs: selectedThreadDetail?.runs ?? [],
     userMessages: [
-      ...composer.selectedThreadFeed.flatMap((entry) =>
-        entry.type === "message" && entry.message.role === "user" ? [entry.message] : [],
+      ...(selectedThreadDetail?.messages ?? []).flatMap((message) =>
+        message.role === "user"
+          ? [{ id: message.id, createdAt: DateTime.formatIso(message.createdAt) }]
+          : [],
       ),
+      ...(selectedThreadCreation !== null &&
+      !selectedThreadDetail?.messages.some(
+        (message) => message.id === selectedThreadCreation.message.messageId,
+      )
+        ? [
+            {
+              id: selectedThreadCreation.message.messageId,
+              createdAt: selectedThreadCreation.message.createdAt,
+            },
+          ]
+        : []),
+      ...composer.selectedThreadPendingAcknowledgedMessages.map((message) => ({
+        id: message.messageId,
+        createdAt: message.createdAt,
+      })),
       ...composer.selectedThreadQueuedMessages.map((message) => ({
         id: message.messageId,
         createdAt: message.createdAt,
@@ -1423,15 +1455,14 @@ function ThreadRouteContent(
     };
   })();
   // Queued creation displays its prompt before server creation; temporary not-found is expected.
-  const detailWarmRefresh = selectedThreadDetailState.warmRefresh === true;
   const contentPresentation =
     creationState !== null
       ? THREAD_CONTENT_READY
       : projectThreadContentPresentation({
           hasDetail: selectedThreadDetail !== null,
-          cacheRead: selectedThreadDetailState.cacheRead === true,
-          detailError: Option.getOrNull(selectedThreadDetailState.error),
-          detailDeleted: selectedThreadDetailState.status === "deleted",
+          cacheRead: detailCacheRead,
+          detailError: props.detailError === null ? null : threadErrorText(props.detailError, m),
+          detailDeleted: props.detailStatus === "deleted",
           warmRefresh: detailWarmRefresh,
           connectionState: routeConnectionState,
           resolve: m,
@@ -1452,13 +1483,13 @@ function ThreadRouteContent(
     },
     m,
   );
-  const syncError = Option.isSome(selectedThreadDetailState.error);
+  const syncError = props.detailError !== null;
   const threadSyncLabel =
     creationState === null &&
     connectionStatusLabel === null &&
     (contentPresentation.kind !== "ready" || syncError)
       ? threadSyncStatusLabel(
-          selectedThreadDetailState.status,
+          props.detailStatus,
           contentPresentation.kind,
           syncError,
           m,
@@ -1605,7 +1636,7 @@ function ThreadRouteContent(
         environmentLabel={selectedEnvironmentConnection?.environmentLabel ?? null}
         feedbackSubmissions={composer.feedbackSubmissions}
         onDismissFeedback={composer.dismissFeedback}
-        selectedThreadFeed={composer.selectedThreadFeed}
+        pendingCreationMessage={selectedThreadCreation?.message ?? null}
         pendingHandoff={composer.pendingHandoff}
         activityRun={composer.selectedThreadActivityRun}
         activeWorkStartedAt={

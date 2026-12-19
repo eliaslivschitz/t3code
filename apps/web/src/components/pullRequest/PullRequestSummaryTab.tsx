@@ -3,6 +3,7 @@ import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import { holdLinkedNodeInView, holdScrollTop } from "./holdLinkedNodeInView";
 import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { workflowRunsAboutPullRequest } from "@t3tools/client-runtime/workflows";
 import { useAtomCommand } from "~/state/use-atom-command";
 import {
   type EnvironmentId,
@@ -1003,7 +1004,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
             <span className="flex min-w-0 flex-wrap items-center gap-1.5">
               {reviewerEntries.length === 0 && !detail.reviewDecision ? (
                 <span className="text-muted-foreground">
-                  <T context="no reviewers">None</T>
+                  {activityPending ? "…" : <T context="no reviewers">None</T>}
                 </span>
               ) : reviewerEntries.length > 0 ? (
                 <span className="flex items-center -space-x-1">
@@ -1105,19 +1106,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
           ) : null}
         </div>
         <WorkflowRunsAbout
-          item={{
-            subject: detail.url ?? detailKey,
-            pullRequest: {
-              projectId: reference.projectId,
-              repository: reference.repository,
-              number: reference.number,
-              host:
-                reference.host ??
-                (detail.url !== undefined && URL.canParse(detail.url)
-                  ? new URL(detail.url).hostname
-                  : undefined),
-            },
-          }}
+          item={workflowRunsAboutPullRequest(reference, detail.url ?? detailKey)}
         />
       </section>
 
@@ -1251,7 +1240,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
       <PullRequestSection
         key={`comments:${detail.url}`}
         openKey={`${viewKey}:comments`}
-        title={gt`Comments (${{ count: detail.commentCount }})`}
+        title={gt`Comments (${{ count: activityPending ? "…" : detail.commentCount }})`}
         actions={
           <div className="flex shrink-0 items-center gap-1">
             <Menu>

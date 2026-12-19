@@ -14,7 +14,10 @@ import {
   startLiveDictation,
   type LiveDictationTarget,
 } from "./composer-live-dictation";
-import { groupUndoByChangeKind, type ComposerChangeKind } from "./composer-undo-grouping";
+import {
+  groupUndoByChangeKind,
+  type ComposerChangeKind,
+} from "@t3tools/client-runtime/composer-editor/undo-grouping";
 
 const schema = new Schema({
   nodes: {
