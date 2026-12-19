@@ -1,5 +1,5 @@
 import type { EnvironmentId, LifecycleHookRun, ThreadId } from "@t3tools/contracts";
-import { part, plural, useGT, useMessages } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 
@@ -145,13 +145,7 @@ export function HookRunCard(props: {
       ) : null}
       {result?.pendingChildren ? (
         <Text className="text-xs text-foreground-muted">
-          {gt`${plural(
-            { count: result.pendingChildren },
-            {
-              one: part`Waiting for ${{ count: result.pendingChildren }} child thread`,
-              other: part`Waiting for ${{ count: result.pendingChildren }} child threads`,
-            },
-          )}`}
+          {gt`Child threads still running: ${{ count: result.pendingChildren }}`}
         </Text>
       ) : null}
 

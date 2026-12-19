@@ -14203,15 +14203,5 @@
   "921e608e5fef7ef6": "Error",
   "1c26b0b798bbd5bc": [["time"], " · ", ["seconds"], " s"],
   "cc61c0e08d01bcfe": "All",
-  "7bcbc915a93f04f1": ["Child threads still running: ", ["count"]],
-  "7e1eea8a908fd165": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Waiting for ", ["count"], " child thread"],
-        "other": ["Waiting for ", ["count"], " child threads"]
-      }
-    ]
-  ]
+  "7bcbc915a93f04f1": ["Child threads still running: ", ["count"]]
 }
