@@ -34,7 +34,7 @@ import {
 } from "../SidebarStageBackdrop";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { WhatsAppIcon } from "../whatsapp/WhatsAppIcon";
 import {
   SidebarFooter,
@@ -310,19 +310,27 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               <WhatsAppIcon />
               WhatsApp
             </MenuItem>
-            {isMobile ? (
-              <MenuItem onClick={handleProjectsClick}>
-                <FoldersIcon />
-                <T>Projects</T>
-              </MenuItem>
-            ) : null}
+            <MenuItem onClick={handleProjectsClick}>
+              <FoldersIcon />
+              <T>Projects</T>
+            </MenuItem>
             <MenuItem onClick={handleBeadsClick}>
               <CircleDotIcon />
               <T>Beads</T>
             </MenuItem>
-            <MenuItem onClick={handleUsageClick}>
-              <ChartNoAxesColumnIcon />
-              <T>Usage</T>
+            {!hiddenEntries.includes("usage") ? (
+              <MenuItem onClick={handleUsageClick}>
+                <ChartNoAxesColumnIcon />
+                <T>Usage</T>
+              </MenuItem>
+            ) : null}
+            <MenuSeparator />
+            <MenuItem onClick={handleSettingsClick}>
+              <SettingsIcon />
+              <T>Settings</T>
+              {hasMcpFailures ? (
+                <span aria-hidden className="ms-auto size-2 rounded-full bg-warning" />
+              ) : null}
             </MenuItem>
           </MenuPopup>
         </Menu>
@@ -339,19 +347,9 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
       ) : (
         <>
           <SidebarUtilityItem
-            icon={
-              <>
-                <SettingsIcon />
-                {hasMcpFailures ? (
-                  <span
-                    aria-hidden
-                    className="absolute right-1 top-1 size-2 rounded-full bg-warning ring-2 ring-sidebar"
-                  />
-                ) : null}
-              </>
-            }
-            label={gt`Settings`}
-            onClick={handleSettingsClick}
+            icon={<FoldersIcon />}
+            label={gt`Projects`}
+            onClick={handleProjectsClick}
           />
           {pullRequestsSupported && !hiddenEntries.includes("pullRequests") ? (
             <SidebarUtilityItem
@@ -367,25 +365,21 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleIssuesClick}
             />
           ) : null}
-          {isMobile ? (
-            <SidebarUtilityItem
-              icon={<FoldersIcon />}
-              label={gt`Projects`}
-              onClick={handleProjectsClick}
-            />
-          ) : null}
           <SidebarUtilityItem
-            icon={<WhatsAppIcon />}
-            label="WhatsApp"
-            onClick={handleWhatsAppClick}
+            icon={
+              <>
+                <SettingsIcon />
+                {hasMcpFailures ? (
+                  <span
+                    aria-hidden
+                    className="absolute right-1 top-1 size-2 rounded-full bg-warning ring-2 ring-sidebar"
+                  />
+                ) : null}
+              </>
+            }
+            label={gt`Settings`}
+            onClick={handleSettingsClick}
           />
-          {!hiddenEntries.includes("usage") ? (
-            <SidebarUtilityItem
-              icon={<ChartNoAxesColumnIcon />}
-              label={gt`Usage`}
-              onClick={handleUsageClick}
-            />
-          ) : null}
         </>
       )}
       <SidebarThreadUndoNotice />
