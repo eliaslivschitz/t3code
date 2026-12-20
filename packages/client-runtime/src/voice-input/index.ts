@@ -44,7 +44,20 @@ export {
   updateEnvironmentSpeechAcceleration,
   updateEnvironmentSpeechModelUnloadTimeout,
 } from "./environment.ts";
-export { acceptDraftEdits, replacementForRange, singleOwnedRange } from "./draftCorrection.ts";
+export {
+  acceptDraftEdits,
+  replacementForRange,
+  singleOwnedRange,
+  type AcceptedEdit,
+} from "./draftCorrection.ts";
+export {
+  diffFromDraftEdits,
+  wrapBidiIsolate,
+  type DraftCorrectionDiff,
+  type DraftCorrectionEdit,
+  type DraftDiffSegment,
+  type DraftDiffSegmentKind,
+} from "./draftCorrectionDiff.ts";
 export { openHexLiveStream, type HexLiveFinishResult, type HexLiveUpdate } from "./hexStream.ts";
 export {
   buildGeminiLiveContext,

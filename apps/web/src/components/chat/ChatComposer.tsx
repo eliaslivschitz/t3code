@@ -166,6 +166,7 @@ import {
   useRetainedContextPayloads,
 } from "./composerContextUndo";
 import { ComposerBanner } from "./ComposerBanner";
+import { DictationCorrectionBar } from "./DictationCorrectionBar";
 import { ReadAloudBar } from "./ReadAloudBar";
 import { composerMainSurfaceClassName } from "./ComposerSurface";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
@@ -2992,6 +2993,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           submissionTarget: capturedSubmissionTarget,
           event: undefined,
           onSend: (sendEvent) => {
+            speechInput.dismissCorrection(queuedOwnerKey);
             bumpComposerDraftGeneration(queuedOwnerKey);
             capturedDetachedSend(sendEvent, resolvedDispatchMode, submissionIntent, undefined, {
               prompt: transcribedText,
@@ -3074,6 +3076,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       submissionTarget,
       event,
       onSend: (sendEvent) => {
+        speechInput.dismissCorrection();
         bumpComposerDraftGeneration(attachmentTargetKey);
         providerInputRejectedRef.current = false;
         onSend(
@@ -4976,6 +4979,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />
           <ReadAloudBar />
+          {speechInput.correctionPreview ? (
+            <DictationCorrectionBar
+              key={speechInput.correctionPreview.id}
+              preview={speechInput.correctionPreview}
+              onUndo={speechInput.undoCorrection}
+              onDismiss={() => speechInput.dismissCorrection()}
+            />
+          ) : null}
           {showComposerTopDrawer ? (
             <ComposerBanner.Attachment>
               <ComposerBanner.Root data-chat-composer-top-drawer="true" variant="info">
@@ -5347,43 +5358,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             <ComposerPromptLengthValidation
               message={providerInputSubmissionError?.message ?? composerSubmissionError}
             />
-
-            {speechInput.correctionPreview ? (
-              <div
-                role="status"
-                aria-live="polite"
-                className="mx-3 mb-2 space-y-1 rounded-lg border border-border/60 bg-muted/40 px-3 py-2 text-xs sm:mx-4"
-              >
-                <p className="font-medium">
-                  {speechInput.correctionPreview.state === "correcting"
-                    ? gt`Reviewing dictated text…`
-                    : speechInput.correctionPreview.state === "applied"
-                      ? gt`Dictation correction applied`
-                      : speechInput.correctionPreview.state === "failed"
-                        ? gt`Dictation correction failed. Your draft is unchanged.`
-                        : speechInput.correctionPreview.state === "cancelled"
-                          ? gt`Dictation correction was cancelled. Your draft is unchanged.`
-                          : gt`Dictation correction skipped`}
-                </p>
-                {speechInput.correctionPreview.before ? (
-                  <details>
-                    <summary className="cursor-pointer text-muted-foreground">
-                      {gt`Review the change`}
-                    </summary>
-                    <div className="mt-1 grid gap-1">
-                      <p className="break-words whitespace-pre-wrap" dir="auto">
-                        {gt`Before:`} {speechInput.correctionPreview.before}
-                      </p>
-                      {speechInput.correctionPreview.after ? (
-                        <p className="break-words whitespace-pre-wrap" dir="auto">
-                          {gt`After:`} {speechInput.correctionPreview.after}
-                        </p>
-                      ) : null}
-                    </div>
-                  </details>
-                ) : null}
-              </div>
-            ) : null}
 
             {speechInput.hexUnrecoveredText ? (
               <div

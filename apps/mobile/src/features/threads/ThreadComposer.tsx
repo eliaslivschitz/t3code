@@ -163,6 +163,7 @@ import { watchShownPage } from "./threadForkNavigation";
 import { useComposerCommandMenu } from "./use-composer-command-menu";
 import type { ComposerEnvironmentCandidate } from "@t3tools/client-runtime/composerThreadItems";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
+import { ComposerCorrectionBar } from "../voice-input/ComposerCorrectionBar";
 import {
   ComposerDictationButton,
   ComposerDictationError,
@@ -1521,6 +1522,16 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             label={gt`Model unavailable. Open model settings.`}
             tone="text"
             onPress={openSettings}
+          />
+        ) : null}
+
+        {voiceInput.correctionState ? (
+          <ComposerCorrectionBar
+            key={voiceInput.correctionPreview?.id ?? voiceInput.correctionState}
+            state={voiceInput.correctionState}
+            preview={voiceInput.correctionPreview}
+            onUndo={voiceInput.undoCorrection}
+            onDismiss={voiceInput.dismissCorrection}
           />
         ) : null}
 

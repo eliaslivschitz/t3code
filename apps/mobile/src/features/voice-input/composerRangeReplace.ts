@@ -26,32 +26,28 @@ export function replaceComposerRange(
 }
 
 export interface ComposerCorrectionUndo {
-  readonly key: string;
-  readonly run: () => void;
+  readonly ownerKey: string;
+  readonly resetGeneration: number;
+  readonly correctionId: string;
+  readonly run: () => Promise<boolean>;
 }
 
 let undo: ComposerCorrectionUndo | null = null;
-const listeners = new Set<() => void>();
-let undoTimer: ReturnType<typeof setTimeout> | null = null;
 
 export function composerCorrectionUndo(): ComposerCorrectionUndo | null {
   return undo;
 }
 
-export function subscribeComposerCorrectionUndo(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
-
 export function setComposerCorrectionUndo(next: ComposerCorrectionUndo | null): void {
   undo = next;
-  if (undoTimer) clearTimeout(undoTimer);
-  undoTimer = next
-    ? setTimeout(() => {
-        if (undo === next) setComposerCorrectionUndo(null);
-      }, 5_000)
-    : null;
-  for (const listener of listeners) listener();
+}
+
+export function clearComposerCorrectionUndo(match?: {
+  readonly ownerKey?: string | null;
+  readonly correctionId?: string | null;
+}): void {
+  if (!undo) return;
+  if (match?.ownerKey != null && undo.ownerKey !== match.ownerKey) return;
+  if (match?.correctionId != null && undo.correctionId !== match.correctionId) return;
+  setComposerCorrectionUndo(null);
 }

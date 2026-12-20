@@ -10,6 +10,14 @@ export interface CorrectionTarget {
   readonly composing?: boolean;
 }
 
+export interface AppliedDraftCorrection {
+  readonly id: string;
+  readonly before: string;
+  readonly after: string;
+  readonly from: number;
+  readonly to: number;
+}
+
 interface PendingCorrection {
   readonly id: number;
   readonly from: number;
@@ -26,17 +34,23 @@ interface FlashRange {
 interface CorrectionPluginState {
   readonly pending: PendingCorrection | null;
   readonly flashes: readonly FlashRange[];
+  readonly applied: AppliedDraftCorrection | null;
 }
 
 type CorrectionMeta =
   | { readonly kind: "arm"; readonly pending: PendingCorrection }
-  | { readonly kind: "applied"; readonly flash: FlashRange }
+  | {
+      readonly kind: "applied";
+      readonly flash: FlashRange;
+      readonly applied: AppliedDraftCorrection;
+    }
   | { readonly kind: "clear"; readonly id: number }
+  | { readonly kind: "clearApplied"; readonly id?: string }
   | { readonly kind: "close" };
 
 const CORRECTION_META = "composerDraftCorrection";
 const CORRECTION_PLUGIN_KEY = new PluginKey<CorrectionPluginState>("composer-draft-correction");
-const IDLE: CorrectionPluginState = { pending: null, flashes: [] };
+const IDLE: CorrectionPluginState = { pending: null, flashes: [], applied: null };
 
 let nextCorrectionId = 1;
 
@@ -65,18 +79,28 @@ function mapSpan(
 
 function mapState(state: CorrectionPluginState, tr: Transaction): CorrectionPluginState {
   const meta = readMeta(tr);
-  if (meta?.kind === "arm") return { pending: meta.pending, flashes: state.flashes };
+  if (meta?.kind === "arm") {
+    return { pending: meta.pending, flashes: state.flashes, applied: state.applied };
+  }
   const liveDictation = tr.getMeta("composerLiveDictation") as
     | { readonly kind?: string }
     | undefined;
   let pending = liveDictation?.kind === "start" ? null : state.pending;
   let flashes = state.flashes;
+  let applied = liveDictation?.kind === "start" ? null : state.applied;
   if (meta?.kind === "clear") flashes = flashes.filter((flash) => flash.id !== meta.id);
+  if (meta?.kind === "clearApplied" && applied?.id === meta.id) {
+    applied = null;
+  }
   if (tr.docChanged) {
     for (const map of tr.mapping.maps) {
       if (pending) {
         const mapped = touches(pending, map) ? null : mapSpan(pending, map);
         pending = mapped ? { ...pending, ...mapped } : null;
+      }
+      if (applied) {
+        const mapped = touches(applied, map) ? null : mapSpan(applied, map);
+        applied = mapped ? { ...applied, ...mapped } : null;
       }
       flashes = flashes.flatMap((flash) => {
         const mapped = mapSpan(flash, map);
@@ -85,12 +109,15 @@ function mapState(state: CorrectionPluginState, tr: Transaction): CorrectionPlug
     }
     if (pending && tr.doc.textBetween(pending.from, pending.to, "\n") !== pending.text)
       pending = null;
+    if (applied && tr.doc.textBetween(applied.from, applied.to, "\n") !== applied.after)
+      applied = null;
   }
   if (meta?.kind === "applied") {
     pending = pending?.id === meta.flash.id ? null : pending;
+    applied = meta.applied;
     flashes = [...flashes.filter((flash) => flash.id !== meta.flash.id), meta.flash];
   }
-  return { pending, flashes };
+  return { pending, flashes, applied };
 }
 
 export function createDraftCorrectionPlugin(): Plugin<CorrectionPluginState> {
@@ -193,6 +220,7 @@ export function applyDraftCorrection(
   view: CorrectionTarget,
   id: number,
   replacement: string,
+  undoId?: string,
 ): boolean {
   const pending = pluginState(view).pending;
   if (!pending || pending.id !== id || view.composing) return false;
@@ -203,10 +231,39 @@ export function applyDraftCorrection(
   const selection = view.state.selection;
   if (selection.from < pending.to && selection.to > pending.from && !selection.empty) return false;
   if (selection.empty && selection.from > pending.from && selection.from < pending.to) return false;
+  const from = pending.from;
+  const to = from + replacement.length;
   const tr = closeHistory(view.state.tr);
   tr.insertText(replacement, pending.from, pending.to);
-  const flash = { id, from: pending.from, to: pending.from + replacement.length };
-  tr.setMeta(CORRECTION_META, { kind: "applied", flash } satisfies CorrectionMeta);
+  const flash = { id, from, to };
+  const applied: AppliedDraftCorrection = {
+    id: undoId ?? String(id),
+    before: pending.text,
+    after: replacement,
+    from,
+    to,
+  };
+  tr.setMeta(CORRECTION_META, { kind: "applied", flash, applied } satisfies CorrectionMeta);
+  view.dispatch(tr);
+  view.dispatch(
+    closeHistory(view.state.tr).setMeta(CORRECTION_META, {
+      kind: "close",
+    } satisfies CorrectionMeta),
+  );
+  return true;
+}
+
+/** Reverts the stored correction only when its mapped range still holds the exact replacement. */
+export function undoAppliedDraftCorrection(view: CorrectionTarget, id: string): boolean {
+  const applied = pluginState(view).applied;
+  if (!applied || applied.id !== id || view.composing) return false;
+  if (applied.from < 0 || applied.to > view.state.doc.content.size || applied.to <= applied.from) {
+    return false;
+  }
+  if (view.state.doc.textBetween(applied.from, applied.to, "\n") !== applied.after) return false;
+  const tr = closeHistory(view.state.tr);
+  tr.insertText(applied.before, applied.from, applied.to);
+  tr.setMeta(CORRECTION_META, { kind: "clearApplied", id } satisfies CorrectionMeta);
   view.dispatch(tr);
   view.dispatch(
     closeHistory(view.state.tr).setMeta(CORRECTION_META, {

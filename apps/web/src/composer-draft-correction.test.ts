@@ -8,6 +8,7 @@ import {
   applyDraftCorrection,
   armDraftCorrection,
   createDraftCorrectionPlugin,
+  undoAppliedDraftCorrection,
   type CorrectionTarget,
 } from "./composer-draft-correction";
 
@@ -84,5 +85,95 @@ describe("composer draft correction", () => {
     composing.setComposing(true);
     expect(applyDraftCorrection(composing.target, composingId!, "תבדוק אם ה־CI")).toBe(false);
     expect(composing.target.state.doc.textContent).toBe(phrase);
+  });
+
+  it("maps undo across non-overlapping edits and ignores flash cleanup", () => {
+    const duplicate = "תבדוק עם ה־CI וגם תבדוק עם ה־CI";
+    const secondStart = duplicate.lastIndexOf(phrase);
+    const { target } = createTarget(duplicate);
+    const id = armDraftCorrection(target, {
+      from: 1 + secondStart,
+      to: 1 + secondStart + phrase.length,
+    });
+    expect(id).not.toBeNull();
+    expect(applyDraftCorrection(target, id!, "תבדוק אם ה־CI", "corr-1")).toBe(true);
+    expect(target.state.doc.textContent).toBe("תבדוק עם ה־CI וגם תבדוק אם ה־CI");
+
+    target.dispatch(
+      target.state.tr
+        .setMeta("addToHistory", false)
+        .setMeta("composerDraftCorrection", { kind: "clear", id }),
+    );
+    expect(flashCount(target)).toBe(0);
+
+    target.dispatch(target.state.tr.insertText("היי ", 1, 1));
+    target.dispatch(
+      target.state.tr.insertText(
+        "!",
+        target.state.doc.content.size - 1,
+        target.state.doc.content.size - 1,
+      ),
+    );
+    expect(undoAppliedDraftCorrection(target, "wrong-id")).toBe(false);
+    expect(undoAppliedDraftCorrection(target, "corr-1")).toBe(true);
+    expect(target.state.doc.textContent).toBe("היי תבדוק עם ה־CI וגם תבדוק עם ה־CI!");
+    expect(undoAppliedDraftCorrection(target, "corr-1")).toBe(false);
+  });
+
+  it("invalidates undo on overlapping edit, history undo, new dictation, or newer correction", () => {
+    const overlapping = createTarget(phrase);
+    const overlappingId = armDraftCorrection(overlapping.target, {
+      from: 1,
+      to: 1 + phrase.length,
+    });
+    expect(applyDraftCorrection(overlapping.target, overlappingId!, "תבדוק אם ה־CI", "c-ov")).toBe(
+      true,
+    );
+    overlapping.target.dispatch(overlapping.target.state.tr.insertText("x", 3, 3));
+    expect(undoAppliedDraftCorrection(overlapping.target, "c-ov")).toBe(false);
+
+    const historyCase = createTarget(phrase);
+    const historyId = armDraftCorrection(historyCase.target, {
+      from: 1,
+      to: 1 + phrase.length,
+    });
+    expect(applyDraftCorrection(historyCase.target, historyId!, "תבדוק אם ה־CI", "c-hi")).toBe(
+      true,
+    );
+    // Undoing unrelated later typing keeps the correction undo alive; undoing the correction clears it.
+    historyCase.target.dispatch(
+      historyCase.target.state.tr.insertText("!", historyCase.target.state.doc.content.size - 1),
+    );
+    expect(undo(historyCase.target.state, historyCase.target.dispatch)).toBe(true);
+    expect(historyCase.target.state.doc.textContent).toBe("תבדוק אם ה־CI");
+    expect(undo(historyCase.target.state, historyCase.target.dispatch)).toBe(true);
+    expect(historyCase.target.state.doc.textContent).toBe(phrase);
+    expect(undoAppliedDraftCorrection(historyCase.target, "c-hi")).toBe(false);
+
+    const dictationCase = createTarget(phrase);
+    const dictationId = armDraftCorrection(dictationCase.target, {
+      from: 1,
+      to: 1 + phrase.length,
+    });
+    expect(applyDraftCorrection(dictationCase.target, dictationId!, "תבדוק אם ה־CI", "c-di")).toBe(
+      true,
+    );
+    dictationCase.target.dispatch(
+      dictationCase.target.state.tr.setMeta("composerLiveDictation", { kind: "start" }),
+    );
+    expect(undoAppliedDraftCorrection(dictationCase.target, "c-di")).toBe(false);
+
+    const rapid = createTarget(`${phrase} ועוד ${phrase}`);
+    const firstId = armDraftCorrection(rapid.target, { from: 1, to: 1 + phrase.length });
+    expect(applyDraftCorrection(rapid.target, firstId!, "תבדוק אם ה־CI", "c-1")).toBe(true);
+    const secondStart = rapid.target.state.doc.textContent.lastIndexOf(phrase);
+    const secondId = armDraftCorrection(rapid.target, {
+      from: 1 + secondStart,
+      to: 1 + secondStart + phrase.length,
+    });
+    expect(applyDraftCorrection(rapid.target, secondId!, "תבדוק האם ה־CI", "c-2")).toBe(true);
+    expect(undoAppliedDraftCorrection(rapid.target, "c-1")).toBe(false);
+    expect(undoAppliedDraftCorrection(rapid.target, "c-2")).toBe(true);
+    expect(rapid.target.state.doc.textContent).toBe(`תבדוק אם ה־CI ועוד ${phrase}`);
   });
 });
