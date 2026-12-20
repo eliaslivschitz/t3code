@@ -3827,6 +3827,55 @@ it("supersedes an in-flight build only after 3 relevant commits and skips irrele
   ]);
 });
 
+it.live("queues the other variant when one variant's APK measurement fails", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const stateDir = yield* fs.makeTempDirectoryScoped();
+    const ledgerDir = path.join(stateDir, "ledger");
+    const releasesDir = path.join(stateDir, "releases");
+    const jobs = (["plus", "lite"] as const).map((variant) => ({
+      jobId: `${SHA_1}:${variant}`,
+      sourceSha: SHA_1,
+      variant,
+      package: variant === "plus" ? "com.t3tools.t3code" : "local.t3.lite",
+      action: "apk" as const,
+      reason: "native-change",
+    }));
+    const error = yield* executePairedReleaseJobs({
+      stateDir,
+      ledgerDir,
+      releasesDir,
+      sourceSha: SHA_1,
+      ledgerPlan: { approvalId: "measure", sourceSha: SHA_1, jobs },
+      jobs,
+      buildJob: (job) =>
+        job.variant === "lite"
+          ? Effect.fail(new PipelineError({ stage: "measure-apk:lite", message: "timeout" }))
+          : Effect.succeed({
+              variant: job.variant,
+              releaseRecord: { sourceSha: job.sourceSha, variant: job.variant, action: "apk" },
+              deliveryItem: {
+                jobId: job.jobId,
+                sourceSha: job.sourceSha,
+                variant: job.variant,
+                package: job.package,
+                kind: "apk" as const,
+                artifactPath: path.join(stateDir, "plus.apk"),
+                artifactSha256: "1".repeat(64),
+                runtimeVersion: "rt-1",
+                updateCertificate: CERT_FP,
+                versionCode: 1,
+              },
+            }),
+    }).pipe(Effect.flip);
+    expect(error.stage).toBe("measure-apk:lite");
+    const queue = yield* getDeliveryQueueStatus(stateDir);
+    expect(queue.items.map((item) => item.jobId)).toEqual([`${SHA_1}:plus`]);
+    expect(yield* fs.exists(path.join(ledgerDir, `${SHA_1}.json`))).toBe(false);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.live(
   "enqueues paired variants atomically after all variants verify and keeps silent retry clean",
   () =>

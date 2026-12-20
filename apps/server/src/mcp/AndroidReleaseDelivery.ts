@@ -133,6 +133,7 @@ interface Intent {
 }
 
 interface ReceiptBase {
+  readonly installed?: boolean | undefined;
   readonly runtime?: string | undefined;
   readonly updateCertificate?: string | undefined;
 }
@@ -945,10 +946,17 @@ export const layerWithConfig = (config: typeof settings.Type) =>
         const observed = seen ? yield* decodeRecord(seen.proof).pipe(Effect.option) : Option.none();
         const bases = [receipt, Option.getOrUndefined(observed)].flatMap((base) =>
           base && typeof base.runtime === "string"
-            ? [{ runtime: base.runtime, updateCertificate: base.updateCertificate }]
+            ? [
+                {
+                  runtime: base.runtime,
+                  updateCertificate: base.updateCertificate,
+                  installed: base.installed === true,
+                },
+              ]
             : [],
         );
-        if (bases.length === 0)
+        // A source that was never confirmed installed, or has no certificate, cannot vouch for the base on its own.
+        if (!bases.some((base) => base.installed && typeof base.updateCertificate === "string"))
           return "No installed build was observed for this variant, so the OTA's base runtime cannot be checked.";
         const other = bases.find(
           (base) =>
@@ -987,11 +995,24 @@ export const layerWithConfig = (config: typeof settings.Type) =>
           yield* sql`DELETE FROM android_release_delay WHERE target=${target}`;
           return;
         }
-        // A newer OTA likewise retires APK offers the phone has not staged.
-        yield* sql`UPDATE android_release_intent SET state='superseded',winner=0 WHERE target=${variant} AND state IN ('pending','offered','held')`;
+        // A newer OTA likewise retires APK offers the phone has not staged. A refused revoke means the phone got there first.
+        const offers =
+          yield* sql<Intent>`SELECT * FROM android_release_intent WHERE target=${variant} AND state IN ('pending','offered','held')`;
+        for (const offer of offers) {
+          if (offer.job && !(yield* mailbox.revokeJob(offer.job))) {
+            const [job] = yield* sql<{
+              state: string;
+            }>`SELECT state FROM android_update_mailbox_jobs WHERE job_id=${offer.job}`;
+            if (job && ["staged_notified", "imported", "already_imported"].includes(job.state)) {
+              yield* sql`UPDATE android_release_intent SET state='staged' WHERE digest=${offer.digest}`;
+              continue;
+            }
+          }
+          yield* sql`UPDATE android_release_intent SET state='superseded',winner=0,job=NULL WHERE digest=${offer.digest}`;
+        }
         yield* revokeStale();
         const [staged] =
-          yield* sql<Intent>`SELECT * FROM android_release_intent WHERE target=${variant} AND winner=1 AND state='staged'`;
+          yield* sql<Intent>`SELECT * FROM android_release_intent WHERE target=${variant} AND state='staged'`;
         if (staged) {
           // A staged APK cannot be revoked and installing it changes the base runtime, so the OTA waits for it.
           return yield* delayed(

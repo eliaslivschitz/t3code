@@ -1747,6 +1747,7 @@ export const executePairedReleaseJobs = Effect.fn("executePairedReleaseJobs")(fu
 
   const builtJobs: Array<Record<string, unknown>> = [];
   const staged: Array<StagedReleaseJob> = [];
+  let measureFailure: PipelineError | undefined;
 
   for (const job of input.jobs) {
     if (job.action === "skip") {
@@ -1758,9 +1759,16 @@ export const executePairedReleaseJobs = Effect.fn("executePairedReleaseJobs")(fu
       });
       continue;
     }
-    const built = yield* input.buildJob({ ...job, action: job.action });
-    staged.push(built);
-    builtJobs.push(built.releaseRecord);
+    const built = yield* input.buildJob({ ...job, action: job.action }).pipe(Effect.result);
+    if (built._tag === "Failure") {
+      // A failed measurement fails only its own variant; the other variant is still queued.
+      if (!isPipelineError(built.failure) || !built.failure.stage.startsWith("measure-apk:"))
+        return yield* built.failure;
+      measureFailure ??= built.failure;
+      continue;
+    }
+    staged.push(built.success);
+    builtJobs.push(built.success.releaseRecord);
   }
 
   if (staged.length > 0) {
@@ -1803,6 +1811,9 @@ export const executePairedReleaseJobs = Effect.fn("executePairedReleaseJobs")(fu
       ),
     );
   }
+
+  // Left out of the ledger so the retry can replan this variant.
+  if (measureFailure) return yield* measureFailure;
 
   yield* fs
     .makeDirectory(input.ledgerDir, { recursive: true })

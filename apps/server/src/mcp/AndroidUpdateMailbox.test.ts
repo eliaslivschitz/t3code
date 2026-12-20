@@ -1180,6 +1180,25 @@ describe("AndroidUpdateMailbox", () => {
                   yield* sql`DELETE FROM android_release_intent WHERE target LIKE 'plus%'`;
                   yield* sql`DELETE FROM android_release_observation`;
                   yield* sql`DELETE FROM android_release_delay WHERE target LIKE 'plus%'`;
+                  // A receipt that was never confirmed installed cannot vouch for the OTA's base.
+                  const receiptsFile = NodePath.join(releaseDir, "installed.json");
+                  const goodReceipts = NodeFS.readFileSync(receiptsFile, "utf8");
+                  NodeFS.writeFileSync(
+                    receiptsFile,
+                    JSON.stringify({
+                      ...JSON.parse(goodReceipts),
+                      plus: {
+                        installed: false,
+                        runtime: "runtime",
+                        updateCertificate: "a".repeat(64),
+                      },
+                    }),
+                  );
+                  yield* worker.drain();
+                  expect(yield* plusIntents).toEqual([{ target: "plus-ota", state: "pending" }]);
+                  NodeFS.writeFileSync(receiptsFile, goodReceipts);
+                  yield* sql`DELETE FROM android_release_intent WHERE target LIKE 'plus%'`;
+                  yield* sql`DELETE FROM android_release_delay WHERE target LIKE 'plus%'`;
                   // Newest wins across kinds: an unfinished plus APK offer is retired when a newer OTA arrives.
                   const apkOffer = { job: yield* offerApk("superseded-offer", "offered") };
                   yield* worker.drain();
